@@ -77,6 +77,8 @@ namespace ApexERP.Application.Services
 
         public async Task<IncomeStatementResult> GetIncomeStatementAsync(Guid companyId, DateTime fromDate, DateTime toDate, CancellationToken ct = default)
         {
+            if (fromDate == default || toDate == default || fromDate.Date > toDate.Date)
+                throw new ArgumentException("A valid income-statement reporting period is required.");
             var accounts = await _db.GlAccounts
                 .Where(a => a.CompanyId == companyId && (a.Type == GlAccountType.Income || a.Type == GlAccountType.Expense))
                 .ToListAsync(ct);
@@ -208,6 +210,8 @@ namespace ApexERP.Application.Services
         /// <summary>Monthly income and expense trend from posted ledger activity for the selected legal company.</summary>
         public async Task<List<FinancialTrendPoint>> GetFinancialTrendAsync(Guid companyId, DateTime fromDate, DateTime toDate, CancellationToken ct = default)
         {
+            if (fromDate == default || toDate == default || fromDate.Date > toDate.Date)
+                throw new ArgumentException("A valid financial-trend reporting period is required.");
             var start = ReportingDates.StartInclusive(fromDate);
             var endExclusive = ReportingDates.EndExclusive(toDate);
             var grouped = await (

@@ -8,7 +8,7 @@ import { api, extractErrorMessage } from "@/lib/api";
 import FinancialTrendPanel from "@/components/FinancialTrendPanel";
 import { downloadCsv } from "@/lib/exports";
 
-type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes" | "comparative" | "operations" | "coverage" | "forecast";
+type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes" | "comparative" | "operations" | "coverage" | "forecast" | "reconciliation" | "scenarios" | "dimensions";
 type DateRange = { from: string; to: string };
 const dateRangeKey = (value: DateRange) => `${value.from}|${value.to}`;
 
@@ -23,10 +23,13 @@ const TABS: { key: Tab; label: string }[] = [
   { key: "operations", label: "Operational Analytics" },
   { key: "coverage", label: "Data Coverage" },
   { key: "forecast", label: "Cash Forecast" },
+  { key: "reconciliation", label: "Statement Reconciliation" },
+  { key: "scenarios", label: "Management Scenarios" },
+  { key: "dimensions", label: "Dimension Drill-down" },
 ];
 
 export default function ReportsPage() {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const [tab, setTab] = useState<Tab>("bs");
   const [trialBalance, setTrialBalance] = useState<any>(null);
   const [incomeStatement, setIncomeStatement] = useState<any>(null);
@@ -39,8 +42,21 @@ export default function ReportsPage() {
   const [ifrs18Snapshot, setIfrs18Snapshot] = useState<any>(null);
   const [savedIfrs18Snapshots, setSavedIfrs18Snapshots] = useState<any[]>([]);
   const [operational, setOperational] = useState<any>(null);
+  const [managementPerformance, setManagementPerformance] = useState<any>(null);
   const [dataCoverage, setDataCoverage] = useState<any[]>([]);
   const [cashForecast, setCashForecast] = useState<any>(null);
+  const [scenarioAnalysis, setScenarioAnalysis] = useState<any>(null);
+  const [scenarioInputs, setScenarioInputs] = useState({ horizonMonths: 12, revenueGrowth: 2, expenseGrowth: 1 });
+  const [dimensionType, setDimensionType] = useState("branch");
+  const [dimensionOptions, setDimensionOptions] = useState<Record<string, any[]>>({});
+  const [dimensionId, setDimensionId] = useState("");
+  const [dimensionDrilldown, setDimensionDrilldown] = useState<any>(null);
+  const [dimensionLoading, setDimensionLoading] = useState(false);
+  const [reconciliationPack, setReconciliationPack] = useState<any>(null);
+  const [fullStatementSnapshot, setFullStatementSnapshot] = useState<any>(null);
+  const [savedFullStatementSnapshots, setSavedFullStatementSnapshots] = useState<any[]>([]);
+  const [issuanceTimeline, setIssuanceTimeline] = useState<any>(null);
+  const [issuanceNote, setIssuanceNote] = useState("");
   const [loading, setLoading] = useState(false);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -74,6 +90,33 @@ export default function ReportsPage() {
     return () => { active = false; };
   }, [range.to]);
 
+  useEffect(() => {
+    if (!user?.companyId) return;
+    let active = true;
+    const company = user.companyId;
+    const year = Number(range.to.slice(0, 4)) || new Date().getFullYear();
+    Promise.all([
+      api.get(`/organisation/companies/${company}/branches`).catch(() => ({ data: [] })),
+      api.get(`/organisation/companies/${company}/cost-centres`).catch(() => ({ data: [] })),
+      api.get(`/organisation/companies/${company}/segments`).catch(() => ({ data: [] })),
+      api.get(`/public-sector/fund-centres?year=${year}`).catch(() => ({ data: [] })),
+      api.get("/grants").catch(() => ({ data: [] }))
+    ]).then(([branches, costCentres, segments, fundCentres, grants]) => {
+      if (!active) return;
+      const options: Record<string, any[]> = {
+        branch: branches.data ?? [],
+        "cost-centre": costCentres.data ?? [],
+        segment: segments.data ?? [],
+        "fund-centre": fundCentres.data ?? [],
+        grant: grants.data ?? []
+      };
+      setDimensionOptions(options);
+      setDimensionId(current => (options[dimensionType] ?? []).some((x: any) => x.id === current)
+        ? current : ((options[dimensionType] ?? [])[0]?.id ?? ""));
+    });
+    return () => { active = false; };
+  }, [user?.companyId, range.to, dimensionType]);
+
   const fmt = (n: number) => (n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   type ExportRow = { section: string; code?: string; name?: string; amount?: number; debit?: number; credit?: number; details?: string };
 
@@ -87,8 +130,14 @@ export default function ReportsPage() {
     setComparative(null);
     setIfrs18Snapshot(null);
     setOperational(null);
+    setManagementPerformance(null);
     setDataCoverage([]);
     setCashForecast(null);
+    setScenarioAnalysis(null);
+    setDimensionDrilldown(null);
+    setReconciliationPack(null);
+    setFullStatementSnapshot(null);
+    setSavedFullStatementSnapshots([]);
     setLoadedKey(null);
     setError(null);
   }
@@ -180,12 +229,42 @@ export default function ReportsPage() {
       operational.grantAwardsByCurrency.forEach((line: any) => rows.push({ section: "Grant Awards", name: line.currency, amount: line.amount }));
       operational.grantBudgetsByCurrency.forEach((line: any) => rows.push({ section: "Grant Budgets", name: line.currency, amount: line.amount }));
       operational.latestBankReconciliationDifferencesByCurrency.forEach((line: any) => rows.push({ section: "Latest Bank Reconciliation Difference", name: line.currency, amount: line.amount }));
+      if (managementPerformance) {
+        const current = managementPerformance.current;
+        const prior = managementPerformance.comparative;
+        rows.push(
+          { section: "Management Financial Performance", name: "Current revenue", amount: current.revenue, details: current.functionalCurrency },
+          { section: "Management Financial Performance", name: "Comparative revenue", amount: prior.revenue, details: prior.functionalCurrency },
+          { section: "Management Financial Performance", name: "Revenue movement", amount: managementPerformance.revenueMovement },
+          { section: "Management Financial Performance", name: "Current expenses", amount: current.expenses, details: current.functionalCurrency },
+          { section: "Management Financial Performance", name: "Comparative expenses", amount: prior.expenses, details: prior.functionalCurrency },
+          { section: "Management Financial Performance", name: "Expense movement", amount: managementPerformance.expenseMovement },
+          { section: "Management Financial Performance", name: "Current net result", amount: current.netResult, details: current.functionalCurrency },
+          { section: "Management Financial Performance", name: "Comparative net result", amount: prior.netResult, details: prior.functionalCurrency },
+          { section: "Management Financial Performance", name: "Net result movement", amount: managementPerformance.netResultMovement }
+        );
+        current.monthlyTrend.forEach((line: any) => rows.push({
+          section: "Management Monthly Trend", name: `${line.year}-${String(line.month).padStart(2, "0")}`,
+          amount: line.netResult, details: `Revenue ${line.revenue}; expenses ${line.expenses}`
+        }));
+        current.accountBreakdown.forEach((line: any) => rows.push({
+          section: "Management GL Account Detail", code: line.accountCode,
+          name: line.accountName, amount: line.amount, details: line.accountType
+        }));
+      }
     } else if (tab === "forecast" && cashForecast) {
       rows.push({ section: "Cash Forecast Metadata", name: "As of", details: cashForecast.asOf });
       rows.push({ section: "Cash Forecast Metadata", name: "Basis", details: cashForecast.basis });
       rows.push({ section: "Cash Forecast Metadata", name: "Opening cash", amount: cashForecast.openingCash });
       cashForecast.weeks.forEach((week: any) => rows.push({ section: "Week " + week.week, name: "Cash forecast", amount: week.closing, details: "Inflow " + week.inflow + "; outflow " + week.outflow + "; net " + week.net }));
       rows.push({ section: "Cash Forecast Summary", name: "Lowest projected closing cash", amount: cashForecast.lowestClosing });
+    } else if (tab === "reconciliation" && reconciliationPack?.reconciliation) {
+      rows.push({ section: "Reconciliation Summary", name: "Overall status", details: reconciliationPack.reconciliation.isReconciled ? "Reconciled" : "Exceptions require review" });
+      if (fullStatementSnapshot?.snapshotHash) rows.push({ section: "Snapshot Metadata", name: "Snapshot SHA-256", details: fullStatementSnapshot.snapshotHash });
+      reconciliationPack.reconciliation.checks.forEach((check: any) => rows.push({
+        section: "Statement Reconciliation", code: check.code, name: check.description,
+        amount: check.difference, details: `${check.passed ? "Passed" : "Failed"}; ${check.evidence}`
+      }));
     } else if (tab === "comparative" && comparative) {
       const currentContext = comparative.currentReportingContext;
       const comparativeContext = comparative.comparativeReportingContext;
@@ -269,6 +348,20 @@ export default function ReportsPage() {
         section: "Comparative Statement Pack", name, amount: currentValue - priorValue,
         details: `Current ${currentValue}; comparative ${priorValue}; variance ${currentValue - priorValue}`
       }));
+    } else if (tab === "dimensions" && dimensionDrilldown) {
+      rows.push(
+        { section: "Dimension Drill-down", name: "Dimension type", details: dimensionDrilldown.dimensionType },
+        { section: "Dimension Drill-down", name: "Dimension ID", details: dimensionDrilldown.dimensionId },
+        { section: "Dimension Drill-down", name: "Functional currency", details: dimensionDrilldown.functionalCurrency },
+        { section: "Dimension Drill-down", name: "Total debit", amount: dimensionDrilldown.totalDebit },
+        { section: "Dimension Drill-down", name: "Total credit", amount: dimensionDrilldown.totalCredit },
+        { section: "Dimension Drill-down", name: "Total net", amount: dimensionDrilldown.totalNet }
+      );
+      dimensionDrilldown.rows.forEach((line: any) => rows.push({
+        section: "Dimension GL Detail", code: line.accountCode, name: line.accountName,
+        amount: line.net, debit: line.debit, credit: line.credit,
+        details: `${String(line.month).slice(0, 7)}; ${line.journalSource}; ${line.currency}; ${line.journalCount} journals; ${line.lineCount} lines`
+      }));
     }
     if (rows.length === 0) return;
     downloadCsv(`apexerp-${tab}-${range.from}-${range.to}`, rows, [
@@ -298,9 +391,12 @@ export default function ReportsPage() {
         setComparative((previous: any) => previous ? { ...previous, ifrs18OperatingExpenseComparativeBridge: sealed.comparativeBridge } : previous);
         snapshotQuery = `&snapshotHash=${encodeURIComponent(sealed.snapshotHash)}`;
       }
+      if (!comparativeExport && fullStatementSnapshot?.snapshotHash) {
+        snapshotQuery = `&snapshotHash=${encodeURIComponent(fullStatementSnapshot.snapshotHash)}`;
+      }
       const endpoint = comparativeExport
         ? `/reports/comparative-statement-pack.${format}?from=${range.from}&to=${range.to}&compareFrom=${compareRange.from}&compareTo=${compareRange.to}${snapshotQuery}`
-        : `/reports/full-statement-pack.${format}?from=${range.from}&to=${range.to}`;
+        : `/reports/full-statement-pack.${format}?from=${range.from}&to=${range.to}${snapshotQuery}`;
       const response = await api.get(endpoint, { responseType: "blob" });
       const mime = format === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
       const blob = new Blob([response.data], { type: mime });
@@ -342,6 +438,73 @@ export default function ReportsPage() {
     }
   }
 
+  async function sealFullStatementSnapshot() {
+    if (!reconciliationPack || !range.from || !range.to) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const response = await api.post("/reports/full-statement-snapshots", { from: range.from, to: range.to });
+      setFullStatementSnapshot(response.data);
+      setIssuanceTimeline(response.data.issuance);
+      setIssuanceNote("");
+      setSavedFullStatementSnapshots((previous: any[]) => [
+        { snapshotId: response.data.snapshotId, companyId: response.data.companyId,
+          createdBy: response.data.createdBy, createdAtUtc: response.data.createdAtUtc,
+          periodStart: response.data.periodStart, periodEnd: response.data.periodEnd,
+          snapshotHash: response.data.snapshotHash },
+        ...previous.filter(x => x.snapshotHash !== response.data.snapshotHash)
+      ]);
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function openFullStatementSnapshot(snapshot: any) {
+    setError(null);
+    setLoading(true);
+    try {
+      const response = await api.get(`/reports/full-statement-snapshots/${encodeURIComponent(snapshot.snapshotHash)}`);
+      const report = response.data.report;
+      const nextRange = { from: String(report.periodStart).slice(0, 10), to: String(report.periodEnd).slice(0, 10) };
+      setRange(nextRange);
+      setReconciliationPack(report);
+      setFullStatementSnapshot(response.data);
+      const issuance = await api.get(`/reports/full-statement-snapshots/${encodeURIComponent(snapshot.snapshotHash)}/issuance`);
+      setIssuanceTimeline(issuance.data);
+      setIssuanceNote("");
+      setLoadedKey(dateRangeKey(nextRange));
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function transitionFullStatementIssuance(action: "review" | "approve" | "publish") {
+    const hash = fullStatementSnapshot?.snapshotHash;
+    if (!hash) return;
+    if (issuanceNote.trim().length < 5) {
+      setError("Enter a reason or publication authority reference of at least five characters.");
+      return;
+    }
+    setError(null);
+    setLoading(true);
+    try {
+      const response = await api.post(
+        `/reports/full-statement-snapshots/${encodeURIComponent(hash)}/issuance/${action}`,
+        { note: issuanceNote.trim() }
+      );
+      setIssuanceTimeline(response.data);
+      setIssuanceNote("");
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function sealIfrs18ComparativeSnapshot() {
     if (!comparative?.ifrs18OperatingExpenseComparativeBridge?.complete) return;
     setError(null);
@@ -372,7 +535,7 @@ export default function ReportsPage() {
     (tab === "tb" && !!trialBalance) || (tab === "is" && !!incomeStatement) ||
     (tab === "bs" && !!balanceSheet) || (tab === "equity" && !!equity) ||
     (tab === "cashflow" && !!cashFlow) || (tab === "notes" && !!notes) ||
-    (tab === "comparative" && !!comparative) || (tab === "operations" && !!operational) || (tab === "coverage" && dataCoverage.length > 0) || (tab === "forecast" && !!cashForecast)
+    (tab === "comparative" && !!comparative) || (tab === "operations" && !!operational) || (tab === "coverage" && dataCoverage.length > 0) || (tab === "forecast" && !!cashForecast) || (tab === "reconciliation" && !!reconciliationPack) || (tab === "scenarios" && !!scenarioAnalysis) || (tab === "dimensions" && !!dimensionDrilldown)
   );
 
   async function selectTab(t: Tab) {
@@ -387,9 +550,12 @@ export default function ReportsPage() {
     if (t === "cashflow") setCashFlow(null);
     if (t === "notes") setNotes(null);
     if (t === "comparative") { setComparative(null); setIfrs18Snapshot(null); setSavedIfrs18Snapshots([]); }
-    if (t === "operations") setOperational(null);
+    if (t === "operations") { setOperational(null); setManagementPerformance(null); }
     if (t === "coverage") setDataCoverage([]);
     if (t === "forecast") setCashForecast(null);
+    if (t === "reconciliation") setReconciliationPack(null);
+    if (t === "scenarios") setScenarioAnalysis(null);
+    if (t === "dimensions") setDimensionDrilldown(null);
     try {
       if (t === "tb") setTrialBalance((await api.get(`/reports/trial-balance?asOf=${range.to}`)).data);
       if (t === "is") setIncomeStatement((await api.get(`/reports/income-statement?from=${range.from}&to=${range.to}`)).data);
@@ -406,7 +572,12 @@ export default function ReportsPage() {
         setSavedIfrs18Snapshots(snapshotsResponse.data);
       }
       if (t === "operations") {
-        setOperational((await api.get("/reports/operational-summary")).data);
+        const [summary, performance] = await Promise.all([
+          api.get("/reports/operational-summary"),
+          api.get(`/reports/management-performance?from=${range.from}&to=${range.to}&compareFrom=${compareRange.from}&compareTo=${compareRange.to}`)
+        ]);
+        setOperational(summary.data);
+        setManagementPerformance(performance.data);
       }
       if (t === "coverage") {
         setDataCoverage((await api.get("/reports/data-coverage")).data);
@@ -414,12 +585,62 @@ export default function ReportsPage() {
       if (t === "forecast") {
         setCashForecast((await api.get("/reports/cash-forecast?asOf=" + range.to + "&weeks=13")).data);
       }
+      if (t === "reconciliation") {
+        const [packResponse, snapshotsResponse] = await Promise.all([
+          api.get(`/reports/full-statement-pack?from=${range.from}&to=${range.to}`),
+          api.get("/reports/full-statement-snapshots?take=20")
+        ]);
+        setReconciliationPack(packResponse.data);
+        setSavedFullStatementSnapshots(snapshotsResponse.data);
+        setFullStatementSnapshot(null);
+      }
       setLoadedKey(t === "comparative" ? `${dateRangeKey(range)}|${dateRangeKey(compareRange)}` : dateRangeKey(range));
     } catch (e) {
       setError(extractErrorMessage(e));
     } finally {
       setLoading(false);
     }
+  }
+
+  async function runScenarioAnalysis() {
+    setError(null);
+    setLoading(true);
+    setScenarioAnalysis(null);
+    try {
+      const response = await api.post("/reports/scenario-analysis", {
+        asOfDate: range.to,
+        horizonMonths: scenarioInputs.horizonMonths,
+        scenarios: [
+          { name: "Baseline", monthlyRevenueGrowthPercent: 0, monthlyExpenseGrowthPercent: 0 },
+          { name: "User scenario", monthlyRevenueGrowthPercent: scenarioInputs.revenueGrowth, monthlyExpenseGrowthPercent: scenarioInputs.expenseGrowth }
+        ]
+      });
+      setScenarioAnalysis(response.data);
+      setLoadedKey(dateRangeKey(range));
+    } catch (e) { setError(extractErrorMessage(e)); }
+    finally { setLoading(false); }
+  }
+
+  async function runDimensionDrilldown() {
+    if (!dimensionId) {
+      setError("Select a dimension before running the ledger drill-down.");
+      return;
+    }
+    setError(null);
+    setDimensionLoading(true);
+    setDimensionDrilldown(null);
+    try {
+      const response = await api.get(`/reports/dimensions/${dimensionType}/${dimensionId}?from=${range.from}&to=${range.to}`);
+      setDimensionDrilldown(response.data);
+      setLoadedKey(dateRangeKey(range));
+    } catch (e) { setError(extractErrorMessage(e)); }
+    finally { setDimensionLoading(false); }
+  }
+
+  function dimensionOptionLabel(option: any) {
+    const code = option.code ?? option.grantNo ?? "";
+    const name = option.name ?? option.title ?? "";
+    return [code, name].filter(Boolean).join(" — ") || option.id;
   }
 
   return (
@@ -441,6 +662,26 @@ export default function ReportsPage() {
           {reportContext.standardSetEdition ?? "Standard set not versioned"} · profile {reportContext.frameworkProfileVersion ?? "—"} ·
           coverage {reportContext.frameworkCoverageStatus ?? "not-versioned"} · {reportContext.frameworkProfileResolutionStatus ?? "Profile status unknown"} · {reportContext.frameworkComplianceStatus ?? "Not certified"} ·
           {reportContext.accountingBasis} · {reportContext.functionalCurrency} functional currency · FY starts month {reportContext.fiscalYearStartMonth}
+        </div>
+      )}
+      {reportContext?.accountingPolicyCoverage && (
+        <div className="card mb-5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <strong>Framework accounting-policy coverage</strong>
+            <span className={reportContext.accountingPolicyCoverage.coverageComplete ? "text-xs text-emerald-700" : "text-xs text-amber-700"}>
+              {reportContext.accountingPolicyCoverage.policyConfigurationComplete ? "Policy configuration complete — engine validation pending" : "Policy configuration incomplete"}
+            </span>
+          </div>
+          <p className="text-xs text-slate-500">{reportContext.accountingPolicyCoverage.complianceBoundary}</p>
+          <div className="grid md:grid-cols-2 gap-x-6 gap-y-1 text-xs">
+            {reportContext.accountingPolicyCoverage.requirements.filter((item: any) => !item.effectiveRule).map((item: any) => (
+              <div key={item.topicCode} className="flex justify-between gap-3 border-b border-slate-100 py-1">
+                <span>{item.topicName} · {item.standardReference}</span>
+                <span className="text-amber-700">{item.status}</span>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-slate-500">Policy configuration does not prove executable recognition, measurement, presentation or disclosure behaviour. Those engines remain incomplete and approval stays blocked until topic-level tests and independent review are complete.</p>
         </div>
       )}
       {error && <div className="text-sm text-red-600 mb-4">{error}</div>}
@@ -474,6 +715,87 @@ export default function ReportsPage() {
 
 
 
+      {tab === "reconciliation" && reconciliationPack?.reconciliation && (
+        <div className="space-y-4">
+          <div className="card">
+            <h2 className="font-semibold mb-1">Financial statement reconciliation</h2>
+            <p className="text-xs text-slate-500 mb-3">
+              Reporting period: {String(reconciliationPack.periodStart).slice(0, 10)} to {String(reconciliationPack.periodEnd).slice(0, 10)}.
+              These controls cross-cast the published schedules; they do not alter source ledger values.
+            </p>
+            <div className={`text-sm font-semibold ${reconciliationPack.reconciliation.isReconciled ? "text-emerald-700" : "text-amber-700"}`} role="status">
+              {reconciliationPack.reconciliation.isReconciled ? "All statement reconciliation controls passed." : "Reconciliation exceptions detected. Review failed controls before relying on or issuing this pack."}
+            </div>
+          </div>
+          <div className="card overflow-x-auto">
+            <table className="table-base">
+              <thead><tr><th>Control</th><th>Description</th><th className="text-right">Difference / count</th><th>Result</th><th>Evidence</th></tr></thead>
+              <tbody>{reconciliationPack.reconciliation.checks.map((check: any) => (
+                <tr key={check.code}>
+                  <td className="font-mono text-xs">{check.code}</td>
+                  <td>{check.description}</td>
+                  <td className="text-right tabular-nums">{fmt(check.difference)}</td>
+                  <td><span className={check.passed ? "text-emerald-700" : "text-amber-700"}>{check.passed ? "Passed" : "Failed"}</span></td>
+                  <td className="text-xs">{check.evidence}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+          {can("reports.export") && (
+            <div className="card flex flex-wrap items-center gap-3">
+              <button className="btn-primary" onClick={() => void sealFullStatementSnapshot()} disabled={loading || !!fullStatementSnapshot}>
+                {fullStatementSnapshot ? "Report snapshot sealed" : "Seal immutable full statement snapshot"}
+              </button>
+              {fullStatementSnapshot && <span className="text-xs text-slate-500">SHA-256: {fullStatementSnapshot.snapshotHash}</span>}
+            </div>
+          )}
+          {issuanceTimeline && fullStatementSnapshot?.snapshotHash && (
+            <div className="card space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-semibold">Report issuance and approval trail</h3>
+                <span className="text-sm font-semibold">{issuanceTimeline.status}</span>
+              </div>
+              <p className="text-xs text-slate-500">Prepared by {issuanceTimeline.preparedBy} · Reviewer {issuanceTimeline.reviewedBy ?? "Pending"} · Approver {issuanceTimeline.approvedBy ?? "Pending"} · Publisher {issuanceTimeline.publishedBy ?? "Pending"}</p>
+              <ol className="space-y-1 text-xs">
+                {issuanceTimeline.events.map((event: any) => (
+                  <li key={event.eventHash} className="border-b border-slate-100 pb-1">
+                    {event.status} · {new Date(event.occurredAtUtc).toLocaleString()} · {event.actorId} · {event.note}
+                  </li>
+                ))}
+              </ol>
+              {issuanceTimeline.status !== "Published" && (
+                <div className="flex flex-wrap gap-2 items-end">
+                  <label className="min-w-[240px] flex-1 text-xs text-slate-600">
+                    Review / approval note or publication authority reference
+                    <input className="input-base mt-1 w-full" value={issuanceNote} onChange={e => setIssuanceNote(e.target.value)} />
+                  </label>
+                  {issuanceTimeline.status === "Prepared" && can("reports.issuance.review") && <button className="btn-secondary" onClick={() => void transitionFullStatementIssuance("review")} disabled={loading}>Record review</button>}
+                  {issuanceTimeline.status === "Reviewed" && can("reports.issuance.approve") && <button className="btn-secondary" onClick={() => void transitionFullStatementIssuance("approve")} disabled={loading}>Approve report</button>}
+                  {issuanceTimeline.status === "Approved" && can("reports.issuance.publish") && <button className="btn-primary" onClick={() => void transitionFullStatementIssuance("publish")} disabled={loading}>Publish report</button>}
+                </div>
+              )}
+              <p className="text-xs text-slate-500">Each stage is append-only. The preparer cannot review, the preparer/reviewer cannot approve, and none of them can publish. Approval and publication are blocked while accounting reconciliation is incomplete.</p>
+            </div>
+          )}
+          {savedFullStatementSnapshots.length > 0 && (
+            <div className="card overflow-x-auto">
+              <h3 className="font-semibold mb-2">Saved financial statement snapshots</h3>
+              <table className="table-base">
+                <thead><tr><th>Sealed at (UTC)</th><th>Period</th><th>SHA-256 integrity hash</th><th></th></tr></thead>
+                <tbody>{savedFullStatementSnapshots.map((snapshot: any) => (
+                  <tr key={snapshot.snapshotHash}>
+                    <td>{new Date(snapshot.createdAtUtc).toLocaleString()}</td>
+                    <td>{String(snapshot.periodStart).slice(0, 10)} – {String(snapshot.periodEnd).slice(0, 10)}</td>
+                    <td className="font-mono text-xs">{snapshot.snapshotHash.slice(0, 16)}…</td>
+                    <td><button className="btn-secondary" onClick={() => void openFullStatementSnapshot(snapshot)} disabled={loading}>Open snapshot</button></td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       {tab === "forecast" && cashForecast && (
         <div className="space-y-4">
           <div className="text-xs text-slate-500">13-week operational cash forecast as of {cashForecast.asOf}. This model uses current bank balances and outstanding AR/AP by due date. It excludes payroll, tax and other unscheduled cash flows; it is not a complete liquidity forecast.</div>
@@ -489,6 +811,123 @@ export default function ReportsPage() {
             </table>
           </div>
           <div className="card text-sm"><strong>Forecast basis:</strong> {cashForecast.basis}</div>
+        </div>
+      )}
+
+      {tab === "dimensions" && (
+        <div className="space-y-4">
+          <div className="card flex flex-wrap items-end gap-3">
+            <div>
+              <label className="label" htmlFor="report-dimension-type">Dimension</label>
+              <select id="report-dimension-type" className="input min-w-44" value={dimensionType} onChange={e => {
+                const next = e.target.value;
+                setDimensionType(next);
+                setDimensionId((dimensionOptions[next] ?? [])[0]?.id ?? "");
+                setDimensionDrilldown(null);
+              }}>
+                <option value="branch">Branch</option>
+                <option value="cost-centre">Cost centre</option>
+                <option value="segment">Operating segment</option>
+                <option value="fund-centre">Fund centre</option>
+                <option value="grant">Grant</option>
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="report-dimension-id">Reporting dimension</label>
+              <select id="report-dimension-id" className="input min-w-64" value={dimensionId} onChange={e => setDimensionId(e.target.value)}>
+                <option value="">Select a dimension</option>
+                {(dimensionOptions[dimensionType] ?? []).map((option: any) => (
+                  <option key={option.id} value={option.id}>{dimensionOptionLabel(option)}</option>
+                ))}
+              </select>
+            </div>
+            <button className="btn-primary" onClick={() => void runDimensionDrilldown()}
+              disabled={!can("reports.financial.read") || dimensionLoading || !dimensionId || !range.from || !range.to}>
+              {dimensionLoading ? "Loading…" : "Run ledger drill-down"}
+            </button>
+          </div>
+          <p className="text-xs text-slate-500">This view drills into posted and reversed GL journal lines for the selected company-owned dimension and reporting period. Branch, cost-centre and segment results use the cost-centre allocation on each journal line. Missing allocations are not inferred. This is ledger evidence, not a substitute for source-subledger reconciliation.</p>
+          {dimensionDrilldown && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="card"><div className="text-xs text-slate-500">Total debit ({dimensionDrilldown.functionalCurrency})</div><div className="text-xl font-semibold mt-1">{fmt(dimensionDrilldown.totalDebit)}</div></div>
+                <div className="card"><div className="text-xs text-slate-500">Total credit ({dimensionDrilldown.functionalCurrency})</div><div className="text-xl font-semibold mt-1">{fmt(dimensionDrilldown.totalCredit)}</div></div>
+                <div className="card"><div className="text-xs text-slate-500">Net ledger movement</div><div className="text-xl font-semibold mt-1">{fmt(dimensionDrilldown.totalNet)}</div></div>
+              </div>
+              <div className="card overflow-x-auto">
+                <h2 className="font-semibold mb-3">Monthly posted-ledger detail</h2>
+                <table className="table-base">
+                  <thead><tr><th>Month</th><th>Account</th><th>Journal source</th><th>Currency</th><th className="text-right">Debits</th><th className="text-right">Credits</th><th className="text-right">Net</th><th className="text-right">Journals / lines</th></tr></thead>
+                  <tbody>{dimensionDrilldown.rows.map((row: any, index: number) => (
+                    <tr key={row.accountId + row.month + row.journalSource + row.currency + index}>
+                      <td>{String(row.month).slice(0, 7)}</td>
+                      <td><span className="font-medium">{row.accountCode}</span> — {row.accountName}</td>
+                      <td>{row.journalSource}</td><td>{row.currency}</td>
+                      <td className="text-right">{fmt(row.debit)}</td><td className="text-right">{fmt(row.credit)}</td>
+                      <td className="text-right">{fmt(row.net)}</td><td className="text-right">{row.journalCount} / {row.lineCount}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+                {dimensionDrilldown.rows.length === 0 && <p className="text-sm text-slate-500 py-3">No posted ledger lines were found for this dimension and period.</p>}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {tab === "scenarios" && (
+        <div className="space-y-4">
+          <div className="card flex flex-wrap items-end gap-3">
+            <div>
+              <label className="label">Forecast horizon (months)</label>
+              <input className="input w-28" type="number" min="1" max="24" value={scenarioInputs.horizonMonths}
+                onChange={e => setScenarioInputs({ ...scenarioInputs, horizonMonths: Math.max(1, Math.min(24, Number(e.target.value) || 1)) })} />
+            </div>
+            <div>
+              <label className="label">Monthly revenue growth (%)</label>
+              <input className="input w-36" type="number" min="-100" max="100" step="0.1" value={scenarioInputs.revenueGrowth}
+                onChange={e => setScenarioInputs({ ...scenarioInputs, revenueGrowth: Math.max(-100, Math.min(100, Number(e.target.value) || 0)) })} />
+            </div>
+            <div>
+              <label className="label">Monthly operating expense growth (%)</label>
+              <input className="input w-36" type="number" min="-100" max="100" step="0.1" value={scenarioInputs.expenseGrowth}
+                onChange={e => setScenarioInputs({ ...scenarioInputs, expenseGrowth: Math.max(-100, Math.min(100, Number(e.target.value) || 0)) })} />
+            </div>
+            <button className="btn-primary" onClick={() => void runScenarioAnalysis()} disabled={loading || !range.to}>Run scenario analysis</button>
+          </div>
+          <p className="text-xs text-slate-500">The baseline uses the trailing three calendar months of posted GL income and expense. The user scenario compounds the assumptions above monthly. This is a management what-if analysis, not an approved budget, statistical forecast or complete cash forecast.</p>
+          {scenarioAnalysis && (
+            <>
+              <div className="grid md:grid-cols-2 gap-3">
+                {scenarioAnalysis.scenarios.map((scenario: any) => (
+                  <div className="card" key={scenario.name}>
+                    <strong>{scenario.name}</strong>
+                    <p className="text-xs text-slate-500 mt-1">Revenue growth {scenario.monthlyRevenueGrowthPercent}% monthly · expense growth {scenario.monthlyExpenseGrowthPercent}% monthly</p>
+                    <div className="grid grid-cols-3 gap-2 mt-3 text-sm">
+                      <div><span className="text-xs text-slate-500">Revenue</span><div className="font-semibold">{fmt(scenario.totalProjectedRevenue)}</div></div>
+                      <div><span className="text-xs text-slate-500">Expenses</span><div className="font-semibold">{fmt(scenario.totalProjectedOperatingExpense)}</div></div>
+                      <div><span className="text-xs text-slate-500">Operating result</span><div className="font-semibold">{fmt(scenario.totalProjectedOperatingResult)}</div></div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="card overflow-x-auto">
+                <h3 className="font-semibold mb-2">Monthly scenario comparison ({scenarioAnalysis.functionalCurrency})</h3>
+                <table className="table-base">
+                  <thead><tr><th>Month</th><th>Scenario</th><th className="text-right">Revenue</th><th className="text-right">Operating expense</th><th className="text-right">Operating result</th></tr></thead>
+                  <tbody>{scenarioAnalysis.scenarios.map((scenario: any) => scenario.months.map((month: any) => (
+                    <tr key={scenario.name + month.monthNumber}>
+                      <td>{String(month.periodStart).slice(0, 7)}</td><td>{scenario.name}</td>
+                      <td className="text-right">{fmt(month.projectedRevenue)}</td>
+                      <td className="text-right">{fmt(month.projectedOperatingExpense)}</td>
+                      <td className="text-right">{fmt(month.projectedOperatingResult)}</td>
+                    </tr>
+                  )))}</tbody>
+                </table>
+              </div>
+              <div className="card text-xs text-slate-500">{scenarioAnalysis.basisAndLimitations}</div>
+            </>
+          )}
         </div>
       )}
 
@@ -515,6 +954,36 @@ export default function ReportsPage() {
 
       {tab === "operations" && operational && (
         <div className="space-y-5">
+          {managementPerformance && (
+            <div className="card overflow-x-auto">
+              <h2 className="font-semibold mb-1">Management financial performance</h2>
+              <p className="text-xs text-slate-500 mb-3">Posted General Ledger income and expense activity · {managementPerformance.current.functionalCurrency} · Year-end transfer journals excluded.</p>
+              <table className="table-base">
+                <thead><tr><th>Measure</th><th className="text-right">Current period</th><th className="text-right">Comparative</th><th className="text-right">Movement</th><th className="text-right">Movement %</th></tr></thead>
+                <tbody>
+                  {[
+                    ["Revenue", managementPerformance.current.revenue, managementPerformance.comparative.revenue, managementPerformance.revenueMovement, managementPerformance.revenueMovementPercent],
+                    ["Expenses", managementPerformance.current.expenses, managementPerformance.comparative.expenses, managementPerformance.expenseMovement, managementPerformance.expenseMovementPercent],
+                    ["Net result", managementPerformance.current.netResult, managementPerformance.comparative.netResult, managementPerformance.netResultMovement, managementPerformance.netResultMovementPercent],
+                    ["Net margin", managementPerformance.current.netMarginPercent, managementPerformance.comparative.netMarginPercent, null, null]
+                  ].map(([label, current, prior, movement, movementPercent]: any) => <tr key={label}><td>{label}</td><td className="text-right">{label === "Net margin" ? (current == null ? "—" : `${fmt(current)}%`) : fmt(current)}</td><td className="text-right">{label === "Net margin" ? (prior == null ? "—" : `${fmt(prior)}%`) : fmt(prior)}</td><td className="text-right">{movement == null ? "—" : fmt(movement)}</td><td className="text-right">{movementPercent == null ? "—" : `${fmt(movementPercent)}%`}</td></tr>)}
+                </tbody>
+              </table>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
+                <div>
+                  <h3 className="font-medium mb-2">Monthly net result</h3>
+                  <table className="table-base"><thead><tr><th>Month</th><th className="text-right">Revenue</th><th className="text-right">Expenses</th><th className="text-right">Result</th></tr></thead>
+                    <tbody>{managementPerformance.current.monthlyTrend.map((m: any) => <tr key={m.year + "-" + m.month}><td>{m.year}-{String(m.month).padStart(2, "0")}</td><td className="text-right">{fmt(m.revenue)}</td><td className="text-right">{fmt(m.expenses)}</td><td className="text-right">{fmt(m.netResult)}</td></tr>)}</tbody></table>
+                </div>
+                <div>
+                  <h3 className="font-medium mb-2">GL account performance detail</h3>
+                  <table className="table-base"><thead><tr><th>Account</th><th>Type</th><th className="text-right">Amount</th></tr></thead>
+                    <tbody>{managementPerformance.current.accountBreakdown.map((line: any) => <tr key={line.accountCode}><td>{line.accountCode} — {line.accountName}</td><td>{line.accountType}</td><td className="text-right">{fmt(line.amount)}</td></tr>)}</tbody></table>
+                </div>
+              </div>
+              <p className="text-xs text-slate-500 mt-3">Current: {String(managementPerformance.current.from).slice(0, 10)} to {String(managementPerformance.current.to).slice(0, 10)} · Comparative: {String(managementPerformance.comparative.from).slice(0, 10)} to {String(managementPerformance.comparative.to).slice(0, 10)} · Current posted journals: {managementPerformance.current.postedJournalCount} · Comparative posted journals: {managementPerformance.comparative.postedJournalCount}</p>
+            </div>
+          )}
           <div className="text-xs text-slate-500">Current snapshot generated {new Date(operational.generatedAtUtc).toLocaleString()} · Monetary totals labelled {operational.functionalCurrency} are in the company's functional currency. Procurement, payroll and grant awards remain grouped by their own currencies.</div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {[

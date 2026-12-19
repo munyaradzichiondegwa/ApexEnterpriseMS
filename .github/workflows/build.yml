@@ -5,12 +5,12 @@ permissions:
 
 # Cancel superseded builds so the latest PR head gets runner capacity.
 concurrency:
-  group: apexerp-v2-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: apexerp-v3-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 on:
   push:
-    branches: [main, feature/procurement-file-governance-20261206]
+    branches: [main, feature/procurement-file-governance-20261206, feature/enterprise-module-final-verified-fix-20261218, feature/reporting-bi-full-pack-snapshots-20261218]
   pull_request:
   workflow_dispatch:
 
@@ -144,12 +144,16 @@ jobs:
           diff -u /tmp/apexerp-ef-migrations.txt /tmp/apexerp-applied-migrations.txt
           # The tenant-provisioning backfill is intentionally irreversible once access may
           # have been granted. Never force a full-chain rollback to test ordinary Down paths.
-          # Exercise the final, explicitly reversible PostGIS migration in isolation instead.
-          dotnet ef database update 20261211130000_EnforceInvoiceCompanyScopedReferences -p src/ApexERP.Infrastructure -s src/ApexERP.API
+          # Return to the last irreversible migration and exercise every later reversible migration,
+          # including PostGIS and the reporting snapshot/issuance hardening migrations.
+          rollback_target="20261211130000_EnforceInvoiceCompanyScopedReferences"
+          expected_after_rollback="$(grep -n "^$rollback_target$" /tmp/apexerp-ef-migrations.txt | cut -d: -f1)"
+          test -n "$expected_after_rollback"
+          dotnet ef database update "$rollback_target" -p src/ApexERP.Infrastructure -s src/ApexERP.API
           rolled_back="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
           postgis_after_rollback="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT count(*) FROM pg_extension WHERE extname='postgis'")"
-          echo "PostGIS and subsequent migration rollback check: history=$rolled_back expected=$((expected_migrations - 3)); extension=$postgis_after_rollback expected=0"
-          test "$rolled_back" -eq "$((expected_migrations - 3))"
+          echo "PostGIS and subsequent migration rollback check: history=$rolled_back expected=$expected_after_rollback; extension=$postgis_after_rollback expected=0"
+          test "$rolled_back" -eq "$expected_after_rollback"
           test "$postgis_after_rollback" -eq 0
           dotnet ef database update -p src/ApexERP.Infrastructure -s src/ApexERP.API
           reapplied="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"

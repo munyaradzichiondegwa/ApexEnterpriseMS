@@ -29,6 +29,8 @@ namespace ApexERP.Domain.Entities
     {
         public Guid GrantId { get; set; }
         public Guid GlAccountId { get; set; }
+        /// <summary>Optional approved cost-centre dimension; null denotes an explicitly unallocated budget.</summary>
+        public Guid? CostCentreId { get; set; }
         public int PeriodYear { get; set; }
         public int? PeriodMonth { get; set; } // null = full-year budget line
         public decimal BudgetAmount { get; set; }

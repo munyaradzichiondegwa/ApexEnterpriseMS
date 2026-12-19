@@ -142,6 +142,33 @@ public sealed class ReportingDocumentExportTests
     }
 
     [Fact]
+    public void Sealed_snapshot_pdf_and_xlsx_exports_are_byte_for_byte_reproducible()
+    {
+        var generatedAt = new DateTime(2026, 12, 18, 10, 15, 0, DateTimeKind.Utc);
+        var sheets = new[]
+        {
+            new ReportingExportSheet("Financial Position", new[]
+            {
+                ("totalAssets", "1250.50", true),
+                ("snapshotHash", new string('d', 64), false)
+            })
+        };
+        var pdfLines = new[] { ("Total assets", "1250.50"), ("Snapshot hash", new string('d', 64)) };
+
+        var firstXlsx = ReportingDocumentExportService.CreateXlsx(sheets);
+        var secondXlsx = ReportingDocumentExportService.CreateXlsx(sheets);
+        var firstPdf = ReportingDocumentExportService.CreatePdf("Financial Statements", pdfLines, generatedAt);
+        var secondPdf = ReportingDocumentExportService.CreatePdf("Financial Statements", pdfLines, generatedAt);
+
+        Assert.Equal(firstXlsx, secondXlsx);
+        Assert.Equal(firstPdf, secondPdf);
+        using var archive = new ZipArchive(new MemoryStream(firstXlsx), ZipArchiveMode.Read);
+        Assert.All(archive.Entries, entry =>
+            Assert.Equal(new DateTimeOffset(1980, 1, 1, 0, 0, 0, TimeSpan.Zero), entry.LastWriteTime));
+        Assert.Contains("Generated 2026-12-18 10:15 UTC", Encoding.ASCII.GetString(firstPdf));
+    }
+
+    [Fact]
     public void Flatten_PreservesNestedFieldsAndNumericValues()
     {
         using var document = JsonDocument.Parse("""{"balanceSheet":{"totalAssets":1250.50,"currency":"USD"},"lines":[{"code":"1000","debit":25}]}""");

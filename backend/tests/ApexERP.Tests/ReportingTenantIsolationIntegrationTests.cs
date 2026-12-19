@@ -70,4 +70,36 @@ public sealed class ReportingTenantIsolationIntegrationTests
         Assert.Equal(0m, march.Expense);
         Assert.Equal(100m, march.NetProfit);
     }
+
+
+    [PostgresFact]
+    public async Task Financial_statement_and_trend_services_reject_missing_or_reversed_periods()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Reporting validation company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var reports = new ReportingService(context);
+        var later = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc);
+        var earlier = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            reports.GetIncomeStatementAsync(companyId, later, earlier));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            reports.GetIncomeStatementAsync(companyId, default, later));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            reports.GetFinancialTrendAsync(companyId, later, earlier));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            reports.GetFinancialTrendAsync(companyId, earlier, default));
+    }
+
 }

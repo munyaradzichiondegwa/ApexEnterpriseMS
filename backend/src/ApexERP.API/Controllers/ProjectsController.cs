@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 namespace ApexERP.API.Controllers
 {
     public record SubmitTimesheetRequest(Guid EmployeeId, Guid ProjectId, Guid? TaskId, DateTime Date, decimal Hours, string? Description, decimal? BillRate = null);
+    public record AllocateTimesheetLabourRequest(Guid PayrollRunId, decimal CostAmount);
 
     [Route("api/v1/projects")]
     public class ProjectsController : ApiControllerBase
@@ -139,6 +140,28 @@ namespace ApexERP.API.Controllers
                 return Ok(ts);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("timesheets/{id}/allocate-labour")]
+        public async Task<IActionResult> AllocateTimesheetLabour(Guid id,
+            [FromBody] AllocateTimesheetLabourRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var journal = await _projects.AllocateApprovedTimesheetLabourAsync(
+                    CompanyId, id, request.PayrollRunId, request.CostAmount, UserId, ct);
+                return Ok(new
+                {
+                    journal.Id,
+                    journal.EntryNo,
+                    journal.EntryDate,
+                    journal.Source,
+                    journal.Reference,
+                    journal.Status,
+                    journal.Lines
+                });
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
     }
 }

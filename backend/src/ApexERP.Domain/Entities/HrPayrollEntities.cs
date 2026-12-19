@@ -15,6 +15,8 @@ namespace ApexERP.Domain.Entities
         public Guid? FundCentreId { get; set; }
         /// <summary>Grants & NGO (Module 15): grant this department's payroll cost is charged against.</summary>
         public Guid? GrantId { get; set; }
+        /// <summary>Optional dedicated project charged for this department's payroll cost.</summary>
+        public Guid? ProjectId { get; set; }
     }
 
     public class Employee : TenantEntity
@@ -61,6 +63,10 @@ namespace ApexERP.Domain.Entities
         public decimal AidsLevy { get; set; }
         public decimal OtherDeductions { get; set; }
         public decimal NetPay { get; set; }
+        public Guid? CostCentreId { get; set; }
+        public Guid? FundCentreId { get; set; }
+        public Guid? GrantId { get; set; }
+        public Guid? ProjectId { get; set; }
     }
 
     public class LeaveRequest : TenantEntity

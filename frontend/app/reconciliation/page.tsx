@@ -8,12 +8,12 @@ import { fmtDate, fmtMoney, today } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
 
 type Row = Record<string, any>;
-const AREAS = ["AP", "AR", "Inventory", "FixedAssets", "Payroll", "Bank"];
+const AREAS = ["AP", "AR", "Inventory", "FixedAssets", "Payroll", "PayrollStatutory", "Project", "Grant", "PublicSector", "Bank", "Tax"];
 
 export default function ReconciliationPage() {
   return (
     <AppShell>
-      <PageHeader title="Sub-ledger to General Ledger reconciliation" subtitle="Cross-module control proving that Accounts Payable, Accounts Receivable, Inventory, Fixed Assets, Payroll and Bank sub-ledgers agree with their respective General Ledger control accounts. Differences must be explained and independently signed off." />
+      <PageHeader title="Sub-ledger to General Ledger reconciliation" subtitle="Cross-module control for AP, AR, inventory, fixed assets, payroll and PAYE/NSSA; project costs and WIP; grant receipts and expenditure; public-sector fund-centre actuals and commitments; bank and VAT/WHT balances against the General Ledger. Differences must be explained and independently signed off." />
       <SubLedgers />
     </AppShell>
   );
@@ -31,7 +31,7 @@ function SubLedgers() {
       <Section title="Run reconciliations" description="Compares each sub-ledger with its control accounts in the general ledger as at the chosen date.">
         <div className="flex flex-wrap items-end gap-3">
           <TextField label="As at" type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} />
-          <button className="btn-primary" disabled={act.busy} onClick={() => act.run(async () => { await api.post("/controls/ops/reconciliations/run", { asOf }); await reload(); }, "All areas reconciled to the ledger.")}>Run all areas</button>
+          <button className="btn-primary" disabled={act.busy} onClick={() => act.run(async () => { await api.post("/controls/ops/reconciliations/run", { asOf }); await reload(); }, "Reconciliation runs completed. Review any differences and blocking exceptions.")}>Run all areas</button>
         </div>
       </Section>
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">

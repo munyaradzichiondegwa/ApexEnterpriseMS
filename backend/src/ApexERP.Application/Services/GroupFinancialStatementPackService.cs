@@ -1,0 +1,1080 @@
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace ApexERP.Application.Services;
+
+public sealed record GroupEquityAttribution(
+    decimal OpeningOwnersEquity, decimal ProfitAttributableToOwners, decimal ClosingOwnersEquity,
+    decimal OpeningNonControllingInterest, decimal ProfitAttributableToNonControllingInterests,
+    decimal ClosingNonControllingInterest, decimal ForeignCurrencyTranslationReserveAttributableToOwners,
+    decimal ForeignCurrencyTranslationReserveAttributableToNci, decimal ParentOwnerDistributions,
+    decimal NonControllingInterestDistributions, decimal NciDistributionAttributionAdjustment,
+    decimal OtherOwnersMovement, decimal OtherNciMovement);
+public sealed record GroupEquityMovementLine(string Description, decimal Amount);
+public sealed record GroupDividendDisclosure(
+    Guid CompanyId, DateTime DeclarationDate, decimal Amount, string Currency,
+    DividendRecipientClassification RecipientClassification, Guid? RecipientCompanyId, string? RecipientCompanyName,
+    decimal? PresentationAmount, decimal? AppliedRate, DateTime? RateDate, string? RateSource,
+    string? RateReference, bool HasPostedDeclaration, bool EliminatedInConsolidation);
+public sealed record GroupChangesInEquityResult(
+    DateTime PeriodStart, DateTime PeriodEnd, string PresentationCurrency,
+    decimal OpeningTotalEquity, decimal GroupProfitForPeriod, decimal ForeignCurrencyTranslationReserveMovement,
+    decimal ShareCapitalMovement, decimal ParentOwnerDistributions, decimal NonControllingInterestDistributions,
+    decimal IntraGroupDistributionsEliminated, decimal NciDistributionAttributionAdjustment,
+    decimal OtherEquityMovements, decimal ClosingTotalEquity,
+    GroupEquityAttribution OwnershipAttribution, IReadOnlyList<GroupEquityMovementLine> Movements,
+    IReadOnlyList<GroupDividendDisclosure> DividendDeclarations,
+    bool IsReconciled, decimal ReconciliationDifference, IReadOnlyList<string> ReviewExceptions);
+
+public sealed record GroupEntityNotesDisclosure(
+    Guid CompanyId, string CompanyName, string FunctionalCurrency, NotesToFinancialStatementsResult Notes);
+public sealed record GroupIntercompanyDisclosure(
+    Guid TransactionId, DateTime TransactionDate, string FromCompany, string ToCompany,
+    decimal Amount, string Currency, string Status);
+public sealed record GroupNoteRateEvidence(
+    Guid CompanyId, string CompanyName, string FromCurrency, string ToCurrency,
+    DateTime EffectiveDate, DateTime RateDate, decimal QuotedRate, decimal AppliedRate,
+    bool IsInverse, bool IsManualOverride, string RateSource, string? SourceReference);
+public sealed record GroupNoteTranslatedAmount(
+    Guid CompanyId, string CompanyName, string Schedule, string Description, string SourceCurrency,
+    DateTime EffectiveDate, string RateBasis, decimal FunctionalAmount, decimal PresentationAmount,
+    decimal AppliedRate);
+public sealed record GroupNoteConsolidatedAmount(
+    string Schedule, string Description, string PresentationCurrency,
+    decimal PresentationAmount, int ContributingEntityCount);
+public sealed record GroupNotesDisclosureResult(
+    string PresentationCurrency, IReadOnlyList<GroupEntityNotesDisclosure> EntitySchedules,
+    IReadOnlyList<GroupIntercompanyDisclosure> IntraGroupTransactions,
+    IReadOnlyList<GroupNoteTranslatedAmount> TranslatedAmounts,
+    IReadOnlyList<GroupNoteRateEvidence> RateEvidence,
+    IReadOnlyList<string> TranslationExceptions,
+    IReadOnlyList<string> ConsolidationDisclosures, bool AmountsTranslatedToPresentationCurrency)
+{
+    // Entity-level translated rows remain the audit trail. This separate aggregation is the
+    // group-presentation view and never merges unlike schedules or unlike disclosure captions.
+    public IReadOnlyList<GroupNoteConsolidatedAmount> ConsolidatedAmounts { get; init; } =
+        Array.Empty<GroupNoteConsolidatedAmount>();
+}
+
+public sealed record GroupStatementReconciliationResult(
+    bool StatementOfFinancialPositionBalanced, bool CashFlowReconciled, bool CashFlowTiesToPosition,
+    bool ChangesInEquityReconciled, bool EquityTiesToPosition, bool ProfitAttributionReconciled,
+    decimal CashFlowDifference, decimal CashToPositionDifference,
+    decimal EquityDifference, decimal EquityToPositionDifference, decimal ProfitAttributionDifference,
+    bool IsNumericallyReconciled, bool IsComplete);
+
+public sealed record GroupQualitativeDisclosureChecklistLine(
+    Guid CompanyId, string CompanyName, string Scope, string Code, string Title,
+    bool Required, string Applicability, string Status, Guid? NoteId);
+
+public sealed record GroupFinancialStatementPackResult(
+    Guid ParentCompanyId, DateTime PeriodStart, DateTime PeriodEnd, string PresentationCurrency,
+    ConsolidatedStatementOfFinancialPosition StatementOfFinancialPosition,
+    ConsolidatedIncomeStatementResult IncomeStatement,
+    GroupCashFlowStatementResult CashFlowStatement,
+    GroupChangesInEquityResult ChangesInEquity,
+    GroupNotesDisclosureResult Notes,
+    GroupStatementReconciliationResult Reconciliation,
+    IReadOnlyList<string> CompletionLimitations)
+{
+    public IReadOnlyList<GroupQualitativeDisclosureChecklistLine> QualitativeDisclosureChecklist { get; init; } =
+        Array.Empty<GroupQualitativeDisclosureChecklistLine>();
+}
+
+/// <summary>
+/// Assembles the five group-level financial statement components. Primary statements use the
+/// existing tenant-scoped consolidation engine. Entity note schedules are retained as source evidence
+/// and translated into group currency only where dated measurement, allocation and reconciliation data
+/// support the applicable IAS 21 rate; missing or inconsistent evidence keeps the pack incomplete.
+/// </summary>
+public sealed class GroupFinancialStatementPackService
+{
+    private readonly ApexErpDbContext _db;
+    private readonly ConsolidationService _consolidation;
+    private readonly GroupCashFlowStatementService _cashFlow;
+    private readonly NotesToFinancialStatementsService _notes;
+
+    public GroupFinancialStatementPackService(
+        ApexErpDbContext db, ConsolidationService consolidation,
+        GroupCashFlowStatementService cashFlow, NotesToFinancialStatementsService notes)
+    {
+        _db = db;
+        _consolidation = consolidation;
+        _cashFlow = cashFlow;
+        _notes = notes;
+    }
+
+    public async Task<GroupFinancialStatementPackResult> GetStatementPackAsync(
+        Guid parentCompanyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
+    {
+        if (parentCompanyId == Guid.Empty || periodStart == default || periodEnd == default ||
+            periodStart.Date > periodEnd.Date || (periodEnd.Date - periodStart.Date).TotalDays > 3660)
+            throw new ArgumentException("A valid group statement-pack period of no more than ten years is required.");
+
+        var income = await _consolidation.ConsolidateIncomeStatementAsync(parentCompanyId, periodStart, periodEnd, ct);
+        var closing = await _consolidation.ConsolidateAsync(parentCompanyId, periodEnd, ct);
+        var opening = await _consolidation.ConsolidateAtDateAsync(parentCompanyId, periodStart.Date.AddDays(-1), ct);
+        var cashFlow = await _cashFlow.GetStatementAsync(parentCompanyId, periodStart, periodEnd, ct);
+        var equity = await BuildChangesInEquityAsync(periodStart, periodEnd, opening, closing, income, ct);
+        var notes = await BuildGroupNotesAsync(parentCompanyId, periodStart, periodEnd,
+            closing.GroupPresentationCurrency, ct);
+        var qualitativeDisclosureChecklist = BuildQualitativeDisclosureChecklist(parentCompanyId, notes);
+
+        // Compare against the same translated, company-specific cash-account population used
+        // by consolidation. Matching on chart code alone is unsafe because legal entities may
+        // legitimately reuse a code for a non-cash account.
+        var statementCash = closing.ConsolidatedCashAndCashEquivalents;
+
+        var cashDifference = Math.Round(cashFlow.ReconciliationDifference, 6);
+        var cashToPositionDifference = Math.Round(cashFlow.CashAtEnd - statementCash, 6);
+        var equityDifference = Math.Round(equity.ReconciliationDifference, 6);
+        var closingEquity = closing.TotalGroupEquity + closing.TotalNonControllingInterest;
+        var equityToPositionDifference = Math.Round(equity.ClosingTotalEquity - closingEquity, 6);
+        var profitDifference = Math.Round(income.NetProfit -
+            income.ProfitAttributableToOwners - income.NonControllingInterestShare, 6);
+
+        var positionBalanced = closing.StatementOfFinancialPosition.IsBalanced;
+        var cashBalanced = cashDifference == 0m;
+        var cashTies = cashToPositionDifference == 0m;
+        var equityBalanced = equityDifference == 0m;
+        var equityTies = equityToPositionDifference == 0m;
+        var profitBalanced = profitDifference == 0m;
+        var numerical = positionBalanced && cashBalanced && cashTies && equityBalanced && equityTies && profitBalanced;
+
+        var limitations = new List<string>();
+        if (!notes.AmountsTranslatedToPresentationCurrency)
+        {
+            limitations.Add("Group note translation remains incomplete; untranslatable schedules and source-data reconciliation exceptions must be resolved before approval.");
+            limitations.AddRange(notes.TranslationExceptions);
+        }
+        if (cashFlow.ClassificationExceptions.Count > 0)
+            limitations.Add("Resolve all cash-flow classification exceptions before the group cash-flow statement is approved.");
+        if (income.Exceptions.Count > 0 || closing.IntercompanyExceptions.Count > 0)
+            limitations.Add("Resolve unmatched, orphaned or non-reciprocal intercompany exceptions before the group statements are approved.");
+        if (equity.ReviewExceptions.Count > 0)
+            limitations.AddRange(equity.ReviewExceptions);
+        var missingRequiredDisclosures = qualitativeDisclosureChecklist.Count(x => x.Required && x.Status == "Missing");
+        var pendingApplicabilityAssessments = qualitativeDisclosureChecklist.Count(x => !x.Required && x.Status == "Applicability review required");
+        if (missingRequiredDisclosures > 0 || pendingApplicabilityAssessments > 0)
+            limitations.Add($"Group qualitative disclosure templates have {missingRequiredDisclosures} missing required note(s) and {pendingApplicabilityAssessments} conditional applicability assessment(s) outstanding.");
+        if (cashFlow.IntercompanyCashEliminations.Count == 0)
+            limitations.Add("No matched internal cash-settlement pair was identified in the period; this does not establish that no intercompany cash activity occurred.");
+        limitations.Add("Framework-specific consolidated note matrices, approved group accounting policies and independent accounting review remain outstanding; this output is a management draft.");
+
+        var complete = numerical && notes.AmountsTranslatedToPresentationCurrency &&
+            cashFlow.ClassificationExceptions.Count == 0 && income.Exceptions.Count == 0 &&
+            closing.IntercompanyExceptions.Count == 0 && equity.ReviewExceptions.Count == 0 &&
+            limitations.Count == 0;
+        var reconciliation = new GroupStatementReconciliationResult(
+            positionBalanced, cashBalanced, cashTies, equityBalanced, equityTies, profitBalanced,
+            cashDifference, cashToPositionDifference, equityDifference, equityToPositionDifference,
+            profitDifference, numerical, complete);
+
+        return new GroupFinancialStatementPackResult(parentCompanyId, periodStart.Date, periodEnd.Date,
+            closing.GroupPresentationCurrency, closing.StatementOfFinancialPosition, income,
+            cashFlow, equity, notes, reconciliation, limitations)
+        {
+            QualitativeDisclosureChecklist = qualitativeDisclosureChecklist
+        };
+    }
+
+    private static IReadOnlyList<GroupQualitativeDisclosureChecklistLine> BuildQualitativeDisclosureChecklist(
+        Guid parentCompanyId, GroupNotesDisclosureResult notes)
+    {
+        var entityTemplates = new (string Code, string Title, bool Required, string Applicability)[]
+        {
+            ("BASIS-OF-PREPARATION", "Basis of preparation and accounting policies", true, "Required for every reporting entity"),
+            ("SIGNIFICANT-JUDGEMENTS", "Significant accounting judgements", true, "Required where management has made material judgements"),
+            ("ESTIMATION-UNCERTAINTY", "Sources of estimation uncertainty", true, "Required where estimates could materially affect carrying amounts"),
+            ("GOING-CONCERN", "Going concern assessment", true, "Required for every reporting entity"),
+            ("SUBSEQUENT-EVENTS", "Events after the reporting period", true, "Required for every reporting entity"),
+            ("COMMITMENTS", "Capital and other commitments", true, "Required for every reporting entity"),
+            ("CONTINGENCIES", "Contingent liabilities and assets", true, "Required for every reporting entity"),
+            ("RELATED-PARTIES", "Related party relationships and transactions", true, "Required for every reporting entity"),
+            ("REVENUE-DISAGGREGATION", "Revenue disaggregation and contract balances", false, "Assess against the effective revenue framework and materiality"),
+            ("LEASES", "Lease arrangements and commitments", false, "Assess whether lease arrangements exist"),
+            ("FINANCIAL-INSTRUMENTS-RISK", "Financial instrument and liquidity risk", false, "Assess financial instrument exposure and risk"),
+            ("FAIR-VALUE", "Fair value measurements and hierarchy", false, "Assess whether fair value measurements are material"),
+            ("INCOME-TAX", "Current and deferred income tax", false, "Assess under the entity's applicable tax framework"),
+            ("EMPLOYEE-BENEFITS", "Employee benefit obligations", false, "Assess defined benefit and other employee obligations"),
+            ("SEGMENTS", "Operating or service segments", false, "Assess the applicable framework's segment disclosure requirements"),
+            ("CASH-RESTRICTIONS", "Restricted and unavailable cash", false, "Assess restrictions, pledges and access limitations"),
+            ("INVENTORY", "Inventory valuation and write-downs", false, "Assess inventory balances and net realisable value"),
+            ("PPE", "Property, plant and equipment movements", false, "Assess material asset classes and measurement bases"),
+            ("PAAB-ADOPTION-REGISTER", "Zimbabwe PAAB adoption and local pronouncement precedence", false, "Required for Zimbabwe entities; record the effective local instrument and any applicable Gazette pronouncements"),
+            ("IPSAS-BUDGET-COMPARISON", "Approved budget, actual and reconciliation", false, "Assess for public-sector entities applying IPSAS 24"),
+            ("IPSAS-NON-EXCHANGE-REVENUE", "Non-exchange revenue and transfer income", false, "Assess for public-sector entities with non-exchange transactions"),
+            ("IPSAS-SERVICE-CONCESSIONS", "Service concession arrangements", false, "Assess for public-sector entities party to service concession arrangements"),
+            ("IPSAS-HERITAGE-ASSETS", "Heritage assets", false, "Assess for public-sector entities holding heritage assets"),
+
+            // Framework-specific entity disclosures are deliberately separate. The group
+            // pack does not infer the reporting framework from a chart of accounts or a
+            // company name; each item remains an applicability assessment until the entity's
+            // effective reporting profile and materiality judgement are evidenced.
+            ("IFRS-18-PRESENTATION-MPM", "IFRS 18 presentation, operating categories and MPM reconciliations", false, "IFRS entities: assess IFRS 18 effective-date applicability, operating categories, unusual items and management-defined performance measures"),
+            ("IFRS-15-REVENUE", "IFRS 15 revenue disaggregation, contract balances and obligations", false, "IFRS entities: assess material customer contracts, performance obligations and contract asset/liability movements"),
+            ("IFRS-16-LEASES", "IFRS 16 lease liabilities, right-of-use assets and maturity analysis", false, "IFRS entities: assess lease population, exemptions, variable payments and maturity disclosures"),
+            ("IFRS-7-9-FINANCIAL-INSTRUMENTS", "IFRS 7/9 financial instrument classes, ECL and liquidity/market risk", false, "IFRS entities: assess classification, impairment, hedge accounting and quantitative risk disclosures"),
+            ("IAS-12-INCOME-TAX", "IAS 12 current/deferred tax and uncertain tax positions", false, "IFRS entities: assess temporary differences, rate reconciliation and tax uncertainty"),
+            ("IAS-19-EMPLOYEE-BENEFITS", "IAS 19 employee benefits and actuarial remeasurement", false, "IFRS entities: assess defined benefit obligations, plan assets, assumptions and sensitivity"),
+            ("IFRS-3-10-BUSINESS-COMBINATIONS", "IFRS 3 business combinations and IFRS 10 control/consolidation", false, "IFRS groups: assess acquisition accounting, goodwill, NCI, structured entities and changes in control"),
+            ("IFRS-SME-GROUP-AND-NOTES", "IFRS for SMEs group reporting and Section-specific disclosures", false, "IFRS for SMEs entities: assess Sections 9, 11/12, 17, 20, 23, 28, 29, 33 and 34 under the effective edition"),
+            ("IFRS-SME-THIRD-EDITION-TRANSITION", "IFRS for SMEs third-edition transition and early-application disclosures", false, "IFRS for SMEs entities: assess effective date, transition method, permitted exceptions and early-application eligibility"),
+            ("IFRS-SME-SECTION-34", "IFRS for SMEs specialised activities", false, "IFRS for SMEs entities: assess agriculture, extractive activities and service concessions where applicable"),
+            ("US-GAAP-ASC-810-CONSOLIDATION", "ASC 810 consolidation, VIE and NCI disclosures", false, "US GAAP groups: assess voting-interest entities, variable-interest entities and consolidation conclusions"),
+            ("US-GAAP-ASC-805-BUSINESS-COMBINATIONS", "ASC 805 business combinations and goodwill disclosures", false, "US GAAP groups: assess acquisition-date recognition, measurement-period adjustments and goodwill impairment"),
+            ("US-GAAP-606-842-REVENUE-LEASES", "ASC 606 revenue and ASC 842 lease disclosures", false, "US GAAP entities: assess contract balances, disaggregation, lease maturity and expense disclosures"),
+            ("US-GAAP-740-715-TAX-BENEFITS", "ASC 740 income taxes and ASC 715 employee benefits", false, "US GAAP entities: assess uncertain tax positions, deferred tax valuation allowances and benefit-plan obligations"),
+            ("US-GAAP-820-850-FAIRVALUE-RELATEDPARTY", "ASC 820 fair value and ASC 850 related-party disclosures", false, "US GAAP entities: assess valuation hierarchy, related-party relationships and transactions"),
+            ("IPSAS-35-36-38-GROUP", "IPSAS 35/36/38 controlled entities, associates and other interests", false, "Accrual IPSAS groups: assess control, investment entities, associates, joint arrangements and interests in other entities"),
+            ("IPSAS-24-BUDGET", "IPSAS 24 original/final budget, actual and basis reconciliation", false, "IPSAS entities: assess approved budget presentation and reconciliation to financial-statement basis"),
+            ("IPSAS-CASH-BASIS-PACK", "IPSAS cash-basis statement pack, controlled entities and third-party payments", false, "Cash-basis IPSAS entities: assess cash receipts/payments, comparatives, controlled entities, third-party payments and required notes"),
+            ("IPSAS-41-FINANCIAL-INSTRUMENTS", "IPSAS 41 financial instruments and credit/liquidity risk", false, "IPSAS entities: assess classification, impairment and risk disclosures"),
+            ("IPSAS-43-LEASES", "IPSAS 43 leases and transition disclosures", false, "IPSAS entities: assess lessee/right-of-use and lessor disclosures under effective adoption dates"),
+            ("IPSAS-47-48-REVENUE-TRANSFERS", "IPSAS 47 revenue and IPSAS 48 transfer expenses", false, "IPSAS entities: assess exchange/non-exchange revenue, binding arrangements and transfer-provider obligations"),
+            ("IPSAS-39-EMPLOYEE-BENEFITS", "IPSAS 39 employee benefits and actuarial disclosures", false, "IPSAS entities: assess defined benefit, multi-employer and other long-term employee obligations"),
+            ("IPSAS-45-PPE", "IPSAS 45 property, plant and equipment", false, "IPSAS entities: assess asset classes, heritage/specialised assets, measurement and reconciliation")
+        };
+        var groupTemplates = new (string Code, string Title, bool Required, string Applicability)[]
+        {
+            ("GROUP-COMPOSITION", "Group structure, controlled entities and changes in composition", true, "Required for every consolidated group"),
+            ("CONSOLIDATION-POLICIES", "Basis of consolidation and uniform accounting policies", true, "Required for every consolidated group"),
+            ("NCI", "Non-controlling interests and ownership attribution", true, "Required for every consolidated group with non-wholly-owned interests"),
+            ("FX-TRANSLATION", "Foreign operations, functional currencies and translation reserve", true, "Required where group entities have different functional currencies"),
+            ("INTERCOMPANY-ELIMINATIONS", "Intra-group balances, transactions and unrealised profits", true, "Required for every consolidated group"),
+            ("GROUP-DIVIDENDS", "Parent, non-controlling interest and intra-group distributions", true, "Required where distributions occurred or are material"),
+            ("GROUP-IFRS10-CONTROL-NCI", "IFRS 10 control conclusions, investment entities, structured entities and NCI", false, "IFRS groups: assess control, substantive rights, de facto control, structured entities and NCI attribution"),
+            ("GROUP-IFRS3-BUSINESS-COMBINATIONS", "IFRS 3 acquisition accounting, goodwill and measurement-period disclosures", false, "IFRS groups: assess acquisitions, disposals, contingent consideration, goodwill and measurement-period adjustments"),
+            ("GROUP-IFRS-SME-SECTION9", "IFRS for SMEs Section 9 consolidated and combined financial statements", false, "IFRS for SMEs groups: assess control, consolidation exemptions and combined financial statements"),
+            ("GROUP-US-GAAP-ASC810-VIE", "ASC 810 voting-interest entities, VIEs and primary-beneficiary conclusions", false, "US GAAP groups: assess VIE identification, primary beneficiary, restrictions and NCI"),
+            ("GROUP-US-GAAP-ASC805", "ASC 805 acquisition method, goodwill and business-combination disclosures", false, "US GAAP groups: assess acquisition-date recognition, measurement-period adjustments and goodwill"),
+            ("GROUP-IPSAS35-36-37", "IPSAS 35/36/37 controlled entities, associates and joint arrangements", false, "IPSAS groups: assess control, investment entities, associates and joint arrangements"),
+            ("GROUP-IPSAS-CASH-BASIS", "IPSAS cash-basis controlled entities and third-party payments", false, "IPSAS cash-basis groups: assess controlled entities, cash receipts/payments, third-party payments and required notes")
+        };
+        var result = new List<GroupQualitativeDisclosureChecklistLine>();
+        foreach (var entity in notes.EntitySchedules)
+        {
+            foreach (var template in entityTemplates)
+            {
+                var note = entity.Notes.OtherDisclosures.FirstOrDefault(x =>
+                    x.NoteTitle.StartsWith($"[{template.Code}]", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(x.NoteBody));
+                var notApplicable = note != null &&
+                    note.NoteBody.TrimStart().StartsWith("Not applicable:", StringComparison.OrdinalIgnoreCase);
+                var status = note == null ? (template.Required ? "Missing" : "Applicability review required")
+                    : notApplicable ? "Not applicable — rationale recorded" : "Provided — management review required";
+                result.Add(new GroupQualitativeDisclosureChecklistLine(entity.CompanyId, entity.CompanyName,
+                    "Entity", template.Code, template.Title, template.Required, template.Applicability,
+                    status, note?.Id));
+            }
+            if (entity.CompanyId == parentCompanyId)
+            {
+                foreach (var template in groupTemplates)
+                {
+                    var note = entity.Notes.OtherDisclosures.FirstOrDefault(x =>
+                        x.NoteTitle.StartsWith($"[{template.Code}]", StringComparison.OrdinalIgnoreCase) &&
+                        !string.IsNullOrWhiteSpace(x.NoteBody));
+                    var notApplicable = note != null &&
+                        note.NoteBody.TrimStart().StartsWith("Not applicable:", StringComparison.OrdinalIgnoreCase);
+                    var status = note == null
+                        ? (template.Required ? "Missing" : "Applicability review required")
+                        : notApplicable ? "Not applicable — rationale recorded" : "Provided — management review required";
+                    result.Add(new GroupQualitativeDisclosureChecklistLine(entity.CompanyId, entity.CompanyName,
+                        "Group", template.Code, template.Title, template.Required,
+                        template.Applicability, status, note?.Id));
+                }
+            }
+        }
+        return result;
+    }
+
+    private async Task<GroupChangesInEquityResult> BuildChangesInEquityAsync(
+        DateTime periodStart, DateTime periodEnd, ConsolidationResult opening, ConsolidationResult closing,
+        ConsolidatedIncomeStatementResult income, CancellationToken ct)
+    {
+        var openingOwners = opening.TotalGroupEquity;
+        decimal closingOwners = closing.TotalGroupEquity;
+        var openingNci = opening.TotalNonControllingInterest;
+        decimal closingNci = closing.TotalNonControllingInterest;
+        var openingTotal = openingOwners + openingNci;
+        var closingTotal = closingOwners + closingNci;
+        static decimal Cta(ConsolidationResult value) =>
+            -value.Lines.Where(x => x.Code == "FX-CTA").Sum(x => x.ConsolidatedAmount);
+        var ctaMovement = Cta(closing) - Cta(opening);
+        // Establish the tenant-scoped group allow-list before opening cross-company reads.
+        var group = await _consolidation.GetGroupStructureAsync(closing.ParentCompanyId, ct);
+
+        using var crossTenant = _db.CrossTenantScope();
+        var parentShareCapitalIds = await _db.GlAccounts.IgnoreQueryFilters()
+            .Where(a => a.CompanyId == closing.ParentCompanyId && a.Type == GlAccountType.Equity &&
+                a.Name.Contains("Share Capital"))
+            .Select(a => a.Id).ToListAsync(ct);
+        var endExclusive = ReportingDates.EndExclusive(periodEnd);
+        var shareCapitalMovement = parentShareCapitalIds.Count == 0 ? 0m :
+            await _db.JournalLines.IgnoreQueryFilters()
+                .Where(l => parentShareCapitalIds.Contains(l.GlAccountId) &&
+                    l.JournalEntry!.CompanyId == closing.ParentCompanyId &&
+                    (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed) &&
+                    l.JournalEntry.EntryDate >= ReportingDates.StartInclusive(periodStart) &&
+                    l.JournalEntry.EntryDate < endExclusive)
+                .SumAsync(l => l.BaseCredit - l.BaseDebit, ct);
+
+        var groupIds = closing.SubsidiaryCompanyIds.Append(closing.ParentCompanyId).ToList();
+        var groupCompanies = group.ToDictionary(x => x.Id);
+        var dividendRows = await _db.DividendDeclarations.IgnoreQueryFilters()
+            .Where(x => groupIds.Contains(x.CompanyId) &&
+                x.DeclarationDate >= periodStart && x.DeclarationDate <= periodEnd)
+            .OrderBy(x => x.DeclarationDate).ThenBy(x => x.Id)
+            .ToListAsync(ct);
+        var declarationJournalIds = dividendRows.Where(x => x.DeclarationJournalEntryId.HasValue)
+            .Select(x => x.DeclarationJournalEntryId!.Value).Distinct().ToList();
+        var declarationJournals = declarationJournalIds.Count == 0
+            ? new Dictionary<Guid, JournalEntry>()
+            : await _db.JournalEntries.IgnoreQueryFilters()
+                .Where(x => declarationJournalIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+        var declarationJournalLines = new List<(Guid JournalEntryId, decimal Debit, decimal Credit, string Currency)>();
+        if (declarationJournalIds.Count > 0)
+        {
+            var lines = await _db.JournalLines.IgnoreQueryFilters()
+                .Where(x => declarationJournalIds.Contains(x.JournalEntryId))
+                .Select(x => new { x.JournalEntryId, x.Debit, x.Credit, x.Currency })
+                .ToListAsync(ct);
+            declarationJournalLines.AddRange(lines.Select(x =>
+                (x.JournalEntryId, x.Debit, x.Credit, x.Currency)));
+        }
+        var matchedIntercompanyTransactions = await _db.IntercompanyTransactions.IgnoreQueryFilters()
+            .Where(x => groupIds.Contains(x.FromCompanyId) && groupIds.Contains(x.ToCompanyId) &&
+                x.TransactionDate >= periodStart && x.TransactionDate <= periodEnd &&
+                x.Status == IntercompanyStatus.Matched &&
+                x.SourceJournalEntryId.HasValue && x.MirrorJournalEntryId.HasValue)
+            .ToListAsync(ct);
+        var dividendCurrencies = dividendRows.Select(x => x.Currency.Trim().ToUpperInvariant()).Distinct().ToList();
+        var dividendRates = await _db.ExchangeRates.IgnoreQueryFilters()
+            .Where(x => groupIds.Contains(x.CompanyId) && x.RateDate < ReportingDates.EndExclusive(periodEnd) &&
+                x.Rate > 0 && dividendCurrencies.Contains(x.FromCurrency.ToUpper()) &&
+                x.ToCurrency.ToUpper() == closing.GroupPresentationCurrency.ToUpper())
+            .ToListAsync(ct);
+        var dividendInverseRates = await _db.ExchangeRates.IgnoreQueryFilters()
+            .Where(x => groupIds.Contains(x.CompanyId) && x.RateDate < ReportingDates.EndExclusive(periodEnd) &&
+                x.Rate > 0 && x.FromCurrency.ToUpper() == closing.GroupPresentationCurrency.ToUpper() &&
+                dividendCurrencies.Contains(x.ToCurrency.ToUpper()))
+            .ToListAsync(ct);
+
+        decimal nciCtaMovement = 0m;
+        decimal parentOwnerDistributions = 0m, nciDistributions = 0m, intraGroupDistributions = 0m;
+        var review = new List<string>();
+        var dividends = new List<GroupDividendDisclosure>();
+        foreach (var dividend in dividendRows)
+        {
+            var currency = dividend.Currency.Trim().ToUpperInvariant();
+            decimal? appliedRate = null;
+            DateTime? rateDate = null;
+            string? rateSource = null, rateReference = null;
+            decimal? presentationAmount = null;
+            if (currency == closing.GroupPresentationCurrency.Trim().ToUpperInvariant())
+            {
+                appliedRate = 1m;
+                rateDate = dividend.DeclarationDate.Date;
+                rateSource = "Identity currency translation";
+                presentationAmount = dividend.Amount;
+            }
+            else
+            {
+                var direct = dividendRates.Where(x => x.CompanyId == dividend.CompanyId &&
+                    x.FromCurrency.Equals(currency, StringComparison.OrdinalIgnoreCase) &&
+                    x.ToCurrency.Equals(closing.GroupPresentationCurrency, StringComparison.OrdinalIgnoreCase));
+                var inverse = dividendInverseRates.Where(x => x.CompanyId == dividend.CompanyId &&
+                    x.FromCurrency.Equals(closing.GroupPresentationCurrency, StringComparison.OrdinalIgnoreCase) &&
+                    x.ToCurrency.Equals(currency, StringComparison.OrdinalIgnoreCase));
+                var selected = ExchangeRateResolver.SelectEffectiveRate(direct, inverse, dividend.DeclarationDate.Date);
+                if (selected == null)
+                    review.Add($"Dividend {dividend.Id} has no approved/effective {currency}/{closing.GroupPresentationCurrency} rate on or before its declaration date; no group-currency distribution was assumed.");
+                else
+                {
+                    appliedRate = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
+                    presentationAmount = dividend.Amount * appliedRate.Value;
+                    rateDate = selected.Rate.RateDate.Date;
+                    rateSource = selected.Rate.RateSource;
+                    rateReference = selected.Rate.SourceReference;
+                }
+            }
+
+            var eliminated = false;
+            var declarationLines = dividend.DeclarationJournalEntryId.HasValue
+                ? declarationJournalLines.Where(x => x.JournalEntryId == dividend.DeclarationJournalEntryId.Value).ToList()
+                : new List<(Guid JournalEntryId, decimal Debit, decimal Credit, string Currency)>();
+            var hasPostedDeclaration = dividend.DeclarationJournalEntryId.HasValue &&
+                declarationJournals.TryGetValue(dividend.DeclarationJournalEntryId.Value, out var declarationJournal) &&
+                declarationJournal.CompanyId == dividend.CompanyId &&
+                declarationJournal.Status == JournalStatus.Posted &&
+                declarationJournal.EntryDate.Date == dividend.DeclarationDate.Date &&
+                declarationLines.Count >= 2 &&
+                declarationLines.All(x => x.Currency.Equals(dividend.Currency, StringComparison.OrdinalIgnoreCase)) &&
+                Math.Abs(declarationLines.Sum(x => x.Debit) - dividend.Amount) <= 0.01m &&
+                Math.Abs(declarationLines.Sum(x => x.Credit) - dividend.Amount) <= 0.01m;
+            if (!hasPostedDeclaration)
+                review.Add($"Dividend {dividend.Id} has no matching posted declaration journal on its declaration date; it is disclosed but excluded from attributed group equity distributions.");
+            else
+            {
+                switch (dividend.RecipientClassification)
+                {
+                    case DividendRecipientClassification.ParentOwners when dividend.CompanyId == closing.ParentCompanyId:
+                        if (presentationAmount.HasValue) parentOwnerDistributions += presentationAmount.Value;
+                        break;
+                    case DividendRecipientClassification.NonControllingInterests when dividend.CompanyId != closing.ParentCompanyId:
+                        if (presentationAmount.HasValue) nciDistributions += presentationAmount.Value;
+                        break;
+                    case DividendRecipientClassification.IntraGroupCompany:
+                        if (!dividend.RecipientCompanyId.HasValue || !groupCompanies.ContainsKey(dividend.RecipientCompanyId.Value) ||
+                            dividend.RecipientCompanyId.Value == dividend.CompanyId)
+                            review.Add($"Dividend {dividend.Id} is marked intra-group but its recipient is missing, outside this consolidation group, or the declaring company itself.");
+                        else if (!matchedIntercompanyTransactions.Any(x =>
+                            x.FromCompanyId == dividend.CompanyId && x.ToCompanyId == dividend.RecipientCompanyId.Value &&
+                            x.TransactionDate.Date == dividend.DeclarationDate.Date &&
+                            (x.SourceJournalEntryId == dividend.DeclarationJournalEntryId ||
+                             x.MirrorJournalEntryId == dividend.DeclarationJournalEntryId) &&
+                            x.Amount == dividend.Amount &&
+                            x.Currency.Equals(dividend.Currency, StringComparison.OrdinalIgnoreCase)))
+                            review.Add($"Intra-group dividend {dividend.Id} has no matched, journal-linked intercompany transaction for the same recipient, date, amount and currency; it was not treated as eliminated.");
+                        else
+                        {
+                            eliminated = true;
+                            if (presentationAmount.HasValue) intraGroupDistributions += presentationAmount.Value;
+                        }
+                        break;
+                    case DividendRecipientClassification.ParentOwners:
+                        review.Add($"Dividend {dividend.Id} is classified as a parent-owner distribution but was declared by a subsidiary.");
+                        break;
+                    case DividendRecipientClassification.NonControllingInterests when dividend.CompanyId == closing.ParentCompanyId:
+                        review.Add($"Dividend {dividend.Id} is classified as an NCI distribution but was declared by the parent company.");
+                        break;
+                    default:
+                        review.Add($"Dividend {dividend.Id} has no recipient classification; it cannot be attributed between parent owners, NCI and intra-group distributions.");
+                        break;
+                }
+            }
+
+            dividends.Add(new GroupDividendDisclosure(dividend.CompanyId, dividend.DeclarationDate, dividend.Amount,
+                currency, dividend.RecipientClassification, dividend.RecipientCompanyId,
+                dividend.RecipientCompanyId.HasValue && groupCompanies.TryGetValue(dividend.RecipientCompanyId.Value, out var recipient)
+                    ? recipient.Name : null,
+                presentationAmount, appliedRate, rateDate, rateSource, rateReference, hasPostedDeclaration, eliminated));
+        }
+        // The consolidation engine allocates subsidiary net assets pro-rata. A dividend
+        // explicitly paid only to NCI must instead reduce NCI by the full distribution. Reallocate
+        // the parent's pro-rata share of that distribution from owners to NCI without changing
+        // total group equity; missing ownership evidence blocks the schedule.
+        decimal nciDistributionAttributionAdjustment = 0m;
+        foreach (var dividend in dividends.Where(x =>
+            x.RecipientClassification == DividendRecipientClassification.NonControllingInterests &&
+            x.PresentationAmount.HasValue && x.HasPostedDeclaration && x.CompanyId != closing.ParentCompanyId &&
+            x.RecipientCompanyId == null))
+        {
+            var ownership = ConsolidationService.CalculateEffectiveGroupOwnershipPercentage(
+                group, closing.ParentCompanyId, dividend.CompanyId);
+            if (!ownership.HasValue || ownership.Value < 0m || ownership.Value > 1m)
+                review.Add($"NCI dividend {dividend.CompanyId} has no valid effective parent ownership percentage for attribution.");
+            else
+                nciDistributionAttributionAdjustment += dividend.PresentationAmount!.Value * ownership.Value;
+        }
+        closingOwners += nciDistributionAttributionAdjustment;
+        closingNci -= nciDistributionAttributionAdjustment;
+
+        foreach (var subsidiary in group.Where(x => x.Id != closing.ParentCompanyId))
+        {
+            var ownership = ConsolidationService.CalculateEffectiveGroupOwnershipPercentage(
+                group, closing.ParentCompanyId, subsidiary.Id);
+            if (!ownership.HasValue || ownership.Value < 0m || ownership.Value > 1m)
+            {
+                review.Add($"Foreign-currency translation reserve attribution is unavailable for {subsidiary.Name}: effective group ownership is not defined.");
+                continue;
+            }
+            var openingCta = opening.ForeignCurrencyTranslationReserveByCompany.GetValueOrDefault(subsidiary.Id);
+            var closingCta = closing.ForeignCurrencyTranslationReserveByCompany.GetValueOrDefault(subsidiary.Id);
+            nciCtaMovement += (closingCta - openingCta) * (1m - ownership.Value);
+        }
+        var ownersCtaMovement = ctaMovement - nciCtaMovement;
+        // Do not derive "other" movements as a residual from closing equity. That makes the
+        // reconciliation tautological and can hide unrecorded or misclassified equity activity.
+        // Until a separately evidenced movement source is available for each reserve/transaction,
+        // disclose no unsupported movement and let the unexplained difference fail reconciliation.
+        const decimal otherOwners = 0m;
+        const decimal otherNci = 0m;
+        const decimal otherMovement = 0m;
+        var expectedClosingTotal = openingTotal + income.NetProfit + ctaMovement +
+            shareCapitalMovement - parentOwnerDistributions - nciDistributions;
+        var difference = Math.Round(closingTotal - expectedClosingTotal, 6);
+        if (difference != 0m)
+            review.Add($"Group equity contains {difference.ToString("0.000000", System.Globalization.CultureInfo.InvariantCulture)} {closing.GroupPresentationCurrency} of movements not supported by independently evidenced equity transactions; the schedule is not reconciled.");
+
+        var attributedCta = group.Where(x => x.Id != closing.ParentCompanyId)
+            .Sum(subsidiary => closing.ForeignCurrencyTranslationReserveByCompany.GetValueOrDefault(subsidiary.Id) -
+                opening.ForeignCurrencyTranslationReserveByCompany.GetValueOrDefault(subsidiary.Id));
+        if (Math.Abs(ctaMovement - attributedCta) > 0.01m)
+            review.Add("Entity-level translation-reserve contributions do not reconcile to the group CTA total within one cent; investigate consolidation eliminations and opening-rate evidence.");
+
+        var attribution = new GroupEquityAttribution(openingOwners, income.ProfitAttributableToOwners,
+            closingOwners, openingNci, income.NonControllingInterestShare, closingNci,
+            ownersCtaMovement, nciCtaMovement, parentOwnerDistributions, nciDistributions,
+            nciDistributionAttributionAdjustment, otherOwners, otherNci);
+        var movements = new[]
+        {
+            new GroupEquityMovementLine("Opening total group equity including NCI", openingTotal),
+            new GroupEquityMovementLine("Group profit for the period", income.NetProfit),
+            new GroupEquityMovementLine("CTA attributable to parent owners", ownersCtaMovement),
+            new GroupEquityMovementLine("CTA attributable to non-controlling interests", nciCtaMovement),
+            new GroupEquityMovementLine("Parent share capital movement", shareCapitalMovement),
+            new GroupEquityMovementLine("Distributions to parent owners", -parentOwnerDistributions),
+            new GroupEquityMovementLine("Distributions to non-controlling interests", -nciDistributions),
+            new GroupEquityMovementLine("Intra-group distributions eliminated", intraGroupDistributions),
+            new GroupEquityMovementLine("Other equity movements", otherMovement),
+            new GroupEquityMovementLine("Closing total group equity including NCI", closingTotal)
+        };
+        return new GroupChangesInEquityResult(periodStart.Date, periodEnd.Date, closing.GroupPresentationCurrency,
+            openingTotal, income.NetProfit, ctaMovement, shareCapitalMovement, parentOwnerDistributions,
+            nciDistributions, intraGroupDistributions, nciDistributionAttributionAdjustment, otherMovement, closingTotal,
+            attribution, movements, dividends, difference == 0m, difference, review);
+    }
+
+    private async Task<GroupNotesDisclosureResult> BuildGroupNotesAsync(
+        Guid parentCompanyId, DateTime periodStart, DateTime periodEnd, string presentationCurrency,
+        CancellationToken ct)
+    {
+        var group = await _consolidation.GetGroupStructureAsync(parentCompanyId, ct);
+        var groupIds = group.Select(x => x.Id).ToList();
+        var names = group.Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var companyNames = group.ToDictionary(x => x.Id, x => x.Name);
+        using var crossTenant = _db.CrossTenantScope();
+
+        var schedules = new List<GroupEntityNotesDisclosure>();
+        foreach (var company in group.OrderBy(x => x.Name))
+        {
+            var source = await _notes.GetNotesAsync(company.Id, periodStart, periodEnd, ct);
+            var externalRelatedParties = source.RelatedPartyTransactions
+                .Where(x => !names.Contains(x.CounterpartyCompanyName)).ToList();
+            schedules.Add(new GroupEntityNotesDisclosure(company.Id, company.Name,
+                company.FunctionalCurrency.Trim().ToUpperInvariant(),
+                source with { RelatedPartyTransactions = externalRelatedParties }));
+        }
+
+        var endExclusive = ReportingDates.EndExclusive(periodEnd);
+        var fxRates = await _db.ExchangeRates.IgnoreQueryFilters()
+            .Where(x => groupIds.Contains(x.CompanyId) && x.RateDate < endExclusive && x.Rate > 0m)
+            .ToListAsync(ct);
+        var translated = new List<GroupNoteTranslatedAmount>();
+        var rateEvidence = new List<GroupNoteRateEvidence>();
+        var exceptions = new List<string>();
+
+        bool TryTranslate(Guid companyId, string companyName, string sourceCurrency, DateTime effectiveDate,
+            decimal amount, string schedule, string description, string rateBasis)
+        {
+            if (amount == 0m) return true;
+            var from = sourceCurrency.Trim().ToUpperInvariant();
+            var to = presentationCurrency.Trim().ToUpperInvariant();
+            decimal rate;
+            if (from == to) rate = 1m;
+            else
+            {
+                var direct = fxRates.Where(x => x.CompanyId == companyId &&
+                    x.FromCurrency.Equals(from, StringComparison.OrdinalIgnoreCase) &&
+                    x.ToCurrency.Equals(to, StringComparison.OrdinalIgnoreCase));
+                var inverse = fxRates.Where(x => x.CompanyId == companyId &&
+                    x.FromCurrency.Equals(to, StringComparison.OrdinalIgnoreCase) &&
+                    x.ToCurrency.Equals(from, StringComparison.OrdinalIgnoreCase));
+                var selected = ExchangeRateResolver.SelectEffectiveRate(direct, inverse, effectiveDate.Date);
+                if (selected == null)
+                {
+                    exceptions.Add($"{schedule} for {companyName} ({description}) has no effective {from}/{to} exchange rate on or before {effectiveDate:yyyy-MM-dd}; the amount was not translated.");
+                    return false;
+                }
+                rate = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
+                rateEvidence.Add(new GroupNoteRateEvidence(companyId, companyName, from, to,
+                    effectiveDate.Date, selected.Rate.RateDate.Date, selected.Rate.Rate, rate,
+                    selected.IsInverse, selected.Rate.IsManualOverride, selected.Rate.RateSource,
+                    selected.Rate.SourceReference));
+            }
+
+            translated.Add(new GroupNoteTranslatedAmount(companyId, companyName, schedule, description,
+                from, effectiveDate.Date, rateBasis, amount, Math.Round(amount * rate, 6), rate));
+            return true;
+        }
+
+        foreach (var company in group)
+        {
+            var source = schedules.Single(x => x.CompanyId == company.Id).Notes;
+            var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
+
+            // Reconstruct monetary AR/AP balances as at the selected reporting date from
+            // invoice totals and dated allocations. Use each invoice's denomination and the
+            // reporting-date closing rate. If the allocation ledger does not reconcile to today's
+            // control balance, an unmodelled adjustment exists and the historical amount fails closed.
+            var receivables = await _db.ArInvoices.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == company.Id && x.InvoiceDate < endExclusive &&
+                    x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled)
+                .ToListAsync(ct);
+            var receivableJournalIds = receivables.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+            var receivablePostedJournals = await _db.JournalEntries.IgnoreQueryFilters()
+                .Where(j => j.CompanyId == company.Id && j.Status == JournalStatus.Posted &&
+                    receivableJournalIds.Contains(j.Id) && j.EntryDate < endExclusive)
+                .Select(j => j.Id).ToListAsync(ct);
+            foreach (var invoice in receivables.Where(x => !x.JournalEntryId.HasValue ||
+                !receivablePostedJournals.Contains(x.JournalEntryId.Value)))
+                exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} lacks an eligible same-company posted source journal at the reporting date; translation is excluded.");
+            receivables = receivables.Where(x => x.JournalEntryId.HasValue &&
+                receivablePostedJournals.Contains(x.JournalEntryId.Value)).ToList();
+            var receivableIds = receivables.Select(x => x.Id).ToList();
+            var arAllocationRows = new List<(Guid InvoiceId, DateTime ReceiptDate, decimal AmountApplied)>();
+            if (receivableIds.Count > 0)
+            {
+                var rows = await (
+                    from allocation in _db.ArReceiptAllocations.IgnoreQueryFilters()
+                    join receipt in _db.ArReceipts.IgnoreQueryFilters() on allocation.ArReceiptId equals receipt.Id
+                    join journal in _db.JournalEntries.IgnoreQueryFilters() on receipt.JournalEntryId equals (Guid?)journal.Id
+                    where receipt.CompanyId == company.Id && receipt.JournalEntryId.HasValue &&
+                        journal.CompanyId == company.Id && journal.Status == JournalStatus.Posted && receivableIds.Contains(allocation.ArInvoiceId)
+                    select new { allocation.ArInvoiceId, receipt.ReceiptDate, allocation.AmountApplied }
+                ).ToListAsync(ct);
+                arAllocationRows.AddRange(rows.Select(x => (x.ArInvoiceId, x.ReceiptDate, x.AmountApplied)));
+            }
+            // Do not silently discard allocations with missing or ineligible journal evidence.
+            var arAllocationCounts = await _db.ArReceiptAllocations.IgnoreQueryFilters()
+                .Where(a => receivableIds.Contains(a.ArInvoiceId))
+                .GroupBy(a => a.ArInvoiceId).Select(g => new { InvoiceId = g.Key, Count = g.Count() })
+                .ToListAsync(ct);
+            var arInvalidAllocationIds = arAllocationCounts
+                .Where(a => arAllocationRows.Count(row => row.InvoiceId == a.InvoiceId) != a.Count)
+                .Select(a => a.InvoiceId).ToHashSet();
+            var arAllocations = arAllocationRows.GroupBy(x => x.InvoiceId)
+                .ToDictionary(x => x.Key, x => x.Sum(y => y.AmountApplied));
+            foreach (var invoice in receivables)
+            {
+                if (arInvalidAllocationIds.Contains(invoice.Id))
+                {
+                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has allocations without an eligible same-company posted receipt journal; translation is excluded.");
+                    continue;
+                }
+                var allApplied = arAllocations.GetValueOrDefault(invoice.Id);
+                if (arAllocationRows.Any(x => x.InvoiceId == invoice.Id && x.AmountApplied < 0m) ||
+                    allApplied > invoice.Total || invoice.Total < 0m)
+                {
+                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has negative or excessive allocations; historical closing-rate translation requires a classified credit-note or reversal lifecycle.");
+                    continue;
+                }
+                if (Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - allApplied)) > 0.01m)
+                {
+                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has a current outstanding balance that does not reconcile to its dated receipt allocations; historical closing-rate translation is not accepted until the adjustment is classified.");
+                    continue;
+                }
+                var allocationsAtDate = arAllocationRows.Where(x =>
+                    x.InvoiceId == invoice.Id && x.ReceiptDate < endExclusive).Sum(x => x.AmountApplied);
+                var outstandingAtDate = Math.Max(0m, invoice.Total - allocationsAtDate);
+                if (outstandingAtDate > 0m)
+                    TryTranslate(company.Id, company.Name, invoice.Currency, periodEnd, outstandingAtDate,
+                        "Trade receivables ageing", invoice.InvoiceNo, "Closing rate at reporting date");
+            }
+
+            var payables = await _db.ApInvoices.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == company.Id && x.InvoiceDate < endExclusive &&
+                    x.Status != InvoiceStatus.Cancelled)
+                .ToListAsync(ct);
+            var payableJournalIds = payables.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+            var payablePostedJournals = await _db.JournalEntries.IgnoreQueryFilters()
+                .Where(j => j.CompanyId == company.Id && j.Status == JournalStatus.Posted &&
+                    payableJournalIds.Contains(j.Id) && j.EntryDate < endExclusive)
+                .Select(j => j.Id).ToListAsync(ct);
+            foreach (var invoice in payables.Where(x => !x.JournalEntryId.HasValue ||
+                !payablePostedJournals.Contains(x.JournalEntryId.Value)))
+                exceptions.Add($"AP invoice {company.Name}/{invoice.InvoiceNo} lacks an eligible same-company posted source journal at the reporting date; translation is excluded.");
+            payables = payables.Where(x => x.JournalEntryId.HasValue &&
+                payablePostedJournals.Contains(x.JournalEntryId.Value)).ToList();
+            var payableIds = payables.Select(x => x.Id).ToList();
+            var apAllocationRows = new List<(Guid InvoiceId, DateTime PaymentDate, decimal AmountApplied)>();
+            if (payableIds.Count > 0)
+            {
+                var rows = await (
+                    from allocation in _db.ApPaymentAllocations.IgnoreQueryFilters()
+                    join payment in _db.ApPayments.IgnoreQueryFilters() on allocation.ApPaymentId equals payment.Id
+                    join journal in _db.JournalEntries.IgnoreQueryFilters() on payment.JournalEntryId equals (Guid?)journal.Id
+                    where payment.CompanyId == company.Id && payment.JournalEntryId.HasValue &&
+                        journal.CompanyId == company.Id && journal.Status == JournalStatus.Posted && payableIds.Contains(allocation.ApInvoiceId)
+                    select new { allocation.ApInvoiceId, payment.PaymentDate, allocation.AmountApplied }
+                ).ToListAsync(ct);
+                apAllocationRows.AddRange(rows.Select(x => (x.ApInvoiceId, x.PaymentDate, x.AmountApplied)));
+            }
+            // Do not silently discard allocations with missing or ineligible journal evidence.
+            var apAllocationCounts = await _db.ApPaymentAllocations.IgnoreQueryFilters()
+                .Where(a => payableIds.Contains(a.ApInvoiceId))
+                .GroupBy(a => a.ApInvoiceId).Select(g => new { InvoiceId = g.Key, Count = g.Count() })
+                .ToListAsync(ct);
+            var apInvalidAllocationIds = apAllocationCounts
+                .Where(a => apAllocationRows.Count(row => row.InvoiceId == a.InvoiceId) != a.Count)
+                .Select(a => a.InvoiceId).ToHashSet();
+            var apAllocations = apAllocationRows.GroupBy(x => x.InvoiceId)
+                .ToDictionary(x => x.Key, x => x.Sum(y => y.AmountApplied));
+            foreach (var invoice in payables)
+            {
+                if (apInvalidAllocationIds.Contains(invoice.Id))
+                {
+                    exceptions.Add($"AP invoice {company.Name}/{invoice.InvoiceNo} has allocations without an eligible same-company posted payment journal; translation is excluded.");
+                    continue;
+                }
+                var allApplied = apAllocations.GetValueOrDefault(invoice.Id);
+                if (apAllocationRows.Any(x => x.InvoiceId == invoice.Id && x.AmountApplied < 0m) ||
+                    allApplied > invoice.Total || invoice.Total < 0m)
+                {
+                    exceptions.Add($"AP invoice {company.Name}/{invoice.InvoiceNo} has negative or excessive allocations; historical closing-rate translation requires a classified credit-note or reversal lifecycle.");
+                    continue;
+                }
+                if (Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - allApplied)) > 0.01m)
+                {
+                    exceptions.Add($"AP invoice {company.Name}/{invoice.InvoiceNo} has a current outstanding balance that does not reconcile to its dated payment allocations; historical closing-rate translation is not accepted until the adjustment is classified.");
+                    continue;
+                }
+                var allocationsAtDate = apAllocationRows.Where(x =>
+                    x.InvoiceId == invoice.Id && x.PaymentDate < endExclusive).Sum(x => x.AmountApplied);
+                var outstandingAtDate = Math.Max(0m, invoice.Total - allocationsAtDate);
+                if (outstandingAtDate > 0m)
+                    TryTranslate(company.Id, company.Name, invoice.Currency, periodEnd, outstandingAtDate,
+                        "Trade payables ageing", invoice.InvoiceNo, "Closing rate at reporting date");
+            }
+
+            foreach (var line in source.ShareCapital)
+                TryTranslate(company.Id, company.Name, functionalCurrency, line.Date, line.Amount,
+                    "Share capital", line.Description, "Transaction-date historical rate");
+
+            // Inventory balances are reconstructed at the selected reporting date from dated
+            // movements. FIFO retains remaining receipt layers; AVCO retains a rolling weighted
+            // average of both functional cost and historical FX translation.
+            var noteInventoryIds = source.Inventory.Select(x => x.ItemId).ToList();
+            var inventoryItems = noteInventoryIds.Count == 0 ? new List<InventoryItem>() :
+                await _db.InventoryItems.IgnoreQueryFilters()
+                    .Where(x => x.CompanyId == company.Id && noteInventoryIds.Contains(x.Id))
+                    .ToListAsync(ct);
+            var inventoryMovements = noteInventoryIds.Count == 0 ? new List<InventoryMovement>() :
+                await _db.InventoryMovements.IgnoreQueryFilters()
+                    .Where(x => x.CompanyId == company.Id && noteInventoryIds.Contains(x.InventoryItemId) &&
+                        x.MovementDate < endExclusive)
+                    .OrderBy(x => x.MovementDate).ThenBy(x => x.Id)
+                    .ToListAsync(ct);
+            foreach (var item in inventoryItems)
+            {
+                var sourceItem = source.Inventory.Single(x => x.ItemId == item.Id);
+                if (!sourceItem.MovementHistoryComplete)
+                {
+                    exceptions.Add($"Inventory movement history for {company.Name}/{item.Name} is incomplete at {periodEnd:yyyy-MM-dd}; the reporting-date balance is not translated.");
+                    continue;
+                }
+                var movements = inventoryMovements.Where(x => x.InventoryItemId == item.Id).ToList();
+                decimal quantity = 0m, functionalValue = 0m, translatedValue = 0m;
+                var translationComplete = movements.Count > 0 || sourceItem.QuantityOnHand == 0m;
+
+                if (item.ValuationMethod == ValuationMethod.FIFO)
+                {
+                    var layers = new List<(DateTime Date, decimal Quantity, decimal UnitCost)>();
+                    foreach (var movement in movements)
+                    {
+                        if (movement.Quantity > 0m)
+                            layers.Add((movement.MovementDate, movement.Quantity, movement.UnitCost));
+                        else if (movement.Quantity < 0m)
+                        {
+                            var toIssue = Math.Abs(movement.Quantity);
+                            for (var index = 0; index < layers.Count && toIssue > 0m;)
+                            {
+                                var layer = layers[index];
+                                var consumed = Math.Min(layer.Quantity, toIssue);
+                                layers[index] = (layer.Date, layer.Quantity - consumed, layer.UnitCost);
+                                toIssue -= consumed;
+                                if (layers[index].Quantity <= 0.000001m) layers.RemoveAt(index);
+                                else index++;
+                            }
+                            if (toIssue > 0.000001m)
+                            {
+                                exceptions.Add($"FIFO inventory movement history for {company.Name}/{item.Name} contains an issue without sufficient dated receipt layers.");
+                                translationComplete = false;
+                                break;
+                            }
+                        }
+                    }
+                    quantity = layers.Sum(x => x.Quantity);
+                    functionalValue = layers.Sum(x => x.Quantity * x.UnitCost);
+                    if (Math.Abs(quantity - sourceItem.QuantityOnHand) > 0.000001m ||
+                        Math.Abs(functionalValue - sourceItem.TotalValue) > 0.01m)
+                    {
+                        exceptions.Add($"FIFO inventory for {company.Name}/{item.Name} does not reconcile at {periodEnd:yyyy-MM-dd} (movement quantity/value {quantity:0.000000}/{functionalValue:0.000000}, note schedule {sourceItem.QuantityOnHand:0.000000}/{sourceItem.TotalValue:0.000000}); translation is not accepted.");
+                        translationComplete = false;
+                    }
+                    if (translationComplete)
+                    {
+                        foreach (var layer in layers)
+                            TryTranslate(company.Id, company.Name, functionalCurrency, layer.Date,
+                                layer.Quantity * layer.UnitCost, "Inventory FIFO", item.Name,
+                                "Historical FIFO cost-layer receipt-date rate");
+                    }
+                }
+                else if (item.ValuationMethod == ValuationMethod.AVCO)
+                {
+                    foreach (var movement in movements)
+                    {
+                        if (movement.Quantity > 0m)
+                        {
+                            var receiptValue = movement.Quantity * movement.UnitCost;
+                            functionalValue += receiptValue;
+                            quantity += movement.Quantity;
+                            if (TryTranslate(company.Id, company.Name, functionalCurrency, movement.MovementDate,
+                                receiptValue, "Inventory AVCO receipt", item.Name,
+                                "Receipt-date rate in rolling weighted-average cost history"))
+                                translatedValue += translated[^1].PresentationAmount;
+                            else translationComplete = false;
+                        }
+                        else if (movement.Quantity < 0m)
+                        {
+                            var issue = Math.Abs(movement.Quantity);
+                            if (quantity <= 0m || issue > quantity + 0.000001m)
+                            {
+                                exceptions.Add($"AVCO inventory movement history for {company.Name}/{item.Name} contains an issue without sufficient dated receipts.");
+                                translationComplete = false;
+                                break;
+                            }
+                            var functionalAverage = functionalValue / quantity;
+                            var translatedAverage = quantity == 0m ? 0m : translatedValue / quantity;
+                            functionalValue -= issue * functionalAverage;
+                            translatedValue -= issue * translatedAverage;
+                            quantity -= issue;
+                        }
+                    }
+                    if (Math.Abs(quantity - sourceItem.QuantityOnHand) > 0.000001m ||
+                        Math.Abs(functionalValue - sourceItem.TotalValue) > 0.01m)
+                    {
+                        exceptions.Add($"AVCO inventory for {company.Name}/{item.Name} does not reconcile at {periodEnd:yyyy-MM-dd} (movement quantity/value {quantity:0.000000}/{functionalValue:0.000000}, note schedule {sourceItem.QuantityOnHand:0.000000}/{sourceItem.TotalValue:0.000000}); translation is not accepted.");
+                        translationComplete = false;
+                    }
+                    if (translationComplete)
+                        translated.Add(new GroupNoteTranslatedAmount(company.Id, company.Name,
+                            "Inventory AVCO closing value", item.Name, functionalCurrency, periodEnd.Date,
+                            "Rolling weighted-average of dated receipt rates after matching dated issues",
+                            sourceItem.TotalValue, Math.Round(translatedValue, 6),
+                            sourceItem.TotalValue == 0m ? 1m : Math.Round(translatedValue / sourceItem.TotalValue, 12)));
+                }
+                else
+                    exceptions.Add($"Inventory for {company.Name}/{item.Name} uses {item.ValuationMethod}; no dated cost basis is available for reliable IAS 21 translation.");
+            }
+
+            // PPE non-monetary balances use historical cost or the latest fair-value measurement
+            // date, while subsequent depreciation and revaluation movements use their own dates.
+            var assets = await _db.FixedAssets.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == company.Id).ToListAsync(ct);
+            var assetIds = assets.Select(x => x.Id).ToList();
+            var revaluations = assetIds.Count == 0 ? new List<AssetRevaluation>() :
+                await _db.AssetRevaluations.IgnoreQueryFilters()
+                    .Where(x => x.CompanyId == company.Id && assetIds.Contains(x.FixedAssetId) &&
+                        x.RevaluationDate < endExclusive)
+                    .OrderBy(x => x.RevaluationDate).ToListAsync(ct);
+            var depreciation = assetIds.Count == 0 ? new List<DepreciationEntry>() :
+                await _db.DepreciationEntries.IgnoreQueryFilters()
+                    .Where(x => x.CompanyId == company.Id && assetIds.Contains(x.FixedAssetId) &&
+                        x.PeriodDate < endExclusive)
+                    .ToListAsync(ct);
+            var assetEventJournalIds = revaluations.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value)
+                .Concat(depreciation.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Distinct().ToList();
+            var assetEventJournals = assetEventJournalIds.Count == 0
+                ? new Dictionary<Guid, JournalEntry>()
+                : await _db.JournalEntries.IgnoreQueryFilters()
+                    .Where(x => assetEventJournalIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
+            bool IsPostedAssetEvent(Guid? journalId, DateTime eventDate) =>
+                journalId.HasValue && assetEventJournals.TryGetValue(journalId.Value, out var journal) &&
+                journal.CompanyId == company.Id && journal.Status == JournalStatus.Posted &&
+                journal.EntryDate.Date == eventDate.Date;
+
+            foreach (var revaluation in revaluations.Where(x => !IsPostedAssetEvent(x.JournalEntryId, x.RevaluationDate)))
+                exceptions.Add($"PPE revaluation for {company.Name}/{revaluation.FixedAssetId} lacks a matching posted journal on the measurement date; the related note schedule is not accepted.");
+            foreach (var charge in depreciation.Where(x => !IsPostedAssetEvent(x.JournalEntryId, x.PeriodDate)))
+                exceptions.Add($"PPE depreciation for {company.Name}/{charge.FixedAssetId} lacks a matching posted journal on the depreciation date; the related note schedule is not accepted.");
+
+            var ppeTranslatedLines = new List<GroupNoteTranslatedAmount>();
+            decimal derivedPpeClosing = 0m;
+            foreach (var asset in assets.Where(x => x.AcquisitionDate.Date <= periodEnd.Date &&
+                (x.DisposalDate == null || x.DisposalDate.Value.Date > periodEnd.Date)))
+            {
+                var assetRevaluations = revaluations.Where(x => x.FixedAssetId == asset.Id).ToList();
+                var latestRevaluation = assetRevaluations.LastOrDefault();
+                var assetDepreciation = depreciation.Where(x => x.FixedAssetId == asset.Id &&
+                    x.PeriodDate.Date <= periodEnd.Date &&
+                    (latestRevaluation == null || x.PeriodDate.Date > latestRevaluation.RevaluationDate.Date)).ToList();
+                if (assetRevaluations.Any(x => !IsPostedAssetEvent(x.JournalEntryId, x.RevaluationDate)) ||
+                    assetDepreciation.Any(x => !IsPostedAssetEvent(x.JournalEntryId, x.PeriodDate)))
+                    continue;
+                decimal functionalBasis;
+                decimal translatedBasis;
+                if (latestRevaluation == null)
+                {
+                    functionalBasis = asset.AcquisitionCost;
+                    if (!TryTranslate(company.Id, company.Name, functionalCurrency, asset.AcquisitionDate,
+                        asset.AcquisitionCost, "Property, plant and equipment", asset.Name,
+                        "Historical acquisition-date rate")) continue;
+                    translatedBasis = translated[^1].PresentationAmount;
+                }
+                else
+                {
+                    functionalBasis = latestRevaluation.FairValue;
+                    if (!TryTranslate(company.Id, company.Name, functionalCurrency, latestRevaluation.RevaluationDate,
+                        latestRevaluation.FairValue, "Property, plant and equipment", asset.Name,
+                        "Latest fair-value measurement-date rate")) continue;
+                    translatedBasis = translated[^1].PresentationAmount;
+                }
+
+                var assetTranslationComplete = true;
+                foreach (var charge in assetDepreciation)
+                {
+                    functionalBasis -= charge.Amount;
+                    if (!TryTranslate(company.Id, company.Name, functionalCurrency, charge.PeriodDate,
+                        -charge.Amount, "Property, plant and equipment depreciation", asset.Name,
+                        "Depreciation transaction-date rate"))
+                    {
+                        assetTranslationComplete = false;
+                        continue;
+                    }
+                    translatedBasis += translated[^1].PresentationAmount;
+                }
+
+                if (functionalBasis < asset.ResidualValue - 0.01m)
+                {
+                    exceptions.Add($"PPE carrying amount for {company.Name}/{asset.Name} falls below its residual value in the dated depreciation history; translation is not accepted.");
+                    continue;
+                }
+                if (!assetTranslationComplete) continue;
+                derivedPpeClosing += functionalBasis;
+                ppeTranslatedLines.Add(new GroupNoteTranslatedAmount(company.Id, company.Name,
+                    "Property, plant and equipment closing carrying amount", asset.Name,
+                    functionalCurrency, periodEnd.Date, latestRevaluation == null
+                        ? "Historical cost and dated depreciation rates"
+                        : "Latest fair-value measurement rate and subsequent dated depreciation rates",
+                    functionalBasis, Math.Round(translatedBasis, 6),
+                    functionalBasis == 0m ? 1m : Math.Round(translatedBasis / functionalBasis, 12)));
+            }
+
+            var sourcePpeClosing = source.PropertyPlantEquipment.Sum(x => x.ClosingNbv);
+            if (Math.Abs(derivedPpeClosing - sourcePpeClosing) > 0.01m)
+                exceptions.Add($"PPE translated carrying amount for {company.Name} does not reconcile to the reporting-date PPE note schedule (derived {derivedPpeClosing:0.000000}, schedule {sourcePpeClosing:0.000000}); the translated carrying amount is not accepted.");
+            else
+                translated.AddRange(ppeTranslatedLines);
+
+            foreach (var asset in assets)
+            {
+                if (asset.AcquisitionDate.Date >= periodStart.Date && asset.AcquisitionDate.Date <= periodEnd.Date)
+                    TryTranslate(company.Id, company.Name, functionalCurrency, asset.AcquisitionDate,
+                        asset.AcquisitionCost, "PPE additions", asset.Name,
+                        "Historical acquisition-date rate");
+                if (asset.DisposalDate.HasValue && asset.DisposalDate.Value.Date >= periodStart.Date &&
+                    asset.DisposalDate.Value.Date <= periodEnd.Date)
+                    TryTranslate(company.Id, company.Name, functionalCurrency, asset.AcquisitionDate,
+                        -asset.AcquisitionCost, "PPE disposals at historical cost", asset.Name,
+                        "Historical acquisition-date rate");
+            }
+            foreach (var revaluation in revaluations.Where(x =>
+                x.RevaluationDate.Date >= periodStart.Date && x.RevaluationDate.Date <= periodEnd.Date))
+                TryTranslate(company.Id, company.Name, functionalCurrency, revaluation.RevaluationDate,
+                    revaluation.SurplusAmount, "PPE revaluation movement", revaluation.FixedAssetId.ToString(),
+                    "Revaluation measurement-date rate");
+            foreach (var charge in depreciation.Where(x =>
+                x.PeriodDate.Date >= periodStart.Date && x.PeriodDate.Date <= periodEnd.Date))
+                TryTranslate(company.Id, company.Name, functionalCurrency, charge.PeriodDate,
+                    charge.Amount, "PPE depreciation movement", charge.FixedAssetId.ToString(),
+                    "Depreciation transaction-date rate");
+
+            // Translate segment revenue/expense from the source journal lines, not the period totals.
+            var segmentRows = await (
+                from line in _db.JournalLines.IgnoreQueryFilters()
+                join journal in _db.JournalEntries.IgnoreQueryFilters() on line.JournalEntryId equals journal.Id
+                join account in _db.GlAccounts.IgnoreQueryFilters() on line.GlAccountId equals account.Id
+                join costCentre in _db.CostCentres.IgnoreQueryFilters() on line.CostCentreId equals costCentre.Id
+                join mappedSegment in _db.Segments.IgnoreQueryFilters()
+                    on costCentre.SegmentId equals (Guid?)mappedSegment.Id into segmentMatches
+                from segment in segmentMatches.DefaultIfEmpty()
+                where journal.CompanyId == company.Id && account.CompanyId == company.Id &&
+                    costCentre.CompanyId == company.Id &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    journal.Source != JournalSource.YearEnd &&
+                    journal.EntryDate >= ReportingDates.StartInclusive(periodStart) &&
+                    journal.EntryDate < endExclusive &&
+                    (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
+                select new
+                {
+                    SegmentId = costCentre.SegmentId,
+                    SegmentName = segment == null ? null : segment.Name,
+                    SegmentCompanyId = segment == null ? (Guid?)null : segment.CompanyId,
+                    journal.EntryDate, account.Type, line.BaseDebit, line.BaseCredit
+                }
+            ).ToListAsync(ct);
+            foreach (var row in segmentRows)
+            {
+                if (!row.SegmentId.HasValue || !row.SegmentCompanyId.HasValue ||
+                    row.SegmentCompanyId.Value != company.Id || string.IsNullOrWhiteSpace(row.SegmentName))
+                {
+                    exceptions.Add($"Segment reporting for {company.Name} has a posted revenue/expense journal line assigned to a cost centre without a valid same-company segment mapping; the segment note is incomplete.");
+                    continue;
+                }
+                var signed = row.Type == GlAccountType.Income
+                    ? row.BaseCredit - row.BaseDebit
+                    : row.BaseDebit - row.BaseCredit;
+                TryTranslate(company.Id, company.Name, functionalCurrency, row.EntryDate, signed,
+                    "Segment reporting", row.SegmentName + (row.Type == GlAccountType.Income ? " revenue" : " expense"),
+                    "Underlying journal transaction-date rate");
+            }
+        }
+
+        var intercompany = await _db.IntercompanyTransactions.IgnoreQueryFilters()
+            .Where(x => groupIds.Contains(x.FromCompanyId) && groupIds.Contains(x.ToCompanyId) &&
+                x.TransactionDate >= periodStart && x.TransactionDate <= periodEnd)
+            .OrderBy(x => x.TransactionDate).ThenBy(x => x.Id)
+            .Select(x => new
+            {
+                x.Id, x.TransactionDate, x.FromCompanyId, x.ToCompanyId,
+                x.Description, x.Amount, x.Currency, x.Status
+            }).ToListAsync(ct);
+        var internalNotes = new List<GroupIntercompanyDisclosure>();
+        foreach (var item in intercompany)
+        {
+            internalNotes.Add(new GroupIntercompanyDisclosure(item.Id, item.TransactionDate,
+                companyNames.GetValueOrDefault(item.FromCompanyId, "Unknown group entity"),
+                companyNames.GetValueOrDefault(item.ToCompanyId, "Unknown group entity"),
+                item.Amount, item.Currency, item.Status.ToString()));
+            TryTranslate(item.FromCompanyId, companyNames.GetValueOrDefault(item.FromCompanyId, "Unknown group entity"),
+                item.Currency, item.TransactionDate, item.Amount, "Intra-group transaction disclosure",
+                string.IsNullOrWhiteSpace(item.Description) ? item.Id.ToString() : item.Description,
+                "Transaction-date rate");
+        }
+
+        var disclosures = new List<string>
+        {
+            "Intra-group related-party transactions are excluded from the group's external related-party schedules and are listed separately for consolidation review.",
+            "Monetary receivable/payable ageing uses the reporting-date closing rate. Share capital, segment results, related-party transactions, PPE depreciation and revaluation movements use their dated transaction/measurement rates. FIFO inventory cost layers use receipt-date historical rates.",
+            "Average/standard-cost inventory without remaining-stock cost-date allocation, PPE balances that fail asset-register reconciliation, and schedules lacking effective exchange-rate evidence remain explicit translation exceptions.",
+            "The reporting framework, group accounting policies, acquisition accounting, material judgements, commitments, contingencies and subsequent events require management completion and independent review before issue."
+        };
+        if (exceptions.Count > 0)
+            disclosures.Add("Group notes are not fully translated or complete. Review every translation exception and retain source functional-currency schedules alongside translated evidence.");
+
+        var consolidatedAmounts = translated
+            .GroupBy(x => new { x.Schedule, x.Description })
+            .Select(group => new GroupNoteConsolidatedAmount(
+                group.Key.Schedule, group.Key.Description, presentationCurrency,
+                group.Sum(x => x.PresentationAmount),
+                group.Select(x => x.CompanyId).Distinct().Count()))
+            .OrderBy(x => x.Schedule).ThenBy(x => x.Description, StringComparer.Ordinal)
+            .ToList();
+
+        return new GroupNotesDisclosureResult(presentationCurrency, schedules, internalNotes, translated,
+            rateEvidence, exceptions, disclosures, exceptions.Count == 0)
+        {
+            ConsolidatedAmounts = consolidatedAmounts
+        };
+    }
+}

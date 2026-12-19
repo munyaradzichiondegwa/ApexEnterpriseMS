@@ -130,6 +130,14 @@ public sealed class ConsolidationFxIntegrationTests
         Assert.InRange(Math.Abs(cta.ConsolidatedAmount - (50m - (100m / 1.80m))),
             0m, 0.000001m);
         Assert.Equal(0m, Math.Round(result.TotalAssets - result.TotalLiabilities - result.TotalGroupEquity, 6));
+        var statement = result.StatementOfFinancialPosition;
+        Assert.True(statement.IsBalanced);
+        Assert.Equal(0m, statement.ReconciliationDifference);
+        Assert.Equal(result.TotalAssets, statement.Assets.Sum(x => x.Amount));
+        Assert.Equal(result.TotalLiabilities, statement.Liabilities.Sum(x => x.Amount));
+        Assert.Equal(result.TotalGroupEquity, statement.Equity.Sum(x => x.Amount));
+        Assert.Equal(result.TotalGroupEquity + result.TotalNonControllingInterest, statement.TotalEquityAndNci);
+        Assert.Contains(statement.Equity, x => x.Code == "FX-CTA");
 
         var parentPeriodEvidence = Assert.Single(result.PeriodEvidence, x => x.CompanyId == parentId);
         Assert.True(parentPeriodEvidence.IsPeriodEndAligned);
@@ -241,6 +249,12 @@ public sealed class ConsolidationFxIntegrationTests
         Assert.Equal(0m, Math.Round(
             result.TotalAssets - result.TotalLiabilities - result.TotalGroupEquity -
             result.TotalNonControllingInterest, 6));
+        var statement = result.StatementOfFinancialPosition;
+        Assert.True(statement.IsBalanced);
+        Assert.Equal(44m, statement.TotalNonControllingInterest);
+        Assert.Equal(100m, statement.TotalAssets);
+        Assert.Equal(100m, statement.TotalEquityAndNci);
+        Assert.Equal(0m, statement.ReconciliationDifference);
         Assert.All(result.PeriodEvidence, evidence => Assert.True(evidence.IsGroupPeriodAligned));
     }
 

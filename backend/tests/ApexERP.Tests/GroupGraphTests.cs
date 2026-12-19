@@ -1,5 +1,11 @@
+using System.Security.Claims;
+using ApexERP.API.Controllers;
 using ApexERP.Application.Services;
 using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace ApexERP.Tests
@@ -173,4 +179,72 @@ namespace ApexERP.Tests
             Assert.NotNull(GroupGraph.ValidateStructureChange(Map(), D, D, Guid.NewGuid(), () => true));
         }
     }
+
+
+    public sealed class GroupStructureConcurrencyAcceptanceTests
+    {
+        [PostgresFact]
+        public async Task Concurrent_mutually_linked_group_moves_cannot_create_a_cycle()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var tenantId = Guid.NewGuid();
+            var companyA = Guid.NewGuid();
+            var companyB = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(null))
+            {
+                seed.CustomerOrganisations.Add(new CustomerOrganisation
+                {
+                    Id = tenantId, Name = "Concurrent group tenant", IsActive = true
+                });
+                seed.Companies.AddRange(
+                    new Company { Id = companyA, TenantId = tenantId, Name = "Group company A", IsActive = true },
+                    new Company { Id = companyB, TenantId = tenantId, Name = "Group company B", IsActive = true });
+                seed.Customers.AddRange(
+                    new Customer { CompanyId = companyA, Code = "LINK-B", Name = "Company B", LinkedCompanyId = companyB, IsActive = true },
+                    new Customer { CompanyId = companyB, Code = "LINK-A", Name = "Company A", LinkedCompanyId = companyA, IsActive = true });
+                await seed.SaveChangesAsync();
+            }
+
+            async Task<IActionResult> MoveAsync(Guid caller, Guid parent)
+            {
+                var actor = Guid.NewGuid();
+                await using var context = db.NewContext(caller, actor, tenantId);
+                var controller = new GroupController(context, null!, null!, null!, null!, null!, null!,
+                    new GroupScopeService(context), new AuditService(context));
+                controller.ControllerContext = new ControllerContext
+                {
+                    HttpContext = new DefaultHttpContext
+                    {
+                        User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                        {
+                            new Claim("company_id", caller.ToString()),
+                            new Claim("tenant_id", tenantId.ToString()),
+                            new Claim("sub", actor.ToString()),
+                            new Claim(ClaimTypes.Role, "Administrator")
+                        }, "group-concurrency-acceptance"))
+                    }
+                };
+                return await controller.UpdateGroupStructure(caller,
+                    new UpdateGroupStructureRequest(parent, 100m));
+            }
+
+            var outcomes = await Task.WhenAll(
+                MoveAsync(companyA, companyB),
+                MoveAsync(companyB, companyA));
+
+            Assert.Single(outcomes.OfType<OkObjectResult>());
+            Assert.Single(outcomes.OfType<BadRequestObjectResult>());
+
+            await using var verify = db.NewContext(null);
+            var graph = await verify.Companies.IgnoreQueryFilters()
+                .Where(x => x.TenantId == tenantId)
+                .ToDictionaryAsync(x => x.Id, x => x.ParentCompanyId);
+            Assert.False(GroupGraph.WouldCreateCycle(graph, companyA, companyB) &&
+                GroupGraph.WouldCreateCycle(graph, companyB, companyA));
+            Assert.Single(await verify.AuditLogs.IgnoreQueryFilters()
+                .Where(x => x.Action == "Group.StructureChanged").ToListAsync());
+        }
+    }
+
 }

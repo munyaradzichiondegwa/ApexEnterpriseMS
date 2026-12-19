@@ -9,7 +9,7 @@ namespace ApexERP.API.Controllers
 {
     public record CreateBomLineRequest(Guid ComponentItemId, decimal QtyPerUnit, string UnitOfMeasure, decimal ScrapFactor);
     public record CreateBomRequest(Guid FinishedItemId, DateTime EffectiveDate, decimal StandardBatchQty, List<CreateBomLineRequest> Lines);
-    public record CreateWorkOrderRequest(Guid BomHeaderId, decimal QtyToProduce, DateTime? ScheduledStart, DateTime? ScheduledEnd, Guid? CostCentreId);
+    public record CreateWorkOrderRequest(Guid BomHeaderId, decimal QtyToProduce, DateTime? ScheduledStart, DateTime? ScheduledEnd, Guid? CostCentreId, Guid? ProjectId = null);
     public record CompleteWorkOrderRequest(decimal QtyProduced, decimal LabourCost, decimal OverheadCost, DateTime Date);
 
     [Route("api/v1/manufacturing")]
@@ -140,6 +140,15 @@ namespace ApexERP.API.Controllers
             if (req.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(
                 c => c.Id == req.CostCentreId.Value && c.CompanyId == CompanyId, ct))
                 return BadRequest(new { error = "The selected cost centre does not belong to this company." });
+            if (req.ProjectId.HasValue)
+            {
+                var project = await _db.Projects.FirstOrDefaultAsync(
+                    p => p.Id == req.ProjectId.Value && p.CompanyId == CompanyId, ct);
+                if (project == null)
+                    return BadRequest(new { error = "The selected project does not belong to this company." });
+                if (project.CostCentreId.HasValue && project.CostCentreId != req.CostCentreId)
+                    return BadRequest(new { error = "The work order cost centre must match the selected project's configured cost centre." });
+            }
 
             var wo = await _db.InTransactionAsync(async token =>
             {
@@ -156,6 +165,7 @@ namespace ApexERP.API.Controllers
                     ScheduledStart = req.ScheduledStart,
                     ScheduledEnd = req.ScheduledEnd,
                     CostCentreId = req.CostCentreId,
+                    ProjectId = req.ProjectId,
                     Status = WorkOrderStatus.Draft
                 };
                 _db.WorkOrders.Add(created);
@@ -184,6 +194,13 @@ namespace ApexERP.API.Controllers
                 var wo = await _mfg.CompleteAsync(CompanyId, id, req.QtyProduced, req.LabourCost, req.OverheadCost, req.Date, ct);
                 return Ok(wo);
             }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("work-orders/{id}/wip-reconciliation")]
+        public async Task<IActionResult> GetWorkOrderWipReconciliation(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _mfg.GetWipReconciliationAsync(CompanyId, id, ct)); }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
     }

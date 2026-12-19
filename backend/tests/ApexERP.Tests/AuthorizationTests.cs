@@ -75,7 +75,7 @@ namespace ApexERP.Tests
         {
             Assert.Contains(Permissions.ReportsFrameworksManage, Permissions.Catalogue);
             Assert.True(Permissions.IsKnown(Permissions.ReportsFrameworksManage));
-            Assert.False(PermissionEvaluator.Has("[\"reports.financial.read\"]", Permissions.ReportsFrameworksManage));
+            Assert.False(PermissionEvaluator.Has(new HashSet<string> { Permissions.ReportsFinancialRead }, Permissions.ReportsExport));
             Assert.True(PermissionEvaluator.Has("[\"reports.frameworks.manage\"]", Permissions.ReportsFrameworksManage));
         }
     }
@@ -153,6 +153,63 @@ namespace ApexERP.Tests
                 .GetProperty(nameof(SaveIfrs18BusinessActivityProfileRequest.InvestsInAssetsAsMainBusinessActivity))!.PropertyType);
             Assert.Equal(typeof(bool?), typeof(SaveIfrs18BusinessActivityProfileRequest)
                 .GetProperty(nameof(SaveIfrs18BusinessActivityProfileRequest.ProvidesFinancingToCustomersAsMainBusinessActivity))!.PropertyType);
+        }
+    }
+
+    public class FinancialStatementSnapshotPermissionTests
+    {
+        [Fact]
+        public void Full_statement_snapshot_and_export_routes_have_separate_read_and_export_permissions()
+        {
+            var checks = new[]
+            {
+                ("CreateFullStatementSnapshot", Permissions.ReportsExport),
+                ("ExportFullStatementPackXlsx", Permissions.ReportsExport),
+                ("ExportFullStatementPackPdf", Permissions.ReportsExport),
+                ("GetFullStatementPack", Permissions.ReportsFinancialRead),
+                ("ListFullStatementSnapshots", Permissions.ReportsFinancialRead),
+                ("GetFullStatementSnapshot", Permissions.ReportsFinancialRead)
+            };
+
+            foreach (var (actionName, expected) in checks)
+            {
+                var method = typeof(ReportingController).GetMethod(actionName);
+                Assert.NotNull(method);
+                Assert.Equal(expected, method!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            }
+
+            Assert.False(PermissionEvaluator.Has(new HashSet<string> { Permissions.ReportsFinancialRead }, Permissions.ReportsExport));
+        }
+    }
+
+    public class ConsolidatedAndManagementReportingPermissionTests
+    {
+        [Fact]
+        public void Consolidated_statement_comparison_requires_group_consolidation_read()
+        {
+            var current = typeof(GroupController).GetMethod("GetConsolidatedStatements");
+            var comparative = typeof(GroupController).GetMethod("GetComparativeConsolidatedStatements");
+            var incomeStatement = typeof(GroupController).GetMethod("GetConsolidatedIncomeStatement");
+            Assert.NotNull(current);
+            Assert.NotNull(comparative);
+            Assert.NotNull(incomeStatement);
+            Assert.Equal(Permissions.GroupConsolidationRead,
+                current!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.GroupConsolidationRead,
+                comparative!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.GroupConsolidationRead,
+                incomeStatement!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.False(PermissionEvaluator.Has(new HashSet<string> { Permissions.ReportsFinancialRead },
+                Permissions.GroupConsolidationRead));
+        }
+
+        [Fact]
+        public void Management_performance_is_read_only_financial_reporting()
+        {
+            var method = typeof(ReportingController).GetMethod("GetManagementPerformance");
+            Assert.NotNull(method);
+            Assert.Equal(Permissions.ReportsFinancialRead,
+                method!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
         }
     }
 
@@ -644,5 +701,21 @@ namespace ApexERP.Tests
             var options = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<MvcOptions>>().Value;
             Assert.Contains(options.Filters, f => f is TypeFilterAttribute t && t.ImplementationType == typeof(TransactionalActionFilter));
         }
+
+        [Fact]
+        public void CRM_grants_tax_exceptions_and_governance_endpoints_require_their_module_permissions()
+        {
+            Assert.Contains("perm:crm.read", Policies(Find(typeof(CrmController), nameof(CrmController.GetLeads))));
+            Assert.Contains("perm:crm.write", Policies(Find(typeof(CrmController), nameof(CrmController.CreateLead))));
+            Assert.Contains("perm:grants.read", Policies(Find(typeof(GrantsController), nameof(GrantsController.GetGrants))));
+            Assert.Contains("perm:grants.write", Policies(Find(typeof(GrantsController), nameof(GrantsController.CreateGrant))));
+            Assert.Contains("perm:tax.read", Policies(Find(typeof(TaxController), nameof(TaxController.GetTaxCodes))));
+            Assert.Contains("perm:tax.write", Policies(Find(typeof(TaxController), nameof(TaxController.CreateTaxCode))));
+            Assert.Contains("perm:exceptions.read", Policies(Find(typeof(ExceptionsController), nameof(ExceptionsController.List))));
+            Assert.Contains("perm:exceptions.manage", Policies(Find(typeof(ExceptionsController), nameof(ExceptionsController.Close))));
+            Assert.Equal(Permissions.ControlsExceptionsReview,
+                Permission(Find(typeof(ControlsController), nameof(ControlsController.Review))));
+        }
     }
+
 }

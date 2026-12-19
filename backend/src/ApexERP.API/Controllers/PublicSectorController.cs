@@ -606,6 +606,14 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
         }
 
+        [HttpGet("fund-centres/{id:guid}/reconciliation")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetFundCentreReconciliation(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _publicSector.GetFundCentreReconciliationAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
         [HttpGet("fund-centres/utilization")]
         public async Task<IActionResult> GetAllUtilization([FromQuery] int year) => Ok(await _publicSector.GetAllBudgetUtilizationAsync(CompanyId, year));
 

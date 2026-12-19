@@ -1,3 +1,4 @@
+using ApexERP.Tests;
 using ApexERP.API.Controllers;
 using ApexERP.API.Services;
 using Microsoft.Extensions.Configuration;
@@ -289,6 +290,55 @@ namespace ApexERP.Tests
                     new PublicSectorService(verify, new AuditService(verify)).CommitAsync(
                         companyId, fundCentreId, validPoId, 80m, false, null, Guid.NewGuid()));
             }
+        }
+
+        [PostgresFact]
+        public async Task Procurement_goods_receipt_posts_to_GL_with_purchase_order_fund_centre()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var itemId = Guid.NewGuid();
+            var inventoryAccountId = Guid.NewGuid();
+            var grniAccountId = Guid.NewGuid();
+            var date = new DateTime(2026, 3, 15);
+
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                seed.Companies.Add(new Company { Id = companyId, Name = "Procurement GL bridge",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD" });
+                seed.AccountingPeriods.Add(new AccountingPeriod { CompanyId = companyId,
+                    Year = 2026, PeriodNo = 3, StartDate = new DateTime(2026, 3, 1),
+                    EndDate = new DateTime(2026, 3, 31) });
+                seed.FundCentres.Add(new FundCentre { Id = fundCentreId, CompanyId = companyId,
+                    Code = "VOTE-GRN", Name = "Goods receipt vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 10000m });
+                seed.GlAccounts.AddRange(
+                    new GlAccount { Id = inventoryAccountId, CompanyId = companyId, Code = "1300",
+                        Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                    new GlAccount { Id = grniAccountId, CompanyId = companyId, Code = "2100",
+                        Name = "Goods received not invoiced", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
+                seed.CompanySettings.Add(new CompanySetting { CompanyId = companyId,
+                    Key = "inventory.accounting.grniAccountId", Value = grniAccountId.ToString() });
+                seed.InventoryItems.Add(new InventoryItem { Id = itemId, CompanyId = companyId,
+                    Sku = "GRN-FUND-01", Name = "Vote-funded stock", AssetAccountId = inventoryAccountId,
+                    CogsAccountId = inventoryAccountId, QuantityOnHand = 0m, AverageCost = 0m,
+                    ValuationMethod = ValuationMethod.AVCO, IsActive = true });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
+            var audit = new AuditService(ctx);
+            var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+            var inventory = new InventoryService(ctx, gl);
+            await inventory.ReceiveAsync(companyId, itemId, null, 2m, 50m, date,
+                MovementType.GRN, "GRN-FUND-001", fundCentreId: fundCentreId);
+
+            var journal = await ctx.JournalEntries.Include(x => x.Lines)
+                .SingleAsync(x => x.Reference == "GRN-FUND-001");
+            Assert.Equal(100m, journal.Lines.Sum(x => x.BaseDebit));
+            Assert.Equal(100m, journal.Lines.Sum(x => x.BaseCredit));
+            Assert.All(journal.Lines, line => Assert.Equal(fundCentreId, line.FundCentreId));
         }
 
         [PostgresFact]
@@ -2127,6 +2177,7 @@ namespace ApexERP.Tests
             var fundCentreId = Guid.NewGuid();
             var expenseAccountId = Guid.NewGuid();
             var secondExpenseAccountId = Guid.NewGuid();
+            var actualOnlyExpenseAccountId = Guid.NewGuid();
             var costCentreId = Guid.NewGuid();
             var periodId = Guid.NewGuid();
             var actorId = Guid.NewGuid();
@@ -2140,7 +2191,7 @@ namespace ApexERP.Tests
                 seed.Companies.Add(new Company
                 {
                     Id = companyId, Name = "Dimensional Budget MDA",
-                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                    BaseCurrency = "USD", FunctionalCurrency = "USD", FiscalYearStartMonth = 1
                 });
                 seed.FundCentres.Add(new FundCentre
                 {
@@ -2150,7 +2201,8 @@ namespace ApexERP.Tests
                 });
                 seed.GlAccounts.AddRange(
                     new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "5100", Name = "Travel", SubType = "EC-TRAVEL", Type = GlAccountType.Expense, Currency = "USD" },
-                    new GlAccount { Id = secondExpenseAccountId, CompanyId = companyId, Code = "5200", Name = "Training", SubType = "EC-TRAINING", Type = GlAccountType.Expense, Currency = "USD" });
+                    new GlAccount { Id = secondExpenseAccountId, CompanyId = companyId, Code = "5200", Name = "Training", SubType = "EC-TRAINING", Type = GlAccountType.Expense, Currency = "USD" },
+                    new GlAccount { Id = actualOnlyExpenseAccountId, CompanyId = companyId, Code = "5300", Name = "Unbudgeted repairs", SubType = "EC-REPAIRS", Type = GlAccountType.Expense, Currency = "USD" });
                 seed.CostCentres.Add(new CostCentre
                 {
                     Id = costCentreId, CompanyId = companyId, Code = "CC-OPS", Name = "Operations", IsActive = true
@@ -2213,16 +2265,23 @@ namespace ApexERP.Tests
             await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             var report = await service.GetBudgetVarianceReportAsync(companyId, 2026, fundCentreId);
-            var line = Assert.Single(report);
+            var line = Assert.Single(report, x => x.CostCentreCode == "CC-OPS");
+            var unallocated = Assert.Single(report, x => x.CostCentreCode == null);
             Assert.Equal("5100", line.AccountCode);
-            Assert.Equal("CC-OPS", line.CostCentreCode);
             Assert.Equal(80m, line.ApprovedBudget);
             Assert.Equal(25m, line.PostedActuals);
             Assert.Equal(55m, line.Variance);
             Assert.Equal(68.75m, line.VariancePercent);
+            Assert.Equal("5100", unallocated.AccountCode);
+            Assert.Equal(0m, unallocated.ApprovedBudget);
+            Assert.Equal(10m, unallocated.PostedActuals);
+            Assert.Equal(-10m, unallocated.Variance);
 
             var classification = await service.GetClassificationScheduleAsync(companyId, 2026, fundCentreId);
-            var classifiedTravel = Assert.Single(classification);
+            var classifiedTravel = Assert.Single(classification, x => x.ObjectiveCode == "CC-OPS");
+            var unallocatedTravel = Assert.Single(classification, x => x.ObjectiveCode == null);
+            Assert.Equal(0m, unallocatedTravel.ApprovedBudget);
+            Assert.Equal(10m, unallocatedTravel.PostedActuals);
             Assert.Equal("VOTE-DIM", classifiedTravel.ProgrammeCode);
             Assert.Equal("EC-TRAVEL", classifiedTravel.EconomicClassificationCode);
             Assert.Equal("CC-OPS", classifiedTravel.ObjectiveCode);
@@ -2234,10 +2293,48 @@ namespace ApexERP.Tests
                 service.FinaliseBudgetAllocationApprovalAsync(companyId, pendingAllocationId, Guid.NewGuid()));
             var finalised = await service.FinaliseBudgetAllocationApprovalAsync(companyId, pendingAllocationId, approverId);
             Assert.Equal(PublicSectorBudgetAllocationStatus.Approved, finalised.Status);
+            var unbudgetedJournal = new JournalEntry
+            {
+                CompanyId = companyId, EntryNo = "JE-UNBUDGETED-REPAIRS",
+                Description = "Unbudgeted repairs", EntryDate = new DateTime(2026, 3, 20),
+                PeriodId = periodId, Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            var yearEndTransfer = new JournalEntry
+            {
+                CompanyId = companyId, EntryNo = "JE-BUDGET-YEAR-END",
+                Description = "Year-end transfer", EntryDate = new DateTime(2026, 3, 25),
+                PeriodId = periodId, Source = JournalSource.YearEnd, Status = JournalStatus.Posted
+            };
+            ctx.JournalEntries.AddRange(unbudgetedJournal, yearEndTransfer);
+            ctx.JournalLines.AddRange(
+                new JournalLine
+                {
+                    JournalEntryId = unbudgetedJournal.Id, GlAccountId = actualOnlyExpenseAccountId,
+                    Debit = 40m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 40m,
+                    FundCentreId = fundCentreId
+                },
+                new JournalLine
+                {
+                    JournalEntryId = yearEndTransfer.Id, GlAccountId = actualOnlyExpenseAccountId,
+                    Debit = 500m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 500m,
+                    FundCentreId = fundCentreId
+                });
+            await ctx.SaveChangesAsync();
             var finalReport = await service.GetBudgetVarianceReportAsync(companyId, 2026, fundCentreId);
-            Assert.Equal(2, finalReport.Count);
-            Assert.Equal(120m, finalReport.Single(x => x.AccountCode == "5200").ApprovedBudget);
-            Assert.Equal(0m, finalReport.Single(x => x.AccountCode == "5200").PostedActuals);
+            Assert.Equal(4, finalReport.Count);
+            var approvedTraining = Assert.Single(finalReport, x => x.AccountCode == "5200");
+            Assert.Equal(120m, approvedTraining.ApprovedBudget);
+            Assert.Equal(0m, approvedTraining.PostedActuals);
+            Assert.Equal(120m, approvedTraining.Variance);
+            var actualOnly = Assert.Single(finalReport, x => x.AccountCode == "5300");
+            Assert.Equal(0m, actualOnly.ApprovedBudget);
+            Assert.Equal(40m, actualOnly.PostedActuals);
+            Assert.Equal(-40m, actualOnly.Variance);
+            var finalClassification = await service.GetClassificationScheduleAsync(companyId, 2026, fundCentreId);
+            var unbudgetedClassification = Assert.Single(finalClassification,
+                x => x.EconomicClassificationCode == "EC-REPAIRS");
+            Assert.Equal(0m, unbudgetedClassification.ApprovedBudget);
+            Assert.Equal(40m, unbudgetedClassification.PostedActuals);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CreateBudgetAllocationAsync(companyId, fundCentreId, Guid.NewGuid(),
                     null, 2026, 10m, actorId));
@@ -6353,6 +6450,187 @@ namespace ApexERP.Tests
                     true, ProviderCode, digest, 128,
                     "TEST-DMS:VERIFIED:" + request.StorageEvidenceReference, "Test adapter verified the object digest."));
             }
+        }
+
+    }
+}
+
+
+namespace ApexERP.Tests
+{
+    /// <summary>Direct service-level race acceptance for original public-sector budget version allocation.</summary>
+    public sealed class PublicSectorBudgetVersionConcurrencyAcceptanceTests
+    {
+        [PostgresFact]
+        public async Task Concurrent_original_budget_submissions_create_exactly_one_original_version()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var accountId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(null))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Concurrent budget MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD", IsPublicSectorEntity = true
+                });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "VOTE-CONC",
+                    Name = "Concurrent budget vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.GlAccounts.Add(new GlAccount
+                {
+                    Id = accountId, CompanyId = companyId, Code = "5100",
+                    Name = "Operating expense", SubType = "EC-01",
+                    Type = GlAccountType.Expense, Currency = "USD", IsActive = true
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            async Task<bool> SubmitOriginalAsync()
+            {
+                await using var context = db.NewContext(companyId, Guid.NewGuid());
+                var service = new PublicSectorService(context, new AuditService(context));
+                try
+                {
+                    await service.CreateBudgetVersionAsync(companyId, 2026,
+                        PublicSectorBudgetVersionKind.Original, "USD", AccountingBasis.Accrual,
+                        "EC-01", "Concurrent budget MDA",
+                        new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                        new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                        "Appropriation Act 2026", null,
+                        new[]
+                        {
+                            new PublicSectorService.BudgetVersionLineInput(
+                                fundCentreId, accountId, null, "Operating expense", "EC-01", 100m)
+                        }, Guid.NewGuid());
+                    return true;
+                }
+                catch (InvalidOperationException)
+                {
+                    return false;
+                }
+            }
+
+            var outcomes = await Task.WhenAll(SubmitOriginalAsync(), SubmitOriginalAsync());
+            Assert.Single(outcomes.Where(x => x));
+
+            await using var verify = db.NewContext(companyId);
+            var versions = await verify.PublicSectorBudgetVersions.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId && x.FinancialYear == 2026 &&
+                    x.Kind == PublicSectorBudgetVersionKind.Original).ToListAsync();
+            var version = Assert.Single(versions);
+            Assert.Equal(1, version.VersionNumber);
+            Assert.Equal(PublicSectorBudgetVersionStatus.Draft, version.Status);
+        }
+
+        [PostgresFact]
+        public async Task IPSAS24_accrual_comparison_blocks_actual_only_GL_dimensions_outside_the_approved_budget()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var periodId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var budgetAccountId = Guid.NewGuid();
+            var actualOnlyAccountId = Guid.NewGuid();
+            var cashAccountId = Guid.NewGuid();
+            var budgetVersionId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(null))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "IPSAS 24 actual-only test entity",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+                });
+                seed.AccountingPeriods.Add(new AccountingPeriod
+                {
+                    Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 5,
+                    StartDate = new DateTime(2026, 5, 1), EndDate = new DateTime(2026, 5, 31)
+                });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "VOTE-IPSAS",
+                    Name = "IPSAS vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 100m
+                });
+                seed.GlAccounts.AddRange(
+                    new GlAccount
+                    {
+                        Id = budgetAccountId, CompanyId = companyId, Code = "6100",
+                        Name = "Budgeted expense", Type = GlAccountType.Expense,
+                        Currency = "USD", IsActive = true
+                    },
+                    new GlAccount
+                    {
+                        Id = actualOnlyAccountId, CompanyId = companyId, Code = "6199",
+                        Name = "Unbudgeted expense", Type = GlAccountType.Expense,
+                        Currency = "USD", IsActive = true
+                    },
+                    new GlAccount
+                    {
+                        Id = cashAccountId, CompanyId = companyId, Code = "1000",
+                        Name = "Operating bank", Type = GlAccountType.Asset,
+                        Currency = "USD", IsActive = true
+                    });
+                seed.PublicSectorBudgetVersions.Add(new PublicSectorBudgetVersion
+                {
+                    Id = budgetVersionId, CompanyId = companyId, FinancialYear = 2026,
+                    VersionNumber = 1, Kind = PublicSectorBudgetVersionKind.Original,
+                    Status = PublicSectorBudgetVersionStatus.Approved, Currency = "USD",
+                    AccountingBasis = AccountingBasis.Accrual,
+                    ClassificationBasis = "IPSAS economic classification",
+                    EntityScope = "Registered entity", PeriodStart = new DateTime(2026, 1, 1),
+                    PeriodEnd = new DateTime(2027, 1, 1), AuthorityReference = "AUTH-IPSAS-001",
+                    Lines = new List<PublicSectorBudgetVersionLine>
+                    {
+                        new()
+                        {
+                            Id = Guid.NewGuid(), CompanyId = companyId, BudgetVersionId = budgetVersionId,
+                            FundCentreId = fundCentreId, GlAccountId = budgetAccountId,
+                            LineNumber = 1, Description = "Budgeted programme expense",
+                            ClassificationCode = "EXP-01", Amount = 100m
+                        }
+                    }
+                });
+                var journal = new JournalEntry
+                {
+                    CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "IPSAS-ACTUAL-ONLY", EntryDate = new DateTime(2026, 5, 20),
+                    Source = JournalSource.Manual, Status = JournalStatus.Posted
+                };
+                seed.JournalEntries.Add(journal);
+                seed.JournalLines.AddRange(
+                    new JournalLine
+                    {
+                        JournalEntryId = journal.Id, GlAccountId = budgetAccountId,
+                        Debit = 60m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 60m,
+                        FundCentreId = fundCentreId
+                    },
+                    new JournalLine
+                    {
+                        JournalEntryId = journal.Id, GlAccountId = actualOnlyAccountId,
+                        Debit = 25m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 25m,
+                        FundCentreId = fundCentreId
+                    },
+                    new JournalLine
+                    {
+                        JournalEntryId = journal.Id, GlAccountId = cashAccountId,
+                        Credit = 85m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 85m
+                    });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var context = db.NewContext(companyId);
+            var service = new PublicSectorService(context, new AuditService(context));
+            var comparison = await service.GetBudgetComparisonAsync(companyId, 2026);
+            Assert.False(comparison.ComparableActualsAvailable);
+            Assert.Contains("outside the approved budget dimensions", comparison.ComparabilityMessage,
+                StringComparison.OrdinalIgnoreCase);
         }
 
     }

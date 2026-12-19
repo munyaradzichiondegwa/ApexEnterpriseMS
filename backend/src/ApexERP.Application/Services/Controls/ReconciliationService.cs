@@ -3,6 +3,7 @@ using ApexERP.Domain.Controls;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 
 namespace ApexERP.Application.Services
 {
@@ -17,12 +18,123 @@ namespace ApexERP.Application.Services
         private readonly GovernanceService _gov;
         private readonly SettingsService _settings;
         private readonly AuditService _audit;
+        private readonly ManufacturingService? _manufacturing;
         private const decimal Tolerance = 0.005m;
 
-        public ReconciliationService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, SettingsService settings, AuditService audit)
-        { _db = db; _gl = gl; _gov = gov; _settings = settings; _audit = audit; }
+        public ReconciliationService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, SettingsService settings, AuditService audit, ManufacturingService? manufacturing = null)
+        { _db = db; _gl = gl; _gov = gov; _settings = settings; _audit = audit; _manufacturing = manufacturing; }
 
-        public static readonly string[] Areas = { "AP", "AR", "Inventory", "FixedAssets", "Payroll", "Bank" };
+        public static readonly string[] Areas = { "AP", "AR", "Inventory", "FixedAssets", "Payroll", "PayrollStatutory", "Project", "Grant", "PublicSector", "Bank", "Tax" };
+
+
+        private async Task<string?> ValidateExactProjectPayrollSourceAsync(
+            Guid companyId, Timesheet timesheet, JournalEntry allocation, CancellationToken ct)
+        {
+            var evidence = await _db.AuditLogs.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.Module == "Projects" &&
+                    x.EntityType == nameof(Timesheet) && x.EntityId == timesheet.Id &&
+                    x.Action == "Project.TimesheetLabourAllocated")
+                .Select(x => x.AfterValueJson)
+                .ToListAsync(ct);
+            if (evidence.Count != 1 || string.IsNullOrWhiteSpace(evidence[0]))
+                return "the allocation has no unique immutable timesheet-to-payroll source evidence.";
+
+            Guid payrollRunId;
+            Guid journalId;
+            Guid projectId;
+            decimal allocatedAmount;
+            string currency;
+            try
+            {
+                using var document = JsonDocument.Parse(evidence[0]!);
+                var root = document.RootElement;
+                payrollRunId = root.GetProperty("payrollRunId").GetGuid();
+                journalId = root.GetProperty("journalId").GetGuid();
+                projectId = root.GetProperty("projectId").GetGuid();
+                allocatedAmount = root.GetProperty("amount").GetDecimal();
+                currency = root.GetProperty("currency").GetString() ?? string.Empty;
+            }
+            catch (Exception exception) when (exception is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+            {
+                return "the immutable timesheet allocation evidence is malformed or incomplete.";
+            }
+
+            if (journalId != allocation.Id || projectId != timesheet.ProjectId ||
+                allocatedAmount <= 0m || string.IsNullOrWhiteSpace(currency))
+                return "the immutable timesheet allocation evidence does not identify this exact journal, project and positive amount.";
+
+            var payrollRun = await _db.PayrollRuns.AsNoTracking().Include(x => x.Lines)
+                .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == payrollRunId, ct);
+            if (payrollRun == null || payrollRun.Status != PayrollRunStatus.Posted ||
+                !payrollRun.JournalEntryId.HasValue ||
+                payrollRun.PeriodYear != timesheet.Date.Year ||
+                payrollRun.PeriodMonth != timesheet.Date.Month ||
+                !string.Equals(payrollRun.Currency, currency, StringComparison.OrdinalIgnoreCase))
+                return "the referenced payroll run is missing, unposted, outside the timesheet period, or has a different currency.";
+
+            var payrollLines = payrollRun.Lines.Where(x => x.EmployeeId == timesheet.EmployeeId).ToList();
+            if (payrollLines.Count != 1)
+                return "the referenced payroll run does not contain exactly one line for the timesheet employee.";
+            var payrollLine = payrollLines[0];
+            var payrollJournal = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                .FirstOrDefaultAsync(x => x.CompanyId == companyId &&
+                    x.Id == payrollRun.JournalEntryId.Value, ct);
+            if (payrollJournal == null || payrollJournal.Source != JournalSource.Payroll ||
+                payrollJournal.Status != JournalStatus.Posted || payrollJournal.ReversalOfId.HasValue ||
+                payrollJournal.EntryDate.Year != payrollRun.PeriodYear ||
+                payrollJournal.EntryDate.Month != payrollRun.PeriodMonth ||
+                string.IsNullOrWhiteSpace(payrollJournal.Reference) ||
+                Math.Abs(payrollJournal.Lines.Sum(x => x.Debit) -
+                    payrollJournal.Lines.Sum(x => x.Credit)) > Tolerance)
+                return "the payroll run does not resolve to its exact same-company balanced posted payroll source journal.";
+
+            var salaryLines = payrollJournal.Lines.Where(x =>
+                x.Narrative == "Gross salaries expense" && x.Debit > 0m && x.Credit == 0m).ToList();
+            var employerLines = payrollJournal.Lines.Where(x =>
+                x.Narrative == "NSSA employer contribution expense" && x.Debit > 0m && x.Credit == 0m).ToList();
+            if (salaryLines.Count == 0 ||
+                Math.Abs(salaryLines.Sum(x => x.Debit) - payrollRun.Lines.Sum(x => x.GrossPay)) > Tolerance ||
+                Math.Abs(employerLines.Sum(x => x.Debit) - payrollRun.Lines.Sum(x => x.NssaEmployer)) > Tolerance ||
+                salaryLines.Concat(employerLines).Any(x =>
+                    !string.Equals(x.Currency, payrollRun.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    x.ExchangeRate <= 0m) ||
+                salaryLines.Select(x => x.ExchangeRate).Distinct().Count() != 1 ||
+                employerLines.Any(x => x.ExchangeRate != salaryLines[0].ExchangeRate))
+                return "the posted payroll source journal does not reconcile to the immutable payroll run gross salary, employer NSSA and currency/rate evidence.";
+
+            var allocationReversals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && x.ReversalOfId == allocation.Id &&
+                    x.Status == JournalStatus.Posted).ToListAsync(ct);
+            var allocationLifecycleValid =
+                allocation.Status == JournalStatus.Posted && allocationReversals.Count == 0 ||
+                allocation.Status == JournalStatus.Reversed && allocationReversals.Count == 1 &&
+                    JournalReversesExactly(allocation, allocationReversals[0]);
+            if (!allocationLifecycleValid)
+                return "the original project allocation does not have a valid, exact posted-reversal lifecycle.";
+
+            var wipDebit = allocation.Lines.Where(x =>
+                x.Narrative == "Capitalise approved project timesheet labour into WIP" &&
+                x.Debit > 0m && x.Credit == 0m).Sum(x => x.Debit);
+            var salaryReclassification = allocation.Lines.Where(x =>
+                x.Narrative == "Project labour allocation - salary reclassification")
+                .Sum(x => x.Credit);
+            var employerReclassification = allocation.Lines.Where(x =>
+                x.Narrative == "Project labour allocation - employer contribution reclassification")
+                .Sum(x => x.Credit);
+            var employeeLabourCost = payrollLine.GrossPay + payrollLine.NssaEmployer;
+            if (employeeLabourCost <= 0m)
+                return "the employee payroll line has no positive gross salary plus employer NSSA cost to allocate.";
+            var expectedSalaryAllocation = Math.Round(
+                allocatedAmount * payrollLine.GrossPay / employeeLabourCost, 6, MidpointRounding.AwayFromZero);
+            var expectedEmployerAllocation = allocatedAmount - expectedSalaryAllocation;
+            if (Math.Abs(wipDebit - allocatedAmount) > Tolerance ||
+                Math.Abs(salaryReclassification - expectedSalaryAllocation) > Tolerance ||
+                Math.Abs(employerReclassification - expectedEmployerAllocation) > Tolerance ||
+                allocatedAmount > employeeLabourCost + Tolerance)
+                return "the allocation amount or salary/employer-NSSA split does not tie to the exact WIP debit and original employee payroll-line proportions.";
+
+            return null;
+        }
 
         // ---------------------------------------------------------------------------------------------
         // GL balance helper
@@ -30,8 +142,9 @@ namespace ApexERP.Application.Services
         public async Task<decimal> GlDebitBalanceAsync(Guid companyId, IReadOnlyCollection<Guid> accountIds, DateTime asOf, CancellationToken ct = default)
         {
             if (accountIds.Count == 0) return 0m;
+            var endExclusive = ReportingDates.EndExclusive(asOf);
             var lines = _db.JournalEntries
-                .Where(j => j.CompanyId == companyId && (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed) && j.EntryDate <= asOf)
+                .Where(j => j.CompanyId == companyId && (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed) && j.EntryDate < endExclusive)
                 .SelectMany(j => j.Lines).Where(l => accountIds.Contains(l.GlAccountId));
             var d = await lines.SumAsync(l => (decimal?)l.BaseDebit, ct) ?? 0m;
             var c = await lines.SumAsync(l => (decimal?)l.BaseCredit, ct) ?? 0m;
@@ -43,8 +156,24 @@ namespace ApexERP.Application.Services
         {
             var configured = await _settings.GetAsync(companyId, $"recon.{area.ToLowerInvariant()}.accounts", ct);
             if (!string.IsNullOrWhiteSpace(configured))
-                return configured.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(Guid.Parse).ToList();
-            var q = _db.JournalEntries.Where(j => j.CompanyId == companyId && j.Source == source && j.Status != JournalStatus.Draft).SelectMany(j => j.Lines);
+            {
+                var configuredIds = new List<Guid>();
+                foreach (var token in configured.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (!Guid.TryParse(token, out var id) || id == Guid.Empty)
+                        throw new InvalidOperationException($"The configured {area} control-account list contains an invalid account ID.");
+                    if (!configuredIds.Contains(id)) configuredIds.Add(id);
+                }
+                var configuredAccounts = await _db.GlAccounts
+                    .Where(a => a.CompanyId == companyId && configuredIds.Contains(a.Id))
+                    .Select(a => new { a.Id, a.Type, a.IsActive }).ToListAsync(ct);
+                if (configuredAccounts.Count != configuredIds.Count ||
+                    configuredAccounts.Any(a => a.Type != type || !a.IsActive))
+                    throw new InvalidOperationException($"Every configured {area} control account must be active, belong to this company and have account type {type}.");
+                return configuredIds;
+            }
+            var q = _db.JournalEntries.Where(j => j.CompanyId == companyId && j.Source == source &&
+                (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed)).SelectMany(j => j.Lines);
             q = creditSide ? q.Where(l => l.BaseCredit > 0) : q.Where(l => l.BaseDebit > 0);
             var typed = _db.GlAccounts.Where(a => a.CompanyId == companyId && a.Type == type).Select(a => a.Id);
             var top = await q.Where(l => typed.Contains(l.GlAccountId)).GroupBy(l => l.GlAccountId).Select(g => new { g.Key, N = g.Count() }).OrderByDescending(x => x.N).Take(1).ToListAsync(ct);
@@ -54,6 +183,348 @@ namespace ApexERP.Application.Services
         // ---------------------------------------------------------------------------------------------
         // Runs
         // ---------------------------------------------------------------------------------------------
+        private static bool IsBalancedPostedSourceJournal(JournalEntry journal) =>
+            journal.Lines.Count >= 2 &&
+            Math.Abs(journal.Lines.Sum(line => line.Debit) - journal.Lines.Sum(line => line.Credit)) <= Tolerance &&
+            Math.Abs(journal.Lines.Sum(line => line.BaseDebit) - journal.Lines.Sum(line => line.BaseCredit)) <= Tolerance &&
+            journal.Lines.All(line => line.Debit >= 0m && line.Credit >= 0m &&
+                line.BaseDebit >= 0m && line.BaseCredit >= 0m &&
+                !(line.Debit > 0m && line.Credit > 0m) &&
+                !(line.BaseDebit > 0m && line.BaseCredit > 0m));
+
+        private static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal)
+        {
+            if (original.CompanyId != reversal.CompanyId || original.Status != JournalStatus.Reversed ||
+                reversal.Status != JournalStatus.Posted || reversal.ReversalOfId != original.Id ||
+                original.Source != reversal.Source || original.Reference != reversal.Reference ||
+                original.Lines.Count < 2 || original.Lines.Count != reversal.Lines.Count)
+                return false;
+            var remaining = reversal.Lines.ToList();
+            foreach (var source in original.Lines)
+            {
+                var matches = remaining.Where(candidate =>
+                    candidate.GlAccountId == source.GlAccountId &&
+                    candidate.Debit == source.Credit && candidate.Credit == source.Debit &&
+                    candidate.BaseDebit == source.BaseCredit && candidate.BaseCredit == source.BaseDebit &&
+                    string.Equals(candidate.Currency, source.Currency, StringComparison.OrdinalIgnoreCase) &&
+                    candidate.ExchangeRate == source.ExchangeRate &&
+                    candidate.CostCentreId == source.CostCentreId &&
+                    candidate.FundCentreId == source.FundCentreId &&
+                    candidate.GrantId == source.GrantId &&
+                    candidate.TaxCodeId == source.TaxCodeId &&
+                    candidate.ProjectId == source.ProjectId).ToList();
+                if (matches.Count != 1) return false;
+                remaining.Remove(matches[0]);
+            }
+            return remaining.Count == 0 &&
+                IsBalancedPostedSourceJournal(original) && IsBalancedPostedSourceJournal(reversal);
+        }
+
+        private static bool HasExactFundCentreInvoiceMovement(
+            JournalEntry journal, Guid fundCentreId, ApInvoice invoice, decimal expectedBaseAmount)
+        {
+            if (invoice.ExchangeRate <= 0m || string.IsNullOrWhiteSpace(invoice.Currency) ||
+                !IsBalancedPostedSourceJournal(journal))
+                return false;
+            var tagged = journal.Lines.Where(line => line.FundCentreId == fundCentreId).ToList();
+            return tagged.Count > 0 &&
+                tagged.All(line => line.Debit > 0m && line.Credit == 0m &&
+                    line.BaseDebit > 0m && line.BaseCredit == 0m &&
+                    string.Equals(line.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) &&
+                    line.ExchangeRate == invoice.ExchangeRate &&
+                    Math.Abs(line.BaseDebit - line.Debit * invoice.ExchangeRate) <= Tolerance) &&
+                Math.Abs(tagged.Sum(line => line.BaseDebit) - expectedBaseAmount) <= Tolerance;
+        }
+
+        private static bool GrantJournalReversesExactly(JournalEntry original, JournalEntry reversal)
+        {
+            if (reversal.CompanyId != original.CompanyId ||
+                reversal.ReversalOfId != original.Id ||
+                reversal.Status != JournalStatus.Posted ||
+                original.Status != JournalStatus.Reversed ||
+                string.IsNullOrWhiteSpace(reversal.Reference))
+                return false;
+
+            if (original.Lines.Count == 0 || original.Lines.Count != reversal.Lines.Count ||
+                !original.Lines.Any(line => line.GrantId.HasValue))
+                return false;
+
+            // A grant reversal must reverse the complete source journal, not merely its
+            // grant-tagged subset. Otherwise balanced, untagged additions could be hidden
+            // inside an otherwise matching grant reversal.
+            var remaining = reversal.Lines.ToList();
+            foreach (var source in original.Lines)
+            {
+                var matches = remaining.Where(candidate =>
+                    candidate.GlAccountId == source.GlAccountId &&
+                    candidate.Debit == source.Credit && candidate.Credit == source.Debit &&
+                    candidate.BaseDebit == source.BaseCredit && candidate.BaseCredit == source.BaseDebit &&
+                    string.Equals(candidate.Currency, source.Currency, StringComparison.OrdinalIgnoreCase) &&
+                    candidate.ExchangeRate == source.ExchangeRate &&
+                    candidate.CostCentreId == source.CostCentreId &&
+                    candidate.FundCentreId == source.FundCentreId &&
+                    candidate.GrantId == source.GrantId &&
+                    candidate.TaxCodeId == source.TaxCodeId &&
+                    candidate.ProjectId == source.ProjectId).ToList();
+                if (matches.Count != 1)
+                    return false;
+                remaining.Remove(matches[0]);
+            }
+
+            return remaining.Count == 0 &&
+                Math.Abs(reversal.Lines.Sum(line => line.Debit) - original.Lines.Sum(line => line.Credit)) <= Tolerance &&
+                Math.Abs(reversal.Lines.Sum(line => line.Credit) - original.Lines.Sum(line => line.Debit)) <= Tolerance;
+        }
+
+        private async Task<string?> ValidatePayrollStatutoryFilingEvidenceAsync(
+            Guid companyId, DateTime asOf, CancellationToken ct)
+        {
+            var endExclusive = ReportingDates.EndExclusive(asOf);
+            var events = await _db.AuditLogs.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.Module == "Payroll" &&
+                    x.EntityType == "PayrollStatutoryReturn" &&
+                    x.Timestamp < endExclusive &&
+                    (x.Action == "PayrollStatutoryReturn.Prepared" ||
+                     x.Action == "PayrollStatutoryReturn.Submitted" ||
+                     x.Action == "PayrollStatutoryReturn.Acknowledged" ||
+                     x.Action == "PayrollStatutoryReturn.Rejected" ||
+                     x.Action == "PayrollStatutoryReturn.PaymentConfirmed"))
+                .OrderBy(x => x.Timestamp).ToListAsync(ct);
+
+            var prepared = events.Where(x => x.Action == "PayrollStatutoryReturn.Prepared").ToList();
+            if (prepared.Count == 0)
+                return "No prepared statutory return evidence exists for the posted payroll population.";
+            foreach (var filing in prepared)
+            {
+                if (!TryReadJson(filing.AfterValueJson, out var snapshot))
+                    return "The prepared filing JSON is malformed.";
+
+                if (!TryReadGuid(snapshot, "FilingId", out var filingId) || filingId != filing.EntityId ||
+                    !TryReadGuid(snapshot, "CompanyId", out var snapshotCompanyId) || snapshotCompanyId != companyId ||
+                    !TryReadInt(snapshot, "Year", out var year) ||
+                    !TryReadInt(snapshot, "Month", out var month) || month is < 1 or > 12 ||
+                    !TryReadString(snapshot, "Currency", out var currency) || currency.Length != 3 ||
+                    !TryReadDecimal(snapshot, "Paye", out var paye) ||
+                    !TryReadDecimal(snapshot, "NssaEmployee", out var nssaEmployee) ||
+                    !TryReadDecimal(snapshot, "NssaEmployer", out var nssaEmployer) ||
+                    !TryReadDecimal(snapshot, "AidsLevy", out var aidsLevy) ||
+                    !TryReadGuidArray(snapshot, "PayrollRunIds", out var payrollRunIds) ||
+                    payrollRunIds.Count == 0 || payrollRunIds.Distinct().Count() != payrollRunIds.Count ||
+                    !TryReadInt(snapshot, "EmployeeCount", out var employeeCount) ||
+                    !TryReadDecimal(snapshot, "GrossPayroll", out var grossPayroll) ||
+                    !TryReadDecimal(snapshot, "TotalLiability", out var totalLiability) ||
+                    !TryReadDecimal(snapshot, "YtdGrossPayroll", out var ytdGrossPayroll) ||
+                    !TryReadDecimal(snapshot, "YtdPaye", out var ytdPaye) ||
+                    !TryReadDecimal(snapshot, "YtdNssaEmployee", out var ytdNssaEmployee) ||
+                    !TryReadDecimal(snapshot, "YtdNssaEmployer", out var ytdNssaEmployer) ||
+                    !TryReadDecimal(snapshot, "YtdAidsLevy", out var ytdAidsLevy) ||
+                    !TryReadDecimal(snapshot, "YtdTotalLiability", out var ytdTotalLiability) ||
+                    paye < 0m || nssaEmployee < 0m || nssaEmployer < 0m || aidsLevy < 0m ||
+                    employeeCount <= 0 || grossPayroll < 0m || totalLiability < 0m ||
+                    year > asOf.Year || (year == asOf.Year && month > asOf.Month))
+                    return "The prepared filing snapshot metadata, amounts, period or payroll-run IDs are invalid.";
+
+                // Rebuild the frozen filing figures from the exact same-company posted payroll
+                // runs. A valid hash alone proves immutability, not that the snapshot matches
+                // the payroll source population or that later runs have not made it stale.
+                var sourceRuns = await _db.PayrollRuns.AsNoTracking().Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && payrollRunIds.Contains(x.Id))
+                    .ToListAsync(ct);
+                if (sourceRuns.Count != payrollRunIds.Count ||
+                    sourceRuns.Any(x => x.Status != PayrollRunStatus.Posted ||
+                        x.PeriodYear != year || x.PeriodMonth != month ||
+                        !string.Equals(x.Currency, currency, StringComparison.OrdinalIgnoreCase) ||
+                        !x.JournalEntryId.HasValue))
+                    return "The filing payroll-run IDs do not resolve to the exact same-company posted payroll population.";
+                var currentPeriodRunIds = await _db.PayrollRuns.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && x.PeriodYear == year &&
+                        x.PeriodMonth == month && x.Currency == currency &&
+                        x.Status == PayrollRunStatus.Posted)
+                    .Select(x => x.Id).ToListAsync(ct);
+                if (!currentPeriodRunIds.ToHashSet().SetEquals(payrollRunIds))
+                    return "The filing omits a posted payroll run or includes a run from another period or currency.";
+                var currentLines = sourceRuns.SelectMany(x => x.Lines).ToList();
+                var sourceEmployeeCount = currentLines.Select(x => x.EmployeeId).Distinct().Count();
+                if (sourceEmployeeCount != employeeCount ||
+                    Math.Abs(currentLines.Sum(x => x.GrossPay) - grossPayroll) > Tolerance ||
+                    Math.Abs(currentLines.Sum(x => x.Paye) - paye) > Tolerance ||
+                    Math.Abs(currentLines.Sum(x => x.NssaEmployee) - nssaEmployee) > Tolerance ||
+                    Math.Abs(currentLines.Sum(x => x.NssaEmployer) - nssaEmployer) > Tolerance ||
+                    Math.Abs(currentLines.Sum(x => x.AidsLevy) - aidsLevy) > Tolerance ||
+                    Math.Abs(currentLines.Sum(x => x.Paye + x.NssaEmployee + x.NssaEmployer + x.AidsLevy) - totalLiability) > Tolerance)
+                    return "The prepared filing totals do not match the posted payroll-run lines.";
+
+                var ytdRuns = await _db.PayrollRuns.AsNoTracking().Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && x.PeriodYear == year &&
+                        x.PeriodMonth <= month && x.Currency == currency &&
+                        x.Status == PayrollRunStatus.Posted)
+                    .ToListAsync(ct);
+                if (ytdRuns.Any(x => !x.JournalEntryId.HasValue))
+                    return "The year-to-date filing totals do not match the posted payroll-run population.";
+                var ytdLines = ytdRuns.SelectMany(x => x.Lines).ToList();
+                if (Math.Abs(ytdLines.Sum(x => x.GrossPay) - ytdGrossPayroll) > Tolerance ||
+                    Math.Abs(ytdLines.Sum(x => x.Paye) - ytdPaye) > Tolerance ||
+                    Math.Abs(ytdLines.Sum(x => x.NssaEmployee) - ytdNssaEmployee) > Tolerance ||
+                    Math.Abs(ytdLines.Sum(x => x.NssaEmployer) - ytdNssaEmployer) > Tolerance ||
+                    Math.Abs(ytdLines.Sum(x => x.AidsLevy) - ytdAidsLevy) > Tolerance ||
+                    Math.Abs(ytdLines.Sum(x => x.Paye + x.NssaEmployee + x.NssaEmployer + x.AidsLevy) - ytdTotalLiability) > Tolerance)
+                    return "The prepared filing maps multiple payroll runs to one journal.";
+
+                var payrollJournalIds = sourceRuns.Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+                if (payrollJournalIds.Count != sourceRuns.Count)
+                    return "A payroll filing source journal is missing from the authenticated company.";
+                var payrollJournals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && payrollJournalIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
+                if (payrollJournals.Count != payrollJournalIds.Count)
+                    return "A payroll source journal is not posted, balanced, or dated in the filing period.";
+                var payrollReversals = await _db.JournalEntries.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                        payrollJournalIds.Contains(x.ReversalOfId.Value) && x.Status == JournalStatus.Posted)
+                    .Select(x => new { OriginalId = x.ReversalOfId!.Value, x.EntryDate })
+                    .ToListAsync(ct);
+                var filingPeriodEnd = new DateTime(year, month, DateTime.DaysInMonth(year, month));
+                if (sourceRuns.Any(run =>
+                {
+                    var journal = payrollJournals[run.JournalEntryId!.Value];
+                    var reversals = payrollReversals.Where(x => x.OriginalId == journal.Id).ToList();
+                    var sourceStatusValid = journal.Status == JournalStatus.Posted && reversals.Count == 0 ||
+                        journal.Status == JournalStatus.Reversed && reversals.Count == 1 &&
+                        reversals[0].EntryDate.Date > filingPeriodEnd.Date;
+                    return journal.Source != JournalSource.Payroll || !sourceStatusValid ||
+                        journal.EntryDate.Year != year || journal.EntryDate.Month != month ||
+                        Math.Abs(journal.Lines.Sum(line => line.BaseDebit) -
+                            journal.Lines.Sum(line => line.BaseCredit)) > Tolerance;
+                }))
+                    return "A statutory agency submission or accepted acknowledgement is missing or invalid.";
+
+                var related = events.Where(x => x.EntityId == filingId && x.Id != filing.Id).ToList();
+                foreach (var agency in new[] { "ZIMRA", "NSSA" })
+                {
+                    var submissions = related.Where(x => x.Action == "PayrollStatutoryReturn.Submitted" &&
+                        HasAgency(x.AfterValueJson, agency)).ToList();
+                    var acknowledgements = related.Where(x =>
+                        (x.Action == "PayrollStatutoryReturn.Acknowledged" || x.Action == "PayrollStatutoryReturn.Rejected") &&
+                        HasAgency(x.AfterValueJson, agency)).ToList();
+                    if (submissions.Count != 1 || acknowledgements.Count != 1 ||
+                        !TryReadJson(submissions[0].AfterValueJson, out var submission) ||
+                        !TryReadJson(acknowledgements[0].AfterValueJson, out var acknowledgement) ||
+                        !TryReadDate(submission, "SubmittedAt", out var submittedAt) ||
+                        !TryReadDate(acknowledgement, "AcknowledgedAt", out var acknowledgedAt) ||
+                        !TryReadBool(acknowledgement, "Accepted", out var accepted) || !accepted ||
+                        !HasNonBlankString(submission, "SubmissionReference") ||
+                        !HasNonBlankString(submission, "EvidenceReference") ||
+                        !HasNonBlankString(acknowledgement, "AcknowledgementReference") ||
+                        !HasNonBlankString(acknowledgement, "EvidenceReference") ||
+                        acknowledgedAt < submittedAt || submittedAt.Date > asOf.Date ||
+                        acknowledgedAt.Date > asOf.Date)
+                        return "A statutory payment event is invalid or out of sequence.";
+
+                    var payments = related.Where(x => x.Action == "PayrollStatutoryReturn.PaymentConfirmed" &&
+                        HasAgency(x.AfterValueJson, agency)).ToList();
+                    decimal paid = 0m;
+                    var paymentReferences = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var paymentEvent in payments)
+                    {
+                        if (!TryReadJson(paymentEvent.AfterValueJson, out var payment) ||
+                            !TryReadDate(payment, "PaidAt", out var paidAt) ||
+                            !TryReadDecimal(payment, "Amount", out var amount) || amount <= 0m ||
+                            paidAt < acknowledgedAt || paidAt.Date > asOf.Date ||
+                            !TryReadString(payment, "PaymentReference", out var paymentReference) ||
+                            string.IsNullOrWhiteSpace(paymentReference) ||
+                            !paymentReferences.Add(paymentReference.Trim()) ||
+                            !HasNonBlankString(payment, "EvidenceReference"))
+                            return "Recorded statutory payments exceed the filing liability.";
+                        paid += amount;
+                    }
+
+                    var liability = agency == "ZIMRA" ? paye + aidsLevy : nssaEmployee + nssaEmployer;
+                    if (paid > liability)
+                        return "The statutory filing evidence is invalid.";
+                }
+            }
+
+            return null;
+        }
+
+        private static bool TryReadJson(string? json, out JsonElement root)
+        {
+            root = default;
+            if (string.IsNullOrWhiteSpace(json)) return false;
+            try
+            {
+                using var document = JsonDocument.Parse(json);
+                root = document.RootElement.Clone();
+                return root.ValueKind == JsonValueKind.Object;
+            }
+            catch (JsonException) { return false; }
+        }
+
+        private static bool TryReadGuid(JsonElement root, string name, out Guid value)
+        {
+            value = Guid.Empty;
+            return root.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.String &&
+                property.TryGetGuid(out value);
+        }
+
+        private static bool TryReadGuidArray(JsonElement root, string name, out List<Guid> values)
+        {
+            values = new List<Guid>();
+            if (!root.TryGetProperty(name, out var property) || property.ValueKind != JsonValueKind.Array)
+                return false;
+            foreach (var item in property.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String || !item.TryGetGuid(out var value))
+                    return false;
+                values.Add(value);
+            }
+            return true;
+        }
+
+        private static bool TryReadInt(JsonElement root, string name, out int value)
+        {
+            value = 0;
+            return root.TryGetProperty(name, out var property) && property.TryGetInt32(out value);
+        }
+
+        private static bool TryReadDecimal(JsonElement root, string name, out decimal value)
+        {
+            value = 0m;
+            return root.TryGetProperty(name, out var property) && property.TryGetDecimal(out value);
+        }
+
+        private static bool TryReadDate(JsonElement root, string name, out DateTime value)
+        {
+            value = default;
+            return root.TryGetProperty(name, out var property) && property.TryGetDateTime(out value);
+        }
+
+        private static bool TryReadBool(JsonElement root, string name, out bool value)
+        {
+            value = false;
+            if (!root.TryGetProperty(name, out var property) ||
+                (property.ValueKind != JsonValueKind.True && property.ValueKind != JsonValueKind.False))
+                return false;
+            value = property.GetBoolean();
+            return true;
+        }
+
+        private static bool TryReadString(JsonElement root, string name, out string value)
+        {
+            value = string.Empty;
+            if (!root.TryGetProperty(name, out var property) || property.ValueKind != JsonValueKind.String)
+                return false;
+            value = property.GetString() ?? string.Empty;
+            return true;
+        }
+
+        private static bool HasNonBlankString(JsonElement root, string name) =>
+            TryReadString(root, name, out var value) && !string.IsNullOrWhiteSpace(value);
+
+        private static bool HasAgency(string? json, string agency) =>
+            TryReadJson(json, out var root) && TryReadString(root, "Agency", out var value) &&
+            string.Equals(value, agency, StringComparison.OrdinalIgnoreCase);
+
         public async Task<ReconciliationRun> RunAsync(Guid companyId, string area, DateTime asOf, Guid? userId, CancellationToken ct = default)
         {
             asOf = asOf.Date;
@@ -63,28 +534,70 @@ namespace ApexERP.Application.Services
             {
                 case "AP":
                 {
-                    var invoices = await _db.ApInvoices.Where(i => i.CompanyId == companyId && i.Status != InvoiceStatus.Draft && i.Status != InvoiceStatus.Cancelled && i.InvoiceDate <= asOf).ToListAsync(ct);
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var invoices = await (from invoice in _db.ApInvoices
+                        join journal in _db.JournalEntries on invoice.JournalEntryId equals journal.Id
+                        where invoice.CompanyId == companyId && invoice.Status != InvoiceStatus.Draft &&
+                            invoice.Status != InvoiceStatus.Cancelled && invoice.InvoiceDate < endExclusive &&
+                            journal.CompanyId == companyId &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            journal.EntryDate < endExclusive
+                        select invoice).ToListAsync(ct);
                     var ids = invoices.Select(i => i.Id).ToList();
-                    var allocs = await _db.ApPaymentAllocations.Where(a => ids.Contains(a.ApInvoiceId))
-                        .Join(_db.ApPayments.Where(p => p.PaymentDate <= asOf), a => a.ApPaymentId, p => p.Id, (a, p) => new { a.ApInvoiceId, a.AmountApplied }).ToListAsync(ct);
+                    var postedPaymentIds = await (from payment in _db.ApPayments
+                        join journal in _db.JournalEntries on payment.JournalEntryId equals journal.Id
+                        where payment.CompanyId == companyId && payment.PaymentDate < endExclusive &&
+                            journal.CompanyId == companyId &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            journal.EntryDate < endExclusive
+                        select payment.Id).ToListAsync(ct);
+                    var allocs = await _db.ApPaymentAllocations
+                        .Where(a => ids.Contains(a.ApInvoiceId) && postedPaymentIds.Contains(a.ApPaymentId))
+                        .Select(a => new { a.ApInvoiceId, a.AmountApplied }).ToListAsync(ct);
                     sub = invoices.Sum(i => (i.Total - i.WhtAmount) * i.ExchangeRate) - allocs.Sum(a => a.AmountApplied * (invoices.First(i => i.Id == a.ApInvoiceId).ExchangeRate));
                     var accts = await ControlAccountsAsync(companyId, "ap", JournalSource.AP, true, GlAccountType.Liability, ct);
                     gl = -await GlDebitBalanceAsync(companyId, accts, asOf, ct);
-                    basis = $"AP control account(s): {string.Join(",", accts.Select(a => a.ToString("N")[..8]))}";
+                    hasBlockingExceptions = accts.Count == 0;
+                    basis = accts.Count == 0 ? "No active AP control account is configured or supported by posted AP journals; reconciliation is blocked."
+                        : $"AP control account(s): {string.Join(",", accts.Select(a => a.ToString("N")[..8]))}";
                     break;
                 }
                 case "AR":
                 {
-                    var invoices = await _db.ArInvoices.Where(i => i.CompanyId == companyId && i.Status != InvoiceStatus.Draft && i.Status != InvoiceStatus.Cancelled && i.InvoiceDate <= asOf).ToListAsync(ct);
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var invoices = await (from invoice in _db.ArInvoices
+                        join journal in _db.JournalEntries on invoice.JournalEntryId equals journal.Id
+                        where invoice.CompanyId == companyId && invoice.Status != InvoiceStatus.Draft &&
+                            invoice.Status != InvoiceStatus.Cancelled && invoice.InvoiceDate < endExclusive &&
+                            journal.CompanyId == companyId &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            journal.EntryDate < endExclusive
+                        select invoice).ToListAsync(ct);
                     var ids = invoices.Select(i => i.Id).ToList();
-                    var allocs = await _db.ArReceiptAllocations.Where(a => ids.Contains(a.ArInvoiceId))
-                        .Join(_db.ArReceipts.Where(r => r.ReceiptDate <= asOf), a => a.ArReceiptId, r => r.Id, (a, r) => new { a.ArInvoiceId, a.AmountApplied }).ToListAsync(ct);
-                    var credited = await _db.ArCreditNotes.Where(n => n.CompanyId == companyId && n.Status == "Posted").ToListAsync(ct);
+                    var postedReceiptIds = await (from receipt in _db.ArReceipts
+                        join journal in _db.JournalEntries on receipt.JournalEntryId equals journal.Id
+                        where receipt.CompanyId == companyId && receipt.ReceiptDate < endExclusive &&
+                            journal.CompanyId == companyId &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            journal.EntryDate < endExclusive
+                        select receipt.Id).ToListAsync(ct);
+                    var allocs = await _db.ArReceiptAllocations
+                        .Where(a => ids.Contains(a.ArInvoiceId) && postedReceiptIds.Contains(a.ArReceiptId))
+                        .Select(a => new { a.ArInvoiceId, a.AmountApplied }).ToListAsync(ct);
+                    var credited = await (from note in _db.ArCreditNotes
+                        join journal in _db.JournalEntries on note.JournalEntryId equals journal.Id
+                        where note.CompanyId == companyId && note.Status == "Posted" &&
+                            note.CreatedAt < endExclusive && journal.CompanyId == companyId &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            journal.EntryDate < endExclusive
+                        select note).ToListAsync(ct);
                     sub = invoices.Sum(i => i.Total * i.ExchangeRate) - allocs.Sum(a => a.AmountApplied * invoices.First(i => i.Id == a.ArInvoiceId).ExchangeRate)
                           - credited.Where(n => ids.Contains(n.ArInvoiceId)).Sum(n => n.Amount * invoices.First(i => i.Id == n.ArInvoiceId).ExchangeRate);
                     var accts = await ControlAccountsAsync(companyId, "ar", JournalSource.AR, false, GlAccountType.Asset, ct);
                     gl = await GlDebitBalanceAsync(companyId, accts, asOf, ct);
-                    basis = $"AR control account(s): {string.Join(",", accts.Select(a => a.ToString("N")[..8]))}";
+                    hasBlockingExceptions = accts.Count == 0;
+                    basis = accts.Count == 0 ? "No active AR control account is configured or supported by posted AR journals; reconciliation is blocked."
+                        : $"AR control account(s): {string.Join(",", accts.Select(a => a.ToString("N")[..8]))}";
                     break;
                 }
                 case "Inventory":
@@ -113,6 +626,11 @@ namespace ApexERP.Application.Services
                         basis = $"FIFO remaining cost layers plus AVCO moving-average valuation; {valuationExceptionCount} item(s) have quantity/cost-layer valuation exceptions.";
                     else
                         basis = "FIFO remaining cost layers plus AVCO moving-average valuation (current position).";
+                    if (asOf.Date < DateTime.UtcNow.Date)
+                    {
+                        hasBlockingExceptions = true;
+                        basis += " Historical inventory valuation is not reconstructed from dated movements; the current stock register cannot support a historical as-of reconciliation.";
+                    }
 
                     gl = await GlDebitBalanceAsync(companyId, items.Select(i => i.AssetAccountId).Distinct().ToList(), asOf, ct);
                     if (valuationExceptionCount > 0)
@@ -126,16 +644,984 @@ namespace ApexERP.Application.Services
                     var cost = assets.Where(a => a.Category != null).Select(a => a.Category!.AssetAccountId).Distinct().ToList();
                     var dep = assets.Where(a => a.Category != null).Select(a => a.Category!.AccumulatedDepreciationAccountId).Distinct().ToList();
                     gl = await GlDebitBalanceAsync(companyId, cost, asOf, ct) + await GlDebitBalanceAsync(companyId, dep, asOf, ct);
-                    basis = "Net book value of active assets (current position) against cost less accumulated depreciation accounts";
+                    basis = "Net book value of active assets (current position) against cost less accumulated depreciation accounts.";
+                    if (asOf.Date < DateTime.UtcNow.Date)
+                    {
+                        hasBlockingExceptions = true;
+                        basis += " Historical NBV is not reconstructed from dated acquisition, depreciation, revaluation and disposal events; current NBV cannot support a historical as-of reconciliation.";
+                    }
                     break;
                 }
                 case "Payroll":
                 {
-                    var runs = await _db.PayrollRuns.Include(r => r.Lines).Where(r => r.CompanyId == companyId && r.JournalEntryId != null).ToListAsync(ct);
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var runs = await (from payrollRun in _db.PayrollRuns.Include(r => r.Lines)
+                        join journal in _db.JournalEntries on payrollRun.JournalEntryId equals journal.Id
+                        where payrollRun.CompanyId == companyId && payrollRun.JournalEntryId.HasValue &&
+                            (payrollRun.PeriodYear < asOf.Year || (payrollRun.PeriodYear == asOf.Year && payrollRun.PeriodMonth <= asOf.Month)) &&
+                            journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                        select payrollRun).ToListAsync(ct);
                     sub = runs.Sum(r => r.Lines.Sum(l => l.GrossPay + l.NssaEmployer));
-                    var jids = runs.Select(r => r.JournalEntryId!.Value).ToList();
-                    gl = await _db.JournalEntries.Where(j => jids.Contains(j.Id)).SelectMany(j => j.Lines).SumAsync(l => (decimal?)l.BaseDebit, ct) ?? 0m;
-                    basis = "Gross pay plus employer NSSA on posted runs against the debits of their journals";
+                    var jids = runs.Select(r => r.JournalEntryId!.Value).Distinct().ToList();
+                    gl = await _db.JournalEntries.Where(j => j.CompanyId == companyId && jids.Contains(j.Id) &&
+                            (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed))
+                        .SelectMany(j => j.Lines).SumAsync(l => (decimal?)l.BaseDebit, ct) ?? 0m;
+                    basis = "Gross pay plus employer NSSA for payroll periods on or before the as-of month, matched only to same-company posted payroll journals and their debit-side expense postings.";
+                    break;
+                }
+                case "PayrollStatutory":
+                {
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var payrollRuns = await _db.PayrollRuns.Include(r => r.Lines)
+                        .Where(r => r.CompanyId == companyId && r.Status == PayrollRunStatus.Posted &&
+                            (r.PeriodYear < asOf.Year || (r.PeriodYear == asOf.Year && r.PeriodMonth <= asOf.Month)))
+                        .OrderBy(r => r.PeriodYear).ThenBy(r => r.PeriodMonth).ToListAsync(ct);
+                    var hasUnpostedRuns = await _db.PayrollRuns.AnyAsync(r =>
+                        r.CompanyId == companyId && r.Status != PayrollRunStatus.Posted &&
+                        (r.PeriodYear < asOf.Year || (r.PeriodYear == asOf.Year && r.PeriodMonth <= asOf.Month)), ct);
+                    var journalIds = payrollRuns.Where(r => r.JournalEntryId.HasValue)
+                        .Select(r => r.JournalEntryId!.Value).Distinct().ToList();
+                    var payrollJournals = await _db.JournalEntries.Include(j => j.Lines)
+                        .Where(j => j.CompanyId == companyId && journalIds.Contains(j.Id) &&
+                            j.Source == JournalSource.Payroll &&
+                            (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed) &&
+                            j.EntryDate < endExclusive)
+                        .ToListAsync(ct);
+                    var payrollJournalsById = payrollJournals.ToDictionary(j => j.Id);
+                    var validJournalIds = payrollJournalsById.Keys.ToHashSet();
+                    var statutoryJournalLines = payrollJournals.SelectMany(j => j.Lines)
+                        .Where(l => l.Narrative == "PAYE payable to ZIMRA" ||
+                            l.Narrative == "NSSA payable (employee + employer)" ||
+                            l.Narrative == "AIDS Levy payable")
+                        .ToList();
+                    var payrollReversals = await _db.JournalEntries.Include(j => j.Lines)
+                        .Where(j => j.CompanyId == companyId && j.Source == JournalSource.Payroll &&
+                            j.Status == JournalStatus.Posted && j.ReversalOfId.HasValue &&
+                            journalIds.Contains(j.ReversalOfId.Value))
+                        .ToListAsync(ct);
+                    var payrollReversalsByOriginal = payrollReversals
+                        .GroupBy(j => j.ReversalOfId!.Value)
+                        .ToDictionary(g => g.Key, g => g.ToList());
+                    var accountIds = statutoryJournalLines.Select(l => l.GlAccountId).Distinct().ToList();
+                    var liabilityAccounts = await _db.GlAccounts
+                        .Where(a => a.CompanyId == companyId && accountIds.Contains(a.Id) &&
+                            a.IsActive && a.Type == GlAccountType.Liability)
+                        .Select(a => a.Id).ToListAsync(ct);
+                    var liabilityAccountSet = liabilityAccounts.ToHashSet();
+
+                    sub = 0m;
+                    gl = 0m;
+                    hasBlockingExceptions = hasUnpostedRuns;
+                    foreach (var payrollRun in payrollRuns)
+                    {
+                        if (!payrollRun.JournalEntryId.HasValue || !validJournalIds.Contains(payrollRun.JournalEntryId.Value))
+                        {
+                            hasBlockingExceptions = true;
+                            continue;
+                        }
+
+                        var journalId = payrollRun.JournalEntryId.Value;
+                        var components = new[]
+                        {
+                            (Narrative: "PAYE payable to ZIMRA", Expected: payrollRun.Lines.Sum(x => x.Paye)),
+                            (Narrative: "NSSA payable (employee + employer)", Expected: payrollRun.Lines.Sum(x => x.NssaEmployee + x.NssaEmployer)),
+                            (Narrative: "AIDS Levy payable", Expected: payrollRun.Lines.Sum(x => x.AidsLevy))
+                        };
+                        foreach (var component in components)
+                        {
+                            var matched = statutoryJournalLines
+                                .Where(l => l.JournalEntryId == journalId && l.Narrative == component.Narrative)
+                                .ToList();
+                            if (component.Expected == 0m && matched.Count == 0)
+                                continue; // Zero statutory deductions do not require a zero-value journal line.
+                            if (matched.Count != 1)
+                            {
+                                hasBlockingExceptions = true;
+                                gl += matched.Sum(l => l.BaseCredit - l.BaseDebit);
+                                continue;
+                            }
+
+                            var line = matched[0];
+                            var expectedBase = Math.Round(component.Expected * line.ExchangeRate, 6);
+                            sub += expectedBase;
+                            gl += line.BaseCredit - line.BaseDebit;
+                            if (!liabilityAccountSet.Contains(line.GlAccountId) ||
+                                line.Currency != payrollRun.Currency || line.ExchangeRate <= 0m ||
+                                line.Debit != 0m || line.Credit != component.Expected ||
+                                line.BaseDebit != 0m || line.BaseCredit != expectedBase)
+                                hasBlockingExceptions = true;
+                        }
+
+                        // Reconstruct the statutory liability at the requested as-of date.
+                        // A currently reversed payroll source remains in historical balances
+                        // until its exact posted compensating journal's effective date.
+                        var sourceJournal = payrollJournalsById[journalId];
+                        if (sourceJournal.EntryDate.Year != payrollRun.PeriodYear ||
+                            sourceJournal.EntryDate.Month != payrollRun.PeriodMonth ||
+                            sourceJournal.Reference is null ||
+                            Math.Abs(sourceJournal.Lines.Sum(line => line.BaseDebit) -
+                                sourceJournal.Lines.Sum(line => line.BaseCredit)) > Tolerance)
+                            hasBlockingExceptions = true;
+                        if (sourceJournal.Status == JournalStatus.Reversed)
+                        {
+                            if (!payrollReversalsByOriginal.TryGetValue(journalId, out var reversals) ||
+                                reversals.Count != 1)
+                            {
+                                hasBlockingExceptions = true;
+                            }
+                            else
+                            {
+                                var reversal = reversals[0];
+                                var exactReversal = JournalReversesExactly(sourceJournal, reversal);
+                                if (!exactReversal)
+                                    hasBlockingExceptions = true;
+                                else if (reversal.EntryDate < endExclusive)
+                                    sub -= components.Where(component => component.Expected > 0m)
+                                        .Sum(component =>
+                                        {
+                                            var sourceLine = statutoryJournalLines.SingleOrDefault(line =>
+                                                line.JournalEntryId == journalId &&
+                                                line.Narrative == component.Narrative);
+                                            return sourceLine == null ? 0m :
+                                                Math.Round(component.Expected * sourceLine.ExchangeRate, 6);
+                                        });
+                            }
+                        }
+                    }
+
+                    // Reconcile against full closing control-account balances. Manual
+                    // adjustments and reversals must remain visible as differences.
+                    gl = liabilityAccounts.Count == 0
+                        ? 0m
+                        : -await GlDebitBalanceAsync(companyId, liabilityAccounts, asOf, ct);
+
+                    var filingEvidenceFailure = await ValidatePayrollStatutoryFilingEvidenceAsync(companyId, asOf, ct);
+                    if (filingEvidenceFailure != null)
+                        hasBlockingExceptions = true;
+
+                    if (payrollRuns.Count == 0)
+                        basis = hasUnpostedRuns
+                            ? "Draft or otherwise unposted payroll runs exist on or before the as-of month; statutory reconciliation is blocked until they are resolved."
+                            : "No payroll runs exist on or before the as-of month; there is no payroll statutory liability to reconcile.";
+                    else
+                        basis = "PAYE, combined employee/employer NSSA and AIDS Levy are reconstructed from immutable posted payroll lines and matched one-to-one to the same-company posted Payroll journal liability credits. Each matched control account must be active, same-company and Liability type; source currency, exchange rate and base-currency amounts must agree. Every prepared statutory return must have exactly one evidenced ZIMRA and NSSA submission and accepted acknowledgement by the as-of date; payment evidence is checked for valid references, chronology and overpayment.";
+                    if (filingEvidenceFailure != null)
+                        basis += " Filing evidence exception: " + filingEvidenceFailure;
+                    break;
+                }
+
+                case "Project":
+                {
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var projects = await _db.Projects.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && x.StartDate < endExclusive)
+                        .Select(x => x.Id).ToListAsync(ct);
+                    var projectLines = await (from line in _db.JournalLines.AsNoTracking()
+                        join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                        where line.ProjectId.HasValue &&
+                            journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                        select new { line.ProjectId, line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
+                    var projectAccountIds = projectLines.Select(x => x.GlAccountId).Distinct().ToList();
+                    var approvedTimesheets = await _db.Timesheets.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && x.IsApproved && x.Date < endExclusive &&
+                            projects.Contains(x.ProjectId))
+                        .ToListAsync(ct);
+                    var allocationReferences = approvedTimesheets
+                        .Select(x => $"PROJECT-LABOUR-{x.Id:N}").ToHashSet(StringComparer.Ordinal);
+                    var allocationJournals = allocationReferences.Count == 0
+                        ? new List<JournalEntry>()
+                        : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                            .Where(x => x.CompanyId == companyId && x.Reference != null &&
+                                allocationReferences.Contains(x.Reference) && !x.ReversalOfId.HasValue)
+                            .ToListAsync(ct);
+                    var allocationJournalsByReference = allocationJournals
+                        .GroupBy(x => x.Reference!, StringComparer.Ordinal)
+                        .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
+                    var allocationOriginalIds = allocationJournals.Select(x => x.Id).ToList();
+                    var allocationReversalsByOriginal = allocationOriginalIds.Count == 0
+                        ? new Dictionary<Guid, List<JournalEntry>>()
+                        : (await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                            .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                                allocationOriginalIds.Contains(x.ReversalOfId.Value))
+                            .ToListAsync(ct))
+                            .GroupBy(x => x.ReversalOfId!.Value)
+                            .ToDictionary(group => group.Key, group => group.ToList());
+                    var wipSetting = await _db.CompanySettings.AsNoTracking().FirstOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Key == "inventory.accounting.wipAccountId", ct);
+                    var configuredWipAccountId = wipSetting != null &&
+                        Guid.TryParse(wipSetting.Value, out var parsedWipAccountId)
+                        ? parsedWipAccountId : Guid.Empty;
+                    var configuredWipAccountValid = configuredWipAccountId != Guid.Empty &&
+                        await _db.GlAccounts.AsNoTracking().AnyAsync(x => x.CompanyId == companyId &&
+                            x.Id == configuredWipAccountId && x.IsActive && x.IsPostable &&
+                            x.Type == GlAccountType.Asset, ct);
+                    var unallocatedTimesheets = 0;
+                    var invalidAllocationJournals = 0;
+                    var projectAllocationSourceExceptions = new List<string>();
+                    foreach (var timesheet in approvedTimesheets)
+                    {
+                        var reference = $"PROJECT-LABOUR-{timesheet.Id:N}";
+                        if (!allocationJournalsByReference.TryGetValue(reference, out var candidates) ||
+                            candidates.Count != 1)
+                        {
+                            unallocatedTimesheets++;
+                            continue;
+                        }
+
+                        var allocation = candidates[0];
+                        var lines = allocation.Lines.ToList();
+                        var reversals = allocationReversalsByOriginal.GetValueOrDefault(allocation.Id) ??
+                            new List<JournalEntry>();
+                        var lifecycleValid = allocation.Status == JournalStatus.Posted &&
+                                reversals.Count == 0 ||
+                            allocation.Status == JournalStatus.Reversed && reversals.Count == 1 &&
+                                reversals[0].Status == JournalStatus.Posted &&
+                                JournalReversesExactly(allocation, reversals[0]);
+                        var wipDebits = lines.Where(line => line.GlAccountId == configuredWipAccountId &&
+                            line.Debit > 0m && line.Credit == 0m && line.Narrative ==
+                                "Capitalise approved project timesheet labour into WIP").ToList();
+                        var salaryCredits = lines.Where(line => line.Credit > 0m && line.Debit == 0m &&
+                            line.Narrative == "Project labour allocation - salary reclassification").ToList();
+                        var employerCredits = lines.Where(line => line.Credit > 0m && line.Debit == 0m &&
+                            line.Narrative == "Project labour allocation - employer contribution reclassification").ToList();
+                        var allocationDebit = lines.Sum(line => line.Debit);
+                        var allocationCredit = lines.Sum(line => line.Credit);
+                        var structurallyValid = configuredWipAccountValid && lifecycleValid &&
+                            allocation.Source == JournalSource.Payroll &&
+                            allocation.EntryDate.Date == timesheet.Date.Date &&
+                            lines.Count == (employerCredits.Count == 1 ? 3 : 2) &&
+                            wipDebits.Count == 1 && wipDebits[0].ProjectId == timesheet.ProjectId &&
+                            wipDebits[0].Currency.Length > 0 && wipDebits[0].ExchangeRate > 0m &&
+                            salaryCredits.Count == 1 &&
+                            employerCredits.Count <= 1 &&
+                            lines.All(line => string.Equals(line.Currency, wipDebits[0].Currency,
+                                StringComparison.OrdinalIgnoreCase) &&
+                                line.ExchangeRate == wipDebits[0].ExchangeRate) &&
+                            Math.Abs(allocationDebit - allocationCredit) <= Tolerance &&
+                            Math.Abs(wipDebits.Sum(line => line.Debit) -
+                                salaryCredits.Sum(line => line.Credit) -
+                                employerCredits.Sum(line => line.Credit)) <= Tolerance &&
+                            lines.All(line => line.Debit >= 0m && line.Credit >= 0m &&
+                                !(line.Debit > 0m && line.Credit > 0m));
+                        if (!structurallyValid)
+                        {
+                            invalidAllocationJournals++;
+                            projectAllocationSourceExceptions.Add(
+                                $"{timesheet.Id:D}: allocation journal is not a valid posted payroll allocation.");
+                            continue;
+                        }
+
+                        var sourceException = await ValidateExactProjectPayrollSourceAsync(
+                            companyId, timesheet, allocation, ct);
+                        if (sourceException != null)
+                        {
+                            invalidAllocationJournals++;
+                            projectAllocationSourceExceptions.Add($"{timesheet.Id:D}: {sourceException}");
+                        }
+                    }
+                    // Multiple timesheets for one employee can each be individually below
+                    // the payroll ceiling while their combined allocation exceeds it. Rebuild
+                    // the aggregate by original payroll run and employee before sign-off.
+                    var approvedTimesheetById = approvedTimesheets.ToDictionary(x => x.Id);
+                    var projectTimesheetIds = approvedTimesheets.Select(x => x.Id).ToList();
+                    var allocationAuditEvents = projectTimesheetIds.Count == 0
+                        ? new List<AuditLogEntry>()
+                        : await _db.AuditLogs.AsNoTracking().Where(x =>
+                            x.CompanyId == companyId && x.Module == "Projects" &&
+                            x.EntityType == nameof(Timesheet) &&
+                            projectTimesheetIds.Contains(x.EntityId) &&
+                            x.Action == "Project.TimesheetLabourAllocated")
+                            .ToListAsync(ct);
+                    var allocationTotals = new Dictionary<(Guid PayrollRunId, Guid EmployeeId), decimal>();
+                    foreach (var allocationEvent in allocationAuditEvents)
+                    {
+                        if (!approvedTimesheetById.TryGetValue(allocationEvent.EntityId, out var sourceTimesheet) ||
+                            !TryReadJson(allocationEvent.AfterValueJson, out var allocationPayload) ||
+                            !TryReadGuid(allocationPayload, "payrollRunId", out var sourcePayrollRunId) ||
+                            !TryReadDecimal(allocationPayload, "amount", out var sourceAmount) ||
+                            sourceAmount <= 0m)
+                        {
+                            invalidAllocationJournals++;
+                            projectAllocationSourceExceptions.Add(
+                                $"{allocationEvent.EntityId:D}: malformed or orphaned aggregate payroll allocation evidence.");
+                            continue;
+                        }
+                        var key = (sourcePayrollRunId, sourceTimesheet.EmployeeId);
+                        allocationTotals[key] = allocationTotals.GetValueOrDefault(key) + sourceAmount;
+                    }
+                    var aggregatePayrollRunIds = allocationTotals.Keys.Select(x => x.PayrollRunId)
+                        .Distinct().ToList();
+                    var aggregatePayrollRuns = aggregatePayrollRunIds.Count == 0
+                        ? new Dictionary<Guid, PayrollRun>()
+                        : await _db.PayrollRuns.AsNoTracking().Include(x => x.Lines)
+                            .Where(x => x.CompanyId == companyId && aggregatePayrollRunIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, ct);
+                    foreach (var allocationTotal in allocationTotals)
+                    {
+                        if (!aggregatePayrollRuns.TryGetValue(allocationTotal.Key.PayrollRunId, out var sourceRun) ||
+                            sourceRun.Status != PayrollRunStatus.Posted)
+                        {
+                            invalidAllocationJournals++;
+                            projectAllocationSourceExceptions.Add(
+                                $"{allocationTotal.Key.PayrollRunId:D}: aggregate allocation does not resolve to a same-company posted payroll run.");
+                            continue;
+                        }
+                        var employeePayrollLines = sourceRun.Lines.Where(x =>
+                            x.EmployeeId == allocationTotal.Key.EmployeeId).ToList();
+                        if (employeePayrollLines.Count != 1 ||
+                            allocationTotal.Value > employeePayrollLines[0].GrossPay +
+                                employeePayrollLines[0].NssaEmployer + Tolerance)
+                        {
+                            invalidAllocationJournals++;
+                            projectAllocationSourceExceptions.Add(
+                                $"{allocationTotal.Key.PayrollRunId:D}/{allocationTotal.Key.EmployeeId:D}: combined project timesheet allocations exceed the employee's original gross salary plus employer NSSA ceiling.");
+                        }
+                    }
+
+                    var unpostedProjectActivity = await (from line in _db.JournalLines.AsNoTracking()
+                        join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                        where line.ProjectId.HasValue && projects.Contains(line.ProjectId.Value) &&
+                            journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
+                            journal.Status != JournalStatus.Posted && journal.Status != JournalStatus.Reversed
+                        select line.Id).AnyAsync(ct);
+                    var projectAttributionIds = projectLines.Where(line => line.ProjectId.HasValue)
+                        .Select(line => line.ProjectId!.Value).Distinct().ToList();
+                    var validProjectIds = await _db.Projects.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && projectAttributionIds.Contains(x.Id))
+                        .Select(x => x.Id).ToListAsync(ct);
+                    var invalidProjectAttribution = projectLines.Any(x =>
+                        !x.ProjectId.HasValue || !validProjectIds.Contains(x.ProjectId.Value));
+                    var projectWorkOrderIds = await _db.WorkOrders.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && x.ProjectId.HasValue &&
+                            projects.Contains(x.ProjectId.Value))
+                        .Select(x => x.Id).ToListAsync(ct);
+                    var unreconciledWipWorkOrders = 0;
+                    var wipReconciliationExceptions = new List<string>();
+                    if (!configuredWipAccountValid)
+                        wipReconciliationExceptions.Add(
+                            "Project labour/WIP configuration exception: configure an active, postable, same-company WIP asset account.");
+                    if (projectWorkOrderIds.Count > 0)
+                    {
+                        if (_manufacturing == null)
+                        {
+                            unreconciledWipWorkOrders = projectWorkOrderIds.Count;
+                            wipReconciliationExceptions.Add("Manufacturing WIP reconciliation service is unavailable for project work orders.");
+                        }
+                        else
+                        {
+                            foreach (var workOrderId in projectWorkOrderIds)
+                            {
+                                try
+                                {
+                                    var wip = await _manufacturing.GetWipReconciliationAsync(companyId, workOrderId, ct);
+                                    if (!wip.Reconciled)
+                                    {
+                                        unreconciledWipWorkOrders++;
+                                        wipReconciliationExceptions.AddRange(wip.Exceptions.Select(issue =>
+                                            $"{wip.WorkOrderNumber}: {issue}"));
+                                    }
+                                }
+                                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                                {
+                                    throw;
+                                }
+                                catch (InvalidOperationException exception)
+                                {
+                                    // A malformed work order or missing operational configuration is
+                                    // reconciliation evidence, not a reason to abort the entire report.
+                                    unreconciledWipWorkOrders++;
+                                    wipReconciliationExceptions.Add(
+                                        $"Work order {workOrderId:D}: WIP validation could not complete: {exception.Message}");
+                                }
+                            }
+                        }
+                    }
+                    sub = projectLines.Sum(x => x.BaseDebit - x.BaseCredit);
+                    gl = await GlDebitBalanceAsync(companyId, projectAccountIds, asOf, ct);
+                    hasBlockingExceptions = unallocatedTimesheets > 0 || invalidAllocationJournals > 0 ||
+                        unpostedProjectActivity || invalidProjectAttribution || unreconciledWipWorkOrders > 0 ||
+                        (projects.Count > 0 && projectLines.Count == 0 && approvedTimesheets.Count > 0);
+                    basis = "Direct project-attributed posted/reversed journal movements are compared with the complete same-company GL balances of the affected accounts. Unattributed/manual movements on shared project accounts remain visible as differences. Approved timesheets require their unique PROJECT-LABOUR allocation journal; draft/unposted project journals and invalid project references block reconciliation. WIP manufacturing balances are separately validated by the work-order WIP reconciliation service.";
+                    if (unallocatedTimesheets > 0)
+                        basis += $" {unallocatedTimesheets} approved timesheet(s) do not resolve to exactly one original allocation journal.";
+                    if (invalidAllocationJournals > 0)
+                    {
+                        basis += $" {invalidAllocationJournals} project labour allocation journal(s) fail the original posted payroll journal, WIP debit, project attribution, currency/rate, or balanced salary/NSSA reclassification checks.";
+                        if (projectAllocationSourceExceptions.Count > 0)
+                            basis += " Recorded project labour source exceptions: " +
+                                string.Join(" | ", projectAllocationSourceExceptions.Take(12));
+                    }
+                    if (unpostedProjectActivity)
+                        basis += " Unposted project-attributed journal activity exists.";
+                    if (invalidProjectAttribution)
+                        basis += " Project journal attribution does not resolve to a project owned by this company.";
+                    if (unreconciledWipWorkOrders > 0)
+                        basis += $" {unreconciledWipWorkOrders} project work order(s) have unverified or unreconciled material, labour, overhead and finished-goods WIP roll-forwards.";
+                    if (wipReconciliationExceptions.Count > 0)
+                        basis += " Recorded WIP/configuration exceptions: " +
+                            string.Join(" | ", wipReconciliationExceptions.Take(12));
+                    break;
+                }
+                case "Grant":
+                {
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var grants = await _db.Grants.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId)
+                        .Select(x => x.Id).ToListAsync(ct);
+                    var budgetAccountIds = await _db.GrantBudgetLines.AsNoTracking()
+                        .Where(x => grants.Contains(x.GrantId))
+                        .Select(x => x.GlAccountId).Distinct().ToListAsync(ct);
+                    var validGrantBudgetAccountIds = budgetAccountIds.Count == 0
+                        ? new List<Guid>()
+                        : await _db.GlAccounts.AsNoTracking()
+                            .Where(x => x.CompanyId == companyId && x.IsActive && x.IsPostable &&
+                                budgetAccountIds.Contains(x.Id))
+                            .Select(x => x.Id).ToListAsync(ct);
+                    var invalidGrantBudgetAccounts =
+                        validGrantBudgetAccountIds.Count != budgetAccountIds.Count;
+                    var taggedLines = await (from line in _db.JournalLines.AsNoTracking()
+                        join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                        where line.GrantId.HasValue &&
+                            journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                        select new { line.GrantId, line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
+                    var accountIds = validGrantBudgetAccountIds.Concat(taggedLines.Select(x => x.GlAccountId))
+                        .Distinct().ToList();
+                    var grantJournals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                        .Where(journal => journal.CompanyId == companyId &&
+                            journal.EntryDate < endExclusive &&
+                            journal.Lines.Any(line => line.GrantId.HasValue &&
+                                grants.Contains(line.GrantId.Value)))
+                        .ToListAsync(ct);
+                    var grantApJournalIds = grantJournals.Where(journal => journal.Source == JournalSource.AP)
+                        .Select(journal => journal.Id).ToList();
+                    var grantApInvoices = grantApJournalIds.Count == 0
+                        ? new List<ApInvoice>()
+                        : await _db.ApInvoices.AsNoTracking().Where(invoice =>
+                            invoice.CompanyId == companyId && invoice.JournalEntryId.HasValue &&
+                            grantApJournalIds.Contains(invoice.JournalEntryId.Value))
+                            .ToListAsync(ct);
+                    var grantAccountIds = grantJournals.SelectMany(journal => journal.Lines)
+                        .Select(line => line.GlAccountId).Distinct().ToList();
+                    var grantAccounts = grantAccountIds.Count == 0
+                        ? new Dictionary<Guid, GlAccount>()
+                        : await _db.GlAccounts.AsNoTracking().Where(account =>
+                            account.CompanyId == companyId && account.IsActive && account.IsPostable &&
+                            grantAccountIds.Contains(account.Id))
+                            .ToDictionaryAsync(account => account.Id, ct);
+                    var grantApPeriodIds = grantJournals.Where(journal => journal.Source == JournalSource.AP)
+                        .Select(journal => journal.PeriodId).Distinct().ToList();
+                    var grantApPeriods = grantApPeriodIds.Count == 0
+                        ? new Dictionary<Guid, AccountingPeriod>()
+                        : await _db.AccountingPeriods.AsNoTracking()
+                            .Where(period => period.CompanyId == companyId && grantApPeriodIds.Contains(period.Id))
+                            .ToDictionaryAsync(period => period.Id, ct);
+                    bool HasValidGrantApPeriod(JournalEntry journal) =>
+                        grantApPeriods.TryGetValue(journal.PeriodId, out var period) &&
+                        journal.EntryDate.Date >= period.StartDate.Date &&
+                        journal.EntryDate.Date <= period.EndDate.Date;
+                    var invalidGrantSourceJournals = grantJournals
+                        .Where(journal => !journal.ReversalOfId.HasValue && journal.Reference != null &&
+                            (journal.Reference.StartsWith("GRANT-RECEIPT-", StringComparison.Ordinal) ||
+                             journal.Reference.StartsWith("GRANT-RECOVERY-", StringComparison.Ordinal)))
+                        .GroupBy(journal => journal.Reference!, StringComparer.Ordinal)
+                        .Any(group => group.Count() != 1);
+                    foreach (var journal in grantJournals)
+                    {
+                        var grantJournalLines = journal.Lines.Where(line => line.GrantId.HasValue).ToList();
+                        if ((journal.Status != JournalStatus.Posted &&
+                                journal.Status != JournalStatus.Reversed) ||
+                            string.IsNullOrWhiteSpace(journal.Reference) ||
+                            grantJournalLines.Count == 0 ||
+                            Math.Abs(journal.Lines.Sum(line => line.Debit) -
+                                journal.Lines.Sum(line => line.Credit)) > Tolerance ||
+                            Math.Abs(journal.Lines.Sum(line => line.BaseDebit) -
+                                journal.Lines.Sum(line => line.BaseCredit)) > Tolerance ||
+                            journal.Lines.Any(line => line.Debit < 0m || line.Credit < 0m ||
+                                line.BaseDebit < 0m || line.BaseCredit < 0m ||
+                                line.Debit > 0m && line.Credit > 0m ||
+                                line.BaseDebit > 0m && line.BaseCredit > 0m ||
+                                !grantAccounts.ContainsKey(line.GlAccountId)))
+                        {
+                            invalidGrantSourceJournals = true;
+                            continue;
+                        }
+
+                        if (journal.Source == JournalSource.AP)
+                        {
+                            var isApReversal = journal.ReversalOfId.HasValue;
+                            var linkedInvoices = grantApInvoices.Where(invoice =>
+                                invoice.GrantId.HasValue &&
+                                grantJournalLines.Any(line => line.GrantId == invoice.GrantId.Value) &&
+                                (isApReversal
+                                    ? invoice.ReversalJournalEntryId == journal.Id &&
+                                      invoice.JournalEntryId == journal.ReversalOfId
+                                    : invoice.JournalEntryId == journal.Id)).ToList();
+                            if (linkedInvoices.Count != 1)
+                                invalidGrantSourceJournals = true;
+                            else
+                            {
+                                var invoice = linkedInvoices[0];
+                                var isReversedSource = journal.Status == JournalStatus.Reversed || isApReversal;
+                                var expectedInvoiceStatus = isReversedSource
+                                    ? invoice.Status == InvoiceStatus.Cancelled
+                                    : invoice.Status is InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid;
+                                var exactInvoiceReference = journal.Reference == invoice.InvoiceNo &&
+                                    journal.EntryDate.Date == invoice.InvoiceDate.Date &&
+                                    HasValidGrantApPeriod(journal);
+                                var exactInvoiceCurrency = invoice.ExchangeRate > 0m &&
+                                    !string.IsNullOrWhiteSpace(invoice.Currency) &&
+                                    journal.Lines.All(line =>
+                                        string.Equals(line.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) &&
+                                        line.ExchangeRate == invoice.ExchangeRate &&
+                                        Math.Abs(line.BaseDebit - line.Debit * invoice.ExchangeRate) <= Tolerance &&
+                                        Math.Abs(line.BaseCredit - line.Credit * invoice.ExchangeRate) <= Tolerance);
+                                var taggedExpense = grantJournalLines.Where(line =>
+                                    line.GrantId == invoice.GrantId &&
+                                    grantAccounts.TryGetValue(line.GlAccountId, out var account) &&
+                                    account.Type == GlAccountType.Expense)
+                                    .Sum(line => line.BaseDebit - line.BaseCredit);
+                                var expectedExpenseMovement = invoice.Subtotal * invoice.ExchangeRate *
+                                    (isApReversal ? -1m : 1m);
+                                if (!expectedInvoiceStatus || !exactInvoiceReference || !exactInvoiceCurrency ||
+                                    invoice.Subtotal <= 0m ||
+                                    isApReversal && (!invoice.ReversedAtUtc.HasValue ||
+                                        !invoice.ReversedBy.HasValue ||
+                                        string.IsNullOrWhiteSpace(invoice.ReversalReason)) ||
+                                    Math.Abs(taggedExpense - expectedExpenseMovement) > Tolerance)
+                                    invalidGrantSourceJournals = true;
+                                if (journal.Status == JournalStatus.Reversed)
+                                {
+                                    var reversal = grantJournals.SingleOrDefault(candidate =>
+                                        candidate.ReversalOfId == journal.Id &&
+                                        candidate.Status == JournalStatus.Posted);
+                                    if (reversal == null || invoice.ReversalJournalEntryId != reversal.Id)
+                                        invalidGrantSourceJournals = true;
+                                }
+                                else if (isApReversal &&
+                                    (journal.Status != JournalStatus.Posted ||
+                                     invoice.ReversalJournalEntryId != journal.Id ||
+                                     invoice.JournalEntryId != journal.ReversalOfId))
+                                    invalidGrantSourceJournals = true;
+                            }
+                        }
+
+                        foreach (var grantGroup in grantJournalLines.GroupBy(line => line.GrantId!.Value))
+                        {
+                            var taggedMovement = grantGroup.Sum(line => line.BaseDebit - line.BaseCredit);
+                            var hasBankMovement = grantGroup.Any(line =>
+                                grantAccounts.TryGetValue(line.GlAccountId, out var account) && account.IsBankAccount);
+                            if (hasBankMovement)
+                            {
+                                var bankLines = grantGroup.Where(line =>
+                                    grantAccounts.TryGetValue(line.GlAccountId, out var account) &&
+                                    account.IsBankAccount).ToList();
+                                var offsetLines = grantGroup.Where(line =>
+                                    grantAccounts.TryGetValue(line.GlAccountId, out var account) &&
+                                    !account.IsBankAccount).ToList();
+                                if (Math.Abs(taggedMovement) > Tolerance || bankLines.Count != 1 ||
+                                    offsetLines.Count == 0)
+                                    invalidGrantSourceJournals = true;
+                                if (journal.Reference!.StartsWith("GRANT-RECEIPT-", StringComparison.Ordinal) &&
+                                    (bankLines.Count != 1 || offsetLines.Count != 1))
+                                    invalidGrantSourceJournals = true;
+                            }
+
+                            if (!journal.ReversalOfId.HasValue && journal.Reference!.StartsWith("GRANT-RECOVERY-", StringComparison.Ordinal))
+                            {
+                                var referenceParts = journal.Reference.Split('-', StringSplitOptions.None);
+                                var recoveryExpenseLines = grantGroup.Where(line =>
+                                    grantAccounts.TryGetValue(line.GlAccountId, out var account) &&
+                                    account.Type == GlAccountType.Expense &&
+                                    line.BaseDebit > 0m && line.BaseCredit == 0m).ToList();
+                                var recoveryIncomeLines = grantGroup.Where(line =>
+                                    grantAccounts.TryGetValue(line.GlAccountId, out var account) &&
+                                    account.Type == GlAccountType.Income &&
+                                    line.BaseCredit > 0m && line.BaseDebit == 0m).ToList();
+                                var exactRecoveryReference = referenceParts.Length == 4 &&
+                                    Guid.TryParseExact(referenceParts[2], "N", out var referenceGrantId) &&
+                                    referenceGrantId == grantGroup.Key &&
+                                    referenceParts[3].Length == 6 &&
+                                    referenceParts[3].All(char.IsDigit);
+                                if (!exactRecoveryReference || grantGroup.Count() != 2 ||
+                                    recoveryExpenseLines.Count != 1 || recoveryIncomeLines.Count != 1 ||
+                                    Math.Abs(recoveryExpenseLines.Sum(line => line.BaseDebit) -
+                                        recoveryIncomeLines.Sum(line => line.BaseCredit)) > Tolerance ||
+                                    recoveryExpenseLines.Concat(recoveryIncomeLines).Any(line =>
+                                        line.Currency != recoveryExpenseLines[0].Currency ||
+                                        line.ExchangeRate != recoveryExpenseLines[0].ExchangeRate))
+                                    invalidGrantSourceJournals = true;
+                            }
+                        }
+
+                        if (journal.Status == JournalStatus.Reversed)
+                        {
+                            var reversals = grantJournals.Where(candidate =>
+                                candidate.ReversalOfId == journal.Id &&
+                                candidate.Status == JournalStatus.Posted).ToList();
+                            if (reversals.Count != 1 ||
+                                !GrantJournalReversesExactly(journal, reversals[0]))
+                                invalidGrantSourceJournals = true;
+                        }
+                        else if (journal.ReversalOfId.HasValue)
+                        {
+                            var original = grantJournals.SingleOrDefault(candidate =>
+                                candidate.Id == journal.ReversalOfId.Value);
+                            if (journal.Status != JournalStatus.Posted || original == null ||
+                                original.Status != JournalStatus.Reversed ||
+                                !GrantJournalReversesExactly(original, journal))
+                                invalidGrantSourceJournals = true;
+                        }
+
+                        if (journal.Reference.StartsWith("GRANT-RECOVERY-", StringComparison.Ordinal))
+                        {
+                            var recoveryLines = grantJournalLines;
+                            var validRecoveryDirections = journal.ReversalOfId.HasValue
+                                ? recoveryLines.Count(line => grantAccounts.TryGetValue(line.GlAccountId,
+                                    out var account) && account.Type == GlAccountType.Expense &&
+                                    line.Credit > 0m && line.Debit == 0m) == 1 &&
+                                  recoveryLines.Count(line => grantAccounts.TryGetValue(line.GlAccountId,
+                                    out var account) && account.Type == GlAccountType.Income &&
+                                    line.Debit > 0m && line.Credit == 0m) == 1
+                                : recoveryLines.Count(line => grantAccounts.TryGetValue(line.GlAccountId,
+                                    out var account) && account.Type == GlAccountType.Expense &&
+                                    line.Debit > 0m && line.Credit == 0m) == 1 &&
+                                  recoveryLines.Count(line => grantAccounts.TryGetValue(line.GlAccountId,
+                                    out var account) && account.Type == GlAccountType.Income &&
+                                    line.Credit > 0m && line.Debit == 0m) == 1;
+                            if (journal.Source != JournalSource.Manual ||
+                                journal.Lines.Count != 2 || recoveryLines.Count != 2 ||
+                                recoveryLines.Any(line => !grantAccounts.ContainsKey(line.GlAccountId)) ||
+                                !validRecoveryDirections ||
+                                Math.Abs(recoveryLines.Sum(line => line.Debit) -
+                                    recoveryLines.Sum(line => line.Credit)) > Tolerance)
+                                invalidGrantSourceJournals = true;
+                        }
+                    }
+                    var unpostedGrantActivity = await (from line in _db.JournalLines.AsNoTracking()
+                        join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                        where line.GrantId.HasValue && grants.Contains(line.GrantId.Value) &&
+                            journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
+                            journal.Status != JournalStatus.Posted && journal.Status != JournalStatus.Reversed
+                        select line.Id).AnyAsync(ct);
+                    var grantAttributionIds = taggedLines.Where(line => line.GrantId.HasValue)
+                        .Select(line => line.GrantId!.Value).Distinct().ToList();
+                    var validGrantIds = await _db.Grants.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && grantAttributionIds.Contains(x.Id))
+                        .Select(x => x.Id).ToListAsync(ct);
+                    var invalidGrantAttribution = taggedLines.Any(x =>
+                        !x.GrantId.HasValue || !validGrantIds.Contains(x.GrantId.Value));
+                    sub = taggedLines.Sum(x => x.BaseDebit - x.BaseCredit);
+                    gl = await GlDebitBalanceAsync(companyId, accountIds, asOf, ct);
+                    hasBlockingExceptions = grants.Count == 0 || unpostedGrantActivity ||
+                        invalidGrantAttribution || invalidGrantSourceJournals || invalidGrantBudgetAccounts ||
+                        (taggedLines.Count == 0 && budgetAccountIds.Count > 0);
+                    basis = "Grant receipts, receivables, expenditure, recoveries and reversals are sourced from same-company grant-tagged posted/reversed journal lines and exact source links; approved grant-budget accounts are included in the GL comparison even where no grant-tagged activity exists. Untagged/manual movements on those shared accounts remain visible as differences. Draft journals, missing grant attribution and absent source activity against configured grant budgets block sign-off. Cash/receivable evidence and framework grant-recognition controls remain separately enforced by GrantService.";
+                    if (unpostedGrantActivity)
+                        basis += " Unposted grant-tagged journal activity exists.";
+                    if (invalidGrantAttribution)
+                        basis += " Grant journal attribution does not resolve to a grant owned by this company.";
+                    if (invalidGrantBudgetAccounts)
+                        basis += " One or more approved grant-budget GL accounts do not resolve to active company-owned ledger accounts.";
+                    if (invalidGrantSourceJournals)
+                        basis += " One or more grant receipt, expenditure, recovery or reversal source journals are unbalanced, lack exact source evidence, or do not reverse the original grant-tagged journal lines.";
+                    break;
+                }
+                case "PublicSector":
+                {
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var fundCentreIds = await _db.FundCentres.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId)
+                        .Select(x => x.Id).ToListAsync(ct);
+                    var approvedBudgetVersionIds = await _db.PublicSectorBudgetVersions.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId &&
+                            x.Status == PublicSectorBudgetVersionStatus.Approved &&
+                            x.PeriodStart < endExclusive)
+                        .Select(x => x.Id).ToListAsync(ct);
+                    var budgetAccountIds = await _db.PublicSectorBudgetVersionLines.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId &&
+                            approvedBudgetVersionIds.Contains(x.BudgetVersionId) &&
+                            fundCentreIds.Contains(x.FundCentreId))
+                        .Select(x => x.GlAccountId).Distinct().ToListAsync(ct);
+                    var taggedLines = await (from line in _db.JournalLines.AsNoTracking()
+                        join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                        where line.FundCentreId.HasValue &&
+                            journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                        select new { line.FundCentreId, line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
+                    var accountIds = budgetAccountIds.Concat(taggedLines.Select(x => x.GlAccountId))
+                        .Distinct().ToList();
+                    var validPublicSectorAccounts = accountIds.Count == 0
+                        ? new List<Guid>()
+                        : await _db.GlAccounts.AsNoTracking().Where(x =>
+                            x.CompanyId == companyId && x.IsActive && x.IsPostable &&
+                            accountIds.Contains(x.Id)).Select(x => x.Id).ToListAsync(ct);
+                    var invalidPublicSectorAccountAttribution =
+                        validPublicSectorAccounts.Count != accountIds.Count;
+                    var unpostedFundActivity = await (from line in _db.JournalLines.AsNoTracking()
+                        join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                        where line.FundCentreId.HasValue && fundCentreIds.Contains(line.FundCentreId.Value) &&
+                            journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
+                            journal.Status != JournalStatus.Posted && journal.Status != JournalStatus.Reversed
+                        select line.Id).AnyAsync(ct);
+                    var commitments = await _db.Commitments.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && fundCentreIds.Contains(x.FundCentreId) &&
+                            x.CommittedDate < endExclusive)
+                        .ToListAsync(ct);
+                    var commitmentIds = commitments.Select(x => x.Id).ToList();
+                    var commitmentEvents = commitmentIds.Count == 0
+                        ? new List<CommitmentLedgerEntry>()
+                        : await _db.CommitmentLedgerEntries.AsNoTracking()
+                            .Where(x => x.CompanyId == companyId && commitmentIds.Contains(x.CommitmentId) &&
+                                x.OccurredAtUtc < endExclusive)
+                            .OrderBy(x => x.Sequence).ToListAsync(ct);
+                    var commitmentInvoices = commitmentIds.Count == 0
+                        ? new List<ApInvoice>()
+                        : await _db.ApInvoices.AsNoTracking().Where(x =>
+                            x.CompanyId == companyId && x.CommitmentId.HasValue &&
+                            commitmentIds.Contains(x.CommitmentId.Value) && x.InvoiceDate < endExclusive)
+                            .ToListAsync(ct);
+                    var commitmentInvoiceJournalIds = commitmentInvoices
+                        .SelectMany(x => new[] { x.JournalEntryId, x.ReversalJournalEntryId })
+                        .Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
+                    var commitmentInvoiceJournals = commitmentInvoiceJournalIds.Count == 0
+                        ? new Dictionary<Guid, JournalEntry>()
+                        : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                            .Where(x => x.CompanyId == companyId && commitmentInvoiceJournalIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, ct);
+                    var commitmentJournalAccountIds = commitmentInvoiceJournals.Values
+                        .SelectMany(journal => journal.Lines).Select(line => line.GlAccountId)
+                        .Distinct().ToList();
+                    var validCommitmentJournalAccountIds = commitmentJournalAccountIds.Count == 0
+                        ? new HashSet<Guid>()
+                        : (await _db.GlAccounts.AsNoTracking().Where(account =>
+                            account.CompanyId == companyId && account.IsActive && account.IsPostable &&
+                            commitmentJournalAccountIds.Contains(account.Id))
+                            .Select(account => account.Id).ToListAsync(ct)).ToHashSet();
+                    var commitmentJournalPeriodIds = commitmentInvoiceJournals.Values
+                        .Select(journal => journal.PeriodId).Distinct().ToList();
+                    var commitmentJournalPeriods = commitmentJournalPeriodIds.Count == 0
+                        ? new Dictionary<Guid, AccountingPeriod>()
+                        : await _db.AccountingPeriods.AsNoTracking()
+                            .Where(period => period.CompanyId == companyId &&
+                                commitmentJournalPeriodIds.Contains(period.Id))
+                            .ToDictionaryAsync(period => period.Id, ct);
+                    bool HasValidCommitmentJournalPeriod(JournalEntry journal) =>
+                        commitmentJournalPeriods.TryGetValue(journal.PeriodId, out var period) &&
+                        journal.EntryDate.Date >= period.StartDate.Date &&
+                        journal.EntryDate.Date <= period.EndDate.Date;
+                    foreach (var commitment in commitments)
+                    {
+                        var events = commitmentEvents.Where(x => x.CommitmentId == commitment.Id).ToList();
+                        var purchaseOrder = await _db.PurchaseOrders.AsNoTracking().FirstOrDefaultAsync(x =>
+                            x.Id == commitment.PurchaseOrderId && x.CompanyId == companyId &&
+                            x.FundCentreId == commitment.FundCentreId, ct);
+                        var expectedOutstanding = commitment.Status == CommitmentStatus.Active
+                            ? Math.Max(0m, commitment.Amount - commitment.RealisedAmount) : 0m;
+                        var latest = events.LastOrDefault();
+                        var ledgerSequenceValid = events.Count > 0 &&
+                            events.Select((entry, index) => entry.Sequence == index + 1L).All(valid => valid);
+                        var ledgerEvidenceValid = purchaseOrder != null && events.Count > 0;
+                        decimal ledgerAmount = 0m;
+                        decimal ledgerRealised = 0m;
+                        decimal ledgerOutstanding = 0m;
+                        DateTime? previousEventAt = null;
+                        for (var index = 0; index < events.Count; index++)
+                        {
+                            var entry = events[index];
+                            if (entry.ActorId == Guid.Empty || string.IsNullOrWhiteSpace(entry.Reason) ||
+                                string.IsNullOrWhiteSpace(entry.SourceReference) ||
+                                previousEventAt.HasValue && entry.OccurredAtUtc < previousEventAt.Value)
+                                ledgerEvidenceValid = false;
+                            previousEventAt = entry.OccurredAtUtc;
+
+                            switch (entry.EventType)
+                            {
+                                case "OpeningBalance" when index == 0:
+                                    ledgerAmount = entry.AmountDelta;
+                                    ledgerRealised = entry.RealisedAmountDelta;
+                                    ledgerOutstanding = entry.OutstandingAmount;
+                                    ledgerEvidenceValid &= entry.SourceReference ==
+                                        $"LEGACY-COMMITMENT:{commitment.Id:D}";
+                                    break;
+                                case "Created" when index == 0:
+                                    ledgerAmount = entry.AmountDelta;
+                                    ledgerRealised = entry.RealisedAmountDelta;
+                                    ledgerOutstanding = entry.AmountDelta - entry.RealisedAmountDelta;
+                                    ledgerEvidenceValid &= entry.AmountDelta > 0m &&
+                                        entry.RealisedAmountDelta == 0m &&
+                                        purchaseOrder != null && entry.SourceReference == purchaseOrder.PoNo;
+                                    break;
+                                case "Adjusted":
+                                    ledgerAmount += entry.AmountDelta;
+                                    ledgerOutstanding += entry.AmountDelta;
+                                    ledgerEvidenceValid &= entry.AmountDelta != 0m &&
+                                        entry.SourceReference.StartsWith("COMMITMENT-ADJUSTMENT:", StringComparison.Ordinal) &&
+                                        entry.SourceReference.Length > "COMMITMENT-ADJUSTMENT:".Length &&
+                                        entry.Reason.Contains("| Authority evidence:", StringComparison.Ordinal) &&
+                                        entry.Reason.Split("| Authority evidence:", 2,
+                                            StringSplitOptions.TrimEntries).LastOrDefault() is { Length: > 0 };
+                                    break;
+                                case "Realised":
+                                    ledgerRealised += entry.RealisedAmountDelta;
+                                    ledgerOutstanding -= entry.RealisedAmountDelta;
+                                    ledgerEvidenceValid &= entry.AmountDelta == 0m &&
+                                        entry.RealisedAmountDelta > 0m &&
+                                        entry.SourceReference.StartsWith("AP:", StringComparison.Ordinal);
+                                    break;
+                                case "RealisationReversed":
+                                    ledgerRealised += entry.RealisedAmountDelta;
+                                    ledgerOutstanding -= entry.RealisedAmountDelta;
+                                    ledgerEvidenceValid &= entry.AmountDelta == 0m &&
+                                        entry.RealisedAmountDelta < 0m &&
+                                        entry.SourceReference.StartsWith("AP:", StringComparison.Ordinal);
+                                    break;
+                                case "Released":
+                                case "Cancelled":
+                                    ledgerOutstanding = 0m;
+                                    ledgerEvidenceValid &= entry.AmountDelta == 0m &&
+                                        entry.RealisedAmountDelta == 0m &&
+                                        purchaseOrder != null &&
+                                        entry.SourceReference == purchaseOrder.Id.ToString("D");
+                                    break;
+                                default:
+                                    ledgerEvidenceValid = false;
+                                    break;
+                            }
+
+                            if (Math.Abs(entry.OutstandingAmount - ledgerOutstanding) > Tolerance ||
+                                ledgerAmount < -Tolerance || ledgerRealised < -Tolerance ||
+                                ledgerRealised - ledgerAmount > Tolerance ||
+                                ledgerOutstanding < -Tolerance)
+                                ledgerEvidenceValid = false;
+                        }
+                        if (commitment.Status == CommitmentStatus.Active &&
+                                latest?.EventType is "Released" or "Cancelled" ||
+                            commitment.Status != CommitmentStatus.Active &&
+                                latest?.EventType is not ("Released" or "Cancelled"))
+                            ledgerEvidenceValid = false;
+                        if (!ledgerSequenceValid || !ledgerEvidenceValid ||
+                            Math.Abs(ledgerAmount - commitment.Amount) > Tolerance ||
+                            Math.Abs(ledgerRealised - commitment.RealisedAmount) > Tolerance ||
+                            Math.Abs(ledgerOutstanding - expectedOutstanding) > Tolerance ||
+                            latest == null ||
+                            Math.Abs(latest.OutstandingAmount - expectedOutstanding) > Tolerance ||
+                            Math.Abs(events.Sum(x => x.RealisedAmountDelta) - commitment.RealisedAmount) > Tolerance)
+                            hasBlockingExceptions = true;
+
+                        var invoicesForCommitment = commitmentInvoices
+                            .Where(x => x.CommitmentId == commitment.Id).ToList();
+                        var activeInvoices = invoicesForCommitment.Where(x =>
+                            x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
+                            x.Status == InvoiceStatus.Paid).ToList();
+                        var reversedInvoices = invoicesForCommitment.Where(x =>
+                            x.Status == InvoiceStatus.Cancelled && x.JournalEntryId.HasValue).ToList();
+                        decimal postedInvoiceAmount = 0m;
+                        foreach (var invoice in activeInvoices)
+                        {
+                            var invoiceAmount = Math.Round(invoice.Subtotal * invoice.ExchangeRate, 2,
+                                MidpointRounding.AwayFromZero);
+                            postedInvoiceAmount += invoiceAmount;
+                            var exactInvoiceJournal = invoice.JournalEntryId.HasValue &&
+                                commitmentInvoiceJournals.TryGetValue(invoice.JournalEntryId.Value, out var invoiceJournal) &&
+                                invoiceJournal.CompanyId == companyId &&
+                                invoiceJournal.Source == JournalSource.AP &&
+                                invoiceJournal.Status == JournalStatus.Posted &&
+                                !invoiceJournal.ReversalOfId.HasValue &&
+                                invoiceJournal.Reference == invoice.InvoiceNo &&
+                                invoiceJournal.EntryDate.Date == invoice.InvoiceDate.Date &&
+                                HasValidCommitmentJournalPeriod(invoiceJournal) &&
+                                invoiceJournal.Lines.All(line => validCommitmentJournalAccountIds.Contains(line.GlAccountId)) &&
+                                HasExactFundCentreInvoiceMovement(invoiceJournal, commitment.FundCentreId,
+                                    invoice, invoiceAmount);
+                            if (invoice.PurchaseOrderId != commitment.PurchaseOrderId ||
+                                invoice.FundCentreId != commitment.FundCentreId ||
+                                !invoice.JournalEntryId.HasValue || !exactInvoiceJournal)
+                                hasBlockingExceptions = true;
+
+                            var sourceReference = $"AP:{invoice.InvoiceNo}:{invoice.Id:D}";
+                            var realisationEvents = events.Where(x => x.EventType == "Realised" &&
+                                x.SourceReference == sourceReference).ToList();
+                            if (realisationEvents.Count != 1 ||
+                                Math.Abs(realisationEvents.Sum(x => x.RealisedAmountDelta) - invoiceAmount) > Tolerance ||
+                                events.Any(x => x.EventType == "RealisationReversed" && x.SourceReference == sourceReference))
+                                hasBlockingExceptions = true;
+                        }
+                        foreach (var invoice in reversedInvoices)
+                        {
+                            var sourceReference = $"AP:{invoice.InvoiceNo}:{invoice.Id:D}";
+                            var originalAmount = Math.Round(invoice.Subtotal * invoice.ExchangeRate, 2,
+                                MidpointRounding.AwayFromZero);
+                            var originalEvent = events.Where(x => x.EventType == "Realised" &&
+                                x.SourceReference == sourceReference).ToList();
+                            var reversalEvents = events.Where(x => x.EventType == "RealisationReversed" &&
+                                x.SourceReference == sourceReference).ToList();
+                            JournalEntry? originalJournal = null;
+                            var originalValid = invoice.JournalEntryId.HasValue &&
+                                commitmentInvoiceJournals.TryGetValue(invoice.JournalEntryId.Value, out originalJournal) &&
+                                originalJournal.CompanyId == companyId &&
+                                originalJournal.Source == JournalSource.AP &&
+                                originalJournal.Status == JournalStatus.Reversed &&
+                                !originalJournal.ReversalOfId.HasValue &&
+                                originalJournal.Reference == invoice.InvoiceNo &&
+                                originalJournal.EntryDate.Date == invoice.InvoiceDate.Date &&
+                                HasValidCommitmentJournalPeriod(originalJournal) &&
+                                invoice.ReversedAtUtc.HasValue && invoice.ReversedBy.HasValue &&
+                                !string.IsNullOrWhiteSpace(invoice.ReversalReason) &&
+                                originalJournal.Lines.All(line => validCommitmentJournalAccountIds.Contains(line.GlAccountId)) &&
+                                HasExactFundCentreInvoiceMovement(originalJournal, commitment.FundCentreId,
+                                    invoice, originalAmount);
+                            JournalEntry? reversalJournal = null;
+                            var reversalValid = originalValid && invoice.ReversalJournalEntryId.HasValue &&
+                                commitmentInvoiceJournals.TryGetValue(invoice.ReversalJournalEntryId.Value, out reversalJournal) &&
+                                reversalJournal.CompanyId == companyId &&
+                                reversalJournal.Source == JournalSource.AP &&
+                                reversalJournal.Status == JournalStatus.Posted &&
+                                reversalJournal.ReversalOfId == invoice.JournalEntryId &&
+                                reversalJournal.Reference == invoice.InvoiceNo &&
+                                HasValidCommitmentJournalPeriod(reversalJournal) &&
+                                reversalJournal.Lines.All(line => validCommitmentJournalAccountIds.Contains(line.GlAccountId)) &&
+                                JournalReversesExactly(originalJournal!, reversalJournal);
+                            if (invoice.PurchaseOrderId != commitment.PurchaseOrderId ||
+                                invoice.FundCentreId != commitment.FundCentreId ||
+                                !originalValid || !reversalValid || originalEvent.Count != 1 ||
+                                reversalEvents.Count != 1 ||
+                                Math.Abs(originalEvent.Sum(x => x.RealisedAmountDelta) - originalAmount) > Tolerance ||
+                                Math.Abs(reversalEvents.Sum(x => x.RealisedAmountDelta) + originalAmount) > Tolerance)
+                                hasBlockingExceptions = true;
+                        }
+                        var apRealisationEvents = events.Where(x =>
+                            (x.EventType == "Realised" || x.EventType == "RealisationReversed") &&
+                            x.SourceReference.StartsWith("AP:", StringComparison.Ordinal)).ToList();
+                        if (apRealisationEvents.Any(x =>
+                            !invoicesForCommitment.Any(invoice =>
+                                x.SourceReference == $"AP:{invoice.InvoiceNo}:{invoice.Id:D}")) ||
+                            Math.Abs(postedInvoiceAmount - commitment.RealisedAmount) > Tolerance)
+                            hasBlockingExceptions = true;
+                    }
+                    var fundAttributionIds = taggedLines.Where(line => line.FundCentreId.HasValue)
+                        .Select(line => line.FundCentreId!.Value).Distinct().ToList();
+                    var validFundCentreIds = await _db.FundCentres.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && fundAttributionIds.Contains(x.Id))
+                        .Select(x => x.Id).ToListAsync(ct);
+                    var invalidFundAttribution = taggedLines.Any(x =>
+                        !x.FundCentreId.HasValue || !validFundCentreIds.Contains(x.FundCentreId.Value));
+                    sub = taggedLines.Sum(x => x.BaseDebit - x.BaseCredit);
+                    gl = await GlDebitBalanceAsync(companyId, validPublicSectorAccounts, asOf, ct);
+                    hasBlockingExceptions = hasBlockingExceptions || unpostedFundActivity || invalidFundAttribution ||
+                        invalidPublicSectorAccountAttribution ||
+                        (fundCentreIds.Count > 0 && taggedLines.Count == 0 && budgetAccountIds.Count > 0);
+                    basis = "Appropriation/fund-centre expenditure is reconstructed from fund-centre-tagged posted/reversed GL lines and compared with complete same-company GL balances on approved budget accounts. Active procurement commitments are independently checked against append-only ledger closing balances, realised movements, same-company purchase-order/fund-centre links and posted AP invoice journals with one-to-one realisation evidence; encumbrances are not misrepresented as GAAP GL liabilities. Untagged/manual movements, unposted activity, invalid fund references and broken commitment evidence block sign-off.";
+                    if (commitments.Count > 0)
+                        basis += $" {commitments.Count} commitment(s) were checked against the append-only commitment ledger.";
+                    if (unpostedFundActivity)
+                        basis += " Unposted fund-centre journal activity exists.";
+                    if (invalidFundAttribution)
+                        basis += " Fund-centre journal attribution does not resolve to a fund centre owned by this company.";
+                    if (invalidPublicSectorAccountAttribution)
+                        basis += " One or more approved budget or fund-tagged journal accounts are inactive, non-postable, or not owned by this company.";
                     break;
                 }
                 case "Bank":
@@ -143,7 +1629,214 @@ namespace ApexERP.Application.Services
                     var banks = await _db.BankAccounts.Where(b => b.CompanyId == companyId).ToListAsync(ct);
                     sub = banks.Sum(b => b.CurrentBalance);
                     gl = await GlDebitBalanceAsync(companyId, banks.Select(b => b.GlAccountId).Distinct().ToList(), asOf, ct);
-                    basis = "Bank account balances against their GL accounts";
+                    basis = "Current bank-account register balances against same-company posted GL control accounts.";
+                    if (asOf.Date < DateTime.UtcNow.Date)
+                    {
+                        hasBlockingExceptions = true;
+                        basis += " Historical bank-account balances are not reconstructed from dated statement/transaction snapshots; current balances cannot support a historical as-of reconciliation.";
+                    }
+                    break;
+                }
+                case "Tax":
+                {
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    // Include every approved mapping effective by the as-of date. An expired
+                    // mapping may still carry a balance and must remain in the bridge.
+                    var mappings = await _db.TaxAccountMappings
+                        .Where(x => x.CompanyId == companyId && x.Status == TaxConfigurationStatus.Approved &&
+                            x.EffectiveFrom < endExclusive)
+                        .ToListAsync(ct);
+                    var accountPurposes = mappings.GroupBy(x => x.GlAccountId)
+                        .ToDictionary(g => g.Key, g => g.Select(x => x.Purpose).Distinct().ToArray());
+                    var accountIds = accountPurposes.Keys.ToList();
+                    var accounts = await _db.GlAccounts.Where(x => x.CompanyId == companyId && accountIds.Contains(x.Id))
+                        .Select(x => new { x.Id, x.Type, x.IsActive }).ToListAsync(ct);
+                    var expectedAccountCount = accountIds.Count;
+                    var invalidPurpose = mappings.Any(x => x.Purpose is not ("AR-VAT-OUTPUT" or "AP-VAT-INPUT" or "AP-WHT-PAYABLE"));
+                    var conflictingPurpose = accountPurposes.Values.Any(x => x.Length != 1);
+                    var invalidAccounts = accounts.Count != expectedAccountCount || accounts.Any(x => !x.IsActive ||
+                        (accountPurposes[x.Id][0] == "AP-VAT-INPUT" ? x.Type != GlAccountType.Asset : x.Type != GlAccountType.Liability));
+                    hasBlockingExceptions = mappings.Count == 0 || invalidPurpose || conflictingPurpose || invalidAccounts;
+                    if (hasBlockingExceptions)
+                    {
+                        sub = 0m;
+                        gl = 0m;
+                        basis = "Tax reconciliation is blocked: approved effective-dated VAT/WHT control-account mappings are missing, conflicting, inactive, invalid or outside the authenticated company.";
+                        break;
+                    }
+
+                    var mappingIds = mappings.Select(x => x.Id).ToList();
+                    var componentEvidence = await (from component in _db.InvoiceTaxComponents.AsNoTracking()
+                        join journal in _db.JournalEntries.AsNoTracking() on component.JournalEntryId equals journal.Id
+                        join line in _db.JournalLines.AsNoTracking() on component.JournalLineId equals line.Id
+                        where component.CompanyId == companyId && mappingIds.Contains(component.TaxAccountMappingId) &&
+                            journal.CompanyId == companyId && line.JournalEntryId == journal.Id &&
+                            line.GlAccountId == component.GlAccountId &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            journal.EntryDate < endExclusive
+                        select new
+                        {
+                            ComponentId = component.Id, component.InvoiceKind, component.InvoiceId, component.TaxAccountMappingId,
+                            component.MappingVersionNumber, component.TaxCodeId, component.TaxType,
+                            component.GlAccountId, component.JournalEntryId, component.JournalLineId,
+                            JournalDate = journal.EntryDate
+                        }).ToListAsync(ct);
+                    // An inner join alone would silently drop an immutable component whose
+                    // journal or exact journal-line link is missing. Compare every component
+                    // due by the reporting date with the independently resolved evidence set.
+                    var allTaxComponents = await _db.InvoiceTaxComponents.AsNoTracking()
+                        .Where(component => component.CompanyId == companyId &&
+                            mappingIds.Contains(component.TaxAccountMappingId))
+                        .ToListAsync(ct);
+                    var componentJournalIds = allTaxComponents.Select(component => component.JournalEntryId)
+                        .Distinct().ToList();
+                    var componentJournalDates = componentJournalIds.Count == 0
+                        ? new Dictionary<Guid, DateTime>()
+                        : await _db.JournalEntries.AsNoTracking()
+                            .Where(journal => journal.CompanyId == companyId &&
+                                componentJournalIds.Contains(journal.Id))
+                            .Select(journal => new { journal.Id, journal.EntryDate })
+                            .ToDictionaryAsync(journal => journal.Id, journal => journal.EntryDate, ct);
+                    var componentsDue = allTaxComponents.Where(component =>
+                        !componentJournalDates.TryGetValue(component.JournalEntryId, out var journalDate) ||
+                        journalDate < endExclusive).ToList();
+                    var evidencedComponentIds = componentEvidence.Select(component => component.ComponentId).ToHashSet();
+                    var invalidTaxSourceEvidence = componentsDue.Count != evidencedComponentIds.Count ||
+                        componentsDue.Any(component => !evidencedComponentIds.Contains(component.Id)) ||
+                        componentEvidence.Any(component =>
+                    {
+                        var mapping = mappings.SingleOrDefault(x => x.Id == component.TaxAccountMappingId);
+                        return mapping == null || mapping.VersionNumber != component.MappingVersionNumber ||
+                            mapping.GlAccountId != component.GlAccountId || mapping.TaxCodeId != component.TaxCodeId ||
+                            mapping.TaxType != component.TaxType ||
+                            component.JournalDate < mapping.EffectiveFrom ||
+                            (mapping.EffectiveTo.HasValue && component.JournalDate >= mapping.EffectiveTo.Value) ||
+                            component.InvoiceKind is not ("AR" or "AP");
+                    });
+                    var arSourceIds = componentEvidence.Where(x => x.InvoiceKind == "AR")
+                        .Select(x => x.InvoiceId).Distinct().ToList();
+                    var apSourceIds = componentEvidence.Where(x => x.InvoiceKind == "AP")
+                        .Select(x => x.InvoiceId).Distinct().ToList();
+                    var arSourceJournals = arSourceIds.Count == 0
+                        ? new Dictionary<Guid, Guid?>()
+                        : await _db.ArInvoices.AsNoTracking().Where(x => x.CompanyId == companyId && arSourceIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, x => x.JournalEntryId, ct);
+                    var apSourceJournals = apSourceIds.Count == 0
+                        ? new Dictionary<Guid, Guid?>()
+                        : await _db.ApInvoices.AsNoTracking().Where(x => x.CompanyId == companyId && apSourceIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, x => x.JournalEntryId, ct);
+                    invalidTaxSourceEvidence |= componentEvidence.Any(component =>
+                        component.InvoiceKind == "AR"
+                            ? !arSourceJournals.TryGetValue(component.InvoiceId, out var arJournalId) ||
+                              arJournalId != component.JournalEntryId
+                            : component.InvoiceKind == "AP"
+                                ? !apSourceJournals.TryGetValue(component.InvoiceId, out var apJournalId) ||
+                                  apJournalId != component.JournalEntryId
+                                : true);
+                    if (invalidTaxSourceEvidence)
+                    {
+                        sub = 0m;
+                        gl = 0m;
+                        hasBlockingExceptions = true;
+                        basis = "Tax reconciliation is blocked: one or more immutable invoice tax components do not resolve to the exact same-company source invoice, approved mapping version, effective period and posted journal.";
+                        break;
+                    }
+
+                    var componentLines = await (from component in _db.InvoiceTaxComponents
+                        join journal in _db.JournalEntries on component.JournalEntryId equals journal.Id
+                        join line in _db.JournalLines on component.JournalLineId equals line.Id
+                        where component.CompanyId == companyId && mappingIds.Contains(component.TaxAccountMappingId) &&
+                            journal.CompanyId == companyId && line.JournalEntryId == journal.Id &&
+                            line.GlAccountId == component.GlAccountId &&
+                            (journal.Status == JournalStatus.Posted ||
+                             (journal.Status == JournalStatus.Reversed &&
+                              !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                                  reversal.ReversalOfId == journal.Id &&
+                                  reversal.Status == JournalStatus.Posted &&
+                                  reversal.EntryDate < endExclusive))) &&
+                            journal.EntryDate < endExclusive
+                        select new { component.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
+                    var glRows = await (from line in _db.JournalLines
+                        join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                        where journal.CompanyId == companyId && accountIds.Contains(line.GlAccountId) &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            journal.EntryDate < endExclusive
+                        group line by line.GlAccountId into g
+                        select new { AccountId = g.Key,
+                            Debit = g.Sum(x => x.BaseDebit), Credit = g.Sum(x => x.BaseCredit) })
+                        .ToListAsync(ct);
+                    var componentRows = componentLines.GroupBy(x => x.GlAccountId)
+                        .ToDictionary(g => g.Key, g => new
+                        {
+                            Debit = g.Sum(x => x.BaseDebit),
+                            Credit = g.Sum(x => x.BaseCredit)
+                        });
+                    var glByAccount = glRows.ToDictionary(x => x.AccountId);
+                    sub = 0m;
+                    gl = 0m;
+                    foreach (var accountId in accountIds)
+                    {
+                        var purpose = accountPurposes[accountId][0];
+                        var sign = purpose == "AP-VAT-INPUT" ? 1m : -1m;
+                        var component = componentRows.GetValueOrDefault(accountId);
+                        var ledger = glByAccount.GetValueOrDefault(accountId);
+                        sub += sign * ((component?.Debit ?? 0m) - (component?.Credit ?? 0m));
+                        gl += sign * ((ledger?.Debit ?? 0m) - (ledger?.Credit ?? 0m));
+                    }
+                    var postedArCreditNotes = await _db.ArCreditNotes.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && x.Status == "Posted")
+                        .ToListAsync(ct);
+                    var creditInvoiceIds = postedArCreditNotes.Select(x => x.ArInvoiceId).Distinct().ToList();
+                    var creditInvoices = creditInvoiceIds.Count == 0
+                        ? new Dictionary<Guid, ArInvoice>()
+                        : await _db.ArInvoices.AsNoTracking()
+                            .Where(x => x.CompanyId == companyId && creditInvoiceIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, ct);
+                    var creditJournalIds = postedArCreditNotes.Where(x => x.JournalEntryId.HasValue)
+                        .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+                    var creditJournals = creditJournalIds.Count == 0
+                        ? new Dictionary<Guid, JournalEntry>()
+                        : await _db.JournalEntries.AsNoTracking()
+                            .Where(x => x.CompanyId == companyId && creditJournalIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, ct);
+                    var creditNotesWithoutTaxComponents = new List<string>();
+                    foreach (var creditNote in postedArCreditNotes)
+                    {
+                        if (!creditInvoices.TryGetValue(creditNote.ArInvoiceId, out var sourceInvoice))
+                        {
+                            creditNotesWithoutTaxComponents.Add(
+                                $"AR credit note {creditNote.CreditNoteNo} has no same-company source invoice and blocks Tax reconciliation.");
+                            continue;
+                        }
+                        if (sourceInvoice.VatAmount < 0m || sourceInvoice.Total <= 0m ||
+                            creditNote.Amount <= 0m || creditNote.Amount > sourceInvoice.Total)
+                        {
+                            creditNotesWithoutTaxComponents.Add(
+                                $"AR credit note {creditNote.CreditNoteNo} has invalid source invoice or credit amounts and blocks Tax reconciliation.");
+                            continue;
+                        }
+                        if (sourceInvoice.VatAmount == 0m) continue;
+                        var creditVat = Math.Round(creditNote.Amount * sourceInvoice.VatAmount /
+                            sourceInvoice.Total, 2, MidpointRounding.ToEven);
+                        if (creditVat <= 0m) continue;
+                        if (creditNote.JournalEntryId.HasValue &&
+                            creditJournals.TryGetValue(creditNote.JournalEntryId.Value, out var creditJournal) &&
+                            creditJournal.EntryDate >= endExclusive)
+                            continue;
+
+                        // InvoiceTaxComponent currently supports original AR/AP invoices only.
+                        // A posted VAT-bearing credit note therefore remains a blocking lifecycle
+                        // exception until its own immutable tax-component schema and evidence exist.
+                        creditNotesWithoutTaxComponents.Add(
+                            $"AR credit note {creditNote.CreditNoteNo} has VAT of {creditVat:N2} but no immutable credit-note tax component; manual GL offsets cannot make the Tax reconciliation complete.");
+                    }
+
+                    hasBlockingExceptions = Math.Abs(Math.Round(sub - gl, 2)) > Tolerance ||
+                        creditNotesWithoutTaxComponents.Count > 0;
+                    basis = "Approved company-owned VAT/WHT mappings and immutable invoice tax components linked to exact posted journal lines; input VAT is debit-nature and output VAT/WHT is credit-nature. Unlinked or manual control-account movements remain visible as reconciliation differences.";
+                    if (creditNotesWithoutTaxComponents.Count > 0)
+                        basis += " Posted AR credit-note VAT remains a blocking source-lifecycle exception because the immutable tax-component schema currently covers original AR/AP invoices only. " +
+                            string.Join(" | ", creditNotesWithoutTaxComponents.Take(12));
                     break;
                 }
                 default: throw new InvalidOperationException("Area must be one of: " + string.Join(", ", Areas));
@@ -271,7 +1964,7 @@ namespace ApexERP.Application.Services
                 var decision = await _gov.CheckApprovalAuthorityAsync(companyId, approver, "PettyCash", v.Amount, v.PreparedBy, token);
                 if (!decision.Allowed) throw new InvalidOperationException(decision.Reason ?? "Not authorised.");
                 var fund = await _db.PettyCashFunds.FirstAsync(f => f.Id == v.PettyCashFundId && f.CompanyId == companyId, token);
-                var onHand = await GlDebitBalanceAsync(companyId, new[] { fund.GlAccountId }, DateTime.UtcNow.Date.AddDays(1), token);
+                var onHand = await GlDebitBalanceAsync(companyId, new[] { fund.GlAccountId }, DateTime.UtcNow.Date, token);
                 if (onHand < v.Amount) throw new InvalidOperationException($"The fund holds only {onHand:N2}. Replenish it first.");
                 var je = await _gl.PostAsync(companyId, v.VoucherDate, JournalSource.Bank, $"Petty cash: {v.Description}", $"PCV-{v.Id.ToString("N")[..8]}",
                     new[] { new GlLineRequest(v.ExpenseAccountId, v.Amount, 0, "USD", 1m, null, v.Description), new GlLineRequest(fund.GlAccountId, 0, v.Amount, "USD", 1m, null, "Petty cash paid out") }, token, approver);

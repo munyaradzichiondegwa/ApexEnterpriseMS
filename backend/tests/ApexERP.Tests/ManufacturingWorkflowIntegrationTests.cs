@@ -58,33 +58,136 @@ public sealed class ManufacturingWorkflowIntegrationTests
     public async Task Work_order_completion_receives_finished_goods_at_actual_material_labour_and_overhead_cost()
     {
         await using var db = await TestDb.CreateAsync();
-        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.InProgress);
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
 
         await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
         {
             var service = CreateService(ctx);
+            await service.ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 15));
             var completed = await service.CompleteAsync(
-                scenario.CompanyId, scenario.WorkOrderId, 2m, 5m, 3m, new DateTime(2026, 12, 16));
+                scenario.CompanyId, scenario.WorkOrderId, 1m, 5m, 3m, new DateTime(2026, 12, 16));
             Assert.Equal(WorkOrderStatus.Completed, completed.Status);
-            Assert.Equal(2m, completed.QtyProduced);
+            Assert.Equal(1m, completed.QtyProduced);
             Assert.Equal(8m, completed.TotalLabourCost + completed.TotalOverheadCost);
+            var reconciliation = await service.GetWipReconciliationAsync(scenario.CompanyId, scenario.WorkOrderId);
+            Assert.True(reconciliation.Reconciled, string.Join("; ", reconciliation.Exceptions));
+            Assert.Equal(5m, reconciliation.MaterialIssues);
+            Assert.Equal(5m, reconciliation.LabourAbsorbed);
+            Assert.Equal(3m, reconciliation.OverheadAbsorbed);
+            Assert.Equal(13m, reconciliation.FinishedGoodsReceived);
+            Assert.Equal(0m, reconciliation.ExpectedWip);
+            Assert.Equal(0m, reconciliation.LedgerWip);
+            Assert.Equal(0m, reconciliation.Variance);
         }
 
         await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
         var finished = await verify.InventoryItems.SingleAsync(i => i.Id == scenario.FinishedItemId);
-        Assert.Equal(2m, finished.QuantityOnHand);
-        Assert.Equal(9m, finished.AverageCost);
+        Assert.Equal(1m, finished.QuantityOnHand);
+        Assert.Equal(13m, finished.AverageCost);
         var movement = await verify.InventoryMovements.SingleAsync(m => m.InventoryItemId == scenario.FinishedItemId);
         Assert.Equal(MovementType.ProductionReceipt, movement.MovementType);
-        Assert.Equal(9m, movement.UnitCost);
-        Assert.Single(await verify.JournalEntries.ToListAsync());
+        Assert.Equal(13m, movement.UnitCost);
+        var journals = await verify.JournalEntries.Include(x => x.Lines).ToListAsync();
+        Assert.Equal(4, journals.Count);
+        var absorption = journals.Single(x => x.Source == JournalSource.Manufacturing &&
+            x.Reference == $"MFG-ABSORB-WO-2026-00001");
+        Assert.Equal(8m, absorption.Lines.Where(x => x.GlAccountId == scenario.WipAccountId).Sum(x => x.BaseDebit));
+        Assert.Equal(8m, absorption.Lines.Where(x => x.GlAccountId == scenario.ExpenseAccountId).Sum(x => x.BaseCredit));
+        Assert.Equal(5m, absorption.Lines.Where(x => x.Narrative == "Apply direct manufacturing labour to WIP").Sum(x => x.BaseCredit));
+        Assert.Equal(3m, absorption.Lines.Where(x => x.Narrative == "Apply manufacturing overhead to WIP").Sum(x => x.BaseCredit));
+    }
+
+    [PostgresFact]
+    public async Task Wip_reconciliation_records_missing_company_configuration_as_a_blocking_exception()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+
+        await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var setting = await ctx.CompanySettings.SingleAsync(x =>
+            x.CompanyId == scenario.CompanyId && x.Key == "inventory.accounting.wipAccountId");
+        ctx.CompanySettings.Remove(setting);
+        await ctx.SaveChangesAsync();
+
+        var reconciliation = await CreateService(ctx).GetWipReconciliationAsync(
+            scenario.CompanyId, scenario.WorkOrderId);
+
+        Assert.False(reconciliation.Reconciled);
+        Assert.Contains(reconciliation.Exceptions, issue =>
+            issue.Contains("WIP asset control account", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("USD", reconciliation.Currency);
+    }
+
+    [PostgresFact]
+    public async Task Wip_reconciliation_records_invalid_work_order_state_as_a_blocking_exception()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+
+        await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var workOrder = await ctx.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+        workOrder.QtyToProduce = 0m;
+        await ctx.SaveChangesAsync();
+
+        var reconciliation = await CreateService(ctx).GetWipReconciliationAsync(
+            scenario.CompanyId, scenario.WorkOrderId);
+
+        Assert.False(reconciliation.Reconciled);
+        Assert.Contains(reconciliation.Exceptions, issue =>
+            issue.Contains("Work-order validation failed", StringComparison.Ordinal));
+    }
+
+    [PostgresFact]
+    public async Task Project_reconciliation_records_invalid_work_order_validation_without_aborting_the_run()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+        var actorId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+
+        await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        ctx.Roles.Add(new Role
+        {
+            Id = roleId, CompanyId = scenario.CompanyId, Name = "Project Manager",
+            PermissionsJson = "[]"
+        });
+        ctx.Users.Add(new User
+        {
+            Id = actorId, CompanyId = scenario.CompanyId, RoleId = roleId,
+            Email = $"project-wip-{actorId:N}@example.test", PasswordHash = "test-hash",
+            FirstName = "Project", LastName = "Manager", IsActive = true
+        });
+        ctx.Projects.Add(new Project
+        {
+            Id = projectId, CompanyId = scenario.CompanyId, ProjectNo = $"PRJ-WIP-{projectId:N}",
+            Name = "Project WIP exception acceptance", ManagerId = actorId,
+            StartDate = new DateTime(2026, 12, 1), Budget = 1000m, Status = ProjectStatus.Active
+        });
+        var workOrder = await ctx.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+        workOrder.ProjectId = projectId;
+        workOrder.QtyToProduce = 0m;
+        await ctx.SaveChangesAsync();
+
+        var audit = new AuditService(ctx);
+        var settings = new SettingsService(ctx);
+        var governance = new GovernanceService(ctx, audit, settings);
+        var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+        var manufacturing = CreateService(ctx);
+        var reconciliation = new ReconciliationService(ctx, gl, governance, settings, audit, manufacturing);
+        var result = await reconciliation.RunAsync(
+            scenario.CompanyId, "Project", new DateTime(2026, 12, 31), actorId);
+
+        Assert.Equal("Unreconciled", result.Status);
+        Assert.Contains("Work-order validation failed", result.Explanation, StringComparison.Ordinal);
+        Assert.Contains("Recorded WIP/configuration exceptions", result.Explanation, StringComparison.Ordinal);
     }
 
     private static ManufacturingService CreateService(ApexErpDbContext db)
     {
         var audit = new AuditService(db);
         var gl = new GlPostingService(db, audit, new JournalControlOptions());
-        return new ManufacturingService(db, new InventoryService(db, gl));
+        return new ManufacturingService(db, new InventoryService(db, gl), gl);
     }
 
     private static async Task<Scenario> SeedScenarioAsync(TestDb db, decimal secondComponentQuantity, WorkOrderStatus workOrderStatus)
@@ -120,6 +223,9 @@ public sealed class ManufacturingWorkflowIntegrationTests
         {
             CompanyId = companyId, Key = "inventory.accounting.wipAccountId", Value = wipAccountId.ToString()
         });
+        seed.CompanySettings.AddRange(
+            new CompanySetting { CompanyId = companyId, Key = "manufacturing.accounting.labourAbsorptionAccountId", Value = expenseAccountId.ToString() },
+            new CompanySetting { CompanyId = companyId, Key = "manufacturing.accounting.overheadAbsorptionAccountId", Value = expenseAccountId.ToString() });
         seed.InventoryItems.AddRange(
             new InventoryItem { Id = firstComponentId, CompanyId = companyId, Sku = "COMP-1", Name = "Component one", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId, QuantityOnHand = 10m, AverageCost = 2m, ValuationMethod = ValuationMethod.AVCO, IsActive = true },
             new InventoryItem { Id = secondComponentId, CompanyId = companyId, Sku = "COMP-2", Name = "Component two", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId, QuantityOnHand = secondComponentQuantity, AverageCost = 3m, ValuationMethod = ValuationMethod.AVCO, IsActive = true },
@@ -142,9 +248,10 @@ public sealed class ManufacturingWorkflowIntegrationTests
             TotalMaterialCost = workOrderStatus == WorkOrderStatus.InProgress ? 10m : 0m
         });
         await seed.SaveChangesAsync();
-        return new Scenario(companyId, tenantId, firstComponentId, secondComponentId, finishedItemId, workOrderId);
+        return new Scenario(companyId, tenantId, firstComponentId, secondComponentId, finishedItemId,
+            workOrderId, wipAccountId, expenseAccountId);
     }
 
     private sealed record Scenario(Guid CompanyId, Guid TenantId, Guid FirstComponentId,
-        Guid SecondComponentId, Guid FinishedItemId, Guid WorkOrderId);
+        Guid SecondComponentId, Guid FinishedItemId, Guid WorkOrderId, Guid WipAccountId, Guid ExpenseAccountId);
 }

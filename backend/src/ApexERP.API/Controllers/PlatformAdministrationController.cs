@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Net.Mail;
 using System.Text;
 using ApexERP.Domain.Entities;
 using ApexERP.Application.Security;
@@ -41,21 +42,28 @@ public sealed class PlatformAdministrationController : ControllerBase
     [HttpPost("plans")]
     public async Task<IActionResult> CreatePlan([FromBody] CreatePlanRequest request, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(request.Code) || string.IsNullOrWhiteSpace(request.Name) ||
-            request.MaxSeats < 1 || request.MaxCompanies < 1)
-            return BadRequest(new { error = "Code, name and positive seat/company limits are required." });
+        var code = request.Code?.Trim().ToUpperInvariant();
+        var name = request.Name?.Trim();
+        var currency = (request.Currency ?? "USD").Trim().ToUpperInvariant();
+        var moduleCodes = (request.ModuleCodes ?? Array.Empty<string>())
+            .Select(x => x?.Trim() ?? string.Empty).ToArray();
+        if (string.IsNullOrWhiteSpace(code) || code.Length > 80 || name is null || name.Length is < 2 or > 200 ||
+            request.MaxSeats < 1 || request.MaxCompanies < 1 ||
+            request.MonthlyPrice.HasValue && request.MonthlyPrice.Value < 0 || currency.Length != 3 || currency.Any(ch => ch is < 'A' or > 'Z') ||
+            moduleCodes.Length > 100 || moduleCodes.Any(x => x.Length is < 1 or > 80) ||
+            moduleCodes.Distinct(StringComparer.OrdinalIgnoreCase).Count() != moduleCodes.Length)
+            return BadRequest(new { error = "Plan code/name, limits, non-negative price, currency or module catalogue values are invalid." });
 
         using var scope = _db.SystemAccessScope("platform admin: create subscription plan");
-        var code = request.Code.Trim().ToUpperInvariant();
         if (await _db.SubscriptionPlans.AnyAsync(x => x.Code == code, ct))
             return Conflict(new { error = "A plan with this code already exists." });
 
         var plan = new SubscriptionPlan
         {
-            Code = code, Name = request.Name.Trim(), Description = request.Description ?? "",
+            Code = code, Name = name, Description = request.Description?.Trim() ?? "",
             MaxSeats = request.MaxSeats, MaxCompanies = request.MaxCompanies,
-            ModuleCodesJson = System.Text.Json.JsonSerializer.Serialize(request.ModuleCodes ?? Array.Empty<string>()),
-            MonthlyPrice = request.MonthlyPrice, Currency = (request.Currency ?? "USD").ToUpperInvariant(),
+            ModuleCodesJson = System.Text.Json.JsonSerializer.Serialize(moduleCodes),
+            MonthlyPrice = request.MonthlyPrice, Currency = currency,
             IsPubliclyAvailable = request.IsPubliclyAvailable, IsActive = true
         };
         _db.SubscriptionPlans.Add(plan);
@@ -73,6 +81,29 @@ public sealed class PlatformAdministrationController : ControllerBase
         if (request.FiscalYearStartMonth is < 1 or > 12)
             return BadRequest(new { error = "Fiscal year start month must be between 1 and 12." });
 
+        var organisationName = request.OrganisationName.Trim();
+        var legalName = request.LegalName?.Trim();
+        var companyName = request.InitialCompanyName.Trim();
+        var email = request.AdministratorEmail.Trim().ToLowerInvariant();
+        var currency = (request.Currency ?? "USD").Trim().ToUpperInvariant();
+        var timeZone = (request.TimeZone ?? "UTC").Trim();
+        if (organisationName.Length is < 2 or > 200 || companyName.Length is < 2 or > 250 ||
+            (legalName is not null && legalName.Length > 250))
+            return BadRequest(new { error = "Organisation and company names must be between 2 and 250 characters; legal name cannot exceed 250 characters." });
+        if (email.Length > 254 || !MailAddress.TryCreate(email, out var parsedEmail) ||
+            !string.Equals(parsedEmail.Address, email, StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new { error = "A valid administrator email address is required." });
+        if (currency.Length != 3 || currency.Any(ch => ch is < 'A' or > 'Z'))
+            return BadRequest(new { error = "Enter a three-letter ISO 4217 currency code." });
+        if (timeZone.Length is < 1 or > 100)
+            return BadRequest(new { error = "A valid IANA time-zone identifier is required." });
+        try { _ = TimeZoneInfo.FindSystemTimeZoneById(timeZone); }
+        catch (TimeZoneNotFoundException) { return BadRequest(new { error = "The time-zone identifier is not recognised." }); }
+        catch (InvalidTimeZoneException) { return BadRequest(new { error = "The time-zone identifier is invalid." }); }
+        if (request.TrialDays < 0 || request.TrialDays > (DateTime.MaxValue - DateTime.UtcNow).TotalDays)
+            return BadRequest(new { error = "Trial days must be zero or a valid positive duration." });
+        var trialEndsAt = request.TrialDays > 0 ? DateTime.UtcNow.AddDays(request.TrialDays) : (DateTime?)null;
+
         using var scope = _db.SystemAccessScope("platform admin: provision customer tenant");
         var plan = await _db.SubscriptionPlans.SingleOrDefaultAsync(x => x.Id == request.PlanId && x.IsActive, ct);
         if (plan is null) return BadRequest(new { error = "An active subscription plan is required." });
@@ -81,15 +112,15 @@ public sealed class PlatformAdministrationController : ControllerBase
             ? await _db.Database.BeginTransactionAsync(ct) : null;
         var tenant = new CustomerOrganisation
         {
-            Name = request.OrganisationName.Trim(), LegalName = request.LegalName?.Trim(), IsActive = true
+            Name = organisationName, LegalName = legalName, IsActive = true
         };
         var company = new Company
         {
             TenantId = tenant.Id, Tenant = tenant, Name = request.InitialCompanyName.Trim(),
-            BaseCurrency = (request.Currency ?? "USD").ToUpperInvariant(),
-            FunctionalCurrency = (request.Currency ?? "USD").ToUpperInvariant(),
+            BaseCurrency = currency,
+            FunctionalCurrency = currency,
             FiscalYearStartMonth = request.FiscalYearStartMonth,
-            Timezone = request.TimeZone ?? "UTC", Sector = request.Sector
+            Timezone = timeZone, Sector = string.IsNullOrWhiteSpace(request.Sector) ? null : request.Sector.Trim()
         };
         _db.CustomerOrganisations.Add(tenant);
         _db.Companies.Add(company);
@@ -100,21 +131,21 @@ public sealed class PlatformAdministrationController : ControllerBase
         _db.TenantSubscriptions.Add(new TenantSubscription
         {
             TenantId = tenant.Id, PlanId = plan.Id, Status = request.TrialDays > 0 ? "Trial" : "Active",
-            StartsAt = DateTime.UtcNow, TrialEndsAt = request.TrialDays > 0 ? DateTime.UtcNow.AddDays(request.TrialDays) : null,
-            CurrentPeriodEndsAt = request.TrialDays > 0 ? DateTime.UtcNow.AddDays(request.TrialDays) : null
+            StartsAt = DateTime.UtcNow, TrialEndsAt = trialEndsAt,
+            CurrentPeriodEndsAt = trialEndsAt
         });
         _db.TenantOnboardings.Add(new TenantOnboarding { TenantId = tenant.Id, Status = "Provisioned" });
         var rawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         var tokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken)));
         var adminInvitation = new TenantAdministratorInvitation
         {
-            TenantId = tenant.Id, CompanyId = company.Id, Email = request.AdministratorEmail.Trim().ToLowerInvariant(),
+            TenantId = tenant.Id, CompanyId = company.Id, Email = email,
             TokenHash = tokenHash, ExpiresAt = DateTime.UtcNow.AddHours(48)
         };
         _db.TenantAdministratorInvitations.Add(adminInvitation);
         await _db.SaveChangesAsync(ct);
         await AuditAsync("tenant.provisioned", "CustomerOrganisation", tenant.Id.ToString(),
-            new { companyId = company.Id, planId = plan.Id }, ct);
+            new { companyId = company.Id, planId = plan.Id }, ct, tenant.Id);
         if (transaction is not null) await transaction.CommitAsync(ct);
 
         var emailSent = false;
@@ -705,17 +736,24 @@ public sealed class PlatformAdministrationController : ControllerBase
     [HttpPut("plans/{planId:guid}")]
     public async Task<IActionResult> UpdatePlan(Guid planId, [FromBody] CreatePlanRequest request, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(request.Name) || request.MaxSeats < 1 || request.MaxCompanies < 1)
-            return BadRequest(new { error = "Plan name and positive seat/company limits are required." });
+        var name = request.Name?.Trim();
+        var currency = (request.Currency ?? "USD").Trim().ToUpperInvariant();
+        var moduleCodes = (request.ModuleCodes ?? Array.Empty<string>())
+            .Select(x => x?.Trim() ?? string.Empty).ToArray();
+        if (name is null || name.Length is < 2 or > 200 || request.MaxSeats < 1 || request.MaxCompanies < 1 ||
+            request.MonthlyPrice < 0 || currency.Length != 3 || currency.Any(ch => ch is < 'A' or > 'Z') ||
+            moduleCodes.Length > 100 || moduleCodes.Any(x => x.Length is < 1 or > 80) ||
+            moduleCodes.Distinct(StringComparer.OrdinalIgnoreCase).Count() != moduleCodes.Length)
+            return BadRequest(new { error = "Plan name, limits, non-negative price, currency or module catalogue values are invalid." });
         using var scope = _db.SystemAccessScope("platform admin: update subscription plan");
         var plan = await _db.SubscriptionPlans.SingleOrDefaultAsync(x => x.Id == planId, ct);
         if (plan is null) return NotFound();
         if (await _db.TenantSubscriptions.AnyAsync(x => x.PlanId == planId || x.PendingPlanId == planId, ct))
             return Conflict(new { error = "A plan referenced by a current or scheduled customer subscription is immutable. Create a new plan code for the revised offer and schedule customer changes separately." });
-        plan.Name = request.Name.Trim(); plan.Description = request.Description ?? "";
+        plan.Name = name; plan.Description = request.Description?.Trim() ?? "";
         plan.MaxSeats = request.MaxSeats; plan.MaxCompanies = request.MaxCompanies;
-        plan.ModuleCodesJson = System.Text.Json.JsonSerializer.Serialize(request.ModuleCodes ?? Array.Empty<string>());
-        plan.MonthlyPrice = request.MonthlyPrice; plan.Currency = (request.Currency ?? "USD").ToUpperInvariant();
+        plan.ModuleCodesJson = System.Text.Json.JsonSerializer.Serialize(moduleCodes);
+        plan.MonthlyPrice = request.MonthlyPrice; plan.Currency = currency;
         plan.IsPubliclyAvailable = request.IsPubliclyAvailable;
         await _db.SaveChangesAsync(ct);
         await AuditAsync("subscription-plan.updated", "SubscriptionPlan", plan.Id.ToString(), null, ct);

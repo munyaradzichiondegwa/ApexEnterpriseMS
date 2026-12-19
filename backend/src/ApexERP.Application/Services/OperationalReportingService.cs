@@ -9,6 +9,18 @@ public sealed record OperationalCurrencyTotal(string Currency, decimal Amount);
 public sealed record ProcurementCurrencySummary(string Currency, int PurchaseOrders, decimal ApprovedCommitments);
 public sealed record PayrollCurrencySummary(string Currency, int PostedRuns, int EmployeesPaid, decimal GrossPay, decimal NetPay);
 public sealed record ReportDataCoverageItem(string Module, string Source, int RecordCount, string AvailabilityStatus, string ReconciliationStatus);
+public sealed record ManagementPerformanceAccountLine(string AccountCode, string AccountName, string AccountType, decimal Amount);
+public sealed record ManagementPerformanceMonth(int Year, int Month, decimal Revenue, decimal Expenses, decimal NetResult);
+public sealed record ManagementPerformancePeriod(
+    DateTime From, DateTime To, string FunctionalCurrency, decimal Revenue, decimal Expenses,
+    decimal NetResult, int PostedJournalCount,
+    decimal? NetMarginPercent,
+    IReadOnlyList<ManagementPerformanceMonth> MonthlyTrend,
+    IReadOnlyList<ManagementPerformanceAccountLine> AccountBreakdown);
+public sealed record ManagementPerformanceComparison(
+    ManagementPerformancePeriod Current, ManagementPerformancePeriod Comparative,
+    decimal RevenueMovement, decimal ExpenseMovement, decimal NetResultMovement,
+    decimal? RevenueMovementPercent, decimal? ExpenseMovementPercent, decimal? NetResultMovementPercent);
 
 public sealed record OperationalReportingSummary(
     DateTime AsOfDate,
@@ -50,6 +62,95 @@ public sealed class OperationalReportingService
     private readonly ApexErpDbContext _db;
 
     public OperationalReportingService(ApexErpDbContext db) => _db = db;
+
+    public async Task<ManagementPerformanceComparison> GetManagementPerformanceAsync(
+        Guid companyId, DateTime from, DateTime to, DateTime compareFrom, DateTime compareTo,
+        CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || from == default || to == default ||
+            compareFrom == default || compareTo == default ||
+            from.Date > to.Date || compareFrom.Date > compareTo.Date)
+            throw new ArgumentException("Current and comparative management-reporting periods must both be valid.");
+        if (_db.CurrentCompanyId.HasValue && _db.CurrentCompanyId.Value != companyId)
+            throw new InvalidOperationException("Management reporting is restricted to the authenticated legal company.");
+
+        var currency = await _db.Companies.Where(c => c.Id == companyId)
+            .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(ct)
+            ?? throw new InvalidOperationException("The selected company was not found in the current tenant.");
+
+        async Task<ManagementPerformancePeriod> BuildPeriod(DateTime periodFrom, DateTime periodTo)
+        {
+            var start = ReportingDates.StartInclusive(periodFrom);
+            var endExclusive = ReportingDates.EndExclusive(periodTo);
+            var rows = await (
+                from line in _db.JournalLines
+                join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                join account in _db.GlAccounts on line.GlAccountId equals account.Id
+                where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    journal.Source != JournalSource.YearEnd &&
+                    journal.EntryDate >= start && journal.EntryDate < endExclusive &&
+                    (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
+                select new
+                {
+                    journal.Id,
+                    journal.EntryDate,
+                    AccountCode = account.Code,
+                    AccountName = account.Name,
+                    AccountType = account.Type,
+                    line.BaseDebit,
+                    line.BaseCredit
+                }).ToListAsync(ct);
+
+            var accountBreakdown = rows.GroupBy(x => new { x.AccountCode, x.AccountName, x.AccountType })
+                .Select(g => new ManagementPerformanceAccountLine(
+                    g.Key.AccountCode, g.Key.AccountName, g.Key.AccountType.ToString(),
+                    g.Key.AccountType == GlAccountType.Income
+                        ? g.Sum(x => x.BaseCredit - x.BaseDebit)
+                        : g.Sum(x => x.BaseDebit - x.BaseCredit)))
+                .OrderBy(x => x.AccountType).ThenBy(x => x.AccountCode).ToArray();
+            var monthlyActivity = rows.GroupBy(x => new { x.EntryDate.Year, x.EntryDate.Month })
+                .ToDictionary(g => (g.Key.Year, g.Key.Month), g =>
+                {
+                    var revenue = g.Where(x => x.AccountType == GlAccountType.Income).Sum(x => x.BaseCredit - x.BaseDebit);
+                    var expenses = g.Where(x => x.AccountType == GlAccountType.Expense).Sum(x => x.BaseDebit - x.BaseCredit);
+                    return (Revenue: revenue, Expenses: expenses);
+                });
+            // Keep zero-activity months in the series so charts and period comparisons do not
+            // silently compress the calendar or imply that omitted months were not reported.
+            var monthly = new List<ManagementPerformanceMonth>();
+            var monthCursor = new DateTime(periodFrom.Year, periodFrom.Month, 1);
+            var finalMonth = new DateTime(periodTo.Year, periodTo.Month, 1);
+            while (monthCursor <= finalMonth)
+            {
+                var totals = monthlyActivity.GetValueOrDefault((monthCursor.Year, monthCursor.Month));
+                monthly.Add(new ManagementPerformanceMonth(monthCursor.Year, monthCursor.Month,
+                    totals.Revenue, totals.Expenses, totals.Revenue - totals.Expenses));
+                monthCursor = monthCursor.AddMonths(1);
+            }
+            var revenueTotal = accountBreakdown.Where(x => x.AccountType == GlAccountType.Income.ToString()).Sum(x => x.Amount);
+            var expenseTotal = accountBreakdown.Where(x => x.AccountType == GlAccountType.Expense.ToString()).Sum(x => x.Amount);
+            var netResult = revenueTotal - expenseTotal;
+            var netMargin = revenueTotal == 0m ? (decimal?)null : Math.Round(netResult / revenueTotal * 100m, 2);
+            return new ManagementPerformancePeriod(periodFrom.Date, periodTo.Date, currency,
+                revenueTotal, expenseTotal, netResult,
+                rows.Select(x => x.Id).Distinct().Count(), netMargin, monthly, accountBreakdown);
+        }
+
+        var current = await BuildPeriod(from, to);
+        var comparative = await BuildPeriod(compareFrom, compareTo);
+        var revenueMovement = current.Revenue - comparative.Revenue;
+        var expenseMovement = current.Expenses - comparative.Expenses;
+        var netResultMovement = current.NetResult - comparative.NetResult;
+        return new ManagementPerformanceComparison(current, comparative,
+            revenueMovement, expenseMovement, netResultMovement,
+            PercentageMovement(revenueMovement, comparative.Revenue),
+            PercentageMovement(expenseMovement, comparative.Expenses),
+            PercentageMovement(netResultMovement, comparative.NetResult));
+    }
+
+    private static decimal? PercentageMovement(decimal movement, decimal comparativeBase) =>
+        comparativeBase == 0m ? null : Math.Round(movement / Math.Abs(comparativeBase) * 100m, 2);
 
     public async Task<OperationalReportingSummary> GetSummaryAsync(Guid companyId, CancellationToken ct = default)
     {

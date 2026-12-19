@@ -99,6 +99,59 @@ public sealed class SupplyChainIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Project_tagged_purchase_order_and_goods_receipt_preserve_project_on_inventory_journals()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var roleId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, Email = "project-procurement-manager@example.test",
+                PasswordHash = "test-hash", RoleId = roleId, FirstName = "Project", LastName = "Manager"
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-PROC-01",
+                Name = "Project procurement test", ManagerId = managerId,
+                StartDate = new DateTime(2026, 1, 1), Budget = 1000m, Status = ProjectStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        Guid purchaseOrderId;
+        Guid purchaseOrderLineId;
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var service = CreateSupplyChainService(ctx);
+            var po = await service.CreatePurchaseOrderAsync(companyId, seeded.VendorId,
+                new DateTime(2026, 12, 1), null,
+                new[] { new PoLineRequest(seeded.ItemId, 2m, 25m) },
+                ct: default, projectId: projectId);
+            Assert.Equal(projectId, po.ProjectId);
+            await service.ApproveAsync(companyId, po.Id, Guid.NewGuid());
+            purchaseOrderId = po.Id;
+            purchaseOrderLineId = po.Lines.Single().Id;
+            await service.ReceiveGoodsAsync(companyId, po.Id, new DateTime(2026, 12, 2), null,
+                new[] { new GrnLineRequest(purchaseOrderLineId, seeded.ItemId, 2m, 25m) });
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var persistedPo = await verify.PurchaseOrders.SingleAsync(x => x.Id == purchaseOrderId);
+        Assert.Equal(projectId, persistedPo.ProjectId);
+        var journal = await verify.JournalEntries.Include(x => x.Lines).SingleAsync();
+        Assert.Equal(JournalStatus.Posted, journal.Status);
+        Assert.Equal(2, journal.Lines.Count);
+        Assert.All(journal.Lines, line => Assert.Equal(projectId, line.ProjectId));
+    }
+
+    [PostgresFact]
     public async Task Purchase_order_currency_is_snapshotted_and_does_not_follow_later_vendor_master_changes()
     {
         await using var db = await TestDb.CreateAsync();
@@ -329,6 +382,9 @@ public sealed class SupplyChainIntegrationTests
         var supplierId = Guid.NewGuid();
         var vendorId = Guid.NewGuid();
         var fundCentreId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
         var poId = Guid.NewGuid();
         var commitmentId = Guid.NewGuid();
         var expenseAccountId = Guid.NewGuid();
@@ -348,6 +404,18 @@ public sealed class SupplyChainIntegrationTests
             {
                 Id = companyId, Name = "AP commitment linkage test",
                 BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, Email = "ap-project-manager@example.test",
+                PasswordHash = "test-hash", RoleId = roleId, FirstName = "AP", LastName = "Project Manager"
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-AP-01",
+                Name = "AP procurement project", ManagerId = managerId,
+                StartDate = new DateTime(2026, 1, 1), Budget = 1000m, Status = ProjectStatus.Active
             });
             seed.Suppliers.Add(new Supplier
             {
@@ -421,7 +489,7 @@ public sealed class SupplyChainIntegrationTests
                 Id = poId, CompanyId = companyId, VendorId = vendorId,
                 PoNo = "PO-AP-LINK", IssueDate = new DateTime(2026, 3, 1),
                 Status = PurchaseOrderStatus.Approved, Total = 100m, Currency = "USD",
-                FundCentreId = fundCentreId,
+                FundCentreId = fundCentreId, ProjectId = projectId,
                 Lines = new List<PurchaseOrderLine>
                 {
                     new()
@@ -441,7 +509,12 @@ public sealed class SupplyChainIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var ctx = db.NewContext(companyId, Guid.NewGuid());
+        // This fixture intentionally uses a legacy company without a tenant assignment.
+        // Keep the service context aligned with the seeded company rather than inventing
+        // a tenant id that would hide the company behind the tenant query filter.
+        // Commitment realisation is an audited posting event and must carry the authenticated
+        // actor from the AP request context, just as the production API does.
+        await using var ctx = db.NewContext(companyId, managerId);
         var audit = new AuditService(ctx);
         var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
         var publicSector = new PublicSectorService(ctx, audit);
@@ -460,10 +533,15 @@ public sealed class SupplyChainIntegrationTests
 
         Assert.Equal(fundCentreId, invoice.FundCentreId);
         Assert.Equal(commitmentId, invoice.CommitmentId);
+        Assert.Equal(projectId, invoice.ProjectId);
         Assert.Equal(poId, invoice.PurchaseOrderId);
 
         await ap.PostInvoiceAsync(companyId, invoice.Id, apControlAccountId,
             vatInputAccountId, whtPayableAccountId);
+        var invoiceJournal = await ctx.JournalEntries.Include(j => j.Lines)
+            .SingleAsync(j => j.Reference == invoice.InvoiceNo);
+        var projectGrniClearing = Assert.Single(invoiceJournal.Lines.Where(l => l.GlAccountId == inventoryGrniAccountId));
+        Assert.Equal(projectId, projectGrniClearing.ProjectId);
         var partiallyRealised = await ctx.Commitments.SingleAsync(x => x.Id == commitmentId);
         Assert.Equal(75m, partiallyRealised.RealisedAmount);
         Assert.Equal(CommitmentStatus.Active, partiallyRealised.Status);
@@ -475,6 +553,7 @@ public sealed class SupplyChainIntegrationTests
         await ap.PostInvoiceAsync(companyId, finalInvoice.Id, apControlAccountId,
             vatInputAccountId, whtPayableAccountId);
 
+        Assert.Equal(projectId, finalInvoice.ProjectId);
         var grniJournalLines = await ctx.JournalEntries.Include(j => j.Lines)
             .SelectMany(j => j.Lines).Where(l => l.GlAccountId == inventoryGrniAccountId).ToListAsync();
         Assert.Equal(100m, grniJournalLines.Sum(l => l.Debit));
@@ -488,6 +567,98 @@ public sealed class SupplyChainIntegrationTests
         Assert.NotNull(fullyRealised.ReleasedDate);
         Assert.Equal(InvoiceStatus.Posted, (await ctx.ApInvoices.SingleAsync(x => x.Id == invoice.Id)).Status);
         Assert.Equal(InvoiceStatus.Posted, (await ctx.ApInvoices.SingleAsync(x => x.Id == finalInvoice.Id)).Status);
+
+        var procurementReconciliation = await supplyChain.GetProcurementLifecycleReconciliationAsync(companyId, poId);
+        Assert.True(procurementReconciliation.Reconciled, string.Join("; ", procurementReconciliation.Exceptions));
+        Assert.Equal(100m, procurementReconciliation.PurchaseOrderAmount);
+        Assert.Equal(100m, procurementReconciliation.GoodsReceivedAmount);
+        Assert.Equal(100m, procurementReconciliation.InventoryReceiptJournalAmount);
+        Assert.Equal(100m, procurementReconciliation.PostedApInvoiceBaseAmount);
+        Assert.Equal(100m, procurementReconciliation.CommitmentAmount);
+        Assert.Equal(100m, procurementReconciliation.CommitmentLedgerAmount);
+        Assert.Equal(100m, procurementReconciliation.CommitmentLedgerRealisedAmount);
+        Assert.Equal(0m, procurementReconciliation.CommitmentLedgerOutstandingAmount);
+        Assert.Equal(0m, procurementReconciliation.PaymentAllocationVariance);
+
+        // This is a read-only acceptance query. Use the company-scoped context without the
+        // posting actor so the legacy no-tenant fixture exercises the same company boundary as
+        // its seed, while the AP posting path above remains actor-attributed.
+        await using var reconciliationContext = db.NewContext(companyId);
+        var reconciliationService = new PublicSectorService(reconciliationContext,
+            new AuditService(reconciliationContext));
+        var budgetReconciliation = await reconciliationService.GetFundCentreReconciliationAsync(companyId, fundCentreId);
+        Assert.True(budgetReconciliation.Reconciled, string.Join("; ", budgetReconciliation.Exceptions));
+        Assert.Equal(0m, budgetReconciliation.OutstandingCommitments);
+        var commitmentReconciliation = Assert.Single(budgetReconciliation.Commitments);
+        Assert.Equal(100m, commitmentReconciliation.CommitmentAmount);
+        Assert.Equal(100m, commitmentReconciliation.AggregateRealisedAmount);
+        Assert.Equal(100m, commitmentReconciliation.LedgerAmount);
+        Assert.Equal(100m, commitmentReconciliation.LedgerRealisedAmount);
+        Assert.Equal(0m, commitmentReconciliation.LedgerOutstandingAmount);
+        Assert.Equal(100m, commitmentReconciliation.PostedApInvoiceAmount);
+        Assert.Equal(0m, commitmentReconciliation.InvoiceVariance);
+
+        // Two independent authenticated service contexts race to reverse the final AP invoice.
+        // Exactly one may create a compensating journal or commitment-ledger event.
+        async Task<bool> TryReverseFinalInvoice()
+        {
+            await using var concurrentContext = db.NewContext(companyId, managerId);
+            var concurrentAudit = new AuditService(concurrentContext);
+            var concurrentGl = new GlPostingService(concurrentContext, concurrentAudit, new JournalControlOptions());
+            var concurrentPublicSector = new PublicSectorService(concurrentContext, concurrentAudit);
+            var concurrentAp = new ApService(concurrentContext, concurrentGl, publicSector: concurrentPublicSector);
+            try
+            {
+                await concurrentAp.ReverseInvoiceAsync(companyId, finalInvoice.Id,
+                    new DateTime(2026, 3, 12), "Supplier invoice cancelled before settlement.", managerId);
+                return true;
+            }
+            catch (InvalidOperationException) { return false; }
+        }
+
+        var concurrentResults = await Task.WhenAll(TryReverseFinalInvoice(), TryReverseFinalInvoice());
+        Assert.Single(concurrentResults.Where(x => x));
+        // The reversal is performed by independent contexts. Clear this context's earlier
+        // tracked invoice/journal/commitment snapshots before verifying the committed state.
+        ctx.ChangeTracker.Clear();
+        var reversedInvoice = await ctx.ApInvoices.SingleAsync(x => x.Id == finalInvoice.Id);
+        Assert.Equal(InvoiceStatus.Cancelled, reversedInvoice.Status);
+        Assert.Equal(finalInvoice.JournalEntryId, reversedInvoice.JournalEntryId);
+        Assert.NotNull(reversedInvoice.ReversalJournalEntryId);
+        Assert.NotNull(reversedInvoice.ReversedAtUtc);
+        Assert.Equal(managerId, reversedInvoice.ReversedBy);
+        var originalJournal = await ctx.JournalEntries.SingleAsync(x => x.Id == finalInvoice.JournalEntryId);
+        var compensatingJournal = await ctx.JournalEntries.SingleAsync(x => x.Id == reversedInvoice.ReversalJournalEntryId);
+        Assert.Equal(JournalStatus.Reversed, originalJournal.Status);
+        Assert.Equal(originalJournal.Id, compensatingJournal.ReversalOfId);
+        Assert.Equal(JournalStatus.Posted, compensatingJournal.Status);
+        var reopenedCommitment = await ctx.Commitments.SingleAsync(x => x.Id == commitmentId);
+        Assert.Equal(75m, reopenedCommitment.RealisedAmount);
+        Assert.Equal(CommitmentStatus.Active, reopenedCommitment.Status);
+        var reversalEvent = await ctx.CommitmentLedgerEntries.SingleAsync(x =>
+            x.CommitmentId == commitmentId && x.EventType == "RealisationReversed" &&
+            x.SourceReference == $"AP:{finalInvoice.InvoiceNo}:{finalInvoice.Id:D}");
+        Assert.Equal(-25m, reversalEvent.RealisedAmountDelta);
+        Assert.Equal(25m, reversalEvent.OutstandingAmount);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ap.ReverseInvoiceAsync(companyId,
+            finalInvoice.Id, new DateTime(2026, 3, 12), "Duplicate reversal attempt.", managerId));
+
+        // Existing supplier-payment allocations block reversal without changing the posted invoice.
+        var paymentId = Guid.NewGuid();
+        ctx.ApPayments.Add(new ApPayment
+        {
+            Id = paymentId, CompanyId = companyId, PaymentNo = "PAY-REVERSAL-GUARD",
+            SupplierId = supplierId, PaymentDate = new DateTime(2026, 3, 12),
+            Currency = "USD", Amount = 1m, PaymentMethod = PaymentMethod.BankTransfer
+        });
+        ctx.ApPaymentAllocations.Add(new ApPaymentAllocation
+        {
+            Id = Guid.NewGuid(), ApPaymentId = paymentId, ApInvoiceId = invoice.Id, AmountApplied = 1m
+        });
+        await ctx.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ap.ReverseInvoiceAsync(companyId,
+            invoice.Id, new DateTime(2026, 3, 12), "Must not reverse settled invoice.", managerId));
+        Assert.Equal(InvoiceStatus.Posted, (await ctx.ApInvoices.SingleAsync(x => x.Id == invoice.Id)).Status);
     }
 
     [PostgresFact]

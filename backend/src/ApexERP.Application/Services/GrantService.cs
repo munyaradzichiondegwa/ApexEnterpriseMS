@@ -18,12 +18,15 @@ namespace ApexERP.Application.Services
         private readonly ApexErpDbContext _db;
         private readonly GlPostingService _gl;
         private readonly TaxComplianceService _tax;
+        private readonly FrameworkAccountingRuleService? _frameworkRules;
 
-        public GrantService(ApexErpDbContext db, GlPostingService gl, TaxComplianceService tax)
+        public GrantService(ApexErpDbContext db, GlPostingService gl, TaxComplianceService tax,
+            FrameworkAccountingRuleService? frameworkRules = null)
         {
             _db = db;
             _gl = gl;
             _tax = tax;
+            _frameworkRules = frameworkRules;
         }
 
         public async Task<Grant> CreateGrantAsync(Guid companyId, string grantNo, string title, Guid donorCustomerId,
@@ -59,17 +62,249 @@ namespace ApexERP.Application.Services
             return grant;
         }
 
-        public async Task<GrantBudgetLine> SetBudgetLineAsync(Guid companyId, Guid grantId, Guid glAccountId, int year, int? month, decimal amount, CancellationToken ct = default)
+        public async Task<FrameworkAdvancedAccountingResult> ExecuteFrameworkGrantAccountingAsync(
+            Guid companyId, Guid grantId, string jurisdiction, string framework, DateTime asOfDate,
+            DateTime periodStart, DateTime periodEnd, GrantAccountingInput input, CancellationToken ct = default)
+        {
+            if (_frameworkRules == null)
+                throw new InvalidOperationException("Framework accounting policy service is not configured.");
+            if (companyId == Guid.Empty || grantId == Guid.Empty || periodStart == default ||
+                periodEnd < periodStart || asOfDate.Date < periodStart.Date || asOfDate.Date > periodEnd.Date)
+                throw new InvalidOperationException("Company, grant, reporting date and valid grant accounting period are required.");
+            var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == grantId && g.CompanyId == companyId, ct)
+                ?? throw new InvalidOperationException("Grant not found in the selected company.");
+            if (periodStart.Date < grant.StartDate.Date || periodEnd.Date > grant.EndDate.Date)
+                throw new InvalidOperationException("The accounting period must fall within the grant's approved award period.");
+            if (!string.Equals(input.Currency ?? grant.Currency, grant.Currency, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Grant accounting currency must match the grant's award currency; translate through the approved FX workflow separately.");
+            var companySettings = await _db.Companies.AsNoTracking()
+                .Where(company => company.Id == companyId)
+                .Select(company => new { company.FunctionalCurrency, company.FiscalYearStartMonth })
+                .SingleOrDefaultAsync(ct);
+            if (companySettings is null || companySettings.FiscalYearStartMonth is < 1 or > 12)
+                throw new InvalidOperationException("The grant recipient company must have a valid fiscal-year start month before framework accounting can be measured.");
+            var functionalCurrency = companySettings.FunctionalCurrency;
+            var fiscalYearStartMonth = companySettings.FiscalYearStartMonth;
+            var fiscalYearStartYear = asOfDate.Month >= fiscalYearStartMonth ? asOfDate.Year : asOfDate.Year - 1;
+            var annualReportingPeriodStart = new DateTime(fiscalYearStartYear, fiscalYearStartMonth, 1);
+            if (!string.Equals(functionalCurrency, grant.Currency, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Grant costs are measured in company functional currency. Cross-currency grant recognition requires the approved FX translation workflow and cannot compare functional-currency costs directly with a foreign-currency award.");
+            if (input.CashReceived > 0m)
+            {
+                if (string.IsNullOrWhiteSpace(input.GrantCashMovementEvidenceReference) ||
+                    !input.CashMovementReconciledToGl)
+                    throw new InvalidOperationException("A grant cash movement reference and explicit GL reconciliation are required.");
+                var cashMovementRows = await (
+                    from line in _db.JournalLines.AsNoTracking()
+                    join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+                    where line.GrantId == grantId && account.CompanyId == companyId && account.IsBankAccount &&
+                        line.JournalEntry!.CompanyId == companyId &&
+                        line.JournalEntry.Reference == input.GrantCashMovementEvidenceReference &&
+                        line.JournalEntry.Status == JournalStatus.Posted &&
+                        line.JournalEntry.EntryDate >= periodStart.Date && line.JournalEntry.EntryDate <= periodEnd.Date
+                    select new { line.JournalEntryId, Movement = line.BaseDebit - line.BaseCredit }).ToListAsync(ct);
+                if (cashMovementRows.Count == 0 || cashMovementRows.Select(row => row.JournalEntryId).Distinct().Count() != 1)
+                    throw new InvalidOperationException("The grant cash movement evidence reference must resolve to exactly one posted, same-company, grant-tagged bank-account journal in the selected accounting period.");
+                var expectedCashMovement = string.Equals(input.Role, "provider", StringComparison.OrdinalIgnoreCase)
+                    ? -input.CashReceived : input.CashReceived;
+                if (Math.Round(cashMovementRows.Sum(row => row.Movement), 2, MidpointRounding.AwayFromZero) !=
+                    Math.Round(expectedCashMovement, 2, MidpointRounding.AwayFromZero))
+                    throw new InvalidOperationException("The posted grant bank-account movement does not reconcile exactly to the declared receipt/disbursement amount and direction.");
+                var cashJournalId = cashMovementRows.Select(row => row.JournalEntryId).Distinct().Single();
+                var cashGrantLines = await _db.JournalLines.AsNoTracking().Where(line =>
+                    line.JournalEntryId == cashJournalId && line.GrantId == grantId)
+                    .Select(line => new { line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
+                var cashGrantAccountIds = cashGrantLines.Select(line => line.GlAccountId).Distinct().ToList();
+                var cashGrantAccounts = await _db.GlAccounts.AsNoTracking().Where(account =>
+                    account.CompanyId == companyId && cashGrantAccountIds.Contains(account.Id))
+                    .ToDictionaryAsync(account => account.Id, ct);
+                if (cashGrantLines.Count < 2 ||
+                    cashGrantLines.Any(line => !cashGrantAccounts.ContainsKey(line.GlAccountId)) ||
+                    Math.Abs(cashGrantLines.Sum(line => line.BaseDebit - line.BaseCredit)) > 0.005m ||
+                    !cashGrantLines.Any(line => !cashGrantAccounts[line.GlAccountId].IsBankAccount))
+                    throw new InvalidOperationException("The grant cash source journal must contain balanced, same-grant bank and non-bank offset lines.");
+            }
+
+            if (input.RepaymentAmount > 0m)
+            {
+                if (string.IsNullOrWhiteSpace(input.GrantRepaymentEvidenceReference) ||
+                    !input.GrantRepaymentReconciledToGl)
+                    throw new InvalidOperationException("A grant repayment evidence reference and explicit GL reconciliation are required.");
+                var repaymentRows = await (
+                    from line in _db.JournalLines.AsNoTracking()
+                    join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+                    where line.GrantId == grantId && account.CompanyId == companyId && account.IsBankAccount &&
+                        line.JournalEntry!.CompanyId == companyId &&
+                        line.JournalEntry.Reference == input.GrantRepaymentEvidenceReference &&
+                        line.JournalEntry.Status == JournalStatus.Posted &&
+                        line.JournalEntry.EntryDate >= periodStart.Date && line.JournalEntry.EntryDate <= periodEnd.Date
+                    select new { line.JournalEntryId, Movement = line.BaseDebit - line.BaseCredit }).ToListAsync(ct);
+                var expectedRepaymentMovement = string.Equals(input.Role, "provider", StringComparison.OrdinalIgnoreCase)
+                    ? input.RepaymentAmount : -input.RepaymentAmount;
+                if (repaymentRows.Count == 0 || repaymentRows.Select(row => row.JournalEntryId).Distinct().Count() != 1 ||
+                    Math.Round(repaymentRows.Sum(row => row.Movement), 2, MidpointRounding.AwayFromZero) !=
+                    Math.Round(expectedRepaymentMovement, 2, MidpointRounding.AwayFromZero))
+                    throw new InvalidOperationException("Grant repayment evidence must resolve to exactly one posted, same-company, grant-tagged bank journal and reconcile to the repayment amount and direction.");
+                var repaymentJournalId = repaymentRows.Select(row => row.JournalEntryId).Distinct().Single();
+                var hasGrantTaggedOffset = await (
+                    from line in _db.JournalLines.AsNoTracking()
+                    join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+                    where line.JournalEntryId == repaymentJournalId && line.GrantId == grantId &&
+                        account.CompanyId == companyId && !account.IsBankAccount &&
+                        line.JournalEntry!.CompanyId == companyId &&
+                        line.JournalEntry.Status == JournalStatus.Posted
+                    select line.Id).AnyAsync(ct);
+                var repaymentGrantLines = await _db.JournalLines.AsNoTracking().Where(line =>
+                    line.JournalEntryId == repaymentJournalId && line.GrantId == grantId)
+                    .Select(line => new { line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
+                var repaymentGrantAccountIds = repaymentGrantLines.Select(line => line.GlAccountId).Distinct().ToList();
+                var repaymentGrantAccounts = await _db.GlAccounts.AsNoTracking().Where(account =>
+                    account.CompanyId == companyId && repaymentGrantAccountIds.Contains(account.Id))
+                    .ToDictionaryAsync(account => account.Id, ct);
+                if (!hasGrantTaggedOffset || repaymentGrantLines.Count < 2 ||
+                    repaymentGrantLines.Any(line => !repaymentGrantAccounts.ContainsKey(line.GlAccountId)) ||
+                    Math.Abs(repaymentGrantLines.Sum(line => line.BaseDebit - line.BaseCredit)) > 0.005m)
+                    throw new InvalidOperationException("The posted grant repayment bank journal must contain balanced, same-grant bank and non-bank offset lines.");
+            }
+
+            if (input.GrantReceivableRecognisedThisPeriod > 0m)
+            {
+                if (string.IsNullOrWhiteSpace(input.GrantReceivableEvidenceReference) ||
+                    !input.GrantReceivableReconciledToArGl)
+                    throw new InvalidOperationException("A grant receivable evidence reference and explicit AR/GL reconciliation are required.");
+                var receivableRows = await (
+                    from line in _db.JournalLines.AsNoTracking()
+                    join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+                    where line.GrantId == grantId && account.CompanyId == companyId &&
+                        account.Type == GlAccountType.Asset && account.IsControlAccount && !account.IsBankAccount &&
+                        line.JournalEntry!.CompanyId == companyId &&
+                        line.JournalEntry.Reference == input.GrantReceivableEvidenceReference &&
+                        line.JournalEntry.Status == JournalStatus.Posted &&
+                        line.JournalEntry.EntryDate >= periodStart.Date && line.JournalEntry.EntryDate <= periodEnd.Date
+                    select new { line.JournalEntryId, Movement = line.BaseDebit - line.BaseCredit }).ToListAsync(ct);
+                if (receivableRows.Count == 0 || receivableRows.Select(row => row.JournalEntryId).Distinct().Count() != 1 ||
+                    Math.Round(receivableRows.Sum(row => row.Movement), 2, MidpointRounding.AwayFromZero) !=
+                    Math.Round(input.GrantReceivableRecognisedThisPeriod, 2, MidpointRounding.AwayFromZero))
+                    throw new InvalidOperationException("The grant receivable evidence must resolve to exactly one posted same-company grant-tagged AR control-account journal and reconcile to the accrued grant receivable amount.");
+                var receivableJournalId = receivableRows.Select(row => row.JournalEntryId).Distinct().Single();
+                var receivableGrantLines = await _db.JournalLines.AsNoTracking().Where(line =>
+                    line.JournalEntryId == receivableJournalId && line.GrantId == grantId)
+                    .Select(line => new { line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
+                var receivableGrantAccountIds = receivableGrantLines.Select(line => line.GlAccountId).Distinct().ToList();
+                var receivableGrantAccounts = await _db.GlAccounts.AsNoTracking().Where(account =>
+                    account.CompanyId == companyId && receivableGrantAccountIds.Contains(account.Id))
+                    .ToDictionaryAsync(account => account.Id, ct);
+                if (receivableGrantLines.Count < 2 ||
+                    receivableGrantLines.Any(line => !receivableGrantAccounts.ContainsKey(line.GlAccountId)) ||
+                    Math.Abs(receivableGrantLines.Sum(line => line.BaseDebit - line.BaseCredit)) > 0.005m ||
+                    !receivableGrantLines.Any(line => receivableGrantAccounts.TryGetValue(line.GlAccountId,
+                        out var account) && account.Type != GlAccountType.Asset))
+                    throw new InvalidOperationException("The grant receivable source journal must contain balanced, same-grant AR and non-AR offset lines.");
+            }
+
+            var grantBudgetLines = await _db.GrantBudgetLines.AsNoTracking()
+                .Where(line => line.GrantId == grantId && line.PeriodYear >= periodStart.Year &&
+                    line.PeriodYear <= periodEnd.Year &&
+                    (line.PeriodMonth == null ||
+                     (line.PeriodYear > periodStart.Year || line.PeriodMonth.Value >= periodStart.Month) &&
+                     (line.PeriodYear < periodEnd.Year || line.PeriodMonth.Value <= periodEnd.Month)))
+                .ToListAsync(ct);
+            var budgetAccountIds = grantBudgetLines.Select(line => line.GlAccountId).Distinct().ToList();
+            if (budgetAccountIds.Count == 0)
+                throw new InvalidOperationException("Grant recognition requires approved grant budget account mappings for the selected period.");
+
+            var expenseAccountIds = await _db.GlAccounts.AsNoTracking()
+                .Where(account => account.CompanyId == companyId && account.IsActive &&
+                    account.Type == GlAccountType.Expense)
+                .Select(account => account.Id).ToListAsync(ct);
+            var postedGrantExpenses = await _db.JournalLines.AsNoTracking()
+                .Where(line => line.GrantId == grantId && expenseAccountIds.Contains(line.GlAccountId) &&
+                    line.JournalEntry!.CompanyId == companyId &&
+                    (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
+                    line.JournalEntry.EntryDate >= periodStart.Date && line.JournalEntry.EntryDate <= periodEnd.Date)
+                .Select(line => new { line.GlAccountId, Amount = line.BaseDebit - line.BaseCredit })
+                .ToListAsync(ct);
+            var unbudgetedAccounts = postedGrantExpenses.Select(line => line.GlAccountId).Distinct()
+                .Where(accountId => !budgetAccountIds.Contains(accountId)).ToArray();
+            if (unbudgetedAccounts.Length > 0)
+                throw new InvalidOperationException("Posted grant expenses exist in accounts without approved grant budget mappings; resolve the actual-only grant cost accounts before recognising or matching grant income.");
+            foreach (var accountId in budgetAccountIds)
+            {
+                decimal approvedBudgetForAccount = 0m;
+                var accountMonthlyLines = grantBudgetLines.Where(line => line.GlAccountId == accountId &&
+                    line.PeriodMonth.HasValue).ToList();
+                if (accountMonthlyLines.Count > 0)
+                {
+                    var month = new DateTime(periodStart.Year, periodStart.Month, 1);
+                    for (; month <= new DateTime(periodEnd.Year, periodEnd.Month, 1); month = month.AddMonths(1))
+                    {
+                        var monthLines = accountMonthlyLines.Where(line => line.PeriodYear == month.Year &&
+                            line.PeriodMonth == month.Month).ToArray();
+                        if (monthLines.Length != 1)
+                            throw new InvalidOperationException($"Grant account {accountId} must have exactly one approved monthly budget line for {month:yyyy-MM}; missing or duplicate periods are not treated as zero or summed.");
+                        approvedBudgetForAccount += monthLines[0].BudgetAmount;
+                    }
+                }
+                else
+                {
+                    if (periodStart.Month != 1 || periodStart.Day != 1 ||
+                        periodEnd.Month != 12 || periodEnd.Day != DateTime.DaysInMonth(periodEnd.Year, 12))
+                        throw new InvalidOperationException($"Grant account {accountId} has only an annual budget. A partial-year recognition period requires approved monthly budget lines.");
+                    var annualLines = grantBudgetLines.Where(line => line.GlAccountId == accountId &&
+                        !line.PeriodMonth.HasValue).ToArray();
+                    foreach (var year in Enumerable.Range(periodStart.Year, periodEnd.Year - periodStart.Year + 1))
+                    {
+                        var yearLines = annualLines.Where(line => line.PeriodYear == year).ToArray();
+                        if (yearLines.Length != 1)
+                            throw new InvalidOperationException($"Grant account {accountId} must have exactly one approved annual budget for {year}.");
+                        approvedBudgetForAccount += yearLines[0].BudgetAmount;
+                    }
+                }
+                var actualForAccount = postedGrantExpenses.Where(line => line.GlAccountId == accountId)
+                    .Sum(line => line.Amount);
+                if (grant.EnforceRestriction && actualForAccount > approvedBudgetForAccount)
+                    throw new InvalidOperationException($"Posted grant costs for account {accountId} ({actualForAccount}) exceed its approved period budget ({approvedBudgetForAccount}); grant recognition is blocked until the account-level budget variance is approved.");
+            }
+            var eligibleCosts = postedGrantExpenses.Sum(line => line.Amount);
+            if (eligibleCosts < 0m)
+                throw new InvalidOperationException("Grant eligible expense activity is net credit; investigate reversals and source-account classification before recognition.");
+
+            var measuredInput = input with
+            {
+                AwardAmount = grant.AwardAmount,
+                EligibleCostsIncurred = eligibleCosts,
+                RelatedExpenseRecognised = eligibleCosts,
+                GrantAnnualReportingPeriodStart = annualReportingPeriodStart,
+                Currency = grant.Currency
+            };
+            return await _frameworkRules.ExecuteAdvancedAsync(companyId, jurisdiction, framework,
+                "government-grants-transfers", asOfDate, measuredInput, ct);
+        }
+
+        public Task<GrantBudgetLine> SetBudgetLineAsync(Guid companyId, Guid grantId, Guid glAccountId, int year, int? month, decimal amount, CancellationToken ct = default) =>
+            SetBudgetLineAsync(companyId, grantId, glAccountId, year, month, amount, null, ct);
+
+        public async Task<GrantBudgetLine> SetBudgetLineAsync(Guid companyId, Guid grantId, Guid glAccountId,
+            int year, int? month, decimal amount, Guid? costCentreId, CancellationToken ct = default)
         {
             if (year is < 2000 or > 2200 || month is < 1 or > 12 || amount < 0m)
                 throw new InvalidOperationException("A valid budget year, optional month and non-negative amount are required.");
-            var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == grantId && g.CompanyId == companyId, ct)
+            _ = await _db.Grants.FirstOrDefaultAsync(g => g.Id == grantId && g.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Grant not found.");
             if (!await _db.GlAccounts.AnyAsync(a => a.Id == glAccountId && a.CompanyId == companyId && a.IsActive, ct))
                 throw new InvalidOperationException("The budget account must be active and belong to this company.");
-            if (await _db.GrantBudgetLines.AnyAsync(l => l.GrantId == grantId && l.GlAccountId == glAccountId && l.PeriodYear == year && l.PeriodMonth == month, ct))
-                throw new InvalidOperationException("A budget line already exists for this grant, account and period.");
-            var line = new GrantBudgetLine { GrantId = grantId, GlAccountId = glAccountId, PeriodYear = year, PeriodMonth = month, BudgetAmount = amount };
+            if (costCentreId.HasValue && !await _db.CostCentres.AnyAsync(x =>
+                    x.Id == costCentreId.Value && x.CompanyId == companyId && x.IsActive, ct))
+                throw new InvalidOperationException("The budget cost centre must be active and belong to this company.");
+            if (await _db.GrantBudgetLines.AnyAsync(l => l.GrantId == grantId &&
+                    l.GlAccountId == glAccountId && l.CostCentreId == costCentreId &&
+                    l.PeriodYear == year && l.PeriodMonth == month, ct))
+                throw new InvalidOperationException("A budget line already exists for this grant, account, cost centre and period.");
+            var line = new GrantBudgetLine
+            {
+                GrantId = grantId, GlAccountId = glAccountId, CostCentreId = costCentreId,
+                PeriodYear = year, PeriodMonth = month, BudgetAmount = amount
+            };
             _db.GrantBudgetLines.Add(line);
             await _db.SaveChangesAsync(ct);
             return line;
@@ -100,16 +335,32 @@ namespace ApexERP.Application.Services
         {
             if (!await _db.Grants.AnyAsync(g => g.Id == grantId && g.CompanyId == companyId, ct))
                 throw new InvalidOperationException("Grant not found.");
-            var budgetLines = await _db.GrantBudgetLines.Where(l => l.GrantId == grantId).ToListAsync(ct);
-            var glAccountIds = budgetLines.Select(l => l.GlAccountId).Distinct().ToList();
-            var accounts = await _db.GlAccounts.Where(a => glAccountIds.Contains(a.Id)).ToDictionaryAsync(a => a.Id, ct);
+            var budgetLines = await _db.GrantBudgetLines.AsNoTracking()
+                .Where(l => l.GrantId == grantId).ToListAsync(ct);
+            var budgetAccountIds = budgetLines.Select(l => l.GlAccountId).Distinct().ToList();
+            var actualAccountIds = await (
+                from line in _db.JournalLines.AsNoTracking()
+                join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                where line.GrantId == grantId && journal.CompanyId == companyId &&
+                    journal.Source != JournalSource.YearEnd &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                select line.GlAccountId).Distinct().ToListAsync(ct);
+            var glAccountIds = budgetAccountIds.Concat(actualAccountIds).Distinct().ToList();
+            var accounts = await _db.GlAccounts.AsNoTracking()
+                .Where(a => a.CompanyId == companyId && glAccountIds.Contains(a.Id))
+                .ToDictionaryAsync(a => a.Id, ct);
+            if (accounts.Count != glAccountIds.Count)
+                throw new InvalidOperationException("Every grant budget and posted-actual account must belong to the selected company; cross-company dimensions are rejected.");
 
             var result = new List<GrantBudgetVsActualLine>();
             foreach (var accountId in glAccountIds)
             {
                 var budget = budgetLines.Where(l => l.GlAccountId == accountId).Sum(l => l.BudgetAmount);
                 var actual = await _db.JournalLines
-                    .Where(l => l.GrantId == grantId && l.GlAccountId == accountId && l.JournalEntry!.CompanyId == companyId && (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed))
+                    .Where(l => l.GrantId == grantId && l.GlAccountId == accountId &&
+                        l.JournalEntry!.CompanyId == companyId &&
+                        l.JournalEntry.Source != JournalSource.YearEnd &&
+                        (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed))
                     .SumAsync(l => l.BaseDebit - l.BaseCredit, ct);
                 var variance = budget - actual;
                 var pct = budget == 0 ? 0 : Math.Round(actual / budget * 100, 2);
@@ -120,27 +371,103 @@ namespace ApexERP.Application.Services
 
         /// <summary>Applies the grant's indirect cost rate to its eligible direct costs for the
         /// period and posts the recovery: Dr Grant Indirect Cost Expense, Cr Overhead Recovery Income.</summary>
-        public async Task<JournalEntry> CalculateAndPostIndirectCostRecoveryAsync(Guid companyId, Guid grantId, DateTime periodDate,
+        public Task<JournalEntry> CalculateAndPostIndirectCostRecoveryAsync(Guid companyId, Guid grantId, DateTime periodDate,
             Guid indirectCostExpenseAccountId, Guid overheadRecoveryIncomeAccountId, CancellationToken ct = default)
         {
-            var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == grantId && g.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Grant not found.");
+            if (periodDate == default || indirectCostExpenseAccountId == Guid.Empty ||
+                overheadRecoveryIncomeAccountId == Guid.Empty ||
+                indirectCostExpenseAccountId == overheadRecoveryIncomeAccountId)
+                throw new InvalidOperationException("A reporting period and two distinct recovery accounts are required.");
 
-            var directCosts = await _db.JournalLines
-                .Where(l => l.GrantId == grantId && l.JournalEntry!.CompanyId == companyId && (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed)
-                            && l.JournalEntry.EntryDate.Month == periodDate.Month && l.JournalEntry.EntryDate.Year == periodDate.Year)
-                .SumAsync(l => l.BaseDebit - l.BaseCredit, ct);
+            var periodStart = new DateTime(periodDate.Year, periodDate.Month, 1);
+            var periodEndExclusive = periodStart.AddMonths(1);
+            var reference = $"GRANT-RECOVERY-{grantId:N}-{periodStart:yyyyMM}";
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync(
+                    $"grant-indirect-cost-recovery:{companyId:N}:{grantId:N}:{periodStart:yyyyMM}", token);
+                var grant = await _db.Grants.FirstOrDefaultAsync(g =>
+                    g.Id == grantId && g.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Grant not found in this company.");
+                if (grant.Status != GrantStatus.Active ||
+                    periodDate.Date < grant.StartDate.Date || periodDate.Date > grant.EndDate.Date)
+                    throw new InvalidOperationException("Indirect-cost recovery requires an active grant and a reporting date within its approved award dates.");
+                var eligiblePeriodStart = periodStart.Date < grant.StartDate.Date
+                    ? grant.StartDate.Date : periodStart.Date;
+                var grantEndExclusive = grant.EndDate.Date.AddDays(1);
+                var eligiblePeriodEndExclusive = periodEndExclusive < grantEndExclusive
+                    ? periodEndExclusive : grantEndExclusive;
 
-            var recoveryAmount = Math.Round(directCosts * (grant.IndirectCostRatePct / 100m), 6);
-            if (recoveryAmount <= 0) throw new InvalidOperationException("No eligible direct costs to recover indirect costs against for this period.");
-
-            return await _gl.PostAsync(companyId, periodDate, JournalSource.Manual,
-                $"Indirect cost recovery - {grant.GrantNo}", grant.GrantNo,
-                new[]
+                var existing = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Reference == reference, token);
+                if (existing != null)
                 {
-                    new GlLineRequest(indirectCostExpenseAccountId, recoveryAmount, 0, "USD", 1m, null, "Indirect cost allocation"),
-                    new GlLineRequest(overheadRecoveryIncomeAccountId, 0, recoveryAmount, "USD", 1m, null, "Overhead recovery income")
-                }, ct);
+                    var existingLines = existing.Lines.Where(x => x.GrantId == grantId).ToList();
+                    var validExisting = existing.Status == JournalStatus.Posted &&
+                        existing.Source == JournalSource.Manual && existing.Lines.Count == 2 &&
+                        existingLines.Count == 2 &&
+                        existingLines.Any(x => x.GlAccountId == indirectCostExpenseAccountId &&
+                            x.Debit > 0m && x.Credit == 0m) &&
+                        existingLines.Any(x => x.GlAccountId == overheadRecoveryIncomeAccountId &&
+                            x.Credit > 0m && x.Debit == 0m) &&
+                        Math.Abs(existingLines.Sum(x => x.Debit) - existingLines.Sum(x => x.Credit)) <= 0.000001m &&
+                        existingLines.Select(x => x.Currency).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1 &&
+                        existingLines.All(x => x.ExchangeRate > 0m);
+                    if (!validExisting)
+                        throw new InvalidOperationException("A prior grant recovery reference exists but its original posted source journal is missing, reversed or structurally invalid. Resolve it through the controlled GL reversal workflow.");
+                    return existing;
+                }
+
+                var accounts = await _db.GlAccounts.AsNoTracking().Where(x =>
+                    x.CompanyId == companyId &&
+                    (x.Id == indirectCostExpenseAccountId || x.Id == overheadRecoveryIncomeAccountId))
+                    .ToDictionaryAsync(x => x.Id, token);
+                if (accounts.Count != 2 ||
+                    !accounts.TryGetValue(indirectCostExpenseAccountId, out var expenseAccount) ||
+                    expenseAccount.Type != GlAccountType.Expense || !expenseAccount.IsActive || !expenseAccount.IsPostable ||
+                    !accounts.TryGetValue(overheadRecoveryIncomeAccountId, out var incomeAccount) ||
+                    incomeAccount.Type != GlAccountType.Income || !incomeAccount.IsActive || !incomeAccount.IsPostable)
+                    throw new InvalidOperationException("Grant recovery requires active, postable, same-company expense and income accounts.");
+
+                var functionalCurrency = await _db.Companies.AsNoTracking()
+                    .Where(x => x.Id == companyId)
+                    .Select(x => x.FunctionalCurrency)
+                    .SingleOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("The company's functional currency must be configured before grant indirect-cost recovery.");
+                functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
+
+                var expenseAccountIds = await _db.GlAccounts.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && x.Type == GlAccountType.Expense)
+                    .Select(x => x.Id).ToListAsync(token);
+                var directCosts = await _db.JournalLines.AsNoTracking()
+                    .Where(line => line.GrantId == grantId && expenseAccountIds.Contains(line.GlAccountId) &&
+                        line.JournalEntry!.CompanyId == companyId &&
+                        (line.JournalEntry.Status == JournalStatus.Posted ||
+                         line.JournalEntry.Status == JournalStatus.Reversed) &&
+                        line.JournalEntry.EntryDate >= eligiblePeriodStart &&
+                        line.JournalEntry.EntryDate < eligiblePeriodEndExclusive &&
+                        (line.JournalEntry.Reference == null ||
+                         !line.JournalEntry.Reference.StartsWith("GRANT-RECOVERY-")))
+                    .SumAsync(line => line.BaseDebit - line.BaseCredit, token);
+                var recoveryAmount = Math.Round(directCosts * (grant.IndirectCostRatePct / 100m),
+                    6, MidpointRounding.AwayFromZero);
+                if (recoveryAmount <= 0m)
+                    throw new InvalidOperationException("No positive eligible direct grant costs remain for indirect-cost recovery in this period.");
+
+                var journal = await _gl.PostAsync(companyId, periodDate, JournalSource.Manual,
+                    $"Indirect cost recovery - {grant.GrantNo}", reference,
+                    new[]
+                    {
+                        new GlLineRequest(indirectCostExpenseAccountId, recoveryAmount, 0m,
+                            functionalCurrency, 1m, null, "Indirect cost allocation",
+                            GrantId: grantId),
+                        new GlLineRequest(overheadRecoveryIncomeAccountId, 0m, recoveryAmount,
+                            functionalCurrency, 1m, null, "Overhead recovery income",
+                            GrantId: grantId)
+                    }, token);
+                return journal;
+            }, ct);
         }
 
         public async Task<SubAward> CreateSubAwardAsync(Guid companyId, Guid grantId, string subAwardeeName, Guid? vendorId,

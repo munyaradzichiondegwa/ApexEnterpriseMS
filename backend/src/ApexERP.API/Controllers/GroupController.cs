@@ -1,10 +1,14 @@
 using ApexERP.API.Authorization;
+using ApexERP.API.Services;
 using ApexERP.Application.Security;
 using ApexERP.Application.Services;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 
 namespace ApexERP.API.Controllers
 {
@@ -23,15 +27,24 @@ namespace ApexERP.API.Controllers
         private readonly ApexErpDbContext _db;
         private readonly InterCompanyService _interCompany;
         private readonly ConsolidationService _consolidation;
+        private readonly GroupCashFlowStatementService _groupCashFlow;
+        private readonly GroupFinancialStatementPackService _groupStatementPack;
+        private readonly GroupFinancialStatementSnapshotService _groupSnapshots;
+        private readonly ReportIssuanceService _reportIssuance;
         private readonly GroupScopeService _scope;
         private readonly AuditService _audit;
 
         public GroupController(ApexErpDbContext db, InterCompanyService interCompany, ConsolidationService consolidation,
-            GroupScopeService scope, AuditService audit)
+            GroupCashFlowStatementService groupCashFlow, GroupFinancialStatementPackService groupStatementPack,
+            GroupFinancialStatementSnapshotService groupSnapshots, ReportIssuanceService reportIssuance, GroupScopeService scope, AuditService audit)
         {
             _db = db;
             _interCompany = interCompany;
             _consolidation = consolidation;
+            _groupCashFlow = groupCashFlow;
+            _groupStatementPack = groupStatementPack;
+            _groupSnapshots = groupSnapshots;
+            _reportIssuance = reportIssuance;
             _scope = scope;
             _audit = audit;
         }
@@ -57,20 +70,33 @@ namespace ApexERP.API.Controllers
             if (req.OwnershipPercentage is < 0 or > 100)
                 return BadRequest(new { error = "Ownership percentage must be between 0 and 100." });
 
-            var problem = await _scope.ValidateStructureChangeAsync(CompanyId, id, req.ParentCompanyId);
-            if (problem != null)
-                return problem == "Company not found." ? NotFound(new { error = problem }) : BadRequest(new { error = problem });
+            var tenantId = await _db.Companies.Where(c => c.Id == CompanyId)
+                .Select(c => c.TenantId).SingleOrDefaultAsync();
+            if (!tenantId.HasValue)
+                return Conflict(new { error = "The current company has no tenant assignment; group structure changes are blocked." });
 
-            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == id);
-            if (company == null) return NotFound();
+            // Serialize every group-tree mutation for this tenant. Validation and the update
+            // must share the same transaction/lock or two individually valid concurrent moves
+            // could combine into a circular hierarchy.
+            return await _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"group-structure:{tenantId.Value:N}", token);
 
-            var before = new { company.ParentCompanyId, company.OwnershipPercentage };
-            company.ParentCompanyId = req.ParentCompanyId;
-            company.OwnershipPercentage = req.OwnershipPercentage;
-            _audit.Record(CompanyId, UserId, "Group.StructureChanged", "Group", nameof(Company), company.Id,
-                before, new { company.ParentCompanyId, company.OwnershipPercentage });
-            await _db.SaveChangesAsync();
-            return Ok(new { company.Id, company.Name, company.ParentCompanyId, company.OwnershipPercentage });
+                var problem = await _scope.ValidateStructureChangeAsync(CompanyId, id, req.ParentCompanyId, token);
+                if (problem != null)
+                    return problem == "Company not found." ? NotFound(new { error = problem }) : BadRequest(new { error = problem });
+
+                var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == id, token);
+                if (company == null) return NotFound();
+
+                var before = new { company.ParentCompanyId, company.OwnershipPercentage };
+                company.ParentCompanyId = req.ParentCompanyId;
+                company.OwnershipPercentage = req.OwnershipPercentage;
+                _audit.Record(CompanyId, UserId, "Group.StructureChanged", "Group", nameof(Company), company.Id,
+                    before, new { company.ParentCompanyId, company.OwnershipPercentage });
+                await _db.SaveChangesAsync(token);
+                return Ok(new { company.Id, company.Name, company.ParentCompanyId, company.OwnershipPercentage });
+            });
         }
 
         [HttpGet("companies/{id}/structure")]
@@ -165,6 +191,447 @@ namespace ApexERP.API.Controllers
                 return Ok(batch);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        /// <summary>
+        /// Returns two independently period-aligned consolidated statements of financial position
+        /// and account-level movement. It deliberately does not treat a point-in-time balance
+        /// comparison as a statement of profit or loss or cash flows.
+        /// </summary>
+        [HttpGet("consolidated-statements/comparative")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> GetComparativeConsolidatedStatements(
+            [FromQuery] DateTime currentAsOf, [FromQuery] DateTime comparativeAsOf,
+            CancellationToken ct)
+        {
+            if (currentAsOf == default || comparativeAsOf == default ||
+                currentAsOf.Date <= comparativeAsOf.Date)
+                return BadRequest(new { error = "Current and comparative dates are required, and the current date must be later." });
+
+            try
+            {
+                var current = await _consolidation.ConsolidateAsync(CompanyId, currentAsOf, ct);
+                var comparative = await _consolidation.ConsolidateAsync(CompanyId, comparativeAsOf, ct);
+                var currentByCode = current.Lines.ToDictionary(x => x.Code, StringComparer.OrdinalIgnoreCase);
+                var comparativeByCode = comparative.Lines.ToDictionary(x => x.Code, StringComparer.OrdinalIgnoreCase);
+                var codes = currentByCode.Keys.Union(comparativeByCode.Keys, StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(x => x, StringComparer.OrdinalIgnoreCase);
+                var movements = codes.Select(code =>
+                {
+                    currentByCode.TryGetValue(code, out var currentLine);
+                    comparativeByCode.TryGetValue(code, out var comparativeLine);
+                    return new
+                    {
+                        Code = code,
+                        Name = currentLine?.Name ?? comparativeLine?.Name ?? code,
+                        Type = currentLine?.Type ?? comparativeLine?.Type,
+                        Current = currentLine?.ConsolidatedAmount ?? 0m,
+                        Comparative = comparativeLine?.ConsolidatedAmount ?? 0m,
+                        Movement = (currentLine?.ConsolidatedAmount ?? 0m) -
+                            (comparativeLine?.ConsolidatedAmount ?? 0m)
+                    };
+                }).ToList();
+
+                return Ok(new
+                {
+                    Current = current,
+                    Comparative = comparative,
+                    AccountMovements = movements,
+                    CurrentBalanced = current.StatementOfFinancialPosition.IsBalanced,
+                    ComparativeBalanced = comparative.StatementOfFinancialPosition.IsBalanced
+                });
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        /// <summary>Comparative consolidated profit-or-loss with account-level movements, period-specific eliminations and FX evidence.</summary>
+        [HttpGet("consolidated-income-statement/comparative")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> GetComparativeConsolidatedIncomeStatement(
+            [FromQuery] DateTime currentFrom, [FromQuery] DateTime currentTo,
+            [FromQuery] DateTime comparativeFrom, [FromQuery] DateTime comparativeTo,
+            CancellationToken ct)
+        {
+            bool Valid(DateTime from, DateTime to) => from != default && to != default &&
+                from.Date <= to.Date && (to.Date - from.Date).TotalDays <= 3660;
+            if (!Valid(currentFrom, currentTo) || !Valid(comparativeFrom, comparativeTo) ||
+                currentTo.Date <= comparativeTo.Date)
+                return BadRequest(new { error = "Both consolidated profit-or-loss periods must be valid, and the current period must end after the comparative period." });
+
+            try
+            {
+                var current = await _consolidation.ConsolidateIncomeStatementAsync(
+                    CompanyId, currentFrom, currentTo, ct);
+                var comparative = await _consolidation.ConsolidateIncomeStatementAsync(
+                    CompanyId, comparativeFrom, comparativeTo, ct);
+                if (!string.Equals(current.PresentationCurrency, comparative.PresentationCurrency,
+                    StringComparison.OrdinalIgnoreCase))
+                    return Conflict(new { error = "Comparative consolidated statements must use the same group presentation currency." });
+
+                var currentLines = current.RevenueLines.Concat(current.ExpenseLines)
+                    .ToDictionary(x => (x.Code, x.Type));
+                var comparativeLines = comparative.RevenueLines.Concat(comparative.ExpenseLines)
+                    .ToDictionary(x => (x.Code, x.Type));
+                var movements = currentLines.Keys.Union(comparativeLines.Keys)
+                    .OrderBy(x => x.Code, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(x => x.Type)
+                    .Select(key =>
+                    {
+                        currentLines.TryGetValue(key, out var currentLine);
+                        comparativeLines.TryGetValue(key, out var comparativeLine);
+                        var currentAmount = currentLine?.ConsolidatedAmount ?? 0m;
+                        var comparativeAmount = comparativeLine?.ConsolidatedAmount ?? 0m;
+                        return new
+                        {
+                            key.Code,
+                            Name = currentLine?.Name ?? comparativeLine?.Name ?? key.Code,
+                            key.Type,
+                            Current = currentAmount,
+                            Comparative = comparativeAmount,
+                            Movement = currentAmount - comparativeAmount
+                        };
+                    }).ToArray();
+
+                return Ok(new
+                {
+                    Current = current,
+                    Comparative = comparative,
+                    AccountMovements = movements,
+                    RevenueMovement = current.TotalRevenue - comparative.TotalRevenue,
+                    ExpenseMovement = current.TotalExpenses - comparative.TotalExpenses,
+                    NetProfitMovement = current.NetProfit - comparative.NetProfit,
+                    PresentationCurrency = current.PresentationCurrency
+                });
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        /// <summary>Consolidated period profit-or-loss statement, including posting-date FX translation and validated intercompany eliminations.</summary>
+        [HttpGet("consolidated-income-statement")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> GetConsolidatedIncomeStatement(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (from == default || to == default || from.Date > to.Date ||
+                (to.Date - from.Date).TotalDays > 3660)
+                return BadRequest(new { error = "A valid consolidated income-statement period of no more than ten years is required." });
+            try
+            {
+                return Ok(await _consolidation.ConsolidateIncomeStatementAsync(CompanyId, from, to, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+
+        /// <summary>
+        /// Group IAS 7 direct-method cash flow, with transaction-date currency translation,
+        /// explicit classification exceptions and matched intercompany cash-settlement eliminations.
+        /// </summary>
+        [HttpGet("consolidated-cash-flow-statement")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> GetConsolidatedCashFlowStatement(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (from == default || to == default || from.Date > to.Date ||
+                (to.Date - from.Date).TotalDays > 3660)
+                return BadRequest(new { error = "A valid consolidated cash-flow period of no more than ten years is required." });
+            try
+            {
+                return Ok(await _groupCashFlow.GetStatementAsync(CompanyId, from, to, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+
+        private static readonly JsonSerializerOptions GroupStatementPackJsonOptions = new(JsonSerializerDefaults.Web);
+
+        private static (JsonElement Report, string Hash) SerializeGroupStatementPack(GroupFinancialStatementPackResult pack)
+        {
+            var json = JsonSerializer.Serialize(pack, GroupStatementPackJsonOptions);
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))).ToLowerInvariant();
+            using var document = JsonDocument.Parse(json);
+            return (document.RootElement.Clone(), hash);
+        }
+
+        /// <summary>Builds all five group statement components and their cross-statement reconciliation evidence.</summary>
+        [HttpGet("financial-statement-pack")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> GetGroupFinancialStatementPack(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (from == default || to == default || from.Date > to.Date ||
+                (to.Date - from.Date).TotalDays > 3660)
+                return BadRequest(new { error = "A valid group financial statement-pack period of no more than ten years is required." });
+            try
+            {
+                var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, ct);
+                var serialized = SerializeGroupStatementPack(pack);
+                return Ok(new { report = serialized.Report, reportHash = serialized.Hash });
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        /// <summary>Seals the current group pack and freezes its exact group membership and source payload.</summary>
+        [HttpPost("financial-statement-pack/snapshots")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        [HasPermission(Permissions.ReportsExport)]
+        public async Task<IActionResult> SealGroupFinancialStatementPack(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (from == default || to == default || from.Date > to.Date ||
+                (to.Date - from.Date).TotalDays > 3660)
+                return BadRequest(new { error = "A valid group financial statement-pack period is required." });
+            var tenantId = await _db.Companies.Where(x => x.Id == CompanyId)
+                .Select(x => x.TenantId).SingleOrDefaultAsync(ct);
+            if (!tenantId.HasValue)
+                return Conflict(new { error = "The current company has no tenant assignment; group snapshot sealing is blocked." });
+
+            try
+            {
+                // Use the same tenant-scoped tree lock as group-structure changes. The report
+                // calculation and frozen member list must describe one consistent group tree.
+                return await _db.InTransactionAsync<IActionResult>(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"group-structure:{tenantId.Value:N}", token);
+                    var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, token);
+                    var reportJson = JsonSerializer.Serialize(pack, GroupStatementPackJsonOptions);
+                    var groupCompanyIds = await _scope.GetVisibleCompanyIdsAsync(CompanyId);
+                    var snapshot = await _groupSnapshots.CreateAsync(
+                        CompanyId, UserId, from, to, groupCompanyIds, reportJson, token);
+                    var issuance = await _reportIssuance.PrepareAsync(CompanyId, "group", snapshot.SnapshotHash, UserId, token);
+                    using var reportDocument = JsonDocument.Parse(snapshot.ReportJson);
+                    return Ok(new
+                    {
+                        snapshotId = snapshot.SnapshotId,
+                        snapshotHash = snapshot.SnapshotHash,
+                        snapshot.CreatedAtUtc,
+                        snapshot.PeriodStart,
+                        snapshot.PeriodEnd,
+                        snapshot.GroupCompanyIds,
+                        issuance,
+                        report = reportDocument.RootElement.Clone(),
+                        issueStatus = pack.Reconciliation.IsComplete
+                            ? "Complete — subject to approval"
+                            : "DRAFT — outstanding reconciliation or disclosure limitations"
+                    });
+                });
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        /// <summary>Lists sealed group packs for the current root company.</summary>
+        [HttpGet("financial-statement-pack/snapshots")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> ListGroupFinancialStatementSnapshots(
+            [FromQuery] int take = 25, CancellationToken ct = default)
+        {
+            try
+            {
+                var snapshots = await _groupSnapshots.ListAsync(CompanyId, take, ct);
+                return Ok(snapshots.Select(x => new
+                {
+                    snapshotId = x.SnapshotId, snapshotHash = x.SnapshotHash,
+                    x.CreatedBy, x.CreatedAtUtc, x.PeriodStart, x.PeriodEnd,
+                    x.GroupCompanyIds
+                }));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        /// <summary>Reopens an exact sealed group payload after verifying its hash and root-company scope.</summary>
+        [HttpGet("financial-statement-pack/snapshots/{snapshotHash}")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> GetGroupFinancialStatementSnapshot(string snapshotHash, CancellationToken ct)
+        {
+            try
+            {
+                var snapshot = await _groupSnapshots.GetAsync(CompanyId, snapshotHash, ct);
+                if (snapshot == null) return NotFound();
+                return Ok(new
+                {
+                    snapshotId = snapshot.SnapshotId, snapshotHash = snapshot.SnapshotHash,
+                    snapshot.CreatedBy, snapshot.CreatedAtUtc, snapshot.PeriodStart,
+                    snapshot.PeriodEnd, snapshot.GroupCompanyIds,
+                    report = JsonDocument.Parse(snapshot.ReportJson).RootElement.Clone()
+                });
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("financial-statement-pack/snapshots/{snapshotHash}/issuance")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> GetGroupFinancialStatementIssuance(string snapshotHash, CancellationToken ct)
+        {
+            try { return Ok(await _reportIssuance.GetAsync(CompanyId, "group", snapshotHash, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("financial-statement-pack/snapshots/{snapshotHash}/issuance/review")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        [HasPermission(Permissions.ReportsIssuanceReview)]
+        public async Task<IActionResult> ReviewGroupFinancialStatementSnapshot(string snapshotHash, [FromBody] ReportIssuanceDecisionRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _reportIssuance.ReviewAsync(CompanyId, "group", snapshotHash, UserId, request.Note, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("financial-statement-pack/snapshots/{snapshotHash}/issuance/approve")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        [HasPermission(Permissions.ReportsIssuanceApprove)]
+        public async Task<IActionResult> ApproveGroupFinancialStatementSnapshot(string snapshotHash, [FromBody] ReportIssuanceDecisionRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _reportIssuance.ApproveAsync(CompanyId, "group", snapshotHash, UserId, request.Note, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("financial-statement-pack/snapshots/{snapshotHash}/issuance/publish")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        [HasPermission(Permissions.ReportsIssuancePublish)]
+        public async Task<IActionResult> PublishGroupFinancialStatementSnapshot(string snapshotHash, [FromBody] ReportIssuanceDecisionRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _reportIssuance.PublishAsync(CompanyId, "group", snapshotHash, UserId, request.Note, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        /// <summary>Exports a previously sealed group pack; it never recalculates against current ledger data.</summary>
+        [HttpGet("financial-statement-pack/snapshots/{snapshotHash}.pdf")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        [HasPermission(Permissions.ReportsExport)]
+        public async Task<IActionResult> ExportGroupFinancialStatementSnapshotPdf(string snapshotHash, CancellationToken ct)
+        {
+            try
+            {
+                var snapshot = await _groupSnapshots.GetAsync(CompanyId, snapshotHash, ct);
+                if (snapshot == null) return NotFound();
+                using var document = JsonDocument.Parse(snapshot.ReportJson);
+                var report = document.RootElement;
+                var rows = ReportingDocumentExportService.Flatten(report)
+                    .Select(x => (x.Field, x.Value)).ToList();
+                var isComplete = report.TryGetProperty("reconciliation", out var reconciliation) &&
+                    reconciliation.TryGetProperty("isComplete", out var completeValue) && completeValue.GetBoolean();
+                rows.Insert(0, ("SnapshotHash", snapshot.SnapshotHash));
+                rows.Insert(1, ("IssueStatus", isComplete ? "Complete — subject to approval" :
+                    "DRAFT — outstanding reconciliation or disclosure limitations"));
+                var bytes = ReportingDocumentExportService.CreatePdf(
+                    "APEXERP GROUP FINANCIAL STATEMENT SNAPSHOT", rows, snapshot.PeriodEnd);
+                return File(bytes, "application/pdf",
+                    $"ApexERP-Group-Statement-Snapshot-{snapshot.PeriodEnd:yyyyMMdd}.pdf");
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        /// <summary>Exports a previously sealed group pack to reproducible multi-sheet XLSX.</summary>
+        [HttpGet("financial-statement-pack/snapshots/{snapshotHash}.xlsx")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        [HasPermission(Permissions.ReportsExport)]
+        public async Task<IActionResult> ExportGroupFinancialStatementSnapshotXlsx(string snapshotHash, CancellationToken ct)
+        {
+            try
+            {
+                var snapshot = await _groupSnapshots.GetAsync(CompanyId, snapshotHash, ct);
+                if (snapshot == null) return NotFound();
+                using var document = JsonDocument.Parse(snapshot.ReportJson);
+                var root = document.RootElement;
+                var isComplete = root.TryGetProperty("reconciliation", out var reconciliation) &&
+                    reconciliation.TryGetProperty("isComplete", out var completeValue) && completeValue.GetBoolean();
+                var issueStatus = isComplete ? "Complete — subject to approval" :
+                    "DRAFT — outstanding reconciliation or disclosure limitations";
+                static IReadOnlyList<(string Field, string Value, bool IsNumber)> Rows(
+                    JsonElement section, string hash, string status)
+                {
+                    var rows = ReportingDocumentExportService.Flatten(section).ToList();
+                    rows.Insert(0, ("SnapshotHash", hash, false));
+                    rows.Insert(1, ("IssueStatus", status, false));
+                    return rows;
+                }
+                var sheets = new[]
+                {
+                    new ReportingExportSheet("Position", Rows(root.GetProperty("statementOfFinancialPosition"), snapshot.SnapshotHash, issueStatus)),
+                    new ReportingExportSheet("Profit or Loss", Rows(root.GetProperty("incomeStatement"), snapshot.SnapshotHash, issueStatus)),
+                    new ReportingExportSheet("Cash Flow", Rows(root.GetProperty("cashFlowStatement"), snapshot.SnapshotHash, issueStatus)),
+                    new ReportingExportSheet("Changes in Equity", Rows(root.GetProperty("changesInEquity"), snapshot.SnapshotHash, issueStatus)),
+                    new ReportingExportSheet("Notes", Rows(root.GetProperty("notes"), snapshot.SnapshotHash, issueStatus)),
+                    new ReportingExportSheet("Reconciliation", Rows(root.GetProperty("reconciliation"), snapshot.SnapshotHash, issueStatus))
+                };
+                var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
+                return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    $"ApexERP-Group-Statement-Snapshot-{snapshot.PeriodEnd:yyyyMMdd}.xlsx");
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (KeyNotFoundException) { return BadRequest(new { error = "The stored group snapshot is missing a required statement section." }); }
+        }
+
+        /// <summary>Exports the current group statement pack as a deterministic draft PDF. Both group-read and export permissions are required.</summary>
+        [HttpGet("financial-statement-pack.pdf")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        [HasPermission(Permissions.ReportsExport)]
+        public async Task<IActionResult> ExportGroupFinancialStatementPackPdf(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (from == default || to == default || from.Date > to.Date ||
+                (to.Date - from.Date).TotalDays > 3660)
+                return BadRequest(new { error = "A valid group financial statement-pack period is required." });
+            try
+            {
+                var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, ct);
+                var serialized = SerializeGroupStatementPack(pack);
+                var rows = ReportingDocumentExportService.Flatten(serialized.Report)
+                    .Select(x => (x.Field, x.Value)).ToList();
+                rows.Insert(0, ("ReportHash", serialized.Hash));
+                rows.Insert(1, ("IssueStatus", pack.Reconciliation.IsComplete ? "Complete — subject to approval" : "DRAFT — outstanding reconciliation or disclosure limitations"));
+                var bytes = ReportingDocumentExportService.CreatePdf(
+                    "APEXERP GROUP FINANCIAL STATEMENT PACK", rows, to.Date);
+                return File(bytes, "application/pdf", $"ApexERP-Group-Statement-Pack-{to:yyyyMMdd}.pdf");
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        /// <summary>Exports the current group statement pack as a deterministic multi-sheet XLSX. Both group-read and export permissions are required.</summary>
+        [HttpGet("financial-statement-pack.xlsx")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        [HasPermission(Permissions.ReportsExport)]
+        public async Task<IActionResult> ExportGroupFinancialStatementPackXlsx(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (from == default || to == default || from.Date > to.Date ||
+                (to.Date - from.Date).TotalDays > 3660)
+                return BadRequest(new { error = "A valid group financial statement-pack period is required." });
+            try
+            {
+                var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, ct);
+                var serialized = SerializeGroupStatementPack(pack);
+                static IReadOnlyList<(string Field, string Value, bool IsNumber)> AddHash(
+                    JsonElement section, string hash, string issueStatus)
+                {
+                    var rows = ReportingDocumentExportService.Flatten(section).ToList();
+                    rows.Insert(0, ("ReportHash", hash, false));
+                    rows.Insert(1, ("IssueStatus", issueStatus, false));
+                    return rows;
+                }
+                var status = pack.Reconciliation.IsComplete ? "Complete — subject to approval" :
+                    "DRAFT — outstanding reconciliation or disclosure limitations";
+                var root = serialized.Report;
+                var sheets = new[]
+                {
+                    new ReportingExportSheet("Position", AddHash(root.GetProperty("statementOfFinancialPosition"), serialized.Hash, status)),
+                    new ReportingExportSheet("Profit or Loss", AddHash(root.GetProperty("incomeStatement"), serialized.Hash, status)),
+                    new ReportingExportSheet("Cash Flow", AddHash(root.GetProperty("cashFlowStatement"), serialized.Hash, status)),
+                    new ReportingExportSheet("Changes in Equity", AddHash(root.GetProperty("changesInEquity"), serialized.Hash, status)),
+                    new ReportingExportSheet("Notes", AddHash(root.GetProperty("notes"), serialized.Hash, status)),
+                    new ReportingExportSheet("Reconciliation", AddHash(root.GetProperty("reconciliation"), serialized.Hash, status))
+                };
+                var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
+                return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    $"ApexERP-Group-Statement-Pack-{to:yyyyMMdd}.xlsx");
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
         /// <summary>Consolidated Balance Sheet + eliminations + non-controlling interest for the

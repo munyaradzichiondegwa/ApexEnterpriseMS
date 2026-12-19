@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.API.Controllers
 {
-    public record CreatePoRequest(Guid VendorId, DateTime IssueDate, DateTime? ExpectedDelivery, List<PoLineRequest> Lines, Guid? FundCentreId, Guid? GrantId);
+    public record CreatePoRequest(Guid VendorId, DateTime IssueDate, DateTime? ExpectedDelivery, List<PoLineRequest> Lines, Guid? FundCentreId, Guid? GrantId, Guid? ProjectId = null);
     public record ReceiveGoodsRequest(DateTime ReceiptDate, Guid? WarehouseId, List<GrnLineRequest> Lines);
 
     [Route("api/v1/supply-chain")]
@@ -109,6 +109,17 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetPurchaseOrders() =>
             Ok(await _db.PurchaseOrders.Include(p => p.Lines).Where(p => p.CompanyId == CompanyId).OrderByDescending(p => p.IssueDate).ToListAsync());
 
+        [HttpGet("purchase-orders/{id}/lifecycle-reconciliation")]
+        [HasPermission("supply-chain.read")]
+        public async Task<IActionResult> GetPurchaseOrderLifecycleReconciliation(Guid id, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _sc.GetProcurementLifecycleReconciliationAsync(CompanyId, id, ct));
+            }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
         [HttpPost("purchase-orders")]
         public async Task<IActionResult> CreatePurchaseOrder(CreatePoRequest req, CancellationToken ct)
         {
@@ -116,7 +127,7 @@ namespace ApexERP.API.Controllers
             {
                 var po = await _db.InTransactionAsync(token =>
                     _sc.CreatePurchaseOrderAsync(CompanyId, req.VendorId, req.IssueDate, req.ExpectedDelivery,
-                        req.Lines, req.FundCentreId, req.GrantId, token), ct);
+                        req.Lines, req.FundCentreId, req.GrantId, token, req.ProjectId), ct);
                 return Ok(po);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }

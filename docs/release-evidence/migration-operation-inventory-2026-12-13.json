@@ -1,8 +1,8 @@
 {
-  "generatedFrom": "versioned-deployment-profile-application-2026-12-13",
-  "branch": "feature/versioned-deployment-profile-application-20261213",
-  "sourceFileCount": 65,
-  "migrationIdCount": 66,
+  "generatedFrom": "reporting-bi-framework-completion-audit-2026-12-19",
+  "branch": "feature/reporting-bi-full-pack-snapshots-20261218",
+  "sourceFileCount": 75,
+  "migrationIdCount": 76,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1516,6 +1516,223 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261213110000"
+    },
+    {
+      "migrationId": "20261218120000_ProtectFinancialStatementReportSnapshots",
+      "className": "ProtectFinancialStatementReportSnapshots",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218120000_ProtectFinancialStatementReportSnapshots.cs",
+      "sourceSha": "bf4c1da264ef6e49b624bbbda3c1fab6f25b7dd4",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": [],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261218120000"
+    },
+    {
+      "migrationId": "20261218130000_AddDividendRecipientClassification",
+      "className": "AddDividendRecipientClassification",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218130000_AddDividendRecipientClassification.cs",
+      "sourceSha": "6183f99f4b0431c919f9c1c3f4a07e499d0be35a",
+      "operations": {
+        "AddColumn": 2
+      },
+      "referencedIdentifiers": [
+        "DividendDeclarations",
+        "RecipientClassification",
+        "RecipientCompanyId"
+      ],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261218130000"
+    },
+    {
+      "migrationId": "20261218150000_AddGrantBudgetCostCentreDimension",
+      "className": "AddGrantBudgetCostCentreDimension",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218150000_AddGrantBudgetCostCentreDimension.cs",
+      "sourceSha": "9eb8a8d2a66b7c0e774c814e1d5dab110e1a7b6f",
+      "operations": {
+        "AddColumn": 1,
+        "DropIndex": 1,
+        "CreateIndex": 2,
+        "AddForeignKey": 1,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "GrantBudgetLines",
+        "CostCentreId",
+        "CostCentres",
+        "FK_GrantBudgetLines_CostCentres_CostCentreId",
+        "IX_GrantBudgetLines_CostCentreId",
+        "IX_GrantBudgetLines_GrantId",
+        "UX_GrantBudgetLines_DimensionPeriod",
+        "GrantId",
+        "GlAccountId",
+        "PeriodYear",
+        "PeriodMonth"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261218150000"
+    },
+    {
+      "migrationId": "20261218150000_ProtectReportIssuanceEvents",
+      "className": "ProtectReportIssuanceEvents",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218150000_ProtectReportIssuanceEvents.cs",
+      "sourceSha": "ca354aa09f0bd015270cfc9069be651628832992",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": [],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261218150000"
+    },
+    {
+      "migrationId": "20261218170000_AddProjectJournalAttribution",
+      "className": "AddProjectJournalAttribution",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218170000_AddProjectJournalAttribution.cs",
+      "sourceSha": "b8dffc5822a1e9e2e352b33412a5fed277a65556",
+      "operations": {
+        "AddColumn": 1,
+        "CreateIndex": 1,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "JournalLines",
+        "ProjectId",
+        "Projects",
+        "IX_JournalLines_ProjectId",
+        "FK_JournalLines_Projects_ProjectId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261218170000"
+    },
+    {
+      "migrationId": "20261218180000_AddWorkOrderProjectAttribution",
+      "className": "AddWorkOrderProjectAttribution",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218180000_AddWorkOrderProjectAttribution.cs",
+      "sourceSha": "1c7158ba112265640e324dfbc182890cb1432f5a",
+      "operations": {
+        "AddColumn": 1,
+        "CreateIndex": 1,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "WorkOrders",
+        "ProjectId",
+        "Projects",
+        "IX_WorkOrders_ProjectId",
+        "FK_WorkOrders_Projects_ProjectId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261218180000"
+    },
+    {
+      "migrationId": "20261218190000_AddProcurementProjectAttribution",
+      "className": "AddProcurementProjectAttribution",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218190000_AddProcurementProjectAttribution.cs",
+      "sourceSha": "a3790f2835048d4621e68060a7063cb876fe41df",
+      "operations": {
+        "AddColumn": 2,
+        "CreateIndex": 2,
+        "AddForeignKey": 2
+      },
+      "referencedIdentifiers": [
+        "PurchaseOrders",
+        "ApInvoices",
+        "ProjectId",
+        "Projects",
+        "IX_PurchaseOrders_ProjectId",
+        "IX_ApInvoices_ProjectId",
+        "FK_PurchaseOrders_Projects_ProjectId",
+        "FK_ApInvoices_Projects_ProjectId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261218190000"
+    },
+    {
+      "migrationId": "20261218200000_AddPayrollLineAccountingDimensions",
+      "className": "AddPayrollLineAccountingDimensions",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218200000_AddPayrollLineAccountingDimensions.cs",
+      "sourceSha": "ecad77113f46351243524dbac78434fe6cfa523b",
+      "operations": {
+        "AddColumn": 5,
+        "CreateIndex": 5,
+        "AddForeignKey": 5
+      },
+      "referencedIdentifiers": [
+        "PayrollLines",
+        "CostCentreId",
+        "FundCentreId",
+        "GrantId",
+        "CostCentres",
+        "FundCentres",
+        "Grants",
+        "IX_PayrollLines_CostCentreId",
+        "IX_PayrollLines_FundCentreId",
+        "IX_PayrollLines_GrantId",
+        "FK_PayrollLines_CostCentres_CostCentreId",
+        "FK_PayrollLines_FundCentres_FundCentreId",
+        "FK_PayrollLines_Grants_GrantId",
+        "ProjectId",
+        "Departments",
+        "Projects",
+        "IX_PayrollLines_ProjectId",
+        "IX_Departments_ProjectId",
+        "FK_PayrollLines_Projects_ProjectId",
+        "FK_Departments_Projects_ProjectId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261218200000"
+    },
+    {
+      "migrationId": "20261218210000_AddApInvoiceReversalEvidence",
+      "className": "AddApInvoiceReversalEvidence",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218210000_AddApInvoiceReversalEvidence.cs",
+      "sourceSha": "1e212803977e387b887be208fbc2c4a72b7da3ba",
+      "operations": {
+        "AddColumn": 4,
+        "CreateIndex": 1,
+        "DropCheckConstraint": 1,
+        "AddCheckConstraint": 1,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "ApInvoices",
+        "ReversalJournalEntryId",
+        "ReversedAtUtc",
+        "ReversedBy",
+        "ReversalReason",
+        "IX_ApInvoices_ReversalJournalEntryId",
+        "CommitmentLedgerEntries",
+        "CK_CommitmentLedgerEntry_Amounts",
+        "RealisedAmountDelta",
+        "OutstandingAmount"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261218210000"
+    },
+    {
+      "migrationId": "20261219100000_AddCommitmentRealisationReversalSupport",
+      "className": "AddCommitmentRealisationReversalSupport",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261219100000_AddCommitmentRealisationReversalSupport.cs",
+      "sourceSha": "a78e14d1f6bbcef64116d335c2a75e26020faf7f",
+      "operations": {
+        "DropCheckConstraint": 1,
+        "AddCheckConstraint": 1,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "CommitmentLedgerEntries",
+        "CK_CommitmentLedgerEntry_Amounts",
+        "OutstandingAmount",
+        "RealisedAmountDelta",
+        "Commitments",
+        "fn_guard_commitment_ledger_tenant",
+        "RealisationReversed",
+        "Sequence",
+        "TR_CommitmentLedgerEntries_Tenant"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261219100000"
     }
   ],
   "verificationBaseline": {
