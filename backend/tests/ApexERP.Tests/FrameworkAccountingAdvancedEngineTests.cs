@@ -1142,11 +1142,18 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             100m, 100m, 50m, 150m, true, "CASH-RECON-2026",
             true, true, budget,
             new[] { new IpsasCashBasisThirdPartyPaymentLine("TP-001", "Treasury", "Hospital", "Supplier payment on behalf", 20m, "TP-EVIDENCE-001", true) },
-            new[] { new IpsasCashBasisExternalAssistanceLine("Donor A", "Grant", 50m, new DateTime(2026, 6, 30), "ASSISTANCE-EVIDENCE-001", true) },
+            new[] { new IpsasCashBasisExternalAssistanceLine("Donor A", "Grant", 50m, new DateTime(2026, 6, 30), "ASSISTANCE-EVIDENCE-001", true, "Restricted to primary care services.") },
             new[] { new IpsasCashBasisControlledEntityLine("ENTITY-01", "Controlled Entity", "Control through governing board", true, 40m, 30m, "CONTROL-EVIDENCE-001") },
             true, true, true, true, "IPSAS-CASH-SOURCE", "IPSAS-CASH-APPROVAL",
             preparer, reviewer, approver, disclosureEvidence,
-            new DateTime(2025, 1, 1), new DateTime(2025, 12, 31), comparative, "IPSAS-CASH-COMP");
+            new DateTime(2025, 1, 1), new DateTime(2025, 12, 31), comparative, "IPSAS-CASH-COMP",
+            RestrictionsAndCommitments: new[]
+            {
+                new IpsasCashBasisRestrictionCommitmentLine("restriction", "Donor-restricted cash", 50m, "USD",
+                    null, "DONOR-RESTRICTION-TERMS-2026"),
+                new IpsasCashBasisRestrictionCommitmentLine("commitment", "Approved hospital equipment contract", 25m, "USD",
+                    new DateTime(2027, 3, 31), "HOSPITAL-COMMITMENT-REGISTER-2026")
+            });
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.True(result.Complete);
         Assert.Equal(50m, result.RecognisedAmount);
