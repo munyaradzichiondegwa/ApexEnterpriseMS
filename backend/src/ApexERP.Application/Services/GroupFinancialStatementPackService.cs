@@ -652,24 +652,24 @@ public sealed class GroupFinancialStatementPackService
                     : $"Derived evidence includes {receivableAgeingRows} receivables-ageing row(s), {payableAgeingRows} payables-ageing row(s), and {eclEvidenceRows} approved ECL calculation(s). {eclStatus} Ageing/ECL does not establish instrument classification, contractual maturity analysis, concentration or market-risk sensitivity completeness.");
             case "IFRS-16-LEASES":
             case "IPSAS-43-LEASES":
-                return (0, "No period-end lease liability, right-of-use asset or lease maturity schedule is linked to this notes source model; do not infer lease completeness from GL balances.");
+                return (0, "The executable lease engine can reconcile liability and right-of-use asset movements and contractual maturity buckets, but no controlled lease-contract, payment, modification, liability or right-of-use asset source register is linked to this notes model. Do not infer lease completeness from GL balances.");
             case "IAS-12-INCOME-TAX":
-                return (0, "No current/deferred income-tax reconciliation or temporary-difference schedule is linked to this notes source model; tax-return and GL evidence require separate reconciliation.");
+                return (0, "The executable tax engine supports current-tax profit reconciliations, payable roll-forwards and deferred-tax differences by jurisdiction and tax authority, but no tax-return, tax-payment, tax-basis or temporary-difference source register is linked to this notes model; tax-return and GL evidence require separate reconciliation.");
             case "IAS-19-EMPLOYEE-BENEFITS":
             case "IPSAS-39-EMPLOYEE-BENEFITS":
-                return (0, "No defined-benefit obligation, plan-asset or actuarial sensitivity schedule is linked to this notes source model; payroll totals alone are not an actuarial valuation.");
+                return (0, "The executable actuarial engine reconciles obligation and plan-asset roll-forwards and consumes actuary-certified assumption sensitivities, but no certified actuarial valuation, plan-asset or benefit-payment source register is linked to this notes model; payroll totals alone are not an actuarial valuation.");
             case "US-GAAP-606-842-REVENUE-LEASES":
                 return (notes.SegmentReporting.Count,
                     notes.SegmentReporting.Count == 0
                         ? "No customer-contract disaggregation schedule is available; ASC 842 lease maturity and expense schedules are also not linked."
                         : "Segment revenue is supporting evidence only; ASC 606 contract disaggregation and ASC 842 lease maturity/expense schedules require separate source evidence.");
             case "US-GAAP-740-715-TAX-BENEFITS":
-                return (0, "No ASC 740 deferred-tax/uncertain-tax-position or ASC 715 benefit-obligation/actuarial schedule is linked to this notes source model.");
+                return (0, "The executable tax and actuarial reconciliation engines are available, but no ASC 740 current/deferred-tax and uncertain-tax-position source register or ASC 715 actuarial valuation and sensitivity register is linked to this notes model.");
             case "US-GAAP-820-850-FAIRVALUE-RELATEDPARTY":
                 return (notes.RelatedPartyTransactions.Count,
                     notes.RelatedPartyTransactions.Count == 0
                         ? "No linked intercompany related-party schedule is available; external related parties and fair-value hierarchy measurements require separate assessment."
-                        : "Linked intercompany transactions support related-party disclosure only; external related parties and ASC 820 valuation hierarchy evidence remain separate requirements.");
+                        : "Linked intercompany transactions support related-party disclosure only; the executable fair-value engine can validate hierarchy evidence and Level 3 roll-forwards, but no instrument-level valuation register, valuation source evidence or ASC 820 hierarchy schedule is linked.");
             default:
                 return (0, "No structured source schedule is linked to this disclosure topic; preparer evidence and applicability assessment are required.");
         }
