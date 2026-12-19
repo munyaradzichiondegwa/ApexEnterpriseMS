@@ -374,8 +374,13 @@ namespace ApexERP.Application.Services
                     g.Id == grantId && g.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Grant not found in this company.");
                 if (grant.Status != GrantStatus.Active ||
-                    periodStart.Date < grant.StartDate.Date || periodStart.Date > grant.EndDate.Date)
-                    throw new InvalidOperationException("Indirect-cost recovery requires an active grant and a period within its approved award dates.");
+                    periodDate.Date < grant.StartDate.Date || periodDate.Date > grant.EndDate.Date)
+                    throw new InvalidOperationException("Indirect-cost recovery requires an active grant and a reporting date within its approved award dates.");
+                var eligiblePeriodStart = periodStart.Date < grant.StartDate.Date
+                    ? grant.StartDate.Date : periodStart.Date;
+                var grantEndExclusive = grant.EndDate.Date.AddDays(1);
+                var eligiblePeriodEndExclusive = periodEndExclusive < grantEndExclusive
+                    ? periodEndExclusive : grantEndExclusive;
 
                 var existing = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Reference == reference, token);
@@ -424,8 +429,8 @@ namespace ApexERP.Application.Services
                         line.JournalEntry!.CompanyId == companyId &&
                         (line.JournalEntry.Status == JournalStatus.Posted ||
                          line.JournalEntry.Status == JournalStatus.Reversed) &&
-                        line.JournalEntry.EntryDate >= periodStart &&
-                        line.JournalEntry.EntryDate < periodEndExclusive &&
+                        line.JournalEntry.EntryDate >= eligiblePeriodStart &&
+                        line.JournalEntry.EntryDate < eligiblePeriodEndExclusive &&
                         (line.JournalEntry.Reference == null ||
                          !line.JournalEntry.Reference.StartsWith("GRANT-RECOVERY-")))
                     .SumAsync(line => line.BaseDebit - line.BaseCredit, token);
