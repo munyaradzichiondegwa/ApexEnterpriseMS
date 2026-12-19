@@ -19,11 +19,17 @@ public sealed record ManagementActualMonth(
 
 public sealed record ManagementActualAccount(
     Guid AccountId, string AccountCode, string AccountName, string AccountType,
-    decimal Amount, int JournalCount, int LineCount);
+    decimal Amount, int JournalCount, int LineCount)
+{
+    public IReadOnlyList<Guid> SourceJournalIds { get; init; } = Array.Empty<Guid>();
+}
 
 public sealed record ManagementActualAccountMonth(
     Guid AccountId, string AccountCode, string AccountName, string AccountType,
-    DateTime PeriodStart, decimal Amount, int JournalCount, int LineCount);
+    DateTime PeriodStart, decimal Amount, int JournalCount, int LineCount)
+{
+    public IReadOnlyList<Guid> SourceJournalIds { get; init; } = Array.Empty<Guid>();
+}
 
 public sealed record ManagementScenarioResult(
     string Name, decimal MonthlyRevenueGrowthPercent, decimal MonthlyExpenseGrowthPercent,
@@ -140,9 +146,29 @@ public sealed class ManagementScenarioAnalysisService
                 JournalCount = grouped.Select(x => x.journal.Id).Distinct().Count(),
                 LineCount = grouped.Count()
             }).ToListAsync(ct);
+        // Preserve exact source-journal identities for controlled drill-through. Counts alone
+        // are not sufficient evidence when a reviewer needs to trace a reported balance.
+        var sourceJournalLinks = await (from line in _db.JournalLines.AsNoTracking()
+            join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+            join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+            where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                journal.Source != JournalSource.YearEnd &&
+                journal.EntryDate >= actualsStart && journal.EntryDate < endExclusive &&
+                (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
+            select new { AccountId = account.Id, journal.EntryDate.Year, journal.EntryDate.Month, JournalId = journal.Id })
+            .Distinct().ToListAsync(ct);
+        var accountSourceIds = sourceJournalLinks.GroupBy(x => x.AccountId)
+            .ToDictionary(x => x.Key, x => (IReadOnlyList<Guid>)x.Select(y => y.JournalId).OrderBy(y => y).ToList());
+        var monthlySourceIds = sourceJournalLinks.GroupBy(x => (x.AccountId, x.Year, x.Month))
+            .ToDictionary(x => x.Key, x => (IReadOnlyList<Guid>)x.Select(y => y.JournalId).OrderBy(y => y).ToList());
+
         var actualAccountBreakdown = actualAccountRows
             .Select(x => new ManagementActualAccount(x.Id, x.Code, x.Name, x.Type.ToString(),
-                x.Amount, x.JournalCount, x.LineCount))
+                x.Amount, x.JournalCount, x.LineCount)
+            {
+                SourceJournalIds = accountSourceIds.GetValueOrDefault(x.Id, Array.Empty<Guid>())
+            })
             .OrderBy(x => x.AccountType, StringComparer.Ordinal)
             .ThenBy(x => x.AccountCode, StringComparer.Ordinal).ToList();
 
@@ -171,7 +197,11 @@ public sealed class ManagementScenarioAnalysisService
             }).ToListAsync(ct);
         var monthlyAccountBreakdown = monthlyAccountRows
             .Select(x => new ManagementActualAccountMonth(x.Id, x.Code, x.Name, x.Type.ToString(),
-                new DateTime(x.Year, x.Month, 1), x.Amount, x.JournalCount, x.LineCount))
+                new DateTime(x.Year, x.Month, 1), x.Amount, x.JournalCount, x.LineCount)
+            {
+                SourceJournalIds = monthlySourceIds.GetValueOrDefault(
+                    (x.Id, x.Year, x.Month), Array.Empty<Guid>())
+            })
             .OrderBy(x => x.PeriodStart).ThenBy(x => x.AccountType, StringComparer.Ordinal)
             .ThenBy(x => x.AccountCode, StringComparer.Ordinal).ToList();
 
