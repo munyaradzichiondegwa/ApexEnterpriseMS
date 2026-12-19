@@ -233,12 +233,12 @@ namespace ApexERP.Application.Services
             var basis = new SourceScheduleBasis(approvedPolicyRuleId, company.FunctionalCurrency,
                 new[]
                 {
-                    $"AR-POSTED-INVOICE-IDS:{string.Join(',', invoiceIds.Select(x => x.ToString("N")))}",
-                    $"AR-POSTED-INVOICE-JOURNAL-IDS:{string.Join(',', invoiceJournalIds.Select(x => x.ToString("N")))}",
-                    $"AR-RECEIPT-ALLOCATION-IDS:{string.Join(',', allocationRows.Select(x => x.AllocationId.ToString("N")))}",
-                    $"AR-RECEIPT-IDS:{string.Join(',', allocationRows.Select(x => x.ReceiptId.ToString("N")).Distinct())}",
-                    $"AR-RECEIPT-JOURNAL-IDS:{string.Join(',', allocationRows.Select(x => x.ReceiptJournalId.ToString("N")).Distinct())}",
-                    $"AR-CLOSING-FX-RATE-IDS:{string.Join(',', fxRates.Select(x => x.Id.ToString("N")))}"
+                    $"AR-POSTED-INVOICE-IDS:{string.Join(",", invoiceIds.Select(x => x.ToString("N")))}",
+                    $"AR-POSTED-INVOICE-JOURNAL-IDS:{string.Join(",", invoiceJournalIds.Select(x => x.ToString("N")))}",
+                    $"AR-RECEIPT-ALLOCATION-IDS:{string.Join(",", allocationRows.Select(x => x.AllocationId.ToString("N")))}",
+                    $"AR-RECEIPT-IDS:{string.Join(",", allocationRows.Select(x => x.ReceiptId.ToString("N")).Distinct())}",
+                    $"AR-RECEIPT-JOURNAL-IDS:{string.Join(",", allocationRows.Select(x => x.ReceiptJournalId.ToString("N")).Distinct())}",
+                    $"AR-CLOSING-FX-RATE-IDS:{string.Join(",", fxRates.Select(x => x.Id.ToString("N")))}"
                 },
                 "IFRS 9 simplified-approach lifetime ECL provision matrix; dated posted invoice and receipt-allocation history, reconciled to current outstanding balances, translated at reporting-date closing rates.");
             return FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(basis, exposures, scenarios);
