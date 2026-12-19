@@ -701,8 +701,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         var policy = Policy("IFRS", "employee-benefits", "ifrs.employee-benefits.ias19");
         var input = new FrameworkAccountingEngineInput(0m, "USD",
             EmployeeBenefitServiceRendered: true, EmployeeBenefitServiceEvidenceReference: "PAYROLL-SERVICE-2026-12", EmployeeBenefitEstimateEvidenceReference: "BENEFIT-ESTIMATE-2026-12", EmployeeBenefitCategory: "short-term",
-            EmployeeBenefitShortTermAmount: 450m, EmployeeBenefitShortTermSettlementMonths: 13,
-            EmployeeBenefitEstimateEvidenceReference: "BENEFIT-ESTIMATE-2026-12");
+            EmployeeBenefitShortTermAmount: 450m, EmployeeBenefitShortTermSettlementMonths: 13);
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input));
     }
