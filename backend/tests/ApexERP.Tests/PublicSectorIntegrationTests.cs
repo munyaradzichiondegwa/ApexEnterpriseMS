@@ -2308,6 +2308,11 @@ namespace ApexERP.Tests
             Assert.Equal(0m, actualOnly.ApprovedBudget);
             Assert.Equal(40m, actualOnly.PostedActuals);
             Assert.Equal(-40m, actualOnly.Variance);
+            var finalClassification = await service.GetClassificationScheduleAsync(companyId, 2026, fundCentreId);
+            var unbudgetedClassification = Assert.Single(finalClassification,
+                x => x.EconomicClassificationCode == "EC-REPAIRS");
+            Assert.Equal(0m, unbudgetedClassification.ApprovedBudget);
+            Assert.Equal(40m, unbudgetedClassification.PostedActuals);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CreateBudgetAllocationAsync(companyId, fundCentreId, Guid.NewGuid(),
                     null, 2026, 10m, actorId));
