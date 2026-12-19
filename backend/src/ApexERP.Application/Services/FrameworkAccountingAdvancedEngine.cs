@@ -667,7 +667,7 @@ public static class FrameworkAccountingAdvancedEngine
     {
         if ((x.FirstApplicationPeriodStart < new DateTime(2027, 1, 1) && !x.EarlyApplicationApproved) ||
             x.ComparativePeriodEnd.Date != x.FirstApplicationPeriodStart.Date.AddDays(-1) ||
-            x.ComparativePeriodStart > x.ComparativePeriodEnd ||
+            x.ComparativePeriodStart.Date != x.FirstApplicationPeriodStart.Date.AddYears(-1) ||
             x.FirstApplicationPeriodEnd < x.FirstApplicationPeriodStart ||
             Math.Abs((x.FirstApplicationPeriodEnd - x.FirstApplicationPeriodStart).Days -
                 (x.ComparativePeriodEnd - x.ComparativePeriodStart).Days) > 1 ||
@@ -767,6 +767,19 @@ public static class FrameworkAccountingAdvancedEngine
         if (missingStatements.Length > 0)
             exceptions.Add($"Required financial statements are missing: {string.Join(", ", missingStatements)}.");
         var completedDisclosures = (x.CompletedDisclosureCodes ?? Array.Empty<string>()).ToHashSet(StringComparer.Ordinal);
+        if (x.Lines.GroupBy(line => new { line.StatementCode, line.LineCode }).Any(group => group.Count() > 1))
+            exceptions.Add("Statement pack contains duplicate statement/line mappings; duplicate values cannot be silently aggregated.");
+        if (x.Lines.Any(line => !requiredStatements.Contains(line.StatementCode, StringComparer.Ordinal)))
+            exceptions.Add("Statement pack contains lines mapped to a statement code outside the approved framework template.");
+        foreach (var statementCode in requiredStatements)
+        {
+            var statementLines = x.Lines.Where(line => line.StatementCode == statementCode).ToArray();
+            if (statementLines.Length == 0)
+                exceptions.Add($"Required statement {statementCode} has no mapped source lines.");
+            if (statementLines.Any(line => !line.MappingApproved || !line.SourceReconciled ||
+                string.IsNullOrWhiteSpace(line.SourceFingerprint)))
+                exceptions.Add($"Statement {statementCode} contains an unapproved, unreconciled or untraceable source line.");
+        }
         var missingDisclosures = requiredDisclosures.Where(code => !completedDisclosures.Contains(code)).ToArray();
         if (missingDisclosures.Length > 0)
             exceptions.Add($"Required notes/disclosures are missing: {string.Join(", ", missingDisclosures)}.");
