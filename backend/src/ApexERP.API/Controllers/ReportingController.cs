@@ -520,8 +520,9 @@ namespace ApexERP.API.Controllers
                             approvedGrantForecastBudget.Lines.Select(x => x.AccountCode).Distinct(StringComparer.OrdinalIgnoreCase)
                                 .All(code => scenarios.Scenarios.All(s => s.AccountProjections.Any(x =>
                                     x.AccountCode.Equals(code, StringComparison.OrdinalIgnoreCase)))),
-                        Basis = "Approved periodised grant budget is matched to grant-scoped scenario projections by GL account. Budget and variance use debit-positive ledger signs; projected forecast is shown in account-normal signs. Cost-centre budget lines are aggregated only within the selected grant; no project, public-sector or company-wide amounts are substituted.",
-                        Scenarios = scenarios.Scenarios.Select(scenario =>
+                        Basis = "Approved periodised grant budget is matched to grant-scoped scenario projections by GL account. Budget and variance use debit-positive ledger signs; projected forecast is shown in account-normal signs. Cost-centre budget lines are aggregated only within the selected grant; no project, public-sector or company-wide amounts are substituted. Account comparisons are withheld when the budget schedule is not period-comparable.",
+                        Scenarios = approvedGrantForecastBudget.Comparable && scenarios.ActualsScope == "grant"
+                            ? scenarios.Scenarios.Select(scenario =>
                         {
                             return new
                             {
@@ -529,7 +530,7 @@ namespace ApexERP.API.Controllers
                                 Accounts = ManagementBudgetComparison.Compare(
                                     approvedGrantForecastBudget.Lines, scenario.AccountProjections)
                             };
-                        }).ToList()
+                        }).ToList() : null
                     };
                 // Keep each approved scope independent: a public-sector vote, grant award and
                 // project budget are separate control populations and must never be added
