@@ -554,7 +554,7 @@ namespace ApexERP.Application.Services
                                     out var account) && account.Type == GlAccountType.Income &&
                                     line.Credit > 0m && line.Debit == 0m) == 1;
                             if (journal.Source != JournalSource.Manual ||
-                                recoveryLines.Count != 2 ||
+                                journal.Lines.Count != 2 || recoveryLines.Count != 2 ||
                                 recoveryLines.Any(line => !grantAccounts.ContainsKey(line.GlAccountId)) ||
                                 !validRecoveryDirections ||
                                 Math.Abs(recoveryLines.Sum(line => line.Debit) -
