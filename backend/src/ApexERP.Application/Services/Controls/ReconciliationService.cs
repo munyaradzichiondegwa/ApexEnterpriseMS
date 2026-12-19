@@ -195,7 +195,7 @@ namespace ApexERP.Application.Services
                     Math.Abs(pair.Value + amount) <= Tolerance);
         }
 
-        private async Task<bool> ValidatePayrollStatutoryFilingEvidenceAsync(
+        private async Task<string?> ValidatePayrollStatutoryFilingEvidenceAsync(
             Guid companyId, DateTime asOf, CancellationToken ct)
         {
             var endExclusive = ReportingDates.EndExclusive(asOf);
@@ -211,10 +211,12 @@ namespace ApexERP.Application.Services
                 .OrderBy(x => x.Timestamp).ToListAsync(ct);
 
             var prepared = events.Where(x => x.Action == "PayrollStatutoryReturn.Prepared").ToList();
+            if (prepared.Count == 0)
+                return "No prepared statutory return evidence exists for the posted payroll population.";
             foreach (var filing in prepared)
             {
                 if (!TryReadJson(filing.AfterValueJson, out var snapshot))
-                    return false;
+                    return "The prepared filing JSON is malformed.";
 
                 if (!TryReadGuid(snapshot, "FilingId", out var filingId) || filingId != filing.EntityId ||
                     !TryReadGuid(snapshot, "CompanyId", out var snapshotCompanyId) || snapshotCompanyId != companyId ||
@@ -239,7 +241,7 @@ namespace ApexERP.Application.Services
                     paye < 0m || nssaEmployee < 0m || nssaEmployer < 0m || aidsLevy < 0m ||
                     employeeCount <= 0 || grossPayroll < 0m || totalLiability < 0m ||
                     year > asOf.Year || (year == asOf.Year && month > asOf.Month))
-                    return false;
+                    return "The prepared filing snapshot metadata, amounts, period or payroll-run IDs are invalid.";
 
                 // Rebuild the frozen filing figures from the exact same-company posted payroll
                 // runs. A valid hash alone proves immutability, not that the snapshot matches
@@ -252,14 +254,14 @@ namespace ApexERP.Application.Services
                         x.PeriodYear != year || x.PeriodMonth != month ||
                         !string.Equals(x.Currency, currency, StringComparison.OrdinalIgnoreCase) ||
                         !x.JournalEntryId.HasValue))
-                    return false;
+                    return "The filing payroll-run IDs do not resolve to the exact same-company posted payroll population.";
                 var currentPeriodRunIds = await _db.PayrollRuns.AsNoTracking()
                     .Where(x => x.CompanyId == companyId && x.PeriodYear == year &&
                         x.PeriodMonth == month && x.Currency == currency &&
                         x.Status == PayrollRunStatus.Posted)
                     .Select(x => x.Id).ToListAsync(ct);
                 if (!currentPeriodRunIds.ToHashSet().SetEquals(payrollRunIds))
-                    return false;
+                    return "The filing omits a posted payroll run or includes a run from another period or currency.";
                 var currentLines = sourceRuns.SelectMany(x => x.Lines).ToList();
                 var sourceEmployeeCount = currentLines.Select(x => x.EmployeeId).Distinct().Count();
                 if (sourceEmployeeCount != employeeCount ||
@@ -269,7 +271,7 @@ namespace ApexERP.Application.Services
                     Math.Abs(currentLines.Sum(x => x.NssaEmployer) - nssaEmployer) > Tolerance ||
                     Math.Abs(currentLines.Sum(x => x.AidsLevy) - aidsLevy) > Tolerance ||
                     Math.Abs(currentLines.Sum(x => x.Paye + x.NssaEmployee + x.NssaEmployer + x.AidsLevy) - totalLiability) > Tolerance)
-                    return false;
+                    return "The prepared filing totals do not match the posted payroll-run lines.";
 
                 var ytdRuns = await _db.PayrollRuns.AsNoTracking().Include(x => x.Lines)
                     .Where(x => x.CompanyId == companyId && x.PeriodYear == year &&
@@ -277,7 +279,7 @@ namespace ApexERP.Application.Services
                         x.Status == PayrollRunStatus.Posted)
                     .ToListAsync(ct);
                 if (ytdRuns.Any(x => !x.JournalEntryId.HasValue))
-                    return false;
+                    return "The year-to-date filing totals do not match the posted payroll-run population.";
                 var ytdLines = ytdRuns.SelectMany(x => x.Lines).ToList();
                 if (Math.Abs(ytdLines.Sum(x => x.GrossPay) - ytdGrossPayroll) > Tolerance ||
                     Math.Abs(ytdLines.Sum(x => x.Paye) - ytdPaye) > Tolerance ||
@@ -285,16 +287,16 @@ namespace ApexERP.Application.Services
                     Math.Abs(ytdLines.Sum(x => x.NssaEmployer) - ytdNssaEmployer) > Tolerance ||
                     Math.Abs(ytdLines.Sum(x => x.AidsLevy) - ytdAidsLevy) > Tolerance ||
                     Math.Abs(ytdLines.Sum(x => x.Paye + x.NssaEmployee + x.NssaEmployer + x.AidsLevy) - ytdTotalLiability) > Tolerance)
-                    return false;
+                    return "The prepared filing maps multiple payroll runs to one journal.";
 
                 var payrollJournalIds = sourceRuns.Select(x => x.JournalEntryId!.Value).Distinct().ToList();
                 if (payrollJournalIds.Count != sourceRuns.Count)
-                    return false;
+                    return "A payroll filing source journal is missing from the authenticated company.";
                 var payrollJournals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                     .Where(x => x.CompanyId == companyId && payrollJournalIds.Contains(x.Id))
                     .ToDictionaryAsync(x => x.Id, ct);
                 if (payrollJournals.Count != payrollJournalIds.Count)
-                    return false;
+                    return "A payroll source journal is not posted, balanced, or dated in the filing period.";
                 var payrollReversals = await _db.JournalEntries.AsNoTracking()
                     .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
                         payrollJournalIds.Contains(x.ReversalOfId.Value) && x.Status == JournalStatus.Posted)
@@ -313,7 +315,7 @@ namespace ApexERP.Application.Services
                         Math.Abs(journal.Lines.Sum(line => line.BaseDebit) -
                             journal.Lines.Sum(line => line.BaseCredit)) > Tolerance;
                 }))
-                    return false;
+                    return "A statutory agency submission or accepted acknowledgement is missing or invalid.";
 
                 var related = events.Where(x => x.EntityId == filingId && x.Id != filing.Id).ToList();
                 foreach (var agency in new[] { "ZIMRA", "NSSA" })
@@ -335,7 +337,7 @@ namespace ApexERP.Application.Services
                         !HasNonBlankString(acknowledgement, "EvidenceReference") ||
                         acknowledgedAt < submittedAt || submittedAt.Date > asOf.Date ||
                         acknowledgedAt.Date > asOf.Date)
-                        return false;
+                        return "A statutory payment event is invalid or out of sequence.";
 
                     var payments = related.Where(x => x.Action == "PayrollStatutoryReturn.PaymentConfirmed" &&
                         HasAgency(x.AfterValueJson, agency)).ToList();
@@ -351,17 +353,17 @@ namespace ApexERP.Application.Services
                             string.IsNullOrWhiteSpace(paymentReference) ||
                             !paymentReferences.Add(paymentReference.Trim()) ||
                             !HasNonBlankString(payment, "EvidenceReference"))
-                            return false;
+                            return "Recorded statutory payments exceed the filing liability.";
                         paid += amount;
                     }
 
                     var liability = agency == "ZIMRA" ? paye + aidsLevy : nssaEmployee + nssaEmployer;
                     if (paid > liability)
-                        return false;
+                        return "The statutory filing evidence is invalid.";
                 }
             }
 
-            return true;
+            return null;
         }
 
         private static bool TryReadJson(string? json, out JsonElement root)
@@ -733,8 +735,8 @@ namespace ApexERP.Application.Services
                         ? 0m
                         : -await GlDebitBalanceAsync(companyId, liabilityAccounts, asOf, ct);
 
-                    var filingEvidenceValid = await ValidatePayrollStatutoryFilingEvidenceAsync(companyId, asOf, ct);
-                    if (!filingEvidenceValid)
+                    var filingEvidenceFailure = await ValidatePayrollStatutoryFilingEvidenceAsync(companyId, asOf, ct);
+                    if (filingEvidenceFailure != null)
                         hasBlockingExceptions = true;
 
                     if (payrollRuns.Count == 0)
@@ -743,6 +745,8 @@ namespace ApexERP.Application.Services
                             : "No payroll runs exist on or before the as-of month; there is no payroll statutory liability to reconcile.";
                     else
                         basis = "PAYE, combined employee/employer NSSA and AIDS Levy are reconstructed from immutable posted payroll lines and matched one-to-one to the same-company posted Payroll journal liability credits. Each matched control account must be active, same-company and Liability type; source currency, exchange rate and base-currency amounts must agree. Every prepared statutory return must have exactly one evidenced ZIMRA and NSSA submission and accepted acknowledgement by the as-of date; payment evidence is checked for valid references, chronology and overpayment.";
+                    if (filingEvidenceFailure != null)
+                        basis += " Filing evidence exception: " + filingEvidenceFailure;
                     break;
                 }
 
