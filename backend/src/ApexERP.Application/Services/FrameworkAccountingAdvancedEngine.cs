@@ -1190,7 +1190,6 @@ public static class FrameworkAccountingAdvancedEngine
                 (line.IsMaterialVariance && string.IsNullOrWhiteSpace(line.VarianceExplanation))) ||
                 budget.GroupBy(line => line.BudgetLineCode, StringComparer.Ordinal).Any(group => group.Count() > 1))
                 exceptions.Add("Cash-basis budget lines require unique approved original/final budgets, cash actuals, basis/entity/timing scope and explanations for material variances.");
-            const string budgetStatement = "statement-of-comparison-of-budget-and-actual-amounts";
             RequireLine(budgetStatement, "TOTAL_FINAL_BUDGET", budget.Sum(line => line.FinalBudget));
             RequireLine(budgetStatement, "TOTAL_ACTUAL", budget.Sum(line => line.Actual));
         }
@@ -1228,7 +1227,7 @@ public static class FrameworkAccountingAdvancedEngine
             if (notApplicable && ((code == "cash-basis-third-party-payments" && thirdParty.Count > 0) ||
                 (code == "cash-basis-external-assistance" && assistance.Count > 0) ||
                 (code == "cash-basis-controlled-entities" && controlled.Count > 0) ||
-                (code == "cash-basis-budget-comparison" && x.BudgetComparisonRequired)))
+                (code == "cash-basis-budget-comparison" && (x.BudgetComparisonRequired || budget.Count > 0))))
                 exceptions.Add($"Cash-basis disclosure {code} cannot be marked not applicable when related source transactions or statutory requirements exist.");
         }
         var disclosure = JsonSerializer.Serialize(new
