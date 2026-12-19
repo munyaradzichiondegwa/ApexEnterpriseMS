@@ -170,6 +170,13 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
         await service.ApproveAsync(companyId, "GB", "IFRS", "foreign-currency", 1, approver);
         await service.PublishAsync(companyId, "GB", "IFRS", "foreign-currency", 1, publisher);
 
+        var disclosureCoverage = await service.GetCoverageAsync(
+            companyId, "GB", "IFRS", new DateTime(2026, 12, 31));
+        Assert.Contains(disclosureCoverage.Requirements, requirement =>
+            requirement.TopicCode == "foreign-currency" &&
+            requirement.Status == "Executable treatment configured — disclosure template incomplete");
+        Assert.False(disclosureCoverage.DisclosureTemplateEngineComplete);
+
         var input = new FxAccountingInput("USD", "ZWL", "ZWL", "monetary",
             100m, 25000m, 250m, 300m, 250m, 250m, 0m, 300m, false,
             0m, 0m, 0m, 0m, 0m, true, true, "IAS21-RATE-EVIDENCE");
