@@ -369,6 +369,93 @@ public sealed class ConsolidationIntercompanyIntegrationTests
 
 
     [PostgresFact]
+    public async Task Group_PPE_notes_exclude_revaluations_and_depreciation_after_reporting_period()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m);
+        var assetId = Guid.NewGuid();
+        await using (var seed = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
+        {
+            var assetAccount = new GlAccount
+            {
+                CompanyId = group.CompanyAId, Code = "PPE-ASSET", Name = "PPE asset",
+                Type = GlAccountType.Asset, Currency = "USD"
+            };
+            var depreciationExpense = new GlAccount
+            {
+                CompanyId = group.CompanyAId, Code = "PPE-DEP-EXP", Name = "Depreciation expense",
+                Type = GlAccountType.Expense, Currency = "USD"
+            };
+            var accumulatedDepreciation = new GlAccount
+            {
+                CompanyId = group.CompanyAId, Code = "PPE-ACC-DEP", Name = "Accumulated depreciation",
+                Type = GlAccountType.Asset, Currency = "USD"
+            };
+            seed.GlAccounts.AddRange(assetAccount, depreciationExpense, accumulatedDepreciation);
+            var category = new AssetCategory
+            {
+                CompanyId = group.CompanyAId, Name = "PPE test category",
+                AssetAccountId = assetAccount.Id,
+                DepreciationExpenseAccountId = depreciationExpense.Id,
+                AccumulatedDepreciationAccountId = accumulatedDepreciation.Id
+            };
+            seed.AssetCategories.Add(category);
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = assetId, CompanyId = group.CompanyAId, AssetNo = "PPE-PERIOD-001",
+                Name = "Reporting period test asset", CategoryId = category.Id,
+                AcquisitionDate = new DateTime(2025, 1, 1), AcquisitionCost = 1000m,
+                DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 120,
+                CurrentNbv = 1000m, Status = AssetStatus.Active
+            });
+            seed.AssetRevaluations.AddRange(
+                new AssetRevaluation
+                {
+                    CompanyId = group.CompanyAId, FixedAssetId = assetId,
+                    RevaluationDate = new DateTime(2026, 1, 15),
+                    NbvBeforeRevaluation = 1000m, FairValue = 1010m, SurplusAmount = 10m
+                },
+                new AssetRevaluation
+                {
+                    CompanyId = group.CompanyAId, FixedAssetId = assetId,
+                    RevaluationDate = new DateTime(2026, 2, 15),
+                    NbvBeforeRevaluation = 1010m, FairValue = 1030m, SurplusAmount = 20m
+                });
+            seed.DepreciationEntries.AddRange(
+                new DepreciationEntry
+                {
+                    CompanyId = group.CompanyAId, FixedAssetId = assetId,
+                    PeriodDate = new DateTime(2026, 1, 31), Amount = 5m, NbvAfter = 995m
+                },
+                new DepreciationEntry
+                {
+                    CompanyId = group.CompanyAId, FixedAssetId = assetId,
+                    PeriodDate = new DateTime(2026, 2, 28), Amount = 10m, NbvAfter = 985m
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var consolidation = new ConsolidationService(ctx, new ReportingService(ctx), new GroupScopeService(ctx));
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        var notes = new NotesToFinancialStatementsService(ctx, new ArService(ctx, gl), new ApService(ctx, gl));
+        var service = new GroupFinancialStatementPackService(
+            ctx, consolidation, new GroupCashFlowStatementService(ctx, consolidation), notes);
+
+        var pack = await service.GetStatementPackAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+
+        var revaluations = pack.Notes.TranslatedAmounts
+            .Where(x => x.CompanyId == group.CompanyAId && x.Schedule == "PPE revaluation movement").ToList();
+        var depreciation = pack.Notes.TranslatedAmounts
+            .Where(x => x.CompanyId == group.CompanyAId && x.Schedule == "PPE depreciation movement").ToList();
+        Assert.Single(revaluations);
+        Assert.Equal(10m, revaluations[0].FunctionalAmount);
+        Assert.Single(depreciation);
+        Assert.Equal(5m, depreciation[0].FunctionalAmount);
+    }
+
+    [PostgresFact]
     public async Task Group_notes_reject_posted_invoice_without_same_company_source_journal()
     {
         await using var db = await TestDb.CreateAsync();
