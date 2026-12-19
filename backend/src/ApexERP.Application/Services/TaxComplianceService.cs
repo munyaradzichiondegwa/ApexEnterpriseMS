@@ -72,12 +72,16 @@ namespace ApexERP.Application.Services
             Guid companyId, DateTime start, DateTime endExclusive, CancellationToken ct)
         {
             var notes = await _db.ArCreditNotes.AsNoTracking()
-                .Where(x => x.CompanyId == companyId && x.Status == "Posted" && x.JournalEntryId.HasValue)
-                .Join(_db.ArInvoices.AsNoTracking().Where(x => x.CompanyId == companyId),
-                    note => note.ArInvoiceId, invoice => invoice.Id,
-                    (note, invoice) => new { Note = note, Invoice = invoice })
+                .Where(x => x.CompanyId == companyId && x.Status == "Posted")
                 .ToListAsync(ct);
-            var journalIds = notes.Select(x => x.Note.JournalEntryId!.Value).Distinct().ToList();
+            var invoiceIds = notes.Select(x => x.ArInvoiceId).Distinct().ToList();
+            var invoices = invoiceIds.Count == 0
+                ? new Dictionary<Guid, ArInvoice>()
+                : await _db.ArInvoices.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && invoiceIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
+            var journalIds = notes.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
             var journals = journalIds.Count == 0
                 ? new Dictionary<Guid, JournalEntry>()
                 : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
@@ -86,11 +90,19 @@ namespace ApexERP.Application.Services
 
             decimal creditVat = 0m;
             var exceptions = new List<string>();
-            foreach (var item in notes)
+            foreach (var note in notes)
             {
-                var note = item.Note;
-                var invoice = item.Invoice;
-                if (!journals.TryGetValue(note.JournalEntryId!.Value, out var journal) ||
+                if (!note.JournalEntryId.HasValue ||
+                    !journals.TryGetValue(note.JournalEntryId.Value, out var journal))
+                {
+                    exceptions.Add($"AR credit note {note.CreditNoteNo} has no same-company journal evidence and was excluded from output VAT.");
+                    continue;
+                }
+                // A valid journal date determines the tax period. Historical/future credit notes
+                // do not contaminate this return's exception list or movement total.
+                if (journal.EntryDate < start || journal.EntryDate >= endExclusive)
+                    continue;
+                if (!invoices.TryGetValue(note.ArInvoiceId, out var invoice) ||
                     journal.Source != JournalSource.AR || journal.Status != JournalStatus.Posted ||
                     journal.ReversalOfId.HasValue || journal.Reference != note.CreditNoteNo ||
                     note.Amount <= 0m || invoice.Total <= 0m || invoice.VatAmount < 0m ||
@@ -101,8 +113,7 @@ namespace ApexERP.Application.Services
                     continue;
                 }
 
-                if (journal.EntryDate >= start && journal.EntryDate < endExclusive)
-                    creditVat += CalculateCreditNoteVat(note.Amount, invoice.VatAmount, invoice.Total);
+                creditVat += CalculateCreditNoteVat(note.Amount, invoice.VatAmount, invoice.Total);
             }
 
             return (creditVat, exceptions);
