@@ -79,7 +79,7 @@ public sealed class ReportingReconciliationAcceptanceTests
             CompanyId = companyId, CommitmentId = commitmentId, Sequence = 1,
             EventType = "Created", AmountDelta = 100m, RealisedAmountDelta = 0m,
             OutstandingAmount = 100m, Reason = "Initial approved purchase order commitment",
-            SourceReference = "PO:PO-RECON-001", ActorId = actorId, OccurredAtUtc = occurredAt
+            SourceReference = "PO-RECON-001", ActorId = actorId, OccurredAtUtc = occurredAt
         });
         await seed.SaveChangesAsync();
         if (sequenceGap)
