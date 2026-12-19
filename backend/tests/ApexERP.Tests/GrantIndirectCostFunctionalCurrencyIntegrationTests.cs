@@ -199,8 +199,8 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var scenario = await SeedGrantReconciliationAsync(db, reverseOriginal: true, addReversal: true, recovery: true);
-        await using var context = db.NewContext(scenario.CompanyId);
-        var run = await new ReconciliationService(context).RunAsync(scenario.CompanyId, "Grant",
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var run = await new ReconciliationService(context, null!, null!, null!, new AuditService(context)).RunAsync(scenario.CompanyId, "Grant",
             new DateTime(2026, 12, 31), Guid.NewGuid());
         Assert.True(run.Status == "Reconciled", run.Explanation);
     }
