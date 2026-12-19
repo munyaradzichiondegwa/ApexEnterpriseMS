@@ -548,7 +548,14 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitMultiEmployerReliableAllocationAvailable: false,
             EmployeeBenefitMultiEmployerContributionPayable: 40m,
             EmployeeBenefitMultiEmployerDeficitFundingObligation: 10m,
-            EmployeeBenefitMultiEmployerEvidenceReference: "MULTI-EMPLOYER-PLAN-REPORT");
+            EmployeeBenefitMultiEmployerEvidenceReference: "MULTI-EMPLOYER-PLAN-REPORT",
+            EmployeeBenefitMultiEmployerInsufficientInformationReason: "Plan administrator cannot allocate obligations and assets by participating employer.",
+            EmployeeBenefitMultiEmployerFundingArrangement: "Funded multi-employer occupational pension scheme.",
+            EmployeeBenefitMultiEmployerContributionRateMethod: "Actuarially reviewed payroll percentage.",
+            EmployeeBenefitMultiEmployerMinimumFundingRequirement: 8m,
+            EmployeeBenefitMultiEmployerOtherEntityLiabilityDescription: "No joint and several liability for other employers.",
+            EmployeeBenefitMultiEmployerDeficitAllocationTerms: "Deficit apportioned by participating employer payroll share.",
+            EmployeeBenefitMultiEmployerWindUpWithdrawalTerms: "Withdrawal triggers settlement of the employer's allocated deficit.");
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
         Assert.Equal(40m, result.RecognisedAmount);
         Assert.Equal(50m, result.MeasuredCarryingAmount);
