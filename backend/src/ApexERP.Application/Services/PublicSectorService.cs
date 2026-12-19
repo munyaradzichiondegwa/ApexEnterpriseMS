@@ -2792,6 +2792,7 @@ namespace ApexERP.Application.Services
                     line.JournalEntry!.CompanyId == companyId &&
                     line.JournalEntry.EntryDate >= original.PeriodStart &&
                     line.JournalEntry.EntryDate < original.PeriodEnd &&
+                    line.JournalEntry.Source != JournalSource.YearEnd &&
                     (line.JournalEntry.Status == JournalStatus.Posted ||
                      line.JournalEntry.Status == JournalStatus.Reversed))
                     .Select(line => new { line.GlAccountId, line.FundCentreId, line.CostCentreId })
@@ -2861,6 +2862,7 @@ namespace ApexERP.Application.Services
                             l.FundCentreId == line.FundCentreId && l.CostCentreId == line.CostCentreId &&
                             l.JournalEntry!.CompanyId == companyId &&
                             l.JournalEntry.EntryDate >= original.PeriodStart && l.JournalEntry.EntryDate < original.PeriodEnd &&
+                            l.JournalEntry.Source != JournalSource.YearEnd &&
                             (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed))
                             .SumAsync(l => account.Type == GlAccountType.Income ? l.BaseCredit - l.BaseDebit : l.BaseDebit - l.BaseCredit, ct);
                         actual = raw;
@@ -2939,6 +2941,7 @@ namespace ApexERP.Application.Services
                 var rawGlRows = await _db.JournalLines.Where(x => accountIds.Contains(x.GlAccountId) &&
                     x.JournalEntry!.CompanyId == companyId &&
                     x.JournalEntry.EntryDate >= queryStart && x.JournalEntry.EntryDate < queryEnd &&
+                    x.JournalEntry.Source != JournalSource.YearEnd &&
                     (x.JournalEntry.Status == JournalStatus.Posted || x.JournalEntry.Status == JournalStatus.Reversed))
                     .Select(x => new
                     {
