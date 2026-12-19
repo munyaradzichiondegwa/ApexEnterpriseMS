@@ -1087,6 +1087,37 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     }
 
     [Fact]
+    public void IFRS_first_time_adoption_reconciles_opening_equity_and_comparative_profit()
+    {
+        var rule = Policy("IFRS", "first-time-adoption", "ifrs.first-time-adoption.controlled");
+        var input = new FirstTimeAdoptionInput("LOCAL_GAAP", "IFRS",
+            new DateTime(2025, 1, 1), new DateTime(2025, 1, 1), new DateTime(2025, 12, 31),
+            5000m, 5200m, 800m, 850m,
+            new[]
+            {
+                new FirstTimeAdoptionAdjustment("PPE", "remeasure", "asset", 1000m, 1100m, 100m,
+                    "IFRS1-DEEMED-COST", "Eligible PPE deemed-cost exemption applied consistently.",
+                    "PPE-VALUATION-2025", true),
+                new FirstTimeAdoptionAdjustment("PROVISION", "remeasure", "liability", 300m, 200m, 100m,
+                    "IAS37-RECOGNITION", "Provision recognised under IFRS recognition criteria.",
+                    "PROVISION-MEASUREMENT-2025", true)
+            },
+            new[]
+            {
+                new FirstTimeAdoptionComparativeAdjustment("REVENUE", 1000m, 1030m, "IFRS15", "REVENUE-TRANSITION-2025"),
+                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 500m, 520m, "IAS19", "BENEFIT-TRANSITION-2025")
+            },
+            true, true, "IFRS1-SOURCE-SHA", "IFRS1-TRANSITION-APPROVAL",
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.True(result.Complete);
+        Assert.Equal(50m, result.RecognisedAmount);
+        Assert.Equal(200m, result.EquityAdjustment);
+        Assert.Contains("openingEquityReconciliation", result.DisclosureScheduleJson);
+        Assert.Contains("comparativeProfitOrLossReconciliation", result.DisclosureScheduleJson);
+    }
+
+    [Fact]
     public void IPSAS_cash_basis_pack_reconciles_cash_comparatives_budget_and_required_notes()
     {
         var rule = Policy("IPSAS_CASH", "cash-flows", "ipsas_cash.cash-basis.cash-flow-statement");
