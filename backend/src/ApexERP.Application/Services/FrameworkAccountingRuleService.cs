@@ -50,7 +50,10 @@ public sealed record GroupCompanyPolicyStatus(
 
 public sealed record GroupPolicyTopicConsistency(
     string TopicCode, string TopicName, bool Complete, bool Consistent,
-    IReadOnlyList<GroupCompanyPolicyStatus> Companies);
+    IReadOnlyList<GroupCompanyPolicyStatus> Companies)
+{
+    public string ComparisonBasis { get; init; } = "Same framework and jurisdiction policy comparison";
+}
 
 public sealed record GroupAccountingPolicyConsistencyReport(
     Guid RootCompanyId, string FrameworkCode, string JurisdictionCode, DateTime AsOfDate,
@@ -742,8 +745,25 @@ public sealed class FrameworkAccountingRuleService
                 rule.LocalInstrumentReference, rule.LocalPronouncementReference,
                 rule.ExecutableTreatmentCode, rule.TreatmentParametersJson
             }, JsonOptions)).Distinct(StringComparer.Ordinal).Count();
-            var complete = companyRules.All(item => item.Rule != null);
-            var consistent = complete && signatures == 1;
+            var notApplicableStatus = "Topic is not applicable in the company's configured framework catalogue";
+            // A framework-exclusive topic is not a missing policy for companies using a
+            // different framework. It is, however, not comparable across those entities:
+            // the report must preserve that boundary rather than manufacture equivalence.
+            var complete = companyRules.All(item => item.Rule != null || item.Status == notApplicableStatus);
+            var hasNonApplicableEntities = companyRules.Any(item => item.Status == notApplicableStatus);
+            var applicableFrameworks = companyConfigurations.Values
+                .Where(configuration => !string.IsNullOrWhiteSpace(configuration.Framework) &&
+                    Requirements[configuration.Framework].Any(x => x.Code == requirement.Code))
+                .Select(configuration => configuration.Framework)
+                .Distinct(StringComparer.Ordinal).ToArray();
+            var consistent = complete && signatures == 1 && !hasNonApplicableEntities;
+            var comparisonBasis = applicableFrameworks.Length > 1
+                ? "Topic is present in multiple reporting frameworks; framework-specific policy differences require group accountant assessment and no equivalence is assumed"
+                : hasNonApplicableEntities
+                    ? "Framework-specific topic; companies using other configured frameworks are not applicable and no cross-framework equivalence is assumed"
+                    : configuredJurisdictionCount(companyConfigurations) > 1
+                        ? "Same reporting framework across jurisdictions; effective local overlays and policy choices are compared"
+                        : "Same reporting framework and jurisdiction policy comparison";
             var companyStatuses = companyRules.Select(item =>
             {
                 var configuration = companyConfigurations[item.CompanyId];
@@ -763,7 +783,7 @@ public sealed class FrameworkAccountingRuleService
                 };
             }).ToArray();
             topics.Add(new GroupPolicyTopicConsistency(requirement.Code, requirement.Name,
-                complete, consistent, companyStatuses));
+                complete, consistent, companyStatuses) { ComparisonBasis = comparisonBasis });
         }
 
         var allConfigured = companyConfigurations.Values.All(x =>
@@ -788,6 +808,11 @@ public sealed class FrameworkAccountingRuleService
             normalizedJurisdiction, asOf, companyIds.Count, policyComplete, policyConsistent,
             topics, boundary);
     }
+
+    private static int configuredJurisdictionCount(
+        IReadOnlyDictionary<Guid, (string Jurisdiction, string Framework)> configurations) =>
+        configurations.Values.Where(x => !string.IsNullOrWhiteSpace(x.Jurisdiction))
+            .Select(x => x.Jurisdiction).Distinct(StringComparer.Ordinal).Count();
 
     public async Task<object> GetZimbabweAdoptionRegisterAsync(Guid companyId, CancellationToken ct = default)
     {
