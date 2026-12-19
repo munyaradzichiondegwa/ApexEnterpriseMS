@@ -438,10 +438,15 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         Assert.Equal(framework == "US_GAAP" ? 128m : 120m, result.RecognisedAmount);
         Assert.Equal(-15m, result.OtherComprehensiveIncome);
         Assert.Contains("ACT-VAL-2026-001", result.DisclosureScheduleJson);
+        Assert.Contains("obligationRollforward", result.DisclosureScheduleJson);
+        Assert.Contains("planAssetsRollforward", result.DisclosureScheduleJson);
 
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
                 common with { EmployeeBenefitActuarialValuationReference = null }));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
+                common with { EmployeeBenefitPlanAssets = 901m }));
     }
 
     [Fact]
