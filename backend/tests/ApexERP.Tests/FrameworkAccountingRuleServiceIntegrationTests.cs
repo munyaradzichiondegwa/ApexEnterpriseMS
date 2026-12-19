@@ -60,6 +60,8 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
         Assert.Equal("Published", Assert.Single(listed).Status);
         var coverage = await service.GetCoverageAsync(companyId, "ZW", "IFRS", new DateTime(2026, 12, 18));
         Assert.False(coverage.CoverageComplete);
+        Assert.False(coverage.IndependentAccountingValidationComplete);
+        Assert.False(coverage.RecognitionMeasurementEngineComplete);
         Assert.Contains(coverage.Requirements, x => x.TopicCode == "revenue" && x.Status == "Policy configured — executable accounting treatment not yet linked");
         Assert.Contains(coverage.Requirements, x => x.Status == "Policy configuration required");
         Assert.Contains("SI 137 of 2026", coverage.ComplianceBoundary);
