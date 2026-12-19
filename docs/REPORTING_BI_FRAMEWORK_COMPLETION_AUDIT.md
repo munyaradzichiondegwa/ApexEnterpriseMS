@@ -1007,3 +1007,9 @@ The new tests and query changes require exact-head backend/PostgreSQL, frontend 
 - The management dashboard now accepts public-sector financial-year, grant-period and project-budget scopes together when explicitly selected.
 - Each budget population remains a separate response object with its own basis and comparability controls. The dashboard does not aggregate or substitute unlike budgets; `BudgetBases` exposes each selected basis while the existing singular `BudgetBasis` remains available as a combined explanatory string.
 - Authenticated API acceptance now confirms multiple selectors pass request validation and reach company-scoped service resolution. The fixture uses unknown IDs and therefore expects a scoped conflict, not a successful multi-budget result; valid multi-scope positive acceptance remains to be added.
+
+### Reporting engineering continuation — 19 December 2026
+- AP/AR reconciliation now applies effective reversal dates to invoice, settlement and AR credit-note populations; added PostgreSQL before/after settlement reversal acceptance. The fixture was corrected after a test failure caused by querying unsaved seed entities.
+- Group segment note extraction now surfaces unassigned and cross-company cost-centre lines as exceptions instead of silently dropping them.
+- Management actuals now expose journal-source amounts and counts at account and monthly levels, with reconciliation assertions against the account totals.
+- Exact-head verification remains required. Previous backend run failed one new fixture test (986 passed); frontend and migration jobs passed on that earlier head. No merge or deployment authorized by this evidence. Framework disclosure completeness, remaining bridge evidence, consolidated policy and approved-budget integration remain open.
