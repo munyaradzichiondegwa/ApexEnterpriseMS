@@ -64,7 +64,12 @@ public sealed record GrantAccountingInput(
     bool GrantCompensatesPastCostsOrImmediateSupport = false,
     decimal PastEligibleCostsRecognised = 0m,
     string? PastEligibleCostsEvidenceReference = null,
-    string GrantIncomePresentation = "other-income");
+    string GrantIncomePresentation = "other-income",
+    bool Asc832ProbableComplianceWithConditions = false,
+    bool Asc832ProbableGrantReceipt = false,
+    string? Asc832ProbableComplianceEvidenceReference = null,
+    string? Asc832ProbableReceiptEvidenceReference = null,
+    string? ForgivableLoanEvidenceReference = null);
 
 public sealed record FxAccountingInput(
     string Currency, string FunctionalCurrency, string PresentationCurrency,
@@ -675,9 +680,10 @@ public static class FrameworkAccountingAdvancedEngine
             throw new InvalidOperationException("ASC 832 is available only to business-entity recipients; not-for-profit contributions remain under ASC 958-605.");
         if (x.GrantPeriodStart == default)
             throw new InvalidOperationException("ASC 832 execution requires the reporting-period start date to test the effective date.");
-        if (!string.Equals(x.GovernmentGrantScope, "government-grant", StringComparison.OrdinalIgnoreCase) ||
-            string.IsNullOrWhiteSpace(x.GovernmentGrantScopeEvidenceReference))
-            throw new InvalidOperationException("ASC 832 applies only to an evidenced government transfer of a monetary or tangible nonmonetary asset outside exchange transactions; income-tax items, below-market loans and guarantees are excluded.");
+        if (x.GovernmentGrantScope is not ("government-grant" or "forgivable-loan") ||
+            string.IsNullOrWhiteSpace(x.GovernmentGrantScopeEvidenceReference) ||
+            x.GovernmentGrantScope == "forgivable-loan" && string.IsNullOrWhiteSpace(x.ForgivableLoanEvidenceReference))
+            throw new InvalidOperationException("ASC 832 applies to evidenced government grants and forgivable loans when forgiveness is probable; exclude income-tax items, below-market loan benefits, guarantees and exchange transactions.");
         var effectivePeriodStart = x.IsPublicBusinessEntity
             ? new DateTime(2028, 12, 16)
             : new DateTime(2029, 12, 16);
@@ -702,6 +708,8 @@ public static class FrameworkAccountingAdvancedEngine
             x.RepaymentAmount < 0m || x.RepaymentAmount > x.AwardAmount ||
             x.PastEligibleCostsRecognised < 0m || x.GrantRelatedAssetCostsIncurredThisPeriod < 0m ||
             string.IsNullOrWhiteSpace(x.GrantProbabilityAssessmentEvidenceReference) ||
+            string.IsNullOrWhiteSpace(x.Asc832ProbableComplianceEvidenceReference) ||
+            string.IsNullOrWhiteSpace(x.Asc832ProbableReceiptEvidenceReference) ||
             (x.GrantReceivableRecognisedThisPeriod > 0m && !x.GrantReceivableReconciledToArGl))
             throw new InvalidOperationException("ASC 832 grant values, probability assessment, eligible cost evidence and receivable reconciliation are incomplete or invalid.");
         if (x.GrantNature is not ("asset" or "income"))
@@ -722,7 +730,7 @@ public static class FrameworkAccountingAdvancedEngine
             throw new InvalidOperationException("ASC 832 cash receipts require a posted cash/GL reconciliation reference.");
         if (x.GrantReceivableRecognisedThisPeriod > 0m &&
             (string.IsNullOrWhiteSpace(x.GrantReceivableEvidenceReference) ||
-             string.IsNullOrWhiteSpace(x.GrantProbabilityAssessmentEvidenceReference)))
+             !x.Asc832ProbableComplianceWithConditions || !x.Asc832ProbableGrantReceipt))
             throw new InvalidOperationException("An ASC 832 grant receivable requires evidence that both grant receipt and compliance are probable.");
         if (x.RepaymentAmount > 0m &&
             (!x.GrantRepayable || !x.RepaymentConditionBreach ||
@@ -773,10 +781,10 @@ public static class FrameworkAccountingAdvancedEngine
                 basis = "ASC 832 repayment first reduces unamortised deferred income; any excess is recognised immediately in earnings.";
             }
         }
-        else if (!x.ReasonableAssuranceOfReceipt)
+        else if (!x.Asc832ProbableComplianceWithConditions || !x.Asc832ProbableGrantReceipt)
         {
             if (x.GrantReceivableRecognisedThisPeriod > 0m)
-                throw new InvalidOperationException("An ASC 832 grant receivable cannot be recognised before probable compliance and receipt are supported.");
+                throw new InvalidOperationException("An ASC 832 grant receivable cannot be recognised unless both compliance with conditions and grant receipt are probable.");
             recognised = 0m;
             carrying = x.DeferredIncomeOpening + x.CashReceived;
             presentation = "Refundable advance liability pending probable grant receipt and compliance";
@@ -855,7 +863,13 @@ public static class FrameworkAccountingAdvancedEngine
             transition = new { x.Asc832TransitionMethod, x.Asc832TransitionEvidenceReference,
                 x.Asc832TransitionReconciliationComplete, x.Asc832TransitionAdjustmentEvidenceReference },
             scope = new { x.GovernmentGrantScope, x.GovernmentGrantScopeEvidenceReference },
-            probabilityEvidenceReference = x.GrantProbabilityAssessmentEvidenceReference,
+            probability = new
+            {
+                x.Asc832ProbableComplianceWithConditions, x.Asc832ProbableGrantReceipt,
+                x.Asc832ProbableComplianceEvidenceReference, x.Asc832ProbableReceiptEvidenceReference,
+                overallAssessmentEvidenceReference = x.GrantProbabilityAssessmentEvidenceReference,
+                x.ForgivableLoanEvidenceReference
+            },
             grant = new { awardAmount = award, x.TangibleNonmonetaryAssetGrant,
                 x.TangibleNonmonetaryAssetFairValue, x.TangibleNonmonetaryAssetFairValueEvidenceReference,
                 x.GrantNature, x.AssetGrantPresentation, x.GrantIncomePresentation },
