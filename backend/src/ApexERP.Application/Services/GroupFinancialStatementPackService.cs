@@ -87,6 +87,7 @@ public sealed record GroupFinancialStatementPackResult(
 {
     public IReadOnlyList<GroupQualitativeDisclosureChecklistLine> QualitativeDisclosureChecklist { get; init; } =
         Array.Empty<GroupQualitativeDisclosureChecklistLine>();
+    public GroupAccountingPolicyConsistencyReport? AccountingPolicyConsistency { get; init; }
 }
 
 /// <summary>
@@ -101,19 +102,23 @@ public sealed class GroupFinancialStatementPackService
     private readonly ConsolidationService _consolidation;
     private readonly GroupCashFlowStatementService _cashFlow;
     private readonly NotesToFinancialStatementsService _notes;
+    private readonly FrameworkAccountingRuleService? _frameworkAccountingRules;
 
     public GroupFinancialStatementPackService(
         ApexErpDbContext db, ConsolidationService consolidation,
-        GroupCashFlowStatementService cashFlow, NotesToFinancialStatementsService notes)
+        GroupCashFlowStatementService cashFlow, NotesToFinancialStatementsService notes,
+        FrameworkAccountingRuleService? frameworkAccountingRules = null)
     {
         _db = db;
         _consolidation = consolidation;
         _cashFlow = cashFlow;
         _notes = notes;
+        _frameworkAccountingRules = frameworkAccountingRules;
     }
 
     public async Task<GroupFinancialStatementPackResult> GetStatementPackAsync(
-        Guid parentCompanyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
+        Guid parentCompanyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default,
+        string? jurisdictionCode = null, string? frameworkCode = null)
     {
         if (parentCompanyId == Guid.Empty || periodStart == default || periodEnd == default ||
             periodStart.Date > periodEnd.Date || (periodEnd.Date - periodStart.Date).TotalDays > 3660)
@@ -127,6 +132,17 @@ public sealed class GroupFinancialStatementPackService
         var notes = await BuildGroupNotesAsync(parentCompanyId, periodStart, periodEnd,
             closing.GroupPresentationCurrency, ct);
         var qualitativeDisclosureChecklist = BuildQualitativeDisclosureChecklist(parentCompanyId, notes);
+        if (string.IsNullOrWhiteSpace(jurisdictionCode) != string.IsNullOrWhiteSpace(frameworkCode))
+            throw new ArgumentException("Both jurisdictionCode and frameworkCode are required when group accounting-policy consistency is requested.");
+
+        GroupAccountingPolicyConsistencyReport? accountingPolicyConsistency = null;
+        if (!string.IsNullOrWhiteSpace(jurisdictionCode) && !string.IsNullOrWhiteSpace(frameworkCode))
+        {
+            if (_frameworkAccountingRules == null)
+                throw new InvalidOperationException("Group accounting-policy consistency is unavailable in this reporting host.");
+            accountingPolicyConsistency = await _frameworkAccountingRules.GetGroupPolicyConsistencyAsync(
+                parentCompanyId, jurisdictionCode, frameworkCode, periodEnd, ct);
+        }
 
         // Compare against the same translated, company-specific cash-account population used
         // by consolidation. Matching on chart code alone is unsafe because legal entities may
@@ -167,7 +183,11 @@ public sealed class GroupFinancialStatementPackService
             limitations.Add($"Group qualitative disclosure templates have {missingRequiredDisclosures} missing required note(s) and {pendingApplicabilityAssessments} conditional applicability assessment(s) outstanding.");
         if (cashFlow.IntercompanyCashEliminations.Count == 0)
             limitations.Add("No matched internal cash-settlement pair was identified in the period; this does not establish that no intercompany cash activity occurred.");
-        limitations.Add("Framework-specific consolidated note matrices, approved group accounting policies and independent accounting review remain outstanding; this output is a management draft.");
+        if (accountingPolicyConsistency == null)
+            limitations.Add("No framework/jurisdiction was selected for group accounting-policy consistency; group policy alignment remains unassessed.");
+        else if (!accountingPolicyConsistency.PolicyConfigurationComplete || !accountingPolicyConsistency.PoliciesConsistent)
+            limitations.Add("Group accounting-policy configuration is incomplete or divergent for the selected framework and jurisdiction; resolve each topic exception before approval.");
+        limitations.Add("Framework-specific consolidated disclosure schedules and independent accounting review remain outstanding; this output is a management draft.");
 
         var complete = numerical && notes.AmountsTranslatedToPresentationCurrency &&
             cashFlow.ClassificationExceptions.Count == 0 && income.Exceptions.Count == 0 &&
@@ -182,7 +202,8 @@ public sealed class GroupFinancialStatementPackService
             closing.GroupPresentationCurrency, closing.StatementOfFinancialPosition, income,
             cashFlow, equity, notes, reconciliation, limitations)
         {
-            QualitativeDisclosureChecklist = qualitativeDisclosureChecklist
+            QualitativeDisclosureChecklist = qualitativeDisclosureChecklist,
+            AccountingPolicyConsistency = accountingPolicyConsistency
         };
     }
 
