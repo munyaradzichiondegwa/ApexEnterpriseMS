@@ -1945,3 +1945,9 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Project labour source reversals now have a negative PostgreSQL acceptance case for changed source currency.
 - Management analytics now exposes monthly account-level actuals and acceptance ties each month to the monthly revenue/expense series while excluding non-P&L accounts.
 - Exact-head verification for these new changes is pending. Source bridges, consolidation, analytics and final release evidence remain active.
+
+
+### Reporting & BI cross-entity acceptance — 19 December 2026
+- Consolidated PPE additions now test cross-entity aggregation by disclosure caption, including total and contributing entity count while retaining source-level translated movements.
+- Added negative exact-reversal acceptance for project labour and payroll statutory bridges; added monthly account drilldown reconciliation in management analytics.
+- Exact-head CI is pending. Do not close the workstream or merge until all backend/PostgreSQL, migration/hardening, frontend and browser checks pass.
