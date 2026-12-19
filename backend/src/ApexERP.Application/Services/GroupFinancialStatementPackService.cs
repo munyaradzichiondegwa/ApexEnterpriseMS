@@ -73,7 +73,11 @@ public sealed record GroupStatementReconciliationResult(
 
 public sealed record GroupQualitativeDisclosureChecklistLine(
     Guid CompanyId, string CompanyName, string Scope, string Code, string Title,
-    bool Required, string Applicability, string Status, Guid? NoteId);
+    bool Required, string Applicability, string Status, Guid? NoteId)
+{
+    public int SourceEvidenceCount { get; init; }
+    public string SourceEvidenceStatus { get; init; } = "No structured source schedule is linked to this disclosure topic.";
+}
 
 public sealed record GroupFinancialStatementPackResult(
     Guid ParentCompanyId, DateTime PeriodStart, DateTime PeriodEnd, string PresentationCurrency,
@@ -179,9 +183,13 @@ public sealed class GroupFinancialStatementPackService
         if (equity.ReviewExceptions.Count > 0)
             limitations.AddRange(equity.ReviewExceptions);
         var missingRequiredDisclosures = qualitativeDisclosureChecklist.Count(x => x.Required && x.Status == "Missing");
-        var pendingApplicabilityAssessments = qualitativeDisclosureChecklist.Count(x => !x.Required && x.Status == "Applicability review required");
-        if (missingRequiredDisclosures > 0 || pendingApplicabilityAssessments > 0)
-            limitations.Add($"Group qualitative disclosure templates have {missingRequiredDisclosures} missing required note(s) and {pendingApplicabilityAssessments} conditional applicability assessment(s) outstanding.");
+        var pendingApplicabilityAssessments = qualitativeDisclosureChecklist.Count(x =>
+            !x.Required && (x.Status == "Applicability review required" ||
+                x.Status == "Jurisdiction/framework configuration required"));
+        var sourceDerivedDrafts = qualitativeDisclosureChecklist.Count(x =>
+            x.Status == "Source schedule available — disclosure narrative/reconciliation required");
+        if (missingRequiredDisclosures > 0 || pendingApplicabilityAssessments > 0 || sourceDerivedDrafts > 0)
+            limitations.Add($"Group qualitative disclosure templates have {missingRequiredDisclosures} missing required note(s), {pendingApplicabilityAssessments} conditional applicability/configuration assessment(s), and {sourceDerivedDrafts} source-derived schedule(s) awaiting narrative/reconciliation.");
         if (cashFlow.IntercompanyCashEliminations.Count == 0)
             limitations.Add("No matched internal cash-settlement pair was identified in the period; this does not establish that no intercompany cash activity occurred.");
         if (accountingPolicyConsistency == null)
@@ -353,13 +361,23 @@ public sealed class GroupFinancialStatementPackService
                     template.Code.StartsWith("IFRS-SME-", StringComparison.Ordinal) ||
                     template.Code.StartsWith("US-GAAP-", StringComparison.Ordinal) ||
                     template.Code.StartsWith("IPSAS-", StringComparison.Ordinal);
+                var sourceEvidence = ResolveEntityDisclosureEvidence(entity.Notes, template.Code);
                 var status = !hasEntityProfile && !legacyProfileMode && frameworkSpecific
                     ? "Jurisdiction/framework configuration required"
+                    : note == null && sourceEvidence.Count > 0
+                        ? "Source schedule available — disclosure narrative/reconciliation required"
                     : note == null ? (template.Required ? "Missing" : "Applicability review required")
-                    : notApplicable ? "Not applicable — rationale recorded" : "Provided — management review required";
+                    : notApplicable ? "Not applicable — rationale recorded"
+                    : sourceEvidence.Count > 0
+                        ? "Provided — source evidence available; management review required"
+                        : "Provided — management review required";
                 result.Add(new GroupQualitativeDisclosureChecklistLine(entity.CompanyId, entity.CompanyName,
                     "Entity", template.Code, template.Title, template.Required, template.Applicability,
-                    status, note?.Id));
+                    status, note?.Id)
+                {
+                    SourceEvidenceCount = sourceEvidence.Count,
+                    SourceEvidenceStatus = sourceEvidence.Status
+                });
             }
             if (entity.CompanyId == parentCompanyId)
             {
@@ -380,6 +398,52 @@ public sealed class GroupFinancialStatementPackService
             }
         }
         return result;
+    }
+
+    private static (int Count, string Status) ResolveEntityDisclosureEvidence(
+        NotesToFinancialStatementsResult notes, string disclosureCode)
+    {
+        switch (disclosureCode)
+        {
+            case "PPE":
+            case "IPSAS-45-PPE":
+                return (notes.PropertyPlantEquipment.Count,
+                    notes.PropertyPlantEquipment.Count == 0
+                        ? "No fixed-asset movement schedule identified."
+                        : "Derived from fixed-asset register and posted GL movements; measurement and note review remain required.");
+            case "INVENTORY":
+            case "IFRS-SME-SECTION-34":
+                var inventoryCount = notes.Inventory.Count;
+                var incompleteInventory = notes.Inventory.Count(x => !x.MovementHistoryComplete);
+                return (inventoryCount, incompleteInventory > 0
+                    ? $"Derived inventory schedule contains {incompleteInventory} item(s) with incomplete movement history."
+                    : inventoryCount == 0
+                        ? "No inventory movement schedule identified."
+                        : "Derived from dated inventory movement layers; valuation and write-down review remain required.");
+            case "RELATED-PARTIES":
+                return (notes.RelatedPartyTransactions.Count,
+                    notes.RelatedPartyTransactions.Count == 0
+                        ? "No linked intra-group related-party transaction schedule identified; external related parties require separate assessment."
+                        : "Derived from linked intercompany transactions; external related parties and completeness require separate assessment.");
+            case "SEGMENTS":
+                return (notes.SegmentReporting.Count,
+                    notes.SegmentReporting.Count == 0
+                        ? "No dimensional segment schedule identified."
+                        : "Derived from configured reporting dimensions and posted segment activity; aggregation and CODM/service-segment assessment remain required.");
+            case "REVENUE-DISAGGREGATION":
+            case "IFRS-15-REVENUE":
+            case "US-GAAP-606-842-REVENUE-LEASES":
+                return (notes.SegmentReporting.Count,
+                    notes.SegmentReporting.Count == 0
+                        ? "No customer-contract disaggregation source schedule identified."
+                        : "Segment revenue is available as supporting evidence only; customer-contract disaggregation and performance-obligation evidence are not inferred.");
+            case "FINANCIAL-INSTRUMENTS-RISK":
+            case "IFRS-7-9-FINANCIAL-INSTRUMENTS":
+            case "IPSAS-41-FINANCIAL-INSTRUMENTS":
+                return (0, "Trade ageing is available in the entity notes, but instrument classification, expected credit loss and liquidity/market-risk schedules are not yet linked to this disclosure.");
+            default:
+                return (0, "No structured source schedule is linked to this disclosure topic; preparer evidence and applicability assessment are required.");
+        }
     }
 
     private async Task<GroupChangesInEquityResult> BuildChangesInEquityAsync(
