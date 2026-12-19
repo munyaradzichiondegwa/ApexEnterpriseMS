@@ -177,6 +177,25 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
             requirement.Status == "Executable treatment configured — disclosure template incomplete");
         Assert.False(disclosureCoverage.DisclosureTemplateEngineComplete);
 
+        // A versioned, substantive schedule definition changes disclosure readiness,
+        // but never self-certifies independent accounting validation.
+        var completeTemplateDraft = draft with
+        {
+            Version = 2,
+            DisclosureTemplateJson = """{"requiredSchedules":["monetary-items","exchange-differences"],"comparatives":true}"""
+        };
+        await service.CreateDraftAsync(companyId, preparer, completeTemplateDraft);
+        await service.ReviewAsync(companyId, "GB", "IFRS", "foreign-currency", 2, reviewer);
+        await service.ApproveAsync(companyId, "GB", "IFRS", "foreign-currency", 2, approver);
+        await service.PublishAsync(companyId, "GB", "IFRS", "foreign-currency", 2, publisher);
+        var completedTemplateCoverage = await service.GetCoverageAsync(
+            companyId, "GB", "IFRS", new DateTime(2026, 12, 31));
+        Assert.Contains(completedTemplateCoverage.Requirements, requirement =>
+            requirement.TopicCode == "foreign-currency" &&
+            requirement.Status == "Executable topic treatment configured — independent accounting validation pending");
+        Assert.False(completedTemplateCoverage.CoverageComplete);
+        Assert.False(completedTemplateCoverage.IndependentAccountingValidationComplete);
+
         var input = new FxAccountingInput("USD", "ZWL", "ZWL", "monetary",
             100m, 25000m, 250m, 300m, 250m, 250m, 0m, 300m, false,
             0m, 0m, 0m, 0m, 0m, true, true, "IAS21-RATE-EVIDENCE");
