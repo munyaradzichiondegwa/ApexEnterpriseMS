@@ -815,6 +815,29 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             x => x.GetProperty("topicCode").GetString() == "revenue" &&
                  x.GetProperty("status").GetString() == "Policy configured — executable accounting treatment not yet linked");
 
+
+        // Group policy comparison requires group-read permission and includes missing
+        // subsidiary configuration as an explicit completeness exception.
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            AccessToken(tenantId, parentId, """["reports.financial.read"]""",
+                readOnlyRoleId, "Financial Report Reader", readOnlyUserId));
+        var deniedGroupPolicyRead = await client.GetAsync(
+            "/api/v1/reports/group/accounting-policy-consistency?jurisdictionCode=ZW&frameworkCode=IFRS&asOfDate=2026-12-31");
+        Assert.Equal(HttpStatusCode.Forbidden, deniedGroupPolicyRead.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            AccessToken(tenantId, parentId, permissions, roleId, "Reporting Reviewer", userId));
+        var groupPolicyConsistency = await client.GetFromJsonAsync<JsonElement>(
+            "/api/v1/reports/group/accounting-policy-consistency?jurisdictionCode=ZW&frameworkCode=IFRS&asOfDate=2026-12-31");
+        Assert.Equal(2, groupPolicyConsistency.GetProperty("companyCount").GetInt32());
+        Assert.False(groupPolicyConsistency.GetProperty("policyConfigurationComplete").GetBoolean());
+        Assert.False(groupPolicyConsistency.GetProperty("policiesConsistent").GetBoolean());
+        var groupRevenuePolicy = Assert.Single(groupPolicyConsistency.GetProperty("topics").EnumerateArray(),
+            topic => topic.GetProperty("topicCode").GetString() == "revenue");
+        Assert.False(groupRevenuePolicy.GetProperty("complete").GetBoolean());
+        Assert.Contains(groupRevenuePolicy.GetProperty("companies").EnumerateArray(),
+            company => company.GetProperty("status").GetString() == "Policy configuration required");
+
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer", AccessToken(tenantId, parentId, permissions));
         var frozenGroupMembers = sealedGroupSnapshot.RootElement.GetProperty("groupCompanyIds")
