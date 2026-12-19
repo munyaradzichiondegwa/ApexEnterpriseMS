@@ -263,6 +263,8 @@ public sealed class GroupCrossFrameworkPolicyGovernanceIntegrationTests
         var created = await service.CreateGroupPolicyDifferenceCaseAsync(parentId, preparer, request);
         Assert.Equal("Draft", created.Status);
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateGroupPolicyDifferenceCaseAsync(parentId, Guid.NewGuid(), request));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.ReviewGroupPolicyDifferenceCaseAsync(parentId, created.CaseId, preparer));
         var returned = await service.ReturnGroupPolicyDifferenceCaseForRemediationAsync(
             parentId, created.CaseId, reviewer, "The group adjustment bridge does not yet reconcile contract assets and variable consideration.");
