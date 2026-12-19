@@ -1049,3 +1049,14 @@ The following implementation and acceptance changes were added to the Reporting 
 - The group API/service and browser tests cover divergence, missing policy configuration and permission denial. The selected comparison remains scoped to one framework and jurisdiction per request; cross-jurisdiction group harmonisation and formal acceptance/approval of policy differences are not yet implemented.
 
 **Verification boundary:** the code and acceptance changes are committed, but exact-head backend/PostgreSQL, frontend/browser and migration/hardening results must pass before this increment is treated as verified. The framework disclosure engine still depends on approved policy schemas and supplied evidence; it does not derive every disclosure from subledgers or replace independent technical accounting review.
+
+
+## Group statement-pack policy integration and cross-workstream acceptance — 20 December 2026
+
+- The five-statement group pack, sealing workflow and current PDF/XLSX exports now accept an explicit framework and jurisdiction context. When supplied, the pack embeds the root-and-subsidiary effective accounting-policy consistency report, including missing/divergent topic status; incomplete or divergent group policy configuration is carried into completion limitations and prevents a misleading complete status.
+- The Group workspace resolves the available reporting context and passes the framework/jurisdiction into pack retrieval, sealing and current exports. Saved snapshots retain that exact policy-consistency payload and their PDF/XLSX exports remain based on the sealed report.
+- Framework statement-pack templates now fail closed when requiredStatementCodes or requiredDisclosureCodes are empty or contain non-string/blank entries; malformed requirements are no longer silently discarded.
+- Comparative consolidated profit movement acceptance now reflects the signed current-minus-comparative result. Management scenario acceptance now seeds and excludes draft, year-end, out-of-period and other-company ledger activity while retaining company-scoped posted actuals.
+- Tax source-to-ledger reconciliation now includes evidenced AR credit-note VAT and effective-date-aware exact reversals; the integration test covers manual control-account offsets and historical balances before/after reversal.
+
+**Verification boundary:** these changes are implementation and acceptance additions, not yet accepted as passed. Exact-head backend/PostgreSQL, frontend/browser and migration/hardening CI must pass. Cross-jurisdiction group policy harmonisation, group policy exception approval, complete source-derived framework disclosure schedules, approved-budget-constrained multi-dimensional scenarios and independent accounting validation remain open. No compliance certification, merge or deployment is claimed.
