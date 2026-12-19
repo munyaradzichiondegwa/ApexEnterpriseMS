@@ -32,7 +32,7 @@ public sealed record FxAccountingInput(
     bool RateEstimationMethodApproved, string RateEvidenceReference,
     bool IsNetInvestmentInForeignOperation = false, bool ConsolidatedStatements = false,
     bool UnderlyingFairValueGainRecognisedInOci = false,
-    decimal? PresentationClosingRate = null, decimal? PresentationHistoricalRate = null,
+    decimal? PresentationOpeningRate = null, decimal? PresentationClosingRate = null, decimal? PresentationHistoricalRate = null,
     decimal? PresentationFairValueRate = null, string? PresentationRateEvidenceReference = null);
 
 public sealed record HyperinflationIndexPoint(DateTime Date, decimal Index);
@@ -458,11 +458,20 @@ public static class FrameworkAccountingAdvancedEngine
         {
             if (!x.IsForeignOperation)
                 throw new InvalidOperationException("Foreign-operation translation requires a verified foreign-operation scope.");
-            var closingTranslated = x.ClosingNetAssetsFunctional * x.ClosingRate;
-            var openingTranslated = x.OpeningNetAssetsFunctional * x.OpeningRate;
+            var presentationRateRequired = !string.Equals(x.PresentationCurrency, x.FunctionalCurrency, StringComparison.OrdinalIgnoreCase);
+            if (presentationRateRequired &&
+                (!x.PresentationOpeningRate.HasValue || x.PresentationOpeningRate.Value <= 0m ||
+                 !x.PresentationClosingRate.HasValue || x.PresentationClosingRate.Value <= 0m ||
+                 string.IsNullOrWhiteSpace(x.PresentationRateEvidenceReference)))
+                throw new InvalidOperationException("Foreign-operation translation requires separately evidenced opening and closing functional-to-presentation rates.");
+            var openingRate = presentationRateRequired ? x.PresentationOpeningRate!.Value : x.OpeningRate;
+            var closingRate = presentationRateRequired ? x.PresentationClosingRate!.Value : x.ClosingRate;
+            var closingTranslated = x.ClosingNetAssetsFunctional * closingRate;
+            var openingTranslated = x.OpeningNetAssetsFunctional * openingRate;
             var ctaMovement = Math.Round(closingTranslated - openingTranslated -
                 x.IncomeExpenseAtTransactionRates - x.OwnerTransactionsAtTransactionRates,
                 2, MidpointRounding.AwayFromZero);
+            presentationAmount = closingTranslated;
             cta = x.OpeningCta + ctaMovement;
             difference = ctaMovement;
             amount = Math.Round(closingTranslated, 2, MidpointRounding.AwayFromZero);
@@ -475,6 +484,7 @@ public static class FrameworkAccountingAdvancedEngine
             standard = rule.StandardReference, edition = rule.StandardEdition, item,
             currencies = new { x.Currency, x.FunctionalCurrency, x.PresentationCurrency },
             rates = new { x.TransactionDateRate, x.ClosingRate, x.OpeningRate, x.HistoricalRate, x.FairValueDateRate,
+                x.PresentationOpeningRate, x.PresentationClosingRate,
                 evidence = x.RateEvidenceReference, x.ExchangeabilityAssessmentComplete, x.RateEstimationMethodApproved },
             foreignCurrencyAmount = x.ForeignCurrencyAmount, functionalCarryingAmount = x.FunctionalCarryingAmount,
             translatedAmount = amount, presentationCurrencyAmount = presentationAmount,
