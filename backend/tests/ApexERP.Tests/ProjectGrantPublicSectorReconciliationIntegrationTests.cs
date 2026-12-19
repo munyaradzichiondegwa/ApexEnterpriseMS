@@ -2,6 +2,7 @@ using ApexERP.Application.Services;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 using Xunit;
 
 namespace ApexERP.Tests;
@@ -203,6 +204,21 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Project_bridge_rejects_a_reference_only_allocation_without_immutable_payroll_source_evidence()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedProjectPayrollAllocationAsync(
+            db, JournalSource.Payroll, duplicate: false, missingAllocationAuditEvidence: true);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "Project", new DateTime(2026, 12, 31), scenario.ActorId);
+
+        Assert.Equal("Unreconciled", result.Status);
+        Assert.Contains("no unique immutable timesheet-to-payroll source evidence",
+            result.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
     public async Task Project_bridge_rejects_duplicate_original_allocation_journals_even_when_references_match()
     {
         await using var db = await TestDb.CreateAsync();
@@ -281,13 +297,15 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     }
 
     private static async Task<(Guid TenantId, Guid CompanyId, Guid ActorId)> SeedProjectPayrollAllocationAsync(
-        TestDb db, JournalSource source, bool duplicate, bool missingWipConfiguration = false)
+        TestDb db, JournalSource source, bool duplicate, bool missingWipConfiguration = false,
+        bool missingAllocationAuditEvidence = false)
     {
         var tenantId = Guid.NewGuid(); var companyId = Guid.NewGuid(); var actorId = Guid.NewGuid();
         var roleId = Guid.NewGuid(); var projectId = Guid.NewGuid(); var employeeId = Guid.NewGuid();
         var timesheetId = Guid.NewGuid(); var periodId = Guid.NewGuid();
-        var wipId = Guid.NewGuid(); var salaryId = Guid.NewGuid();
+        var wipId = Guid.NewGuid(); var salaryId = Guid.NewGuid(); var payrollLiabilityId = Guid.NewGuid();
         var journalId = Guid.NewGuid(); var duplicateJournalId = Guid.NewGuid();
+        var payrollRunId = Guid.NewGuid(); var payrollJournalId = Guid.NewGuid();
         await using var seed = db.NewContext(null);
         seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Project payroll tenant" });
         seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Project payroll company",
@@ -312,10 +330,37 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             new GlAccount { Id = wipId, CompanyId = companyId, Code = "1450", Name = "Project WIP",
                 Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
             new GlAccount { Id = salaryId, CompanyId = companyId, Code = "6100", Name = "Salary expense",
-                Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+                Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+            new GlAccount { Id = payrollLiabilityId, CompanyId = companyId, Code = "2200", Name = "Net salaries payable",
+                Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
         if (!missingWipConfiguration)
             seed.CompanySettings.Add(new CompanySetting { CompanyId = companyId,
                 Key = "inventory.accounting.wipAccountId", Value = wipId.ToString("D") });
+        seed.JournalEntries.Add(new JournalEntry
+        {
+            Id = payrollJournalId, CompanyId = companyId, PeriodId = periodId,
+            EntryNo = "PAYROLL-202601-USD", EntryDate = new DateTime(2026, 1, 31),
+            Source = JournalSource.Payroll, Reference = "PAYROLL-202601-USD",
+            Status = JournalStatus.Posted,
+            Lines = new List<JournalLine>
+            {
+                new JournalLine { GlAccountId = salaryId, Debit = 100m, Currency = "USD",
+                    ExchangeRate = 1m, BaseDebit = 100m, Narrative = "Gross salaries expense" },
+                new JournalLine { GlAccountId = payrollLiabilityId, Credit = 100m, Currency = "USD",
+                    ExchangeRate = 1m, BaseCredit = 100m, Narrative = "Net salaries payable to employees" }
+            }
+        });
+        var payrollRun = new PayrollRun
+        {
+            Id = payrollRunId, CompanyId = companyId, PeriodMonth = 1, PeriodYear = 2026,
+            Currency = "USD", Status = PayrollRunStatus.Posted, JournalEntryId = payrollJournalId,
+            Lines = new List<PayrollLine>
+            {
+                new PayrollLine { PayrollRunId = payrollRunId, EmployeeId = employeeId,
+                    GrossPay = 100m, NssaEmployer = 0m, NetPay = 100m }
+            }
+        };
+        seed.PayrollRuns.Add(payrollRun);
         void AddAllocation(Guid id, string entryNo) => seed.JournalEntries.Add(new JournalEntry
         {
             Id = id, CompanyId = companyId, PeriodId = periodId, EntryNo = entryNo,
@@ -332,6 +377,17 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         });
         AddAllocation(journalId, "PROJECT-ALLOC-001");
         if (duplicate) AddAllocation(duplicateJournalId, "PROJECT-ALLOC-002");
+        if (!missingAllocationAuditEvidence)
+            seed.AuditLogs.Add(new AuditLogEntry
+            {
+                CompanyId = companyId, UserId = actorId, Module = "Projects",
+                Action = "Project.TimesheetLabourAllocated", EntityType = nameof(Timesheet),
+                EntityId = timesheetId, Timestamp = new DateTime(2026, 1, 15),
+                AfterValueJson = JsonSerializer.Serialize(new
+                {
+                    payrollRunId, projectId, amount = 100m, currency = "USD", journalId
+                })
+            });
         await seed.SaveChangesAsync();
         return (tenantId, companyId, actorId);
     }
