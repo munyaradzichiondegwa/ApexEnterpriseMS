@@ -1956,8 +1956,13 @@ public static class FrameworkAccountingAdvancedEngine
             exceptions.Add("The cash-basis notes must include a distinct evidence record for each mandatory disclosure area.");
         foreach (var code in requiredDisclosures)
         {
-            var item = evidence.SingleOrDefault(value => value.DisclosureCode == code);
-            if (item == null) continue;
+            var matches = evidence.Where(value => value.DisclosureCode == code).ToArray();
+            if (matches.Length != 1)
+            {
+                exceptions.Add($"Cash-basis disclosure {code} requires exactly one evidence record.");
+                continue;
+            }
+            var item = matches[0];
             var notApplicable = item.Status == "not-applicable";
             if ((!notApplicable && item.Status != "prepared") ||
                 (notApplicable && (code == "cash-basis-accounting-policies" || code == "cash-basis-cash-balances")) ||
@@ -2163,8 +2168,12 @@ public static class FrameworkAccountingAdvancedEngine
             "IPSAS_ACCRUAL" => "statement-of-changes-in-net-assets",
             _ => "statement-of-changes-in-equity"
         };
-        decimal? MappedAmount(string statementCode, string lineCode) =>
-            x.Lines.SingleOrDefault(line => line.StatementCode == statementCode && line.LineCode == lineCode)?.Amount;
+        decimal? MappedAmount(string statementCode, string lineCode)
+        {
+            var matches = x.Lines.Where(line => line.StatementCode == statementCode && line.LineCode == lineCode).ToArray();
+            // Duplicate mappings are reported above; do not throw or silently choose one.
+            return matches.Length == 1 ? matches[0].Amount : null;
+        }
         void RequireMappedAmount(string statementCode, string lineCode, decimal expectedAmount)
         {
             var actualAmount = MappedAmount(statementCode, lineCode);
