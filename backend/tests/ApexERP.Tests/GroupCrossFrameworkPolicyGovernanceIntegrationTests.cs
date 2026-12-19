@@ -212,6 +212,31 @@ public sealed class GroupCrossFrameworkPolicyGovernanceIntegrationTests
             await seed.SaveChangesAsync();
         }
 
+        async Task PublishRevenuePolicy(Guid companyId, string framework, string jurisdiction, string reference)
+        {
+            await using var policyContext = db.NewContext(companyId, tenantId: tenantId);
+            var policyService = new FrameworkAccountingRuleService(
+                policyContext, new AuditService(policyContext));
+            var draft = new FrameworkAccountingPolicyDraftRequest(
+                framework, jurisdiction, framework == "IFRS" ? "IFRS 2026" : "US GAAP 2026",
+                "revenue", reference, 1, new DateTime(2026, 1, 1), null,
+                "Recognise revenue when control of the promised goods or services transfers to the customer.",
+                "Measure consideration under the framework's applicable transaction price and variable consideration requirements.",
+                "Present contract assets and liabilities separately with appropriate disaggregation.",
+                """{"requiredSchedules":["contract balances","disaggregation"]}""",
+                "The entity has assessed the relevant contract terms and documented its framework-specific revenue accounting policy.",
+                framework == "IFRS"
+                    ? "https://www.ifrs.org/issued-standards/list-of-standards/ifrs-15-revenue-from-contracts-with-customers/"
+                    : "https://www.fasb.org/page/PageContent?pageId=/standards/accounting-standards-codification.html");
+            var preparerId = Guid.NewGuid();
+            await policyService.CreateDraftAsync(companyId, preparerId, draft);
+            await policyService.ReviewAsync(companyId, jurisdiction, framework, "revenue", 1, Guid.NewGuid());
+            await policyService.ApproveAsync(companyId, jurisdiction, framework, "revenue", 1, Guid.NewGuid());
+            await policyService.PublishAsync(companyId, jurisdiction, framework, "revenue", 1, Guid.NewGuid());
+        }
+        await PublishRevenuePolicy(parentId, "IFRS", "ZW", "IFRS 15");
+        await PublishRevenuePolicy(subsidiaryId, "US_GAAP", "US", "ASC 606");
+
         var preparer = Guid.NewGuid();
         var owner = Guid.NewGuid();
         var reviewer = Guid.NewGuid();
