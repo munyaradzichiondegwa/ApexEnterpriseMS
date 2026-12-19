@@ -532,10 +532,32 @@ namespace ApexERP.Application.Services
                     return signedAmount * selectedRate.AppliedRate;
                 }
 
-                var sourceTotal = pnlLines.Where(l => l.CompanyId == transaction.FromCompanyId)
-                    .Sum(l => TranslatePnlLine(l.CompanyId, l.EntryDate, l.SignedAmount));
-                var mirrorTotal = pnlLines.Where(l => l.CompanyId == transaction.ToCompanyId)
-                    .Sum(l => TranslatePnlLine(l.CompanyId, l.EntryDate, l.SignedAmount));
+                decimal sourceTotal;
+                decimal mirrorTotal;
+                try
+                {
+                    sourceTotal = pnlLines.Where(l => l.CompanyId == transaction.FromCompanyId)
+                        .Sum(l => TranslatePnlLine(l.CompanyId, l.EntryDate, l.SignedAmount));
+                    mirrorTotal = pnlLines.Where(l => l.CompanyId == transaction.ToCompanyId)
+                        .Sum(l => TranslatePnlLine(l.CompanyId, l.EntryDate, l.SignedAmount));
+                }
+                catch (InvalidOperationException ex) when (
+                    ex.Message.Contains("Missing posting-date translation evidence", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Missing posting-date FX is an elimination exception, not a reason to
+                    // abort the entire group report. Preserve both companies' reported P&L
+                    // lines and make the missing evidence visible to the group reviewer.
+                    var sourceUntranslated = pnlLines.Where(l => l.CompanyId == transaction.FromCompanyId)
+                        .Sum(l => l.SignedAmount);
+                    var mirrorUntranslated = pnlLines.Where(l => l.CompanyId == transaction.ToCompanyId)
+                        .Sum(l => l.SignedAmount);
+                    intercompanyExceptions.Add(new IntercompanyEliminationException(
+                        transaction.FromCompanyId, transaction.ToCompanyId, transactionCode,
+                        sourceUntranslated, mirrorUntranslated,
+                        sourceUntranslated + mirrorUntranslated,
+                        $"Intercompany P&L was not eliminated because posting-date FX evidence is incomplete: {ex.Message} Both source and mirror journal amounts remain in the consolidated result."));
+                    continue;
+                }
 
                 if (!AreReciprocalBalancesMatched(sourceTotal, mirrorTotal))
                 {
