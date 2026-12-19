@@ -99,7 +99,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         new("recipient", nature, 500m, 500m, 300m, 300m,
             true, true, false, false, false, false, false, 0m,
             true, true, 0m, 1000m, 120, 12, false, 0m, false, false,
-            AssetMonthsThisPeriod: 12, AssetGrantPresentation: presentation,
+            AssetMonthsThisPeriod: 12, AssetDepreciationThisPeriod: 100m, AssetGrantPresentation: presentation,
             Currency: "USD", GrantCashMovementEvidenceReference: "ASC832-CASH-RECEIPT",
             CashMovementReconciledToGl: true, GrantAnnualReportingPeriodStart: new DateTime(2029, 1, 1),
             IsPublicBusinessEntity: true, Asc832TransitionMethod: "modified-prospective",
@@ -1533,7 +1533,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             {
                 new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "IFRS for SMEs Section 23",
                     "SME-REVENUE-RESTATEMENT", true, "sme-third-edition-section-23-revenue"),
-                new FirstTimeAdoptionComparativeAdjustment("BENEFITS", 1500m, 1550m, "IFRS for SMEs Section 28",
+                new FirstTimeAdoptionComparativeAdjustment("BENEFITS", 1500m, 1450m, "IFRS for SMEs Section 28",
                     "SME-BENEFITS-RESTATEMENT", true, "comparative-benefits")
             }
             : new[]
