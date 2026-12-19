@@ -1192,7 +1192,7 @@ public static class FrameworkAccountingAdvancedEngine
                 string.IsNullOrWhiteSpace(item.Currency) || item.Currency.Length != 3 ||
                 string.IsNullOrWhiteSpace(item.EvidenceReference) ||
                 item.ItemType == "commitment" && !item.ExpectedSettlementDate.HasValue) ||
-            restrictionsAndCommitments.GroupBy(item => new { item.ItemType, item.Description }, StringComparer.Ordinal)
+            restrictionsAndCommitments.GroupBy(item => $"{item.ItemType}|{item.Description}", StringComparer.Ordinal)
                 .Any(group => group.Count() > 1))
             exceptions.Add("Cash-basis restrictions and commitments require unique types/descriptions, non-negative amounts, currency, evidence and settlement dates for commitments.");
         foreach (var item in restrictionsAndCommitments)
