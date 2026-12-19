@@ -541,7 +541,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Contains(groupEquity.GetProperty("reviewExceptions").EnumerateArray(),
             x => x.GetString()!.Contains("not supported by independently evidenced equity transactions", StringComparison.Ordinal));
         var ownershipAttribution = groupEquity.GetProperty("ownershipAttribution");
-        Assert.Equal(12m, ownershipAttribution.GetProperty("profitAttributableToNonControllingInterests").GetDecimal());
+        Assert.Equal(12.3m, ownershipAttribution.GetProperty("profitAttributableToNonControllingInterests").GetDecimal());
         Assert.Equal(groupEquity.GetProperty("foreignCurrencyTranslationReserveMovement").GetDecimal(),
             ownershipAttribution.GetProperty("foreignCurrencyTranslationReserveAttributableToOwners").GetDecimal() +
             ownershipAttribution.GetProperty("foreignCurrencyTranslationReserveAttributableToNci").GetDecimal());
