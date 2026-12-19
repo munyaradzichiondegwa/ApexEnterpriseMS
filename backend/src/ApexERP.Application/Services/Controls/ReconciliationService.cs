@@ -461,6 +461,20 @@ namespace ApexERP.Application.Services
                             .Where(x => x.CompanyId == companyId && commitmentIds.Contains(x.CommitmentId) &&
                                 x.OccurredAtUtc < endExclusive)
                             .OrderBy(x => x.Sequence).ToListAsync(ct);
+                    var commitmentInvoices = commitmentIds.Count == 0
+                        ? new List<ApInvoice>()
+                        : await _db.ApInvoices.AsNoTracking().Where(x =>
+                            x.CompanyId == companyId && x.CommitmentId.HasValue &&
+                            commitmentIds.Contains(x.CommitmentId.Value) && x.InvoiceDate < endExclusive &&
+                            (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
+                             x.Status == InvoiceStatus.Paid)).ToListAsync(ct);
+                    var commitmentInvoiceJournalIds = commitmentInvoices.Where(x => x.JournalEntryId.HasValue)
+                        .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+                    var commitmentInvoiceJournals = commitmentInvoiceJournalIds.Count == 0
+                        ? new Dictionary<Guid, JournalEntry>()
+                        : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                            .Where(x => x.CompanyId == companyId && commitmentInvoiceJournalIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, ct);
                     foreach (var commitment in commitments)
                     {
                         var events = commitmentEvents.Where(x => x.CommitmentId == commitment.Id).ToList();
@@ -474,6 +488,38 @@ namespace ApexERP.Application.Services
                             Math.Abs(latest.OutstandingAmount - expectedOutstanding) > Tolerance ||
                             Math.Abs(events.Sum(x => x.RealisedAmountDelta) - commitment.RealisedAmount) > Tolerance)
                             hasBlockingExceptions = true;
+
+                        var invoicesForCommitment = commitmentInvoices
+                            .Where(x => x.CommitmentId == commitment.Id).ToList();
+                        decimal postedInvoiceAmount = 0m;
+                        foreach (var invoice in invoicesForCommitment)
+                        {
+                            var invoiceAmount = Math.Round(invoice.Subtotal * invoice.ExchangeRate, 2,
+                                MidpointRounding.AwayFromZero);
+                            postedInvoiceAmount += invoiceAmount;
+                            if (invoice.PurchaseOrderId != commitment.PurchaseOrderId ||
+                                invoice.FundCentreId != commitment.FundCentreId ||
+                                !invoice.JournalEntryId.HasValue ||
+                                !commitmentInvoiceJournals.TryGetValue(invoice.JournalEntryId.Value, out var invoiceJournal) ||
+                                invoiceJournal.Source != JournalSource.AP ||
+                                invoiceJournal.Status != JournalStatus.Posted ||
+                                invoiceJournal.Reference != invoice.InvoiceNo ||
+                                !invoiceJournal.Lines.Any(line => line.FundCentreId == commitment.FundCentreId && line.Debit > 0m))
+                                hasBlockingExceptions = true;
+
+                            var sourceReference = $"AP:{invoice.InvoiceNo}:{invoice.Id:D}";
+                            var realisationEvents = events.Where(x => x.EventType == "Realised" &&
+                                x.SourceReference == sourceReference).ToList();
+                            if (realisationEvents.Count != 1 ||
+                                Math.Abs(realisationEvents.Sum(x => x.RealisedAmountDelta) - invoiceAmount) > Tolerance)
+                                hasBlockingExceptions = true;
+                        }
+                        var apRealisationEvents = events.Where(x => x.EventType == "Realised" &&
+                            x.SourceReference.StartsWith("AP:", StringComparison.Ordinal)).ToList();
+                        if (apRealisationEvents.Any(x => !invoicesForCommitment.Any(invoice =>
+                            x.SourceReference == $"AP:{invoice.InvoiceNo}:{invoice.Id:D}")) ||
+                            Math.Abs(postedInvoiceAmount - commitment.RealisedAmount) > Tolerance)
+                            hasBlockingExceptions = true;
                     }
                     var validFundCentreIds = await _db.FundCentres.AsNoTracking()
                         .Where(x => x.CompanyId == companyId && taggedLines
@@ -486,7 +532,7 @@ namespace ApexERP.Application.Services
                     gl = await GlDebitBalanceAsync(companyId, accountIds, asOf, ct);
                     hasBlockingExceptions = hasBlockingExceptions || unpostedFundActivity || invalidFundAttribution ||
                         (fundCentreIds.Count > 0 && taggedLines.Count == 0 && budgetAccountIds.Count > 0);
-                    basis = "Appropriation/fund-centre expenditure is reconstructed from fund-centre-tagged posted/reversed GL lines and compared with complete same-company GL balances on approved budget accounts. Active procurement commitments are independently checked against their append-only commitment-ledger closing balances, realised movements and same-company purchase-order/fund-centre links; encumbrances are not misrepresented as GAAP GL liabilities. Untagged/manual movements, unposted activity, invalid fund references and broken commitment evidence block sign-off.";
+                    basis = "Appropriation/fund-centre expenditure is reconstructed from fund-centre-tagged posted/reversed GL lines and compared with complete same-company GL balances on approved budget accounts. Active procurement commitments are independently checked against append-only ledger closing balances, realised movements, same-company purchase-order/fund-centre links and posted AP invoice journals with one-to-one realisation evidence; encumbrances are not misrepresented as GAAP GL liabilities. Untagged/manual movements, unposted activity, invalid fund references and broken commitment evidence block sign-off.";
                     if (commitments.Count > 0)
                         basis += $" {commitments.Count} commitment(s) were checked against the append-only commitment ledger.";
                     if (unpostedFundActivity)
