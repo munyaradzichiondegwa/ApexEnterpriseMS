@@ -82,7 +82,11 @@ public sealed record FrameworkAccountingEngineInput(
     bool EmployeeBenefitTerminationRestructuringRecognised = false,
     decimal? EmployeeBenefitTerminationAmount = null,
     int? EmployeeBenefitTerminationSettlementMonths = null,
-    int? EmployeeBenefitShortTermSettlementMonths = null);
+    int? EmployeeBenefitShortTermSettlementMonths = null,
+    string? EmployeeBenefitServiceEvidenceReference = null,
+    string? EmployeeBenefitEstimateEvidenceReference = null,
+    string? EmployeeBenefitTerminationEvidenceReference = null,
+    string? EmployeeBenefitActuarialRollForwardEvidenceReference = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -553,11 +557,12 @@ public static class FrameworkAccountingTreatmentEngine
         else if (rule.TopicCode == "employee-benefits")
         {
             var category = input.EmployeeBenefitCategory.Trim().ToLowerInvariant();
-            if (input.EmployeeBenefitContribution < 0m || input.EmployeeBenefitDiscountRate <= -1m ||
+            if (input.EmployeeBenefitContribution < 0m || input.EmployeeBenefitDiscountRate < 0m ||
                 input.EmployeeBenefitDiscountRate >= 1m)
                 throw new InvalidOperationException("Employee-benefit contributions and discount rates must be non-negative and the discount rate must be below 100%.");
-            if (category != "termination" && !input.EmployeeBenefitServiceRendered)
-                throw new InvalidOperationException("Employee-benefit accrual requires evidence that the employee rendered the related service.");
+            if (category != "termination" && (!input.EmployeeBenefitServiceRendered ||
+                string.IsNullOrWhiteSpace(input.EmployeeBenefitServiceEvidenceReference)))
+                throw new InvalidOperationException("Employee-benefit accrual requires employee-service evidence and confirmation that the related service was rendered.");
 
             if (category == "defined-contribution")
             {
@@ -570,7 +575,8 @@ public static class FrameworkAccountingTreatmentEngine
                 {
                     topic = "employee-benefits", category,
                     currency = input.Currency.Trim().ToUpperInvariant(),
-                    serviceRendered = true, contributionPayable = recognisedAmount,
+                    serviceRendered = true, serviceEvidenceReference = input.EmployeeBenefitServiceEvidenceReference,
+                    contributionPayable = recognisedAmount,
                     expenseRecognised = recognisedAmount, recognitionBasis,
                     policyReference = rule.StandardReference, policyEdition = rule.StandardEdition,
                     policyVersion = rule.Version
@@ -579,6 +585,7 @@ public static class FrameworkAccountingTreatmentEngine
             else if (category == "short-term")
             {
                 if (!input.EmployeeBenefitShortTermAmount.HasValue || input.EmployeeBenefitShortTermAmount.Value < 0m ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitEstimateEvidenceReference) ||
                     !input.EmployeeBenefitShortTermSettlementMonths.HasValue ||
                     input.EmployeeBenefitShortTermSettlementMonths.Value < 0 ||
                     input.EmployeeBenefitShortTermSettlementMonths.Value > 12)
@@ -592,7 +599,9 @@ public static class FrameworkAccountingTreatmentEngine
                 {
                     topic = "employee-benefits", category,
                     currency = input.Currency.Trim().ToUpperInvariant(),
-                    serviceRendered = true, undiscountedSettlementAmount = recognisedAmount,
+                    serviceRendered = true, serviceEvidenceReference = input.EmployeeBenefitServiceEvidenceReference,
+                    estimateEvidenceReference = input.EmployeeBenefitEstimateEvidenceReference,
+                    undiscountedSettlementAmount = recognisedAmount,
                     settlementMonths = input.EmployeeBenefitShortTermSettlementMonths,
                     expenseRecognised = recognisedAmount, recognitionBasis,
                     policyReference = rule.StandardReference, policyEdition = rule.StandardEdition,
@@ -603,7 +612,8 @@ public static class FrameworkAccountingTreatmentEngine
             {
                 if ((!input.EmployeeBenefitTerminationOfferIrrevocable && !input.EmployeeBenefitTerminationRestructuringRecognised) ||
                     !input.EmployeeBenefitTerminationAmount.HasValue || input.EmployeeBenefitTerminationAmount.Value < 0m ||
-                    !input.EmployeeBenefitTerminationSettlementMonths.HasValue || input.EmployeeBenefitTerminationSettlementMonths.Value < 0)
+                    !input.EmployeeBenefitTerminationSettlementMonths.HasValue || input.EmployeeBenefitTerminationSettlementMonths.Value < 0 ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitTerminationEvidenceReference))
                     throw new InvalidOperationException("Termination benefits require an irrevocable offer or recognised restructuring, a supported settlement estimate and settlement timing.");
                 recognised = true;
                 var terminationMonths = input.EmployeeBenefitTerminationSettlementMonths.Value;
@@ -617,6 +627,7 @@ public static class FrameworkAccountingTreatmentEngine
                     ? "Current termination-benefit expense and payable" : "Non-current termination-benefit expense and payable";
                 recognitionBasis = "Recognise termination benefits at the earlier of the date the entity can no longer withdraw the offer and the date it recognises a related restructuring cost."; 
                 disclosure = new { topic = "employee-benefits", category,
+                    terminationEvidenceReference = input.EmployeeBenefitTerminationEvidenceReference,
                     terminationOfferIrrevocable = input.EmployeeBenefitTerminationOfferIrrevocable,
                     restructuringRecognised = input.EmployeeBenefitTerminationRestructuringRecognised,
                     undiscountedTerminationBenefitAmount = input.EmployeeBenefitTerminationAmount,
@@ -631,6 +642,8 @@ public static class FrameworkAccountingTreatmentEngine
                 if (string.IsNullOrWhiteSpace(input.EmployeeBenefitActuarialValuationReference) ||
                     !input.EmployeeBenefitActuarialValuationDate.HasValue ||
                     input.EmployeeBenefitActuarialValuationDate.Value.Date > asOfDate.Date ||
+                    input.EmployeeBenefitActuarialValuationDate.Value.Date < asOfDate.Date &&
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitActuarialRollForwardEvidenceReference) ||
                     !input.EmployeeBenefitDefinedBenefitObligation.HasValue ||
                     !input.EmployeeBenefitPlanAssets.HasValue ||
                     input.EmployeeBenefitDefinedBenefitObligation.Value < 0m ||
@@ -707,6 +720,7 @@ public static class FrameworkAccountingTreatmentEngine
                     topic = "employee-benefits", category,
                     currency = input.Currency.Trim().ToUpperInvariant(),
                     actuarialValuation = new { reference = input.EmployeeBenefitActuarialValuationReference,
+                        rollForwardEvidenceReference = input.EmployeeBenefitActuarialRollForwardEvidenceReference,
                         valuationDate = input.EmployeeBenefitActuarialValuationDate, discountRate = input.EmployeeBenefitDiscountRate,
                         method = input.EmployeeBenefitActuarialValuationMethod, actuary = input.EmployeeBenefitActuaryName,
                         credential = input.EmployeeBenefitActuaryCredential, mortalityAssumptions = input.EmployeeBenefitMortalityAssumptionReference,
