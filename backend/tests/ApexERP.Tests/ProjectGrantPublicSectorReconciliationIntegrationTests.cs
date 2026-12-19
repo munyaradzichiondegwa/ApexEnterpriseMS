@@ -321,32 +321,8 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     public async Task Grant_bridge_rejects_balanced_untagged_lines_added_to_an_otherwise_exact_reversal()
     {
         await using var db = await TestDb.CreateAsync();
-        var scenario = await SeedGrantJournalChainAsync(db, corruptReversal: false);
-        await using (var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
-        {
-            var reversal = await context.JournalEntries
-                .Include(x => x.Lines)
-                .SingleAsync(x => x.CompanyId == scenario.CompanyId &&
-                    x.ReversalOfId.HasValue && x.Status == JournalStatus.Posted);
-            var bankId = await context.GlAccounts.Where(x =>
-                x.CompanyId == scenario.CompanyId && x.IsBankAccount)
-                .Select(x => x.Id).SingleAsync();
-            var payableId = await context.GlAccounts.Where(x =>
-                x.CompanyId == scenario.CompanyId && x.Code == "2100")
-                .Select(x => x.Id).SingleAsync();
-            reversal.Lines.Add(new JournalLine
-            {
-                GlAccountId = bankId, Debit = 2m, Currency = "USD",
-                ExchangeRate = 1m, BaseDebit = 2m, Narrative = "Unlinked extra debit"
-            });
-            reversal.Lines.Add(new JournalLine
-            {
-                GlAccountId = payableId, Credit = 2m, Currency = "USD",
-                ExchangeRate = 1m, BaseCredit = 2m, Narrative = "Unlinked extra credit"
-            });
-            await context.SaveChangesAsync();
-        }
-
+        var scenario = await SeedGrantJournalChainAsync(
+            db, corruptReversal: false, addUntaggedReversalLines: true);
         await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
         var result = await CreateReconciliationService(verify).RunAsync(
             scenario.CompanyId, "Grant", new DateTime(2026, 1, 31), scenario.ActorId);
@@ -503,7 +479,7 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     }
 
     private static async Task<(Guid TenantId, Guid CompanyId, Guid ActorId)> SeedGrantJournalChainAsync(
-        TestDb db, bool corruptReversal, bool missingApInvoice = false)
+        TestDb db, bool corruptReversal, bool missingApInvoice = false, bool addUntaggedReversalLines = false)
     {
         var tenantId = Guid.NewGuid(); var companyId = Guid.NewGuid(); var actorId = Guid.NewGuid();
         var donorId = Guid.NewGuid(); var grantId = Guid.NewGuid(); var supplierId = Guid.NewGuid();
@@ -575,6 +551,19 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             JournalStatus.Posted, payableId, expenseId, corruptReversal ? 9m : 10m, original.Id);
         reversal.Id = reversalJournalId;
         reversal.Source = JournalSource.AP;
+        if (addUntaggedReversalLines)
+        {
+            reversal.Lines.Add(new JournalLine
+            {
+                GlAccountId = bankId, Debit = 2m, Currency = "USD",
+                ExchangeRate = 1m, BaseDebit = 2m, Narrative = "Unlinked extra debit"
+            });
+            reversal.Lines.Add(new JournalLine
+            {
+                GlAccountId = payableId, Credit = 2m, Currency = "USD",
+                ExchangeRate = 1m, BaseCredit = 2m, Narrative = "Unlinked extra credit"
+            });
+        }
         seed.JournalEntries.Add(reversal);
         if (!missingApInvoice)
         {
