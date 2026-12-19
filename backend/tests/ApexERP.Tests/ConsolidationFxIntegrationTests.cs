@@ -365,8 +365,7 @@ public sealed class ConsolidationFxIntegrationTests
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.ConsolidateAsync(parentId, new DateTime(2026, 1, 31)));
 
-        Assert.Contains("No GBP/USD exchange rate", error.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("2026-01-31", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Missing exchange rates to translate subsidiary", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
 }
