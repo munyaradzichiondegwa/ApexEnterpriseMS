@@ -77,9 +77,16 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("The accounting period must fall within the grant's approved award period.");
             if (!string.Equals(input.Currency ?? grant.Currency, grant.Currency, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Grant accounting currency must match the grant's award currency; translate through the approved FX workflow separately.");
-            var functionalCurrency = await _db.Companies.AsNoTracking()
+            var companySettings = await _db.Companies.AsNoTracking()
                 .Where(company => company.Id == companyId)
-                .Select(company => company.FunctionalCurrency).SingleOrDefaultAsync(ct);
+                .Select(company => new { company.FunctionalCurrency, company.FiscalYearStartMonth })
+                .SingleOrDefaultAsync(ct);
+            if (companySettings is null || companySettings.FiscalYearStartMonth is < 1 or > 12)
+                throw new InvalidOperationException("The grant recipient company must have a valid fiscal-year start month before framework accounting can be measured.");
+            var functionalCurrency = companySettings.FunctionalCurrency;
+            var fiscalYearStartMonth = companySettings.FiscalYearStartMonth;
+            var fiscalYearStartYear = asOfDate.Month >= fiscalYearStartMonth ? asOfDate.Year : asOfDate.Year - 1;
+            var annualReportingPeriodStart = new DateTime(fiscalYearStartYear, fiscalYearStartMonth, 1);
             if (!string.Equals(functionalCurrency, grant.Currency, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Grant costs are measured in company functional currency. Cross-currency grant recognition requires the approved FX translation workflow and cannot compare functional-currency costs directly with a foreign-currency award.");
             if (input.CashReceived > 0m)
@@ -231,7 +238,7 @@ namespace ApexERP.Application.Services
                 AwardAmount = grant.AwardAmount,
                 EligibleCostsIncurred = eligibleCosts,
                 RelatedExpenseRecognised = eligibleCosts,
-                GrantPeriodStart = periodStart,
+                GrantAnnualReportingPeriodStart = annualReportingPeriodStart,
                 Currency = grant.Currency
             };
             return await _frameworkRules.ExecuteAdvancedAsync(companyId, jurisdiction, framework,
