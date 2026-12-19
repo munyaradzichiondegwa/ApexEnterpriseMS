@@ -182,6 +182,29 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     }
 
     [Fact]
+    public void Policy_transition_supports_evidenced_earliest_practicable_application()
+    {
+        var rule = Policy("IFRS", "accounting-policies-estimates-errors",
+            "ifrs.policy-transition.controlled");
+        var input = new AccountingPolicyTransitionInput("change-policy",
+            "Retrospective application is impracticable because the prior-period source records cannot be reconstructed.",
+            false, true, false, false, 1000m, 1000m, 200m, 200m, 250m, 270m,
+            "IAS8-PREVIOUS", "IFRS-NEW", new DateTime(2026, 1, 1), "POLICY-IMPRacticABILITY-MEMO",
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            EarliestPracticableApplicationDate: new DateTime(2026, 7, 1),
+            ImpracticabilityReason: "Source records for the comparative period are irretrievable after documented recovery attempts.",
+            ImpracticabilityEvidenceReference: "ARCHIVE-RECOVERY-REPORT-2026");
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.True(result.Complete);
+        Assert.Equal(20m, result.RecognisedAmount);
+        Assert.Equal(0m, result.EquityAdjustment);
+        Assert.Contains("earliestPracticableApplicationDate", result.DisclosureScheduleJson);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+                input with { ImpracticabilityEvidenceReference = null }));
+    }
+
+    [Fact]
     public void IFRS18_transition_requires_approved_comparative_mappings_and_complete_disclosures()
     {
         var rule = Policy("IFRS", "ifrs18-transition", "ifrs.presentation.ifrs18-transition");
