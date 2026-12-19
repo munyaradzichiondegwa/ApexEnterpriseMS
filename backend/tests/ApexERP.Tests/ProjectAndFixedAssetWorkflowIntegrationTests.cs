@@ -452,4 +452,124 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             .SumAsync(x => x.Credit));
     }
 
+    [PostgresFact]
+    public async Task Project_labour_reconciliation_accepts_the_unique_original_posted_payroll_allocation_journal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedProjectLabourReconciliationAsync(db, JournalSource.Payroll);
+
+        await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var reconciliation = new ReconciliationService(ctx, null!, null!, null!, new AuditService(ctx));
+        var run = await reconciliation.RunAsync(scenario.CompanyId, "Project",
+            new DateTime(2026, 12, 31), Guid.NewGuid());
+
+        Assert.Equal("Reconciled", run.Status);
+        Assert.DoesNotContain("fail the original posted payroll journal", run.Explanation,
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
+    public async Task Project_labour_reconciliation_rejects_a_matching_reference_without_a_payroll_source_journal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedProjectLabourReconciliationAsync(db, JournalSource.Manual);
+
+        await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var reconciliation = new ReconciliationService(ctx, null!, null!, null!, new AuditService(ctx));
+        var run = await reconciliation.RunAsync(scenario.CompanyId, "Project",
+            new DateTime(2026, 12, 31), Guid.NewGuid());
+
+        Assert.Equal("Unreconciled", run.Status);
+        Assert.Contains("fail the original posted payroll journal", run.Explanation,
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static async Task<ProjectLabourScenario> SeedProjectLabourReconciliationAsync(
+        TestDb db, JournalSource allocationSource)
+    {
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var timesheetId = Guid.NewGuid();
+        var wipAccountId = Guid.NewGuid();
+        var salaryAccountId = Guid.NewGuid();
+        var journalId = Guid.NewGuid();
+
+        await using var seed = db.NewContext(null);
+        seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Project labour reconciliation tenant" });
+        seed.Companies.Add(new Company
+        {
+            Id = companyId, TenantId = tenantId, Name = "Project labour reconciliation company",
+            BaseCurrency = "USD", FunctionalCurrency = "USD"
+        });
+        seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" });
+        seed.Users.Add(new User
+        {
+            Id = managerId, CompanyId = companyId, Email = $"manager-{companyId:N}@example.test",
+            PasswordHash = "test-hash", RoleId = roleId, FirstName = "Project", LastName = "Manager"
+        });
+        seed.Employees.Add(new Employee
+        {
+            Id = employeeId, CompanyId = companyId, EmployeeNo = $"EMP-{employeeId:N}",
+            FirstName = "Project", LastName = "Worker", StartDate = new DateTime(2026, 1, 1),
+            BasicSalary = 1000m
+        });
+        seed.Projects.Add(new Project
+        {
+            Id = projectId, CompanyId = companyId, ProjectNo = $"PRJ-{projectId:N}",
+            Name = "Payroll allocation project", ManagerId = managerId,
+            StartDate = new DateTime(2026, 1, 1), Budget = 1000m
+        });
+        seed.Timesheets.Add(new Timesheet
+        {
+            Id = timesheetId, CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId,
+            Date = new DateTime(2026, 12, 15), Hours = 2m, Description = "Approved project labour",
+            IsApproved = true, ApprovedBy = Guid.NewGuid(), CreatedBy = Guid.NewGuid()
+        });
+        seed.GlAccounts.AddRange(
+            new GlAccount
+            {
+                Id = wipAccountId, CompanyId = companyId, Code = "1500", Name = "Project WIP",
+                Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true
+            },
+            new GlAccount
+            {
+                Id = salaryAccountId, CompanyId = companyId, Code = "6100", Name = "Salary expense",
+                Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true
+            });
+        seed.CompanySettings.Add(new CompanySetting
+        {
+            CompanyId = companyId, Key = "inventory.accounting.wipAccountId", Value = wipAccountId.ToString("D")
+        });
+        seed.JournalEntries.Add(new JournalEntry
+        {
+            Id = journalId, CompanyId = companyId, EntryNo = $"JE-{journalId:N}",
+            Description = "Project labour allocation", EntryDate = new DateTime(2026, 12, 15),
+            Source = allocationSource, Status = JournalStatus.Posted,
+            Reference = $"PROJECT-LABOUR-{timesheetId:N}"
+        });
+        seed.JournalLines.AddRange(
+            new JournalLine
+            {
+                JournalEntryId = journalId, GlAccountId = wipAccountId, ProjectId = projectId,
+                Debit = 50m, Credit = 0m, Currency = "USD", ExchangeRate = 1m,
+                BaseDebit = 50m, BaseCredit = 0m,
+                Narrative = "Capitalise approved project timesheet labour into WIP"
+            },
+            new JournalLine
+            {
+                JournalEntryId = journalId, GlAccountId = salaryAccountId,
+                Debit = 0m, Credit = 50m, Currency = "USD", ExchangeRate = 1m,
+                BaseDebit = 0m, BaseCredit = 50m,
+                Narrative = "Project labour allocation - salary reclassification"
+            });
+        await seed.SaveChangesAsync();
+        return new ProjectLabourScenario(tenantId, companyId);
+    }
+
+    private sealed record ProjectLabourScenario(Guid TenantId, Guid CompanyId);
+
 }
