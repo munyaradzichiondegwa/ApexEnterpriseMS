@@ -235,19 +235,48 @@ namespace ApexERP.Application.Services
             Guid companyId, Guid workOrderId, CancellationToken ct = default)
         {
             var workOrder = await _db.WorkOrders.FirstOrDefaultAsync(x =>
-                x.CompanyId == companyId && x.Id == workOrderId, ct)
-                ?? throw new InvalidOperationException("Work order not found in this company.");
-            var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, ct)
-                ?? throw new InvalidOperationException("Company not found.");
-            if (string.IsNullOrWhiteSpace(company.FunctionalCurrency))
-                throw new InvalidOperationException("Company functional currency is required for WIP reconciliation.");
+                x.CompanyId == companyId && x.Id == workOrderId, ct);
+            if (workOrder == null)
+                return new WorkOrderWipReconciliation(workOrderId, "UNKNOWN", "NotFound", string.Empty,
+                    0m, 0m, 0m, 0m, 0m, 0m, 0m, false,
+                    new[] { "Work order does not exist in the selected company; no WIP balance can be certified." });
+
+            var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, ct);
+            if (company == null)
+                return new WorkOrderWipReconciliation(workOrder.Id, workOrder.WoNo, workOrder.Status.ToString(),
+                    string.Empty, 0m, workOrder.TotalLabourCost, workOrder.TotalOverheadCost, 0m,
+                    0m, 0m, 0m, false,
+                    new[] { "Company does not exist; functional currency and WIP control account cannot be validated." });
+
+            var exceptions = new List<string>();
+            var functionalCurrency = company.FunctionalCurrency?.Trim().ToUpperInvariant() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(functionalCurrency))
+                exceptions.Add("Company functional currency is not configured; the WIP reconciliation cannot be certified.");
 
             var setting = await _db.CompanySettings.FirstOrDefaultAsync(x =>
                 x.CompanyId == companyId && x.Key == "inventory.accounting.wipAccountId", ct);
-            if (setting == null || !Guid.TryParse(setting.Value, out var wipAccountId) ||
-                !await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId && x.Id == wipAccountId &&
-                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Asset, ct))
-                throw new InvalidOperationException("Configure an active, postable WIP asset account before reconciling manufacturing.");
+            var wipAccountId = setting != null && Guid.TryParse(setting.Value, out var parsedWipAccountId)
+                ? parsedWipAccountId : Guid.Empty;
+            var wipAccountValid = wipAccountId != Guid.Empty &&
+                await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId && x.Id == wipAccountId &&
+                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Asset, ct);
+            if (!wipAccountValid)
+            {
+                wipAccountId = Guid.Empty;
+                exceptions.Add("Configure an active, postable WIP asset control account before manufacturing WIP can be reconciled.");
+            }
+
+            if (workOrder.QtyToProduce <= 0m || workOrder.QtyProduced < 0m ||
+                workOrder.TotalMaterialCost < 0m || workOrder.TotalLabourCost < 0m ||
+                workOrder.TotalOverheadCost < 0m ||
+                (workOrder.Status == WorkOrderStatus.Completed &&
+                    (workOrder.ActualEnd == null || workOrder.QtyProduced <= 0m)))
+                exceptions.Add("Work-order validation failed: production quantity, completed output, completion date and accumulated costs must be valid and non-negative.");
+
+            var bomValid = await _db.BomHeaders.AsNoTracking().AnyAsync(x =>
+                x.CompanyId == companyId && x.Id == workOrder.BomHeaderId, ct);
+            if (!bomValid)
+                exceptions.Add("Work order references a missing or foreign-company bill of materials.");
 
             var movements = await _db.InventoryMovements.Where(x =>
                 x.CompanyId == companyId && x.Reference == workOrder.WoNo &&
@@ -262,7 +291,6 @@ namespace ApexERP.Application.Services
                 (x.Reference == workOrder.WoNo || x.Reference == absorptionReference ||
                  movementJournalIds.Contains(x.Id))).ToListAsync(ct);
 
-            var exceptions = new List<string>();
             decimal materialIssues = 0m;
             decimal finishedGoodsReceived = 0m;
             foreach (var movement in movements)
@@ -336,7 +364,7 @@ namespace ApexERP.Application.Services
                 exceptions.Add($"WIP ledger balance differs from the source roll-forward by {variance:0.######} {company.FunctionalCurrency}.");
 
             return new WorkOrderWipReconciliation(workOrder.Id, workOrder.WoNo,
-                workOrder.Status.ToString(), company.FunctionalCurrency.Trim().ToUpperInvariant(),
+                workOrder.Status.ToString(), functionalCurrency,
                 Math.Round(materialIssues, 6), workOrder.TotalLabourCost, workOrder.TotalOverheadCost,
                 Math.Round(finishedGoodsReceived, 6), expectedWip, ledgerWip, variance,
                 exceptions.Count == 0, exceptions);
