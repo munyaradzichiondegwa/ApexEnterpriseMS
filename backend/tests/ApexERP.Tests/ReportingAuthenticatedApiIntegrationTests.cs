@@ -612,6 +612,14 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(2, groupPackPolicyConsistency.GetProperty("companyCount").GetInt32());
         Assert.False(groupPackPolicyConsistency.GetProperty("policyConfigurationComplete").GetBoolean());
         Assert.False(groupPackPolicyConsistency.GetProperty("policiesConsistent").GetBoolean());
+        var frameworkDisclosureCodes = frameworkAwareEnvelope.GetProperty("report")
+            .GetProperty("qualitativeDisclosureChecklist").EnumerateArray()
+            .Select(item => item.GetProperty("code").GetString()!).ToArray();
+        Assert.Contains("IFRS-18-PRESENTATION-MPM", frameworkDisclosureCodes);
+        Assert.DoesNotContain(frameworkDisclosureCodes, code => code.StartsWith("IPSAS-", StringComparison.Ordinal));
+        Assert.DoesNotContain(frameworkDisclosureCodes, code => code.StartsWith("US-GAAP-", StringComparison.Ordinal));
+        Assert.DoesNotContain(frameworkDisclosureCodes, code => code.StartsWith("IFRS-SME-", StringComparison.Ordinal));
+        Assert.Contains("GROUP-IFRS10-CONTROL-NCI", frameworkDisclosureCodes);
 
         var incompleteFrameworkContext = await client.GetAsync(
             groupPackUrl + "&jurisdictionCode=ZW");
