@@ -1848,51 +1848,182 @@ namespace ApexERP.Application.Services
                             .Where(x => x.CompanyId == companyId && creditInvoiceIds.Contains(x.Id))
                             .ToDictionaryAsync(x => x.Id, ct);
                     var creditJournalIds = postedArCreditNotes.Where(x => x.JournalEntryId.HasValue)
-                        .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+                        .Select(x => x.JournalEntryId!.Value)
+                        .Concat(creditInvoices.Values.Where(x => x.JournalEntryId.HasValue)
+                            .Select(x => x.JournalEntryId!.Value))
+                        .Distinct().ToList();
                     var creditJournals = creditJournalIds.Count == 0
                         ? new Dictionary<Guid, JournalEntry>()
-                        : await _db.JournalEntries.AsNoTracking()
+                        : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                             .Where(x => x.CompanyId == companyId && creditJournalIds.Contains(x.Id))
                             .ToDictionaryAsync(x => x.Id, ct);
-                    var creditNotesWithoutTaxComponents = new List<string>();
+                    var creditNoteJournalIds = postedArCreditNotes.Where(x => x.JournalEntryId.HasValue)
+                        .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+                    var creditNoteReversals = creditNoteJournalIds.Count == 0
+                        ? new List<JournalEntry>()
+                        : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                            .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                                creditNoteJournalIds.Contains(x.ReversalOfId.Value) &&
+                                x.Status == JournalStatus.Posted)
+                            .ToListAsync(ct);
+                    var reversalsByCreditNote = creditNoteReversals
+                        .GroupBy(x => x.ReversalOfId!.Value)
+                        .ToDictionary(x => x.Key, x => x.ToList());
+                    var creditNoteAccountIds = postedArCreditNotes.SelectMany(note => new[]
+                        {
+                            note.RevenueReversalAccountId, note.ArControlAccountId, note.VatOutputAccountId
+                        })
+                        .Concat(creditInvoices.Values.Select(invoice => invoice.VatOutputAccountId))
+                        .Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToList();
+                    var creditNoteAccounts = creditNoteAccountIds.Count == 0
+                        ? new Dictionary<Guid, GlAccount>()
+                        : await _db.GlAccounts.AsNoTracking()
+                            .Where(x => x.CompanyId == companyId && creditNoteAccountIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, ct);
+                    var creditNoteTaxExceptions = new List<string>();
+                    decimal creditNoteVatMovement = 0m;
+                    var duplicateCreditNoteJournals = postedArCreditNotes
+                        .Where(note => note.JournalEntryId.HasValue)
+                        .GroupBy(note => note.JournalEntryId!.Value)
+                        .Any(group => group.Count() != 1);
+
                     foreach (var creditNote in postedArCreditNotes)
                     {
-                        if (!creditInvoices.TryGetValue(creditNote.ArInvoiceId, out var sourceInvoice))
+                        if (!creditInvoices.TryGetValue(creditNote.ArInvoiceId, out var sourceInvoice) ||
+                            !sourceInvoice.JournalEntryId.HasValue ||
+                            !creditJournals.TryGetValue(sourceInvoice.JournalEntryId.Value, out var originalJournal) ||
+                            !creditNote.JournalEntryId.HasValue ||
+                            !creditJournals.TryGetValue(creditNote.JournalEntryId.Value, out var creditJournal))
                         {
-                            creditNotesWithoutTaxComponents.Add(
-                                $"AR credit note {creditNote.CreditNoteNo} has no same-company source invoice and blocks Tax reconciliation.");
+                            creditNoteTaxExceptions.Add(
+                                $"AR credit note {creditNote.CreditNoteNo} has missing same-company invoice or journal evidence.");
                             continue;
                         }
-                        if (sourceInvoice.VatAmount < 0m || sourceInvoice.Total <= 0m ||
-                            creditNote.Amount <= 0m || creditNote.Amount > sourceInvoice.Total)
-                        {
-                            creditNotesWithoutTaxComponents.Add(
-                                $"AR credit note {creditNote.CreditNoteNo} has invalid source invoice or credit amounts and blocks Tax reconciliation.");
-                            continue;
-                        }
-                        if (sourceInvoice.VatAmount == 0m) continue;
-                        var creditVat = Math.Round(creditNote.Amount * sourceInvoice.VatAmount /
-                            sourceInvoice.Total, 2, MidpointRounding.ToEven);
-                        if (creditVat <= 0m) continue;
-                        if (creditNote.JournalEntryId.HasValue &&
-                            creditJournals.TryGetValue(creditNote.JournalEntryId.Value, out var creditJournal) &&
-                            creditJournal.EntryDate >= endExclusive)
+
+                        // The credit note's posted journal date, not its mutable status date,
+                        // determines whether its VAT movement belongs in this as-of balance.
+                        if (creditJournal.EntryDate >= endExclusive)
                             continue;
 
-                        // InvoiceTaxComponent currently supports original AR/AP invoices only.
-                        // A posted VAT-bearing credit note therefore remains a blocking lifecycle
-                        // exception until its own immutable tax-component schema and evidence exist.
-                        creditNotesWithoutTaxComponents.Add(
-                            $"AR credit note {creditNote.CreditNoteNo} has VAT of {creditVat:N2} but no immutable credit-note tax component; manual GL offsets cannot make the Tax reconciliation complete.");
+                        var creditVat = sourceInvoice.Total > 0m && sourceInvoice.VatAmount > 0m &&
+                            creditNote.Amount > 0m && creditNote.Amount <= sourceInvoice.Total
+                            ? Math.Round(creditNote.Amount * sourceInvoice.VatAmount /
+                                sourceInvoice.Total, 2, MidpointRounding.ToEven)
+                            : 0m;
+                        var originalTaxComponents = componentEvidence.Where(component =>
+                            component.InvoiceKind == "AR" && component.InvoiceId == sourceInvoice.Id &&
+                            component.JournalEntryId == originalJournal.Id).ToList();
+                        var originalVatEvidenceComplete = sourceInvoice.VatAmount == 0m ||
+                            (sourceInvoice.VatOutputAccountId.HasValue &&
+                             originalTaxComponents.Count > 0 &&
+                             Math.Abs(originalTaxComponents.Sum(component => component.Amount) -
+                                sourceInvoice.VatAmount) <= Tolerance &&
+                             originalTaxComponents.All(component =>
+                                component.GlAccountId == sourceInvoice.VatOutputAccountId.Value));
+                        var hasValidAccounts =
+                            creditNote.RevenueReversalAccountId.HasValue &&
+                            creditNote.ArControlAccountId.HasValue &&
+                            creditNoteAccounts.TryGetValue(creditNote.RevenueReversalAccountId.Value, out var revenueAccount) &&
+                            revenueAccount.IsActive && revenueAccount.IsPostable &&
+                            revenueAccount.Type == GlAccountType.Income &&
+                            creditNoteAccounts.TryGetValue(creditNote.ArControlAccountId.Value, out var receivableAccount) &&
+                            receivableAccount.IsActive && receivableAccount.IsPostable &&
+                            receivableAccount.Type == GlAccountType.Asset &&
+                            (creditVat == 0m ||
+                             (creditNote.VatOutputAccountId.HasValue &&
+                              creditNote.VatOutputAccountId == sourceInvoice.VatOutputAccountId &&
+                              creditNoteAccounts.TryGetValue(creditNote.VatOutputAccountId.Value, out var vatAccount) &&
+                              vatAccount.IsActive && vatAccount.IsPostable &&
+                              vatAccount.Type == GlAccountType.Liability &&
+                              accountPurposes.TryGetValue(vatAccount.Id, out var vatPurposes) &&
+                              vatPurposes.Contains("AR-VAT-OUTPUT", StringComparer.Ordinal)));
+
+                        var expectedLineCount = creditVat > 0m ? 3 : 2;
+                        bool ExactCreditNoteLine(Guid accountId, decimal debit, decimal credit)
+                        {
+                            var matches = creditJournal.Lines.Where(line =>
+                                line.GlAccountId == accountId && line.Debit == debit && line.Credit == credit &&
+                                string.Equals(line.Currency, sourceInvoice.Currency, StringComparison.OrdinalIgnoreCase) &&
+                                line.ExchangeRate == sourceInvoice.ExchangeRate &&
+                                line.ExchangeRate > 0m &&
+                                Math.Abs(line.BaseDebit - debit * line.ExchangeRate) <= Tolerance &&
+                                Math.Abs(line.BaseCredit - credit * line.ExchangeRate) <= Tolerance).ToList();
+                            return matches.Count == 1;
+                        }
+
+                        var netCredit = creditNote.Amount - creditVat;
+                        var exactCreditNoteJournal =
+                            creditJournal.Lines.Count == expectedLineCount &&
+                            IsBalancedPostedSourceJournal(creditJournal) &&
+                            creditJournal.Source == JournalSource.AR &&
+                            creditJournal.Reference == creditNote.CreditNoteNo &&
+                            !creditJournal.ReversalOfId.HasValue &&
+                            creditJournal.EntryDate.Date >= sourceInvoice.InvoiceDate.Date &&
+                            ExactCreditNoteLine(creditNote.RevenueReversalAccountId ?? Guid.Empty, netCredit, 0m) &&
+                            (creditVat == 0m ||
+                             ExactCreditNoteLine(creditNote.VatOutputAccountId ?? Guid.Empty, creditVat, 0m)) &&
+                            ExactCreditNoteLine(creditNote.ArControlAccountId ?? Guid.Empty, 0m, creditNote.Amount);
+                        var exactOriginalJournal =
+                            originalJournal.Source == JournalSource.AR &&
+                            originalJournal.Status == JournalStatus.Posted &&
+                            originalJournal.Reference == sourceInvoice.InvoiceNo &&
+                            originalJournal.EntryDate.Date == sourceInvoice.InvoiceDate.Date &&
+                            sourceInvoice.Status is not (InvoiceStatus.Draft or InvoiceStatus.Cancelled) &&
+                            originalVatEvidenceComplete;
+                        var validCreditNote =
+                            !duplicateCreditNoteJournals &&
+                            creditNote.CustomerId == sourceInvoice.CustomerId &&
+                            sourceInvoice.Total > 0m && sourceInvoice.VatAmount >= 0m &&
+                            sourceInvoice.ExchangeRate > 0m &&
+                            creditNote.Amount > 0m && creditNote.Amount <= sourceInvoice.Total &&
+                            hasValidAccounts && exactOriginalJournal && exactCreditNoteJournal;
+
+                        if (!validCreditNote)
+                        {
+                            creditNoteTaxExceptions.Add(
+                                $"AR credit note {creditNote.CreditNoteNo} has invalid source invoice, approved VAT mapping, account, amount or exact posted journal-line evidence.");
+                            continue;
+                        }
+
+                        var reversalList = reversalsByCreditNote.GetValueOrDefault(creditJournal.Id) ??
+                            new List<JournalEntry>();
+                        var creditNoteIsReversedAtAsOf = false;
+                        if (creditJournal.Status == JournalStatus.Reversed)
+                        {
+                            if (reversalList.Count != 1 ||
+                                !JournalReversesExactly(creditJournal, reversalList[0]))
+                            {
+                                creditNoteTaxExceptions.Add(
+                                    $"AR credit note {creditNote.CreditNoteNo} has missing, duplicate or inexact reversal evidence.");
+                                continue;
+                            }
+                            creditNoteIsReversedAtAsOf = reversalList[0].EntryDate < endExclusive;
+                        }
+                        else if (creditJournal.Status != JournalStatus.Posted || reversalList.Count != 0)
+                        {
+                            creditNoteTaxExceptions.Add(
+                                $"AR credit note {creditNote.CreditNoteNo} has an inconsistent journal/reversal lifecycle.");
+                            continue;
+                        }
+
+                        if (!creditNoteIsReversedAtAsOf)
+                            creditNoteVatMovement += creditVat;
                     }
 
+                    // Credit notes debit the output VAT liability. Reduce the immutable
+                    // invoice-component subledger by that evidenced amount; the full GL
+                    // control-account balance independently includes the credit-note journal,
+                    // its exact reversal (when effective), and any unlinked/manual movements.
+                    sub -= creditNoteVatMovement;
                     hasBlockingExceptions = Math.Abs(Math.Round(sub - gl, 2)) > Tolerance ||
-                        creditNotesWithoutTaxComponents.Count > 0;
-                    basis = "Approved company-owned VAT/WHT mappings and immutable invoice tax components linked to exact posted journal lines; input VAT is debit-nature and output VAT/WHT is credit-nature. Unlinked or manual control-account movements remain visible as reconciliation differences.";
-                    if (creditNotesWithoutTaxComponents.Count > 0)
-                        basis += " Posted AR credit-note VAT remains a blocking source-lifecycle exception because the immutable tax-component schema currently covers original AR/AP invoices only. " +
-                            string.Join(" | ", creditNotesWithoutTaxComponents.Take(12));
+                        creditNoteTaxExceptions.Count > 0;
+                    basis = "Approved company-owned VAT/WHT mappings and immutable invoice tax components linked to exact posted journal lines; posted AR credit notes reduce output VAT only when their source invoice, effective mapping, same-company journal lines and reversal lifecycle are independently evidenced. Input VAT is debit-nature and output VAT/WHT is credit-nature. Unlinked or manual control-account movements remain visible as reconciliation differences.";
+                    if (creditNoteTaxExceptions.Count > 0)
+                        basis += " Credit-note source exceptions: " +
+                            string.Join(" | ", creditNoteTaxExceptions.Take(12));
                     break;
+                }
+                default: throw new InvalidOperationException("Area must be one of: " + string.Join(", ", Areas));                    break;
                 }
                 default: throw new InvalidOperationException("Area must be one of: " + string.Join(", ", Areas));
             }
