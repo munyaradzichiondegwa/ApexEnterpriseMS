@@ -1214,6 +1214,13 @@ public static class FrameworkAccountingAdvancedEngine
                 exceptions.Add("IPSAS 24 budget-to-financial-statement accounting-basis reconciliation is incomplete.");
             if (!x.AppropriationToGlReconciliationComplete)
                 exceptions.Add("Public-sector appropriation and expenditure balances are not reconciled to the general ledger.");
+            if (budgetLines.Count > 0)
+            {
+                RequireMappedAmount("statement-of-comparison-of-budget-and-actual-amounts", "TOTAL_FINAL_BUDGET",
+                    budgetLines.Sum(line => line.FinalBudget));
+                RequireMappedAmount("statement-of-comparison-of-budget-and-actual-amounts", "TOTAL_ACTUAL",
+                    budgetLines.Sum(line => line.Actual));
+            }
             budgetVarianceTotal = budgetLines.Sum(line => line.Actual - line.FinalBudget);
             budgetComparisonSchedule = budgetLines.Select(line => (object)new
             {
