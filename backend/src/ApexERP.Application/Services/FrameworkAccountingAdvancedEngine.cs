@@ -992,7 +992,13 @@ public static class FrameworkAccountingAdvancedEngine
                 "ifrs-intangible-assets-useful-life", "ifrs-foreign-currency-exchange-restrictions",
                 "ifrs-hyperinflation-restatement-net-monetary-gain-loss",
                 "ifrs-share-based-payment-arrangements", "ifrs-subsequent-events-going-concern",
-                "ifrs-related-party-key-management"
+                "ifrs-related-party-key-management", "ifrs-foreign-currency-exchange-differences",
+                "ifrs-foreign-operation-translation-reserve", "ifrs-lack-of-exchangeability-estimated-rate-method",
+                "ifrs-hyperinflation-price-index-and-cost-basis", "ifrs-hyperinflation-comparative-restatement",
+                "ifrs18-operating-investing-financing-categories", "ifrs18-mpm-reconciliation-and-tax-nci-effects",
+                "ifrs18-expense-by-nature-when-function-presented", "ifrs18-transition-comparative-restatement",
+                "ifrs-policy-change-retrospective-restatement", "ifrs-estimate-changes-prospective-effects",
+                "ifrs-prior-period-error-correction", "ifrs-first-time-adoption-exemptions-reconciliations"
             },
             "IFRS_FOR_SME" => new[]
             {
@@ -1004,7 +1010,9 @@ public static class FrameworkAccountingAdvancedEngine
                 "sme-foreign-currency-hyperinflation", "sme-government-grants-conditions",
                 "sme-related-parties-key-management", "sme-share-based-payments",
                 "sme-agriculture-biological-assets", "sme-subsequent-events-going-concern",
-                "sme-accounting-estimates-errors-transitions"
+                "sme-accounting-estimates-errors-transitions", "sme-foreign-currency-exchange-differences",
+                "sme-hyperinflation-price-index-and-comparatives", "sme-policy-change-and-error-correction",
+                "sme-first-time-adoption-reconciliations", "sme-grant-conditions-and-unfulfilled-obligations"
             },
             "US_GAAP" => new[]
             {
@@ -1017,7 +1025,9 @@ public static class FrameworkAccountingAdvancedEngine
                 "usgaap-consolidation-vie-nci", "usgaap-segment-reporting",
                 "usgaap-foreign-currency-highly-inflationary", "usgaap-share-based-compensation",
                 "usgaap-government-assistance-contributions", "usgaap-related-parties",
-                "usgaap-subsequent-events-going-concern", "usgaap-employee-benefit-plan-status"
+                "usgaap-subsequent-events-going-concern", "usgaap-employee-benefit-plan-status",
+                "usgaap-foreign-currency-transaction-and-translation", "usgaap-highly-inflationary-remeasurement",
+                "usgaap-contribution-conditions-restrictions-and-refunds", "usgaap-accounting-changes-errors-and-estimates"
             },
             "IPSAS_ACCRUAL" => new[]
             {
@@ -1029,7 +1039,12 @@ public static class FrameworkAccountingAdvancedEngine
                 "ipsas-public-sector-foreign-currency-hyperinflation",
                 "ipsas-public-sector-provisions-contingencies", "ipsas-public-sector-inventory-ppe",
                 "ipsas-public-sector-borrowing-costs", "ipsas-public-sector-segment-information",
-                "ipsas-public-sector-events-after-reporting-date"
+                "ipsas-public-sector-events-after-reporting-date",
+                "ipsas-public-sector-budget-to-actual-reconciliation", "ipsas47-recipient-binding-arrangements-and-obligations",
+                "ipsas47-non-exchange-revenue-control-and-restrictions", "ipsas48-provider-binding-arrangements-and-transfer-expenses",
+                "ipsas39-public-sector-actuarial-sensitivity-and-maturity", "ipsas4-foreign-currency-exchange-differences",
+                "ipsas10-hyperinflation-price-index-and-comparative-restatement",
+                "ipsas-public-sector-policy-transition-and-first-time-adoption"
             },
             _ => Array.Empty<string>()
         };
