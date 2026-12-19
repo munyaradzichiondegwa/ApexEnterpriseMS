@@ -82,8 +82,8 @@ namespace ApexERP.Application.Services
                 .Where(line => line.GrantId == grantId && line.PeriodYear >= periodStart.Year &&
                     line.PeriodYear <= periodEnd.Year &&
                     (line.PeriodMonth == null ||
-                     (line.PeriodYear > periodStart.Year || line.PeriodMonth >= periodStart.Month) &&
-                     (line.PeriodYear < periodEnd.Year || line.PeriodMonth <= periodEnd.Month)))
+                     (line.PeriodYear > periodStart.Year || line.PeriodMonth.Value >= periodStart.Month) &&
+                     (line.PeriodYear < periodEnd.Year || line.PeriodMonth.Value <= periodEnd.Month)))
                 .ToListAsync(ct);
             var budgetAccountIds = grantBudgetLines.Select(line => line.GlAccountId).Distinct().ToList();
             if (budgetAccountIds.Count == 0)
