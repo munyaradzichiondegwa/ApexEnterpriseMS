@@ -431,7 +431,18 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitDiscountRateEvidenceReference: "DISCOUNT-CURVE-2026",
             EmployeeBenefitCurrentPortion: 100m, EmployeeBenefitNonCurrentPortion: 200m,
             EmployeeBenefitSensitivityObligationIncrease1Pct: 75m,
-            EmployeeBenefitSensitivityObligationDecrease1Pct: 68m);
+            EmployeeBenefitSensitivityObligationDecrease1Pct: 68m,
+            EmployeeBenefitOpeningObligation: 1080m, EmployeeBenefitOpeningPlanAssets: 800m,
+            EmployeeBenefitObligationBenefitsPaid: 40m, EmployeeBenefitPlanAssetBenefitsPaid: 55m,
+            EmployeeBenefitEmployerContributions: 100m, EmployeeBenefitActualReturnOnPlanAssets: 55m,
+            EmployeeBenefitPlanAssetInterestIncome: 50m,
+            EmployeeBenefitObligationRemeasurement: -10m, EmployeeBenefitPlanAssetRemeasurement: 5m,
+            EmployeeBenefitObligationFxMovement: 0m, EmployeeBenefitPlanAssetFxMovement: 0m,
+            EmployeeBenefitObligationSettlementMovement: 0m, EmployeeBenefitPlanAssetSettlementMovement: 0m,
+            EmployeeBenefitInterestCost: 70m,
+            EmployeeBenefitObligationRollforwardEvidenceReference: "DBO-ROLLFORWARD-2026",
+            EmployeeBenefitPlanAssetsRollforwardEvidenceReference: "PLAN-ASSET-ROLLFORWARD-2026",
+            EmployeeBenefitNetInterestEvidenceReference: "NET-INTEREST-RECON-2026");
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), common);
         Assert.True(result.Recognised);
         Assert.Equal(300m, result.MeasuredCarryingAmount);
@@ -475,7 +486,18 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitMortalityAssumptionReference: "MORTALITY-2026",
             EmployeeBenefitCurrentPortion: -25m, EmployeeBenefitNonCurrentPortion: -50m,
             EmployeeBenefitSensitivityObligationIncrease1Pct: 75m,
-            EmployeeBenefitSensitivityObligationDecrease1Pct: 68m);
+            EmployeeBenefitSensitivityObligationDecrease1Pct: 68m,
+            EmployeeBenefitOpeningObligation: 750m, EmployeeBenefitOpeningPlanAssets: 900m,
+            EmployeeBenefitObligationBenefitsPaid: 55m, EmployeeBenefitPlanAssetBenefitsPaid: 0m,
+            EmployeeBenefitEmployerContributions: 50m, EmployeeBenefitActualReturnOnPlanAssets: 50m,
+            EmployeeBenefitPlanAssetInterestIncome: 40m,
+            EmployeeBenefitObligationRemeasurement: 5m, EmployeeBenefitPlanAssetRemeasurement: 10m,
+            EmployeeBenefitObligationFxMovement: 0m, EmployeeBenefitPlanAssetFxMovement: 0m,
+            EmployeeBenefitObligationSettlementMovement: 0m, EmployeeBenefitPlanAssetSettlementMovement: 0m,
+            EmployeeBenefitInterestCost: 50m,
+            EmployeeBenefitObligationRollforwardEvidenceReference: "DBO-SURPLUS-ROLLFORWARD",
+            EmployeeBenefitPlanAssetsRollforwardEvidenceReference: "PLAN-ASSET-SURPLUS-ROLLFORWARD",
+            EmployeeBenefitNetInterestEvidenceReference: "NET-INTEREST-SURPLUS");
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input));
         var capped = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
@@ -523,7 +545,18 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitMortalityAssumptionReference: "MORTALITY-2026",
             EmployeeBenefitCurrentPortion: 100m, EmployeeBenefitNonCurrentPortion: 400m,
             EmployeeBenefitSensitivityObligationIncrease1Pct: 20m,
-            EmployeeBenefitSensitivityObligationDecrease1Pct: 18m);
+            EmployeeBenefitSensitivityObligationDecrease1Pct: 18m,
+            EmployeeBenefitOpeningObligation: 455m, EmployeeBenefitOpeningPlanAssets: 0m,
+            EmployeeBenefitObligationBenefitsPaid: 0m, EmployeeBenefitPlanAssetBenefitsPaid: 0m,
+            EmployeeBenefitEmployerContributions: 0m, EmployeeBenefitActualReturnOnPlanAssets: 0m,
+            EmployeeBenefitPlanAssetInterestIncome: 0m,
+            EmployeeBenefitObligationRemeasurement: -5m, EmployeeBenefitPlanAssetRemeasurement: 0m,
+            EmployeeBenefitObligationFxMovement: 0m, EmployeeBenefitPlanAssetFxMovement: 0m,
+            EmployeeBenefitObligationSettlementMovement: 0m, EmployeeBenefitPlanAssetSettlementMovement: 0m,
+            EmployeeBenefitInterestCost: 10m,
+            EmployeeBenefitObligationRollforwardEvidenceReference: "DBO-OTHER-LONG-TERM-ROLLFORWARD",
+            EmployeeBenefitPlanAssetsRollforwardEvidenceReference: "PLAN-ASSET-OTHER-LONG-TERM-ROLLFORWARD",
+            EmployeeBenefitNetInterestEvidenceReference: "NET-INTEREST-OTHER-LONG-TERM");
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
         Assert.Equal(45m, result.RecognisedAmount);
         Assert.Equal(0m, result.OtherComprehensiveIncome);
