@@ -154,7 +154,7 @@ public static class FrameworkAccountingAdvancedEngine
                 (framework == "IFRS" && treatmentCode == "ifrs.grants.ias20.recipient") ||
                 (framework == "IFRS_FOR_SME" && treatmentCode == "ifrs-sme.grants.section24.recipient") ||
                 (framework == "US_GAAP" && treatmentCode == "us-gaap.contributions.asc958-605.nfp-recipient") ||
-                (framework == "IPSAS_ACCRUAL" && treatmentCode is "ipsas.grants.ipsas47-recipient" or "ipsas.transfers.ipsas48-provider"),
+                (framework == "IPSAS_ACCRUAL" && (treatmentCode is "ipsas.grants.ipsas47-recipient" or "ipsas.transfers.ipsas48-provider")),
             "foreign-currency" =>
                 (framework == "IFRS" && treatmentCode == "ifrs.foreign-currency.ias21") ||
                 (framework == "IFRS_FOR_SME" && treatmentCode == "ifrs-sme.foreign-currency.section30") ||
