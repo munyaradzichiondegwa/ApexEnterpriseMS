@@ -195,6 +195,17 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Grant_reconciliation_accepts_exact_indirect_cost_recovery_reversal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedGrantReconciliationAsync(db, reverseOriginal: true, addReversal: true, recovery: true);
+        await using var context = db.NewContext(scenario.CompanyId);
+        var run = await new ReconciliationService(context).RunAsync(scenario.CompanyId, "Grant",
+            new DateTime(2026, 12, 31), Guid.NewGuid());
+        Assert.True(run.Status == "Reconciled", run.Explanation);
+    }
+
+    [PostgresFact]
     public async Task Grant_reconciliation_rejects_a_reversed_source_journal_without_its_exact_reversal()
     {
         await using var db = await TestDb.CreateAsync();
@@ -211,7 +222,7 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
     }
 
     private static async Task<GrantReconciliationScenario> SeedGrantReconciliationAsync(
-        TestDb db, bool reverseOriginal, bool addReversal = false)
+        TestDb db, bool reverseOriginal, bool addReversal = false, bool recovery = false)
     {
         var tenantId = Guid.NewGuid();
         var companyId = Guid.NewGuid();
@@ -222,6 +233,7 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
         var journalId = Guid.NewGuid();
         var reversalJournalId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
+        var reference = recovery ? $"GRANT-RECOVERY-{grantId:N}-202606" : "GRANT-EXPENDITURE-RECON-001";
 
         await using var seed = db.NewContext(null);
         seed.CustomerOrganisations.Add(new CustomerOrganisation
@@ -263,7 +275,7 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
             new GlAccount
             {
                 Id = offsetId, CompanyId = companyId, Code = "2100",
-                Name = "Grant programme offset", Type = GlAccountType.Liability,
+                Name = "Grant programme offset", Type = recovery ? GlAccountType.Income : GlAccountType.Liability,
                 Currency = "USD", IsActive = true, IsPostable = true
             });
         seed.JournalEntries.Add(new JournalEntry
@@ -272,7 +284,7 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
             Description = "Grant source evidence", EntryDate = new DateTime(2026, 6, 15),
             PeriodId = periodId, Source = JournalSource.Manual,
             Status = reverseOriginal ? JournalStatus.Reversed : JournalStatus.Posted,
-            Reference = "GRANT-RECEIPT-RECON-001"
+            Reference = reference
         });
         seed.JournalLines.AddRange(
             new JournalLine
@@ -294,7 +306,7 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
                 Id = reversalJournalId, CompanyId = companyId, EntryNo = "JE-REV-GRANT-RECON",
                 Description = "Exact grant source reversal", EntryDate = new DateTime(2026, 6, 16),
                 PeriodId = periodId, Source = JournalSource.Manual, Status = JournalStatus.Posted,
-                Reference = "GRANT-RECEIPT-RECON-001", ReversalOfId = journalId
+                Reference = reference, ReversalOfId = journalId
             });
             seed.JournalLines.AddRange(
                 new JournalLine
