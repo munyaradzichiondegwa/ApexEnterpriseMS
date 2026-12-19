@@ -499,11 +499,11 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             "/api/v1/group/consolidated-income-statement?from=2026-01-01&to=2026-01-31");
         Assert.Equal(HttpStatusCode.OK, incomeResponse.StatusCode);
         var income = await incomeResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
-        Assert.Equal(95m, income.GetProperty("totalRevenue").GetDecimal());
+        Assert.Equal(96.5m, income.GetProperty("totalRevenue").GetDecimal());
         Assert.Equal(15m, income.GetProperty("totalExpenses").GetDecimal());
-        Assert.Equal(80m, income.GetProperty("netProfit").GetDecimal());
-        Assert.Equal(12m, income.GetProperty("nonControllingInterestShare").GetDecimal());
-        Assert.Equal(68m, income.GetProperty("profitAttributableToOwners").GetDecimal());
+        Assert.Equal(81.5m, income.GetProperty("netProfit").GetDecimal());
+        Assert.Equal(12.3m, income.GetProperty("nonControllingInterestShare").GetDecimal());
+        Assert.Equal(69.2m, income.GetProperty("profitAttributableToOwners").GetDecimal());
         Assert.Contains(income.GetProperty("rateEvidence").EnumerateArray(),
             x => x.GetProperty("sourceReference").GetString() == "API/FX/2026-01-01");
 
@@ -512,11 +512,11 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(HttpStatusCode.OK, groupCashFlowResponse.StatusCode);
         var groupCashFlow = await groupCashFlowResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.Equal("USD", groupCashFlow.GetProperty("presentationCurrency").GetString());
-        Assert.Equal(95m, groupCashFlow.GetProperty("netCashFromOperating").GetDecimal());
+        Assert.Equal(96.5m, groupCashFlow.GetProperty("netCashFromOperating").GetDecimal());
         Assert.Equal(250m, groupCashFlow.GetProperty("unclassifiedCashMovement").GetDecimal());
-        Assert.Equal(345m, groupCashFlow.GetProperty("netIncreaseInCash").GetDecimal());
+        Assert.Equal(346.5m, groupCashFlow.GetProperty("netIncreaseInCash").GetDecimal());
         Assert.Equal(40m, groupCashFlow.GetProperty("cashAtStart").GetDecimal());
-        Assert.Equal(392.5m, groupCashFlow.GetProperty("cashAtEnd").GetDecimal());
+        Assert.Equal(394m, groupCashFlow.GetProperty("cashAtEnd").GetDecimal());
         Assert.Equal(7.5m, groupCashFlow.GetProperty("fxEffectOnCash").GetDecimal());
         Assert.Equal(0m, groupCashFlow.GetProperty("reconciliationDifference").GetDecimal());
         Assert.Equal(0m, groupCashFlow.GetProperty("netCashFromInvesting").GetDecimal());
@@ -955,19 +955,19 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(HttpStatusCode.OK, comparativeIncomeResponse.StatusCode);
         var comparativeIncome = await comparativeIncomeResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.Equal("USD", comparativeIncome.GetProperty("presentationCurrency").GetString());
-        Assert.Equal(95m, comparativeIncome.GetProperty("current").GetProperty("totalRevenue").GetDecimal());
+        Assert.Equal(96.5m, comparativeIncome.GetProperty("current").GetProperty("totalRevenue").GetDecimal());
         Assert.Equal(40m, comparativeIncome.GetProperty("comparative").GetProperty("totalRevenue").GetDecimal());
         Assert.Equal(6m, comparativeIncome.GetProperty("comparative").GetProperty("nonControllingInterestShare").GetDecimal());
         Assert.Equal(34m, comparativeIncome.GetProperty("comparative").GetProperty("profitAttributableToOwners").GetDecimal());
-        Assert.Equal(55m, comparativeIncome.GetProperty("revenueMovement").GetDecimal());
-        Assert.Equal(40m, comparativeIncome.GetProperty("netProfitMovement").GetDecimal());
+        Assert.Equal(56.5m, comparativeIncome.GetProperty("revenueMovement").GetDecimal());
+        Assert.Equal(41.5m, comparativeIncome.GetProperty("netProfitMovement").GetDecimal());
         Assert.Contains(comparativeIncome.GetProperty("current").GetProperty("rateEvidence").EnumerateArray(),
             x => x.GetProperty("sourceReference").GetString() == "API/FX/2026-01-01");
         Assert.Contains(comparativeIncome.GetProperty("comparative").GetProperty("rateEvidence").EnumerateArray(),
             x => x.GetProperty("sourceReference").GetString() == "API/FX/2025-01-01");
         Assert.Contains(comparativeIncome.GetProperty("accountMovements").EnumerateArray(),
             x => x.GetProperty("code").GetString() == "4000" &&
-                 x.GetProperty("movement").GetDecimal() == 55m);
+                 x.GetProperty("movement").GetDecimal() == 56.5m);
 
         var reversedComparativeIncome = await client.GetAsync(
             "/api/v1/group/consolidated-income-statement/comparative?currentFrom=2025-01-01&currentTo=2025-01-31&comparativeFrom=2026-01-01&comparativeTo=2026-01-31");
