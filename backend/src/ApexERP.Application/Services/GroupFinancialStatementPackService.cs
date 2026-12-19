@@ -133,8 +133,8 @@ public sealed class GroupFinancialStatementPackService
             closing.GroupPresentationCurrency, ct);
         if (string.IsNullOrWhiteSpace(jurisdictionCode) != string.IsNullOrWhiteSpace(frameworkCode))
             throw new ArgumentException("Both jurisdictionCode and frameworkCode are required when group accounting-policy consistency is requested.");
-        var qualitativeDisclosureChecklist = BuildQualitativeDisclosureChecklist(
-            parentCompanyId, notes, frameworkCode, jurisdictionCode);
+        var qualitativeDisclosureChecklist = await BuildQualitativeDisclosureChecklistAsync(
+            parentCompanyId, notes, frameworkCode, jurisdictionCode, ct);
 
         GroupAccountingPolicyConsistencyReport? accountingPolicyConsistency = null;
         if (!string.IsNullOrWhiteSpace(jurisdictionCode) && !string.IsNullOrWhiteSpace(frameworkCode))
@@ -208,8 +208,9 @@ public sealed class GroupFinancialStatementPackService
         };
     }
 
-    private static IReadOnlyList<GroupQualitativeDisclosureChecklistLine> BuildQualitativeDisclosureChecklist(
-        Guid parentCompanyId, GroupNotesDisclosureResult notes, string? frameworkCode, string? jurisdictionCode)
+    private async Task<IReadOnlyList<GroupQualitativeDisclosureChecklistLine>> BuildQualitativeDisclosureChecklistAsync(
+        Guid parentCompanyId, GroupNotesDisclosureResult notes, string? frameworkCode, string? jurisdictionCode,
+        CancellationToken ct)
     {
         var normalizedJurisdiction = string.IsNullOrWhiteSpace(jurisdictionCode)
             ? null
@@ -217,22 +218,22 @@ public sealed class GroupFinancialStatementPackService
         var normalizedFramework = string.IsNullOrWhiteSpace(frameworkCode)
             ? null
             : frameworkCode.Trim().ToUpperInvariant().Replace('-', '_').Replace(' ', '_');
-        bool IsApplicableFrameworkTemplate(string code)
+        bool IsApplicableFrameworkTemplate(string code, string? applicableFramework, string? applicableJurisdiction)
         {
-            if (normalizedFramework == null) return true;
-            if (code == "PAAB-ADOPTION-REGISTER") return normalizedJurisdiction == "ZW";
+            if (applicableFramework == null) return true;
+            if (code == "PAAB-ADOPTION-REGISTER") return applicableJurisdiction == "ZW";
             if (code.StartsWith("GROUP-IFRS-SME", StringComparison.Ordinal) ||
                 code.StartsWith("IFRS-SME", StringComparison.Ordinal))
-                return normalizedFramework == "IFRS_FOR_SME";
+                return applicableFramework == "IFRS_FOR_SME";
             if (code.StartsWith("GROUP-IFRS", StringComparison.Ordinal) ||
                 code.StartsWith("IFRS-", StringComparison.Ordinal) || code.StartsWith("IAS-", StringComparison.Ordinal))
-                return normalizedFramework == "IFRS";
+                return applicableFramework == "IFRS";
             if (code.StartsWith("US-GAAP-", StringComparison.Ordinal) || code.StartsWith("GROUP-US-GAAP-", StringComparison.Ordinal))
-                return normalizedFramework == "US_GAAP";
+                return applicableFramework == "US_GAAP";
             if (code is "IPSAS-CASH-BASIS-PACK" or "GROUP-IPSAS-CASH-BASIS")
-                return normalizedFramework == "IPSAS_CASH";
+                return applicableFramework == "IPSAS_CASH";
             if (code.StartsWith("IPSAS-", StringComparison.Ordinal) || code.StartsWith("GROUP-IPSAS-", StringComparison.Ordinal))
-                return normalizedFramework == "IPSAS_ACCRUAL";
+                return applicableFramework == "IPSAS_ACCRUAL";
             return true;
         }
         var entityTemplates = new (string Code, string Title, bool Required, string Applicability)[]
@@ -289,7 +290,6 @@ public sealed class GroupFinancialStatementPackService
             ("IPSAS-39-EMPLOYEE-BENEFITS", "IPSAS 39 employee benefits and actuarial disclosures", false, "IPSAS entities: assess defined benefit, multi-employer and other long-term employee obligations"),
             ("IPSAS-45-PPE", "IPSAS 45 property, plant and equipment", false, "IPSAS entities: assess asset classes, heritage/specialised assets, measurement and reconciliation")
         };
-        entityTemplates = entityTemplates.Where(template => IsApplicableFrameworkTemplate(template.Code)).ToArray();
         var groupTemplates = new (string Code, string Title, bool Required, string Applicability)[]
         {
             ("GROUP-COMPOSITION", "Group structure, controlled entities and changes in composition", true, "Required for every consolidated group"),
@@ -306,18 +306,56 @@ public sealed class GroupFinancialStatementPackService
             ("GROUP-IPSAS35-36-37", "IPSAS 35/36/37 controlled entities, associates and joint arrangements", false, "IPSAS groups: assess control, investment entities, associates and joint arrangements"),
             ("GROUP-IPSAS-CASH-BASIS", "IPSAS cash-basis controlled entities and third-party payments", false, "IPSAS cash-basis groups: assess controlled entities, cash receipts/payments, third-party payments and required notes")
         };
-        groupTemplates = groupTemplates.Where(template => IsApplicableFrameworkTemplate(template.Code)).ToArray();
+        groupTemplates = groupTemplates.Where(template => IsApplicableFrameworkTemplate(template.Code, normalizedFramework, normalizedJurisdiction)).ToArray();
+        var entityIds = notes.EntitySchedules.Select(x => x.CompanyId).Distinct().ToArray();
+        var entityProfiles = new Dictionary<Guid, (string Jurisdiction, string Framework)>();
+        using (_db.CrossTenantScope())
+        {
+            var rootTenantId = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.Id == parentCompanyId).Select(x => x.TenantId).SingleOrDefaultAsync(ct);
+            if (rootTenantId.HasValue)
+            {
+                var rows = await _db.TenantJurisdictions.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.TenantId == rootTenantId.Value && x.CompanyId.HasValue &&
+                        entityIds.Contains(x.CompanyId.Value))
+                    .OrderByDescending(x => x.IsPrimary).ThenBy(x => x.CountryCode)
+                    .ToListAsync(ct);
+                foreach (var group in rows.GroupBy(x => x.CompanyId!.Value))
+                {
+                    var selected = group.First();
+                    entityProfiles[group.Key] = (
+                        selected.CountryCode.Trim().ToUpperInvariant(),
+                        selected.ReportingFramework.Trim().ToUpperInvariant().Replace('-', '_').Replace(' ', '_'));
+                }
+            }
+        }
+        var legacyProfileMode = entityProfiles.Count == 0;
         var result = new List<GroupQualitativeDisclosureChecklistLine>();
         foreach (var entity in notes.EntitySchedules)
         {
-            foreach (var template in entityTemplates)
+            var hasEntityProfile = entityProfiles.TryGetValue(entity.CompanyId, out var entityProfile);
+            var entityFramework = hasEntityProfile ? entityProfile.Framework :
+                legacyProfileMode ? normalizedFramework : null;
+            var entityJurisdiction = hasEntityProfile ? entityProfile.Jurisdiction :
+                legacyProfileMode ? normalizedJurisdiction : null;
+            var applicableEntityTemplates = entityTemplates.Where(template =>
+                IsApplicableFrameworkTemplate(template.Code, entityFramework, entityJurisdiction)).ToArray();
+            foreach (var template in applicableEntityTemplates)
             {
                 var note = entity.Notes.OtherDisclosures.FirstOrDefault(x =>
                     x.NoteTitle.StartsWith($"[{template.Code}]", StringComparison.OrdinalIgnoreCase) &&
                     !string.IsNullOrWhiteSpace(x.NoteBody));
                 var notApplicable = note != null &&
                     note.NoteBody.TrimStart().StartsWith("Not applicable:", StringComparison.OrdinalIgnoreCase);
-                var status = note == null ? (template.Required ? "Missing" : "Applicability review required")
+                var frameworkSpecific = template.Code == "PAAB-ADOPTION-REGISTER" ||
+                    template.Code.StartsWith("IFRS-", StringComparison.Ordinal) ||
+                    template.Code.StartsWith("IAS-", StringComparison.Ordinal) ||
+                    template.Code.StartsWith("IFRS-SME-", StringComparison.Ordinal) ||
+                    template.Code.StartsWith("US-GAAP-", StringComparison.Ordinal) ||
+                    template.Code.StartsWith("IPSAS-", StringComparison.Ordinal);
+                var status = !hasEntityProfile && !legacyProfileMode && frameworkSpecific
+                    ? "Jurisdiction/framework configuration required"
+                    : note == null ? (template.Required ? "Missing" : "Applicability review required")
                     : notApplicable ? "Not applicable — rationale recorded" : "Provided — management review required";
                 result.Add(new GroupQualitativeDisclosureChecklistLine(entity.CompanyId, entity.CompanyName,
                     "Entity", template.Code, template.Title, template.Required, template.Applicability,
