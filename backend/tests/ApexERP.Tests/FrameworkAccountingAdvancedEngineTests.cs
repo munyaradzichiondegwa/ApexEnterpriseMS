@@ -96,6 +96,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             GovernmentGrantScope: "government-grant",
             GovernmentGrantScopeEvidenceReference: "GOVERNMENT-GRANT-SCOPE-MEMO",
             GrantProbabilityAssessmentEvidenceReference: "ASC832-PROBABILITY-ASSESSMENT",
+            Asc832ProbableComplianceWithConditions: true, Asc832ProbableGrantReceipt: true,
+            Asc832ProbableComplianceEvidenceReference: "ASC832-COMPLIANCE-PROBABLE",
+            Asc832ProbableReceiptEvidenceReference: "ASC832-RECEIPT-PROBABLE",
             GrantRelatedAssetCostsIncurredThisPeriod: 1000m,
             GrantRelatedAssetCostEvidenceReference: "ASC832-ASSET-COST-REGISTER");
 
@@ -169,6 +172,62 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2028, 12, 31),
                 early with { FinancialStatementsNotYetIssued = false }));
+    }
+
+    [Fact]
+    public void ASC832_forgivable_loan_is_treated_as_a_grant_only_when_forgiveness_is_probable()
+    {
+        var rule = Policy("US_GAAP", "government-grants-transfers", "us-gaap.grants.asc832.business-entity");
+        var input = Asc832BusinessGrantInput() with
+        {
+            GovernmentGrantScope = "forgivable-loan",
+            ForgivableLoanEvidenceReference = "GOVERNMENT-FORGIVENESS-TERMS",
+            GrantNature = "income", AssetCost = 0m, AssetUsefulLifeMonths = 0
+        };
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2029, 12, 31), input);
+        Assert.Equal(300m, result.RecognisedAmount);
+        Assert.Contains("GOVERNMENT-FORGIVENESS-TERMS", result.DisclosureScheduleJson);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2029, 12, 31),
+                input with { ForgivableLoanEvidenceReference = null }));
+    }
+
+    [Fact]
+    public void ASC832_requires_separate_probability_of_compliance_and_receipt()
+    {
+        var rule = Policy("US_GAAP", "government-grants-transfers", "us-gaap.grants.asc832.business-entity");
+        var input = Asc832BusinessGrantInput() with
+        {
+            GrantNature = "income", AssetCost = 0m, AssetUsefulLifeMonths = 0,
+            Asc832ProbableComplianceWithConditions = false
+        };
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2029, 12, 31), input);
+        Assert.Equal(0m, result.RecognisedAmount);
+        Assert.Equal(500m, result.CarryingAmount);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2029, 12, 31),
+                input with { GrantReceivableRecognisedThisPeriod = 100m,
+                    GrantReceivableEvidenceReference = "ASC832-AR-RECEIVABLE",
+                    GrantReceivableReconciledToArGl = true }));
+    }
+
+    [Fact]
+    public void ASC832_modified_retrospective_transition_requires_reconciled_adjustments()
+    {
+        var rule = Policy("US_GAAP", "government-grants-transfers", "us-gaap.grants.asc832.business-entity");
+        var input = Asc832BusinessGrantInput() with
+        {
+            GrantNature = "income", AssetCost = 0m, AssetUsefulLifeMonths = 0,
+            Asc832TransitionMethod = "modified-retrospective"
+        };
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2029, 12, 31), input));
+        var reconciled = input with
+        {
+            Asc832TransitionReconciliationComplete = true,
+            Asc832TransitionAdjustmentEvidenceReference = "ASC832-OPENING-RETAINED-EARNINGS-RECONCILIATION"
+        };
+        Assert.True(FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2029, 12, 31), reconciled).Complete);
     }
 
     [Fact]
