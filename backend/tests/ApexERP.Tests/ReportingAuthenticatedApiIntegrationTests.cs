@@ -78,6 +78,10 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var parentCashId = Guid.NewGuid();
         var parentEquityId = Guid.NewGuid();
         var parentRevenueId = Guid.NewGuid();
+        var parentProjectExpenseId = Guid.NewGuid();
+        var parentProjectId = Guid.NewGuid();
+        var parentGrantId = Guid.NewGuid();
+        var parentDonorId = Guid.NewGuid();
         var subsidiaryCashId = Guid.NewGuid();
         var subsidiaryNonCashAssetSameCodeId = Guid.NewGuid();
         var subsidiaryEquityId = Guid.NewGuid();
@@ -156,6 +160,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new GlAccount { Id = parentCashId, CompanyId = parentId, Code = "1000", Name = "Parent cash", Type = GlAccountType.Asset, Currency = "USD", CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
                 new GlAccount { Id = parentEquityId, CompanyId = parentId, Code = "3000", Name = "Parent capital", Type = GlAccountType.Equity, Currency = "USD" },
                 new GlAccount { Id = parentRevenueId, CompanyId = parentId, Code = "4000", Name = "Parent revenue", Type = GlAccountType.Income, Currency = "USD", CashFlowCategory = CashFlowCategory.Operating },
+                new GlAccount { Id = parentProjectExpenseId, CompanyId = parentId, Code = "6200", Name = "Project and grant expenditure", Type = GlAccountType.Expense, Currency = "USD", CashFlowCategory = CashFlowCategory.Operating },
                 new GlAccount { Id = subsidiaryCashId, CompanyId = subsidiaryId, Code = "1001", Name = "Subsidiary cash", Type = GlAccountType.Asset, Currency = "EUR", CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
                 new GlAccount { Id = subsidiaryNonCashAssetSameCodeId, CompanyId = subsidiaryId, Code = "1000", Name = "Subsidiary non-cash receivable sharing parent cash code", Type = GlAccountType.Asset, Currency = "EUR" },
                 new GlAccount { Id = subsidiaryEquityId, CompanyId = subsidiaryId, Code = "3000", Name = "Subsidiary capital", Type = GlAccountType.Equity, Currency = "EUR" },
@@ -170,6 +175,51 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new GlAccount { Id = subsidiaryRevaluationReserveId, CompanyId = subsidiaryId, Code = "3200", Name = "Revaluation surplus reserve", Type = GlAccountType.Equity, Currency = "EUR" },
                 new GlAccount { Id = parentIntercompanyReceivableId, CompanyId = parentId, Code = "1500", Name = "Due from group entity", Type = GlAccountType.Asset, Currency = "USD", CashFlowCategory = CashFlowCategory.Investing },
                 new GlAccount { Id = subsidiaryIntercompanyPayableId, CompanyId = subsidiaryId, Code = "2500", Name = "Due to group entity", Type = GlAccountType.Liability, Currency = "EUR", CashFlowCategory = CashFlowCategory.Investing });
+            seed.Customers.Add(new Customer
+            {
+                Id = parentDonorId, CompanyId = parentId, Code = "DONOR-REPORT-01",
+                Name = "Reporting integration donor", Currency = "USD", IsActive = true
+            });
+            seed.Grants.Add(new Grant
+            {
+                Id = parentGrantId, CompanyId = parentId, GrantNo = "GR-REPORT-01",
+                Title = "Management dashboard grant", DonorCustomerId = parentDonorId,
+                AwardAmount = 1000m, Currency = "USD", StartDate = new DateTime(2026, 1, 1),
+                EndDate = new DateTime(2026, 12, 31), IndirectCostRatePct = 0m,
+                RestrictionsJson = "{}", EnforceRestriction = true, Status = GrantStatus.Active
+            });
+            seed.GrantBudgetLines.AddRange(
+                new GrantBudgetLine { Id = Guid.NewGuid(), GrantId = parentGrantId, GlAccountId = parentProjectExpenseId, PeriodYear = 2026, PeriodMonth = 1, BudgetAmount = 100m },
+                new GrantBudgetLine { Id = Guid.NewGuid(), GrantId = parentGrantId, GlAccountId = parentProjectExpenseId, PeriodYear = 2026, PeriodMonth = 2, BudgetAmount = 150m },
+                new GrantBudgetLine { Id = Guid.NewGuid(), GrantId = parentGrantId, GlAccountId = parentProjectExpenseId, PeriodYear = 2026, PeriodMonth = 3, BudgetAmount = 150m });
+            seed.Projects.Add(new Project
+            {
+                Id = parentProjectId, CompanyId = parentId, ProjectNo = "PRJ-REPORT-01",
+                Name = "Management dashboard project", ManagerId = userId,
+                StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31),
+                Budget = 500m, Status = ProjectStatus.Completed
+            });
+            var projectGrantActual = new JournalEntry
+            {
+                CompanyId = parentId, EntryNo = "P-2026-GRANT-PROJECT-ACTUAL",
+                Description = "Tagged project and grant actual for dashboard acceptance",
+                EntryDate = new DateTime(2026, 1, 15), PeriodId = parentPeriod2026,
+                Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            seed.JournalEntries.Add(projectGrantActual);
+            seed.JournalLines.AddRange(
+                new JournalLine
+                {
+                    JournalEntryId = projectGrantActual.Id, GlAccountId = parentProjectExpenseId,
+                    Debit = 50m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 50m,
+                    ProjectId = parentProjectId, GrantId = parentGrantId
+                },
+                new JournalLine
+                {
+                    JournalEntryId = projectGrantActual.Id, GlAccountId = parentCashId,
+                    Credit = 50m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 50m
+                });
+
             seed.AssetCategories.Add(new AssetCategory
             {
                 Id = subsidiaryAssetCategoryId, CompanyId = subsidiaryId, Name = "Equipment",
@@ -1001,6 +1051,25 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Contains("cost-centre", supportedDrilldowns);
         Assert.Contains("project", supportedDrilldowns);
         Assert.Contains("grant", supportedDrilldowns);
+
+        var dashboardMultiBudgetResponse = await client.PostAsJsonAsync(
+            $"/api/v1/reports/management-dashboard?from=2026-01-01&to=2026-01-31&compareFrom=2025-01-01&compareTo=2025-01-31&grantId={parentGrantId}&projectId={parentProjectId}",
+            new
+            {
+                asOfDate = new DateTime(2026, 1, 31),
+                horizonMonths = 2,
+                grantId = parentGrantId,
+                scenarios = new[] { new { name = "Base", monthlyRevenueGrowthPercent = 0m, monthlyExpenseGrowthPercent = 0m } }
+            });
+        Assert.Equal(HttpStatusCode.OK, dashboardMultiBudgetResponse.StatusCode);
+        var multiBudgetDashboard = await dashboardMultiBudgetResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal("grant", multiBudgetDashboard.GetProperty("scenarioAnalysis").GetProperty("actualsScope").GetString());
+        Assert.Equal("grant", multiBudgetDashboard.GetProperty("approvedGrantBudget").GetProperty("scope").GetString());
+        Assert.Equal(100m, multiBudgetDashboard.GetProperty("approvedGrantBudget").GetProperty("totalBudget").GetDecimal());
+        Assert.Equal(500m, multiBudgetDashboard.GetProperty("projectGlBridge").GetProperty("projectBudget").GetDecimal());
+        Assert.Equal(50m, multiBudgetDashboard.GetProperty("projectGlBridge").GetProperty("postedExpense").GetDecimal());
+        Assert.True(multiBudgetDashboard.GetProperty("scenarioGrantBudgetComparison").GetProperty("isComparable").GetBoolean());
+        Assert.Equal("grant", multiBudgetDashboard.GetProperty("scenarioGrantBudgetComparison").GetProperty("scope").GetString());
 
         var dashboardConflictingBudgetScopes = await client.PostAsJsonAsync(
             "/api/v1/reports/management-dashboard?from=2026-01-01&to=2026-01-31&compareFrom=2025-01-01&compareTo=2025-01-31&grantId=11111111-1111-1111-1111-111111111111&projectId=22222222-2222-2222-2222-222222222222",
