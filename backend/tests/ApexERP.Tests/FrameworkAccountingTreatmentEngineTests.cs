@@ -1040,11 +1040,16 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         }
     }
 
+    public static IEnumerable<object[]> BorrowingCostCases => new[]
+    {
+        new object[] { "IFRS", "ifrs.borrowing-costs.ias23.qualifying-asset", 100 },
+        new object[] { "IFRS_FOR_SME", "ifrs-sme.borrowing-costs.section25.expense", 0 },
+        new object[] { "US_GAAP", "us-gaap.borrowing-costs.asc835-20.qualifying-asset", 100 },
+        new object[] { "IPSAS_ACCRUAL", "ipsas.borrowing-costs.ipsas5.qualifying-asset", 100 }
+    };
+
     [Theory]
-    [InlineData("IFRS", "ifrs.borrowing-costs.ias23.qualifying-asset", 100)]
-    [InlineData("IFRS_FOR_SME", "ifrs-sme.borrowing-costs.section25.expense", 0)]
-    [InlineData("US_GAAP", "us-gaap.borrowing-costs.asc835-20.qualifying-asset", 100)]
-    [InlineData("IPSAS_ACCRUAL", "ipsas.borrowing-costs.ipsas5.qualifying-asset", 100)]
+    [MemberData(nameof(BorrowingCostCases))]
     public void Borrowing_costs_follow_framework_specific_qualifying_asset_capitalisation(
         string framework, string treatmentCode, int expectedCapitalised)
     {
