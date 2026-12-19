@@ -2009,4 +2009,35 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                 input with { CashBalancesReconciled = false }));
     }
 
+
+    [Theory]
+    [InlineData("IFRS", "ifrs-sme.grants.section24.recipient")]
+    [InlineData("IFRS_FOR_SME", "ifrs.grants.ias20.recipient")]
+    [InlineData("US_GAAP", "ipsas.grants.ipsas47-recipient")]
+    [InlineData("IPSAS_ACCRUAL", "us-gaap.contributions.asc958-605.nfp-recipient")]
+    public void Every_framework_rejects_another_frameworks_grant_treatment_code(
+        string framework, string foreignTreatmentCode)
+    {
+        var policy = Policy(framework, "government-grants-transfers", foreignTreatmentCode);
+        Assert.False(FrameworkAccountingAdvancedEngine.IsSupported(
+            framework, "government-grants-transfers", foreignTreatmentCode));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(policy, new DateTime(2026, 12, 31), new object()));
+    }
+
+    [Theory]
+    [InlineData("IFRS", "ifrs.grants.ias20.recipient")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.grants.section24.recipient")]
+    [InlineData("US_GAAP", "us-gaap.grants.asc832.business-entity")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.grants.ipsas47-recipient")]
+    public void Grant_disclosure_execution_is_rejected_when_policy_is_not_effective_on_reporting_date(
+        string framework, string treatmentCode)
+    {
+        var policy = Policy(framework, "government-grants-transfers", treatmentCode) with
+        {
+            EffectiveFrom = new DateTime(2027, 1, 1)
+        };
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(policy, new DateTime(2026, 12, 31), new object()));
+    }
 }
