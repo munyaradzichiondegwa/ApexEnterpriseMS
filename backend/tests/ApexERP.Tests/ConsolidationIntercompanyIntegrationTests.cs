@@ -502,7 +502,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             x.Contains("Framework-specific consolidated note matrices", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "IPSAS-BUDGET-COMPARISON");
         Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "IFRS-18-PRESENTATION-MPM");
-        Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "US-GAAP-REVENUE");
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "US-GAAP-606-842-REVENUE-LEASES");
 
         var revaluations = pack.Notes.TranslatedAmounts
             .Where(x => x.CompanyId == group.CompanyAId && x.Schedule == "PPE revaluation movement").ToList();
