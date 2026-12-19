@@ -167,7 +167,38 @@ public sealed record FrameworkAccountingEngineInput(
     decimal? EmployeeBenefitOpeningAssetCeiling = null,
     decimal? EmployeeBenefitAssetCeilingRemeasurement = null,
     DateTime EmployeeBenefitReportingPeriodStart = default,
-    IReadOnlyList<EmployeeBenefitNetPositionMovement>? EmployeeBenefitNetPositionMovements = null);
+    IReadOnlyList<EmployeeBenefitNetPositionMovement>? EmployeeBenefitNetPositionMovements = null,
+    string? IntangibleAcquisitionType = null,
+    bool IntangibleIdentifiable = false,
+    bool IntangibleControl = false,
+    bool IntangibleFutureBenefitsOrServicePotentialProbable = false,
+    bool IntangibleCostReliablyMeasurable = false,
+    bool IntangibleDevelopmentCriteriaMet = false,
+    string? IntangibleDevelopmentEvidenceReference = null,
+    bool IntangibleSoftwareTechnologicalFeasibilityReached = false,
+    bool IntangibleSoftwareApplicationDevelopmentStage = false,
+    int IntangibleUsefulLifeMonths = 0,
+    bool IntangibleIndefiniteUsefulLife = false,
+    int IntangibleElapsedMonths = 0,
+    decimal IntangibleResidualValue = 0m,
+    decimal IntangibleAccumulatedAmortisation = 0m,
+    decimal IntangibleImpairmentLoss = 0m,
+    string? IntangibleAmortisationMethod = null,
+    bool IntangibleAnnualImpairmentAssessmentComplete = false,
+    string? IntangibleEvidenceReference = null,
+    string? InvestmentPropertyModel = null,
+    bool InvestmentPropertyHeldForRentalOrCapitalAppreciation = false,
+    bool InvestmentPropertyControlObtained = false,
+    bool InvestmentPropertyCostReliablyMeasurable = false,
+    decimal? InvestmentPropertyFairValue = null,
+    decimal InvestmentPropertyAccumulatedDepreciation = 0m,
+    decimal InvestmentPropertyImpairmentLoss = 0m,
+    int InvestmentPropertyUsefulLifeMonths = 0,
+    int InvestmentPropertyElapsedMonths = 0,
+    decimal InvestmentPropertyResidualValue = 0m,
+    bool InvestmentPropertyValuationIndependentlyReviewed = false,
+    string? InvestmentPropertyValuationEvidenceReference = null,
+    bool InvestmentPropertyUsGaapRealEstateEntityEligible = false);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -202,6 +233,22 @@ public sealed record FrameworkAccountingExecutionResult(
 /// </summary>
 public static class FrameworkAccountingTreatmentEngine
 {
+    private static readonly HashSet<string> IntangibleTreatments = new(StringComparer.Ordinal)
+    {
+        "ifrs.intangible.ias38.cost-model",
+        "ifrs-sme.intangible.section18.cost-model",
+        "us-gaap.intangible.asc350.acquired-and-software",
+        "ipsas.intangible.ipsas31.cost-model"
+    };
+
+    private static readonly HashSet<string> InvestmentPropertyTreatments = new(StringComparer.Ordinal)
+    {
+        "ifrs.investment-property.ias40.model",
+        "ifrs-sme.investment-property.section16.model",
+        "us-gaap.investment-property.asc970.real-estate-entity",
+        "ipsas.investment-property.ipsas16.model"
+    };
+
     private static readonly HashSet<string> InventoryTreatments = new(StringComparer.Ordinal)
     {
         "ifrs.inventory.lower-cost-nrv",
@@ -260,6 +307,16 @@ public static class FrameworkAccountingTreatmentEngine
     };
 
     public static bool IsSupported(string framework, string topic, string treatmentCode) =>
+        topic == "intangible-assets" && IntangibleTreatments.Contains(treatmentCode) &&
+            ((framework == "IFRS" && treatmentCode == "ifrs.intangible.ias38.cost-model") ||
+             (framework == "IFRS_FOR_SME" && treatmentCode == "ifrs-sme.intangible.section18.cost-model") ||
+             (framework == "US_GAAP" && treatmentCode == "us-gaap.intangible.asc350.acquired-and-software") ||
+             (framework == "IPSAS_ACCRUAL" && treatmentCode == "ipsas.intangible.ipsas31.cost-model")) ||
+        topic == "investment-property" && InvestmentPropertyTreatments.Contains(treatmentCode) &&
+            ((framework == "IFRS" && treatmentCode == "ifrs.investment-property.ias40.model") ||
+             (framework == "IFRS_FOR_SME" && treatmentCode == "ifrs-sme.investment-property.section16.model") ||
+             (framework == "US_GAAP" && treatmentCode == "us-gaap.investment-property.asc970.real-estate-entity") ||
+             (framework == "IPSAS_ACCRUAL" && treatmentCode == "ipsas.investment-property.ipsas16.model")) ||
         topic == "inventory" && InventoryTreatments.Contains(treatmentCode) &&
             ((framework == "IFRS" && treatmentCode.StartsWith("ifrs.", StringComparison.Ordinal)) ||
              (framework == "IFRS_FOR_SME" && treatmentCode.StartsWith("ifrs-sme.", StringComparison.Ordinal)) ||
@@ -327,7 +384,157 @@ public static class FrameworkAccountingTreatmentEngine
         var presentation = string.Empty;
         object disclosure;
 
-        if (rule.TopicCode == "inventory")
+        if (rule.TopicCode == "intangible-assets")
+        {
+            var acquisitionType = input.IntangibleAcquisitionType?.Trim().ToLowerInvariant();
+            var allowedTypes = new HashSet<string>(StringComparer.Ordinal)
+            {
+                "separately-acquired", "business-combination", "internally-generated-research",
+                "internally-generated-development", "internal-use-software", "software-to-be-sold"
+            };
+            if (acquisitionType == null || !allowedTypes.Contains(acquisitionType) ||
+                input.IntangibleUsefulLifeMonths < 0 || input.IntangibleElapsedMonths < 0 ||
+                input.IntangibleAccumulatedAmortisation < 0m || input.IntangibleImpairmentLoss < 0m ||
+                input.IntangibleResidualValue < 0m || input.IntangibleResidualValue > input.Cost ||
+                input.IntangibleAccumulatedAmortisation + input.IntangibleImpairmentLoss > input.Cost ||
+                string.IsNullOrWhiteSpace(input.IntangibleEvidenceReference))
+                throw new InvalidOperationException("Intangible accounting requires an identified acquisition/development route, valid useful-life and carrying-value inputs, and source evidence.");
+            if (input.IntangibleIndefiniteUsefulLife && input.IntangibleUsefulLifeMonths != 0 ||
+                !input.IntangibleIndefiniteUsefulLife && input.IntangibleUsefulLifeMonths <= 0 ||
+                input.IntangibleElapsedMonths > input.IntangibleUsefulLifeMonths && !input.IntangibleIndefiniteUsefulLife)
+                throw new InvalidOperationException("A finite intangible useful life must be positive with elapsed months within that life; an indefinite life must not carry a finite amortisation term.");
+            var isResearch = acquisitionType == "internally-generated-research";
+            var isDevelopment = acquisitionType == "internally-generated-development";
+            var isSoftware = acquisitionType is "internal-use-software" or "software-to-be-sold";
+            var developmentEligible = false;
+            if (rule.FrameworkCode == "IFRS" || rule.FrameworkCode == "IPSAS_ACCRUAL")
+                developmentEligible = isDevelopment && input.IntangibleDevelopmentCriteriaMet &&
+                    !string.IsNullOrWhiteSpace(input.IntangibleDevelopmentEvidenceReference);
+            else if (rule.FrameworkCode == "US_GAAP")
+                developmentEligible = acquisitionType == "internal-use-software"
+                    ? input.IntangibleSoftwareApplicationDevelopmentStage
+                    : acquisitionType == "software-to-be-sold" && input.IntangibleSoftwareTechnologicalFeasibilityReached;
+            // IFRS for SMEs Section 18 expenses internally generated research and development.
+            var acquired = acquisitionType is "separately-acquired" or "business-combination";
+            var recognised = input.IntangibleIdentifiable && input.IntangibleControl &&
+                input.IntangibleFutureBenefitsOrServicePotentialProbable && input.IntangibleCostReliablyMeasurable &&
+                (acquired || developmentEligible);
+            if (isResearch || (isDevelopment && !developmentEligible) ||
+                (isSoftware && rule.FrameworkCode != "US_GAAP" && !acquired))
+                recognised = false;
+            if (rule.FrameworkCode == "US_GAAP" && isSoftware &&
+                string.IsNullOrWhiteSpace(input.IntangibleDevelopmentEvidenceReference))
+                throw new InvalidOperationException("US GAAP software capitalization requires stage-specific technological-feasibility or application-development evidence.");
+            if (input.IntangibleIndefiniteUsefulLife && !input.IntangibleAnnualImpairmentAssessmentComplete)
+                throw new InvalidOperationException("An indefinite-lived intangible requires a documented annual impairment assessment before a complete carrying amount can be reported.");
+            if (recognised && !input.IntangibleIndefiniteUsefulLife &&
+                !string.Equals(input.IntangibleAmortisationMethod, "straight-line", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("This executable intangible treatment supports only an evidenced straight-line finite-life amortisation schedule; other methods require a separately validated treatment.");
+            if (recognised && input.IntangibleResidualValue > 0m &&
+                string.IsNullOrWhiteSpace(input.IntangibleDevelopmentEvidenceReference))
+                throw new InvalidOperationException("A non-zero intangible residual value requires specific evidence of the residual-value basis.");
+            if (recognised)
+            {
+                var amortisation = input.IntangibleIndefiniteUsefulLife ? 0m :
+                    Math.Round((input.Cost - input.IntangibleResidualValue) *
+                        Math.Min(input.IntangibleElapsedMonths, input.IntangibleUsefulLifeMonths) /
+                        input.IntangibleUsefulLifeMonths, scale, MidpointRounding.AwayFromZero);
+                depreciation = amortisation;
+                impairment = Math.Round(input.IntangibleImpairmentLoss, scale, MidpointRounding.AwayFromZero);
+                carryingAmount = Math.Max(input.IntangibleResidualValue,
+                    Math.Round(input.Cost - input.IntangibleAccumulatedAmortisation - amortisation - impairment,
+                        scale, MidpointRounding.AwayFromZero));
+                recognisedAmount = input.Cost;
+            }
+            presentation = "Non-current assets — identifiable intangible assets";
+            recognitionBasis = rule.FrameworkCode == "IFRS_FOR_SME"
+                ? "Separately acquired and business-combination intangible assets are recognised when identifiable, controlled, probable to generate benefits and reliably measurable; internally generated research and development expenditure is expensed under the selected Section 18 policy."
+                : rule.FrameworkCode == "US_GAAP"
+                    ? "Acquired identifiable intangibles are recognised at the applicable acquisition measurement; internal research and development is expensed except qualifying software costs after the evidenced technological-feasibility or application-development threshold."
+                    : "An identifiable controlled intangible is recognised when future economic benefits or service potential are probable and cost is reliably measurable; internally generated research is expensed and development is capitalised only when all approved recognition criteria are evidenced.";
+            disclosure = new
+            {
+                topic = "intangible-assets",
+                currency = input.Currency.Trim().ToUpperInvariant(),
+                acquisitionType,
+                recognition = new { recognised, identifiable = input.IntangibleIdentifiable, control = input.IntangibleControl,
+                    benefitsOrServicePotentialProbable = input.IntangibleFutureBenefitsOrServicePotentialProbable,
+                    costReliablyMeasurable = input.IntangibleCostReliablyMeasurable,
+                    developmentCriteriaMet = input.IntangibleDevelopmentCriteriaMet,
+                    softwareTechnologicalFeasibilityReached = input.IntangibleSoftwareTechnologicalFeasibilityReached,
+                    softwareApplicationDevelopmentStage = input.IntangibleSoftwareApplicationDevelopmentStage,
+                    basis = recognitionBasis },
+                measurement = new { model = "cost", grossCost = input.Cost, usefulLifeMonths = input.IntangibleUsefulLifeMonths,
+                    indefiniteUsefulLife = input.IntangibleIndefiniteUsefulLife, amortisationMethod = input.IntangibleAmortisationMethod,
+                    accumulatedAmortisation = input.IntangibleAccumulatedAmortisation, periodAmortisation = depreciation,
+                    impairmentLoss = impairment, residualValue = input.IntangibleResidualValue, carryingAmount },
+                presentation,
+                evidenceReference = input.IntangibleEvidenceReference,
+                developmentEvidenceReference = input.IntangibleDevelopmentEvidenceReference,
+                policyReference = rule.StandardReference, policyEdition = rule.StandardEdition, policyVersion = rule.Version
+            };
+        }
+        else if (rule.TopicCode == "investment-property")
+        {
+            var model = input.InvestmentPropertyModel?.Trim().ToLowerInvariant();
+            if (model is not ("fair-value" or "cost") ||
+                input.InvestmentPropertyAccumulatedDepreciation < 0m || input.InvestmentPropertyImpairmentLoss < 0m ||
+                input.InvestmentPropertyResidualValue < 0m || input.InvestmentPropertyResidualValue > input.Cost ||
+                string.IsNullOrWhiteSpace(input.InvestmentPropertyValuationEvidenceReference))
+                throw new InvalidOperationException("Investment property requires an approved cost or fair-value model, valid accumulated depreciation/impairment inputs and valuation evidence.");
+            if (rule.FrameworkCode == "US_GAAP" && !input.InvestmentPropertyUsGaapRealEstateEntityEligible)
+                throw new InvalidOperationException("The ASC 970 investment-property treatment is limited to qualifying real-estate entities; do not apply an IFRS-style investment-property category to general US GAAP entities.");
+            if (rule.FrameworkCode == "US_GAAP" && model == "fair-value")
+                throw new InvalidOperationException("This ASC 970 treatment uses the applicable cost/depreciation model; fair-value investment-property accounting is not assumed under US GAAP.");
+            if (model == "fair-value" &&
+                (!input.InvestmentPropertyFairValue.HasValue || input.InvestmentPropertyFairValue.Value < 0m ||
+                 !input.InvestmentPropertyValuationIndependentlyReviewed))
+                throw new InvalidOperationException("Fair-value investment property requires a non-negative independently reviewed reporting-date valuation.");
+            if (model == "cost" && (input.InvestmentPropertyUsefulLifeMonths <= 0 ||
+                input.InvestmentPropertyElapsedMonths < 0 ||
+                input.InvestmentPropertyElapsedMonths > input.InvestmentPropertyUsefulLifeMonths))
+                throw new InvalidOperationException("Cost-model investment property requires a positive useful life and elapsed months within that life.");
+            recognised = input.InvestmentPropertyControlObtained &&
+                input.InvestmentPropertyHeldForRentalOrCapitalAppreciation &&
+                input.InvestmentPropertyCostReliablyMeasurable;
+            if (recognised)
+            {
+                if (model == "fair-value")
+                {
+                    carryingAmount = Math.Round(input.InvestmentPropertyFairValue!.Value, scale, MidpointRounding.AwayFromZero);
+                    recognisedAmount = carryingAmount - input.Cost;
+                }
+                else
+                {
+                    depreciation = Math.Round((input.Cost - input.InvestmentPropertyResidualValue) *
+                        input.InvestmentPropertyElapsedMonths / input.InvestmentPropertyUsefulLifeMonths,
+                        scale, MidpointRounding.AwayFromZero);
+                    impairment = Math.Round(input.InvestmentPropertyImpairmentLoss, scale, MidpointRounding.AwayFromZero);
+                    carryingAmount = Math.Max(input.InvestmentPropertyResidualValue,
+                        Math.Round(input.Cost - input.InvestmentPropertyAccumulatedDepreciation - depreciation - impairment,
+                            scale, MidpointRounding.AwayFromZero));
+                    recognisedAmount = input.Cost;
+                }
+            }
+            presentation = "Non-current assets — investment property";
+            recognitionBasis = "Recognise property held to earn rentals or for capital appreciation when the entity controls the property and cost is reliably measurable; owner-occupied property and inventory held for sale are outside this treatment.";
+            disclosure = new
+            {
+                topic = "investment-property", currency = input.Currency.Trim().ToUpperInvariant(),
+                recognition = new { recognised, control = input.InvestmentPropertyControlObtained,
+                    heldForRentalOrCapitalAppreciation = input.InvestmentPropertyHeldForRentalOrCapitalAppreciation,
+                    costReliablyMeasurable = input.InvestmentPropertyCostReliablyMeasurable, basis = recognitionBasis },
+                measurement = new { model, initialCost = input.Cost, fairValue = input.InvestmentPropertyFairValue,
+                    accumulatedDepreciation = input.InvestmentPropertyAccumulatedDepreciation,
+                    periodDepreciation = depreciation, impairmentLoss = impairment,
+                    residualValue = input.InvestmentPropertyResidualValue, carryingAmount },
+                valuationIndependentlyReviewed = input.InvestmentPropertyValuationIndependentlyReviewed,
+                valuationEvidenceReference = input.InvestmentPropertyValuationEvidenceReference,
+                presentation,
+                policyReference = rule.StandardReference, policyEdition = rule.StandardEdition, policyVersion = rule.Version
+            };
+        }
+        else if (rule.TopicCode == "inventory")
         {
             recognised = input.ControlObtained && input.CostReliablyMeasurable;
             recognitionBasis = "Recognise inventory when control has been obtained and cost can be measured reliably; the entity must evidence the applicable framework-specific control and cost conclusions.";
