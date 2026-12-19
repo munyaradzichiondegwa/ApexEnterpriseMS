@@ -540,7 +540,12 @@ namespace ApexERP.Application.Services
                         where invoice.CompanyId == companyId && invoice.Status != InvoiceStatus.Draft &&
                             invoice.Status != InvoiceStatus.Cancelled && invoice.InvoiceDate < endExclusive &&
                             journal.CompanyId == companyId &&
-                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            (journal.Status == JournalStatus.Posted ||
+                             (journal.Status == JournalStatus.Reversed &&
+                              !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                                  reversal.ReversalOfId == journal.Id &&
+                                  reversal.Status == JournalStatus.Posted &&
+                                  reversal.EntryDate < endExclusive))) &&
                             journal.EntryDate < endExclusive
                         select invoice).ToListAsync(ct);
                     var ids = invoices.Select(i => i.Id).ToList();
@@ -549,7 +554,11 @@ namespace ApexERP.Application.Services
                         where payment.CompanyId == companyId && payment.PaymentDate < endExclusive &&
                             journal.CompanyId == companyId &&
                             (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
-                            journal.EntryDate < endExclusive
+                            journal.EntryDate < endExclusive &&
+                            !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                                reversal.ReversalOfId == journal.Id &&
+                                reversal.Status == JournalStatus.Posted &&
+                                reversal.EntryDate < endExclusive)
                         select payment.Id).ToListAsync(ct);
                     var allocs = await _db.ApPaymentAllocations
                         .Where(a => ids.Contains(a.ApInvoiceId) && postedPaymentIds.Contains(a.ApPaymentId))
@@ -570,7 +579,12 @@ namespace ApexERP.Application.Services
                         where invoice.CompanyId == companyId && invoice.Status != InvoiceStatus.Draft &&
                             invoice.Status != InvoiceStatus.Cancelled && invoice.InvoiceDate < endExclusive &&
                             journal.CompanyId == companyId &&
-                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            (journal.Status == JournalStatus.Posted ||
+                             (journal.Status == JournalStatus.Reversed &&
+                              !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                                  reversal.ReversalOfId == journal.Id &&
+                                  reversal.Status == JournalStatus.Posted &&
+                                  reversal.EntryDate < endExclusive))) &&
                             journal.EntryDate < endExclusive
                         select invoice).ToListAsync(ct);
                     var ids = invoices.Select(i => i.Id).ToList();
@@ -579,7 +593,11 @@ namespace ApexERP.Application.Services
                         where receipt.CompanyId == companyId && receipt.ReceiptDate < endExclusive &&
                             journal.CompanyId == companyId &&
                             (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
-                            journal.EntryDate < endExclusive
+                            journal.EntryDate < endExclusive &&
+                            !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                                reversal.ReversalOfId == journal.Id &&
+                                reversal.Status == JournalStatus.Posted &&
+                                reversal.EntryDate < endExclusive)
                         select receipt.Id).ToListAsync(ct);
                     var allocs = await _db.ArReceiptAllocations
                         .Where(a => ids.Contains(a.ArInvoiceId) && postedReceiptIds.Contains(a.ArReceiptId))
