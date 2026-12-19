@@ -842,10 +842,10 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var unpostedSettlementPackResponse = await client.GetAsync(groupPackUrl);
         Assert.Equal(HttpStatusCode.OK, unpostedSettlementPackResponse.StatusCode);
         var unpostedSettlementPack = await unpostedSettlementPackResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
-        Assert.False(unpostedSettlementPack.GetProperty("notes").GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
-        Assert.Contains(unpostedSettlementPack.GetProperty("notes").GetProperty("translationExceptions").EnumerateArray(),
+        Assert.False(unpostedSettlementPack.GetProperty("report").GetProperty("notes").GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
+        Assert.Contains(unpostedSettlementPack.GetProperty("report").GetProperty("notes").GetProperty("translationExceptions").EnumerateArray(),
             x => x.GetString()!.Contains("AR-NOTE-UNPOSTED", StringComparison.Ordinal));
-        Assert.Contains(unpostedSettlementPack.GetProperty("notes").GetProperty("translationExceptions").EnumerateArray(),
+        Assert.Contains(unpostedSettlementPack.GetProperty("report").GetProperty("notes").GetProperty("translationExceptions").EnumerateArray(),
             x => x.GetString()!.Contains("AP-NOTE-UNPOSTED", StringComparison.Ordinal));
 
         // Historical transaction-date translation must select a rate effective on the
@@ -898,7 +898,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var missingRatePackResponse = await client.GetAsync(groupPackUrl);
         Assert.Equal(HttpStatusCode.OK, missingRatePackResponse.StatusCode);
         var missingRatePack = await missingRatePackResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
-        var missingRateNotes = missingRatePack.GetProperty("notes");
+        var missingRateNotes = missingRatePack.GetProperty("report").GetProperty("notes");
         Assert.False(missingRateNotes.GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
         var historicalChf = Assert.Single(missingRateNotes.GetProperty("translatedAmounts").EnumerateArray(),
             x => x.GetProperty("description").GetString() == "Historical-rate group note transaction");
