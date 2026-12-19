@@ -383,7 +383,8 @@ namespace ApexERP.Application.Services
                 {
                     var existingLines = existing.Lines.Where(x => x.GrantId == grantId).ToList();
                     var validExisting = existing.Status == JournalStatus.Posted &&
-                        existing.Source == JournalSource.Manual && existingLines.Count == 2 &&
+                        existing.Source == JournalSource.Manual && existing.Lines.Count == 2 &&
+                        existingLines.Count == 2 &&
                         existingLines.Any(x => x.GlAccountId == indirectCostExpenseAccountId &&
                             x.Debit > 0m && x.Credit == 0m) &&
                         existingLines.Any(x => x.GlAccountId == overheadRecoveryIncomeAccountId &&
