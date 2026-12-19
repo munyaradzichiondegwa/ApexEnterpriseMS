@@ -652,15 +652,19 @@ public sealed class FrameworkAccountingRuleService
         {
             var companyRules = companyIds.OrderBy(id => id).Select(companyId =>
             {
-                var effective = rules.Where(rule => rule.CompanyId == companyId &&
+                var candidates = rules.Where(rule => rule.CompanyId == companyId &&
                         rule.TopicCode == requirement.Code && rule.Status == "Published" &&
                         rule.EffectiveFrom.Date <= asOf &&
                         (!rule.EffectiveTo.HasValue || rule.EffectiveTo.Value.Date >= asOf))
-                    .OrderByDescending(rule => rule.IsLocalOverride)
-                    .ThenByDescending(rule => rule.EffectiveFrom)
-                    .ThenByDescending(rule => rule.Version)
-                    .FirstOrDefault();
-                return (CompanyId: companyId, Rule: effective);
+                    .ToArray();
+                var winningLayer = candidates.Any(rule => rule.IsLocalOverride);
+                var winningCandidates = candidates.Where(rule => rule.IsLocalOverride == winningLayer).ToArray();
+                if (winningCandidates.Length > 1)
+                    return (CompanyId: companyId, Rule: (FrameworkAccountingPolicyRule?)null,
+                        Status: "Ambiguous overlapping published policies");
+                var effective = winningCandidates.SingleOrDefault();
+                return (CompanyId: companyId, Rule: effective,
+                    Status: effective == null ? "Policy configuration required" : "Configured");
             }).ToArray();
 
             var configured = companyRules.Where(item => item.Rule != null).Select(item => item.Rule!).ToArray();
@@ -672,10 +676,10 @@ public sealed class FrameworkAccountingRuleService
                 rule.LocalPronouncementReference, rule.ExecutableTreatmentCode,
                 rule.TreatmentParametersJson
             }, JsonOptions)).Distinct(StringComparer.Ordinal).Count();
-            var complete = configured.Length == companyIds.Count;
+            var complete = companyRules.All(item => item.Rule != null);
             var consistent = complete && signatures == 1;
             var companyStatuses = companyRules.Select(item => item.Rule is null
-                ? new GroupCompanyPolicyStatus(item.CompanyId, "Policy configuration required",
+                ? new GroupCompanyPolicyStatus(item.CompanyId, item.Status,
                     null, null, null, false, null)
                 : new GroupCompanyPolicyStatus(item.CompanyId,
                     consistent ? "Aligned" : "Policy difference requires group accountant assessment",
