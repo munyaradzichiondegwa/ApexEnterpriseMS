@@ -143,6 +143,22 @@ export default function GroupPage() {
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
+  async function resolveGroupPolicyQuery(): Promise<string> {
+    let jurisdiction = policyJurisdiction.trim().toUpperCase();
+    let framework = policyFramework;
+    if (!jurisdiction) {
+      const context = await api.get("/reports/context?asOf=" + (incomeTo || policyAsOf));
+      jurisdiction = String(context.data.jurisdictionCode ?? "").toUpperCase();
+      const configuredFramework = String(context.data.reportingFramework ?? "");
+      if (configuredFramework && configuredFramework !== "Not configured") framework = configuredFramework;
+      if (jurisdiction) setPolicyJurisdiction(jurisdiction);
+      if (framework) setPolicyFramework(framework);
+    }
+    if (!/^[A-Z]{2}$/.test(jurisdiction) || !framework || framework === "Not configured") return "";
+    const query = new URLSearchParams({ jurisdictionCode: jurisdiction, frameworkCode: framework });
+    return "&" + query.toString();
+  }
+
   async function loadGroupStatementPack() {
     if (!incomeFrom || !incomeTo || incomeFrom > incomeTo) {
       setError("Select a valid group statement-pack period.");
@@ -150,8 +166,9 @@ export default function GroupPage() {
     }
     try {
       setError(null);
+      const policyQuery = await resolveGroupPolicyQuery();
       const response = await api.get(
-        `/group/financial-statement-pack?from=${incomeFrom}&to=${incomeTo}`
+        `/group/financial-statement-pack?from=${incomeFrom}&to=${incomeTo}${policyQuery}`
       );
       setGroupStatementPack(response.data.report);
       setGroupStatementPackHash(response.data.reportHash);
@@ -172,8 +189,9 @@ export default function GroupPage() {
     }
     try {
       setError(null);
+      const policyQuery = await resolveGroupPolicyQuery();
       const response = await api.post(
-        `/group/financial-statement-pack/snapshots?from=${incomeFrom}&to=${incomeTo}`
+        `/group/financial-statement-pack/snapshots?from=${incomeFrom}&to=${incomeTo}${policyQuery}`
       );
       setSealedGroupSnapshotHash(response.data.snapshotHash);
       setGroupIssuance(response.data.issuance);
@@ -248,8 +266,9 @@ export default function GroupPage() {
     }
     try {
       setError(null);
+      const policyQuery = await resolveGroupPolicyQuery();
       const response = await api.get(
-        `/group/financial-statement-pack.${format}?from=${incomeFrom}&to=${incomeTo}`,
+        `/group/financial-statement-pack.${format}?from=${incomeFrom}&to=${incomeTo}${policyQuery}`,
         { responseType: "blob" }
       );
       const url = window.URL.createObjectURL(response.data);
