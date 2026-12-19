@@ -256,11 +256,13 @@ public sealed class TaxCompliancePeriodIntegrationTests
         Assert.Contains(vat.Exceptions, x => x.Contains("AP-CROSS-COMPANY-JOURNAL", StringComparison.Ordinal));
         Assert.Equal(16m, vat.InputVat); // 5 active + 7 valid original + 4 original with a non-exact future reversal.
         Assert.Equal(-1m, vat.NetVatPayable);
-        Assert.Equal(2, wht.Count);
-        var activeWht = Assert.Single(wht, x => x.InvoiceNo == "AP-END-DAY");
+        Assert.Equal(2, wht.Lines.Count);
+        Assert.Equal(4, wht.Exceptions.Count);
+        Assert.Contains(wht.Exceptions, x => x.Contains("AP-INVALID-REVERSAL", StringComparison.Ordinal));
+        var activeWht = Assert.Single(wht.Lines, x => x.InvoiceNo == "AP-END-DAY");
         Assert.Equal(10m, activeWht.WhtAmount);
         Assert.Equal(0.1m, activeWht.WhtRate);
-        var originalWht = Assert.Single(wht, x => x.InvoiceNo == "AP-REVERSED");
+        var originalWht = Assert.Single(wht.Lines, x => x.InvoiceNo == "AP-REVERSED");
         Assert.Equal(3m, originalWht.WhtAmount);
         Assert.False(originalWht.IsReversal);
 
@@ -269,7 +271,8 @@ public sealed class TaxCompliancePeriodIntegrationTests
         Assert.Equal(-7m, februaryVat.InputVat);
         var februaryWht = await tax.GenerateWhtReportAsync(companyId,
             new DateTime(2026, 2, 1), new DateTime(2026, 2, 28));
-        var reversalWht = Assert.Single(februaryWht);
+        var reversalWht = Assert.Single(februaryWht.Lines);
+        Assert.Single(februaryWht.Exceptions);
         Assert.Equal("AP-REVERSED", reversalWht.InvoiceNo);
         Assert.Equal(-3m, reversalWht.WhtAmount);
         Assert.True(reversalWht.IsReversal);
