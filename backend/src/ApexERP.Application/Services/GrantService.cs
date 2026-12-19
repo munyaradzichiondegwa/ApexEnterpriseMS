@@ -18,12 +18,15 @@ namespace ApexERP.Application.Services
         private readonly ApexErpDbContext _db;
         private readonly GlPostingService _gl;
         private readonly TaxComplianceService _tax;
+        private readonly FrameworkAccountingRuleService? _frameworkRules;
 
-        public GrantService(ApexErpDbContext db, GlPostingService gl, TaxComplianceService tax)
+        public GrantService(ApexErpDbContext db, GlPostingService gl, TaxComplianceService tax,
+            FrameworkAccountingRuleService? frameworkRules = null)
         {
             _db = db;
             _gl = gl;
             _tax = tax;
+            _frameworkRules = frameworkRules;
         }
 
         public async Task<Grant> CreateGrantAsync(Guid companyId, string grantNo, string title, Guid donorCustomerId,
