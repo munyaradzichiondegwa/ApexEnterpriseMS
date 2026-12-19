@@ -687,6 +687,35 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.False(emptyFieldSchema.Complete);
         Assert.Contains(emptyFieldSchema.Exceptions,
             issue => issue.Contains("unique, non-empty field names"));
+
+        var malformedDisclosureCodesRule = rule with
+        {
+            DisclosureTemplateJson = JsonSerializer.Serialize(new
+            {
+                requiredStatementCodes = statementCodes,
+                requiredDisclosureCodes = new object[] { "framework-specific", 17 }
+            })
+        };
+        var malformedDisclosureCodes = FrameworkAccountingAdvancedEngine.Execute(
+            malformedDisclosureCodesRule, new DateTime(2026, 12, 31), input);
+        Assert.False(malformedDisclosureCodes.Complete);
+        Assert.Contains(malformedDisclosureCodes.Exceptions,
+            issue => issue.Contains("requiredDisclosureCodes must be a non-empty array of non-blank strings"));
+
+        var emptyStatementCodesRule = rule with
+        {
+            DisclosureTemplateJson = JsonSerializer.Serialize(new
+            {
+                requiredStatementCodes = Array.Empty<string>(),
+                requiredDisclosureCodes = disclosureCodes
+            })
+        };
+        var emptyStatementCodes = FrameworkAccountingAdvancedEngine.Execute(
+            emptyStatementCodesRule, new DateTime(2026, 12, 31), input);
+        Assert.False(emptyStatementCodes.Complete);
+        Assert.Contains(emptyStatementCodes.Exceptions,
+            issue => issue.Contains("requiredStatementCodes must be a non-empty array of non-blank strings"));
+
         var mismatchedLine = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
             input with { Lines = StatementLines(framework, statementCodes, 999m, 600m, 400m,
                 100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m) });
