@@ -1752,3 +1752,13 @@ Foreign-currency execution now covers monetary, non-monetary historical-cost, fa
 - [ ] Pass all backend/PostgreSQL, migration/security/recovery, frontend and browser checks on the exact final PR #141 head.
 
 These items are implementation increments. PR #141 remains open/unmerged until the remaining accounting and verification gates are satisfied.
+
+
+### 19 December 2026 — actuarial and cash-basis acceptance
+
+- [x] Calculate defined-benefit and other-long-term obligation present value from dated projected benefit cash flows and evidenced discount rates; reconcile the result to the actuarial obligation.
+- [x] Require IFRS 18 main-business-activity judgements for investing/financing amounts reclassified to operating, with effective dates and independent approval.
+- [x] Add a separate Cash Basis IPSAS statement-pack engine with current/comparative cash statement reconciliations, budget comparison, third-party payments, external assistance, controlled-entity inclusion/exclusion and restrictions/commitments disclosures.
+- [x] Keep IPSAS cash-basis disclosure and presentation topics separate from accrual IPSAS coverage while retaining independent validation as a release gate.
+- [ ] Complete direct actuarial data and assumption generation, benefit settlement/curtailment accounting, grant repayment and reversal journal posting, full ledger-derived comparative statements, all IFRS 18/IPSAS note requirements and independent accounting review.
+- [ ] Pass exact-head backend/PostgreSQL, migration/security/recovery, frontend and browser verification before PR #141 can be considered for merge.
