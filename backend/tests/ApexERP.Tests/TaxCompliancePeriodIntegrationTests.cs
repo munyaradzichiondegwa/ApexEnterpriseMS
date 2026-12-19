@@ -25,6 +25,7 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var otherCompanyPeriodId = Guid.NewGuid();
         var arJournalId = Guid.NewGuid();
         var apJournalId = Guid.NewGuid();
+        var mismatchedApJournalId = Guid.NewGuid();
         var reversedApJournalId = Guid.NewGuid();
         var apReversalJournalId = Guid.NewGuid();
         var vatInputAccountId = Guid.NewGuid();
@@ -90,6 +91,12 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 },
                 new JournalEntry
                 {
+                    Id = mismatchedApJournalId, CompanyId = companyId, PeriodId = companyPeriodId,
+                    EntryNo = "TAX-AP-MISMATCHED-VAT", Reference = "AP-MISMATCHED-VAT", EntryDate = endOfDay,
+                    Source = JournalSource.AP, Status = JournalStatus.Posted
+                },
+                new JournalEntry
+                {
                     Id = otherArJournalId, CompanyId = otherCompanyId, PeriodId = otherCompanyPeriodId,
                     EntryNo = "TAX-OTHER-AR-POSTED", EntryDate = endOfDay, Source = JournalSource.AR, Status = JournalStatus.Posted
                 },
@@ -125,6 +132,10 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 new JournalLine { JournalEntryId = apJournalId, GlAccountId = vatInputAccountId, Debit = 5m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 5m },
                 new JournalLine { JournalEntryId = apJournalId, GlAccountId = whtPayableAccountId, Credit = 10m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 10m },
                 new JournalLine { JournalEntryId = apJournalId, GlAccountId = apControlAccountId, Credit = 95m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 95m },
+                // Balanced source journal, but its VAT control component does not equal the immutable invoice VAT amount.
+                new JournalLine { JournalEntryId = mismatchedApJournalId, GlAccountId = expenseAccountId, Debit = 100m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 100m },
+                new JournalLine { JournalEntryId = mismatchedApJournalId, GlAccountId = vatInputAccountId, Debit = 49m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 49m },
+                new JournalLine { JournalEntryId = mismatchedApJournalId, GlAccountId = apControlAccountId, Credit = 149m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 149m },
                 new JournalLine { JournalEntryId = reversedApJournalId, GlAccountId = vatInputAccountId, Debit = 7m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 7m },
                 new JournalLine { JournalEntryId = reversedApJournalId, GlAccountId = expenseAccountId, Debit = 100m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 100m },
                 new JournalLine { JournalEntryId = reversedApJournalId, GlAccountId = whtPayableAccountId, Credit = 3m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 3m },
@@ -165,6 +176,7 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-CROSS-COMPANY-JOURNAL", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 60m, Status = InvoiceStatus.Posted, JournalEntryId = otherArJournalId });
             seed.ApInvoices.AddRange(
                 new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-END-DAY", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 5m, WhtAmount = 10m, Subtotal = 100m, Status = InvoiceStatus.Posted, JournalEntryId = apJournalId, VatInputAccountId = vatInputAccountId, WhtPayableAccountId = whtPayableAccountId },
+                new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-MISMATCHED-VAT", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 50m, WhtAmount = 0m, Subtotal = 100m, Total = 150m, Status = InvoiceStatus.Posted, JournalEntryId = mismatchedApJournalId, VatInputAccountId = vatInputAccountId },
                 new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-REVERSED", InvoiceDate = new DateTime(2026, 1, 10), DueDate = new DateTime(2026, 2, 9), VatAmount = 7m, WhtAmount = 3m, Subtotal = 100m, Status = InvoiceStatus.Cancelled, JournalEntryId = reversedApJournalId, ReversalJournalEntryId = apReversalJournalId, VatInputAccountId = vatInputAccountId, WhtPayableAccountId = whtPayableAccountId, ReversedAtUtc = new DateTime(2026, 1, 25, 12, 0, 0, DateTimeKind.Utc), ReversalReason = "Test reversal", ReversedBy = Guid.NewGuid() },
                 new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-NEXT-DAY", InvoiceDate = nextDay, DueDate = nextDay.AddDays(30), VatAmount = 90m, WhtAmount = 9m, Subtotal = 900m, Status = InvoiceStatus.Posted },
                 new ApInvoice { CompanyId = otherCompanyId, SupplierId = otherSupplierId, InvoiceNo = "AP-OTHER-TENANT", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 500m, WhtAmount = 250m, Subtotal = 500m, Status = InvoiceStatus.Posted, JournalEntryId = otherApJournalId },
