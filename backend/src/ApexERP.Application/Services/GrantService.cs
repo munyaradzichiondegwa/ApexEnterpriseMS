@@ -78,10 +78,14 @@ namespace ApexERP.Application.Services
             if (!string.Equals(input.Currency ?? grant.Currency, grant.Currency, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Grant accounting currency must match the grant's award currency; translate through the approved FX workflow separately.");
 
-            var budgetAccountIds = await _db.GrantBudgetLines.AsNoTracking()
+            var grantBudgetLines = await _db.GrantBudgetLines.AsNoTracking()
                 .Where(line => line.GrantId == grantId && line.PeriodYear >= periodStart.Year &&
-                    line.PeriodYear <= periodEnd.Year)
-                .Select(line => line.GlAccountId).Distinct().ToListAsync(ct);
+                    line.PeriodYear <= periodEnd.Year &&
+                    (line.PeriodMonth == null ||
+                     (line.PeriodYear > periodStart.Year || line.PeriodMonth >= periodStart.Month) &&
+                     (line.PeriodYear < periodEnd.Year || line.PeriodMonth <= periodEnd.Month)))
+                .ToListAsync(ct);
+            var budgetAccountIds = grantBudgetLines.Select(line => line.GlAccountId).Distinct().ToList();
             if (budgetAccountIds.Count == 0)
                 throw new InvalidOperationException("Grant recognition requires approved grant budget account mappings for the selected period.");
 
@@ -100,6 +104,16 @@ namespace ApexERP.Application.Services
                 .Where(accountId => !budgetAccountIds.Contains(accountId)).ToArray();
             if (unbudgetedAccounts.Length > 0)
                 throw new InvalidOperationException("Posted grant expenses exist in accounts without approved grant budget mappings; resolve the actual-only grant cost accounts before recognising or matching grant income.");
+            for (var month = new DateTime(periodStart.Year, periodStart.Month, 1);
+                 month <= new DateTime(periodEnd.Year, periodEnd.Month, 1); month = month.AddMonths(1))
+            {
+                foreach (var accountId in budgetAccountIds)
+                {
+                    if (!grantBudgetLines.Any(line => line.GlAccountId == accountId &&
+                        line.PeriodYear == month.Year && (line.PeriodMonth == null || line.PeriodMonth == month.Month)))
+                        throw new InvalidOperationException($"Grant budget coverage is missing for account {accountId} in {month:yyyy-MM}; do not infer a full-period grant budget from partial monthly schedules.");
+                }
+            }
             var eligibleCosts = postedGrantExpenses.Sum(line => line.Amount);
             if (eligibleCosts < 0m)
                 throw new InvalidOperationException("Grant eligible expense activity is net credit; investigate reversals and source-account classification before recognition.");
