@@ -171,4 +171,41 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
             } }));
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.RunAsync(companyId, valid));
     }
+
+    [PostgresFact]
+    public async Task Scenario_analysis_rejects_a_company_outside_the_authenticated_company_context()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var authenticatedCompanyId = Guid.NewGuid();
+        var requestedCompanyId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "Scenario Company Isolation Tenant"
+            });
+            seed.Companies.AddRange(
+                new Company
+                {
+                    Id = authenticatedCompanyId, TenantId = tenantId, Name = "Authenticated Entity",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                },
+                new Company
+                {
+                    Id = requestedCompanyId, TenantId = tenantId, Name = "Other Legal Entity",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(authenticatedCompanyId, tenantId: tenantId);
+        var service = new ManagementScenarioAnalysisService(context);
+        var request = new ManagementScenarioAnalysisRequest(DateTime.UtcNow.Date, 3,
+            new[] { new ManagementScenarioAssumption("Base", 0m, 0m) });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RunAsync(requestedCompanyId, request));
+    }
 }
