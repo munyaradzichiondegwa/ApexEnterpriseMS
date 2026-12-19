@@ -259,7 +259,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
                 .SingleAsync(x => x.FromCompanyId == group.CompanyAId && x.ToCompanyId == group.CompanyBId);
             context.IntercompanyTransactions.Add(new IntercompanyTransaction
             {
-                CompanyId = group.ParentId,
+                CompanyId = original.CompanyId,
                 FromCompanyId = original.FromCompanyId,
                 ToCompanyId = original.ToCompanyId,
                 TransactionDate = original.TransactionDate,
