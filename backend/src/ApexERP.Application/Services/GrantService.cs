@@ -125,6 +125,17 @@ namespace ApexERP.Application.Services
                     Math.Round(repaymentRows.Sum(row => row.Movement), 2, MidpointRounding.AwayFromZero) !=
                     Math.Round(expectedRepaymentMovement, 2, MidpointRounding.AwayFromZero))
                     throw new InvalidOperationException("Grant repayment evidence must resolve to exactly one posted, same-company, grant-tagged bank journal and reconcile to the repayment amount and direction.");
+                var repaymentJournalId = repaymentRows.Select(row => row.JournalEntryId).Single();
+                var hasGrantTaggedOffset = await (
+                    from line in _db.JournalLines.AsNoTracking()
+                    join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+                    where line.JournalEntryId == repaymentJournalId && line.GrantId == grantId &&
+                        account.CompanyId == companyId && !account.IsBankAccount &&
+                        line.JournalEntry!.CompanyId == companyId &&
+                        line.JournalEntry.Status == JournalStatus.Posted
+                    select line.Id).AnyAsync(ct);
+                if (!hasGrantTaggedOffset)
+                    throw new InvalidOperationException("The posted grant repayment bank journal must include a grant-tagged non-bank offset to the related deferred-income, asset, receivable or repayment-liability account.");
             }
 
             if (input.GrantReceivableRecognisedThisPeriod > 0m)
