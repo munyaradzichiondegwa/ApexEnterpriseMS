@@ -38,7 +38,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var input = new GrantAccountingInput("recipient", "income", 1000m, 1000m,
             600m, 550m, true, false, false, false, false, false, false, 0m,
             true, true, 0m, 0m, 0, 0, false, 0m, false, false,
-            Currency: "USD", GrantReceiptEvidenceReference: "GRANT-RECEIPT-001", CashReceiptsReconciledToGl: true);
+            Currency: "USD", GrantCashMovementEvidenceReference: "GRANT-RECEIPT-001", CashMovementReconciledToGl: true);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(550m, result.RecognisedAmount);
         Assert.Equal(450m, result.CarryingAmount);
@@ -54,7 +54,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var input = new GrantAccountingInput("recipient", "income", 500m, 500m, 0m, 0m,
             false, false, true, true, true, false, false, 0m,
             true, true, 0m, 0m, 0, 0, false, 0m, false, false,
-            Currency: "USD", GrantReceiptEvidenceReference: "GRANT-RECEIPT-002", CashReceiptsReconciledToGl: true);
+            Currency: "USD", GrantCashMovementEvidenceReference: "GRANT-RECEIPT-002", CashMovementReconciledToGl: true);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(0m, result.RecognisedAmount);
         Assert.Equal(500m, result.CarryingAmount);
@@ -69,7 +69,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var input = new GrantAccountingInput("recipient", "income", 500m, 500m, 0m, 0m,
             true, true, false, false, false, false, false, 0m,
             true, true, 0m, 0m, 0, 0, false, 0m, false, false,
-            Currency: "USD", GrantReceiptEvidenceReference: "GRANT-RECEIPT-003", CashReceiptsReconciledToGl: true);
+            Currency: "USD", GrantCashMovementEvidenceReference: "GRANT-RECEIPT-003", CashMovementReconciledToGl: true);
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input));
     }
@@ -82,7 +82,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var input = new GrantAccountingInput("provider", "transfer", 1000m, 1000m, 0m, 0m,
             true, false, false, false, false, true, true, 40m,
             true, true, 0m, 0m, 0, 0, false, 0m, false, false,
-            Currency: "USD", GrantReceiptEvidenceReference: "TRANSFER-DISBURSEMENT-001", CashReceiptsReconciledToGl: true);
+            Currency: "USD", GrantCashMovementEvidenceReference: "TRANSFER-DISBURSEMENT-001", CashMovementReconciledToGl: true);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(400m, result.RecognisedAmount);
         Assert.Equal(600m, result.CarryingAmount);
@@ -257,7 +257,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var input = new GrantAccountingInput("recipient", "income", 1000m, 100m, 250m, 200m,
             true, false, false, false, false, false, false, 0m,
             true, true, 400m, 0m, 0, 0, false, 0m, false, false,
-            Currency: "USD", GrantReceiptEvidenceReference: "GRANT-RECEIPT-004", CashReceiptsReconciledToGl: true);
+            Currency: "USD", GrantCashMovementEvidenceReference: "GRANT-RECEIPT-004", CashMovementReconciledToGl: true);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(200m, result.RecognisedAmount);
         Assert.Equal(300m, result.CarryingAmount);
