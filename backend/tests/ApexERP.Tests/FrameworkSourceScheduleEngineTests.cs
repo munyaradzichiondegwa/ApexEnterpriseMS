@@ -1,0 +1,146 @@
+using ApexERP.Application.Services;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class FrameworkSourceScheduleEngineTests
+{
+    private static SourceScheduleBasis Basis() =>
+        new(Guid.NewGuid(), "USD", new[] { "GL-TRIAL-BALANCE-2026", "SUBLEDGER-EXPORT-2026" },
+            "Approved IFRS measurement policy; reporting date 31 December 2026");
+
+    [Fact]
+    public void Ecl_schedule_weights_forward_looking_scenarios_and_rejects_incomplete_ageing_bands()
+    {
+        var receivables = new[]
+        {
+            new EclReceivable("AR-1", "CUST-1", 0, 100m),
+            new EclReceivable("AR-2", "CUST-2", 35, 50m)
+        };
+        var scenarios = new[]
+        {
+            new EclScenario("Base", 70m, new[] { new EclAgeingBand(0, 30, 1m), new EclAgeingBand(31, int.MaxValue, 10m) }),
+            new EclScenario("Downside", 30m, new[] { new EclAgeingBand(0, 30, 2m), new EclAgeingBand(31, int.MaxValue, 20m) })
+        };
+
+        var result = FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(Basis(), receivables, scenarios);
+
+        Assert.Equal(150m, result.GrossExposure);
+        Assert.Equal(6m, result.Scenarios[0].ExpectedLoss);
+        Assert.Equal(12m, result.Scenarios[1].ExpectedLoss);
+        Assert.Equal(7.8m, result.WeightedExpectedCreditLoss);
+        Assert.Equal(5.2m, result.CoveragePercent);
+        var gap = new[] { scenarios[0] with { Bands = new[] {
+            new EclAgeingBand(0, 30, 1m), new EclAgeingBand(32, int.MaxValue, 10m) } } };
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(Basis(), receivables, gap));
+    }
+
+    [Fact]
+    public void Ecl_requires_approved_policy_source_evidence_and_scenario_weights_to_total_one_hundred()
+    {
+        var receivables = new[] { new EclReceivable("AR-1", "CUST-1", 0, 100m) };
+        var scenario = new[] { new EclScenario("Base", 90m,
+            new[] { new EclAgeingBand(0, int.MaxValue, 2m) }) };
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(
+                new SourceScheduleBasis(Guid.Empty, "USD", new[] { "AR-1" }, "Approved matrix"),
+                receivables, scenario));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(Basis(), receivables, scenario));
+    }
+
+    [Fact]
+    public void Lease_schedule_reconciles_liability_rou_asset_and_undiscounted_maturity_cashflows()
+    {
+        var input = new LeaseScheduleInput(Basis(),
+            new LeaseLiabilityMovement(1000m, 100m, 50m, 20m, -5m, 150m, 0m, 1015m),
+            new LeaseRightOfUseMovement(900m, 100m, 20m, 80m, 10m, 0m, 930m),
+            new[] { new LeaseMaturityBucket("Within one year", 400m),
+                new LeaseMaturityBucket("After one year", 700m) });
+
+        var result = FrameworkSourceScheduleEngine.ReconcileLeaseSchedule(input);
+
+        Assert.True(result.Reconciled);
+        Assert.Equal(1015m, result.CalculatedLiability);
+        Assert.Equal(930m, result.CalculatedRightOfUseAsset);
+        Assert.Equal(1100m, result.UndiscountedMaturities);
+        var mismatch = input with { Liability = input.Liability with { ClosingReported = 1000m } };
+        Assert.False(FrameworkSourceScheduleEngine.ReconcileLeaseSchedule(mismatch).Reconciled);
+    }
+
+    [Fact]
+    public void Tax_schedule_reconciles_current_tax_and_keeps_deferred_tax_by_jurisdiction_and_authority()
+    {
+        var input = new TaxScheduleInput(Basis(), 1000m, 100m, 50m, 200m, 25m, 12.5m,
+            new CurrentTaxRollForward(40m, 0m, 0m, 100m, 10m, 130m),
+            new[]
+            {
+                new TaxTemporaryDifference("ZW", "ZIMRA", "USD", "Deductible temporary difference",
+                    100m, 25m, true, 25m, 0m, 5m),
+                new TaxTemporaryDifference("ZW", "ZIMRA", "USD", "Taxable temporary difference",
+                    80m, 25m, false, 0m, 20m, 0m),
+                new TaxTemporaryDifference("US", "IRS", "USD", "US taxable temporary difference",
+                    40m, 21m, false, 0m, 8.4m, 0m)
+            });
+
+        var result = FrameworkSourceScheduleEngine.CalculateTaxSchedule(input);
+
+        Assert.Equal(850m, result.TaxableProfit);
+        Assert.Equal(200m, result.CalculatedCurrentTax);
+        Assert.True(result.CurrentTaxReconciled);
+        Assert.Equal(2, result.DeferredTax.Count);
+        Assert.Equal(20m, result.DeferredTax.Single(x => x.Jurisdiction == "ZW").DeferredTaxLiability);
+        Assert.Equal(8.4m, result.DeferredTax.Single(x => x.Jurisdiction == "US").DeferredTaxLiability);
+        Assert.True(result.DeferredTaxEvidenceComplete);
+        var mismatch = input with { CurrentTax = input.CurrentTax with { ClosingPayableReported = 150m } };
+        Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(mismatch).CurrentTaxReconciled);
+    }
+
+    [Fact]
+    public void Actuarial_schedule_reconciles_obligation_and_plan_assets_and_requires_actuary_sensitivity_evidence()
+    {
+        var input = new ActuarialScheduleInput(Basis(), "Independent Actuary", "ACT-2026-001",
+            new DateTime(2026, 12, 31),
+            new ActuarialObligationMovement(1000m, 100m, 40m, 50m, 20m, 10m, 30m, 0m, 1170m),
+            new PlanAssetMovement(800m, 50m, 10m, 40m, 20m, 5m, 30m, 0m, 885m),
+            new[] { new ActuarialSensitivity("Discount rate", 1170m, 1100m, 1250m, "ACT-2026-001-SENS") });
+
+        var result = FrameworkSourceScheduleEngine.ReconcileActuarialSchedule(input);
+
+        Assert.True(result.Reconciled);
+        Assert.Equal(1170m, result.CalculatedObligation);
+        Assert.Equal(885m, result.CalculatedPlanAssets);
+        Assert.Equal(285m, result.NetDefinedBenefitLiability);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.ReconcileActuarialSchedule(input with { Sensitivities = Array.Empty<ActuarialSensitivity>() }));
+    }
+
+    [Fact]
+    public void Fair_value_schedule_checks_hierarchy_evidence_and_level_three_rollforward()
+    {
+        var input = new FairValueScheduleInput(Basis(),
+            new[]
+            {
+                new FairValueMeasurement("FV-1", "Listed shares", 50m, "USD", 1,
+                    "Unadjusted quoted active-market price", "Quoted closing price", true, "PRICE-2026-12-31"),
+                new FairValueMeasurement("FV-2", "Observable bond", 30m, "USD", 2,
+                    "Discounted cash flow", "Observable yield curve and credit spread", true, "CURVE-2026-12-31"),
+                new FairValueMeasurement("FV-3", "Unlisted investment", 20m, "USD", 3,
+                    "Discounted cash flow", "Unobservable growth and discount assumptions", false, "VALUATION-2026-12-31")
+            },
+            new LevelThreeMovement(15m, 2m, 1m, 5m, 0m, 3m, 0m, 0m, 0m, 20m));
+
+        var result = FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(input);
+
+        Assert.True(result.Reconciled);
+        Assert.True(result.HierarchyEvidenceComplete);
+        Assert.Equal(50m, result.LevelOneTotal);
+        Assert.Equal(30m, result.LevelTwoTotal);
+        Assert.Equal(20m, result.LevelThreeTotal);
+        Assert.Equal(20m, result.LevelThreeCalculatedClosing);
+        var incomplete = input with { Measurements = new[] { input.Measurements[0] with { InputsObservable = false } ,
+            input.Measurements[1], input.Measurements[2] } };
+        Assert.False(FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(incomplete).HierarchyEvidenceComplete);
+    }
+}
