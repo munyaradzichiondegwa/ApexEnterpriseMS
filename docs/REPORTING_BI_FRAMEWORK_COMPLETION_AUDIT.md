@@ -836,3 +836,25 @@ Exact source head `210894d41e9fcc0a56e120b123643b53a230a243` passed [workflow 50
 - Tax invoice-component balances now respect the effective reversal date. A source invoice journal marked `Reversed` remains in the subledger basis until its posted compensating journal falls within the selected as-of period; once the reversal date is reached, the original component is neutralised. The GL side continues to include posted and reversed journal movements, so historical as-of reports do not prematurely erase an invoice that was still outstanding at that date.
 - PostgreSQL acceptance now reverses a VAT-bearing AR invoice, verifies the tax bridge nets to zero at the reversal date, and retains the pre-reversal-period manual control-account difference case.
 - Exact-head backend/PostgreSQL and full pipeline verification are required before this correction is accepted.
+
+
+## Multi-workstream reporting completion increment — 19 December 2026
+
+### Framework-specific disclosure schedules
+- Extended the consolidated group qualitative checklist with explicit applicability rows for IFRS 18, IFRS 15, IFRS 16, IFRS 7/9, IAS 12, IAS 19, IFRS 3/10; IFRS for SMEs group reporting and relevant Sections; US GAAP ASC 810, 805, 606, 842, 740, 715, 820 and 850; and accrual IPSAS 35/36/38, 24, 41, 43, 47/48, 39 and 45.
+- Framework is not inferred. Each framework-specific row remains an applicability assessment until the entity's effective framework profile, edition and materiality conclusion are evidenced. This intentionally prevents a generic group note from being mistaken for framework-specific completeness.
+- Added negative engine acceptance across all four accrual frameworks for foreign-framework grant treatment codes and for policies not yet effective at the reporting date.
+
+### Payroll source-to-ledger reversals
+- Payroll statutory reconciliation now includes original payroll journals in Reversed status and validates the exact posted compensating journal: same company/source, original link, equal-and-opposite amounts, currencies, rates and accounting dimensions.
+- The statutory subledger remains outstanding before the reversal's effective date and is netted only from the posted reversal date onward. Missing, duplicate or non-exact reversal evidence blocks reconciliation.
+- PostgreSQL acceptance reverses a posted PAYE/NSSA/AIDS Levy payroll journal on the following reporting date and proves the prior close remains 193 while the reversal-date close nets to zero.
+
+### Management analytics integration
+- Added a company-scoped management dashboard API composing comparative posted-GL performance, operational KPIs, data-coverage indicators and scenario analysis.
+- The endpoint can include an explicitly requested approved public-sector budget for a selected fiscal year; it never fabricates a budget from actuals.
+- The response exposes supported company-scoped dimension drill-through paths for branch, cost centre, segment, fund centre and grant.
+- Added authenticated API acceptance for the integrated response and invalid budget-year rejection.
+
+### Verification
+- These changes are committed on the PR #141 feature branch. Exact-head backend/PostgreSQL, frontend/browser and migration/hardening pipelines must pass before these increments are accepted. Independent accounting review and production release approval remain separate gates.
