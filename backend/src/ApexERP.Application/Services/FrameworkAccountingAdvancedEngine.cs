@@ -113,7 +113,8 @@ public sealed record Ifrs18TransitionInput(
     IReadOnlyList<Ifrs18MpmReconciliationLine>? MpmReconciliations = null,
     string? OperatingExpensePresentationMethod = null,
     decimal? TotalOperatingExpenses = null,
-    IReadOnlyList<Ifrs18OperatingExpenseLine>? OperatingExpenseLines = null);
+    IReadOnlyList<Ifrs18OperatingExpenseLine>? OperatingExpenseLines = null,
+    IReadOnlyList<Ifrs18OperatingExpenseLine>? OperatingExpenseNatureLines = null);
 
 public sealed record StatementLineInput(string StatementCode, string LineCode, decimal Amount,
     bool MappingApproved, bool SourceReconciled, string SourceFingerprint);
@@ -770,7 +771,8 @@ public static class FrameworkAccountingAdvancedEngine
              mpmLines.Any(line => string.IsNullOrWhiteSpace(line.MeasureName) ||
                  string.IsNullOrWhiteSpace(line.ClosestIfrsSubtotalCode) ||
                  string.IsNullOrWhiteSpace(line.EvidenceReference) || !line.IndependentlyApproved ||
-                 Math.Round(line.MpmAmount - line.ClosestIfrsSubtotalAmount, 2) != Math.Round(line.ReconcilingItemsTotal, 2))))
+                 Math.Round(line.MpmAmount - line.ClosestIfrsSubtotalAmount, 2) !=
+                  Math.Round(line.ReconcilingItemsTotal + line.TaxEffect + line.NciEffect, 2))))
             exceptions.Add("Each management-defined performance measure requires an independently approved reconciliation to its closest IFRS subtotal, including reconciling items, tax and NCI effects.");
         if (!x.HasManagementDefinedPerformanceMeasures && mpmLines.Count > 0)
             exceptions.Add("MPM reconciliation lines were supplied although the reporting entity declared no management-defined performance measures.");
@@ -790,11 +792,23 @@ public static class FrameworkAccountingAdvancedEngine
             Math.Round(expenseLines.Sum(line => line.Amount), 2) != Math.Round(x.TotalOperatingExpenses.Value, 2) ||
             Math.Round(mappedOperatingExpense, 2) != Math.Round(x.TotalOperatingExpenses.Value, 2))
             exceptions.Add("IFRS 18 operating expenses require a complete approved analysis by nature or function, with source evidence and an exact reconciliation to the comparative operating expense total.");
+        var expenseNatureLines = x.OperatingExpenseNatureLines ?? Array.Empty<Ifrs18OperatingExpenseLine>();
+        if (expenseMethod == "function" &&
+            (expenseNatureLines.Count == 0 ||
+             expenseNatureLines.Any(line => string.IsNullOrWhiteSpace(line.ExpenseCode) ||
+                 line.Classification != "nature" || line.Amount < 0m ||
+                 string.IsNullOrWhiteSpace(line.EvidenceReference) || !line.MappingApproved) ||
+             expenseNatureLines.GroupBy(line => line.ExpenseCode, StringComparer.Ordinal).Any(group => group.Count() > 1) ||
+             Math.Round(expenseNatureLines.Sum(line => line.Amount), 2) != Math.Round(x.TotalOperatingExpenses ?? 0m, 2)))
+            exceptions.Add("When operating expenses are presented by function, the required expense-by-nature note must be independently mapped, evidenced and reconciled to the operating expense total.");
+        if (expenseMethod == "nature" && expenseNatureLines.Count > 0)
+            exceptions.Add("An additional expense-by-nature schedule is not expected when the primary operating expense presentation is already by nature.");
         if (Math.Round(before, 2) != Math.Round(beforeProfit, 2))
             exceptions.Add("Comparative account-line total does not reconcile to the originally reported profit-or-loss amount.");
         if (Math.Round(after, 2) != Math.Round(beforeProfit, 2))
             exceptions.Add("IFRS 18 category reclassification must preserve total comparative profit or loss.");
-        if (!x.MpmReconciliationComplete) exceptions.Add("Management-defined performance measure reconciliations are incomplete.");
+        if (x.HasManagementDefinedPerformanceMeasures && !x.MpmReconciliationComplete)
+            exceptions.Add("Management-defined performance measure reconciliations are incomplete.");
         if (!x.RequiredNoteDisclosuresComplete) exceptions.Add("IFRS 18 required note disclosures are incomplete.");
         if (!x.OperatingExpenseNatureFunctionComplete) exceptions.Add("Operating expenses by nature/function and the required single-function presentation analysis are incomplete.");
         if (!x.AccountMappingsApproved) exceptions.Add("Not all account mappings have independent approval.");
@@ -808,7 +822,8 @@ public static class FrameworkAccountingAdvancedEngine
             comparativeSubtotals = new { supplied = subtotals, calculatedOperatingProfit,
                 calculatedProfitBeforeFinancingAndTax, financingNet = CategoryAmount("Financing"),
                 incomeTax = CategoryAmount("IncomeTax"), discontinuedOperations = CategoryAmount("DiscontinuedOperations") },
-            operatingExpenseAnalysis = new { method = expenseMethod, x.TotalOperatingExpenses, lines = expenseLines },
+            operatingExpenseAnalysis = new { method = expenseMethod, x.TotalOperatingExpenses, lines = expenseLines,
+                expenseByNatureWhenPresentedByFunction = expenseNatureLines },
             x.RequiredNoteDisclosuresComplete, x.OperatingExpenseNatureFunctionComplete, x.AccountMappingsApproved,
             x.SourceFingerprint, x.ApprovalReference,
             approval = new { x.PreparedBy, x.ReviewedBy, x.ApprovedBy },
