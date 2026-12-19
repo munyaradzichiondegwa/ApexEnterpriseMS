@@ -42,7 +42,29 @@ public sealed record GrantAccountingInput(
     string? ProviderTransferPriorDisbursementEvidenceReference = null,
     string? GrantPreviouslyRecognisedEvidenceReference = null,
     bool GrantPreviouslyRecognisedReconciledToGl = false,
-    string? ProviderTransferPriorExpenseEvidenceReference = null);
+    string? ProviderTransferPriorExpenseEvidenceReference = null,
+    DateTime GrantPeriodStart = default,
+    bool IsPublicBusinessEntity = false,
+    bool Asc832EarlyAdoptionApproved = false,
+    bool FinancialStatementsNotYetIssued = false,
+    string? Asc832EarlyAdoptionEvidenceReference = null,
+    string? Asc832TransitionMethod = null,
+    string? Asc832TransitionEvidenceReference = null,
+    bool Asc832TransitionReconciliationComplete = false,
+    string? Asc832TransitionAdjustmentEvidenceReference = null,
+    string? GovernmentGrantScope = null,
+    string? GovernmentGrantScopeEvidenceReference = null,
+    string? GrantProbabilityAssessmentEvidenceReference = null,
+    decimal GrantRelatedAssetCostsIncurredThisPeriod = 0m,
+    string? GrantRelatedAssetCostEvidenceReference = null,
+    bool TangibleNonmonetaryAssetGrant = false,
+    decimal? TangibleNonmonetaryAssetFairValue = null,
+    string? TangibleNonmonetaryAssetFairValueEvidenceReference = null,
+    string? AssetCostEvidenceReference = null,
+    bool GrantCompensatesPastCostsOrImmediateSupport = false,
+    decimal PastEligibleCostsRecognised = 0m,
+    string? PastEligibleCostsEvidenceReference = null,
+    string GrantIncomePresentation = "other-income");
 
 public sealed record FxAccountingInput(
     string Currency, string FunctionalCurrency, string PresentationCurrency,
@@ -285,7 +307,8 @@ public static class FrameworkAccountingAdvancedEngine
             "government-grants-transfers" =>
                 (framework == "IFRS" && treatmentCode == "ifrs.grants.ias20.recipient") ||
                 (framework == "IFRS_FOR_SME" && treatmentCode == "ifrs-sme.grants.section24.recipient") ||
-                (framework == "US_GAAP" && treatmentCode == "us-gaap.contributions.asc958-605.nfp-recipient") ||
+                (framework == "US_GAAP" && (treatmentCode == "us-gaap.contributions.asc958-605.nfp-recipient" ||
+                    treatmentCode == "us-gaap.grants.asc832.business-entity")) ||
                 (framework == "IPSAS_ACCRUAL" && (treatmentCode is "ipsas.grants.ipsas47-recipient" or "ipsas.transfers.ipsas48-provider")),
             "foreign-currency" =>
                 (framework == "IFRS" && treatmentCode == "ifrs.foreign-currency.ias21") ||
@@ -377,8 +400,13 @@ public static class FrameworkAccountingAdvancedEngine
         var presentation = "";
         string basis;
 
+        if (framework == "US_GAAP" && !x.IsNotForProfitEntity)
+            return ExecuteAsc832BusinessGrant(rule, date, x);
+
         if (framework == "US_GAAP")
         {
+            if (rule.ExecutableTreatmentCode != "us-gaap.contributions.asc958-605.nfp-recipient")
+                throw new InvalidOperationException("ASC 958-605 contribution accounting is reserved for not-for-profit entities; business-entity government grants use ASC 832.");
             if (!x.IsNotForProfitEntity)
                 throw new InvalidOperationException("ASC 958-605 contribution accounting is not a general business-entity government-grant model. A separately approved authoritative policy is required.");
             if (role != "recipient")
@@ -637,6 +665,211 @@ public static class FrameworkAccountingAdvancedEngine
             recognitionBasis = basis, presentation, exceptions
         };
         return Result(rule, date, recognised != 0, recognised, carrying, 0, 0, 0, complete, presentation, disclosure, exceptions);
+    }
+
+    private static FrameworkAdvancedAccountingResult ExecuteAsc832BusinessGrant(
+        FrameworkAccountingPolicyRule rule, DateTime date, GrantAccountingInput x)
+    {
+        if (rule.ExecutableTreatmentCode != "us-gaap.grants.asc832.business-entity" || x.IsNotForProfitEntity ||
+            !string.Equals(x.Role, "recipient", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("ASC 832 is available only to business-entity recipients; not-for-profit contributions remain under ASC 958-605.");
+        if (x.GrantPeriodStart == default)
+            throw new InvalidOperationException("ASC 832 execution requires the reporting-period start date to test the effective date.");
+        if (!string.Equals(x.GovernmentGrantScope, "government-grant", StringComparison.OrdinalIgnoreCase) ||
+            string.IsNullOrWhiteSpace(x.GovernmentGrantScopeEvidenceReference))
+            throw new InvalidOperationException("ASC 832 applies only to an evidenced government transfer of a monetary or tangible nonmonetary asset outside exchange transactions; income-tax items, below-market loans and guarantees are excluded.");
+        var effectivePeriodStart = x.IsPublicBusinessEntity
+            ? new DateTime(2028, 12, 16)
+            : new DateTime(2029, 12, 16);
+        if (x.GrantPeriodStart.Date < effectivePeriodStart.Date &&
+            (!x.Asc832EarlyAdoptionApproved || !x.FinancialStatementsNotYetIssued ||
+             string.IsNullOrWhiteSpace(x.Asc832EarlyAdoptionEvidenceReference)))
+            throw new InvalidOperationException("ASC 832 is not yet mandatory for this entity's reporting period; early adoption requires approval, evidence and financial statements not yet issued or made available for issuance.");
+        if (x.Asc832EarlyAdoptionApproved &&
+            (!x.FinancialStatementsNotYetIssued || string.IsNullOrWhiteSpace(x.Asc832EarlyAdoptionEvidenceReference)))
+            throw new InvalidOperationException("ASC 832 early adoption requires evidence that the financial statements have not yet been issued or made available for issuance.");
+        if (x.Asc832TransitionMethod is not ("modified-prospective" or "modified-retrospective" or "retrospective") ||
+            string.IsNullOrWhiteSpace(x.Asc832TransitionEvidenceReference))
+            throw new InvalidOperationException("ASC 832 adoption requires an approved modified-prospective, modified-retrospective or retrospective transition method with supporting evidence.");
+        if (x.Asc832TransitionMethod != "modified-prospective" &&
+            (!x.Asc832TransitionReconciliationComplete ||
+             string.IsNullOrWhiteSpace(x.Asc832TransitionAdjustmentEvidenceReference)))
+            throw new InvalidOperationException("Modified-retrospective and retrospective ASC 832 adoption require reconciled comparative and opening-retained-earnings adjustment evidence.");
+        if (x.AwardAmount <= 0m || x.CashReceived < 0m || x.CashReceived > x.AwardAmount ||
+            x.GrantReceivableRecognisedThisPeriod < 0m || x.GrantReceivableRecognisedThisPeriod > x.AwardAmount ||
+            x.CashReceived + x.GrantReceivableRecognisedThisPeriod > x.AwardAmount ||
+            x.DeferredIncomeOpening < 0m || x.DeferredIncomeOpening > x.AwardAmount ||
+            x.RepaymentAmount < 0m || x.RepaymentAmount > x.AwardAmount ||
+            x.PastEligibleCostsRecognised < 0m || x.GrantRelatedAssetCostsIncurredThisPeriod < 0m ||
+            string.IsNullOrWhiteSpace(x.GrantProbabilityAssessmentEvidenceReference) ||
+            (x.GrantReceivableRecognisedThisPeriod > 0m && !x.GrantReceivableReconciledToArGl))
+            throw new InvalidOperationException("ASC 832 grant values, probability assessment, eligible cost evidence and receivable reconciliation are incomplete or invalid.");
+        if (x.GrantNature is not ("asset" or "income"))
+            throw new InvalidOperationException("ASC 832 grant nature must be asset or income.");
+        if (x.TangibleNonmonetaryAssetGrant && x.GrantNature != "asset")
+            throw new InvalidOperationException("ASC 832 tangible nonmonetary asset grants must be classified as asset-related grants.");
+        if (x.GrantIncomePresentation is not ("other-income" or "offset-expense"))
+            throw new InvalidOperationException("ASC 832 income-related grant presentation must be other-income or offset-expense.");
+        var award = x.TangibleNonmonetaryAssetGrant
+            ? x.TangibleNonmonetaryAssetFairValue ?? 0m
+            : x.AwardAmount;
+        if (x.TangibleNonmonetaryAssetGrant &&
+            (award <= 0m || string.IsNullOrWhiteSpace(x.TangibleNonmonetaryAssetFairValueEvidenceReference) ||
+             Math.Round(award, 2, MidpointRounding.AwayFromZero) != Math.Round(x.AwardAmount, 2, MidpointRounding.AwayFromZero)))
+            throw new InvalidOperationException("A tangible nonmonetary government grant requires fair-value evidence and a grant amount reconciled to that fair value; disclose fair value even under cost accumulation.");
+        if (x.CashReceived > 0m &&
+            (string.IsNullOrWhiteSpace(x.GrantCashMovementEvidenceReference) || !x.CashMovementReconciledToGl))
+            throw new InvalidOperationException("ASC 832 cash receipts require a posted cash/GL reconciliation reference.");
+        if (x.GrantReceivableRecognisedThisPeriod > 0m &&
+            (string.IsNullOrWhiteSpace(x.GrantReceivableEvidenceReference) ||
+             string.IsNullOrWhiteSpace(x.GrantProbabilityAssessmentEvidenceReference)))
+            throw new InvalidOperationException("An ASC 832 grant receivable requires evidence that both grant receipt and compliance are probable.");
+        if (x.RepaymentAmount > 0m &&
+            (!x.GrantRepayable || !x.RepaymentConditionBreach ||
+             string.IsNullOrWhiteSpace(x.GrantRepaymentEvidenceReference) || !x.GrantRepaymentReconciledToGl))
+            throw new InvalidOperationException("ASC 832 repayment requires an evidenced breach/repayment demand and posted GL reconciliation.");
+        if (x.GrantPreviouslyRecognisedAmount > 0m &&
+            (string.IsNullOrWhiteSpace(x.GrantPreviouslyRecognisedEvidenceReference) ||
+             !x.GrantPreviouslyRecognisedReconciledToGl))
+            throw new InvalidOperationException("Previously recognised grant benefits used in an ASC 832 repayment must reconcile to posted GL history.");
+
+        decimal recognised = 0m, carrying = 0m, cashAdvanceLiability = 0m;
+        string presentation, basis;
+        var exceptions = new List<string>();
+        if (x.RepaymentConditionBreach && x.GrantRepayable)
+        {
+            if (x.GrantNature == "asset" && x.AssetGrantPresentation == "cost-accumulation")
+            {
+                if (!x.GrantRelatedAssetCarryingAmountBeforeRepayment.HasValue ||
+                    !x.GrantRelatedAccumulatedDepreciation.HasValue ||
+                    x.AssetUsefulLifeMonths <= 0 || x.AssetElapsedMonths < 0 ||
+                    x.AssetElapsedMonths > x.AssetUsefulLifeMonths ||
+                    string.IsNullOrWhiteSpace(x.GrantRepaymentAssetDepreciationEvidenceReference))
+                    throw new InvalidOperationException("ASC 832 cost-accumulation grant repayment requires the pre-repayment asset carrying amount, cumulative additional depreciation and a reconciled depreciation schedule.");
+                var expectedCatchUpDepreciation = Math.Round(x.RepaymentAmount *
+                    x.AssetElapsedMonths / x.AssetUsefulLifeMonths, 2, MidpointRounding.AwayFromZero);
+                if (Math.Round(x.GrantRelatedAccumulatedDepreciation.Value, 2, MidpointRounding.AwayFromZero) != expectedCatchUpDepreciation)
+                    throw new InvalidOperationException("ASC 832 repayment depreciation catch-up does not reconcile to the grant amount and elapsed asset life.");
+                recognised = -x.GrantRelatedAccumulatedDepreciation.Value;
+                carrying = x.GrantRelatedAssetCarryingAmountBeforeRepayment.Value + x.RepaymentAmount -
+                    x.GrantRelatedAccumulatedDepreciation.Value - x.AssetDepreciationThisPeriod;
+                if (carrying < 0m)
+                    throw new InvalidOperationException("ASC 832 asset carrying amount cannot be negative after grant repayment and depreciation catch-up.");
+                presentation = "Asset cost reinstatement and cumulative depreciation catch-up";
+                basis = "ASC 832 repayment of a cost-accumulation asset grant increases the asset carrying amount and recognises the cumulative depreciation that would have been recognised without the grant.";
+            }
+            else
+            {
+                var availableDeferred = x.DeferredIncomeOpening + x.CashReceived + x.GrantReceivableRecognisedThisPeriod;
+                var deferredReduction = Math.Min(x.RepaymentAmount, availableDeferred);
+                var immediateExpense = x.RepaymentAmount - deferredReduction;
+                if (immediateExpense > x.GrantPreviouslyRecognisedAmount)
+                    throw new InvalidOperationException("ASC 832 grant repayment exceeds deferred income and the previously recognised grant benefit.");
+                recognised = -immediateExpense;
+                carrying = availableDeferred - deferredReduction;
+                presentation = carrying > 0m
+                    ? "Reduced deferred income liability after grant repayment"
+                    : "Immediate earnings expense for repayment exceeding deferred income";
+                basis = "ASC 832 repayment first reduces unamortised deferred income; any excess is recognised immediately in earnings.";
+            }
+        }
+        else if (!x.ReasonableAssuranceOfReceipt)
+        {
+            if (x.GrantReceivableRecognisedThisPeriod > 0m)
+                throw new InvalidOperationException("An ASC 832 grant receivable cannot be recognised before probable compliance and receipt are supported.");
+            recognised = 0m;
+            carrying = x.DeferredIncomeOpening + x.CashReceived;
+            presentation = "Refundable advance liability pending probable grant receipt and compliance";
+            basis = "No ASC 832 grant asset, income or receivable is recognised until receipt and compliance are probable and the related asset/income cost-recognition condition is met.";
+        }
+        else if (x.GrantNature == "asset")
+        {
+            var zeroCostNonmonetaryAccumulation = x.TangibleNonmonetaryAssetGrant &&
+                x.AssetGrantPresentation == "cost-accumulation" && x.AssetCost == 0m;
+            if ((!zeroCostNonmonetaryAccumulation && x.AssetCost <= 0m) ||
+                x.AssetUsefulLifeMonths < 0 || x.GrantRelatedAssetCostsIncurredThisPeriod > x.AssetCost ||
+                x.GrantRelatedAssetCostsIncurredThisPeriod > 0m &&
+                string.IsNullOrWhiteSpace(x.GrantRelatedAssetCostEvidenceReference))
+                throw new InvalidOperationException("ASC 832 asset grants require the related asset cost, current-period eligible asset costs and source evidence.");
+            if (x.TangibleNonmonetaryAssetGrant && x.AssetGrantPresentation == "cost-accumulation" &&
+                string.IsNullOrWhiteSpace(x.AssetCostEvidenceReference))
+                throw new InvalidOperationException("A tangible nonmonetary asset grant under cost accumulation requires evidence of the entity's cost basis.");
+            var assetGrantRecognisedThisPeriod = x.AssetCost > 0m
+                ? Math.Min(award, Math.Round(award * x.GrantRelatedAssetCostsIncurredThisPeriod / x.AssetCost, 2, MidpointRounding.AwayFromZero))
+                : 0m;
+            if (!x.TangibleNonmonetaryAssetGrant &&
+                x.CashReceived + x.GrantReceivableRecognisedThisPeriod < assetGrantRecognisedThisPeriod)
+                throw new InvalidOperationException("ASC 832 asset grant recognition must reconcile to cash received and/or a recognised grant receivable as related asset costs are incurred.");
+            if (x.GrantReceivableRecognisedThisPeriod > Math.Max(0m, assetGrantRecognisedThisPeriod - Math.Min(x.CashReceived, assetGrantRecognisedThisPeriod)))
+                throw new InvalidOperationException("ASC 832 grant receivables cannot duplicate cash already received or exceed the earned grant amount.");
+            if (x.AssetGrantPresentation == "deferred-income")
+            {
+                var availableDeferred = x.DeferredIncomeOpening + assetGrantRecognisedThisPeriod;
+                cashAdvanceLiability = Math.Max(0m, x.CashReceived - assetGrantRecognisedThisPeriod);
+                var currentRelease = x.AssetDepreciationThisPeriod > 0m && x.AssetCost > 0m
+                    ? Math.Min(availableDeferred, Math.Round(x.AssetDepreciationThisPeriod * award / x.AssetCost, 2, MidpointRounding.AwayFromZero))
+                    : Math.Min(availableDeferred, x.RelatedExpenseRecognised);
+                recognised = Math.Min(availableDeferred, currentRelease);
+                carrying = availableDeferred - recognised + cashAdvanceLiability;
+                presentation = "Deferred income released to earnings as the related asset costs are expensed";
+                basis = "ASC 832 recognises an asset-related grant on the balance sheet as related asset costs are incurred and releases deferred income systematically as the related depreciation or other expense is recognised.";
+            }
+            else if (x.AssetGrantPresentation == "cost-accumulation")
+            {
+                cashAdvanceLiability = Math.Max(0m, x.CashReceived - assetGrantRecognisedThisPeriod);
+                recognised = 0m;
+                carrying = x.AssetCost - assetGrantRecognisedThisPeriod - x.AssetDepreciationThisPeriod;
+                presentation = "Asset carrying amount reduced under the cost-accumulation approach";
+                basis = "ASC 832 reflects the grant in the asset cost basis; no separate grant income is recognised after the reduction, and depreciation is calculated on the reduced carrying amount.";
+            }
+            else throw new InvalidOperationException("ASC 832 asset-grant policy must be deferred-income or cost-accumulation.");
+        }
+        else
+        {
+            var available = x.DeferredIncomeOpening + x.CashReceived + x.GrantReceivableRecognisedThisPeriod;
+            if (x.GrantCompensatesPastCostsOrImmediateSupport)
+            {
+                if (x.PastEligibleCostsRecognised <= 0m ||
+                    string.IsNullOrWhiteSpace(x.PastEligibleCostsEvidenceReference))
+                    throw new InvalidOperationException("ASC 832 immediate support or reimbursement of previously incurred costs requires the amount and evidence of those costs/support.");
+                recognised = Math.Min(available, x.PastEligibleCostsRecognised);
+            }
+            else
+            {
+                recognised = Math.Min(available, Math.Min(x.EligibleCostsIncurred, x.RelatedExpenseRecognised));
+            }
+            carrying = available - recognised;
+            presentation = x.GrantIncomePresentation == "offset-expense"
+                ? "Grant income presented as a reduction of the related expense"
+                : "Grant income presented separately in earnings";
+            basis = x.GrantCompensatesPastCostsOrImmediateSupport
+                ? "ASC 832 recognises grants compensating previously incurred expenses or providing immediate support with no future related costs in earnings when the grant recognition criteria are met."
+                : "ASC 832 recognises income-related grants systematically and rationally over the periods in which the related expenses are recognised.";
+        }
+        var disclosure = new
+        {
+            standard = "ASC 832-10 (ASU 2025-10)", rule.StandardEdition,
+            x.GrantPeriodStart, effectivePeriodStart, x.IsPublicBusinessEntity,
+            earlyAdoption = new { x.Asc832EarlyAdoptionApproved, x.FinancialStatementsNotYetIssued,
+                x.Asc832EarlyAdoptionEvidenceReference },
+            transition = new { x.Asc832TransitionMethod, x.Asc832TransitionEvidenceReference,
+                x.Asc832TransitionReconciliationComplete, x.Asc832TransitionAdjustmentEvidenceReference },
+            scope = new { x.GovernmentGrantScope, x.GovernmentGrantScopeEvidenceReference },
+            probabilityEvidenceReference = x.GrantProbabilityAssessmentEvidenceReference,
+            grant = new { awardAmount = award, x.TangibleNonmonetaryAssetGrant,
+                x.TangibleNonmonetaryAssetFairValue, x.TangibleNonmonetaryAssetFairValueEvidenceReference,
+                x.GrantNature, x.AssetGrantPresentation, x.GrantIncomePresentation },
+            costs = new { x.EligibleCostsIncurred, x.RelatedExpenseRecognised,
+                x.GrantRelatedAssetCostsIncurredThisPeriod, x.GrantRelatedAssetCostEvidenceReference,
+                x.PastEligibleCostsRecognised, x.PastEligibleCostsEvidenceReference },
+            repayment = new { x.RepaymentAmount, x.GrantRepaymentEvidenceReference,
+                x.GrantRepaymentReconciledToGl, x.GrantPreviouslyRecognisedAmount,
+                x.GrantPreviouslyRecognisedEvidenceReference },
+            recognition = new { recognised, carrying, cashAdvanceLiability, x.CashReceived,
+                x.GrantReceivableRecognisedThisPeriod, presentation, basis, exceptions }
+        };
+        return Result(rule, date, recognised != 0m, recognised, carrying, 0m, 0m, 0m,
+            exceptions.Count == 0, presentation, disclosure, exceptions);
     }
 
     private static FrameworkAdvancedAccountingResult ExecuteForeignCurrency(
