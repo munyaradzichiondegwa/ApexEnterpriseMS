@@ -808,6 +808,9 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             if (includeLinkedInvoice && reverseLinkedInvoice)
             {
                 commitment.RealisedAmount = 0m;
+                // Persist the aggregate before inserting the guarded reversal: EF may
+                // otherwise order the ledger insert before the aggregate update.
+                await seed.SaveChangesAsync();
                 seed.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
                 {
                     CompanyId = companyId, CommitmentId = commitmentId, Sequence = 3,
