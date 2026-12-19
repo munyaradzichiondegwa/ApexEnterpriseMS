@@ -442,4 +442,47 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
     }
 
 
+
+    [PostgresFact]
+    public async Task Ifrs9_ecl_policy_requires_a_valid_weighted_scenario_matrix_before_publication()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+                { Id = tenantId, Name = "ECL policy tenant" });
+            seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId,
+                Name = "ECL policy company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            await seed.SaveChangesAsync();
+        }
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var service = new FrameworkAccountingRuleService(context, new AuditService(context));
+        var validParameters = """{"scenarios":[{"name":"Base","weightPercent":70,"bands":[{"fromDays":0,"toDays":30,"lossRatePercent":1},{"fromDays":31,"toDays":2147483647,"lossRatePercent":10}]},{"name":"Downside","weightPercent":30,"bands":[{"fromDays":0,"toDays":30,"lossRatePercent":2},{"fromDays":31,"toDays":2147483647,"lossRatePercent":20}]}]}""";
+        var draft = new FrameworkAccountingPolicyDraftRequest(
+            "IFRS", "ZW", "IFRS Accounting Standards 2026", "financial-instruments", "IFRS 9", 1,
+            new DateTime(2026, 1, 1), null,
+            "Recognise lifetime expected credit losses using the approved simplified approach provision matrix.",
+            "Measure expected credit losses using probability-weighted forward-looking scenarios and approved ageing loss rates.",
+            "Present gross exposure, loss allowance and net carrying amount with credit-risk note disclosures.",
+            """{"requiredSchedules":["customer ageing","scenario-weighted ECL","loss allowance reconciliation"]}""",
+            "The provision matrix was approved after assessment of historical loss experience and reasonable and supportable forward-looking information.",
+            "https://www.ifrs.org/issued-standards/list-of-standards/ifrs-9-financial-instruments/",
+            ExecutableTreatmentCode: "ifrs.financial-instruments.ifrs9-ecl-provision-matrix",
+            TreatmentParametersJson: validParameters);
+
+        var created = await service.CreateDraftAsync(companyId, Guid.NewGuid(), draft);
+        Assert.Equal("Draft", created.Status);
+        Assert.True(FrameworkSourceScheduleEngine.IsSupported("IFRS", "financial-instruments",
+            created.ExecutableTreatmentCode!));
+        var invalid = draft with
+        {
+            Version = 2,
+            TreatmentParametersJson = """{"scenarios":[{"name":"Base","weightPercent":90,"bands":[{"fromDays":0,"toDays":2147483647,"lossRatePercent":2}]}]}"""
+        };
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateDraftAsync(companyId, Guid.NewGuid(), invalid));
+    }
+
 }
