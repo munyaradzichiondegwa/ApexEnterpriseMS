@@ -251,6 +251,18 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         Assert.Equal(0m, onReversalDate.SubledgerTotal);
         Assert.Equal(0m, onReversalDate.GlTotal);
 
+        // A reversal with matching amounts but altered source currency is not an exact
+        // reversal. Totals alone must not allow the statutory bridge to accept it.
+        var alteredReversalLine = await context.JournalLines.SingleAsync(line =>
+            line.JournalEntryId == payrollReversal.Id && line.GlAccountId == payeId);
+        alteredReversalLine.Currency = "EUR";
+        await context.SaveChangesAsync();
+        var mismatchedReversal = await service.RunAsync(
+            companyId, "PayrollStatutory", new DateTime(2026, 4, 1), Guid.NewGuid());
+        Assert.Equal("Unreconciled", mismatchedReversal.Status);
+        alteredReversalLine.Currency = "USD";
+        await context.SaveChangesAsync();
+
         // An evidenced payment above the immutable ZIMRA liability must block the close.
         context.AuditLogs.Add(new AuditLogEntry
         {
