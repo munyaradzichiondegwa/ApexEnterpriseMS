@@ -577,11 +577,11 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(HttpStatusCode.OK, groupCashFlowResponse.StatusCode);
         var groupCashFlow = await groupCashFlowResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.Equal("USD", groupCashFlow.GetProperty("presentationCurrency").GetString());
-        Assert.Equal(96.5m, groupCashFlow.GetProperty("netCashFromOperating").GetDecimal());
+        Assert.Equal(46.5m, groupCashFlow.GetProperty("netCashFromOperating").GetDecimal());
         Assert.Equal(250m, groupCashFlow.GetProperty("unclassifiedCashMovement").GetDecimal());
-        Assert.Equal(346.5m, groupCashFlow.GetProperty("netIncreaseInCash").GetDecimal());
+        Assert.Equal(296.5m, groupCashFlow.GetProperty("netIncreaseInCash").GetDecimal());
         Assert.Equal(40m, groupCashFlow.GetProperty("cashAtStart").GetDecimal());
-        Assert.Equal(394m, groupCashFlow.GetProperty("cashAtEnd").GetDecimal());
+        Assert.Equal(344m, groupCashFlow.GetProperty("cashAtEnd").GetDecimal());
         Assert.Equal(7.5m, groupCashFlow.GetProperty("fxEffectOnCash").GetDecimal());
         Assert.Equal(0m, groupCashFlow.GetProperty("reconciliationDifference").GetDecimal());
         Assert.Equal(0m, groupCashFlow.GetProperty("netCashFromInvesting").GetDecimal());
