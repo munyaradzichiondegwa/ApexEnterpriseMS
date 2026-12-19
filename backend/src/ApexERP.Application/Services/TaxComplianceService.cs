@@ -81,7 +81,9 @@ namespace ApexERP.Application.Services
                     .Where(x => x.CompanyId == companyId && invoiceIds.Contains(x.Id))
                     .ToDictionaryAsync(x => x.Id, ct);
             var journalIds = notes.Where(x => x.JournalEntryId.HasValue)
-                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+                .Select(x => x.JournalEntryId!.Value)
+                .Concat(invoices.Values.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Distinct().ToList();
             var journals = journalIds.Count == 0
                 ? new Dictionary<Guid, JournalEntry>()
                 : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
@@ -103,6 +105,12 @@ namespace ApexERP.Application.Services
                 if (journal.EntryDate < start || journal.EntryDate >= endExclusive)
                     continue;
                 if (!invoices.TryGetValue(note.ArInvoiceId, out var invoice) ||
+                    !invoice.JournalEntryId.HasValue ||
+                    !journals.TryGetValue(invoice.JournalEntryId.Value, out var original) ||
+                    original.Source != JournalSource.AR || original.Status != JournalStatus.Posted ||
+                    original.Reference != invoice.InvoiceNo || original.EntryDate.Date != invoice.InvoiceDate.Date ||
+                    invoice.Status is InvoiceStatus.Draft or InvoiceStatus.Cancelled ||
+                    (invoice.VatOutputAccountId.HasValue && !HasOriginalInvoiceVatEvidence(invoice, original)) ||
                     journal.Source != JournalSource.AR || journal.Status != JournalStatus.Posted ||
                     journal.ReversalOfId.HasValue || journal.Reference != note.CreditNoteNo ||
                     note.Amount <= 0m || invoice.Total <= 0m || invoice.VatAmount < 0m ||
@@ -123,6 +131,18 @@ namespace ApexERP.Application.Services
             invoiceVat > 0m && invoiceTotal > 0m
                 ? Math.Round(creditAmount * invoiceVat / invoiceTotal, 2, MidpointRounding.ToEven)
                 : 0m;
+
+        private static bool HasOriginalInvoiceVatEvidence(ArInvoice invoice, JournalEntry journal)
+        {
+            if (!invoice.VatOutputAccountId.HasValue || invoice.VatAmount <= 0m)
+                return invoice.VatAmount <= 0m;
+            var matches = journal.Lines.Where(x => x.GlAccountId == invoice.VatOutputAccountId.Value &&
+                x.Debit == 0m && x.Credit == invoice.VatAmount &&
+                string.Equals(x.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) &&
+                x.ExchangeRate == invoice.ExchangeRate &&
+                Math.Abs(x.BaseCredit - invoice.VatAmount * invoice.ExchangeRate) <= 0.005m).ToList();
+            return matches.Count == 1;
+        }
 
         private static bool HasExactCreditNoteLines(ArCreditNote note, ArInvoice invoice, JournalEntry journal)
         {
