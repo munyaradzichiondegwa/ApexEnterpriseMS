@@ -178,7 +178,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
             1000m, 100m, 45m, 45m, 3m);
         var reconciled = await service.RunAsync(
             companyId, "PayrollStatutory", new DateTime(2026, 3, 31), Guid.NewGuid());
-        Assert.Equal("Reconciled", reconciled.Status);
+        Assert.True(reconciled.Status == "Reconciled", reconciled.Explanation);
         Assert.Equal(193m, reconciled.SubledgerTotal);
         Assert.Equal(193m, reconciled.GlTotal);
         Assert.Equal(0m, reconciled.Difference);
@@ -365,7 +365,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
             1000m, 0m, 0m, 0m, 0m);
         var result = await service.RunAsync(
             companyId, "PayrollStatutory", new DateTime(2026, 4, 30), Guid.NewGuid());
-        Assert.Equal("Reconciled", result.Status);
+        Assert.True(result.Status == "Reconciled", result.Explanation);
         Assert.Equal(0m, result.SubledgerTotal);
         Assert.Equal(0m, result.GlTotal);
         Assert.Equal(0m, result.Difference);
