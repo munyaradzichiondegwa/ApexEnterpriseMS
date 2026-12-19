@@ -530,15 +530,21 @@ namespace ApexERP.Application.Services
 
                         if (journal.Source == JournalSource.AP)
                         {
+                            var isApReversal = journal.ReversalOfId.HasValue;
                             var linkedInvoices = grantApInvoices.Where(invoice =>
-                                invoice.JournalEntryId == journal.Id && invoice.GrantId.HasValue &&
-                                grantJournalLines.Any(line => line.GrantId == invoice.GrantId.Value)).ToList();
+                                invoice.GrantId.HasValue &&
+                                grantJournalLines.Any(line => line.GrantId == invoice.GrantId.Value) &&
+                                (isApReversal
+                                    ? invoice.ReversalJournalEntryId == journal.Id &&
+                                      invoice.JournalEntryId == journal.ReversalOfId
+                                    : invoice.JournalEntryId == journal.Id)).ToList();
                             if (linkedInvoices.Count != 1)
                                 invalidGrantSourceJournals = true;
                             else
                             {
                                 var invoice = linkedInvoices[0];
-                                var expectedInvoiceStatus = journal.Status == JournalStatus.Reversed
+                                var isReversedSource = journal.Status == JournalStatus.Reversed || isApReversal;
+                                var expectedInvoiceStatus = isReversedSource
                                     ? invoice.Status == InvoiceStatus.Cancelled
                                     : invoice.Status is InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid;
                                 var exactInvoiceReference = journal.Reference == invoice.InvoiceNo;
@@ -547,8 +553,10 @@ namespace ApexERP.Application.Services
                                     grantAccounts.TryGetValue(line.GlAccountId, out var account) &&
                                     account.Type == GlAccountType.Expense)
                                     .Sum(line => line.BaseDebit - line.BaseCredit);
+                                var expectedExpenseMovement = invoice.Subtotal * invoice.ExchangeRate *
+                                    (isApReversal ? -1m : 1m);
                                 if (!expectedInvoiceStatus || !exactInvoiceReference ||
-                                    Math.Abs(taggedExpense - invoice.Subtotal * invoice.ExchangeRate) > Tolerance)
+                                    Math.Abs(taggedExpense - expectedExpenseMovement) > Tolerance)
                                     invalidGrantSourceJournals = true;
                                 if (journal.Status == JournalStatus.Reversed)
                                 {
@@ -558,6 +566,11 @@ namespace ApexERP.Application.Services
                                     if (reversal == null || invoice.ReversalJournalEntryId != reversal.Id)
                                         invalidGrantSourceJournals = true;
                                 }
+                                else if (isApReversal &&
+                                    (journal.Status != JournalStatus.Posted ||
+                                     invoice.ReversalJournalEntryId != journal.Id ||
+                                     invoice.JournalEntryId != journal.ReversalOfId))
+                                    invalidGrantSourceJournals = true;
                             }
                         }
 
