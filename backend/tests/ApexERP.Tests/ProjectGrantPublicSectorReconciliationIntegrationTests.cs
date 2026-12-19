@@ -318,6 +318,19 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Grant_bridge_rejects_a_balanced_source_journal_with_an_untagged_foreign_company_account()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedGrantJournalChainAsync(
+            db, corruptReversal: false, addCrossCompanyUntaggedSourceLines: true);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "Grant", new DateTime(2026, 1, 31), scenario.ActorId);
+        Assert.Equal("Unreconciled", result.Status);
+        Assert.Contains("source journals", result.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
     public async Task Grant_bridge_rejects_balanced_untagged_lines_added_to_an_otherwise_exact_reversal()
     {
         await using var db = await TestDb.CreateAsync();
@@ -527,9 +540,11 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     }
 
     private static async Task<(Guid TenantId, Guid CompanyId, Guid ActorId)> SeedGrantJournalChainAsync(
-        TestDb db, bool corruptReversal, bool missingApInvoice = false, bool addUntaggedReversalLines = false)
+        TestDb db, bool corruptReversal, bool missingApInvoice = false, bool addUntaggedReversalLines = false,
+        bool addCrossCompanyUntaggedSourceLines = false)
     {
         var tenantId = Guid.NewGuid(); var companyId = Guid.NewGuid(); var actorId = Guid.NewGuid();
+        var otherCompanyId = Guid.NewGuid(); var foreignExpenseId = Guid.NewGuid();
         var donorId = Guid.NewGuid(); var grantId = Guid.NewGuid(); var supplierId = Guid.NewGuid();
         var apInvoiceId = Guid.NewGuid(); var apExpenseJournalId = Guid.NewGuid();
         var reversalInvoiceId = Guid.NewGuid(); var originalReversalJournalId = Guid.NewGuid();
@@ -540,8 +555,11 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         var originalId = Guid.NewGuid(); var reversalId = Guid.NewGuid();
         await using var seed = db.NewContext(null);
         seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Grant journal tenant" });
-        seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Grant journal company",
-            BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
+        seed.Companies.AddRange(
+            new Company { Id = companyId, TenantId = tenantId, Name = "Grant journal company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true },
+            new Company { Id = otherCompanyId, TenantId = tenantId, Name = "Other grant journal company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
         seed.Customers.Add(new Customer { Id = donorId, CompanyId = companyId, Code = "DONOR-RECON",
             Name = "Donor", Currency = "USD", IsActive = true });
         seed.Suppliers.Add(new Supplier { Id = supplierId, CompanyId = companyId, Code = "SUP-RECON",
@@ -564,7 +582,9 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             new GlAccount { Id = payableId, CompanyId = companyId, Code = "2100", Name = "Grant payable",
                 Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
             new GlAccount { Id = incomeId, CompanyId = companyId, Code = "4100", Name = "Recovery income",
-                Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true });
+                Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true },
+            new GlAccount { Id = foreignExpenseId, CompanyId = otherCompanyId, Code = "6100", Name = "Foreign grant expense",
+                Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
         seed.GrantBudgetLines.Add(new GrantBudgetLine { Id = Guid.NewGuid(), GrantId = grantId,
             GlAccountId = expenseId, PeriodYear = 2026, BudgetAmount = 1000m });
         JournalEntry MakeJournal(string entryNo, string reference, JournalStatus status,
@@ -588,6 +608,19 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             JournalStatus.Posted, expenseId, payableId, 50m);
         apExpense.Id = apExpenseJournalId;
         apExpense.Source = JournalSource.AP;
+        if (addCrossCompanyUntaggedSourceLines)
+        {
+            apExpense.Lines.Add(new JournalLine
+            {
+                GlAccountId = foreignExpenseId, Debit = 2m, BaseDebit = 2m,
+                Currency = "USD", ExchangeRate = 1m, Narrative = "Foreign company untagged debit"
+            });
+            apExpense.Lines.Add(new JournalLine
+            {
+                GlAccountId = payableId, Credit = 2m, BaseCredit = 2m,
+                Currency = "USD", ExchangeRate = 1m, Narrative = "Balancing local untagged credit"
+            });
+        }
         seed.JournalEntries.Add(apExpense);
         var original = MakeJournal("GRANT-ORIGINAL-REVERSAL",
             "INV-GRANT-REV-001", JournalStatus.Reversed,
