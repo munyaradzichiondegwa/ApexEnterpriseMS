@@ -145,6 +145,9 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
         {
             Assert.Equal(account.JournalCount, account.SourceJournalIds.Distinct().Count());
             Assert.NotEmpty(account.SourceJournalIds);
+            Assert.Equal(account.Amount, account.Sources.Sum(s => s.Amount));
+            Assert.Equal(account.JournalCount, account.Sources.Sum(s => s.JournalCount));
+            Assert.Equal(account.LineCount, account.Sources.Sum(s => s.LineCount));
         });
         Assert.DoesNotContain(result.ActualAccountBreakdown, x => x.AccountId == cashId);
         Assert.Equal(3, result.MonthlyAccountBreakdown.Select(x => x.PeriodStart).Distinct().Count());
@@ -163,6 +166,9 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
                 Assert.True(row.LineCount > 0);
                 Assert.Equal(row.JournalCount, row.SourceJournalIds.Distinct().Count());
                 Assert.NotEmpty(row.SourceJournalIds);
+                Assert.Equal(row.Amount, row.Sources.Sum(s => s.Amount));
+                Assert.Equal(row.JournalCount, row.Sources.Sum(s => s.JournalCount));
+                Assert.Equal(row.LineCount, row.Sources.Sum(s => s.LineCount));
             });
         }
 
