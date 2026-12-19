@@ -254,10 +254,17 @@ public sealed class ReportIssuanceService
             : root.TryGetProperty("reconciliation", out var companyReconciliation) &&
               companyReconciliation.TryGetProperty("isReconciled", out var companyReconciled) && companyReconciled.GetBoolean();
         var reportingContext = root.TryGetProperty("reportingContext", out var context) ? context : default;
-        var policyCoverageComplete = reportingContext.ValueKind == JsonValueKind.Object &&
-            reportingContext.TryGetProperty("accountingPolicyCoverage", out var coverage) &&
-            coverage.ValueKind == JsonValueKind.Object &&
-            coverage.TryGetProperty("coverageComplete", out var coverageComplete) && coverageComplete.GetBoolean();
+        var policyCoverageComplete = kind == "group"
+            ? root.TryGetProperty("accountingPolicyConsistency", out var groupPolicy) &&
+              groupPolicy.ValueKind == JsonValueKind.Object &&
+              groupPolicy.TryGetProperty("policyConfigurationComplete", out var groupPolicyComplete) &&
+              groupPolicyComplete.GetBoolean() &&
+              groupPolicy.TryGetProperty("policiesConsistent", out var groupPoliciesConsistent) &&
+              groupPoliciesConsistent.GetBoolean()
+            : reportingContext.ValueKind == JsonValueKind.Object &&
+              reportingContext.TryGetProperty("accountingPolicyCoverage", out var coverage) &&
+              coverage.ValueKind == JsonValueKind.Object &&
+              coverage.TryGetProperty("coverageComplete", out var coverageComplete) && coverageComplete.GetBoolean();
         // Group snapshots carry an explicit pack-level disclosure/translation exception
         // register. Do not trust the numerical-completion flag alone: a caller could seal a
         // payload whose reconciliation booleans are true while statutory note limitations
