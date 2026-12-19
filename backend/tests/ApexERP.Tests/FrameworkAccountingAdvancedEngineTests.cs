@@ -1505,7 +1505,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                 false, false, "Government-grant conditions and unfulfilled obligations assessed under the third edition.",
                 "SME-SECTION24-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
             new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-28-employee-benefits", "IFRS for SMEs Section 28", true, "applied",
-                false, false, "Employee-benefit measurement and comparative disclosures reconciled through the comparative-benefits adjustment schedule.",
+                false, true, "Employee-benefit measurement and comparative disclosures reconciled through the comparative-benefits adjustment schedule.",
                 "SME-SECTION28-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
             new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-30-foreign-currency", "IFRS for SMEs Section 30", true, "no-adjustment",
                 false, false, "Foreign-currency and hyperinflation transition impacts assessed; no additional opening adjustment identified.",
@@ -1533,7 +1533,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             {
                 new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "IFRS for SMEs Section 23",
                     "SME-REVENUE-RESTATEMENT", true, "sme-third-edition-section-23-revenue"),
-                new FirstTimeAdoptionComparativeAdjustment("BENEFITS", 1500m, 1450m, "IFRS for SMEs Section 28",
+                new FirstTimeAdoptionComparativeAdjustment("BENEFITS", 1500m, 1550m, "IFRS for SMEs Section 28",
                     "SME-BENEFITS-RESTATEMENT", true, "comparative-benefits")
             }
             : new[]
