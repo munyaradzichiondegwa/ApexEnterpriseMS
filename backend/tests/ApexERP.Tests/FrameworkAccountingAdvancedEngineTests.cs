@@ -1190,6 +1190,32 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         };
     }
 
+    private static FrameworkDisclosureEvidence[] Ifrs18TransitionDisclosureEvidence(
+        string sourceFingerprint, DateTime periodStart, DateTime periodEnd,
+        bool hasManagementDefinedPerformanceMeasures, string expenseMethod)
+    {
+        var preparer = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var codes = new[]
+        {
+            "ifrs18-comparative-category-reconciliation", "ifrs18-subtotal-reconciliation",
+            "ifrs18-mpm-reconciliation", "ifrs18-operating-expense-analysis",
+            "ifrs18-expense-by-nature", "ifrs18-main-business-activity",
+            "ifrs18-transition-disclosures"
+        };
+        return codes.Select(code =>
+        {
+            var notApplicable = code == "ifrs18-mpm-reconciliation" && !hasManagementDefinedPerformanceMeasures ||
+                code == "ifrs18-expense-by-nature" && expenseMethod == "nature";
+            return new FrameworkDisclosureEvidence(code, notApplicable ? "not-applicable" : "prepared",
+                $"EVIDENCE-{code}", notApplicable ? "The disclosure is not applicable to the selected MPM or expense-presentation facts." :
+                    "Prepared from the approved IFRS 18 comparative and disclosure schedules.",
+                preparer, reviewer, periodStart, periodStart.AddDays(1), periodStart, periodEnd,
+                "{\"schedule\":\"complete\"}", sourceFingerprint, true, true,
+                notApplicable, true, true);
+        }).ToArray();
+    }
+
     private static Ifrs18TransitionLine[] Ifrs18TransitionLines() => new[]
     {
         new Ifrs18TransitionLine("4000", "Sales", "Revenue", "Operating", 1300m, true, "GL-4000",
@@ -1309,7 +1335,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             MainBusinessActivityAssessmentEvidenceReference: "MAIN-BUSINESS-ACTIVITY-ASSESSMENT-2027",
             MainBusinessActivityDeclarations: Array.Empty<Ifrs18MainBusinessActivityDeclaration>(),
             OperatingExpensePresentationMethod: "function", TotalOperatingExpenses: 300m,
-            OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "function", 300m, "FUNCTION-EXPENSE-2026", true) });
+            OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "function", 300m, "FUNCTION-EXPENSE-2026", true) },
+            TransitionDisclosureEvidence: Ifrs18TransitionDisclosureEvidence("SHA256-REPORT", new DateTime(2027, 1, 1), new DateTime(2027, 12, 31), false, "function"));
         var incomplete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
         Assert.False(incomplete.Complete);
         Assert.Contains(incomplete.Exceptions, issue => issue.Contains("expense-by-nature"));
@@ -1336,7 +1363,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             MainBusinessActivityAssessmentEvidenceReference: "MAIN-BUSINESS-ACTIVITY-ASSESSMENT-2027",
             MainBusinessActivityDeclarations: Array.Empty<Ifrs18MainBusinessActivityDeclaration>(),
             OperatingExpensePresentationMethod: "nature", TotalOperatingExpenses: 300m,
-            OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) });
+            OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) },
+            TransitionDisclosureEvidence: Ifrs18TransitionDisclosureEvidence("SHA256-REPORT", new DateTime(2027, 1, 1), new DateTime(2027, 12, 31), false, "nature"));
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
         Assert.True(result.Complete, string.Join("; ", result.Exceptions));
     }
@@ -1673,7 +1701,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                     "MPM-TAX-EFFECT-WORKPAPER", "MPM-NCI-EFFECT-WORKPAPER")
             },
             OperatingExpensePresentationMethod: "nature", TotalOperatingExpenses: 300m,
-            OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) });
+            OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) },
+            TransitionDisclosureEvidence: Ifrs18TransitionDisclosureEvidence("SHA256-MPM", new DateTime(2027, 1, 1), new DateTime(2027, 12, 31), true, "nature"));
         var complete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
         Assert.True(complete.Complete, string.Join("; ", complete.Exceptions));
         var incomplete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31),
