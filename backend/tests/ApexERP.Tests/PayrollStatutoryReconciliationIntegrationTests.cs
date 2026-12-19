@@ -255,13 +255,14 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         // reversal. Totals alone must not allow the statutory bridge to accept it.
         var alteredReversalLine = await context.JournalLines.SingleAsync(line =>
             line.JournalEntryId == payrollReversal.Id && line.GlAccountId == payeId);
-        alteredReversalLine.Currency = "EUR";
-        await context.SaveChangesAsync();
+        await context.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE \"JournalLines\" SET \"Currency\" = {"EUR"} WHERE \"Id\" = {alteredReversalLine.Id}");
+        context.ChangeTracker.Clear();
         var mismatchedReversal = await service.RunAsync(
             companyId, "PayrollStatutory", new DateTime(2026, 4, 1), Guid.NewGuid());
         Assert.Equal("Unreconciled", mismatchedReversal.Status);
-        alteredReversalLine.Currency = "USD";
-        await context.SaveChangesAsync();
+        await context.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE \"JournalLines\" SET \"Currency\" = {"USD"} WHERE \"Id\" = {alteredReversalLine.Id}");
 
         // An evidenced payment above the immutable ZIMRA liability must block the close.
         context.AuditLogs.Add(new AuditLogEntry
