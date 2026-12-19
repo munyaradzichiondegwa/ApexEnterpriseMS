@@ -93,6 +93,8 @@ public sealed record GroupFinancialStatementPackResult(
     public IReadOnlyList<GroupQualitativeDisclosureChecklistLine> QualitativeDisclosureChecklist { get; init; } =
         Array.Empty<GroupQualitativeDisclosureChecklistLine>();
     public GroupAccountingPolicyConsistencyReport? AccountingPolicyConsistency { get; init; }
+    public string IndependentReviewBoundary { get; init; } =
+        "A technically complete pack is ready for independent review only; approval and publication remain separate, maker-checker-controlled issuance steps.";
 }
 
 /// <summary>
@@ -200,7 +202,9 @@ public sealed class GroupFinancialStatementPackService
             limitations.Add("No framework/jurisdiction was selected for group accounting-policy consistency; group policy alignment remains unassessed.");
         else if (!accountingPolicyConsistency.PolicyConfigurationComplete || !accountingPolicyConsistency.PoliciesConsistent)
             limitations.Add("Group accounting-policy configuration is incomplete or divergent for the selected framework and jurisdiction; resolve each topic exception before approval.");
-        limitations.Add("Framework-specific consolidated disclosure schedules and independent accounting review remain outstanding; this output is a management draft.");
+        // Independent accounting validation is a separate immutable issuance lifecycle
+        // (Prepared -> Reviewed -> Approved -> Published). Do not make technical readiness
+        // permanently false by inserting the review gate itself into the technical exception list.
 
         var complete = numerical && notes.AmountsTranslatedToPresentationCurrency &&
             cashFlow.ClassificationExceptions.Count == 0 && income.Exceptions.Count == 0 &&
