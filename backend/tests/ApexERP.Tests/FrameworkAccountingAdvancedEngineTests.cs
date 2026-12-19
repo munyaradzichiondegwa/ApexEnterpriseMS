@@ -251,7 +251,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific" };
         disclosureCodes = FrameworkDisclosures(framework, disclosureCodes);
         var lines = StatementLines(framework, statementCodes, 1000m, 600m, 400m,
-            100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m);
+            100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m);
         var input = new FrameworkStatementPackInput(framework, new DateTime(2026, 1, 1),
             new DateTime(2026, 12, 31), "USD", lines,
             1000m, 600m, 400m, 100m, 150m, 40m, 10m,
@@ -279,10 +279,10 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             "ipsas-control-and-consolidation", "ipsas-public-sector-related-parties" };
         disclosures = FrameworkDisclosures("IPSAS_ACCRUAL", disclosures);
         var lines = StatementLines("IPSAS_ACCRUAL", statements, 1000m, 600m, 400m,
-            100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m);
+            100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m);
         var input = new FrameworkStatementPackInput("IPSAS_ACCRUAL", new DateTime(2026, 1, 1),
             new DateTime(2026, 12, 31), "USD", lines,
-            1000m, 600m, 400m, 100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m,
+            1000m, 600m, 400m, 100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m,
             true, true, true, true, true, true, true, true, true, true, true, false, "IPSAS-PACK",
             statements, disclosures, true, true, true, DisclosureEvidence: DisclosureEvidence(disclosures));
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
@@ -411,10 +411,10 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                 "visits", "SERVICE-REPORT-2026", true)
         };
         var lines = StatementLines("IPSAS_ACCRUAL", statements, 1000m, 600m, 400m,
-            100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m, budget);
+            100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m, budget);
         var input = new FrameworkStatementPackInput("IPSAS_ACCRUAL", new DateTime(2026, 1, 1),
             new DateTime(2026, 12, 31), "USD", lines, 1000m, 600m, 400m,
-            100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m,
+            100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m,
             true, true, true, true, true, true, true, true, true, true, true, true, "IPSAS-PUBLIC-SECTOR",
             statements, disclosures, true, true, true, budget, service, true, true, DisclosureEvidence: DisclosureEvidence(disclosures));
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
@@ -746,7 +746,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             "estimation-uncertainty", "related-parties", "commitments-contingencies", "tax",
             "cash-and-cash-flows", "framework-specific" });
         var lines = StatementLines("IFRS", statements, 1000m, 600m, 400m,
-            100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m);
+            100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m);
         var evidence = DisclosureEvidence(disclosures).Select(item => item with
         {
             SourceReconciledToGl = false,
@@ -755,7 +755,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         }).ToArray();
         var input = new FrameworkStatementPackInput("IFRS", new DateTime(2026, 1, 1),
             new DateTime(2026, 12, 31), "USD", lines, 1000m, 600m, 400m,
-            100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m,
+            100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m,
             true, true, true, true, true, true, true, true, true, false, false, false,
             "IFRS-DISCLOSURE-FAIL", statements, disclosures, true, true, true,
             DisclosureEvidence: evidence);
@@ -779,10 +779,10 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             "ipsas-service-concessions", "ipsas-heritage-assets", "ipsas-control-and-consolidation",
             "ipsas-public-sector-related-parties" });
         var lines = StatementLines("IPSAS_ACCRUAL", statements, 1000m, 600m, 400m,
-            100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m);
+            100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m);
         var input = new FrameworkStatementPackInput("IPSAS_ACCRUAL", new DateTime(2026, 1, 1),
             new DateTime(2026, 12, 31), "USD", lines, 1000m, 600m, 400m,
-            100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m,
+            100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m,
             true, true, true, true, true, true, true, true, true, true, true, true,
             "IPSAS-EMPTY-EVIDENCE", statements, disclosures, true, true, true,
             Array.Empty<PublicSectorBudgetComparisonLine>(), Array.Empty<PublicSectorServicePerformanceLine>(),
