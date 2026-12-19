@@ -1518,6 +1518,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             with { StandardEdition = "2025" };
         var input = SmeThirdEditionTransitionInput() with
         {
+            TransitionDate = new DateTime(2025, 1, 1),
+            ComparativePeriodStart = new DateTime(2025, 1, 1),
+            ComparativePeriodEnd = new DateTime(2025, 12, 31),
             DateOfInitialApplication = new DateTime(2026, 1, 1)
         };
         Assert.Throws<InvalidOperationException>(() =>
