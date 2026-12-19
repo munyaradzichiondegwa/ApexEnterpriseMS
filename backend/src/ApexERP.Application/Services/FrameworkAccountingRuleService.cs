@@ -272,6 +272,21 @@ public sealed class FrameworkAccountingRuleService
                         .Where(value => value.Length > 0).ToArray();
                     if (codes.Length == 0 || codes.Distinct(StringComparer.Ordinal).Count() != codes.Length)
                         throw new InvalidOperationException("The first-time-adoption transition matrix must contain unique, non-empty requirement and exemption codes.");
+                    if (topic == "third-edition-transition")
+                    {
+                        var mandatorySmeCodes = new[]
+                        {
+                            "opening-ppe", "opening-provision", "comparative-benefits",
+                            "sme-third-edition-section-9-control", "sme-third-edition-section-11-financial-instruments",
+                            "sme-third-edition-section-12-fair-value", "sme-third-edition-section-19-business-combinations",
+                            "sme-third-edition-section-23-revenue", "sme-third-edition-section-24-government-grants",
+                            "sme-third-edition-section-28-employee-benefits", "sme-third-edition-section-30-foreign-currency",
+                            "sme-third-edition-section-35-transition", "sme-third-edition-2026-consolidation-exception",
+                            "sme-third-edition-disclosure-completeness"
+                        };
+                        if (mandatorySmeCodes.Except(codes, StringComparer.Ordinal).Any())
+                            throw new InvalidOperationException("SME third-edition transition policies must include every mandatory amended-section and consolidation-exception assessment code.");
+                    }
                 }
             }
             catch (JsonException)
