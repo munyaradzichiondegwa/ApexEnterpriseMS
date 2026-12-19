@@ -599,6 +599,23 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var groupPackEnvelope = await groupPackResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         var groupPack = groupPackEnvelope.GetProperty("report");
         Assert.Equal("USD", groupPack.GetProperty("presentationCurrency").GetString());
+
+        var frameworkAwarePackResponse = await client.GetAsync(
+            groupPackUrl + "&jurisdictionCode=ZW&frameworkCode=IFRS");
+        Assert.Equal(HttpStatusCode.OK, frameworkAwarePackResponse.StatusCode);
+        var frameworkAwareEnvelope = await frameworkAwarePackResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        var groupPolicyConsistency = frameworkAwareEnvelope.GetProperty("report")
+            .GetProperty("accountingPolicyConsistency");
+        Assert.Equal(parentId, groupPolicyConsistency.GetProperty("rootCompanyId").GetGuid());
+        Assert.Equal("IFRS", groupPolicyConsistency.GetProperty("frameworkCode").GetString());
+        Assert.Equal("ZW", groupPolicyConsistency.GetProperty("jurisdictionCode").GetString());
+        Assert.Equal(2, groupPolicyConsistency.GetProperty("companyCount").GetInt32());
+        Assert.False(groupPolicyConsistency.GetProperty("policyConfigurationComplete").GetBoolean());
+        Assert.False(groupPolicyConsistency.GetProperty("policiesConsistent").GetBoolean());
+
+        var incompleteFrameworkContext = await client.GetAsync(
+            groupPackUrl + "&jurisdictionCode=ZW");
+        Assert.Equal(HttpStatusCode.BadRequest, incompleteFrameworkContext.StatusCode);
         var groupEquity = groupPack.GetProperty("changesInEquity");
         var baselineEquityDifference = groupEquity.GetProperty("reconciliationDifference").GetDecimal();
         Assert.False(groupEquity.GetProperty("isReconciled").GetBoolean());
@@ -625,7 +642,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(baselineEquityDifference, groupReconciliation.GetProperty("equityDifference").GetDecimal());
         Assert.False(groupReconciliation.GetProperty("isComplete").GetBoolean());
         Assert.Contains(groupPack.GetProperty("completionLimitations").EnumerateArray(),
-            x => x.GetString()!.Contains("Framework-specific consolidated note matrices", StringComparison.Ordinal));
+            x => x.GetString()!.Contains("Framework-specific consolidated disclosure schedules", StringComparison.Ordinal));
         Assert.True(groupReconciliation.GetProperty("cashFlowTiesToPosition").GetBoolean());
         Assert.Equal(0m, groupReconciliation.GetProperty("cashToPositionDifference").GetDecimal());
         var groupNotes = groupPack.GetProperty("notes");
