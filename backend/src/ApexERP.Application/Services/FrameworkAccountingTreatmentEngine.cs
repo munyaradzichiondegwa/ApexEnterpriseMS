@@ -185,6 +185,8 @@ public sealed record FrameworkAccountingEngineInput(
     decimal IntangibleImpairmentLoss = 0m,
     string? IntangibleAmortisationMethod = null,
     bool IntangibleAnnualImpairmentAssessmentComplete = false,
+    string? IntangibleAnnualImpairmentEvidenceReference = null,
+    string? IntangibleResidualValueEvidenceReference = null,
     string? IntangibleEvidenceReference = null,
     string? InvestmentPropertyModel = null,
     bool InvestmentPropertyHeldForRentalOrCapitalAppreciation = false,
@@ -507,13 +509,14 @@ public static class FrameworkAccountingTreatmentEngine
             if (rule.FrameworkCode == "US_GAAP" && isSoftware &&
                 string.IsNullOrWhiteSpace(input.IntangibleDevelopmentEvidenceReference))
                 throw new InvalidOperationException("US GAAP software capitalization requires stage-specific technological-feasibility or application-development evidence.");
-            if (input.IntangibleIndefiniteUsefulLife && !input.IntangibleAnnualImpairmentAssessmentComplete)
-                throw new InvalidOperationException("An indefinite-lived intangible requires a documented annual impairment assessment before a complete carrying amount can be reported.");
+            if (input.IntangibleIndefiniteUsefulLife && (!input.IntangibleAnnualImpairmentAssessmentComplete ||
+                string.IsNullOrWhiteSpace(input.IntangibleAnnualImpairmentEvidenceReference)))
+                throw new InvalidOperationException("An indefinite-lived intangible requires a documented, evidenced annual impairment assessment before a complete carrying amount can be reported.");
             if (recognised && !input.IntangibleIndefiniteUsefulLife &&
                 !string.Equals(input.IntangibleAmortisationMethod, "straight-line", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("This executable intangible treatment supports only an evidenced straight-line finite-life amortisation schedule; other methods require a separately validated treatment.");
             if (recognised && input.IntangibleResidualValue > 0m &&
-                string.IsNullOrWhiteSpace(input.IntangibleDevelopmentEvidenceReference))
+                string.IsNullOrWhiteSpace(input.IntangibleResidualValueEvidenceReference))
                 throw new InvalidOperationException("A non-zero intangible residual value requires specific evidence of the residual-value basis.");
             if (recognised)
             {
@@ -553,6 +556,8 @@ public static class FrameworkAccountingTreatmentEngine
                 presentation,
                 evidenceReference = input.IntangibleEvidenceReference,
                 developmentEvidenceReference = input.IntangibleDevelopmentEvidenceReference,
+                residualValueEvidenceReference = input.IntangibleResidualValueEvidenceReference,
+                annualImpairmentEvidenceReference = input.IntangibleAnnualImpairmentEvidenceReference,
                 policyReference = rule.StandardReference, policyEdition = rule.StandardEdition, policyVersion = rule.Version
             };
         }
