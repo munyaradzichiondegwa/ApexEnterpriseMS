@@ -389,11 +389,11 @@ namespace ApexERP.Application.Services
                         var allocation = candidates[0];
                         var lines = allocation.Lines.ToList();
                         var wipDebits = lines.Where(line => line.GlAccountId == configuredWipAccountId &&
-                            line.Debit > 0m && line.Narrative ==
+                            line.Debit > 0m && line.Credit == 0m && line.Narrative ==
                                 "Capitalise approved project timesheet labour into WIP").ToList();
-                        var salaryCredits = lines.Where(line => line.Credit > 0m &&
+                        var salaryCredits = lines.Where(line => line.Credit > 0m && line.Debit == 0m &&
                             line.Narrative == "Project labour allocation - salary reclassification").ToList();
-                        var employerCredits = lines.Where(line => line.Credit > 0m &&
+                        var employerCredits = lines.Where(line => line.Credit > 0m && line.Debit == 0m &&
                             line.Narrative == "Project labour allocation - employer contribution reclassification").ToList();
                         var allocationDebit = lines.Sum(line => line.Debit);
                         var allocationCredit = lines.Sum(line => line.Credit);
@@ -401,6 +401,7 @@ namespace ApexERP.Application.Services
                             allocation.Status == JournalStatus.Posted &&
                             allocation.Source == JournalSource.Payroll &&
                             allocation.EntryDate.Date == timesheet.Date.Date &&
+                            lines.Count is 2 or 3 &&
                             wipDebits.Count == 1 && wipDebits[0].ProjectId == timesheet.ProjectId &&
                             wipDebits[0].Currency.Length > 0 && wipDebits[0].ExchangeRate > 0m &&
                             salaryCredits.Count == 1 &&
