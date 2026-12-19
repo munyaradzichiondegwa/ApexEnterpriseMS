@@ -138,6 +138,41 @@ namespace ApexERP.Application.Services
             return new NotesToFinancialStatementsResult(policies, ppe, inventory, arAgeing, apAgeing, shareCapital, relatedParty, segments, otherDisclosures);
         }
 
+        public async Task<EclScheduleResult> CalculateReceivableExpectedCreditLossAsync(
+            Guid companyId, Guid approvedPolicyRuleId, DateTime asOfDate,
+            IReadOnlyList<EclScenario> scenarios, CancellationToken ct = default)
+        {
+            if (companyId == Guid.Empty || approvedPolicyRuleId == Guid.Empty || asOfDate == default)
+                throw new InvalidOperationException("A company, approved policy rule and reporting date are required.");
+            using var crossTenant = _db.CrossTenantScope();
+            var company = await _db.Companies.AsNoTracking().SingleOrDefaultAsync(x => x.Id == companyId, ct)
+                ?? throw new InvalidOperationException("Company not found in the authorised tenant scope.");
+            var ageing = await _ar.GetAgeingAsync(companyId, asOfDate, ct);
+            if (ageing.Count == 0 || ageing.All(x => x.Total <= 0m))
+                throw new InvalidOperationException("No positive open receivable exposure exists for the selected reporting date.");
+            var exposures = new List<EclReceivable>();
+            foreach (var customer in ageing)
+            {
+                if (customer.Current > 0m)
+                    exposures.Add(new EclReceivable($"{customer.CustomerId:N}:CURRENT",
+                        customer.CustomerId.ToString("N"), 0, customer.Current));
+                if (customer.Days30 > 0m)
+                    exposures.Add(new EclReceivable($"{customer.CustomerId:N}:DAYS-01-30",
+                        customer.CustomerId.ToString("N"), 1, customer.Days30));
+                if (customer.Days60 > 0m)
+                    exposures.Add(new EclReceivable($"{customer.CustomerId:N}:DAYS-31-60",
+                        customer.CustomerId.ToString("N"), 31, customer.Days60));
+                if (customer.Days90Plus > 0m)
+                    exposures.Add(new EclReceivable($"{customer.CustomerId:N}:DAYS-61-PLUS",
+                        customer.CustomerId.ToString("N"), 61, customer.Days90Plus));
+            }
+            var basis = new SourceScheduleBasis(approvedPolicyRuleId, company.FunctionalCurrency,
+                new[] { $"AR-AGEING:{companyId:N}:{asOfDate:yyyyMMdd}",
+                    $"AR-OPEN-INVOICE-SUBLEDGER:{companyId:N}:{asOfDate:yyyyMMdd}" },
+                "IFRS 9 simplified-approach lifetime ECL provision matrix; source exposure derived from open AR invoices grouped by customer and ageing band.");
+            return FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(basis, exposures, scenarios);
+        }
+
         private static string BuildAccountingPoliciesNote(Company company)
         {
             var basis = company.AccountingBasis == AccountingBasis.Accrual ? "accrual" : "cash";
