@@ -510,7 +510,7 @@ namespace ApexERP.API.Controllers
                     },
                     BudgetBasis = approvedPublicSectorBudget?.BasisNote ??
                         approvedGrantBudget?.BasisNote ??
-                        projectGlBridge?.Basis ??
+                        projectGlBridge?.BasisNote ??
                         "No approved budget scope was requested; no budget is inferred. Project GL cost and billable value remain separate measures."
                 });
             }
