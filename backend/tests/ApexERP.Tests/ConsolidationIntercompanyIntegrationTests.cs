@@ -600,4 +600,34 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         Assert.DoesNotContain(pack.Notes.TranslatedAmounts, x => x.Description == "ALLOC-INVOICE");
         Assert.False(pack.Reconciliation.IsComplete);
     }
+    [PostgresFact]
+    public async Task Group_intercompany_note_retains_exact_source_and_mirror_journal_evidence()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m, addMatchedTransaction: true);
+
+        await using var ctx = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var transaction = await ctx.IntercompanyTransactions.IgnoreQueryFilters()
+            .SingleAsync(x => x.FromCompanyId == group.CompanyAId && x.ToCompanyId == group.CompanyBId);
+        var source = await ctx.JournalEntries.IgnoreQueryFilters()
+            .SingleAsync(x => x.Id == transaction.SourceJournalEntryId);
+        var mirror = await ctx.JournalEntries.IgnoreQueryFilters()
+            .SingleAsync(x => x.Id == transaction.MirrorJournalEntryId);
+        var consolidation = new ConsolidationService(ctx, new ReportingService(ctx), new GroupScopeService(ctx));
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        var notes = new NotesToFinancialStatementsService(ctx, new ArService(ctx, gl), new ApService(ctx, gl));
+        var service = new GroupFinancialStatementPackService(
+            ctx, consolidation, new GroupCashFlowStatementService(ctx, consolidation), notes);
+
+        var pack = await service.GetStatementPackAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+
+        var disclosure = Assert.Single(pack.Notes.IntraGroupTransactions,
+            x => x.TransactionId == transaction.Id);
+        Assert.Equal(source.Id, disclosure.SourceJournalEntryId);
+        Assert.Equal(mirror.Id, disclosure.MirrorJournalEntryId);
+        Assert.Equal("Posted", disclosure.SourceJournalEvidenceStatus);
+        Assert.Equal("Posted", disclosure.MirrorJournalEvidenceStatus);
+    }
+
 }
