@@ -22,7 +22,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             ReviewedBy: Guid.NewGuid(), ReviewedAt: new DateTime(2025, 1, 2),
             ApprovedBy: Guid.NewGuid(), ApprovedAt: new DateTime(2025, 1, 3),
             PublishedAt: new DateTime(2025, 1, 4),
-            ExecutableTreatmentCode: treatmentCode, TreatmentParametersJson: "{\"roundingScale\":2}");
+            ExecutableTreatmentCode: treatmentCode, TreatmentParametersJson: "{\"roundingScale\":2,\"remeasurementPresentation\":\"oci\"}");
 
     [Theory]
     [InlineData("IFRS", "ifrs.inventory.lower-cost-nrv")]
