@@ -547,7 +547,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
 
         Assert.False(pack.Reconciliation.IsComplete);
         Assert.Contains(pack.CompletionLimitations, x =>
-            x.Contains("Framework-specific consolidated note matrices", StringComparison.OrdinalIgnoreCase));
+            x.Contains("Framework-specific consolidated disclosure schedules", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "IPSAS-BUDGET-COMPARISON");
         Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "IFRS-18-PRESENTATION-MPM");
         Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "IFRS-SME-GROUP-AND-NOTES");
