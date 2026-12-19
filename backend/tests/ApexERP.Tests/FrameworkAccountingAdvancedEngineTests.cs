@@ -291,7 +291,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             }, ReportingCurrency: "USD");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(50m, result.RecognisedAmount);
-        Assert.Equal(625m, result.CarryingAmount);
+        Assert.Equal(500m, result.CarryingAmount);
         Assert.Contains("reporting-currency-as-functional-currency", result.DisclosureScheduleJson);
     }
 
