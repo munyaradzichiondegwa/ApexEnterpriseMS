@@ -419,8 +419,8 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             seed.FixedAssets.Add(new FixedAsset
             {
                 Id = assetId, CompanyId = group.CompanyAId, AssetNo = "PPE-PERIOD-001",
-                Name = "Reporting period test asset", CategoryId = category.Id,
-                AcquisitionDate = new DateTime(2025, 1, 1), AcquisitionCost = 1000m,
+                Name = "Shared group asset caption", CategoryId = category.Id,
+                AcquisitionDate = new DateTime(2026, 1, 15), AcquisitionCost = 1000m,
                 DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 120,
                 CurrentNbv = 1000m, Status = AssetStatus.Active
             });
@@ -480,7 +480,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             {
                 Id = secondEntityAssetId, CompanyId = group.CompanyBId, AssetNo = "PPE-PERIOD-002",
                 Name = "Shared group asset caption", CategoryId = category.Id,
-                AcquisitionDate = new DateTime(2025, 1, 1), AcquisitionCost = 2000m,
+                AcquisitionDate = new DateTime(2026, 1, 15), AcquisitionCost = 2000m,
                 DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 120,
                 CurrentNbv = 2000m, Status = AssetStatus.Active
             });
@@ -517,11 +517,10 @@ public sealed class ConsolidationIntercompanyIntegrationTests
                 x.Description == assetId.ToString());
         Assert.Equal(depreciation.Sum(x => x.PresentationAmount), consolidatedDepreciation.PresentationAmount);
 
-        var consolidatedClosingPpe = Assert.Single(pack.Notes.ConsolidatedAmounts,
-            x => x.Schedule == "Property, plant and equipment closing carrying amount" &&
-                x.Description == "Shared group asset caption");
-        Assert.Equal(1, consolidatedClosingPpe.ContributingEntityCount);
-        Assert.Equal(2000m, consolidatedClosingPpe.PresentationAmount);
+        var consolidatedAdditions = Assert.Single(pack.Notes.ConsolidatedAmounts,
+            x => x.Schedule == "PPE additions" && x.Description == "Shared group asset caption");
+        Assert.Equal(2, consolidatedAdditions.ContributingEntityCount);
+        Assert.Equal(3000m, consolidatedAdditions.PresentationAmount);
     }
 
     [PostgresFact]
