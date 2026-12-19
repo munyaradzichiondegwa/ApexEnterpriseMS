@@ -3334,6 +3334,20 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("The company fiscal-year start month must be configured from 1 to 12.");
             var periodStart = FiscalCalendar.FiscalYearStart(new DateTime(financialYear, 12, 31), fiscalStartMonth);
             var periodEnd = periodStart.AddYears(1);
+            var invalidActualAttribution = await (
+                from line in _db.JournalLines.AsNoTracking()
+                join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                where journal.CompanyId == companyId && line.FundCentreId.HasValue &&
+                    (!fundCentreId.HasValue || line.FundCentreId == fundCentreId.Value) &&
+                    journal.EntryDate >= periodStart && journal.EntryDate < periodEnd &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    (!_db.FundCentres.Any(fund => fund.Id == line.FundCentreId.Value &&
+                        fund.CompanyId == companyId) ||
+                     !_db.GlAccounts.Any(account => account.Id == line.GlAccountId &&
+                        account.CompanyId == companyId))
+                select line.Id).AnyAsync(ct);
+            if (invalidActualAttribution)
+                throw new InvalidOperationException("Posted fund-centre actuals contain a fund-centre or GL account reference outside the selected company.");
 
             // Aggregate posted accrual actuals independently of approved budget rows. This keeps
             // actual-only dimensions visible instead of silently dropping overspend with no budget.
@@ -3439,6 +3453,20 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("The company fiscal-year start month must be configured from 1 to 12.");
             var periodStart = FiscalCalendar.FiscalYearStart(new DateTime(financialYear, 12, 31), fiscalStartMonth);
             var periodEnd = periodStart.AddYears(1);
+            var invalidActualAttribution = await (
+                from line in _db.JournalLines.AsNoTracking()
+                join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                where journal.CompanyId == companyId && line.FundCentreId.HasValue &&
+                    (!fundCentreId.HasValue || line.FundCentreId == fundCentreId.Value) &&
+                    journal.EntryDate >= periodStart && journal.EntryDate < periodEnd &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    (!_db.FundCentres.Any(fund => fund.Id == line.FundCentreId.Value &&
+                        fund.CompanyId == companyId) ||
+                     !_db.GlAccounts.Any(account => account.Id == line.GlAccountId &&
+                        account.CompanyId == companyId))
+                select line.Id).AnyAsync(ct);
+            if (invalidActualAttribution)
+                throw new InvalidOperationException("Posted fund-centre actuals contain a fund-centre or GL account reference outside the selected company.");
 
             var actuals = await (
                 from line in _db.JournalLines.AsNoTracking()
