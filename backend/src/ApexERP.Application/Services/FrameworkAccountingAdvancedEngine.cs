@@ -476,6 +476,52 @@ public static class FrameworkAccountingAdvancedEngine
             string.IsNullOrWhiteSpace(x.SourceFingerprint))
             throw new InvalidOperationException("Statement pack requires matching framework, valid reporting period, currency and source fingerprint.");
         var exceptions = new List<string>();
+        string[] requiredStatements = rule.FrameworkCode switch
+        {
+            "IFRS" or "IFRS_FOR_SME" => ["statement-of-financial-position", "statement-of-profit-or-loss-and-oci",
+                "statement-of-changes-in-equity", "statement-of-cash-flows"],
+            "US_GAAP" => ["balance-sheet", "income-statement", "statement-of-cash-flows", "statement-of-stockholders-equity"],
+            "IPSAS_ACCRUAL" => ["statement-of-financial-position", "statement-of-financial-performance",
+                "statement-of-changes-in-net-assets", "cash-flow-statement"],
+            _ => throw new InvalidOperationException("No complete statement-set definition is registered for this framework.")
+        };
+        string[] requiredDisclosures = ["accounting-policies", "material-judgements", "estimation-uncertainty",
+            "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific"];
+        try
+        {
+            using var template = JsonDocument.Parse(rule.DisclosureTemplateJson);
+            if (template.RootElement.TryGetProperty("requiredStatementCodes", out var statementCodes) &&
+                statementCodes.ValueKind == JsonValueKind.Array)
+                requiredStatements = statementCodes.EnumerateArray().Select(v => v.GetString() ?? "").Where(v => v.Length > 0).ToArray();
+            else
+                exceptions.Add("The approved policy template does not define requiredStatementCodes.");
+            if (template.RootElement.TryGetProperty("requiredDisclosureCodes", out var disclosureCodes) &&
+                disclosureCodes.ValueKind == JsonValueKind.Array)
+                requiredDisclosures = disclosureCodes.EnumerateArray().Select(v => v.GetString() ?? "").Where(v => v.Length > 0).ToArray();
+            else
+                exceptions.Add("The approved policy template does not define requiredDisclosureCodes.");
+        }
+        catch (JsonException)
+        {
+            exceptions.Add("The approved disclosure template is not valid JSON.");
+        }
+        if (requiredStatements.Length == 0 || requiredDisclosures.Length == 0)
+            exceptions.Add("Approved statement and disclosure requirements cannot be empty.");
+        var presentedStatements = (x.PresentedStatementCodes ?? x.Lines.Select(l => l.StatementCode).Distinct(StringComparer.Ordinal).ToArray())
+            .ToHashSet(StringComparer.Ordinal);
+        var missingStatements = requiredStatements.Where(code => !presentedStatements.Contains(code)).ToArray();
+        if (missingStatements.Length > 0)
+            exceptions.Add($"Required financial statements are missing: {string.Join(", ", missingStatements)}.");
+        var completedDisclosures = (x.CompletedDisclosureCodes ?? Array.Empty<string>()).ToHashSet(StringComparer.Ordinal);
+        var missingDisclosures = requiredDisclosures.Where(code => !completedDisclosures.Contains(code)).ToArray();
+        if (missingDisclosures.Length > 0)
+            exceptions.Add($"Required notes/disclosures are missing: {string.Join(", ", missingDisclosures)}.");
+        if (!x.MaterialityAssessmentComplete)
+            exceptions.Add("Disclosure materiality and aggregation/disaggregation assessment is incomplete.");
+        if (!x.DisclosureCrossReferencesComplete)
+            exceptions.Add("Cross-references between statement line items and supporting notes are incomplete.");
+        if (!x.SourceSchedulesReconciled)
+            exceptions.Add("Source schedules have not all been reconciled to the general ledger.");
         if (Math.Round(x.TotalAssets, 2) != Math.Round(x.TotalLiabilities + x.TotalEquity, 2))
             exceptions.Add("Statement of financial position does not balance.");
         if (Math.Round(x.ClosingCash, 2) != Math.Round(x.OpeningCash + x.NetCashMovement + x.FxEffectOnCash, 2))
@@ -504,7 +550,7 @@ public static class FrameworkAccountingAdvancedEngine
             statements = new { statementOfFinancialPosition = new { x.TotalAssets, x.TotalLiabilities, x.TotalEquity },
                 cashFlow = new { x.OpeningCash, x.ClosingCash, x.NetCashMovement, x.FxEffectOnCash },
                 changesInEquity = new { x.OpeningEquity, x.ClosingEquity, x.TotalComprehensiveIncome, x.OwnerTransactions } },
-            lineCount = x.Lines.Count, mappedLineCount = x.Lines.Count(l => l.MappingApproved),
+            requiredStatements, presentedStatements = presentedStatements.OrderBy(v => v, StringComparer.Ordinal),\n            missingStatements, requiredDisclosures, completedDisclosures = completedDisclosures.OrderBy(v => v, StringComparer.Ordinal),\n            missingDisclosures, x.MaterialityAssessmentComplete, x.DisclosureCrossReferencesComplete, x.SourceSchedulesReconciled,\n            lineCount = x.Lines.Count, mappedLineCount = x.Lines.Count(l => l.MappingApproved),
             sourceReconciledLineCount = x.Lines.Count(l => l.SourceReconciled),
             notes = new { x.ComparativePeriodPresent, x.AccountingPoliciesNotePresent,
                 x.MaterialJudgementsNotePresent, x.EstimationUncertaintyNotePresent, x.RelatedPartyNotePresent,
