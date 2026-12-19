@@ -319,44 +319,97 @@ namespace ApexERP.Application.Services
 
         /// <summary>Applies the grant's indirect cost rate to its eligible direct costs for the
         /// period and posts the recovery: Dr Grant Indirect Cost Expense, Cr Overhead Recovery Income.</summary>
-        public async Task<JournalEntry> CalculateAndPostIndirectCostRecoveryAsync(Guid companyId, Guid grantId, DateTime periodDate,
+        public Task<JournalEntry> CalculateAndPostIndirectCostRecoveryAsync(Guid companyId, Guid grantId, DateTime periodDate,
             Guid indirectCostExpenseAccountId, Guid overheadRecoveryIncomeAccountId, CancellationToken ct = default)
         {
-            var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == grantId && g.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Grant not found.");
+            if (periodDate == default || indirectCostExpenseAccountId == Guid.Empty ||
+                overheadRecoveryIncomeAccountId == Guid.Empty ||
+                indirectCostExpenseAccountId == overheadRecoveryIncomeAccountId)
+                throw new InvalidOperationException("A reporting period and two distinct recovery accounts are required.");
 
-            var expenseAccountIds = await _db.GlAccounts
-                .Where(a => a.CompanyId == companyId && a.Type == GlAccountType.Expense)
-                .Select(a => a.Id)
-                .ToListAsync(ct);
-            var directCosts = await _db.JournalLines
-                .Where(l => l.GrantId == grantId && expenseAccountIds.Contains(l.GlAccountId) &&
-                    l.JournalEntry!.CompanyId == companyId &&
-                    (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed) &&
-                    l.JournalEntry.EntryDate.Month == periodDate.Month &&
-                    l.JournalEntry.EntryDate.Year == periodDate.Year)
-                .SumAsync(l => l.BaseDebit - l.BaseCredit, ct);
+            var periodStart = new DateTime(periodDate.Year, periodDate.Month, 1);
+            var periodEndExclusive = periodStart.AddMonths(1);
+            var reference = $"GRANT-RECOVERY-{grantId:N}-{periodStart:yyyyMM}";
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync(
+                    $"grant-indirect-cost-recovery:{companyId:N}:{grantId:N}:{periodStart:yyyyMM}", token);
+                var grant = await _db.Grants.FirstOrDefaultAsync(g =>
+                    g.Id == grantId && g.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Grant not found in this company.");
+                if (grant.Status != GrantStatus.Active ||
+                    periodStart.Date < grant.StartDate.Date || periodStart.Date > grant.EndDate.Date)
+                    throw new InvalidOperationException("Indirect-cost recovery requires an active grant and a period within its approved award dates.");
 
-            var recoveryAmount = Math.Round(directCosts * (grant.IndirectCostRatePct / 100m), 6);
-            if (recoveryAmount <= 0) throw new InvalidOperationException("No eligible direct costs to recover indirect costs against for this period.");
-
-            // Direct-cost totals are accumulated from BaseDebit/BaseCredit, so the recovery
-            // journal must use the company's functional currency, not a hard-coded USD quote.
-            var functionalCurrency = await _db.Companies
-                .Where(c => c.Id == companyId)
-                .Select(c => c.FunctionalCurrency)
-                .SingleOrDefaultAsync(ct);
-            if (string.IsNullOrWhiteSpace(functionalCurrency))
-                throw new InvalidOperationException("The company's functional currency must be configured before grant indirect-cost recovery.");
-
-            functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
-            return await _gl.PostAsync(companyId, periodDate, JournalSource.Manual,
-                $"Indirect cost recovery - {grant.GrantNo}", grant.GrantNo,
-                new[]
+                var existing = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Reference == reference, token);
+                if (existing != null)
                 {
-                    new GlLineRequest(indirectCostExpenseAccountId, recoveryAmount, 0, functionalCurrency, 1m, null, "Indirect cost allocation"),
-                    new GlLineRequest(overheadRecoveryIncomeAccountId, 0, recoveryAmount, functionalCurrency, 1m, null, "Overhead recovery income")
-                }, ct);
+                    var existingLines = existing.Lines.Where(x => x.GrantId == grantId).ToList();
+                    var validExisting = existing.Status == JournalStatus.Posted &&
+                        existing.Source == JournalSource.Manual && existingLines.Count == 2 &&
+                        existingLines.Any(x => x.GlAccountId == indirectCostExpenseAccountId &&
+                            x.Debit > 0m && x.Credit == 0m) &&
+                        existingLines.Any(x => x.GlAccountId == overheadRecoveryIncomeAccountId &&
+                            x.Credit > 0m && x.Debit == 0m) &&
+                        Math.Abs(existingLines.Sum(x => x.Debit) - existingLines.Sum(x => x.Credit)) <= 0.000001m &&
+                        existingLines.Select(x => x.Currency).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1 &&
+                        existingLines.All(x => x.ExchangeRate > 0m);
+                    if (!validExisting)
+                        throw new InvalidOperationException("A prior grant recovery reference exists but its original posted source journal is missing, reversed or structurally invalid. Resolve it through the controlled GL reversal workflow.");
+                    return existing;
+                }
+
+                var accounts = await _db.GlAccounts.AsNoTracking().Where(x =>
+                    x.CompanyId == companyId &&
+                    (x.Id == indirectCostExpenseAccountId || x.Id == overheadRecoveryIncomeAccountId))
+                    .ToDictionaryAsync(x => x.Id, token);
+                if (accounts.Count != 2 ||
+                    !accounts.TryGetValue(indirectCostExpenseAccountId, out var expenseAccount) ||
+                    expenseAccount.Type != GlAccountType.Expense || !expenseAccount.IsActive || !expenseAccount.IsPostable ||
+                    !accounts.TryGetValue(overheadRecoveryIncomeAccountId, out var incomeAccount) ||
+                    incomeAccount.Type != GlAccountType.Income || !incomeAccount.IsActive || !incomeAccount.IsPostable)
+                    throw new InvalidOperationException("Grant recovery requires active, postable, same-company expense and income accounts.");
+
+                var functionalCurrency = await _db.Companies.AsNoTracking()
+                    .Where(x => x.Id == companyId)
+                    .Select(x => x.FunctionalCurrency)
+                    .SingleOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("The company's functional currency must be configured before grant indirect-cost recovery.");
+                functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
+
+                var expenseAccountIds = await _db.GlAccounts.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && x.Type == GlAccountType.Expense)
+                    .Select(x => x.Id).ToListAsync(token);
+                var directCosts = await _db.JournalLines.AsNoTracking()
+                    .Where(line => line.GrantId == grantId && expenseAccountIds.Contains(line.GlAccountId) &&
+                        line.JournalEntry!.CompanyId == companyId &&
+                        (line.JournalEntry.Status == JournalStatus.Posted ||
+                         line.JournalEntry.Status == JournalStatus.Reversed) &&
+                        line.JournalEntry.EntryDate >= periodStart &&
+                        line.JournalEntry.EntryDate < periodEndExclusive &&
+                        (line.JournalEntry.Reference == null ||
+                         !line.JournalEntry.Reference.StartsWith("GRANT-RECOVERY-", StringComparison.Ordinal)))
+                    .SumAsync(line => line.BaseDebit - line.BaseCredit, token);
+                var recoveryAmount = Math.Round(directCosts * (grant.IndirectCostRatePct / 100m),
+                    6, MidpointRounding.AwayFromZero);
+                if (recoveryAmount <= 0m)
+                    throw new InvalidOperationException("No positive eligible direct grant costs remain for indirect-cost recovery in this period.");
+
+                var journal = await _gl.PostAsync(companyId, periodDate, JournalSource.Manual,
+                    $"Indirect cost recovery - {grant.GrantNo}", reference,
+                    new[]
+                    {
+                        new GlLineRequest(indirectCostExpenseAccountId, recoveryAmount, 0m,
+                            functionalCurrency, 1m, null, "Indirect cost allocation",
+                            GrantId: grantId),
+                        new GlLineRequest(overheadRecoveryIncomeAccountId, 0m, recoveryAmount,
+                            functionalCurrency, 1m, null, "Overhead recovery income",
+                            GrantId: grantId)
+                    }, token);
+                return journal;
+            }, ct);
         }
 
         public async Task<SubAward> CreateSubAwardAsync(Guid companyId, Guid grantId, string subAwardeeName, Guid? vendorId,
