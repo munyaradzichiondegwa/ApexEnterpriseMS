@@ -41,7 +41,8 @@ public sealed record GrantAccountingInput(
     decimal ProviderTransferCashDisbursedPriorPeriods = 0m,
     string? ProviderTransferPriorDisbursementEvidenceReference = null,
     string? GrantPreviouslyRecognisedEvidenceReference = null,
-    bool GrantPreviouslyRecognisedReconciledToGl = false);
+    bool GrantPreviouslyRecognisedReconciledToGl = false,
+    string? ProviderTransferPriorExpenseEvidenceReference = null);
 
 public sealed record FxAccountingInput(
     string Currency, string FunctionalCurrency, string PresentationCurrency,
@@ -565,6 +566,9 @@ public static class FrameworkAccountingAdvancedEngine
                 if ((x.ProviderTransferOpeningPrepayment > 0m || x.ProviderTransferOpeningPayable > 0m) &&
                     string.IsNullOrWhiteSpace(x.ProviderTransferOpeningBalanceEvidenceReference))
                     throw new InvalidOperationException("Opening transfer prepayments/payables require a reconciled prior-period GL balance and evidence.");
+                if (x.ProviderTransferExpenseRecognisedPriorPeriods > 0m &&
+                    string.IsNullOrWhiteSpace(x.ProviderTransferPriorExpenseEvidenceReference))
+                    throw new InvalidOperationException("Prior-period provider transfer expense must reconcile to posted GL expense history.");
                 var cumulativeExpense = x.IsBindingArrangement
                     ? x.AwardAmount * x.RecipientObligationProgressPercent / 100m
                     : x.ProviderTransferObligationAmount;
@@ -618,7 +622,8 @@ public static class FrameworkAccountingAdvancedEngine
                 x.GrantPreviouslyRecognisedAmount, x.GrantRelatedAssetCarryingAmountBeforeRepayment,
                 x.GrantRelatedAccumulatedDepreciation, x.GrantRepaymentAssetDepreciationEvidenceReference,
                 x.ProviderTransferCashDisbursedPriorPeriods, x.ProviderTransferPriorDisbursementEvidenceReference,
-                x.GrantPreviouslyRecognisedEvidenceReference, x.GrantPreviouslyRecognisedReconciledToGl },
+                x.GrantPreviouslyRecognisedEvidenceReference, x.GrantPreviouslyRecognisedReconciledToGl,
+                x.ProviderTransferPriorExpenseEvidenceReference },
             recognitionBasis = basis, presentation, exceptions
         };
         return Result(rule, date, recognised != 0, recognised, carrying, 0, 0, 0, complete, presentation, disclosure, exceptions);
