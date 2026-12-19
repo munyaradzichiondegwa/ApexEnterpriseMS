@@ -419,7 +419,7 @@ namespace ApexERP.Application.Services
                 if (sourceRuns.Any(run =>
                 {
                     var journal = payrollJournals[run.JournalEntryId!.Value];
-                    var reversals = payrollReversals.Where(x => x.OriginalId == journal.Id).ToList();
+                    var reversals = payrollReversals.Where(x => x.ReversalOfId == journal.Id).ToList();
                     var sourceStatusValid = journal.Status == JournalStatus.Posted && reversals.Count == 0 ||
                         journal.Status == JournalStatus.Reversed && reversals.Count == 1 &&
                         reversals[0].EntryDate.Date > filingPeriodEnd.Date &&
