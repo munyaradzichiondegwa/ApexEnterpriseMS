@@ -439,7 +439,6 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitObligationRemeasurement: -10m, EmployeeBenefitPlanAssetRemeasurement: 5m,
             EmployeeBenefitObligationFxMovement: 0m, EmployeeBenefitPlanAssetFxMovement: 0m,
             EmployeeBenefitObligationSettlementMovement: 0m, EmployeeBenefitPlanAssetSettlementMovement: 0m,
-            EmployeeBenefitInterestCost: 70m,
             EmployeeBenefitObligationRollforwardEvidenceReference: "DBO-ROLLFORWARD-2026",
             EmployeeBenefitPlanAssetsRollforwardEvidenceReference: "PLAN-ASSET-ROLLFORWARD-2026",
             EmployeeBenefitNetInterestEvidenceReference: "NET-INTEREST-RECON-2026");
