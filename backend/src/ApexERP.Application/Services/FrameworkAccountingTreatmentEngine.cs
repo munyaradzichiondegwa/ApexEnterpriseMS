@@ -2,6 +2,17 @@ using System.Text.Json;
 
 namespace ApexERP.Application.Services;
 
+public sealed record EmployeeBenefitActuarialSensitivity(
+    string AssumptionCode, string IncreaseScenario, string DecreaseScenario,
+    decimal IncreaseScenarioObligation, decimal DecreaseScenarioObligation,
+    string Methodology, string Limitations, string EvidenceReference,
+    string PriorPeriodChangeExplanation);
+public sealed record EmployeeBenefitMaturityBand(
+    string TimeBand, decimal DiscountedObligation, decimal UndiscountedExpectedPayments,
+    string EvidenceReference);
+public sealed record EmployeeBenefitPlanAssetClass(
+    string AssetClass, decimal FairValue, string ValuationBasis, string EvidenceReference);
+
 public sealed record FrameworkAccountingEngineInput(
     decimal Cost,
     string Currency,
@@ -120,7 +131,15 @@ public sealed record FrameworkAccountingEngineInput(
     string? EmployeeBenefitPlanAssetsRollforwardEvidenceReference = null,
     string? EmployeeBenefitNetInterestEvidenceReference = null,
     string? EmployeeBenefitSensitivityEvidenceReference = null,
-    string? EmployeeBenefitAssetCeilingEvidenceReference = null);
+    string? EmployeeBenefitAssetCeilingEvidenceReference = null,
+    IReadOnlyList<EmployeeBenefitActuarialSensitivity>? EmployeeBenefitSensitivityScenarios = null,
+    IReadOnlyList<EmployeeBenefitMaturityBand>? EmployeeBenefitMaturityAnalysis = null,
+    IReadOnlyList<EmployeeBenefitPlanAssetClass>? EmployeeBenefitPlanAssetComposition = null,
+    decimal? EmployeeBenefitWeightedAverageDurationYears = null,
+    decimal? EmployeeBenefitExpectedEmployerContributionsNextYear = null,
+    string? EmployeeBenefitRiskNarrative = null,
+    string? EmployeeBenefitAssetLiabilityMatchingStrategy = null,
+    string? EmployeeBenefitFutureCashFlowEvidenceReference = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -812,6 +831,47 @@ public static class FrameworkAccountingTreatmentEngine
                 var netPosition = input.EmployeeBenefitDefinedBenefitObligation.Value - input.EmployeeBenefitPlanAssets.Value;
                 if (input.EmployeeBenefitSensitivityObligationIncrease1Pct.Value < 0m || input.EmployeeBenefitSensitivityObligationDecrease1Pct.Value < 0m)
                     throw new InvalidOperationException("Actuarial sensitivity amounts cannot be negative.");
+                var sensitivityScenarios = input.EmployeeBenefitSensitivityScenarios ?? Array.Empty<EmployeeBenefitActuarialSensitivity>();
+                var requiredSensitivityAssumptions = new[] { "discount-rate", "salary-growth", "inflation", "mortality-longevity" };
+                if (sensitivityScenarios.Select(scenario => scenario.AssumptionCode).Distinct(StringComparer.Ordinal).Count() != sensitivityScenarios.Count ||
+                    requiredSensitivityAssumptions.Any(required => !sensitivityScenarios.Any(scenario => scenario.AssumptionCode == required)) ||
+                    sensitivityScenarios.Any(scenario => string.IsNullOrWhiteSpace(scenario.IncreaseScenario) ||
+                        string.IsNullOrWhiteSpace(scenario.DecreaseScenario) || scenario.IncreaseScenarioObligation < 0m ||
+                        scenario.DecreaseScenarioObligation < 0m || string.IsNullOrWhiteSpace(scenario.Methodology) ||
+                        string.IsNullOrWhiteSpace(scenario.Limitations) || string.IsNullOrWhiteSpace(scenario.EvidenceReference) ||
+                        string.IsNullOrWhiteSpace(scenario.PriorPeriodChangeExplanation)))
+                    throw new InvalidOperationException("Defined-benefit disclosures require separate evidenced sensitivity analyses for discount rate, salary growth, inflation and mortality/longevity, including methods, limitations and changes from the prior period.");
+                var discountSensitivity = sensitivityScenarios.Single(scenario => scenario.AssumptionCode == "discount-rate");
+                if (discountSensitivity.IncreaseScenarioObligation != input.EmployeeBenefitSensitivityObligationIncrease1Pct.Value ||
+                    discountSensitivity.DecreaseScenarioObligation != input.EmployeeBenefitSensitivityObligationDecrease1Pct.Value ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitSensitivityEvidenceReference))
+                    throw new InvalidOperationException("The discount-rate sensitivity note must reconcile to the actuarial report's approved one-percentage-point sensitivity amounts and evidence.");
+                var maturityBands = input.EmployeeBenefitMaturityAnalysis ?? Array.Empty<EmployeeBenefitMaturityBand>();
+                var requiredMaturityBands = new[] { "less-than-one-year", "one-to-five-years", "over-five-years" };
+                if (requiredMaturityBands.Any(required => !maturityBands.Any(band => band.TimeBand == required)) ||
+                    maturityBands.Select(band => band.TimeBand).Distinct(StringComparer.Ordinal).Count() != maturityBands.Count ||
+                    maturityBands.Any(band => band.DiscountedObligation < 0m || band.UndiscountedExpectedPayments < 0m ||
+                        string.IsNullOrWhiteSpace(band.EvidenceReference)) ||
+                    Math.Round(maturityBands.Sum(band => band.DiscountedObligation), scale, MidpointRounding.AwayFromZero) !=
+                        Math.Round(input.EmployeeBenefitDefinedBenefitObligation.Value, scale, MidpointRounding.AwayFromZero) ||
+                    !input.EmployeeBenefitWeightedAverageDurationYears.HasValue || input.EmployeeBenefitWeightedAverageDurationYears.Value <= 0m ||
+                    !input.EmployeeBenefitExpectedEmployerContributionsNextYear.HasValue ||
+                    input.EmployeeBenefitExpectedEmployerContributionsNextYear.Value < 0m ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitRiskNarrative) ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitAssetLiabilityMatchingStrategy) ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitFutureCashFlowEvidenceReference))
+                    throw new InvalidOperationException("Defined-benefit disclosure requires a complete, evidenced maturity analysis, weighted-average duration, next-year contribution estimate, plan-risk narrative and asset-liability matching strategy.");
+                var planAssetClasses = input.EmployeeBenefitPlanAssetComposition ?? Array.Empty<EmployeeBenefitPlanAssetClass>();
+                if (input.EmployeeBenefitPlanAssets.Value > 0m &&
+                    (planAssetClasses.Count == 0 ||
+                     planAssetClasses.Any(asset => asset.FairValue < 0m || string.IsNullOrWhiteSpace(asset.AssetClass) ||
+                         string.IsNullOrWhiteSpace(asset.ValuationBasis) || string.IsNullOrWhiteSpace(asset.EvidenceReference)) ||
+                     planAssetClasses.GroupBy(asset => asset.AssetClass, StringComparer.Ordinal).Any(group => group.Count() > 1) ||
+                     Math.Round(planAssetClasses.Sum(asset => asset.FairValue), scale, MidpointRounding.AwayFromZero) !=
+                         Math.Round(input.EmployeeBenefitPlanAssets.Value, scale, MidpointRounding.AwayFromZero)))
+                    throw new InvalidOperationException("Plan-asset classes must be disaggregated, evidenced and reconcile exactly to the fair value of plan assets.");
+                if (input.EmployeeBenefitPlanAssets.Value == 0m && planAssetClasses.Count > 0)
+                    throw new InvalidOperationException("An unfunded plan cannot report plan-asset classes.");
                 decimal periodExpense;
                 decimal remeasurement;
                 if (rule.FrameworkCode == "US_GAAP")
