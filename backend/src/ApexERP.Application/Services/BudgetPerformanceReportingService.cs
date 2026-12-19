@@ -62,7 +62,7 @@ public sealed class BudgetPerformanceReportingService
                 join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
                 where journal.CompanyId == companyId && budgetAccountIds.Contains(line.GlAccountId) &&
                     !line.FundCentreId.HasValue && journal.EntryDate >= start &&
-                    journal.EntryDate < start.AddYears(1) &&
+                    journal.EntryDate < start.AddYears(1) && journal.Source != JournalSource.YearEnd &&
                     (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
                 select (decimal?)(line.BaseDebit - line.BaseCredit)).SumAsync(ct)) ?? 0m;
         var comparable = rows.Count > 0 && rows.All(x => x.Budget != 0m || x.Actual == 0m) &&
