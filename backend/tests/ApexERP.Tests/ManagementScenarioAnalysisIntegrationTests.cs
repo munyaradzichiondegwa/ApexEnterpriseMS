@@ -17,6 +17,7 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
         var otherCompanyId = Guid.NewGuid();
         var revenueId = Guid.NewGuid();
         var expenseId = Guid.NewGuid();
+        var otherRevenueId = Guid.NewGuid();
         await using (var seed = db.NewContext(null))
         {
             seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Scenario Tenant" });
@@ -42,7 +43,7 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
 
             var otherRevenue = new GlAccount
             {
-                CompanyId = otherCompanyId, Code = "4000", Name = "Other company revenue",
+                Id = otherRevenueId, CompanyId = otherCompanyId, Code = "4000", Name = "Other company revenue",
                 Type = GlAccountType.Income, Currency = "USD"
             };
             seed.GlAccounts.Add(otherRevenue);
@@ -102,7 +103,7 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
             new ManagementScenarioAnalysisRequest(new DateTime(2026, 12, 18), 2,
                 new[] { new ManagementScenarioAssumption("Base", 0m, 0m) }));
         Assert.Equal(6000m, otherResult.ActualRevenue);
-        Assert.Contains(otherResult.ActualAccountBreakdown, account => account.AccountId == otherRevenue.Id);
+        Assert.Contains(otherResult.ActualAccountBreakdown, account => account.AccountId == otherRevenueId);
         Assert.DoesNotContain(otherResult.ActualAccountBreakdown, account => account.AccountId == revenueId);
         Assert.DoesNotContain(otherResult.ActualAccountBreakdown, account => account.AccountId == expenseId);
     }
