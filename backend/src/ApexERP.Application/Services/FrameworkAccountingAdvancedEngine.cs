@@ -1000,13 +1000,14 @@ public static class FrameworkAccountingAdvancedEngine
         var elections = x.PolicyElections ?? Array.Empty<AccountingPolicyElection>();
         if (elections.GroupBy(e => e.ElectionCode, StringComparer.Ordinal).Any(g => g.Count() > 1) ||
             elections.Any(e => string.IsNullOrWhiteSpace(e.ElectionCode) ||
-                string.IsNullOrWhiteSpace(e.SelectedOption) || e.PermittedOptions.Count == 0 ||
+                string.IsNullOrWhiteSpace(e.SelectedOption) || e.PermittedOptions is null || e.PermittedOptions.Count == 0 ||
                 e.PermittedOptions.Distinct(StringComparer.Ordinal).Count() != e.PermittedOptions.Count ||
                 !e.PermittedOptions.Contains(e.SelectedOption, StringComparer.Ordinal) ||
+                e.EffectiveFrom == default || e.EffectiveFrom.Date < x.EffectiveDate.Date ||
                 e.EffectiveFrom.Date > date.Date || string.IsNullOrWhiteSpace(e.AuthorityReference) ||
                 string.IsNullOrWhiteSpace(e.EvidenceReference) || e.ApprovedBy == Guid.Empty ||
                 e.ApprovedBy == x.PreparedBy || e.ApprovedBy == x.ReviewedBy ||
-                e.ApprovedAt == default || e.ApprovedAt.Date > date.Date || !e.ConsistentlyApplied))
+                e.ApprovedAt == default || e.ApprovedAt.Date > e.EffectiveFrom.Date || !e.ConsistentlyApplied))
             throw new InvalidOperationException("Accounting-policy elections require a unique code, permitted selected option, effective date, authoritative reference, evidence, independent approval and consistent application.");
         if (!x.RetrospectiveApplicationPracticable)
         {
