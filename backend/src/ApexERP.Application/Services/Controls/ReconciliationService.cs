@@ -213,7 +213,7 @@ namespace ApexERP.Application.Services
                     candidate.GrantId == source.GrantId &&
                     candidate.TaxCodeId == source.TaxCodeId &&
                     candidate.ProjectId == source.ProjectId).ToList();
-                if (matches.Count != 1) return false;
+                if (matches.Count == 0) return false;
                 remaining.Remove(matches[0]);
             }
             return remaining.Count == 0 &&
