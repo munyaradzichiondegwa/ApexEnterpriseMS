@@ -697,6 +697,19 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             item.GetProperty("companyId").GetGuid() == parentId &&
             item.GetProperty("scope").GetString() == "Group" &&
             item.GetProperty("code").GetString() == "GROUP-IFRS10-CONTROL-NCI");
+        var crossJurisdictionPolicy = crossJurisdictionPack.GetProperty("report")
+            .GetProperty("accountingPolicyConsistency");
+        var revenuePolicyTopic = crossJurisdictionPolicy.GetProperty("topics").EnumerateArray()
+            .Single(item => item.GetProperty("topicCode").GetString() == "revenue");
+        Assert.Contains(revenuePolicyTopic.GetProperty("companies").EnumerateArray(), item =>
+            item.GetProperty("companyId").GetGuid() == parentId &&
+            item.GetProperty("jurisdictionCode").GetString() == "ZW" &&
+            item.GetProperty("frameworkCode").GetString() == "IFRS");
+        Assert.Contains(revenuePolicyTopic.GetProperty("companies").EnumerateArray(), item =>
+            item.GetProperty("companyId").GetGuid() == subsidiaryId &&
+            item.GetProperty("jurisdictionCode").GetString() == "US" &&
+            item.GetProperty("frameworkCode").GetString() == "US_GAAP");
+
 
 
         var incompleteFrameworkContext = await client.GetAsync(
