@@ -416,6 +416,9 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitActuarialValuationMethod: framework == "US_GAAP" ? "projected-benefit-obligation" : "projected-unit-credit",
             EmployeeBenefitActuaryName: "Independent Actuary", EmployeeBenefitActuaryCredential: "ACT-REG-001",
             EmployeeBenefitMortalityAssumptionReference: "MORTALITY-2026",
+            EmployeeBenefitSalaryGrowthRate: 0.04m, EmployeeBenefitSalaryGrowthEvidenceReference: "SALARY-GROWTH-2026",
+            EmployeeBenefitInflationRate: 0.03m, EmployeeBenefitInflationEvidenceReference: "INFLATION-2026",
+            EmployeeBenefitDiscountRateEvidenceReference: "DISCOUNT-CURVE-2026",
             EmployeeBenefitCurrentPortion: 100m, EmployeeBenefitNonCurrentPortion: 200m,
             EmployeeBenefitSensitivityObligationIncrease1Pct: 75m,
             EmployeeBenefitSensitivityObligationDecrease1Pct: 68m);
@@ -530,6 +533,29 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitEstimateEvidenceReference: "BENEFIT-ESTIMATE-2026-12");
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input));
+    }
+
+    [Fact]
+    public void Multi_employer_defined_benefit_plan_without_reliable_allocation_uses_defined_contribution_fallback_and_discloses_funding()
+    {
+        var policy = Policy("IFRS", "employee-benefits", "ifrs.employee-benefits.ias19");
+        var input = new FrameworkAccountingEngineInput(0m, "USD",
+            EmployeeBenefitServiceRendered: true,
+            EmployeeBenefitServiceEvidenceReference: "PAYROLL-SERVICE-MULTI-EMPLOYER",
+            EmployeeBenefitCategory: "defined-benefit",
+            EmployeeBenefitMultiEmployerPlan: true,
+            EmployeeBenefitMultiEmployerClassification: "defined-benefit",
+            EmployeeBenefitMultiEmployerReliableAllocationAvailable: false,
+            EmployeeBenefitMultiEmployerContributionPayable: 40m,
+            EmployeeBenefitMultiEmployerDeficitFundingObligation: 10m,
+            EmployeeBenefitMultiEmployerEvidenceReference: "MULTI-EMPLOYER-PLAN-REPORT");
+        var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
+        Assert.Equal(40m, result.RecognisedAmount);
+        Assert.Equal(50m, result.MeasuredCarryingAmount);
+        Assert.Contains("MULTI-EMPLOYER-PLAN-REPORT", result.DisclosureScheduleJson);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
+                input with { EmployeeBenefitMultiEmployerDeficitFundingObligation = null }));
     }
 
 }
