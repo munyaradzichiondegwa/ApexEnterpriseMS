@@ -621,4 +621,59 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.True(result.Complete);
     }
 
+    [Fact]
+    public void Statement_pack_rejects_disclosure_schedule_without_period_matched_GL_and_comparative_evidence()
+    {
+        var rule = Policy("IFRS", "notes-disclosures", "ifrs.presentation.statement-pack");
+        var statements = new[] { "statement-of-financial-position", "statement-of-profit-or-loss-and-oci",
+            "statement-of-changes-in-equity", "statement-of-cash-flows" };
+        var disclosures = FrameworkDisclosures("IFRS", new[] { "accounting-policies", "material-judgements",
+            "estimation-uncertainty", "related-parties", "commitments-contingencies", "tax",
+            "cash-and-cash-flows", "framework-specific" });
+        var lines = statements.Select(code => new StatementLineInput(code, "TOTAL", 0m, true, true, $"SRC-{code}")).ToArray();
+        var evidence = DisclosureEvidence(disclosures).Select(item => item with
+        {
+            SourceReconciledToGl = false,
+            ComparativeInformationIncluded = false,
+            ComparativeNotRequiredWithRationale = false
+        }).ToArray();
+        var input = new FrameworkStatementPackInput("IFRS", new DateTime(2026, 1, 1),
+            new DateTime(2026, 12, 31), "USD", lines, 1000m, 600m, 400m,
+            100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m,
+            true, true, true, true, true, true, true, true, true, false, false, false,
+            "IFRS-DISCLOSURE-FAIL", statements, disclosures, true, true, true,
+            DisclosureEvidence: evidence);
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.False(result.Complete);
+        Assert.Contains(result.Exceptions, message => message.Contains("period/source reconciliation"));
+    }
+
+    [Fact]
+    public void IPSAS_statement_pack_requires_actual_budget_and_service_performance_evidence_not_flags_alone()
+    {
+        var rule = Policy("IPSAS_ACCRUAL", "public-sector-statements",
+            "ipsas_accrual.presentation.statement-pack");
+        var statements = new[] { "statement-of-financial-position", "statement-of-financial-performance",
+            "statement-of-changes-in-net-assets", "cash-flow-statement",
+            "statement-of-comparison-of-budget-and-actual-amounts" };
+        var disclosures = FrameworkDisclosures("IPSAS_ACCRUAL", new[] { "accounting-policies",
+            "material-judgements", "estimation-uncertainty", "related-parties", "commitments-contingencies",
+            "tax", "cash-and-cash-flows", "framework-specific", "ipsas-budget-comparison",
+            "ipsas-service-performance", "ipsas-non-exchange-revenue", "ipsas-social-benefits",
+            "ipsas-service-concessions", "ipsas-heritage-assets", "ipsas-control-and-consolidation",
+            "ipsas-public-sector-related-parties" });
+        var lines = statements.Select(code => new StatementLineInput(code, "TOTAL", 0m, true, true, $"SRC-{code}")).ToArray();
+        var input = new FrameworkStatementPackInput("IPSAS_ACCRUAL", new DateTime(2026, 1, 1),
+            new DateTime(2026, 12, 31), "USD", lines, 1000m, 600m, 400m,
+            100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m,
+            true, true, true, true, true, true, true, true, true, true, true, true,
+            "IPSAS-EMPTY-EVIDENCE", statements, disclosures, true, true, true,
+            Array.Empty<PublicSectorBudgetComparisonLine>(), Array.Empty<PublicSectorServicePerformanceLine>(),
+            true, true, DisclosureEvidence: DisclosureEvidence(disclosures));
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.False(result.Complete);
+        Assert.Contains(result.Exceptions, message => message.Contains("IPSAS 24 budget comparison"));
+        Assert.Contains(result.Exceptions, message => message.Contains("service-performance measures"));
+    }
+
 }
