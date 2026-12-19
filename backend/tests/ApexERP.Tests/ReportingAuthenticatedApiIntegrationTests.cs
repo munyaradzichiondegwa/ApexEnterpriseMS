@@ -689,6 +689,14 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             item.GetProperty("companyId").GetGuid() == subsidiaryId &&
             item.GetProperty("scope").GetString() == "Entity" &&
             item.GetProperty("code").GetString() == "US-GAAP-ASC-810-CONSOLIDATION");
+        var subsidiaryPpeDisclosure = crossJurisdictionChecklist.Single(item =>
+            item.GetProperty("companyId").GetGuid() == subsidiaryId &&
+            item.GetProperty("scope").GetString() == "Entity" &&
+            item.GetProperty("code").GetString() == "PPE");
+        Assert.True(subsidiaryPpeDisclosure.GetProperty("sourceEvidenceCount").GetInt32() > 0);
+        Assert.Contains("fixed-asset register",
+            subsidiaryPpeDisclosure.GetProperty("sourceEvidenceStatus").GetString());
+
         Assert.DoesNotContain(crossJurisdictionChecklist, item =>
             item.GetProperty("companyId").GetGuid() == subsidiaryId &&
             item.GetProperty("scope").GetString() == "Entity" &&
