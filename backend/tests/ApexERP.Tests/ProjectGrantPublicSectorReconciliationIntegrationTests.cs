@@ -707,9 +707,9 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
                     Lines = new List<JournalLine>
                     {
                         new JournalLine { GlAccountId = expenseAccountId, FundCentreId = fundCentreId,
-                            Debit = originalAmount, BaseDebit = originalAmount, Currency = "USD", ExchangeRate = 1m },
-                        new JournalLine { GlAccountId = payableAccountId, Credit = originalAmount,
-                            BaseCredit = originalAmount, Currency = "USD", ExchangeRate = 1m }
+                            Debit = postedAmount, BaseDebit = postedAmount, Currency = "USD", ExchangeRate = 1m },
+                        new JournalLine { GlAccountId = payableAccountId, Credit = postedAmount,
+                            BaseCredit = postedAmount, Currency = "USD", ExchangeRate = 1m }
                     }
                 };
                 seed.JournalEntries.Add(originalJournal);
