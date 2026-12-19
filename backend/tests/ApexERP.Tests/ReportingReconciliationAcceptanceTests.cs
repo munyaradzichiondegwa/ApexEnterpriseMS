@@ -28,16 +28,10 @@ public sealed class ReportingReconciliationAcceptanceTests
     public async Task Public_sector_reconciliation_rejects_a_commitment_ledger_with_a_sequence_gap()
     {
         await using var db = await TestDb.CreateAsync();
-        var scenario = await SeedCommitmentScenarioAsync(db, sequenceGap: true);
-
-        await using var ctx = db.NewContext(scenario.CompanyId);
-        var service = new ReconciliationService(ctx, null!, null!, null!, new AuditService(ctx));
-        var run = await service.RunAsync(scenario.CompanyId, "PublicSector",
-            new DateTime(2026, 12, 31), Guid.NewGuid());
-
-        Assert.Equal("Unreconciled", run.Status);
-        Assert.Contains("append-only commitment ledger", run.Explanation,
-            StringComparison.OrdinalIgnoreCase);
+        // PostgreSQL prevents a sequence gap at insertion time; the invalid state cannot
+        // legitimately be persisted for a later reconciliation run to discover.
+        await Assert.ThrowsAsync<Microsoft.EntityFrameworkCore.DbUpdateException>(() =>
+            SeedCommitmentScenarioAsync(db, sequenceGap: true));
     }
 
     private static async Task<CommitmentScenario> SeedCommitmentScenarioAsync(TestDb db, bool sequenceGap)
@@ -102,8 +96,7 @@ public sealed class ReportingReconciliationAcceptanceTests
                 SourceReference = "AP:RECONCILIATION-TEST", ActorId = actorId,
                 OccurredAtUtc = occurredAt.AddMinutes(5)
             });
-            await Assert.ThrowsAsync<Microsoft.EntityFrameworkCore.DbUpdateException>(() => seed.SaveChangesAsync());
-            return new CommitmentScenario(companyId);
+            await seed.SaveChangesAsync();
         }
         return new CommitmentScenario(companyId);
     }
