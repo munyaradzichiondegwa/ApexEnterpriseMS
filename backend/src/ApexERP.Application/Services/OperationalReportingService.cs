@@ -14,11 +14,13 @@ public sealed record ManagementPerformanceMonth(int Year, int Month, decimal Rev
 public sealed record ManagementPerformancePeriod(
     DateTime From, DateTime To, string FunctionalCurrency, decimal Revenue, decimal Expenses,
     decimal NetResult, int PostedJournalCount,
+    decimal? NetMarginPercent,
     IReadOnlyList<ManagementPerformanceMonth> MonthlyTrend,
     IReadOnlyList<ManagementPerformanceAccountLine> AccountBreakdown);
 public sealed record ManagementPerformanceComparison(
     ManagementPerformancePeriod Current, ManagementPerformancePeriod Comparative,
-    decimal RevenueMovement, decimal ExpenseMovement, decimal NetResultMovement);
+    decimal RevenueMovement, decimal ExpenseMovement, decimal NetResultMovement,
+    decimal? RevenueMovementPercent, decimal? ExpenseMovementPercent, decimal? NetResultMovementPercent);
 
 public sealed record OperationalReportingSummary(
     DateTime AsOfDate,
@@ -128,18 +130,27 @@ public sealed class OperationalReportingService
             }
             var revenueTotal = accountBreakdown.Where(x => x.AccountType == GlAccountType.Income.ToString()).Sum(x => x.Amount);
             var expenseTotal = accountBreakdown.Where(x => x.AccountType == GlAccountType.Expense.ToString()).Sum(x => x.Amount);
+            var netResult = revenueTotal - expenseTotal;
+            var netMargin = revenueTotal == 0m ? (decimal?)null : Math.Round(netResult / revenueTotal * 100m, 2);
             return new ManagementPerformancePeriod(periodFrom.Date, periodTo.Date, currency,
-                revenueTotal, expenseTotal, revenueTotal - expenseTotal,
-                rows.Select(x => x.Id).Distinct().Count(), monthly, accountBreakdown);
+                revenueTotal, expenseTotal, netResult,
+                rows.Select(x => x.Id).Distinct().Count(), netMargin, monthly, accountBreakdown);
         }
 
         var current = await BuildPeriod(from, to);
         var comparative = await BuildPeriod(compareFrom, compareTo);
+        var revenueMovement = current.Revenue - comparative.Revenue;
+        var expenseMovement = current.Expenses - comparative.Expenses;
+        var netResultMovement = current.NetResult - comparative.NetResult;
         return new ManagementPerformanceComparison(current, comparative,
-            current.Revenue - comparative.Revenue,
-            current.Expenses - comparative.Expenses,
-            current.NetResult - comparative.NetResult);
+            revenueMovement, expenseMovement, netResultMovement,
+            PercentageMovement(revenueMovement, comparative.Revenue),
+            PercentageMovement(expenseMovement, comparative.Expenses),
+            PercentageMovement(netResultMovement, comparative.NetResult));
     }
+
+    private static decimal? PercentageMovement(decimal movement, decimal comparativeBase) =>
+        comparativeBase == 0m ? null : Math.Round(movement / Math.Abs(comparativeBase) * 100m, 2);
 
     public async Task<OperationalReportingSummary> GetSummaryAsync(Guid companyId, CancellationToken ct = default)
     {
