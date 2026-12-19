@@ -381,7 +381,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             {
                 CompanyId = group.CompanyAId, CustomerId = customer.Id, InvoiceNo = "AGEING-NO-JOURNAL",
                 InvoiceDate = new DateTime(2026, 1, 10), DueDate = new DateTime(2026, 1, 31),
-                Currency = "USD", Status = InvoiceStatus.Posted, Total = 100m, Outstanding = 100m
+                Currency = "USD", Status = InvoiceStatus.Posted, Subtotal = 100m, Outstanding = 100m
             });
             await seed.SaveChangesAsync();
         }
