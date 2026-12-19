@@ -923,6 +923,8 @@ public sealed class FrameworkAccountingRuleService
     {
         if (rootCompanyId == Guid.Empty || actorId == Guid.Empty || request.RemediationOwnerId == Guid.Empty)
             throw new InvalidOperationException("A root company, preparer and remediation owner are required.");
+        if (request.RemediationOwnerId == actorId)
+            throw new InvalidOperationException("The case preparer cannot also be the assigned remediation owner.");
         var framework = NormalizeFramework(request.FrameworkCode);
         var jurisdiction = NormalizeJurisdiction(request.JurisdictionCode);
         var topic = NormalizeTopic(request.TopicCode);
@@ -1085,7 +1087,8 @@ public sealed class FrameworkAccountingRuleService
                 throw new InvalidOperationException($"Only a {expectedStatus} case can move to {nextStatus}.");
             if (actorId == item.CreatedBy ||
                 (nextStatus != "RemediationRequired" && actorId == item.ReviewedBy) ||
-                actorId == item.ApprovedBy)
+                actorId == item.ApprovedBy ||
+                (nextStatus != "Draft" && actorId == item.RemediationOwnerId))
                 throw new InvalidOperationException("The preparer, reviewer and approver must be different people.");
             var updated = change(item);
             setting.Value = JsonSerializer.Serialize(updated, JsonOptions);
