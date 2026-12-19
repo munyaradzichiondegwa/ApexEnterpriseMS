@@ -914,13 +914,13 @@ public static class FrameworkAccountingTreatmentEngine
                     Math.Round(input.EmployeeBenefitPlanAssets.Value, scale, MidpointRounding.AwayFromZero))
                     throw new InvalidOperationException("The actuarial defined-benefit obligation and plan-asset roll-forwards do not reconcile to their independently valued closing balances.");
                 if (input.EmployeeBenefitReportingPeriodStart == default ||
-                    input.EmployeeBenefitReportingPeriodStart.Date >= date.Date)
+                    input.EmployeeBenefitReportingPeriodStart.Date >= asOfDate.Date)
                     throw new InvalidOperationException("Defined-benefit interest calculations require an explicit reporting-period start date before the reporting date.");
-                var reportingPeriodDays = (date.Date - input.EmployeeBenefitReportingPeriodStart.Date).TotalDays;
+                var reportingPeriodDays = (asOfDate.Date - input.EmployeeBenefitReportingPeriodStart.Date).TotalDays;
                 var netPositionMovements = input.EmployeeBenefitNetPositionMovements ??
                     Array.Empty<EmployeeBenefitNetPositionMovement>();
                 if (netPositionMovements.Any(movement => movement.MovementDate.Date < input.EmployeeBenefitReportingPeriodStart.Date ||
-                    movement.MovementDate.Date > date.Date || movement.EmployerContribution < 0m ||
+                    movement.MovementDate.Date > asOfDate.Date || movement.EmployerContribution < 0m ||
                     movement.ObligationBenefitsPaid < 0m || movement.PlanAssetBenefitsPaid < 0m ||
                     string.IsNullOrWhiteSpace(movement.EvidenceReference)) ||
                     netPositionMovements.GroupBy(movement => movement.EvidenceReference, StringComparer.Ordinal)
@@ -942,7 +942,7 @@ public static class FrameworkAccountingTreatmentEngine
                         MidpointRounding.AwayFromZero))
                     throw new InvalidOperationException("Dated employee-benefit contributions and benefit payments must reconcile exactly to the obligation and plan-asset roll-forward totals.");
                 decimal RemainingPeriodFraction(DateTime movementDate) =>
-                    (date.Date - movementDate.Date).TotalDays / reportingPeriodDays;
+                    (asOfDate.Date - movementDate.Date).TotalDays / reportingPeriodDays;
                 var weightedObligationBenefitsPaid = netPositionMovements.Sum(movement =>
                     movement.ObligationBenefitsPaid * (decimal)RemainingPeriodFraction(movement.MovementDate));
                 var weightedObligationSettlementMovements = netPositionMovements.Sum(movement =>
