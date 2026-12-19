@@ -293,7 +293,7 @@ public sealed class BudgetPerformanceReportingService
             join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
             where journal.CompanyId == companyId && account.CompanyId == companyId &&
                 line.ProjectId == projectId && journal.EntryDate >= periodStart &&
-                journal.EntryDate < endExclusive &&
+                journal.EntryDate < endExclusive && journal.Source != JournalSource.YearEnd &&
                 (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                 account.Type == GlAccountType.Expense
             select line.Id).CountAsync(ct);
@@ -316,6 +316,7 @@ public sealed class BudgetPerformanceReportingService
                         (legacyCostCentreIsExclusive && !line.ProjectId.HasValue &&
                             line.CostCentreId == project.CostCentreId)) &&
                     journal.EntryDate >= periodStart && journal.EntryDate < endExclusive &&
+                    journal.Source != JournalSource.YearEnd &&
                     (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                     account.Type == GlAccountType.Expense
                 group line by new { account.Code, account.Name } into grouped
