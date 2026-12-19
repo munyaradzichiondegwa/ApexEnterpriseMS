@@ -134,7 +134,7 @@ public sealed class GroupFinancialStatementPackService
         if (string.IsNullOrWhiteSpace(jurisdictionCode) != string.IsNullOrWhiteSpace(frameworkCode))
             throw new ArgumentException("Both jurisdictionCode and frameworkCode are required when group accounting-policy consistency is requested.");
         var qualitativeDisclosureChecklist = BuildQualitativeDisclosureChecklist(
-            parentCompanyId, notes, frameworkCode);
+            parentCompanyId, notes, frameworkCode, jurisdictionCode);
 
         GroupAccountingPolicyConsistencyReport? accountingPolicyConsistency = null;
         if (!string.IsNullOrWhiteSpace(jurisdictionCode) && !string.IsNullOrWhiteSpace(frameworkCode))
@@ -209,14 +209,18 @@ public sealed class GroupFinancialStatementPackService
     }
 
     private static IReadOnlyList<GroupQualitativeDisclosureChecklistLine> BuildQualitativeDisclosureChecklist(
-        Guid parentCompanyId, GroupNotesDisclosureResult notes, string? frameworkCode)
+        Guid parentCompanyId, GroupNotesDisclosureResult notes, string? frameworkCode, string? jurisdictionCode)
     {
+        var normalizedJurisdiction = string.IsNullOrWhiteSpace(jurisdictionCode)
+            ? null
+            : jurisdictionCode.Trim().ToUpperInvariant();
         var normalizedFramework = string.IsNullOrWhiteSpace(frameworkCode)
             ? null
             : frameworkCode.Trim().ToUpperInvariant().Replace('-', '_').Replace(' ', '_');
         bool IsApplicableFrameworkTemplate(string code)
         {
             if (normalizedFramework == null) return true;
+            if (code == "PAAB-ADOPTION-REGISTER") return normalizedJurisdiction == "ZW";
             if (code.StartsWith("GROUP-IFRS-SME", StringComparison.Ordinal) ||
                 code.StartsWith("IFRS-SME", StringComparison.Ordinal))
                 return normalizedFramework == "IFRS_FOR_SME";
