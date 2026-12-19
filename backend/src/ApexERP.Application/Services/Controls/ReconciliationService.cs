@@ -22,7 +22,7 @@ namespace ApexERP.Application.Services
         public ReconciliationService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, SettingsService settings, AuditService audit)
         { _db = db; _gl = gl; _gov = gov; _settings = settings; _audit = audit; }
 
-        public static readonly string[] Areas = { "AP", "AR", "Inventory", "FixedAssets", "Payroll", "PayrollStatutory", "Bank", "Tax" };
+        public static readonly string[] Areas = { "AP", "AR", "Inventory", "FixedAssets", "Payroll", "PayrollStatutory", "Project", "Grant", "PublicSector", "Bank", "Tax" };
 
         // ---------------------------------------------------------------------------------------------
         // GL balance helper
@@ -304,6 +304,167 @@ namespace ApexERP.Application.Services
                             : "No payroll runs exist on or before the as-of month; there is no payroll statutory liability to reconcile.";
                     else
                         basis = "PAYE, combined employee/employer NSSA and AIDS Levy are reconstructed from immutable posted payroll lines and matched one-to-one to the same-company posted Payroll journal liability credits. Each matched control account must be active, same-company and Liability type; source currency, exchange rate and base-currency amounts must agree. Statutory filing and payment evidence are separate controls.";
+                    break;
+                }
+
+                case "Project":
+                {
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var projects = await _db.Projects.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && x.StartDate < endExclusive)
+                        .Select(x => x.Id).ToListAsync(ct);
+                    var projectLines = await (from line in _db.JournalLines.AsNoTracking()
+                        join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                        where line.ProjectId.HasValue && projects.Contains(line.ProjectId.Value) &&
+                            journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                        select new { line.ProjectId, line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
+                    var projectAccountIds = projectLines.Select(x => x.GlAccountId).Distinct().ToList();
+                    var approvedTimesheets = await _db.Timesheets.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && x.IsApproved && x.Date < endExclusive &&
+                            projects.Contains(x.ProjectId))
+                        .Select(x => new { x.Id, x.ProjectId, x.Date }).ToListAsync(ct);
+                    var allocatedReferences = await _db.JournalEntries.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && x.EntryDate < endExclusive &&
+                            (x.Status == JournalStatus.Posted || x.Status == JournalStatus.Reversed) &&
+                            x.Reference != null && x.Reference.StartsWith("PROJECT-LABOUR-"))
+                        .Select(x => x.Reference!).ToListAsync(ct);
+                    var allocatedSet = allocatedReferences.ToHashSet(StringComparer.Ordinal);
+                    var unallocatedTimesheets = approvedTimesheets.Count(x =>
+                        !allocatedSet.Contains($"PROJECT-LABOUR-{x.Id:N}"));
+                    var unpostedProjectActivity = await (from line in _db.JournalLines.AsNoTracking()
+                        join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                        where line.ProjectId.HasValue && projects.Contains(line.ProjectId.Value) &&
+                            journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
+                            journal.Status != JournalStatus.Posted && journal.Status != JournalStatus.Reversed
+                        select line.Id).AnyAsync(ct);
+                    var validProjectIds = await _db.Projects.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && projectLines
+                            .Where(line => line.ProjectId.HasValue).Select(line => line.ProjectId!.Value)
+                            .Distinct().Contains(x.Id))
+                        .Select(x => x.Id).ToListAsync(ct);
+                    var invalidProjectAttribution = projectLines.Any(x =>
+                        !x.ProjectId.HasValue || !validProjectIds.Contains(x.ProjectId.Value));
+                    sub = projectLines.Sum(x => x.BaseDebit - x.BaseCredit);
+                    gl = await GlDebitBalanceAsync(companyId, projectAccountIds, asOf, ct);
+                    hasBlockingExceptions = unallocatedTimesheets > 0 || unpostedProjectActivity ||
+                        invalidProjectAttribution || (projects.Count > 0 && projectLines.Count == 0 && approvedTimesheets.Count > 0);
+                    basis = "Direct project-attributed posted/reversed journal movements are compared with the complete same-company GL balances of the affected accounts. Unattributed/manual movements on shared project accounts remain visible as differences. Approved timesheets require their unique PROJECT-LABOUR allocation journal; draft/unposted project journals and invalid project references block reconciliation. WIP manufacturing balances are separately validated by the work-order WIP reconciliation service.";
+                    if (unallocatedTimesheets > 0)
+                        basis += $" {unallocatedTimesheets} approved timesheet(s) have no posted project labour allocation journal.";
+                    if (unpostedProjectActivity)
+                        basis += " Unposted project-attributed journal activity exists.";
+                    if (invalidProjectAttribution)
+                        basis += " Project journal attribution does not resolve to a project owned by this company.";
+                    break;
+                }
+                case "Grant":
+                {
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var grants = await _db.Grants.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId)
+                        .Select(x => x.Id).ToListAsync(ct);
+                    var budgetAccountIds = await _db.GrantBudgetLines.AsNoTracking()
+                        .Where(x => grants.Contains(x.GrantId))
+                        .Select(x => x.GlAccountId).Distinct().ToListAsync(ct);
+                    var taggedLines = await (from line in _db.JournalLines.AsNoTracking()
+                        join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                        where line.GrantId.HasValue && grants.Contains(line.GrantId.Value) &&
+                            journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                        select new { line.GrantId, line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
+                    var accountIds = budgetAccountIds.Concat(taggedLines.Select(x => x.GlAccountId))
+                        .Distinct().ToList();
+                    var unpostedGrantActivity = await (from line in _db.JournalLines.AsNoTracking()
+                        join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                        where line.GrantId.HasValue && grants.Contains(line.GrantId.Value) &&
+                            journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
+                            journal.Status != JournalStatus.Posted && journal.Status != JournalStatus.Reversed
+                        select line.Id).AnyAsync(ct);
+                    var validGrantIds = await _db.Grants.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && taggedLines
+                            .Where(line => line.GrantId.HasValue).Select(line => line.GrantId!.Value)
+                            .Distinct().Contains(x.Id))
+                        .Select(x => x.Id).ToListAsync(ct);
+                    var invalidGrantAttribution = taggedLines.Any(x =>
+                        !x.GrantId.HasValue || !validGrantIds.Contains(x.GrantId.Value));
+                    sub = taggedLines.Sum(x => x.BaseDebit - x.BaseCredit);
+                    gl = await GlDebitBalanceAsync(companyId, accountIds, asOf, ct);
+                    hasBlockingExceptions = grants.Count == 0 || unpostedGrantActivity || invalidGrantAttribution ||
+                        (taggedLines.Count == 0 && budgetAccountIds.Count > 0);
+                    basis = "Grant receipts, receivables, expenditure, recoveries and reversals are sourced from grant-tagged posted/reversed journal lines; approved grant-budget accounts are included in the GL comparison even where no grant-tagged activity exists. Untagged/manual movements on those shared accounts remain visible as differences. Draft journals, missing grant attribution and absent source activity against configured grant budgets block sign-off. Cash/receivable evidence and framework grant-recognition controls remain separately enforced by GrantService.";
+                    if (unpostedGrantActivity)
+                        basis += " Unposted grant-tagged journal activity exists.";
+                    if (invalidGrantAttribution)
+                        basis += " Grant journal attribution does not resolve to a grant owned by this company.";
+                    break;
+                }
+                case "PublicSector":
+                {
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var fundCentreIds = await _db.FundCentres.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId)
+                        .Select(x => x.Id).ToListAsync(ct);
+                    var budgetAccountIds = await _db.PublicSectorBudgetVersionLines.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && fundCentreIds.Contains(x.FundCentreId))
+                        .Select(x => x.GlAccountId).Distinct().ToListAsync(ct);
+                    var taggedLines = await (from line in _db.JournalLines.AsNoTracking()
+                        join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                        where line.FundCentreId.HasValue && fundCentreIds.Contains(line.FundCentreId.Value) &&
+                            journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                        select new { line.FundCentreId, line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
+                    var accountIds = budgetAccountIds.Concat(taggedLines.Select(x => x.GlAccountId))
+                        .Distinct().ToList();
+                    var unpostedFundActivity = await (from line in _db.JournalLines.AsNoTracking()
+                        join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                        where line.FundCentreId.HasValue && fundCentreIds.Contains(line.FundCentreId.Value) &&
+                            journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
+                            journal.Status != JournalStatus.Posted && journal.Status != JournalStatus.Reversed
+                        select line.Id).AnyAsync(ct);
+                    var commitments = await _db.Commitments.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && fundCentreIds.Contains(x.FundCentreId) &&
+                            x.CommittedDate < endExclusive)
+                        .ToListAsync(ct);
+                    var commitmentIds = commitments.Select(x => x.Id).ToList();
+                    var commitmentEvents = commitmentIds.Count == 0
+                        ? new List<CommitmentLedgerEntry>()
+                        : await _db.CommitmentLedgerEntries.AsNoTracking()
+                            .Where(x => x.CompanyId == companyId && commitmentIds.Contains(x.CommitmentId) &&
+                                x.OccurredAtUtc < endExclusive)
+                            .OrderBy(x => x.Sequence).ToListAsync(ct);
+                    foreach (var commitment in commitments)
+                    {
+                        var events = commitmentEvents.Where(x => x.CommitmentId == commitment.Id).ToList();
+                        var purchaseOrderValid = await _db.PurchaseOrders.AsNoTracking().AnyAsync(x =>
+                            x.Id == commitment.PurchaseOrderId && x.CompanyId == companyId &&
+                            x.FundCentreId == commitment.FundCentreId, ct);
+                        var expectedOutstanding = commitment.Status == CommitmentStatus.Active
+                            ? Math.Max(0m, commitment.Amount - commitment.RealisedAmount) : 0m;
+                        var latest = events.LastOrDefault();
+                        if (!purchaseOrderValid || latest == null ||
+                            Math.Abs(latest.OutstandingAmount - expectedOutstanding) > Tolerance ||
+                            Math.Abs(events.Sum(x => x.RealisedAmountDelta) - commitment.RealisedAmount) > Tolerance)
+                            hasBlockingExceptions = true;
+                    }
+                    var validFundCentreIds = await _db.FundCentres.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && taggedLines
+                            .Where(line => line.FundCentreId.HasValue).Select(line => line.FundCentreId!.Value)
+                            .Distinct().Contains(x.Id))
+                        .Select(x => x.Id).ToListAsync(ct);
+                    var invalidFundAttribution = taggedLines.Any(x =>
+                        !x.FundCentreId.HasValue || !validFundCentreIds.Contains(x.FundCentreId.Value));
+                    sub = taggedLines.Sum(x => x.BaseDebit - x.BaseCredit);
+                    gl = await GlDebitBalanceAsync(companyId, accountIds, asOf, ct);
+                    hasBlockingExceptions = hasBlockingExceptions || unpostedFundActivity || invalidFundAttribution ||
+                        (fundCentreIds.Count > 0 && taggedLines.Count == 0 && budgetAccountIds.Count > 0);
+                    basis = "Appropriation/fund-centre expenditure is reconstructed from fund-centre-tagged posted/reversed GL lines and compared with complete same-company GL balances on approved budget accounts. Active procurement commitments are independently checked against their append-only commitment-ledger closing balances, realised movements and same-company purchase-order/fund-centre links; encumbrances are not misrepresented as GAAP GL liabilities. Untagged/manual movements, unposted activity, invalid fund references and broken commitment evidence block sign-off.";
+                    if (commitments.Count > 0)
+                        basis += $" {commitments.Count} commitment(s) were checked against the append-only commitment ledger.";
+                    if (unpostedFundActivity)
+                        basis += " Unposted fund-centre journal activity exists.";
+                    if (invalidFundAttribution)
+                        basis += " Fund-centre journal attribution does not resolve to a fund centre owned by this company.";
                     break;
                 }
                 case "Bank":
