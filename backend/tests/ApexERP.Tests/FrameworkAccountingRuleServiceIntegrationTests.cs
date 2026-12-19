@@ -267,6 +267,17 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
         await service.ApproveAsync(companyId, "ZW", "IFRS", "revenue", 2, approver);
         await service.PublishAsync(companyId, "ZW", "IFRS", "revenue", 2, publisher);
 
+        var overlappingOverride = localOverride with
+        {
+            Version = 3,
+            RecognitionPolicy = "A second local policy version with an overlapping effective period must remain unpublished."
+        };
+        await service.CreateDraftAsync(companyId, preparer, overlappingOverride);
+        await service.ReviewAsync(companyId, "ZW", "IFRS", "revenue", 3, reviewer);
+        await service.ApproveAsync(companyId, "ZW", "IFRS", "revenue", 3, approver);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.PublishAsync(companyId, "ZW", "IFRS", "revenue", 3, publisher));
+
         var zimbabweCoverage = await service.GetCoverageAsync(companyId, "ZW", "IFRS", new DateTime(2026, 12, 31));
         var selected = Assert.Single(zimbabweCoverage.Requirements, x => x.TopicCode == "revenue").EffectiveRule;
         Assert.NotNull(selected);
