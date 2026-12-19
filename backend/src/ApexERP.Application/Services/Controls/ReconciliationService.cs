@@ -834,6 +834,65 @@ namespace ApexERP.Application.Services
                             projectAllocationSourceExceptions.Add($"{timesheet.Id:D}: {sourceException}");
                         }
                     }
+                    // Multiple timesheets for one employee can each be individually below
+                    // the payroll ceiling while their combined allocation exceeds it. Rebuild
+                    // the aggregate by original payroll run and employee before sign-off.
+                    var approvedTimesheetById = approvedTimesheets.ToDictionary(x => x.Id);
+                    var projectTimesheetIds = approvedTimesheets.Select(x => x.Id).ToList();
+                    var allocationAuditEvents = projectTimesheetIds.Count == 0
+                        ? new List<AuditLogEntry>()
+                        : await _db.AuditLogs.AsNoTracking().Where(x =>
+                            x.CompanyId == companyId && x.Module == "Projects" &&
+                            x.EntityType == nameof(Timesheet) &&
+                            projectTimesheetIds.Contains(x.EntityId) &&
+                            x.Action == "Project.TimesheetLabourAllocated")
+                            .ToListAsync(ct);
+                    var allocationTotals = new Dictionary<(Guid PayrollRunId, Guid EmployeeId), decimal>();
+                    foreach (var allocationEvent in allocationAuditEvents)
+                    {
+                        if (!approvedTimesheetById.TryGetValue(allocationEvent.EntityId, out var sourceTimesheet) ||
+                            !TryReadJson(allocationEvent.AfterValueJson, out var allocationPayload) ||
+                            !TryReadGuid(allocationPayload, "payrollRunId", out var sourcePayrollRunId) ||
+                            !TryReadDecimal(allocationPayload, "amount", out var sourceAmount) ||
+                            sourceAmount <= 0m)
+                        {
+                            invalidAllocationJournals++;
+                            projectAllocationSourceExceptions.Add(
+                                $"{allocationEvent.EntityId:D}: malformed or orphaned aggregate payroll allocation evidence.");
+                            continue;
+                        }
+                        var key = (sourcePayrollRunId, sourceTimesheet.EmployeeId);
+                        allocationTotals[key] = allocationTotals.GetValueOrDefault(key) + sourceAmount;
+                    }
+                    var aggregatePayrollRunIds = allocationTotals.Keys.Select(x => x.PayrollRunId)
+                        .Distinct().ToList();
+                    var aggregatePayrollRuns = aggregatePayrollRunIds.Count == 0
+                        ? new Dictionary<Guid, PayrollRun>()
+                        : await _db.PayrollRuns.AsNoTracking().Include(x => x.Lines)
+                            .Where(x => x.CompanyId == companyId && aggregatePayrollRunIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, ct);
+                    foreach (var allocationTotal in allocationTotals)
+                    {
+                        if (!aggregatePayrollRuns.TryGetValue(allocationTotal.Key.PayrollRunId, out var sourceRun) ||
+                            sourceRun.Status != PayrollRunStatus.Posted)
+                        {
+                            invalidAllocationJournals++;
+                            projectAllocationSourceExceptions.Add(
+                                $"{allocationTotal.Key.PayrollRunId:D}: aggregate allocation does not resolve to a same-company posted payroll run.");
+                            continue;
+                        }
+                        var employeePayrollLines = sourceRun.Lines.Where(x =>
+                            x.EmployeeId == allocationTotal.Key.EmployeeId).ToList();
+                        if (employeePayrollLines.Count != 1 ||
+                            allocationTotal.Value > employeePayrollLines[0].GrossPay +
+                                employeePayrollLines[0].NssaEmployer + Tolerance)
+                        {
+                            invalidAllocationJournals++;
+                            projectAllocationSourceExceptions.Add(
+                                $"{allocationTotal.Key.PayrollRunId:D}/{allocationTotal.Key.EmployeeId:D}: combined project timesheet allocations exceed the employee's original gross salary plus employer NSSA ceiling.");
+                        }
+                    }
+
                     var unpostedProjectActivity = await (from line in _db.JournalLines.AsNoTracking()
                         join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
                         where line.ProjectId.HasValue && projects.Contains(line.ProjectId.Value) &&
