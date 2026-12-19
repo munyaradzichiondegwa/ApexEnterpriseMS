@@ -450,6 +450,16 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         Assert.Contains("ACT-VAL-2026-001", result.DisclosureScheduleJson);
         Assert.Contains("obligationRollforward", result.DisclosureScheduleJson);
         Assert.Contains("planAssetsRollforward", result.DisclosureScheduleJson);
+        Assert.Contains("projectedBenefitPresentValue", result.DisclosureScheduleJson);
+
+        var inconsistentCashFlows = common.EmployeeBenefitProjectedBenefitCashFlows!.ToArray();
+        inconsistentCashFlows[0] = inconsistentCashFlows[0] with
+        {
+            ExpectedBenefitPayment = inconsistentCashFlows[0].ExpectedBenefitPayment + 100m
+        };
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
+                common with { EmployeeBenefitProjectedBenefitCashFlows = inconsistentCashFlows }));
 
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
