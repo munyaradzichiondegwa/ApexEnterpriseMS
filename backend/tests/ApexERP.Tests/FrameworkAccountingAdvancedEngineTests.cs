@@ -282,6 +282,24 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new Ifrs18TransitionLine("5000", "Operating expenses", "Expenses", "Operating", -300m, true, "GL-5000"),
             new Ifrs18TransitionLine("6000", "Interest", "Financing", "Financing", -100m, true, "GL-6000")
         };
+        var notePreparer = Guid.NewGuid();
+        var noteReviewer = Guid.NewGuid();
+        var transitionDisclosureCodes = new[]
+        {
+            "ifrs18-comparative-category-reconciliation", "ifrs18-subtotal-reconciliation",
+            "ifrs18-mpm-reconciliation", "ifrs18-operating-expense-analysis",
+            "ifrs18-expense-by-nature", "ifrs18-main-business-activity",
+            "ifrs18-transition-disclosures"
+        };
+        var transitionEvidence = transitionDisclosureCodes.Select(code =>
+        {
+            var notApplicable = code is "ifrs18-mpm-reconciliation" or "ifrs18-expense-by-nature";
+            return new FrameworkDisclosureEvidence(code, notApplicable ? "not-applicable" : "prepared",
+                $"EVIDENCE-{code}", notApplicable ? "No MPM is communicated and expenses are presented by nature." : "Approved and reconciled IFRS 18 transition schedule.",
+                notePreparer, noteReviewer, new DateTime(2027, 1, 1), new DateTime(2027, 1, 2),
+                new DateTime(2027, 1, 1), new DateTime(2027, 12, 31),
+                "{\"schedule\":\"complete\"}", "SHA256-REPORT", true, true, notApplicable, true, true);
+        }).ToArray();
         var input = new Ifrs18TransitionInput(new DateTime(2027, 1, 1), new DateTime(2027, 12, 31),
             new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), lines,
             900m, 900m, true, true, true, true, "SHA256-REPORT", "IFRS18-TRANSITION-APPROVAL", Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
@@ -290,7 +308,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) },
             MainBusinessActivityAssessmentComplete: true,
             MainBusinessActivityAssessmentEvidenceReference: "MAIN-BUSINESS-ACTIVITY-ASSESSMENT-2027",
-            MainBusinessActivityDeclarations: Array.Empty<Ifrs18MainBusinessActivityDeclaration>());
+            MainBusinessActivityDeclarations: Array.Empty<Ifrs18MainBusinessActivityDeclaration>(),
+            TransitionDisclosureEvidence: transitionEvidence);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
         Assert.True(result.Complete);
         Assert.Equal(0m, result.RecognisedAmount);
