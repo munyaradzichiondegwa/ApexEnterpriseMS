@@ -11,6 +11,13 @@ public sealed record ManagementBudgetAccountComparison(
 /// Missing populations are not zero budgets or zero forecasts.</summary>
 public static class ManagementBudgetComparison
 {
+    public static bool IsAlignedPublicSectorScope(BudgetPerformanceReport budget,
+        ManagementScenarioAnalysis scenarios, ManagementScenarioAnalysisRequest request) =>
+        budget.Comparable && request.FundCentreId.HasValue && !request.CostCentreId.HasValue &&
+        scenarios.ActualsScope == "fund-centre" &&
+        budget.PeriodStart?.Date == scenarios.ForecastStart.Date &&
+        budget.PeriodEnd?.Date == scenarios.ForecastStart.AddMonths(scenarios.HorizonMonths).AddDays(-1).Date;
+
     public static IReadOnlyList<ManagementBudgetAccountComparison> Compare(
         IReadOnlyList<BudgetPerformanceLine> budget,
         IReadOnlyList<ManagementScenarioAccountProjection> projections)

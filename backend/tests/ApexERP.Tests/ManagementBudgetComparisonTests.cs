@@ -41,4 +41,24 @@ public sealed class ManagementBudgetComparisonTests
         new("CC", "Cost centre", code, code, amount, 0m, 0m, 0m, "test", false);
     private static ManagementScenarioAccountProjection Projection(string code, GlAccountType type, decimal amount) =>
         new(Guid.NewGuid(), code, code, type.ToString(), new DateTime(2027, 1, 1), amount);
+
+    [Fact]
+    public void Public_sector_comparison_requires_the_full_fiscal_year_and_matching_scope()
+    {
+        var start = new DateTime(2026, 1, 1);
+        var budget = new BudgetPerformanceReport(Guid.NewGuid(), "public-sector", "fiscal year",
+            start, start.AddYears(1).AddTicks(-1), 2026, true, "test", 0m, 0m, 0m,
+            Array.Empty<BudgetPerformanceLine>());
+        var request = new ManagementScenarioAnalysisRequest(start.AddMonths(-1), 12,
+            Array.Empty<ManagementScenarioAssumption>(), FundCentreId: Guid.NewGuid());
+        var scenarios = new ManagementScenarioAnalysis(Guid.NewGuid(), "USD",
+            start.AddMonths(-3), start.AddDays(-1), 3, 0m, 0m, 0m, 0m, start, 12,
+            "test", Array.Empty<ManagementScenarioResult>()) { ActualsScope = "fund-centre" };
+        Assert.True(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget, scenarios, request));
+        Assert.False(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget with { Comparable = false }, scenarios, request));
+        Assert.False(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget, scenarios with { HorizonMonths = 6 }, request));
+        Assert.False(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget, scenarios with { ActualsScope = "company-wide" }, request));
+        Assert.False(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget, scenarios, request with { CostCentreId = Guid.NewGuid() }));
+        Assert.False(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget, scenarios, request with { FundCentreId = null }));
+    }
 }

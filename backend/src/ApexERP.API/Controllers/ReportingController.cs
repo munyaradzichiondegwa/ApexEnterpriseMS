@@ -546,18 +546,11 @@ namespace ApexERP.API.Controllers
                         approvedPublicSectorBudget.PeriodEnd?.Date == scenarios.ForecastStart.AddMonths(scenarios.HorizonMonths).AddDays(-1).Date,
                     // The budget is a fiscal-year fund-centre population. A narrower cost-centre
                     // scenario cannot be compared with that population without a matching budget slice.
-                    IsComparable = approvedPublicSectorBudget.Comparable &&
-                        scopedScenarioRequest.FundCentreId.HasValue && !scopedScenarioRequest.CostCentreId.HasValue &&
-                        scenarios.ActualsScope == "fund-centre" &&
-                        approvedPublicSectorBudget.PeriodStart == scenarios.ForecastStart.Date &&
-                        approvedPublicSectorBudget.PeriodEnd?.Date == scenarios.ForecastStart.AddMonths(scenarios.HorizonMonths).AddDays(-1).Date &&
+                    IsComparable = ManagementBudgetComparison.IsAlignedPublicSectorScope(approvedPublicSectorBudget, scenarios, scopedScenarioRequest) &&
                         approvedPublicSectorBudget.Lines.Select(x => x.AccountCode).Distinct(StringComparer.OrdinalIgnoreCase)
                             .All(code => scenarios.Scenarios.All(s => s.AccountProjections.Any(x =>
                                 x.AccountCode.Equals(code, StringComparison.OrdinalIgnoreCase)))),
-                    Scenarios = approvedPublicSectorBudget.Comparable && scopedScenarioRequest.FundCentreId.HasValue &&
-                        !scopedScenarioRequest.CostCentreId.HasValue && scenarios.ActualsScope == "fund-centre" &&
-                        approvedPublicSectorBudget.PeriodStart == scenarios.ForecastStart.Date &&
-                        approvedPublicSectorBudget.PeriodEnd?.Date == scenarios.ForecastStart.AddMonths(scenarios.HorizonMonths).AddDays(-1).Date
+                    Scenarios = ManagementBudgetComparison.IsAlignedPublicSectorScope(approvedPublicSectorBudget, scenarios, scopedScenarioRequest)
                         ? scenarios.Scenarios.Select(s => new
                         {
                             s.Name,
