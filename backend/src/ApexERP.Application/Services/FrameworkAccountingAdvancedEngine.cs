@@ -138,6 +138,18 @@ public sealed record FirstTimeAdoptionRequirementAssessment(
     bool OpeningAdjustmentRequired, bool ComparativeAdjustmentRequired,
     string Rationale, string EvidenceReference, bool IndependentlyApproved,
     Guid ApprovedBy, DateTime ApprovedAt);
+public sealed record SmeRevenueContractTransition(
+    string ContractReference, DateTime ContractStartDate, bool CompletedBeforeInitialApplication,
+    decimal RevenueUnderPreviousPolicyForCurrentPeriod, decimal RevenueReportedForCurrentPeriod,
+    string PreviousPolicyReference, string EvidenceReference, bool IndependentlyApproved);
+public sealed record SmeConsolidationExceptionEvidence(
+    bool EntityIsSubsidiary, bool ParentIsInvestmentEntity,
+    bool ParentProducesFullIfrsCompliantFinancialStatements,
+    bool ParentDoesNotConsolidateSubsidiaries,
+    bool ParentMeasuresSubsidiariesAtFairValueThroughProfitOrLoss,
+    string ParentName, string ParentPrincipalPlaceOfBusiness,
+    string ParentCountryOfIncorporation, string EvidenceReference);
+
 public sealed record FirstTimeAdoptionInput(
     string PreviousFramework, string NewFramework, DateTime TransitionDate,
     DateTime ComparativePeriodStart, DateTime ComparativePeriodEnd,
@@ -148,7 +160,20 @@ public sealed record FirstTimeAdoptionInput(
     bool ExemptionScheduleComplete, bool ReconciliationToPreviousFrameworkComplete,
     string SourceFingerprint, string ApprovalReference,
     Guid PreparedBy, Guid ReviewedBy, Guid ApprovedBy,
-    IReadOnlyList<FirstTimeAdoptionRequirementAssessment>? RequirementAssessments = null);
+    IReadOnlyList<FirstTimeAdoptionRequirementAssessment>? RequirementAssessments = null,
+    string? PreviousStandardEdition = null,
+    string? TargetStandardEdition = null,
+    DateTime DateOfInitialApplication = default,
+    bool EarlyApplicationApproved = false,
+    bool EarlyApplicationDisclosed = false,
+    string? RevenueTransitionMethod = null,
+    IReadOnlyList<SmeRevenueContractTransition>? RevenueContractsInProgress = null,
+    bool RevenueTransitionDisclosureComplete = false,
+    string? RevenueTransitionDisclosureEvidenceReference = null,
+    bool ConsolidationExceptionAssessmentComplete = false,
+    string? ConsolidationExceptionAssessmentEvidenceReference = null,
+    bool ConsolidationExceptionApplied = false,
+    SmeConsolidationExceptionEvidence? ConsolidationExceptionEvidence = null);
 
 public sealed record AccountingPolicyElection(
     string ElectionCode, string SelectedOption, IReadOnlyList<string> PermittedOptions,
@@ -329,6 +354,8 @@ public static class FrameworkAccountingAdvancedEngine
                 treatmentCode == $"{framework.ToLowerInvariant()}.policy-transition.controlled",
             "first-time-adoption" => (framework is "IFRS" or "IFRS_FOR_SME" or "IPSAS_ACCRUAL") &&
                 treatmentCode == $"{framework.ToLowerInvariant()}.first-time-adoption.controlled",
+            "third-edition-transition" => framework == "IFRS_FOR_SME" &&
+                treatmentCode == "ifrs-sme.transition.third-edition-2025",
             "ifrs18-transition" => framework == "IFRS" && treatmentCode == "ifrs.presentation.ifrs18-transition",
             "presentation" or "notes-disclosures" => treatmentCode == $"{framework.ToLowerInvariant()}.presentation.statement-pack",
             "public-sector-statements" => framework == "IPSAS_ACCRUAL" && treatmentCode == "ipsas_accrual.presentation.statement-pack",
@@ -350,6 +377,7 @@ public static class FrameworkAccountingAdvancedEngine
             "hyperinflation" => ExecuteHyperinflation(rule, asOfDate, (HyperinflationAccountingInput)input),
             "accounting-policies-estimates-errors" => ExecutePolicyTransition(rule, asOfDate, (AccountingPolicyTransitionInput)input),
             "first-time-adoption" => ExecuteFirstTimeAdoption(rule, asOfDate, (FirstTimeAdoptionInput)input),
+            "third-edition-transition" => ExecuteIfrsSmeThirdEditionTransition(rule, asOfDate, (FirstTimeAdoptionInput)input),
             "ifrs18-transition" when rule.FrameworkCode == "IFRS" => ExecuteIfrs18Transition(rule, asOfDate, (Ifrs18TransitionInput)input),
             "presentation" or "notes-disclosures" or "public-sector-statements" => ExecuteStatementPack(rule, asOfDate, (FrameworkStatementPackInput)input),
             "cash-basis-recognition" or "cash-flows" or "controlled-entities" or "third-party-payments" or "disclosures"
@@ -1307,12 +1335,109 @@ public static class FrameworkAccountingAdvancedEngine
             disclosure, []);
     }
 
+    private static FrameworkAdvancedAccountingResult ExecuteIfrsSmeThirdEditionTransition(
+        FrameworkAccountingPolicyRule rule, DateTime date, FirstTimeAdoptionInput x)
+    {
+        if (rule.FrameworkCode != "IFRS_FOR_SME" ||
+            rule.ExecutableTreatmentCode != "ifrs-sme.transition.third-edition-2025" ||
+            x.PreviousFramework != "IFRS_FOR_SME_2015" || x.NewFramework != "IFRS_FOR_SME" ||
+            x.PreviousStandardEdition != "2015" || x.TargetStandardEdition != "2025")
+            throw new InvalidOperationException("The SME edition-transition engine applies only to an entity moving from the 2015 second edition to the 2025 third edition.");
+        if (x.DateOfInitialApplication == default ||
+            x.DateOfInitialApplication.Date != x.ComparativePeriodEnd.Date.AddDays(1) ||
+            x.TransitionDate.Date != x.ComparativePeriodStart.Date)
+            throw new InvalidOperationException("The third-edition transition requires the date of initial application immediately after the full comparative period and the opening transition date at the start of that comparative period.");
+        if (x.DateOfInitialApplication.Date < new DateTime(2027, 1, 1) &&
+            (!x.EarlyApplicationApproved || !x.EarlyApplicationDisclosed))
+            throw new InvalidOperationException("The third edition and November 2026 consolidation-exception amendment are effective from 1 January 2027; earlier application requires approval and explicit disclosure.");
+        if (x.EarlyApplicationApproved && !x.EarlyApplicationDisclosed)
+            throw new InvalidOperationException("Early application of the third edition must be disclosed in the financial statements.");
+        if (x.RevenueTransitionMethod is not ("retrospective" or "prospective") ||
+            !x.RevenueTransitionDisclosureComplete ||
+            string.IsNullOrWhiteSpace(x.RevenueTransitionDisclosureEvidenceReference))
+            throw new InvalidOperationException("Section 23 requires an approved retrospective or prospective transition election and complete contract-level transition disclosure evidence.");
+        var revenueContracts = x.RevenueContractsInProgress ?? Array.Empty<SmeRevenueContractTransition>();
+        var revenueAssessment = (x.RequirementAssessments ?? Array.Empty<FirstTimeAdoptionRequirementAssessment>())
+            .SingleOrDefault(assessment => assessment.RequirementCode == "comparative-revenue");
+        if (revenueAssessment is null)
+            throw new InvalidOperationException("The Section 23 transition election must reconcile to an independently approved comparative-revenue requirement assessment.");
+        if (x.RevenueTransitionMethod == "prospective")
+        {
+            if (revenueContracts.Count == 0 ||
+                revenueContracts.Any(contract => string.IsNullOrWhiteSpace(contract.ContractReference) ||
+                    contract.ContractStartDate == default ||
+                    contract.ContractStartDate.Date >= x.DateOfInitialApplication.Date ||
+                    contract.CompletedBeforeInitialApplication ||
+                    contract.RevenueUnderPreviousPolicyForCurrentPeriod < 0m ||
+                    Math.Round(contract.RevenueUnderPreviousPolicyForCurrentPeriod, 2) !=
+                    Math.Round(contract.RevenueReportedForCurrentPeriod, 2) ||
+                    string.IsNullOrWhiteSpace(contract.PreviousPolicyReference) ||
+                    string.IsNullOrWhiteSpace(contract.EvidenceReference) || !contract.IndependentlyApproved) ||
+                revenueAssessment.Outcome != "transition-relief" ||
+                revenueAssessment.ComparativeAdjustmentRequired ||
+                x.ComparativeAdjustments.Any(adjustment => adjustment.RequirementReference == "comparative-revenue"))
+                throw new InvalidOperationException("Prospective Section 23 transition must preserve the previous policy for every contract already in progress, disclose current-period revenue for those contracts, and not restate their comparative revenue.");
+        }
+        else if (revenueAssessment.Outcome != "applied" ||
+            !revenueAssessment.ComparativeAdjustmentRequired ||
+            !x.ComparativeAdjustments.Any(adjustment => adjustment.RequirementReference == "comparative-revenue"))
+            throw new InvalidOperationException("Retrospective Section 23 transition requires approved comparative revenue adjustments under the revised revenue section.");
+        if (!x.ConsolidationExceptionAssessmentComplete ||
+            string.IsNullOrWhiteSpace(x.ConsolidationExceptionAssessmentEvidenceReference))
+            throw new InvalidOperationException("Every SME applying the third edition must document and evidence its assessment of the 2026 consolidation exception.");
+        if (x.ConsolidationExceptionApplied)
+        {
+            var exception = x.ConsolidationExceptionEvidence;
+            if (exception is null || !exception.EntityIsSubsidiary || !exception.ParentIsInvestmentEntity ||
+                !exception.ParentProducesFullIfrsCompliantFinancialStatements ||
+                !exception.ParentDoesNotConsolidateSubsidiaries ||
+                !exception.ParentMeasuresSubsidiariesAtFairValueThroughProfitOrLoss ||
+                string.IsNullOrWhiteSpace(exception.ParentName) ||
+                string.IsNullOrWhiteSpace(exception.ParentPrincipalPlaceOfBusiness) ||
+                string.IsNullOrWhiteSpace(exception.ParentCountryOfIncorporation) ||
+                string.IsNullOrWhiteSpace(exception.EvidenceReference))
+                throw new InvalidOperationException("The consolidation exception requires evidence that the SME is a subsidiary of an investment entity parent applying full IFRS and measuring subsidiaries at fair value through profit or loss, plus the parent identity and location disclosures.");
+            if (x.DateOfInitialApplication.Date < new DateTime(2027, 1, 1) && !x.EarlyApplicationApproved)
+                throw new InvalidOperationException("The consolidation exception may be applied early only when the SME also applies the third edition early.");
+        }
+        else if (x.ConsolidationExceptionEvidence is not null)
+            throw new InvalidOperationException("Consolidation-exception parent details cannot be included as an applied exception when the entity has not elected to apply it.");
+
+        var transitionResult = ExecuteFirstTimeAdoption(rule, date, x);
+        using var priorDisclosure = JsonDocument.Parse(transitionResult.DisclosureScheduleJson);
+        var disclosure = new
+        {
+            previousStandardEdition = x.PreviousStandardEdition,
+            targetStandardEdition = x.TargetStandardEdition,
+            x.DateOfInitialApplication, x.EarlyApplicationApproved, x.EarlyApplicationDisclosed,
+            revenueTransition = new
+            {
+                x.RevenueTransitionMethod, x.RevenueTransitionDisclosureComplete,
+                x.RevenueTransitionDisclosureEvidenceReference, contractsInProgress = revenueContracts
+            },
+            consolidationException = new
+            {
+                x.ConsolidationExceptionAssessmentComplete,
+                x.ConsolidationExceptionAssessmentEvidenceReference,
+                applied = x.ConsolidationExceptionApplied,
+                consolidatedFinancialStatementsRequired = !x.ConsolidationExceptionApplied,
+                parent = x.ConsolidationExceptionApplied ? x.ConsolidationExceptionEvidence : null
+            },
+            firstTimeAdoption = priorDisclosure.RootElement
+        };
+        return Result(rule, date, transitionResult.Recognised, transitionResult.RecognisedAmount,
+            transitionResult.CarryingAmount, transitionResult.EquityAdjustment,
+            transitionResult.OtherComprehensiveIncome, transitionResult.ExchangeDifference,
+            transitionResult.Complete, transitionResult.Presentation, disclosure,
+            transitionResult.Exceptions);
+    }
+
     private static FrameworkAdvancedAccountingResult ExecuteFirstTimeAdoption(
         FrameworkAccountingPolicyRule rule, DateTime date, FirstTimeAdoptionInput x)
     {
         var expectedFramework = rule.FrameworkCode;
         var supportedPreviousFrameworks = new HashSet<string>(StringComparer.Ordinal)
-            { "LOCAL_GAAP", "IFRS", "IFRS_FOR_SME", "US_GAAP", "IPSAS_ACCRUAL", "IPSAS_CASH" };
+            { "LOCAL_GAAP", "IFRS", "IFRS_FOR_SME", "IFRS_FOR_SME_2015", "US_GAAP", "IPSAS_ACCRUAL", "IPSAS_CASH" };
         if (x.NewFramework != expectedFramework || !supportedPreviousFrameworks.Contains(x.PreviousFramework) ||
             x.PreviousFramework == expectedFramework)
             throw new InvalidOperationException("First-time adoption must identify a supported, distinct previous reporting framework and the selected target framework.");
