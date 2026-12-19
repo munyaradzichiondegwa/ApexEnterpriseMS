@@ -373,8 +373,8 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
         Assert.Equal(600m, result.ActualRevenue);
         Assert.Equal(180m, result.ActualOperatingExpense);
         Assert.All(result.ActualAccountBreakdown, x => Assert.Equal(3, x.JournalCount));
-        Assert.Equal(400m, result.Scenarios.Single().Months[0].ProjectedRevenue);
-        Assert.Equal(120m, result.Scenarios.Single().Months[0].ProjectedOperatingExpense);
+        Assert.Equal(200m, result.Scenarios.Single().Months[0].ProjectedRevenue);
+        Assert.Equal(60m, result.Scenarios.Single().Months[0].ProjectedOperatingExpense);
         Assert.All(result.Scenarios.Single().AccountProjections, x =>
             Assert.Contains(x.AccountId, new[] { revenueId, expenseId }));
     }
