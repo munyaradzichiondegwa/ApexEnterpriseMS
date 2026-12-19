@@ -630,6 +630,12 @@ public static class FrameworkAccountingTreatmentEngine
         else if (rule.TopicCode == "employee-benefits")
         {
             var category = input.EmployeeBenefitCategory.Trim().ToLowerInvariant();
+            var allowedCapitalisationTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                { "inventory", "ppe", "intangible", "project-wip", "qualifying-asset" };
+            if (input.EmployeeBenefitCapitalisedAmount > 0m &&
+                (!allowedCapitalisationTargets.Contains(input.EmployeeBenefitCapitalisationTarget ?? string.Empty) ||
+                 string.IsNullOrWhiteSpace(input.EmployeeBenefitCapitalisationEvidenceReference)))
+                throw new InvalidOperationException("Employee-benefit capitalisation requires an eligible asset target and source-backed allocation evidence.");
             if (input.EmployeeBenefitContribution < 0m || input.EmployeeBenefitDiscountRate <= -1m)
                 throw new InvalidOperationException("Employee-benefit contributions must be non-negative and discount rates must be greater than -100% so the discount factor remains positive.");
             if (category != "termination" && (!input.EmployeeBenefitServiceRendered ||
@@ -665,7 +671,11 @@ public static class FrameworkAccountingTreatmentEngine
                 recognisedAmount = Math.Round(input.EmployeeBenefitMultiEmployerContributionPayable.Value +
                     input.EmployeeBenefitMultiEmployerDeficitFundingObligation.Value, scale, MidpointRounding.AwayFromZero);
                 carryingAmount = recognisedAmount;
-                presentation = "Multi-employer plan contribution expense and payable; separately recognised contractual deficit-funding obligation";
+                if (input.EmployeeBenefitCapitalisedAmount > input.EmployeeBenefitMultiEmployerContributionPayable.Value)
+                    throw new InvalidOperationException("Capitalised multi-employer contribution cost cannot exceed the contribution payable; deficit-funding obligations are expensed.");
+                recognisedAmount = Math.Round(recognisedAmount - input.EmployeeBenefitCapitalisedAmount,
+                    scale, MidpointRounding.AwayFromZero);
+                presentation = "Multi-employer plan contribution payable, capitalised eligible service cost and separately recognised contractual deficit-funding obligation";
                 recognitionBasis = "The multi-employer defined-benefit plan is accounted for as a defined-contribution plan because sufficient information is not available to allocate the defined-benefit obligation and plan assets reliably. Disclose the plan's defined-benefit nature and available deficit/surplus information.";
                 disclosure = new
                 {
@@ -751,7 +761,8 @@ public static class FrameworkAccountingTreatmentEngine
             }
             else if (category == "termination")
             {
-                if ((!input.EmployeeBenefitTerminationOfferIrrevocable && !input.EmployeeBenefitTerminationRestructuringRecognised) ||
+                if (input.EmployeeBenefitCapitalisedAmount > 0m ||
+                    (!input.EmployeeBenefitTerminationOfferIrrevocable && !input.EmployeeBenefitTerminationRestructuringRecognised) ||
                     !input.EmployeeBenefitTerminationAmount.HasValue || input.EmployeeBenefitTerminationAmount.Value < 0m ||
                     !input.EmployeeBenefitTerminationSettlementMonths.HasValue || input.EmployeeBenefitTerminationSettlementMonths.Value < 0 ||
                     string.IsNullOrWhiteSpace(input.EmployeeBenefitTerminationEvidenceReference) ||
@@ -1030,6 +1041,9 @@ public static class FrameworkAccountingTreatmentEngine
                 var recognisedPosition = netPosition < 0m ? -Math.Min(-netPosition, assetCeiling!.Value) : netPosition;
                 if (Math.Round(input.EmployeeBenefitCurrentPortion.Value + input.EmployeeBenefitNonCurrentPortion.Value, scale) != Math.Round(recognisedPosition, scale))
                     throw new InvalidOperationException("Current and non-current employee-benefit portions must reconcile to the recognised net position after the asset-ceiling restriction.");
+                if (input.EmployeeBenefitCapitalisedAmount > input.EmployeeBenefitCurrentServiceCost.Value)
+                    throw new InvalidOperationException("Capitalised defined-benefit cost cannot exceed current service cost; net interest, remeasurement and settlement/curtailment amounts are not capitalised by this treatment.");
+                periodExpense -= input.EmployeeBenefitCapitalisedAmount;
                 var remeasurementPresentation = ReadRemeasurementPresentation(rule.TreatmentParametersJson, rule.FrameworkCode);
                 if (category == "other-long-term" || remeasurementPresentation == "profit-or-loss")
                     periodExpense += remeasurement;
@@ -1050,6 +1064,9 @@ public static class FrameworkAccountingTreatmentEngine
                         obligationRollforwardEvidenceReference = input.EmployeeBenefitObligationRollforwardEvidenceReference,
                         planAssetsRollforwardEvidenceReference = input.EmployeeBenefitPlanAssetsRollforwardEvidenceReference,
                         netInterestEvidenceReference = input.EmployeeBenefitNetInterestEvidenceReference,
+                        capitalisedAmount = input.EmployeeBenefitCapitalisedAmount,
+                        capitalisationTarget = input.EmployeeBenefitCapitalisationTarget,
+                        capitalisationEvidenceReference = input.EmployeeBenefitCapitalisationEvidenceReference,
                         rollForwardEvidenceReference = input.EmployeeBenefitActuarialRollForwardEvidenceReference,
                         valuationDate = input.EmployeeBenefitActuarialValuationDate, discountRate = input.EmployeeBenefitDiscountRate,
                         method = input.EmployeeBenefitActuarialValuationMethod, actuary = input.EmployeeBenefitActuaryName,
