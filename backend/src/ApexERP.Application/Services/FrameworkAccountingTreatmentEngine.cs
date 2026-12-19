@@ -642,7 +642,7 @@ public static class FrameworkAccountingTreatmentEngine
                         ?? throw new InvalidOperationException("Inventory measurement requires a documented net realisable value.");
                     if (comparisonCeiling < 0m)
                         throw new InvalidOperationException("Net realisable value cannot be negative.");
-                    var costingMethod = input.InventoryCostingMethod.Trim();
+                    var costingMethod = input.InventoryCostingMethod?.Trim();
                     if (rule.FrameworkCode != "US_GAAP" &&
                         string.Equals(costingMethod, "LIFO", StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException("LIFO is not supported by the selected framework's inventory costing treatment.");
@@ -650,6 +650,12 @@ public static class FrameworkAccountingTreatmentEngine
                         (string.Equals(costingMethod, "LIFO", StringComparison.OrdinalIgnoreCase) ||
                          string.Equals(costingMethod, "Retail", StringComparison.OrdinalIgnoreCase)))
                         throw new InvalidOperationException("US GAAP LIFO and retail-method inventory are outside this non-LIFO lower-of-cost-and-NRV treatment; use a separately validated lower-of-cost-or-market treatment.");
+                    if (string.IsNullOrWhiteSpace(costingMethod) ||
+                        !(string.Equals(costingMethod, "FIFO", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(costingMethod, "Weighted Average", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(costingMethod, "Weighted-Average", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(costingMethod, "Specific Identification", StringComparison.OrdinalIgnoreCase)))
+                        throw new InvalidOperationException("This inventory treatment requires an explicitly supported FIFO, weighted-average or specific-identification cost formula; other cost formulas require a separately validated treatment.");
                 }
 
                 carryingAmount = Math.Round(Math.Min(input.Cost, comparisonCeiling), scale, MidpointRounding.AwayFromZero);
