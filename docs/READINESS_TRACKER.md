@@ -1791,3 +1791,37 @@ These items are implementation increments. PR #141 remains open/unmerged until t
 - [ ] Complete Appendix A relief coverage for every amended section and reconcile the full entity-specific transition matrix to posted opening and comparative balances.
 - [ ] Complete statutory/local adoption applicability review and independent technical review.
 - [ ] Pass exact-head backend/PostgreSQL, frontend and browser acceptance.
+
+
+## Framework accounting engines and statutory/project/grant/public-sector reconciliation — 19 December 2026
+
+**Scope requested for PR #141:** executable framework-specific recognition, measurement, presentation and disclosure; PAYE/NSSA, project, grant and public-sector subledger-to-GL reconciliation; readiness status backed by actual test evidence.
+
+### Evidence from the observed exact workflow
+- GitHub Actions workflow run [#50447633250](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50447633250) ran against PR merge commit `53610b9332d0cefa020e581ae93e6ac1d78eca6b` (source commit `5310a18fd937cdf175e4c7d066c5d5d2fde088aa` merged with base `48a4a4c2a64b93ce9ddd9a52e2015114a2c30f46`).
+- Frontend job passed: typecheck, unit tests, production build, dependency audits and Playwright browser workflow.
+- Backend build failed before tests ran. Compiler diagnostics:
+  - `FrameworkAccountingAdvancedEngine.cs(1270,16)`: `AccountingPolicyTransitionInput.AccountingPoliciesDisclosureComplete` missing from the input contract at the tested merge commit.
+  - `FrameworkAccountingTreatmentEngine.cs` lines 917, 919, 923 and 945: undefined `date` identifier in the defined-benefit calculation scope.
+- Migration job failed at model/migration drift check; clean install, migration SQL, rollback/reapply and subsequent hardening checks were skipped because the backend build prerequisite failed.
+- **Result: backend/PostgreSQL acceptance not run; migration lifecycle not verified. No green exact-head claim.** The workflow is evidence of failures, not a pass.
+
+### Existing executable coverage observed in source
+- PAYE, combined employee/employer NSSA and AIDS Levy bridge exists in `ReconciliationService` under `PayrollStatutory`. It reconstructs statutory amounts from posted payroll lines, requires same-company posted Payroll journals, checks one-to-one narrative matches, liability-account classification, currency/rate/base amount consistency, and compares against full closing GL control-account balances. Draft/unposted runs block reconciliation.
+- VAT/WHT tax component-to-GL bridge exists and deliberately leaves unlinked/manual control-account movements visible as differences.
+- Project, grant and public-sector areas are **not** present in the reconciliation service's supported area list/switch at this checkpoint. Their implementation must not be inferred from project/grant/public-sector entities, reports or posting services.
+- The employee-benefit treatment includes actuarial obligation and plan-asset roll-forwards, dated movement weighting, current/non-current split, asset-ceiling evidence, and framework-specific cost/remeasurement branches. This source inspection is not test evidence and does not establish complete IAS 19 / ASC 715 / IPSAS 39 coverage.
+- The framework policy catalogue and advanced treatment engine contain selected topic implementations. Policy publication/configuration is not equivalent to complete executable framework recognition, measurement, presentation and disclosure.
+
+### Completion status — do not mark complete
+| Workstream | Current evidence status | Remaining acceptance required |
+|---|---|---|
+| Framework recognition/measurement | Partial executable topics; current observed backend build failed | Compile and run framework-specific positive/negative PostgreSQL tests; validate topic-by-topic against approved policies |
+| Framework presentation/disclosure | Partial schedules and matrices; no independent validation | Required disclosures, classifications, comparative treatment, policy elections and omissions/exception reporting per framework |
+| PAYE/NSSA | Implementation present; latest observed backend tests skipped | Exact-head PostgreSQL tie-out, multiple liability accounts, reversals, manual adjustments, period boundaries, missing/duplicate journal lines, tenant and permission negatives |
+| Projects | No dedicated project-to-GL area in reconciliation service | Project cost/revenue/WIP source totals, payroll timesheet allocations, procurement attribution, settlement/reversal and GL tie-out |
+| Grants | Grant budget reporting exists; no complete grant subledger-to-GL area | Grant receipts/deferred income/conditions/releases, eligible expenditure, indirect costs, restrictions, FX, cost-centre and fund balances tied to GL |
+| Public sector | Public-sector accounting services exist; no complete public-sector bridge area | Appropriation, allotment, commitments, receipts, expenditure, accruals, reversals, releases and GL control totals |
+| Readiness tracker | This entry records observed run evidence and source boundaries | Replace pending/failed status only with a passing workflow on the final PR head and retain the run URL/commit SHA |
+
+**Next engineering gate:** reconcile the current PR head with the observed merge-build defects, run a clean backend build, then implement the missing project/grant/public-sector reconciliation bridges with company/tenant-scoped posted-source eligibility and blocking exceptions. Add authenticated PostgreSQL positive and negative tests for each bridge and PAYE/NSSA. Re-run the full migration drift/clean install/rollback, backend, frontend and Playwright pipeline on the final exact head. No framework compliance certification, statutory filing certification, merge or production release is claimed by this entry.
