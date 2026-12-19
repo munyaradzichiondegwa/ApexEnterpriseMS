@@ -137,6 +137,40 @@ public sealed class ManufacturingWorkflowIntegrationTests
             issue.Contains("Work-order validation failed", StringComparison.Ordinal));
     }
 
+    [PostgresFact]
+    public async Task Project_reconciliation_records_invalid_work_order_validation_without_aborting_the_run()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+        var actorId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+
+        await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        ctx.Projects.Add(new Project
+        {
+            Id = projectId, CompanyId = scenario.CompanyId, ProjectNo = $"PRJ-WIP-{projectId:N}",
+            Name = "Project WIP exception acceptance", ManagerId = actorId,
+            StartDate = new DateTime(2026, 12, 1), Budget = 1000m, Status = ProjectStatus.Active
+        });
+        var workOrder = await ctx.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+        workOrder.ProjectId = projectId;
+        workOrder.QtyToProduce = 0m;
+        await ctx.SaveChangesAsync();
+
+        var audit = new AuditService(ctx);
+        var settings = new SettingsService(ctx);
+        var governance = new GovernanceService(ctx, audit, settings);
+        var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+        var manufacturing = CreateService(ctx);
+        var reconciliation = new ReconciliationService(ctx, gl, governance, settings, audit, manufacturing);
+        var result = await reconciliation.RunAsync(
+            scenario.CompanyId, "Project", new DateTime(2026, 12, 31), actorId);
+
+        Assert.Equal("Unreconciled", result.Status);
+        Assert.Contains("Work-order validation failed", result.Explanation, StringComparison.Ordinal);
+        Assert.Contains("Recorded WIP/configuration exceptions", result.Explanation, StringComparison.Ordinal);
+    }
+
     private static ManufacturingService CreateService(ApexErpDbContext db)
     {
         var audit = new AuditService(db);
