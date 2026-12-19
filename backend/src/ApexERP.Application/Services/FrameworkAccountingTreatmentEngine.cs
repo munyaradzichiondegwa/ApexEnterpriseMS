@@ -640,8 +640,6 @@ public static class FrameworkAccountingTreatmentEngine
                     throw new InvalidOperationException($"The selected framework requires the approved actuarial method {expectedMethod}.");
 
                 var netPosition = input.EmployeeBenefitDefinedBenefitObligation.Value - input.EmployeeBenefitPlanAssets.Value;
-                if (Math.Round(input.EmployeeBenefitCurrentPortion.Value + input.EmployeeBenefitNonCurrentPortion.Value, scale) != Math.Round(netPosition, scale))
-                    throw new InvalidOperationException("Current and non-current employee-benefit portions must reconcile exactly to the net defined-benefit position.");
                 if (input.EmployeeBenefitSensitivityObligationIncrease1Pct.Value < 0m || input.EmployeeBenefitSensitivityObligationDecrease1Pct.Value < 0m)
                     throw new InvalidOperationException("Actuarial sensitivity amounts cannot be negative.");
                 decimal periodExpense;
@@ -680,6 +678,8 @@ public static class FrameworkAccountingTreatmentEngine
                 if (netPosition < 0m && (!assetCeiling.HasValue || assetCeiling.Value < 0m))
                     throw new InvalidOperationException("A defined-benefit surplus requires an evidenced asset-ceiling assessment; an unbounded net asset is not recognised.");
                 var recognisedPosition = netPosition < 0m ? -Math.Min(-netPosition, assetCeiling!.Value) : netPosition;
+                if (Math.Round(input.EmployeeBenefitCurrentPortion.Value + input.EmployeeBenefitNonCurrentPortion.Value, scale) != Math.Round(recognisedPosition, scale))
+                    throw new InvalidOperationException("Current and non-current employee-benefit portions must reconcile to the recognised net position after the asset-ceiling restriction.");
                 var remeasurementPresentation = ReadRemeasurementPresentation(rule.TreatmentParametersJson, rule.FrameworkCode);
                 if (category == "other-long-term" || remeasurementPresentation == "profit-or-loss")
                     periodExpense += remeasurement;
