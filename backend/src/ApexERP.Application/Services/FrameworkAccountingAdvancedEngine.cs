@@ -1101,6 +1101,44 @@ public static class FrameworkAccountingAdvancedEngine
                 string.IsNullOrWhiteSpace(line.SourceFingerprint)))
                 exceptions.Add($"Statement {statementCode} contains an unapproved, unreconciled or untraceable source line.");
         }
+        var positionStatement = rule.FrameworkCode == "US_GAAP" ? "balance-sheet" : "statement-of-financial-position";
+        var performanceStatement = rule.FrameworkCode switch
+        {
+            "US_GAAP" => "income-statement",
+            "IPSAS_ACCRUAL" => "statement-of-financial-performance",
+            _ => "statement-of-profit-or-loss-and-oci"
+        };
+        var cashStatement = rule.FrameworkCode == "IPSAS_ACCRUAL" ? "cash-flow-statement" : "statement-of-cash-flows";
+        var equityStatement = rule.FrameworkCode switch
+        {
+            "US_GAAP" => "statement-of-stockholders-equity",
+            "IPSAS_ACCRUAL" => "statement-of-changes-in-net-assets",
+            _ => "statement-of-changes-in-equity"
+        };
+        decimal? MappedAmount(string statementCode, string lineCode) =>
+            x.Lines.SingleOrDefault(line => line.StatementCode == statementCode && line.LineCode == lineCode)?.Amount;
+        void RequireMappedAmount(string statementCode, string lineCode, decimal expectedAmount)
+        {
+            var actualAmount = MappedAmount(statementCode, lineCode);
+            if (!actualAmount.HasValue ||
+                Math.Round(actualAmount.Value, 2, MidpointRounding.AwayFromZero) !=
+                Math.Round(expectedAmount, 2, MidpointRounding.AwayFromZero))
+                exceptions.Add($"Statement line {statementCode}/{lineCode} does not reconcile to its approved framework reporting control total.");
+        }
+        RequireMappedAmount(positionStatement, "TOTAL_ASSETS", x.TotalAssets);
+        RequireMappedAmount(positionStatement, "TOTAL_LIABILITIES", x.TotalLiabilities);
+        RequireMappedAmount(positionStatement, "TOTAL_EQUITY", x.TotalEquity);
+        RequireMappedAmount(cashStatement, "OPENING_CASH", x.OpeningCash);
+        RequireMappedAmount(cashStatement, "NET_CASH_MOVEMENT", x.NetCashMovement);
+        RequireMappedAmount(cashStatement, "FX_EFFECT_ON_CASH", x.FxEffectOnCash);
+        RequireMappedAmount(cashStatement, "CLOSING_CASH", x.ClosingCash);
+        RequireMappedAmount(equityStatement, "OPENING_EQUITY", x.OpeningEquity);
+        RequireMappedAmount(equityStatement, "TOTAL_COMPREHENSIVE_INCOME", x.TotalComprehensiveIncome);
+        RequireMappedAmount(equityStatement, "OWNER_TRANSACTIONS", x.OwnerTransactions);
+        RequireMappedAmount(equityStatement, "CLOSING_EQUITY", x.ClosingEquity);
+        if (rule.FrameworkCode != "US_GAAP")
+            RequireMappedAmount(performanceStatement, "TOTAL_COMPREHENSIVE_INCOME", x.TotalComprehensiveIncome);
+
         var evidence = x.DisclosureEvidence ?? Array.Empty<FrameworkDisclosureEvidence>();
         completedDisclosures.UnionWith(evidence.Where(item => item.Status is "prepared" or "not-applicable")
             .Select(item => item.DisclosureCode));
