@@ -595,6 +595,12 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                     .Select(value => value.GetString() ?? string.Empty)
                     .Where(value => value.Length > 0).ToArray())
                     .Distinct(StringComparer.Ordinal).ToArray();
+            if (template.RootElement.TryGetProperty("requiredStatementCodes", out var templateStatements) &&
+                templateStatements.ValueKind == System.Text.Json.JsonValueKind.Array)
+                statementCodes = statementCodes.Concat(templateStatements.EnumerateArray()
+                    .Select(value => value.GetString() ?? string.Empty)
+                    .Where(value => value.Length > 0).ToArray())
+                    .Distinct(StringComparer.Ordinal).ToArray();
         }
         var lines = StatementLines(framework, statementCodes, 1000m, 600m, 400m,
             100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m);
@@ -1056,7 +1062,12 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new ComparativeStatementLineInput(statement, "CASH_RECEIPTS", 180m, true, true, "CASH-RECEIPTS-2025"),
             new ComparativeStatementLineInput(statement, "CASH_PAYMENTS", 110m, true, true, "CASH-PAYMENTS-2025"),
             new ComparativeStatementLineInput(statement, "NET_CASH_MOVEMENT", 70m, true, true, "CASH-NET-2025"),
-            new ComparativeStatementLineInput(statement, "CLOSING_CASH_BALANCE", 150m, true, true, "CASH-CLOSE-2025")
+            new ComparativeStatementLineInput(statement, "CLOSING_CASH_BALANCE", 150m, true, true, "CASH-CLOSE-2025"),
+            new ComparativeStatementLineInput(statement, "THIRD_PARTY_PAYMENTS_RECEIPTS", 10m, true, true, "TP-RECEIPTS-2025"),
+            new ComparativeStatementLineInput(statement, "THIRD_PARTY_PAYMENTS_PAYMENTS", 10m, true, true, "TP-PAYMENTS-2025"),
+            new ComparativeStatementLineInput(statement, "EXTERNAL_ASSISTANCE_RECEIPTS", 30m, true, true, "ASSISTANCE-RECEIPTS-2025"),
+            new ComparativeStatementLineInput(statement, "CONTROLLED_ENTITY_CASH_RECEIPTS", 60m, true, true, "SUB-RECEIPTS-2025"),
+            new ComparativeStatementLineInput(statement, "CONTROLLED_ENTITY_CASH_PAYMENTS", 30m, true, true, "SUB-PAYMENTS-2025")
         };
         var input = new IpsasCashBasisStatementPackInput(new DateTime(2026, 1, 1),
             new DateTime(2026, 12, 31), "USD", lines, 100m, 200m, 120m, 180m,
@@ -1732,7 +1743,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     [Fact]
     public void ASC958_conditional_contribution_refund_reduces_advance_before_reversing_revenue()
     {
-        var rule = Policy("US_GAAP", "government-grants-transfers", "us-gaap.grants.asc958-605-recipient");
+        var rule = Policy("US_GAAP", "government-grants-transfers", "us-gaap.contributions.asc958-605.nfp-recipient");
         var input = new GrantAccountingInput("recipient", "income", 1000m, 100m, 0m, 0m,
             true, false, false, false, true, false, false, 0m,
             true, true, 0m, 0m, 0, 0, true, 100m, true, true,
