@@ -1223,7 +1223,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     {
         var rule = Policy("US_GAAP", "government-grants-transfers", "us-gaap.grants.asc958-605-recipient");
         var input = new GrantAccountingInput("recipient", "income", 1000m, 100m, 0m, 0m,
-            true, false, false, false, false, false, false, 0m,
+            true, false, false, false, true, false, false, 0m,
             true, true, 0m, 0m, 0, 0, true, 100m, true, true,
             GrantRepaymentEvidenceReference: "ASC958-REFUND-100", GrantRepaymentReconciledToGl: true);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
