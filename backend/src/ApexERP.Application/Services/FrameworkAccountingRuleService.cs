@@ -42,7 +42,11 @@ public sealed record FrameworkPolicyCoverage(
 
 public sealed record GroupCompanyPolicyStatus(
     Guid CompanyId, string Status, int? Version, string? StandardEdition,
-    string? StandardReference, bool IsLocalOverride, string? LocalPronouncementReference);
+    string? StandardReference, bool IsLocalOverride, string? LocalPronouncementReference)
+{
+    public string? JurisdictionCode { get; init; }
+    public string? FrameworkCode { get; init; }
+}
 
 public sealed record GroupPolicyTopicConsistency(
     string TopicCode, string TopicName, bool Complete, bool Consistent,
@@ -627,7 +631,7 @@ public sealed class FrameworkAccountingRuleService
         if (rootCompanyId == Guid.Empty) throw new InvalidOperationException("A root company is required.");
         var normalizedJurisdiction = NormalizeJurisdiction(jurisdiction);
         var normalizedFramework = NormalizeFramework(framework);
-        if (!Requirements.TryGetValue(normalizedFramework, out var requirements))
+        if (!Requirements.TryGetValue(normalizedFramework, out var rootRequirements))
             throw new InvalidOperationException("The selected framework is not supported by the controlled group policy catalogue.");
 
         var scope = new GroupScopeService(_db);
@@ -636,27 +640,84 @@ public sealed class FrameworkAccountingRuleService
             throw new InvalidOperationException("The root company is outside the caller's active tenant group.");
         var companyIds = GroupGraph.Descendants(parentMap, rootCompanyId);
         companyIds.Add(rootCompanyId);
-        var prefix = $"{KeyPrefix}{normalizedJurisdiction}:{normalizedFramework}:";
+
+        // Resolve each legal entity against its own tenant-jurisdiction record. The root
+        // framework remains the requested group presentation basis; subsidiary local
+        // frameworks/jurisdictions are retained as distinct policy layers and never overwritten.
+        var rootTenantId = await _db.Companies.AsNoTracking()
+            .Where(x => x.Id == rootCompanyId)
+            .Select(x => x.TenantId)
+            .SingleOrDefaultAsync(ct);
+        Dictionary<Guid, (string Jurisdiction, string Framework)> companyConfigurations;
         List<FrameworkAccountingPolicyRule> rules;
         using (_db.CrossTenantScope())
         {
-            // The caller's tenant-scoped group graph above is the authorization boundary.
-            // CompanySettings also has a current-company filter, which would silently omit
-            // subsidiary policies here. Bypass entity filters only for this explicit,
-            // already-validated company-id set; never broaden the query beyond the group.
+            var jurisdictionRows = rootTenantId.HasValue
+                ? await _db.TenantJurisdictions.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.TenantId == rootTenantId.Value && x.CompanyId.HasValue &&
+                        companyIds.Contains(x.CompanyId.Value))
+                    .OrderByDescending(x => x.IsPrimary).ThenBy(x => x.CountryCode)
+                    .ToListAsync(ct)
+                : new List<TenantJurisdiction>();
+
+            var configured = jurisdictionRows
+                .GroupBy(x => x.CompanyId!.Value)
+                .ToDictionary(group => group.Key, group =>
+                {
+                    var selected = group.First();
+                    var companyJurisdiction = NormalizeJurisdiction(selected.CountryCode);
+                    var companyFramework = NormalizeFramework(selected.ReportingFramework);
+                    if (!Requirements.ContainsKey(companyFramework))
+                        throw new InvalidOperationException(
+                            $"Company {selected.CompanyId} has an unsupported configured reporting framework.");
+                    return (companyJurisdiction, companyFramework);
+                });
+
+            // Preserve compatibility with legacy groups that predate jurisdiction profiles.
+            // Once any entity has an authoritative profile, missing profiles are treated as
+            // incomplete governance rather than silently inheriting the parent's jurisdiction.
+            var hasAnyJurisdictionProfile = configured.Count > 0;
+            companyConfigurations = companyIds.ToDictionary(id => id, id =>
+                configured.TryGetValue(id, out var selected)
+                    ? selected
+                    : hasAnyJurisdictionProfile
+                        ? (string.Empty, string.Empty)
+                        : (normalizedJurisdiction, normalizedFramework));
+
             var rows = await _db.CompanySettings.IgnoreQueryFilters().AsNoTracking()
-                .Where(x => companyIds.Contains(x.CompanyId) && x.Key.StartsWith(prefix))
+                .Where(x => companyIds.Contains(x.CompanyId) && x.Key.StartsWith(KeyPrefix))
                 .ToListAsync(ct);
             rules = rows.Select(x => Deserialize(x.Value)).ToList();
         }
 
         var asOf = asOfDate.Date;
+        var groupRequirements = companyConfigurations.Values
+            .Where(x => !string.IsNullOrWhiteSpace(x.Framework))
+            .SelectMany(x => Requirements[x.Framework])
+            .Concat(rootRequirements)
+            .GroupBy(x => x.Code, StringComparer.Ordinal)
+            .Select(group => group.First())
+            .OrderBy(x => x.Code, StringComparer.Ordinal)
+            .ToArray();
+
         var topics = new List<GroupPolicyTopicConsistency>();
-        foreach (var requirement in requirements)
+        foreach (var requirement in groupRequirements)
         {
             var companyRules = companyIds.OrderBy(id => id).Select(companyId =>
             {
+                var configuration = companyConfigurations[companyId];
+                if (string.IsNullOrWhiteSpace(configuration.Jurisdiction) ||
+                    string.IsNullOrWhiteSpace(configuration.Framework))
+                    return (CompanyId: companyId, Rule: (FrameworkAccountingPolicyRule?)null,
+                        Status: "Company jurisdiction/framework configuration required");
+
+                if (!Requirements[configuration.Framework].Any(x => x.Code == requirement.Code))
+                    return (CompanyId: companyId, Rule: (FrameworkAccountingPolicyRule?)null,
+                        Status: "Topic is not applicable in the company's configured framework catalogue");
+
                 var candidates = rules.Where(rule => rule.CompanyId == companyId &&
+                        rule.JurisdictionCode == configuration.Jurisdiction &&
+                        rule.FrameworkCode == configuration.Framework &&
                         rule.TopicCode == requirement.Code && rule.Status == "Published" &&
                         rule.EffectiveFrom.Date <= asOf &&
                         (!rule.EffectiveTo.HasValue || rule.EffectiveTo.Value.Date >= asOf))
@@ -671,32 +732,61 @@ public sealed class FrameworkAccountingRuleService
                     Status: effective == null ? "Policy configuration required" : "Configured");
             }).ToArray();
 
-            var configured = companyRules.Where(item => item.Rule != null).Select(item => item.Rule!).ToArray();
-            var signatures = configured.Select(rule => JsonSerializer.Serialize(new
+            var configuredRules = companyRules.Where(item => item.Rule != null)
+                .Select(item => item.Rule!).ToArray();
+            var signatures = configuredRules.Select(rule => JsonSerializer.Serialize(new
             {
-                rule.StandardEdition, rule.StandardReference, rule.RecognitionPolicy,
-                rule.MeasurementPolicy, rule.PresentationPolicy, rule.DisclosureTemplateJson,
-                rule.IsLocalOverride, rule.LocalAuthority, rule.LocalInstrumentReference,
-                rule.LocalPronouncementReference, rule.ExecutableTreatmentCode,
-                rule.TreatmentParametersJson
+                rule.FrameworkCode, rule.JurisdictionCode, rule.StandardEdition, rule.StandardReference,
+                rule.RecognitionPolicy, rule.MeasurementPolicy, rule.PresentationPolicy,
+                rule.DisclosureTemplateJson, rule.IsLocalOverride, rule.LocalAuthority,
+                rule.LocalInstrumentReference, rule.LocalPronouncementReference,
+                rule.ExecutableTreatmentCode, rule.TreatmentParametersJson
             }, JsonOptions)).Distinct(StringComparer.Ordinal).Count();
             var complete = companyRules.All(item => item.Rule != null);
             var consistent = complete && signatures == 1;
-            var companyStatuses = companyRules.Select(item => item.Rule is null
-                ? new GroupCompanyPolicyStatus(item.CompanyId, item.Status,
-                    null, null, null, false, null)
-                : new GroupCompanyPolicyStatus(item.CompanyId,
-                    consistent ? "Aligned" : "Policy difference requires group accountant assessment",
-                    item.Rule.Version, item.Rule.StandardEdition, item.Rule.StandardReference,
-                    item.Rule.IsLocalOverride, item.Rule.LocalPronouncementReference)).ToArray();
+            var companyStatuses = companyRules.Select(item =>
+            {
+                var configuration = companyConfigurations[item.CompanyId];
+                var status = item.Rule is null
+                    ? item.Status
+                    : consistent
+                        ? "Aligned"
+                        : "Policy difference requires group accountant assessment";
+                return new GroupCompanyPolicyStatus(item.CompanyId, status,
+                    item.Rule?.Version, item.Rule?.StandardEdition, item.Rule?.StandardReference,
+                    item.Rule?.IsLocalOverride ?? false, item.Rule?.LocalPronouncementReference)
+                {
+                    JurisdictionCode = string.IsNullOrWhiteSpace(configuration.Jurisdiction)
+                        ? null : configuration.Jurisdiction,
+                    FrameworkCode = string.IsNullOrWhiteSpace(configuration.Framework)
+                        ? null : configuration.Framework
+                };
+            }).ToArray();
             topics.Add(new GroupPolicyTopicConsistency(requirement.Code, requirement.Name,
                 complete, consistent, companyStatuses));
         }
 
+        var allConfigured = companyConfigurations.Values.All(x =>
+            !string.IsNullOrWhiteSpace(x.Jurisdiction) && !string.IsNullOrWhiteSpace(x.Framework));
+        var configuredFrameworks = companyConfigurations.Values.Where(x =>
+            !string.IsNullOrWhiteSpace(x.Framework)).Select(x => x.Framework)
+            .Distinct(StringComparer.Ordinal).ToArray();
+        var configuredJurisdictions = companyConfigurations.Values.Where(x =>
+            !string.IsNullOrWhiteSpace(x.Jurisdiction)).Select(x => x.Jurisdiction)
+            .Distinct(StringComparer.Ordinal).ToArray();
+        var crossJurisdiction = configuredJurisdictions.Length > 1;
+        var crossFramework = configuredFrameworks.Length > 1;
+        var policyComplete = allConfigured && topics.All(topic => topic.Complete);
+        var policyConsistent = policyComplete && topics.All(topic => topic.Consistent);
+        var boundary = "Each legal entity is assessed using its own effective tenant-jurisdiction and reporting-framework configuration. The requested root framework is the group presentation basis; local framework differences and local pronouncements are not overridden or treated as equivalent. Missing jurisdiction configuration, unsupported topic equivalence, divergent policy choices and local overrides require documented group-accountant assessment and independent approval. This control does not certify compliance.";
+        if (crossJurisdiction || crossFramework)
+            boundary += $" This group spans {configuredJurisdictions.Length} jurisdiction(s) and {configuredFrameworks.Length} reporting framework(s); local policy alignment is not assumed.";
+        if (!allConfigured)
+            boundary += " One or more group companies lack an authoritative jurisdiction/framework profile; the group policy assessment is incomplete.";
+
         return new GroupAccountingPolicyConsistencyReport(rootCompanyId, normalizedFramework,
-            normalizedJurisdiction, asOf, companyIds.Count,
-            topics.All(topic => topic.Complete), topics.All(topic => topic.Consistent), topics,
-            "Group policy comparison is limited to the selected framework, jurisdiction and effective date. It does not impose a parent policy on subsidiaries, resolve legally required local differences, validate accounting judgements, or certify compliance. Every divergence requires documented group-accountant assessment and independent approval.");
+            normalizedJurisdiction, asOf, companyIds.Count, policyComplete, policyConsistent,
+            topics, boundary);
     }
 
     public async Task<object> GetZimbabweAdoptionRegisterAsync(Guid companyId, CancellationToken ct = default)
