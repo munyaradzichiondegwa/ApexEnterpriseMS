@@ -198,7 +198,32 @@ public sealed class GroupFinancialStatementPackService
             ("IPSAS-BUDGET-COMPARISON", "Approved budget, actual and reconciliation", false, "Assess for public-sector entities applying IPSAS 24"),
             ("IPSAS-NON-EXCHANGE-REVENUE", "Non-exchange revenue and transfer income", false, "Assess for public-sector entities with non-exchange transactions"),
             ("IPSAS-SERVICE-CONCESSIONS", "Service concession arrangements", false, "Assess for public-sector entities party to service concession arrangements"),
-            ("IPSAS-HERITAGE-ASSETS", "Heritage assets", false, "Assess for public-sector entities holding heritage assets")
+            ("IPSAS-HERITAGE-ASSETS", "Heritage assets", false, "Assess for public-sector entities holding heritage assets"),
+
+            // Framework-specific entity disclosures are deliberately separate. The group
+            // pack does not infer the reporting framework from a chart of accounts or a
+            // company name; each item remains an applicability assessment until the entity's
+            // effective reporting profile and materiality judgement are evidenced.
+            ("IFRS-18-PRESENTATION-MPM", "IFRS 18 presentation, operating categories and MPM reconciliations", false, "IFRS entities: assess IFRS 18 effective-date applicability, operating categories, unusual items and management-defined performance measures"),
+            ("IFRS-15-REVENUE", "IFRS 15 revenue disaggregation, contract balances and obligations", false, "IFRS entities: assess material customer contracts, performance obligations and contract asset/liability movements"),
+            ("IFRS-16-LEASES", "IFRS 16 lease liabilities, right-of-use assets and maturity analysis", false, "IFRS entities: assess lease population, exemptions, variable payments and maturity disclosures"),
+            ("IFRS-7-9-FINANCIAL-INSTRUMENTS", "IFRS 7/9 financial instrument classes, ECL and liquidity/market risk", false, "IFRS entities: assess classification, impairment, hedge accounting and quantitative risk disclosures"),
+            ("IAS-12-INCOME-TAX", "IAS 12 current/deferred tax and uncertain tax positions", false, "IFRS entities: assess temporary differences, rate reconciliation and tax uncertainty"),
+            ("IAS-19-EMPLOYEE-BENEFITS", "IAS 19 employee benefits and actuarial remeasurement", false, "IFRS entities: assess defined benefit obligations, plan assets, assumptions and sensitivity"),
+            ("IFRS-3-10-BUSINESS-COMBINATIONS", "IFRS 3 business combinations and IFRS 10 control/consolidation", false, "IFRS groups: assess acquisition accounting, goodwill, NCI, structured entities and changes in control"),
+            ("IFRS-SME-GROUP-AND-NOTES", "IFRS for SMEs group reporting and Section-specific disclosures", false, "IFRS for SMEs entities: assess Sections 9, 11/12, 17, 20, 23, 28, 29, 33 and 34 under the effective edition"),
+            ("US-GAAP-ASC-810-CONSOLIDATION", "ASC 810 consolidation, VIE and NCI disclosures", false, "US GAAP groups: assess voting-interest entities, variable-interest entities and consolidation conclusions"),
+            ("US-GAAP-ASC-805-BUSINESS-COMBINATIONS", "ASC 805 business combinations and goodwill disclosures", false, "US GAAP groups: assess acquisition-date recognition, measurement-period adjustments and goodwill impairment"),
+            ("US-GAAP-606-842-REVENUE-LEASES", "ASC 606 revenue and ASC 842 lease disclosures", false, "US GAAP entities: assess contract balances, disaggregation, lease maturity and expense disclosures"),
+            ("US-GAAP-740-715-TAX-BENEFITS", "ASC 740 income taxes and ASC 715 employee benefits", false, "US GAAP entities: assess uncertain tax positions, deferred tax valuation allowances and benefit-plan obligations"),
+            ("US-GAAP-820-850-FAIRVALUE-RELATEDPARTY", "ASC 820 fair value and ASC 850 related-party disclosures", false, "US GAAP entities: assess valuation hierarchy, related-party relationships and transactions"),
+            ("IPSAS-35-36-38-GROUP", "IPSAS 35/36/38 controlled entities, associates and other interests", false, "Accrual IPSAS groups: assess control, investment entities, associates, joint arrangements and interests in other entities"),
+            ("IPSAS-24-BUDGET", "IPSAS 24 original/final budget, actual and basis reconciliation", false, "IPSAS entities: assess approved budget presentation and reconciliation to financial-statement basis"),
+            ("IPSAS-41-FINANCIAL-INSTRUMENTS", "IPSAS 41 financial instruments and credit/liquidity risk", false, "IPSAS entities: assess classification, impairment and risk disclosures"),
+            ("IPSAS-43-LEASES", "IPSAS 43 leases and transition disclosures", false, "IPSAS entities: assess lessee/right-of-use and lessor disclosures under effective adoption dates"),
+            ("IPSAS-47-48-REVENUE-TRANSFERS", "IPSAS 47 revenue and IPSAS 48 transfer expenses", false, "IPSAS entities: assess exchange/non-exchange revenue, binding arrangements and transfer-provider obligations"),
+            ("IPSAS-39-EMPLOYEE-BENEFITS", "IPSAS 39 employee benefits and actuarial disclosures", false, "IPSAS entities: assess defined benefit, multi-employer and other long-term employee obligations"),
+            ("IPSAS-45-PPE", "IPSAS 45 property, plant and equipment", false, "IPSAS entities: assess asset classes, heritage/specialised assets, measurement and reconciliation")
         };
         var groupTemplates = new (string Code, string Title)[]
         {
