@@ -1110,7 +1110,12 @@ namespace ApexERP.Application.Services
                         where component.CompanyId == companyId && mappingIds.Contains(component.TaxAccountMappingId) &&
                             journal.CompanyId == companyId && line.JournalEntryId == journal.Id &&
                             line.GlAccountId == component.GlAccountId &&
-                            journal.Status == JournalStatus.Posted &&
+                            (journal.Status == JournalStatus.Posted ||
+                             (journal.Status == JournalStatus.Reversed &&
+                              !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                                  reversal.ReversalOfId == journal.Id &&
+                                  reversal.Status == JournalStatus.Posted &&
+                                  reversal.EntryDate < endExclusive))) &&
                             journal.EntryDate < endExclusive
                         select new { component.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
                     var glRows = await (from line in _db.JournalLines
