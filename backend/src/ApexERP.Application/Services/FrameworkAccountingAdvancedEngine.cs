@@ -1234,6 +1234,8 @@ public static class FrameworkAccountingAdvancedEngine
             exceptions.Add("Source schedules have not all been reconciled to the general ledger.");
         if (Math.Round(x.TotalAssets, 2) != Math.Round(x.TotalLiabilities + x.TotalEquity, 2))
             exceptions.Add("Statement of financial position does not balance.");
+        if (Math.Round(x.TotalEquity, 2) != Math.Round(x.ClosingEquity, 2))
+            exceptions.Add("Closing equity/net assets in the statement of changes does not agree to the statement of financial position.");
         if (Math.Round(x.ClosingCash, 2) != Math.Round(x.OpeningCash + x.NetCashMovement + x.FxEffectOnCash, 2))
             exceptions.Add("Cash flow does not reconcile opening to closing cash including FX effects.");
         if (Math.Round(x.ClosingEquity, 2) != Math.Round(x.OpeningEquity + x.TotalComprehensiveIncome + x.OwnerTransactions, 2))
