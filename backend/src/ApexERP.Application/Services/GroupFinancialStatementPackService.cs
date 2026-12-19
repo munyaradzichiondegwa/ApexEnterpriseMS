@@ -228,14 +228,21 @@ public sealed class GroupFinancialStatementPackService
             ("IPSAS-39-EMPLOYEE-BENEFITS", "IPSAS 39 employee benefits and actuarial disclosures", false, "IPSAS entities: assess defined benefit, multi-employer and other long-term employee obligations"),
             ("IPSAS-45-PPE", "IPSAS 45 property, plant and equipment", false, "IPSAS entities: assess asset classes, heritage/specialised assets, measurement and reconciliation")
         };
-        var groupTemplates = new (string Code, string Title)[]
+        var groupTemplates = new (string Code, string Title, bool Required, string Applicability)[]
         {
-            ("GROUP-COMPOSITION", "Group structure, controlled entities and changes in composition"),
-            ("CONSOLIDATION-POLICIES", "Basis of consolidation and uniform accounting policies"),
-            ("NCI", "Non-controlling interests and ownership attribution"),
-            ("FX-TRANSLATION", "Foreign operations, functional currencies and translation reserve"),
-            ("INTERCOMPANY-ELIMINATIONS", "Intra-group balances, transactions and unrealised profits"),
-            ("GROUP-DIVIDENDS", "Parent, non-controlling interest and intra-group distributions")
+            ("GROUP-COMPOSITION", "Group structure, controlled entities and changes in composition", true, "Required for every consolidated group"),
+            ("CONSOLIDATION-POLICIES", "Basis of consolidation and uniform accounting policies", true, "Required for every consolidated group"),
+            ("NCI", "Non-controlling interests and ownership attribution", true, "Required for every consolidated group with non-wholly-owned interests"),
+            ("FX-TRANSLATION", "Foreign operations, functional currencies and translation reserve", true, "Required where group entities have different functional currencies"),
+            ("INTERCOMPANY-ELIMINATIONS", "Intra-group balances, transactions and unrealised profits", true, "Required for every consolidated group"),
+            ("GROUP-DIVIDENDS", "Parent, non-controlling interest and intra-group distributions", true, "Required where distributions occurred or are material"),
+            ("GROUP-IFRS10-CONTROL-NCI", "IFRS 10 control conclusions, investment entities, structured entities and NCI", false, "IFRS groups: assess control, substantive rights, de facto control, structured entities and NCI attribution"),
+            ("GROUP-IFRS3-BUSINESS-COMBINATIONS", "IFRS 3 acquisition accounting, goodwill and measurement-period disclosures", false, "IFRS groups: assess acquisitions, disposals, contingent consideration, goodwill and measurement-period adjustments"),
+            ("GROUP-IFRS-SME-SECTION9", "IFRS for SMEs Section 9 consolidated and combined financial statements", false, "IFRS for SMEs groups: assess control, consolidation exemptions and combined financial statements"),
+            ("GROUP-US-GAAP-ASC810-VIE", "ASC 810 voting-interest entities, VIEs and primary-beneficiary conclusions", false, "US GAAP groups: assess VIE identification, primary beneficiary, restrictions and NCI"),
+            ("GROUP-US-GAAP-ASC805", "ASC 805 acquisition method, goodwill and business-combination disclosures", false, "US GAAP groups: assess acquisition-date recognition, measurement-period adjustments and goodwill"),
+            ("GROUP-IPSAS35-36-37", "IPSAS 35/36/37 controlled entities, associates and joint arrangements", false, "IPSAS groups: assess control, investment entities, associates and joint arrangements"),
+            ("GROUP-IPSAS-CASH-BASIS", "IPSAS cash-basis controlled entities and third-party payments", false, "IPSAS cash-basis groups: assess controlled entities, cash receipts/payments, third-party payments and required notes")
         };
         var result = new List<GroupQualitativeDisclosureChecklistLine>();
         foreach (var entity in notes.EntitySchedules)
@@ -260,10 +267,14 @@ public sealed class GroupFinancialStatementPackService
                     var note = entity.Notes.OtherDisclosures.FirstOrDefault(x =>
                         x.NoteTitle.StartsWith($"[{template.Code}]", StringComparison.OrdinalIgnoreCase) &&
                         !string.IsNullOrWhiteSpace(x.NoteBody));
+                    var notApplicable = note != null &&
+                        note.NoteBody.TrimStart().StartsWith("Not applicable:", StringComparison.OrdinalIgnoreCase);
+                    var status = note == null
+                        ? (template.Required ? "Missing" : "Applicability review required")
+                        : notApplicable ? "Not applicable — rationale recorded" : "Provided — management review required";
                     result.Add(new GroupQualitativeDisclosureChecklistLine(entity.CompanyId, entity.CompanyName,
-                        "Group", template.Code, template.Title, true,
-                        "Required at the consolidated group reporting level",
-                        note == null ? "Missing" : "Provided — management review required", note?.Id));
+                        "Group", template.Code, template.Title, template.Required,
+                        template.Applicability, status, note?.Id));
                 }
             }
         }
