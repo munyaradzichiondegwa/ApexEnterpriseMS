@@ -102,6 +102,16 @@ namespace ApexERP.Application.Services
                 employerLines.Any(x => x.ExchangeRate != salaryLines[0].ExchangeRate))
                 return "the posted payroll source journal does not reconcile to the immutable payroll run gross salary, employer NSSA and currency/rate evidence.";
 
+            var allocationReversals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && x.ReversalOfId == allocation.Id &&
+                    x.Status == JournalStatus.Posted).ToListAsync(ct);
+            var allocationLifecycleValid =
+                allocation.Status == JournalStatus.Posted && allocationReversals.Count == 0 ||
+                allocation.Status == JournalStatus.Reversed && allocationReversals.Count == 1 &&
+                    JournalReversesExactly(allocation, allocationReversals[0]);
+            if (!allocationLifecycleValid)
+                return "the original project allocation does not have a valid, exact posted-reversal lifecycle.";
+
             var wipDebit = allocation.Lines.Where(x =>
                 x.Narrative == "Capitalise approved project timesheet labour into WIP" &&
                 x.Debit > 0m && x.Credit == 0m).Sum(x => x.Debit);
@@ -856,11 +866,20 @@ namespace ApexERP.Application.Services
                         ? new List<JournalEntry>()
                         : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                             .Where(x => x.CompanyId == companyId && x.Reference != null &&
-                                allocationReferences.Contains(x.Reference))
+                                allocationReferences.Contains(x.Reference) && !x.ReversalOfId.HasValue)
                             .ToListAsync(ct);
                     var allocationJournalsByReference = allocationJournals
                         .GroupBy(x => x.Reference!, StringComparer.Ordinal)
                         .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
+                    var allocationOriginalIds = allocationJournals.Select(x => x.Id).ToList();
+                    var allocationReversalsByOriginal = allocationOriginalIds.Count == 0
+                        ? new Dictionary<Guid, List<JournalEntry>>()
+                        : (await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                            .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                                allocationOriginalIds.Contains(x.ReversalOfId.Value))
+                            .ToListAsync(ct))
+                            .GroupBy(x => x.ReversalOfId!.Value)
+                            .ToDictionary(group => group.Key, group => group.ToList());
                     var wipSetting = await _db.CompanySettings.AsNoTracking().FirstOrDefaultAsync(x =>
                         x.CompanyId == companyId && x.Key == "inventory.accounting.wipAccountId", ct);
                     var configuredWipAccountId = wipSetting != null &&
@@ -885,6 +904,13 @@ namespace ApexERP.Application.Services
 
                         var allocation = candidates[0];
                         var lines = allocation.Lines.ToList();
+                        var reversals = allocationReversalsByOriginal.GetValueOrDefault(allocation.Id) ??
+                            new List<JournalEntry>();
+                        var lifecycleValid = allocation.Status == JournalStatus.Posted &&
+                                reversals.Count == 0 ||
+                            allocation.Status == JournalStatus.Reversed && reversals.Count == 1 &&
+                                reversals[0].Status == JournalStatus.Posted &&
+                                JournalReversesExactly(allocation, reversals[0]);
                         var wipDebits = lines.Where(line => line.GlAccountId == configuredWipAccountId &&
                             line.Debit > 0m && line.Credit == 0m && line.Narrative ==
                                 "Capitalise approved project timesheet labour into WIP").ToList();
@@ -894,8 +920,7 @@ namespace ApexERP.Application.Services
                             line.Narrative == "Project labour allocation - employer contribution reclassification").ToList();
                         var allocationDebit = lines.Sum(line => line.Debit);
                         var allocationCredit = lines.Sum(line => line.Credit);
-                        var structurallyValid = configuredWipAccountValid &&
-                            allocation.Status == JournalStatus.Posted &&
+                        var structurallyValid = configuredWipAccountValid && lifecycleValid &&
                             allocation.Source == JournalSource.Payroll &&
                             allocation.EntryDate.Date == timesheet.Date.Date &&
                             lines.Count == (employerCredits.Count == 1 ? 3 : 2) &&
