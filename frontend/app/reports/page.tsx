@@ -959,13 +959,14 @@ export default function ReportsPage() {
               <h2 className="font-semibold mb-1">Management financial performance</h2>
               <p className="text-xs text-slate-500 mb-3">Posted General Ledger income and expense activity · {managementPerformance.current.functionalCurrency} · Year-end transfer journals excluded.</p>
               <table className="table-base">
-                <thead><tr><th>Measure</th><th className="text-right">Current period</th><th className="text-right">Comparative</th><th className="text-right">Movement</th></tr></thead>
+                <thead><tr><th>Measure</th><th className="text-right">Current period</th><th className="text-right">Comparative</th><th className="text-right">Movement</th><th className="text-right">Movement %</th></tr></thead>
                 <tbody>
                   {[
-                    ["Revenue", managementPerformance.current.revenue, managementPerformance.comparative.revenue, managementPerformance.revenueMovement],
-                    ["Expenses", managementPerformance.current.expenses, managementPerformance.comparative.expenses, managementPerformance.expenseMovement],
-                    ["Net result", managementPerformance.current.netResult, managementPerformance.comparative.netResult, managementPerformance.netResultMovement]
-                  ].map(([label, current, prior, movement]: any) => <tr key={label}><td>{label}</td><td className="text-right">{fmt(current)}</td><td className="text-right">{fmt(prior)}</td><td className="text-right">{fmt(movement)}</td></tr>)}
+                    ["Revenue", managementPerformance.current.revenue, managementPerformance.comparative.revenue, managementPerformance.revenueMovement, managementPerformance.revenueMovementPercent],
+                    ["Expenses", managementPerformance.current.expenses, managementPerformance.comparative.expenses, managementPerformance.expenseMovement, managementPerformance.expenseMovementPercent],
+                    ["Net result", managementPerformance.current.netResult, managementPerformance.comparative.netResult, managementPerformance.netResultMovement, managementPerformance.netResultMovementPercent],
+                    ["Net margin", managementPerformance.current.netMarginPercent, managementPerformance.comparative.netMarginPercent, null, null]
+                  ].map(([label, current, prior, movement, movementPercent]: any) => <tr key={label}><td>{label}</td><td className="text-right">{label === "Net margin" ? (current == null ? "—" : `${fmt(current)}%`) : fmt(current)}</td><td className="text-right">{label === "Net margin" ? (prior == null ? "—" : `${fmt(prior)}%`) : fmt(prior)}</td><td className="text-right">{movement == null ? "—" : fmt(movement)}</td><td className="text-right">{movementPercent == null ? "—" : `${fmt(movementPercent)}%`}</td></tr>)}
                 </tbody>
               </table>
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
