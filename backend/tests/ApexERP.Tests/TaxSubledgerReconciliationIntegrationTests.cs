@@ -116,4 +116,118 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
         await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
 
     }
+
+    [PostgresFact]
+    public async Task Tax_bridge_blocks_unrepresented_AR_credit_note_VAT_even_when_a_manual_GL_offset_hides_the_difference()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var taxCodeId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+        var originalJournalId = Guid.NewGuid();
+        var creditNoteJournalId = Guid.NewGuid();
+        var offsetJournalId = Guid.NewGuid();
+        var originalVatLineId = Guid.NewGuid();
+        var revenue = new GlAccount { CompanyId = companyId, Code = "4000", Name = "Revenue", Type = GlAccountType.Income, Currency = "USD" };
+        var arControl = new GlAccount { CompanyId = companyId, Code = "1100", Name = "AR control", Type = GlAccountType.Asset, Currency = "USD" };
+        var vatOutput = new GlAccount { CompanyId = companyId, Code = "2100", Name = "VAT output", Type = GlAccountType.Liability, Currency = "USD" };
+        var taxCode = new TaxCode
+        {
+            Id = taxCodeId, CompanyId = companyId, Code = "VAT15", Name = "VAT 15%",
+            Rate = 0.15m, Type = TaxType.VAT, IsActive = true, EffectiveFrom = new DateTime(2026, 1, 1)
+        };
+        var mapping = new TaxAccountMapping
+        {
+            CompanyId = companyId, TaxType = TaxType.VAT, Purpose = "AR-VAT-OUTPUT",
+            TaxCodeId = taxCodeId, GlAccountId = vatOutput.Id, VersionNumber = 1,
+            EffectiveFrom = new DateTime(2026, 1, 1), Status = TaxConfigurationStatus.Approved,
+            SubmittedBy = Guid.NewGuid(), SubmittedAt = new DateTime(2026, 1, 1),
+            ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 1)
+        };
+        var invoiceDate = new DateTime(2026, 1, 15);
+
+        await using var context = db.NewContext(companyId);
+        context.GlAccounts.AddRange(revenue, arControl, vatOutput);
+        context.Customers.Add(new Customer
+        {
+            Id = customerId, CompanyId = companyId, Code = "CREDIT-TAX-01", Name = "Credit tax customer"
+        });
+        context.TaxCodes.Add(taxCode);
+        context.TaxAccountMappings.Add(mapping);
+        context.AccountingPeriods.Add(new AccountingPeriod
+        {
+            Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 1,
+            StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31)
+        });
+        var invoice = new ArInvoice
+        {
+            Id = invoiceId, CompanyId = companyId, CustomerId = customerId,
+            InvoiceNo = "AR-CREDIT-TAX-001", InvoiceDate = invoiceDate,
+            DueDate = invoiceDate.AddDays(30), Currency = "USD", ExchangeRate = 1m,
+            Subtotal = 100m, VatAmount = 15m, Total = 115m, Outstanding = 92m,
+            Status = InvoiceStatus.Partial, JournalEntryId = originalJournalId,
+            VatOutputAccountId = vatOutput.Id
+        };
+        context.ArInvoices.Add(invoice);
+        context.JournalEntries.AddRange(
+            new JournalEntry
+            {
+                Id = originalJournalId, CompanyId = companyId, PeriodId = periodId,
+                EntryNo = "AR-CREDIT-TAX-001", Reference = invoice.InvoiceNo,
+                EntryDate = invoiceDate, Source = JournalSource.AR, Status = JournalStatus.Posted
+            },
+            new JournalEntry
+            {
+                Id = creditNoteJournalId, CompanyId = companyId, PeriodId = periodId,
+                EntryNo = "AR-CREDIT-TAX-CN-001", Reference = "CN-CREDIT-TAX-001",
+                EntryDate = invoiceDate.AddDays(1), Source = JournalSource.AR, Status = JournalStatus.Posted
+            },
+            new JournalEntry
+            {
+                Id = offsetJournalId, CompanyId = companyId, PeriodId = periodId,
+                EntryNo = "AR-CREDIT-TAX-OFFSET", Reference = "MANUAL-TAX-OFFSET",
+                EntryDate = invoiceDate.AddDays(1), Source = JournalSource.Manual, Status = JournalStatus.Posted
+            });
+        context.JournalLines.AddRange(
+            new JournalLine { Id = Guid.NewGuid(), JournalEntryId = originalJournalId, GlAccountId = arControl.Id, Debit = 115m, BaseDebit = 115m, Currency = "USD", ExchangeRate = 1m },
+            new JournalLine { Id = Guid.NewGuid(), JournalEntryId = originalJournalId, GlAccountId = revenue.Id, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m },
+            new JournalLine { Id = originalVatLineId, JournalEntryId = originalJournalId, GlAccountId = vatOutput.Id, Credit = 15m, BaseCredit = 15m, Currency = "USD", ExchangeRate = 1m, TaxCodeId = taxCodeId },
+            new JournalLine { Id = Guid.NewGuid(), JournalEntryId = creditNoteJournalId, GlAccountId = revenue.Id, Debit = 20m, BaseDebit = 20m, Currency = "USD", ExchangeRate = 1m },
+            new JournalLine { Id = Guid.NewGuid(), JournalEntryId = creditNoteJournalId, GlAccountId = vatOutput.Id, Debit = 3m, BaseDebit = 3m, Currency = "USD", ExchangeRate = 1m },
+            new JournalLine { Id = Guid.NewGuid(), JournalEntryId = creditNoteJournalId, GlAccountId = arControl.Id, Credit = 23m, BaseCredit = 23m, Currency = "USD", ExchangeRate = 1m },
+            // This unrelated credit masks the credit note's debit in the control account.
+            new JournalLine { Id = Guid.NewGuid(), JournalEntryId = offsetJournalId, GlAccountId = revenue.Id, Debit = 3m, BaseDebit = 3m, Currency = "USD", ExchangeRate = 1m },
+            new JournalLine { Id = Guid.NewGuid(), JournalEntryId = offsetJournalId, GlAccountId = vatOutput.Id, Credit = 3m, BaseCredit = 3m, Currency = "USD", ExchangeRate = 1m });
+        context.InvoiceTaxComponents.Add(new InvoiceTaxComponent
+        {
+            CompanyId = companyId, InvoiceKind = "AR", InvoiceId = invoiceId,
+            TaxCodeId = taxCodeId, TaxType = TaxType.VAT, TaxableBase = 100m, Rate = 0.15m, Amount = 15m,
+            GlAccountId = vatOutput.Id, TaxAccountMappingId = mapping.Id, MappingVersionNumber = 1,
+            JournalEntryId = originalJournalId, JournalLineId = originalVatLineId
+        });
+        context.ArCreditNotes.Add(new ArCreditNote
+        {
+            CompanyId = companyId, CreditNoteNo = "CN-CREDIT-TAX-001", ArInvoiceId = invoiceId,
+            CustomerId = customerId, Amount = 23m, Reason = "Posted VAT-bearing credit note",
+            Status = "Posted", RevenueReversalAccountId = revenue.Id,
+            ArControlAccountId = arControl.Id, VatOutputAccountId = vatOutput.Id,
+            JournalEntryId = creditNoteJournalId
+        });
+        await context.SaveChangesAsync();
+
+        var audit = new AuditService(context);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var reconciliation = new ReconciliationService(context, gl, null!, null!, audit);
+        var run = await reconciliation.RunAsync(companyId, "Tax", invoiceDate.AddDays(2), Guid.NewGuid());
+
+        Assert.Equal("Unreconciled", run.Status);
+        Assert.Equal(15m, run.SubledgerTotal);
+        Assert.Equal(15m, run.GlTotal);
+        Assert.Equal(0m, run.Difference);
+        Assert.Contains("CN-CREDIT-TAX-001", run.Explanation);
+        Assert.Contains("manual GL offsets cannot make the Tax reconciliation complete", run.Explanation);
+    }
+
 }
