@@ -822,3 +822,10 @@ Exact source head `210894d41e9fcc0a56e120b123643b53a230a243` passed [workflow 50
 - Management scenario execution now enforces the same authenticated legal-company boundary already applied to management performance reporting. A caller cannot supply another company ID within the same tenant to obtain scenario actuals.
 - Added PostgreSQL integration acceptance for a same-tenant, different-company request; the request must fail before reading or projecting GL activity.
 - This is a source-level hardening increment. Exact-head backend/PostgreSQL, frontend, migration/hardening and browser verification remain pending; no pass, merge or release is claimed.
+
+
+## Grant period budget actual basis hardening — 19 December 2026
+
+- Periodised grant budget-versus-actual reporting now excludes year-end transfer journals from posted operating expenditure actuals, preventing retained-earnings/closing transfers from distorting programme expenditure variances.
+- The PostgreSQL acceptance fixture includes a grant-tagged year-end transfer inside the selected dates and asserts it is excluded while ordinary posted grant-tagged journals remain included.
+- Exact-head CI is required; the new regression is not yet accepted as passed.
