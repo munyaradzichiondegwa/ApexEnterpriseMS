@@ -432,11 +432,67 @@ public sealed class FrameworkAccountingRuleService
         if (normalizedFramework == "IPSAS_ACCRUAL") presentationTopics.Add("public-sector-statements");
         if (normalizedFramework == "IPSAS_CASH") presentationTopics.Add("cash-flows");
         var disclosureTopics = new HashSet<string>(StringComparer.Ordinal) { "notes-disclosures" };
-        if (normalizedFramework == "IPSAS_CASH")
-            disclosureTopics.UnionWith(new[] { "disclosures", "controlled-entities", "third-party-payments" });
+        switch (normalizedFramework)
+        {
+            case "IFRS":
+            case "IFRS_FOR_SME":
+                disclosureTopics.UnionWith(new[]
+                {
+                    "accounting-policies-estimates-errors", "first-time-adoption", "revenue",
+                    "financial-instruments", "inventory", "ppe", "intangible-assets",
+                    "investment-property", "impairment", "leases", "employee-benefits", "provisions",
+                    "income-tax", "business-combinations", "consolidation", "foreign-currency",
+                    "related-parties", "agriculture", "government-grants-transfers", "fair-value",
+                    "subsequent-events", "borrowing-costs", "associates-joint-ventures",
+                    "share-based-payments", "held-for-sale-discontinued-operations",
+                    "insurance-contracts", "interim-financial-reporting", "hyperinflation",
+                    "exploration-evaluation", "social-benefits", "cash-flows"
+                });
+                if (normalizedFramework == "IFRS")
+                    disclosureTopics.UnionWith(new[] { "ifrs18-transition", "segments", "earnings-per-share" });
+                else
+                    disclosureTopics.UnionWith(new[] { "third-edition-transition", "specialised" });
+                break;
+            case "US_GAAP":
+                disclosureTopics.UnionWith(new[]
+                {
+                    "accounting-policies-estimates-errors", "revenue", "financial-instruments",
+                    "inventory", "ppe", "intangible-assets", "investment-property", "impairment",
+                    "leases", "employee-benefits", "provisions", "income-tax", "business-combinations",
+                    "consolidation", "foreign-currency", "related-parties", "segments", "agriculture",
+                    "government-grants-transfers", "fair-value", "subsequent-events", "borrowing-costs",
+                    "associates-joint-ventures", "share-based-payments",
+                    "held-for-sale-discontinued-operations", "insurance-contracts", "earnings-per-share",
+                    "interim-financial-reporting", "hyperinflation", "exploration-evaluation",
+                    "social-benefits", "cash-flows"
+                });
+                break;
+            case "IPSAS_ACCRUAL":
+                disclosureTopics.UnionWith(new[]
+                {
+                    "accounting-policies-estimates-errors", "first-time-adoption", "revenue",
+                    "financial-instruments", "inventory", "ppe", "intangible-assets",
+                    "investment-property", "impairment", "leases", "employee-benefits", "provisions",
+                    "income-tax", "business-combinations", "consolidation", "foreign-currency",
+                    "related-parties", "segments", "agriculture", "government-grants-transfers",
+                    "fair-value", "subsequent-events", "borrowing-costs", "associates-joint-ventures",
+                    "budget-comparison", "non-exchange-revenue", "service-concessions", "heritage-assets",
+                    "social-benefits", "hyperinflation", "exploration-evaluation", "cash-flows",
+                    "share-based-payments", "held-for-sale-discontinued-operations",
+                    "insurance-contracts", "earnings-per-share", "interim-financial-reporting"
+                });
+                break;
+            case "IPSAS_CASH":
+                disclosureTopics.UnionWith(new[] { "disclosures", "controlled-entities", "third-party-payments" });
+                break;
+        }
         var nonRecognitionTopics = new HashSet<string>(presentationTopics, StringComparer.Ordinal);
-        nonRecognitionTopics.UnionWith(disclosureTopics);
-        nonRecognitionTopics.UnionWith(new[] { "first-time-adoption", "third-edition-transition", "accounting-policies-estimates-errors", "budget-comparison" });
+        nonRecognitionTopics.UnionWith(new[]
+        {
+            "notes-disclosures", "disclosures", "controlled-entities", "third-party-payments",
+            "first-time-adoption", "third-edition-transition", "accounting-policies-estimates-errors",
+            "budget-comparison"
+        });
         var recognitionRequirements = coverage.Where(item => !nonRecognitionTopics.Contains(item.TopicCode)).ToArray();
         var presentationRequirements = coverage.Where(item => presentationTopics.Contains(item.TopicCode)).ToArray();
         var disclosureRequirements = coverage.Where(item => disclosureTopics.Contains(item.TopicCode)).ToArray();
