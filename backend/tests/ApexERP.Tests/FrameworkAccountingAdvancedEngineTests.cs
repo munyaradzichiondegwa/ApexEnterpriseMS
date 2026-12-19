@@ -186,6 +186,36 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     }
 
     [Fact]
+    public void Policy_transition_applies_estimates_prospectively_and_controls_voluntary_policy_changes()
+    {
+        var rule = Policy("IFRS", "accounting-policies-estimates-errors",
+            "ifrs.policy-transition.controlled");
+        var preparer = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        var estimate = new AccountingPolicyTransitionInput("change-estimate",
+            "Updated expected credit loss estimate using new observable customer information.",
+            false, false, true, false, 500m, 500m, 100m, 100m, 40m, 65m,
+            "ECL-POLICY-2025", "ECL-ESTIMATE-2026", new DateTime(2026, 1, 1),
+            "ECL-ESTIMATE-REPORT-2026", preparer, reviewer, approver,
+            AccountingPoliciesDisclosureComplete: true);
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), estimate);
+        Assert.True(result.Complete);
+        Assert.Equal(25m, result.RecognisedAmount);
+        Assert.Equal(0m, result.EquityAdjustment);
+        Assert.Contains("prospectively", result.Presentation);
+
+        var voluntaryPolicyChange = estimate with
+        {
+            ChangeType = "change-policy",
+            RequiredByNewStandard = false,
+            MoreReliableAndRelevant = false
+        };
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), voluntaryPolicyChange));
+    }
+
+    [Fact]
     public void Policy_transition_supports_evidenced_earliest_practicable_application()
     {
         var rule = Policy("IFRS", "accounting-policies-estimates-errors",
