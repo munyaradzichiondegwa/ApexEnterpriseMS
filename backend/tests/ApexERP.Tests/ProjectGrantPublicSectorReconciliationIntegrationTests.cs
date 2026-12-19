@@ -724,7 +724,7 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         await seed.SaveChangesAsync();
         if (sequence > 1)
         {
-            commitment.RealisedAmount = includeLinkedInvoice && reverseLinkedInvoice ? 0m : 10m;
+            commitment.RealisedAmount = 10m;
             await seed.SaveChangesAsync();
             var invoiceSourceReference = includeLinkedInvoice
                 ? $"AP:INV-COMMITMENT:{invoiceId:D}"
@@ -791,7 +791,12 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
                 SourceReference = invoiceSourceReference, ActorId = actorId,
                 OccurredAtUtc = new DateTime(2026, 1, 1, 0, 5, 0, DateTimeKind.Utc)
             });
+            // Persist the realisation before the reversal so the append-only database guard
+            // observes each consecutive sequence against the aggregate state for that event.
+            await seed.SaveChangesAsync();
             if (includeLinkedInvoice && reverseLinkedInvoice)
+            {
+                commitment.RealisedAmount = 0m;
                 seed.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
                 {
                     CompanyId = companyId, CommitmentId = commitmentId, Sequence = 3,
@@ -800,7 +805,8 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
                     SourceReference = invoiceSourceReference, ActorId = actorId,
                     OccurredAtUtc = new DateTime(2026, 1, 20, 12, 5, 0, DateTimeKind.Utc)
                 });
-            await seed.SaveChangesAsync();
+                await seed.SaveChangesAsync();
+            }
         }
         return (tenantId, companyId, actorId);
     }
