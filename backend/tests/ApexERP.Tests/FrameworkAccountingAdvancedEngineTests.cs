@@ -748,4 +748,44 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.True(result.Complete);
     }
 
+    [Fact]
+    public void IFRS18_MPM_requires_measure_purpose_methodology_public_communication_and_tax_NCI_evidence()
+    {
+        var rule = Policy("IFRS", "ifrs18-transition", "ifrs.presentation.ifrs18-transition");
+        var lines = new[]
+        {
+            new Ifrs18TransitionLine("4000", "Sales", "Revenue", "Operating", 1300m, true, "GL-4000"),
+            new Ifrs18TransitionLine("5000", "Operating expenses", "Expenses", "Operating", -300m, true, "GL-5000"),
+            new Ifrs18TransitionLine("6000", "Interest", "Finance", "Financing", -100m, true, "GL-6000")
+        };
+        var input = new Ifrs18TransitionInput(new DateTime(2027, 1, 1), new DateTime(2027, 12, 31),
+            new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), lines,
+            900m, 900m, true, true, true, true, "SHA256-MPM", "IFRS18-MPM-APPROVAL",
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            ComparativeSubtotals: new Ifrs18ComparativeSubtotals(1000m, 1000m, -100m, 0m, 0m),
+            HasManagementDefinedPerformanceMeasures: true,
+            MpmReconciliationComplete: true,
+            MpmReconciliations: new[]
+            {
+                new Ifrs18MpmReconciliationLine("Adjusted operating profit", 1050m,
+                    "operating-profit", 1000m, 70m, -15m, -5m, "MPM-RECON-2026", true,
+                    "Measure used by management to explain underlying operating performance.",
+                    "Operating profit adjusted for specified restructuring and acquisition costs.",
+                    "Investor presentation dated 15 February 2027.",
+                    "MPM-TAX-EFFECT-WORKPAPER", "MPM-NCI-EFFECT-WORKPAPER")
+            },
+            OperatingExpensePresentationMethod: "nature", TotalOperatingExpenses: 300m,
+            OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) });
+        var complete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
+        Assert.True(complete.Complete);
+        var incomplete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31),
+            input with { MpmReconciliations = new[]
+            {
+                new Ifrs18MpmReconciliationLine("Adjusted operating profit", 1050m,
+                    "operating-profit", 1000m, 70m, -15m, -5m, "MPM-RECON-2026", true)
+            } });
+        Assert.False(incomplete.Complete);
+        Assert.Contains(incomplete.Exceptions, message => message.Contains("management-defined performance measure"));
+    }
+
 }
