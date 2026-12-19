@@ -1,0 +1,250 @@
+namespace ApexERP.Application.Services;
+
+public sealed record SourceScheduleBasis(Guid ApprovedPolicyRuleId, string Currency,
+    IReadOnlyList<string> SourceEvidenceReferences, string MeasurementBasis);
+
+public sealed record EclAgeingBand(int FromDays, int ToDays, decimal LossRatePercent);
+public sealed record EclReceivable(string SourceId, string CustomerReference, int DaysPastDue, decimal Exposure);
+public sealed record EclScenario(string Name, decimal WeightPercent, IReadOnlyList<EclAgeingBand> Bands);
+public sealed record EclScenarioResult(string Scenario, decimal WeightPercent, decimal ExpectedLoss);
+public sealed record EclScheduleResult(decimal GrossExposure, IReadOnlyList<EclScenarioResult> Scenarios,
+    decimal WeightedExpectedCreditLoss, decimal CoveragePercent, string MeasurementBasis);
+
+public sealed record LeaseLiabilityMovement(decimal Opening, decimal Additions, decimal InterestAccretion,
+    decimal Remeasurements, decimal ForeignExchangeMovement, decimal Payments, decimal Derecognitions,
+    decimal ClosingReported);
+public sealed record LeaseRightOfUseMovement(decimal Opening, decimal Additions, decimal Remeasurements,
+    decimal Depreciation, decimal Impairment, decimal Disposals, decimal ClosingReported);
+public sealed record LeaseMaturityBucket(string Period, decimal UndiscountedPayments);
+public sealed record LeaseScheduleInput(SourceScheduleBasis Basis, LeaseLiabilityMovement Liability,
+    LeaseRightOfUseMovement RightOfUseAsset, IReadOnlyList<LeaseMaturityBucket> Maturities);
+public sealed record LeaseScheduleResult(decimal CalculatedLiability, decimal LiabilityDifference,
+    decimal CalculatedRightOfUseAsset, decimal RightOfUseDifference, decimal UndiscountedMaturities,
+    bool Reconciled);
+
+public sealed record TaxTemporaryDifference(string Jurisdiction, string TaxAuthority, string Currency,
+    string Description, decimal TaxBaseDifference, decimal EnactedRatePercent, bool IsDeductible,
+    decimal RecognisedDeferredTaxAsset, decimal RecognisedDeferredTaxLiability,
+    decimal ValuationAllowance);
+public sealed record CurrentTaxRollForward(decimal OpeningPayable, decimal CurrentTaxExpense,
+    decimal PriorPeriodAdjustment, decimal TaxPaid, decimal WithholdingCredits, decimal ClosingPayableReported);
+public sealed record TaxScheduleInput(SourceScheduleBasis Basis, decimal AccountingProfitBeforeTax,
+    decimal PermanentAdditions, decimal PermanentDeductions, decimal TaxLossUtilised,
+    decimal TaxRatePercent, decimal TaxCredits, CurrentTaxRollForward CurrentTax,
+    IReadOnlyList<TaxTemporaryDifference> TemporaryDifferences);
+public sealed record DeferredTaxJurisdictionResult(string Jurisdiction, string TaxAuthority, string Currency,
+    decimal GrossDeferredTaxAsset, decimal ValuationAllowance, decimal NetDeferredTaxAsset,
+    decimal DeferredTaxLiability);
+public sealed record TaxScheduleResult(decimal TaxableProfit, decimal CalculatedCurrentTax,
+    decimal CurrentTaxDifference, IReadOnlyList<DeferredTaxJurisdictionResult> DeferredTax,
+    bool CurrentTaxReconciled, bool DeferredTaxEvidenceComplete);
+
+public sealed record ActuarialObligationMovement(decimal OpeningObligation, decimal CurrentServiceCost,
+    decimal PastServiceCost, decimal InterestCost, decimal ActuarialLoss, decimal ActuarialGain,
+    decimal BenefitsPaid, decimal ForeignExchangeMovement, decimal ClosingObligationReported);
+public sealed record PlanAssetMovement(decimal OpeningFairValue, decimal EmployerContributions,
+    decimal EmployeeContributions, decimal InterestIncome, decimal RemeasurementGain,
+    decimal RemeasurementLoss, decimal BenefitsPaid, decimal ForeignExchangeMovement,
+    decimal ClosingFairValueReported);
+public sealed record ActuarialSensitivity(string Assumption, decimal BaseObligation,
+    decimal IncreaseScenarioObligation, decimal DecreaseScenarioObligation, string ActuaryReference);
+public sealed record ActuarialScheduleInput(SourceScheduleBasis Basis, string ActuaryName,
+    string ValuationReference, DateTime ValuationDate, ActuarialObligationMovement Obligation,
+    PlanAssetMovement PlanAssets, IReadOnlyList<ActuarialSensitivity> Sensitivities);
+public sealed record ActuarialScheduleResult(decimal CalculatedObligation, decimal ObligationDifference,
+    decimal CalculatedPlanAssets, decimal PlanAssetDifference, decimal NetDefinedBenefitLiability,
+    IReadOnlyList<ActuarialSensitivity> Sensitivities, bool Reconciled);
+
+public sealed record FairValueMeasurement(string InstrumentReference, string Description,
+    decimal FairValue, string Currency, int HierarchyLevel, string ValuationTechnique,
+    string SignificantInputs, bool InputsObservable, string ValuationSourceReference);
+public sealed record LevelThreeMovement(decimal Opening, decimal GainsInProfitOrLoss,
+    decimal GainsInOtherComprehensiveIncome, Purchases, Issues, Settlements, Sales,
+    TransfersIntoLevelThree, TransfersOutOfLevelThree, decimal ClosingReported);
+public sealed record FairValueScheduleInput(SourceScheduleBasis Basis,
+    IReadOnlyList<FairValueMeasurement> Measurements, LevelThreeMovement LevelThreeMovement);
+public sealed record FairValueScheduleResult(decimal LevelOneTotal, decimal LevelTwoTotal,
+    decimal LevelThreeTotal, decimal LevelThreeCalculatedClosing, decimal LevelThreeDifference,
+    int MeasurementCount, bool HierarchyEvidenceComplete, bool Reconciled);
+
+/// <summary>
+/// Executes source-evidence schedules from approved policy context and traceable source references.
+/// It validates reconciliations and evidence boundaries; it does not invent loss rates, actuarial
+/// valuations, tax law, lease cash flows or fair-value inputs.
+/// </summary>
+public static class FrameworkSourceScheduleEngine
+{
+    public static EclScheduleResult CalculateExpectedCreditLoss(SourceScheduleBasis basis,
+        IReadOnlyList<EclReceivable> receivables, IReadOnlyList<EclScenario> scenarios)
+    {
+        ValidateBasis(basis);
+        if (receivables.Count == 0 || scenarios.Count == 0)
+            throw new InvalidOperationException("ECL requires receivable-level source exposures and approved forward-looking scenarios.");
+        if (receivables.Any(x => string.IsNullOrWhiteSpace(x.SourceId) || string.IsNullOrWhiteSpace(x.CustomerReference) ||
+            x.DaysPastDue < 0 || x.Exposure < 0m) || receivables.Select(x => x.SourceId).Distinct(StringComparer.Ordinal).Count() != receivables.Count)
+            throw new InvalidOperationException("ECL source exposures must have unique source IDs, customer references, non-negative days past due and non-negative exposure.");
+        if (scenarios.Any(x => string.IsNullOrWhiteSpace(x.Name) || x.WeightPercent <= 0m ||
+            x.Bands == null || x.Bands.Count == 0) ||
+            scenarios.Select(x => x.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != scenarios.Count ||
+            scenarios.Sum(x => x.WeightPercent) != 100m)
+            throw new InvalidOperationException("ECL scenarios require unique names, positive weights and weights totalling exactly 100 percent.");
+        var results = new List<EclScenarioResult>();
+        foreach (var scenario in scenarios)
+        {
+            var bands = scenario.Bands.OrderBy(x => x.FromDays).ToArray();
+            if (bands.Any(x => x.FromDays < 0 || x.ToDays < x.FromDays ||
+                x.LossRatePercent < 0m || x.LossRatePercent > 100m) ||
+                bands.Zip(bands.Skip(1), (a, b) => b.FromDays <= a.ToDays || b.FromDays != a.ToDays + 1).Any(x => x))
+                throw new InvalidOperationException($"ECL scenario '{scenario.Name}' contains invalid, overlapping or discontinuous ageing bands.");
+            decimal loss = 0m;
+            foreach (var receivable in receivables)
+            {
+                var band = bands.SingleOrDefault(x => receivable.DaysPastDue >= x.FromDays && receivable.DaysPastDue <= x.ToDays)
+                    ?? throw new InvalidOperationException($"ECL scenario '{scenario.Name}' does not cover {receivable.DaysPastDue} days past due.");
+                loss += receivable.Exposure * band.LossRatePercent / 100m;
+            }
+            results.Add(new EclScenarioResult(scenario.Name, scenario.WeightPercent,
+                Math.Round(loss, 2, MidpointRounding.ToEven)));
+        }
+        var gross = receivables.Sum(x => x.Exposure);
+        var weighted = Math.Round(results.Sum(x => x.ExpectedLoss * x.WeightPercent / 100m), 2, MidpointRounding.ToEven);
+        return new EclScheduleResult(gross, results, weighted,
+            gross == 0m ? 0m : Math.Round(weighted / gross * 100m, 4, MidpointRounding.ToEven),
+            basis.MeasurementBasis);
+    }
+
+    public static LeaseScheduleResult ReconcileLeaseSchedule(LeaseScheduleInput input)
+    {
+        ValidateBasis(input.Basis);
+        var l = input.Liability;
+        var r = input.RightOfUseAsset;
+        if (new[] { l.Opening, l.Additions, l.InterestAccretion, l.Remeasurements, l.ForeignExchangeMovement,
+            l.Payments, l.Derecognitions, l.ClosingReported, r.Opening, r.Additions, r.Remeasurements,
+            r.Depreciation, r.Impairment, r.Disposals, r.ClosingReported }.Any(x => x < 0m) ||
+            input.Maturities == null || input.Maturities.Any(x => string.IsNullOrWhiteSpace(x.Period) || x.UndiscountedPayments < 0m))
+            throw new InvalidOperationException("Lease roll-forward amounts and contractual maturity cash flows must be non-negative; use signed movement fields for credits or FX gains.");
+        var liability = l.Opening + l.Additions + l.InterestAccretion + l.Remeasurements +
+            l.ForeignExchangeMovement - l.Payments - l.Derecognitions;
+        var rou = r.Opening + r.Additions + r.Remeasurements - r.Depreciation - r.Impairment - r.Disposals;
+        var liabilityDifference = Math.Round(liability - l.ClosingReported, 2, MidpointRounding.ToEven);
+        var rouDifference = Math.Round(rou - r.ClosingReported, 2, MidpointRounding.ToEven);
+        return new LeaseScheduleResult(liability, liabilityDifference, rou, rouDifference,
+            input.Maturities.Sum(x => x.UndiscountedPayments),
+            Math.Abs(liabilityDifference) <= 0.01m && Math.Abs(rouDifference) <= 0.01m);
+    }
+
+    public static TaxScheduleResult CalculateTaxSchedule(TaxScheduleInput input)
+    {
+        ValidateBasis(input.Basis);
+        if (input.TaxRatePercent < 0m || input.TaxRatePercent > 100m || input.TaxCredits < 0m ||
+            input.TaxLossUtilised < 0m || input.PermanentAdditions < 0m || input.PermanentDeductions < 0m)
+            throw new InvalidOperationException("Tax rates, credits, losses and permanent-difference inputs must be non-negative and rates cannot exceed 100 percent.");
+        var taxable = input.AccountingProfitBeforeTax + input.PermanentAdditions -
+            input.PermanentDeductions - input.TaxLossUtilised;
+        var currentTax = Math.Max(0m, taxable * input.TaxRatePercent / 100m - input.TaxCredits);
+        var roll = input.CurrentTax;
+        var currentClosing = roll.OpeningPayable + currentTax + roll.PriorPeriodAdjustment -
+            roll.TaxPaid - roll.WithholdingCredits;
+        var currentDifference = Math.Round(currentClosing - roll.ClosingPayableReported, 2, MidpointRounding.ToEven);
+        var deferred = new List<DeferredTaxJurisdictionResult>();
+        var complete = input.TemporaryDifferences.Count > 0;
+        foreach (var group in input.TemporaryDifferences.GroupBy(x =>
+            (x.Jurisdiction, x.TaxAuthority, x.Currency)))
+        {
+            if (group.Any(x => string.IsNullOrWhiteSpace(x.Jurisdiction) || string.IsNullOrWhiteSpace(x.TaxAuthority) ||
+                string.IsNullOrWhiteSpace(x.Currency) || string.IsNullOrWhiteSpace(x.Description) ||
+                x.EnactedRatePercent < 0m || x.EnactedRatePercent > 100m || x.ValuationAllowance < 0m))
+                throw new InvalidOperationException("Deferred-tax differences require a jurisdiction, tax authority, currency, description and enacted rate.");
+            decimal dta = 0m, dtl = 0m, allowance = 0m;
+            foreach (var item in group)
+            {
+                var calculated = Math.Abs(item.TaxBaseDifference) * item.EnactedRatePercent / 100m;
+                if (item.IsDeductible)
+                {
+                    dta += calculated;
+                    allowance += item.ValuationAllowance;
+                    if (item.RecognisedDeferredTaxAsset < 0m || item.RecognisedDeferredTaxLiability != 0m)
+                        throw new InvalidOperationException("Deductible temporary differences must map to deferred tax assets, not deferred tax liabilities.");
+                }
+                else
+                {
+                    dtl += calculated;
+                    if (item.RecognisedDeferredTaxLiability < 0m || item.RecognisedDeferredTaxAsset != 0m ||
+                        item.ValuationAllowance != 0m)
+                        throw new InvalidOperationException("Taxable temporary differences must map to deferred tax liabilities; valuation allowances apply only to deferred tax assets.");
+                }
+            }
+            var reportedDta = group.Where(x => x.IsDeductible).Sum(x => x.RecognisedDeferredTaxAsset);
+            var reportedDtl = group.Where(x => !x.IsDeductible).Sum(x => x.RecognisedDeferredTaxLiability);
+            if (Math.Abs(reportedDta - dta) > 0.01m || Math.Abs(reportedDtl - dtl) > 0.01m ||
+                allowance > dta + 0.01m) complete = false;
+            deferred.Add(new DeferredTaxJurisdictionResult(group.Key.Jurisdiction, group.Key.TaxAuthority,
+                group.Key.Currency, dta, allowance, Math.Max(0m, dta - allowance), dtl));
+        }
+        return new TaxScheduleResult(taxable, Math.Round(currentTax, 2, MidpointRounding.ToEven),
+            currentDifference, deferred, Math.Abs(currentDifference) <= 0.01m, complete);
+    }
+
+    public static ActuarialScheduleResult ReconcileActuarialSchedule(ActuarialScheduleInput input)
+    {
+        ValidateBasis(input.Basis);
+        if (string.IsNullOrWhiteSpace(input.ActuaryName) || string.IsNullOrWhiteSpace(input.ValuationReference) ||
+            input.ValuationDate == default || input.Sensitivities == null || input.Sensitivities.Count == 0)
+            throw new InvalidOperationException("A named actuary, dated valuation, valuation reference and assumption sensitivity evidence are required.");
+        var o = input.Obligation;
+        var p = input.PlanAssets;
+        if (new[] { o.OpeningObligation, o.CurrentServiceCost, o.PastServiceCost, o.InterestCost,
+            o.ActuarialLoss, o.ActuarialGain, o.BenefitsPaid, o.ClosingObligationReported,
+            p.OpeningFairValue, p.EmployerContributions, p.EmployeeContributions, p.InterestIncome,
+            p.RemeasurementGain, p.RemeasurementLoss, p.BenefitsPaid, p.ClosingFairValueReported }.Any(x => x < 0m))
+            throw new InvalidOperationException("Actuarial roll-forward components must be non-negative; represent gains and losses in their dedicated fields.");
+        if (input.Sensitivities.Any(x => string.IsNullOrWhiteSpace(x.Assumption) ||
+            string.IsNullOrWhiteSpace(x.ActuaryReference) || x.BaseObligation < 0m ||
+            x.IncreaseScenarioObligation < 0m || x.DecreaseScenarioObligation < 0m))
+            throw new InvalidOperationException("Actuarial sensitivity outputs require named assumptions and actuary source references.");
+        var obligation = o.OpeningObligation + o.CurrentServiceCost + o.PastServiceCost + o.InterestCost +
+            o.ActuarialLoss - o.ActuarialGain - o.BenefitsPaid + o.ForeignExchangeMovement;
+        var assets = p.OpeningFairValue + p.EmployerContributions + p.EmployeeContributions + p.InterestIncome +
+            p.RemeasurementGain - p.RemeasurementLoss - p.BenefitsPaid + p.ForeignExchangeMovement;
+        var obligationDifference = Math.Round(obligation - o.ClosingObligationReported, 2, MidpointRounding.ToEven);
+        var assetDifference = Math.Round(assets - p.ClosingFairValueReported, 2, MidpointRounding.ToEven);
+        return new ActuarialScheduleResult(obligation, obligationDifference, assets, assetDifference,
+            Math.Round(obligation - assets, 2, MidpointRounding.ToEven), input.Sensitivities,
+            Math.Abs(obligationDifference) <= 0.01m && Math.Abs(assetDifference) <= 0.01m);
+    }
+
+    public static FairValueScheduleResult ReconcileFairValueSchedule(FairValueScheduleInput input)
+    {
+        ValidateBasis(input.Basis);
+        if (input.Measurements == null || input.Measurements.Count == 0)
+            throw new InvalidOperationException("Fair-value measurement requires instrument-level valuation evidence.");
+        var complete = input.Measurements.All(x => !string.IsNullOrWhiteSpace(x.InstrumentReference) &&
+            !string.IsNullOrWhiteSpace(x.Description) && !string.IsNullOrWhiteSpace(x.Currency) &&
+            !string.IsNullOrWhiteSpace(x.ValuationTechnique) && !string.IsNullOrWhiteSpace(x.SignificantInputs) &&
+            !string.IsNullOrWhiteSpace(x.ValuationSourceReference) && x.FairValue >= 0m &&
+            x.HierarchyLevel is >= 1 and <= 3 &&
+            (x.HierarchyLevel == 1 ? x.InputsObservable &&
+                x.ValuationTechnique.Contains("quoted", StringComparison.OrdinalIgnoreCase) :
+             x.HierarchyLevel == 2 ? x.InputsObservable : !x.InputsObservable));
+        var level3 = input.LevelThreeMovement;
+        var calculatedLevel3 = level3.Opening + level3.GainsInProfitOrLoss + level3.GainsInOtherComprehensiveIncome +
+            level3.Purchases + level3.Issues - level3.Settlements - level3.Sales +
+            level3.TransfersIntoLevelThree - level3.TransfersOutOfLevelThree;
+        var difference = Math.Round(calculatedLevel3 - level3.ClosingReported, 2, MidpointRounding.ToEven);
+        var level3Total = input.Measurements.Where(x => x.HierarchyLevel == 3).Sum(x => x.FairValue);
+        if (Math.Abs(level3Total - level3.ClosingReported) > 0.01m) complete = false;
+        return new FairValueScheduleResult(input.Measurements.Where(x => x.HierarchyLevel == 1).Sum(x => x.FairValue),
+            input.Measurements.Where(x => x.HierarchyLevel == 2).Sum(x => x.FairValue), level3Total,
+            calculatedLevel3, difference, input.Measurements.Count, complete,
+            complete && Math.Abs(difference) <= 0.01m);
+    }
+
+    private static void ValidateBasis(SourceScheduleBasis basis)
+    {
+        if (basis.ApprovedPolicyRuleId == Guid.Empty || string.IsNullOrWhiteSpace(basis.Currency) ||
+            basis.Currency.Trim().Length != 3 || string.IsNullOrWhiteSpace(basis.MeasurementBasis) ||
+            basis.SourceEvidenceReferences == null || basis.SourceEvidenceReferences.Count == 0 ||
+            basis.SourceEvidenceReferences.Any(x => string.IsNullOrWhiteSpace(x)))
+            throw new InvalidOperationException("A published approved policy reference, three-character currency, measurement basis and source evidence references are mandatory.");
+    }
+}
