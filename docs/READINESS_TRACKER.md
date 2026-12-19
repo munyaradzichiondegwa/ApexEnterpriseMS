@@ -1721,3 +1721,9 @@ Do not merge PR #142 until the executable regression and exact-head verification
 
 ### 19 December 2026 — exact-head reporting FX acceptance correction
 The full #142 pipeline reached 794/795 backend tests; frontend/browser and migration/security/recovery jobs passed. The sole failure was an obsolete assertion in the inherited Reporting & BI authenticated API test: the group-note translator identifies an intra-group disclosure by its stable schedule, source currency and effective date, while the test expected the human-readable transaction description (the service intentionally uses the transaction ID as the translated record description). The assertion now selects the CHF intra-group transaction disclosure by schedule, CHF currency and 10 January 2026 effective date, while retaining the expected translated amount and CHF rate-source evidence checks. This changes the test selector only, not accounting calculations or tenant controls. Correction commit: 6ddc69709bb772e363a1dbf04fd83730ae5d2526. A new exact-head full pipeline is required; PR #142 remains unmerged until it passes.
+
+
+### 19 December 2026 — full statement snapshot retrieval parity
+- [x] Correct the retrieval endpoint to expose the persisted `issueStatus` alongside snapshot metadata, matching the create response contract without modifying sealed report content.
+- [ ] Re-run backend/PostgreSQL, migration, frontend and browser workflows on the exact resulting PR #142 head.
+- [ ] Merge PR #142 only after all exact-head acceptance checks pass.
