@@ -414,4 +414,55 @@ public sealed class PeriodisedGrantBudgetReportingIntegrationTests
         Assert.Equal(-25m, report.TotalVariance);
     }
 
+    [PostgresFact]
+    public async Task Grant_period_report_rejects_a_budget_account_owned_by_another_company()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var otherCompanyId = Guid.NewGuid();
+        var donorId = Guid.NewGuid();
+        var grantId = Guid.NewGuid();
+        var foreignAccountId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.AddRange(
+                new Company { Id = companyId, Name = "Grant owner", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true },
+                new Company { Id = otherCompanyId, Name = "Foreign account owner", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
+            seed.Customers.Add(new Customer
+            {
+                Id = donorId, CompanyId = companyId, Code = "DONOR-X",
+                Name = "Grant donor", Currency = "USD", IsActive = true
+            });
+            seed.Grants.Add(new Grant
+            {
+                Id = grantId, CompanyId = companyId, GrantNo = "GRANT-CROSS-ACCOUNT",
+                Title = "Cross-company account rejection", DonorCustomerId = donorId,
+                AwardAmount = 1000m, Currency = "USD",
+                StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31),
+                IndirectCostRatePct = 0m, RestrictionsJson = "{}", EnforceRestriction = true,
+                Status = GrantStatus.Active
+            });
+            seed.GlAccounts.Add(new GlAccount
+            {
+                Id = foreignAccountId, CompanyId = otherCompanyId, Code = "6999",
+                Name = "Foreign-company expense", Type = GlAccountType.Expense,
+                Currency = "USD", IsActive = true
+            });
+            seed.GrantBudgetLines.Add(new GrantBudgetLine
+            {
+                Id = Guid.NewGuid(), GrantId = grantId, GlAccountId = foreignAccountId,
+                PeriodYear = 2026, PeriodMonth = 1, BudgetAmount = 100m
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var service = new BudgetPerformanceReportingService(context, null!, null!, null!);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetGrantPeriodAsync(companyId, grantId,
+                new DateTime(2026, 1, 1), new DateTime(2026, 1, 31)));
+        Assert.Contains("cross-company", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
 }
