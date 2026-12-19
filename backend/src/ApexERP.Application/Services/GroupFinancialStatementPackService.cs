@@ -131,9 +131,10 @@ public sealed class GroupFinancialStatementPackService
         var equity = await BuildChangesInEquityAsync(periodStart, periodEnd, opening, closing, income, ct);
         var notes = await BuildGroupNotesAsync(parentCompanyId, periodStart, periodEnd,
             closing.GroupPresentationCurrency, ct);
-        var qualitativeDisclosureChecklist = BuildQualitativeDisclosureChecklist(parentCompanyId, notes);
         if (string.IsNullOrWhiteSpace(jurisdictionCode) != string.IsNullOrWhiteSpace(frameworkCode))
             throw new ArgumentException("Both jurisdictionCode and frameworkCode are required when group accounting-policy consistency is requested.");
+        var qualitativeDisclosureChecklist = BuildQualitativeDisclosureChecklist(
+            parentCompanyId, notes, frameworkCode);
 
         GroupAccountingPolicyConsistencyReport? accountingPolicyConsistency = null;
         if (!string.IsNullOrWhiteSpace(jurisdictionCode) && !string.IsNullOrWhiteSpace(frameworkCode))
@@ -208,8 +209,23 @@ public sealed class GroupFinancialStatementPackService
     }
 
     private static IReadOnlyList<GroupQualitativeDisclosureChecklistLine> BuildQualitativeDisclosureChecklist(
-        Guid parentCompanyId, GroupNotesDisclosureResult notes)
+        Guid parentCompanyId, GroupNotesDisclosureResult notes, string? frameworkCode)
     {
+        var normalizedFramework = string.IsNullOrWhiteSpace(frameworkCode)
+            ? null
+            : frameworkCode.Trim().ToUpperInvariant().Replace('-', '_').Replace(' ', '_');
+        bool IsApplicableFrameworkTemplate(string code)
+        {
+            if (normalizedFramework == null) return true;
+            if (code.StartsWith("IFRS-SME", StringComparison.Ordinal)) return normalizedFramework == "IFRS_FOR_SME";
+            if (code.StartsWith("IFRS-", StringComparison.Ordinal) || code.StartsWith("IAS-", StringComparison.Ordinal))
+                return normalizedFramework == "IFRS";
+            if (code.StartsWith("US-GAAP-", StringComparison.Ordinal) || code.StartsWith("GROUP-US-GAAP-", StringComparison.Ordinal))
+                return normalizedFramework == "US_GAAP";
+            if (code.StartsWith("IPSAS-", StringComparison.Ordinal) || code.StartsWith("GROUP-IPSAS-", StringComparison.Ordinal))
+                return normalizedFramework is "IPSAS_ACCRUAL" or "IPSAS_CASH";
+            return true;
+        }
         var entityTemplates = new (string Code, string Title, bool Required, string Applicability)[]
         {
             ("BASIS-OF-PREPARATION", "Basis of preparation and accounting policies", true, "Required for every reporting entity"),
@@ -264,6 +280,7 @@ public sealed class GroupFinancialStatementPackService
             ("IPSAS-39-EMPLOYEE-BENEFITS", "IPSAS 39 employee benefits and actuarial disclosures", false, "IPSAS entities: assess defined benefit, multi-employer and other long-term employee obligations"),
             ("IPSAS-45-PPE", "IPSAS 45 property, plant and equipment", false, "IPSAS entities: assess asset classes, heritage/specialised assets, measurement and reconciliation")
         };
+        entityTemplates = entityTemplates.Where(template => IsApplicableFrameworkTemplate(template.Code)).ToArray();
         var groupTemplates = new (string Code, string Title, bool Required, string Applicability)[]
         {
             ("GROUP-COMPOSITION", "Group structure, controlled entities and changes in composition", true, "Required for every consolidated group"),
@@ -280,6 +297,7 @@ public sealed class GroupFinancialStatementPackService
             ("GROUP-IPSAS35-36-37", "IPSAS 35/36/37 controlled entities, associates and joint arrangements", false, "IPSAS groups: assess control, investment entities, associates and joint arrangements"),
             ("GROUP-IPSAS-CASH-BASIS", "IPSAS cash-basis controlled entities and third-party payments", false, "IPSAS cash-basis groups: assess controlled entities, cash receipts/payments, third-party payments and required notes")
         };
+        groupTemplates = groupTemplates.Where(template => IsApplicableFrameworkTemplate(template.Code)).ToArray();
         var result = new List<GroupQualitativeDisclosureChecklistLine>();
         foreach (var entity in notes.EntitySchedules)
         {
