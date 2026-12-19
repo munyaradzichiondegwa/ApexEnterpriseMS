@@ -798,6 +798,24 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
+        /// <summary>Compares effective published accounting policies across the root company and its active subsidiaries without overwriting subsidiary decisions.</summary>
+        [HttpGet("group/accounting-policy-consistency")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> GetGroupAccountingPolicyConsistency(
+            [FromQuery] string jurisdictionCode, [FromQuery] string frameworkCode,
+            [FromQuery] DateTime asOfDate, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _frameworkAccountingRules.GetGroupPolicyConsistencyAsync(
+                    CompanyId, jurisdictionCode, frameworkCode, asOfDate, ct));
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { error = ex.Message });
+            }
+        }
+
         [HttpPost("framework-accounting-policies/execute")]
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> ExecuteFrameworkAccountingTreatment(
