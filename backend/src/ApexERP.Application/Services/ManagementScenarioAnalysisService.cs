@@ -124,15 +124,15 @@ public sealed class ManagementScenarioAnalysisService
             group new { line, journal } by new
             {
                 account.Id, account.Code, account.Name, account.Type
-            } into group
+            } into grouped
             select new
             {
-                group.Key.Id, group.Key.Code, group.Key.Name, Type = group.Key.Type,
-                Amount = group.Key.Type == GlAccountType.Income
-                    ? group.Sum(x => x.line.BaseCredit - x.line.BaseDebit)
-                    : group.Sum(x => x.line.BaseDebit - x.line.BaseCredit),
-                JournalCount = group.Select(x => x.journal.Id).Distinct().Count(),
-                LineCount = group.Count()
+                grouped.Key.Id, grouped.Key.Code, grouped.Key.Name, Type = grouped.Key.Type,
+                Amount = grouped.Key.Type == GlAccountType.Income
+                    ? grouped.Sum(x => x.line.BaseCredit - x.line.BaseDebit)
+                    : grouped.Sum(x => x.line.BaseDebit - x.line.BaseCredit),
+                JournalCount = grouped.Select(x => x.journal.Id).Distinct().Count(),
+                LineCount = grouped.Count()
             }).ToListAsync(ct);
         var actualAccountBreakdown = actualAccountRows
             .Select(x => new ManagementActualAccount(x.Id, x.Code, x.Name, x.Type.ToString(),
