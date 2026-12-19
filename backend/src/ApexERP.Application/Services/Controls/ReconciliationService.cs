@@ -284,16 +284,26 @@ namespace ApexERP.Application.Services
                 var payrollJournals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                     .Where(x => x.CompanyId == companyId && payrollJournalIds.Contains(x.Id))
                     .ToDictionaryAsync(x => x.Id, ct);
-                if (payrollJournals.Count != payrollJournalIds.Count ||
-                    sourceRuns.Any(run =>
-                    {
-                        var journal = payrollJournals[run.JournalEntryId!.Value];
-                        return journal.Source != JournalSource.Payroll ||
-                            journal.Status != JournalStatus.Posted ||
-                            journal.EntryDate.Year != year || journal.EntryDate.Month != month ||
-                            Math.Abs(journal.Lines.Sum(line => line.BaseDebit) -
-                                journal.Lines.Sum(line => line.BaseCredit)) > Tolerance;
-                    }))
+                if (payrollJournals.Count != payrollJournalIds.Count)
+                    return false;
+                var payrollReversals = await _db.JournalEntries.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                        payrollJournalIds.Contains(x.ReversalOfId.Value) && x.Status == JournalStatus.Posted)
+                    .Select(x => new { OriginalId = x.ReversalOfId!.Value, x.EntryDate })
+                    .ToListAsync(ct);
+                var filingPeriodEnd = new DateTime(year, month, DateTime.DaysInMonth(year, month));
+                if (sourceRuns.Any(run =>
+                {
+                    var journal = payrollJournals[run.JournalEntryId!.Value];
+                    var reversals = payrollReversals.Where(x => x.OriginalId == journal.Id).ToList();
+                    var sourceStatusValid = journal.Status == JournalStatus.Posted && reversals.Count == 0 ||
+                        journal.Status == JournalStatus.Reversed && reversals.Count == 1 &&
+                        reversals[0].EntryDate.Date > filingPeriodEnd.Date;
+                    return journal.Source != JournalSource.Payroll || !sourceStatusValid ||
+                        journal.EntryDate.Year != year || journal.EntryDate.Month != month ||
+                        Math.Abs(journal.Lines.Sum(line => line.BaseDebit) -
+                            journal.Lines.Sum(line => line.BaseCredit)) > Tolerance;
+                }))
                     return false;
 
                 var related = events.Where(x => x.EntityId == filingId && x.Id != filing.Id).ToList();
