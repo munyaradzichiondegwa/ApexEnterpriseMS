@@ -1,8 +1,8 @@
 {
-  "generatedFrom": "reporting-bi-framework-completion-audit-2026-12-18",
-  "branch": "feature/ap-invoice-reversal-20261218",
-  "sourceFileCount": 74,
-  "migrationIdCount": 75,
+  "generatedFrom": "reporting-bi-framework-completion-audit-2026-12-19",
+  "branch": "feature/reporting-bi-full-pack-snapshots-20261218",
+  "sourceFileCount": 75,
+  "migrationIdCount": 76,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1709,6 +1709,30 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261218210000"
+    },
+    {
+      "migrationId": "20261219100000_AddCommitmentRealisationReversalSupport",
+      "className": "AddCommitmentRealisationReversalSupport",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261219100000_AddCommitmentRealisationReversalSupport.cs",
+      "sourceSha": "a78e14d1f6bbcef64116d335c2a75e26020faf7f",
+      "operations": {
+        "DropCheckConstraint": 1,
+        "AddCheckConstraint": 1,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "CommitmentLedgerEntries",
+        "CK_CommitmentLedgerEntry_Amounts",
+        "OutstandingAmount",
+        "RealisedAmountDelta",
+        "Commitments",
+        "fn_guard_commitment_ledger_tenant",
+        "RealisationReversed",
+        "Sequence",
+        "TR_CommitmentLedgerEntries_Tenant"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261219100000"
     }
   ],
   "verificationBaseline": {
