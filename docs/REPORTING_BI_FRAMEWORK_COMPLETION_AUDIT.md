@@ -950,3 +950,13 @@ Group note schedules now expose a separate presentation-level aggregation alongs
 - Management scenario actuals now include a same-company posted-GL account breakdown with account IDs/codes, journal counts and line counts. Positive acceptance reconciles the account breakdown to the scenario baseline and excludes non-P&L accounts.
 
 These are bounded improvements, not completion of all tax/payroll/project/grant/public-sector bridges, all framework disclosures, or group accounting-policy requirements. Exact-head backend/PostgreSQL, migration/hardening, frontend and browser verification remains outstanding.
+
+
+## Source reversal and monthly management drilldown hardening — 19 December 2026
+
+- Payroll statutory reconciliation now uses the shared line-by-line exact reversal validator. Reversals must match every original journal line, including account, amounts, base amounts, currency, exchange rate and dimensions; aggregate totals alone no longer establish an exact reversal. PostgreSQL acceptance adds a negative case where a balanced reversal has a changed source currency.
+- Project labour reconciliation adds a corresponding negative PostgreSQL case for a project allocation reversal whose currency differs from the original source journal.
+- Management scenario analytics now provides monthly account-level actuals alongside three-month account totals. Monthly account revenue and expense must tie to the corresponding monthly actual series; non-P&L accounts remain excluded.
+- Group note presentation totals continue to preserve source-company translated detail and rate evidence.
+
+The new tests and query changes require exact-head backend/PostgreSQL, frontend and migration/hardening verification. These changes do not close remaining source-to-ledger bridge, framework disclosure, consolidation elimination or management analytics scope.
