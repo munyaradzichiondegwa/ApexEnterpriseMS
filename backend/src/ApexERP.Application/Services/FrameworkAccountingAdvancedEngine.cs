@@ -19,11 +19,11 @@ public sealed record GrantAccountingInput(
 public sealed record FxAccountingInput(
     string Currency, string FunctionalCurrency, string PresentationCurrency,
     string ItemType, decimal ForeignCurrencyAmount, decimal FunctionalCarryingAmount,
-    decimal TransactionDateRate, decimal ClosingRate, decimal HistoricalRate,
+    decimal TransactionDateRate, decimal ClosingRate, decimal OpeningRate, decimal HistoricalRate,
     decimal FairValueAtMeasurementDate, decimal FairValueDateRate,
     bool IsForeignOperation, decimal OpeningNetAssetsFunctional,
     decimal ClosingNetAssetsFunctional, decimal IncomeExpenseAtTransactionRates,
-    decimal OpeningCta, bool ExchangeabilityAssessmentComplete,
+    decimal OwnerTransactionsAtTransactionRates, decimal OpeningCta, bool ExchangeabilityAssessmentComplete,
     bool RateEstimationMethodApproved, string RateEvidenceReference);
 
 public sealed record HyperinflationIndexPoint(DateTime Date, decimal Index);
@@ -288,7 +288,7 @@ public static class FrameworkAccountingAdvancedEngine
         FrameworkAccountingPolicyRule rule, DateTime date, FxAccountingInput x)
     {
         ValidateCurrency(x.Currency); ValidateCurrency(x.FunctionalCurrency); ValidateCurrency(x.PresentationCurrency);
-        if (x.Currency == x.FunctionalCurrency || x.TransactionDateRate <= 0 || x.ClosingRate <= 0 ||
+        if (x.Currency == x.FunctionalCurrency || x.TransactionDateRate <= 0 || x.ClosingRate <= 0 || x.OpeningRate <= 0 ||
             x.HistoricalRate <= 0 || x.FairValueDateRate <= 0 || x.ForeignCurrencyAmount < 0 ||
             string.IsNullOrWhiteSpace(x.RateEvidenceReference))
             throw new InvalidOperationException("Foreign-currency accounting requires distinct currencies, positive evidenced rates and non-negative source balances.");
@@ -326,9 +326,12 @@ public static class FrameworkAccountingAdvancedEngine
             if (!x.IsForeignOperation || x.OpeningNetAssetsFunctional < 0 || x.ClosingNetAssetsFunctional < 0)
                 throw new InvalidOperationException("Foreign-operation translation requires a verified foreign-operation scope and non-negative net-asset source balances.");
             var closingTranslated = x.ClosingNetAssetsFunctional * x.ClosingRate;
-            var openingTranslated = x.OpeningNetAssetsFunctional * x.HistoricalRate;
-            cta = Math.Round(closingTranslated - openingTranslated - x.IncomeExpenseAtTransactionRates,
-                2, MidpointRounding.AwayFromZero) + x.OpeningCta;
+            var openingTranslated = x.OpeningNetAssetsFunctional * x.OpeningRate;
+            var ctaMovement = Math.Round(closingTranslated - openingTranslated -
+                x.IncomeExpenseAtTransactionRates - x.OwnerTransactionsAtTransactionRates,
+                2, MidpointRounding.AwayFromZero);
+            cta = x.OpeningCta + ctaMovement;
+            difference = ctaMovement;
             amount = Math.Round(closingTranslated, 2, MidpointRounding.AwayFromZero);
             basis = "Foreign operation assets and liabilities are translated at closing rates, income and expenses at transaction-date rates (or a valid approximation); resulting translation difference is accumulated in OCI/CTA subject to disposal and NCI allocation.";
             presentation = "Foreign-operation translation reserve in OCI/equity";
@@ -338,13 +341,15 @@ public static class FrameworkAccountingAdvancedEngine
         {
             standard = rule.StandardReference, edition = rule.StandardEdition, item,
             currencies = new { x.Currency, x.FunctionalCurrency, x.PresentationCurrency },
-            rates = new { x.TransactionDateRate, x.ClosingRate, x.HistoricalRate, x.FairValueDateRate,
+            rates = new { x.TransactionDateRate, x.ClosingRate, x.OpeningRate, x.HistoricalRate, x.FairValueDateRate,
                 evidence = x.RateEvidenceReference, x.ExchangeabilityAssessmentComplete, x.RateEstimationMethodApproved },
             foreignCurrencyAmount = x.ForeignCurrencyAmount, functionalCarryingAmount = x.FunctionalCarryingAmount,
             translatedAmount = amount, exchangeDifference = difference, cta,
             recognitionBasis = basis, presentation
         };
-        return Result(rule, date, true, difference, amount, 0, cta, difference, true, presentation, disclosure, []);
+        return Result(rule, date, true, item == "foreign-operation" ? 0m : difference, amount,
+            item == "foreign-operation" ? cta : 0m, item == "foreign-operation" ? difference : 0m,
+            difference, true, presentation, disclosure, []);
     }
 
     private static FrameworkAdvancedAccountingResult ExecuteHyperinflation(
