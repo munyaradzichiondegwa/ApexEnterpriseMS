@@ -437,4 +437,30 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                 input with { NewFrameworkOpeningEquity = 1200m }));
     }
 
+    [Fact]
+    public void Voluntary_accounting_policy_election_requires_permitted_option_and_consistent_application()
+    {
+        var rule = Policy("IFRS", "accounting-policies-estimates-errors",
+            "ifrs.policy-transition.controlled");
+        var preparer = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        var election = new AccountingPolicyElection("PPE-MEASUREMENT", "revaluation",
+            new[] { "cost", "revaluation" }, new DateTime(2026, 1, 1),
+            "IAS 16.29", "BOARD-POLICY-APPROVAL-2026", approver,
+            new DateTime(2026, 1, 15), true);
+        var input = new AccountingPolicyTransitionInput("change-policy",
+            "Voluntary change provides more reliable and relevant information.",
+            false, true, true, false, 1000m, 1020m, 200m, 205m, 250m, 255m,
+            "IAS16-COST", "IAS16-REVALUATION", new DateTime(2026, 1, 1),
+            "POLICY-ELECTION-MEMO", preparer, reviewer, approver,
+            new[] { election });
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.True(result.Complete);
+        Assert.Contains("PPE-MEASUREMENT", result.DisclosureScheduleJson);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+                input with { PolicyElections = new[] { election with { ConsistentlyApplied = false } } }));
+    }
+
 }
