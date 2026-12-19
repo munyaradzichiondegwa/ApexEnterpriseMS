@@ -160,4 +160,230 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             Assert.Contains("Unposted", result.Explanation, StringComparison.OrdinalIgnoreCase);
         }
     }
+
+    [PostgresFact]
+    public async Task Project_bridge_accepts_the_exact_original_posted_payroll_allocation_journal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedProjectPayrollAllocationAsync(db, JournalSource.Payroll, duplicate: false);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "Project", new DateTime(2026, 12, 31), scenario.ActorId);
+        Assert.Equal("Reconciled", result.Status);
+        Assert.Equal(100m, result.SubledgerTotal);
+        Assert.Equal(100m, result.GlTotal);
+        Assert.Equal(0m, result.Difference);
+    }
+
+    [PostgresFact]
+    public async Task Project_bridge_rejects_a_reference_only_or_duplicated_payroll_allocation_journal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedProjectPayrollAllocationAsync(db, JournalSource.Manual, duplicate: true);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "Project", new DateTime(2026, 12, 31), scenario.ActorId);
+        Assert.Equal("Unreconciled", result.Status);
+        Assert.Contains("original posted payroll journal", result.Explanation, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("exactly one original allocation journal", result.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
+    public async Task Grant_bridge_accepts_receipts_expenditure_recovery_and_exact_reversal_journals()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedGrantJournalChainAsync(db, corruptReversal: false);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "Grant", new DateTime(2026, 1, 31), scenario.ActorId);
+        Assert.Equal("Reconciled", result.Status);
+        Assert.Equal(0m, result.Difference);
+    }
+
+    [PostgresFact]
+    public async Task Grant_bridge_rejects_a_reversal_that_does_not_exactly_offset_its_original_journal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedGrantJournalChainAsync(db, corruptReversal: true);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "Grant", new DateTime(2026, 1, 31), scenario.ActorId);
+        Assert.Equal("Unreconciled", result.Status);
+        Assert.Contains("reversal source journals", result.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
+    public async Task Public_sector_bridge_accepts_a_contiguous_commitment_ledger_with_purchase_order_evidence()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedCommitmentLedgerAsync(db, sequence: 1, sourceReference: "PO-COMMITMENT-001");
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "PublicSector", new DateTime(2026, 1, 31), scenario.ActorId);
+        Assert.Equal("Reconciled", result.Status);
+    }
+
+    [PostgresFact]
+    public async Task Public_sector_bridge_rejects_a_commitment_ledger_with_a_sequence_gap_or_wrong_source()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedCommitmentLedgerAsync(db, sequence: 2, sourceReference: "UNRELATED-SOURCE");
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "PublicSector", new DateTime(2026, 1, 31), scenario.ActorId);
+        Assert.Equal("Unreconciled", result.Status);
+    }
+
+    private static ReconciliationService CreateReconciliationService(ApexERP.Infrastructure.Data.ApexErpDbContext context)
+    {
+        var audit = new AuditService(context);
+        var settings = new SettingsService(context);
+        var governance = new GovernanceService(context, audit, settings);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var manufacturing = new ManufacturingService(context, gl, audit);
+        return new ReconciliationService(context, gl, governance, settings, audit, manufacturing);
+    }
+
+    private static async Task<(Guid TenantId, Guid CompanyId, Guid ActorId)> SeedProjectPayrollAllocationAsync(
+        TestDb db, JournalSource source, bool duplicate)
+    {
+        var tenantId = Guid.NewGuid(); var companyId = Guid.NewGuid(); var actorId = Guid.NewGuid();
+        var roleId = Guid.NewGuid(); var projectId = Guid.NewGuid(); var employeeId = Guid.NewGuid();
+        var timesheetId = Guid.NewGuid(); var periodId = Guid.NewGuid();
+        var wipId = Guid.NewGuid(); var salaryId = Guid.NewGuid();
+        var journalId = Guid.NewGuid(); var duplicateJournalId = Guid.NewGuid();
+        await using var seed = db.NewContext(null);
+        seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Project payroll tenant" });
+        seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Project payroll company",
+            BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
+        seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager", PermissionsJson = "[]" });
+        seed.Users.Add(new User { Id = actorId, CompanyId = companyId, RoleId = roleId,
+            Email = $"project-{actorId:N}@example.test", PasswordHash = "test-hash",
+            FirstName = "Project", LastName = "Manager", IsActive = true });
+        seed.Employees.Add(new Employee { Id = employeeId, CompanyId = companyId, EmployeeNo = "EMP-RECON",
+            FirstName = "Project", LastName = "Worker", StartDate = new DateTime(2025, 1, 1),
+            BasicSalary = 1000m, Currency = "USD" });
+        seed.Projects.Add(new Project { Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-RECON",
+            Name = "Payroll allocation reconciliation", ManagerId = actorId,
+            StartDate = new DateTime(2026, 1, 1), Budget = 1000m, Status = ProjectStatus.Active });
+        seed.Timesheets.Add(new Timesheet { Id = timesheetId, CompanyId = companyId, EmployeeId = employeeId,
+            ProjectId = projectId, Date = new DateTime(2026, 1, 15), Hours = 8m,
+            IsApproved = true, ApprovedBy = actorId, CreatedBy = Guid.NewGuid() });
+        seed.AccountingPeriods.Add(new AccountingPeriod { Id = periodId, CompanyId = companyId,
+            Year = 2026, PeriodNo = 1, StartDate = new DateTime(2026, 1, 1),
+            EndDate = new DateTime(2026, 1, 31), Status = PeriodStatus.Open });
+        seed.GlAccounts.AddRange(
+            new GlAccount { Id = wipId, CompanyId = companyId, Code = "1450", Name = "Project WIP",
+                Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+            new GlAccount { Id = salaryId, CompanyId = companyId, Code = "6100", Name = "Salary expense",
+                Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+        seed.CompanySettings.Add(new CompanySetting { CompanyId = companyId,
+            Key = "inventory.accounting.wipAccountId", Value = wipId.ToString("D") });
+        void AddAllocation(Guid id, string entryNo) => seed.JournalEntries.Add(new JournalEntry
+        {
+            Id = id, CompanyId = companyId, PeriodId = periodId, EntryNo = entryNo,
+            EntryDate = new DateTime(2026, 1, 15), Source = source,
+            Reference = $"PROJECT-LABOUR-{timesheetId:N}", Status = JournalStatus.Posted,
+            Lines = new List<JournalLine>
+            {
+                new JournalLine { GlAccountId = wipId, Debit = 100m, Currency = "USD", ExchangeRate = 1m,
+                    BaseDebit = 100m, ProjectId = projectId,
+                    Narrative = "Capitalise approved project timesheet labour into WIP" },
+                new JournalLine { GlAccountId = salaryId, Credit = 100m, Currency = "USD", ExchangeRate = 1m,
+                    BaseCredit = 100m, Narrative = "Project labour allocation - salary reclassification" }
+            }
+        });
+        AddAllocation(journalId, "PROJECT-ALLOC-001");
+        if (duplicate) AddAllocation(duplicateJournalId, "PROJECT-ALLOC-002");
+        await seed.SaveChangesAsync();
+        return (tenantId, companyId, actorId);
+    }
+
+    private static async Task<(Guid TenantId, Guid CompanyId, Guid ActorId)> SeedGrantJournalChainAsync(
+        TestDb db, bool corruptReversal)
+    {
+        var tenantId = Guid.NewGuid(); var companyId = Guid.NewGuid(); var actorId = Guid.NewGuid();
+        var donorId = Guid.NewGuid(); var grantId = Guid.NewGuid();
+        var bankId = Guid.NewGuid(); var expenseId = Guid.NewGuid();
+        var payableId = Guid.NewGuid(); var incomeId = Guid.NewGuid();
+        var originalId = Guid.NewGuid(); var reversalId = Guid.NewGuid();
+        await using var seed = db.NewContext(null);
+        seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Grant journal tenant" });
+        seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Grant journal company",
+            BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
+        seed.Customers.Add(new Customer { Id = donorId, CompanyId = companyId, Code = "DONOR-RECON",
+            Name = "Donor", Currency = "USD", IsActive = true });
+        seed.Grants.Add(new Grant { Id = grantId, CompanyId = companyId, GrantNo = "GR-RECON",
+            Title = "Grant journal chain", DonorCustomerId = donorId, AwardAmount = 1000m,
+            Currency = "USD", StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31),
+            IndirectCostRatePct = 10m, RestrictionsJson = "{}", EnforceRestriction = true, Status = GrantStatus.Active });
+        seed.GlAccounts.AddRange(
+            new GlAccount { Id = bankId, CompanyId = companyId, Code = "1000", Name = "Grant bank",
+                Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true },
+            new GlAccount { Id = expenseId, CompanyId = companyId, Code = "6100", Name = "Grant expense",
+                Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+            new GlAccount { Id = payableId, CompanyId = companyId, Code = "2100", Name = "Grant payable",
+                Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
+            new GlAccount { Id = incomeId, CompanyId = companyId, Code = "4100", Name = "Recovery income",
+                Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true });
+        seed.GrantBudgetLines.Add(new GrantBudgetLine { Id = Guid.NewGuid(), GrantId = grantId,
+            GlAccountId = expenseId, PeriodYear = 2026, BudgetAmount = 1000m });
+        JournalEntry MakeJournal(string entryNo, string reference, JournalStatus status,
+            Guid debitAccount, Guid creditAccount, decimal amount, Guid? reversalOf = null) => new()
+        {
+            CompanyId = companyId, EntryNo = entryNo, Reference = reference,
+            EntryDate = new DateTime(2026, 1, 15), Source = JournalSource.Manual,
+            Status = status, ReversalOfId = reversalOf,
+            Lines = new List<JournalLine>
+            {
+                new JournalLine { GlAccountId = debitAccount, GrantId = grantId, Debit = amount,
+                    Currency = "USD", ExchangeRate = 1m, BaseDebit = amount, Narrative = entryNo + " debit" },
+                new JournalLine { GlAccountId = creditAccount, GrantId = grantId, Credit = amount,
+                    Currency = "USD", ExchangeRate = 1m, BaseCredit = amount, Narrative = entryNo + " credit" }
+            }
+        };
+        seed.JournalEntries.AddRange(
+            MakeJournal("GRANT-RECEIPT", "GRANT-RECEIPT-001", JournalStatus.Posted, bankId, payableId, 100m),
+            MakeJournal("GRANT-EXPENDITURE", "GRANT-EXPENDITURE-001", JournalStatus.Posted, expenseId, payableId, 50m),
+            MakeJournal("GRANT-RECOVERY", $"GRANT-RECOVERY-{grantId:N}-202601", JournalStatus.Posted, expenseId, incomeId, 5m),
+            MakeJournal("GRANT-ORIGINAL-REVERSAL", "GRANT-EXPENDITURE-REVERSAL", JournalStatus.Reversed,
+                expenseId, payableId, 10m));
+        var original = await seed.JournalEntries.SingleAsync(x => x.EntryNo == "GRANT-ORIGINAL-REVERSAL");
+        seed.JournalEntries.Add(MakeJournal("GRANT-REVERSAL", "GRANT-EXPENDITURE-REVERSAL",
+            JournalStatus.Posted, payableId, expenseId, corruptReversal ? 9m : 10m, original.Id));
+        await seed.SaveChangesAsync();
+        return (tenantId, companyId, actorId);
+    }
+
+    private static async Task<(Guid TenantId, Guid CompanyId, Guid ActorId)> SeedCommitmentLedgerAsync(
+        TestDb db, long sequence, string sourceReference)
+    {
+        var tenantId = Guid.NewGuid(); var companyId = Guid.NewGuid(); var actorId = Guid.NewGuid();
+        var vendorId = Guid.NewGuid(); var fundCentreId = Guid.NewGuid();
+        var purchaseOrderId = Guid.NewGuid(); var commitmentId = Guid.NewGuid();
+        await using var seed = db.NewContext(null);
+        seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Commitment ledger tenant" });
+        seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Commitment ledger company",
+            BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
+        seed.Vendors.Add(new Vendor { Id = vendorId, CompanyId = companyId, Code = "V-RECON",
+            Name = "Commitment supplier" });
+        seed.FundCentres.Add(new FundCentre { Id = fundCentreId, CompanyId = companyId,
+            Code = "VOTE-RECON", Name = "Commitment vote", Level = FundCentreLevel.Vote,
+            FinancialYear = 2026, AppropriationAmount = 1000m });
+        seed.PurchaseOrders.Add(new PurchaseOrder { Id = purchaseOrderId, CompanyId = companyId,
+            VendorId = vendorId, PoNo = "PO-COMMITMENT-001", IssueDate = new DateTime(2026, 1, 1),
+            Status = PurchaseOrderStatus.Approved, Total = 100m, Currency = "USD", FundCentreId = fundCentreId });
+        seed.Commitments.Add(new Commitment { Id = commitmentId, CompanyId = companyId,
+            FundCentreId = fundCentreId, PurchaseOrderId = purchaseOrderId, Amount = 100m,
+            RealisedAmount = 0m, Status = CommitmentStatus.Active, CommittedDate = new DateTime(2026, 1, 1) });
+        seed.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
+        {
+            CompanyId = companyId, CommitmentId = commitmentId, Sequence = sequence,
+            EventType = "Created", AmountDelta = 100m, RealisedAmountDelta = 0m,
+            OutstandingAmount = 100m, Reason = "Approved PO commitment",
+            SourceReference = sourceReference, ActorId = actorId, OccurredAtUtc = new DateTime(2026, 1, 1)
+        });
+        await seed.SaveChangesAsync();
+        return (tenantId, companyId, actorId);
+    }
 }
