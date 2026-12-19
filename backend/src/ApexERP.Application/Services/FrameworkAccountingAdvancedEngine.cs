@@ -1116,6 +1116,7 @@ public static class FrameworkAccountingAdvancedEngine
             !allowedAdjustmentTypes.Contains(a.AdjustmentType) ||
             a.AccountNature is not ("asset" or "liability" or "equity") ||
             string.IsNullOrWhiteSpace(a.ExemptionOrRequirementReference) ||
+            !requiredCodes.Contains(a.ExemptionOrRequirementReference, StringComparer.Ordinal) ||
             string.IsNullOrWhiteSpace(a.ExemptionRationale) ||
             string.IsNullOrWhiteSpace(a.EvidenceReference) || !a.IndependentlyApproved))
             throw new InvalidOperationException("Every opening adjustment requires a supported adjustment type and account nature, standard/exemption reference, rationale, evidence and independent approval.");
