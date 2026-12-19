@@ -1013,3 +1013,11 @@ The new tests and query changes require exact-head backend/PostgreSQL, frontend 
 - Group segment note extraction now surfaces unassigned and cross-company cost-centre lines as exceptions instead of silently dropping them.
 - Management actuals now expose journal-source amounts and counts at account and monthly levels, with reconciliation assertions against the account totals.
 - Exact-head verification remains required. Previous backend run failed one new fixture test (986 passed); frontend and migration jobs passed on that earlier head. No merge or deployment authorized by this evidence. Framework disclosure completeness, remaining bridge evidence, consolidated policy and approved-budget integration remain open.
+
+
+## Management dashboard integration regression and exact-head verification — 19 December 2026
+
+- Browser acceptance now exercises the integrated `POST /reports/management-dashboard` contract rather than the retired standalone scenario endpoint. The mocked response carries the dashboard envelope and nested scenario analysis, and the test asserts the actual endpoint and scope payload.
+- Dashboard request composition keeps budget populations independent from the scenario baseline. A single explicit grant or project selector can supply the scenario primary scope when the body has none; multiple grant/project budget selectors require an explicit primary scenario scope. Conflicting implicit primary dimensions fail closed before service execution.
+- Exact-head CI on `99b01b2a42e141ec410b623111ea6e4318a911e9` passed all three jobs: backend build and unit/PostgreSQL integration tests; frontend typecheck, unit tests, production build, dependency audits and IFRS 18 browser workflow/permission tests; migration drift, clean-install lifecycle, idempotent hardening, least-privilege runtime/RLS, backup/restore and recovery checks.
+- This closes the regression and verification gate for this increment only. It does not certify complete framework-specific disclosures, all source-to-ledger lifecycle bridges, group elimination/accounting-policy completeness, valid multi-budget positive-path integration, or independent accounting review. Those remain explicit engineering and release gates.
