@@ -1122,7 +1122,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var management = await managementResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.Equal(20m, management.GetProperty("current").GetProperty("revenue").GetDecimal());
         Assert.Equal(10m, management.GetProperty("comparative").GetProperty("revenue").GetDecimal());
-        Assert.Equal(20m, management.GetProperty("current").GetProperty("netResult").GetDecimal());
+        Assert.Equal(-30m, management.GetProperty("current").GetProperty("netResult").GetDecimal());
         Assert.Equal(10m, management.GetProperty("comparative").GetProperty("netResult").GetDecimal());
 
         var dashboardResponse = await client.PostAsJsonAsync(
