@@ -12,6 +12,8 @@ public sealed record EmployeeBenefitMaturityBand(
     string EvidenceReference);
 public sealed record EmployeeBenefitPlanAssetClass(
     string AssetClass, decimal FairValue, string ValuationBasis, string EvidenceReference);
+public sealed record EmployeeBenefitProjectedBenefitCashFlow(
+    DateTime PaymentDate, decimal ExpectedBenefitPayment, decimal DiscountRate, string EvidenceReference);
 
 public sealed record FrameworkAccountingEngineInput(
     decimal Cost,
@@ -140,7 +142,8 @@ public sealed record FrameworkAccountingEngineInput(
     string? EmployeeBenefitRiskNarrative = null,
     string? EmployeeBenefitAssetLiabilityMatchingStrategy = null,
     string? EmployeeBenefitFutureCashFlowEvidenceReference = null,
-    string? EmployeeBenefitTerminationDiscountRateEvidenceReference = null);
+    string? EmployeeBenefitTerminationDiscountRateEvidenceReference = null,
+    IReadOnlyList<EmployeeBenefitProjectedBenefitCashFlow>? EmployeeBenefitProjectedBenefitCashFlows = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -780,6 +783,23 @@ public static class FrameworkAccountingTreatmentEngine
                 var expectedMethod = rule.FrameworkCode == "US_GAAP" ? "projected-benefit-obligation" : "projected-unit-credit";
                 if (!string.Equals(input.EmployeeBenefitActuarialValuationMethod, expectedMethod, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"The selected framework requires the approved actuarial method {expectedMethod}.");
+                var projectedBenefitCashFlows = input.EmployeeBenefitProjectedBenefitCashFlows ??
+                    Array.Empty<EmployeeBenefitProjectedBenefitCashFlow>();
+                if (projectedBenefitCashFlows.Count < 2 ||
+                    projectedBenefitCashFlows.Any(flow => flow.PaymentDate.Date <= input.EmployeeBenefitActuarialValuationDate.Value.Date ||
+                        flow.ExpectedBenefitPayment <= 0m || flow.DiscountRate <= -1m ||
+                        string.IsNullOrWhiteSpace(flow.EvidenceReference)) ||
+                    projectedBenefitCashFlows.GroupBy(flow => flow.PaymentDate.Date).Any(group => group.Count() > 1))
+                    throw new InvalidOperationException("Defined-benefit measurement requires a complete, dated projected-benefit cash-flow schedule with positive payments, evidenced discount rates and unique payment dates.");
+                var projectedBenefitPresentValue = projectedBenefitCashFlows.Sum(flow =>
+                {
+                    var years = (flow.PaymentDate.Date - input.EmployeeBenefitActuarialValuationDate.Value.Date).TotalDays / 365d;
+                    return (decimal)((double)flow.ExpectedBenefitPayment /
+                        Math.Pow(1d + (double)flow.DiscountRate, years));
+                });
+                if (Math.Round(projectedBenefitPresentValue, scale, MidpointRounding.AwayFromZero) !=
+                    Math.Round(input.EmployeeBenefitDefinedBenefitObligation.Value, scale, MidpointRounding.AwayFromZero))
+                    throw new InvalidOperationException("The independently evidenced projected-benefit cash-flow present value does not reconcile to the actuarially reported defined-benefit obligation.");
                 var requiredRollforwardValues = new[]
                 {
                     input.EmployeeBenefitOpeningObligation, input.EmployeeBenefitOpeningPlanAssets,
@@ -940,6 +960,7 @@ public static class FrameworkAccountingTreatmentEngine
                     topic = "employee-benefits", category,
                     currency = input.Currency.Trim().ToUpperInvariant(),
                     actuarialValuation = new { reference = input.EmployeeBenefitActuarialValuationReference,
+                        projectedBenefitCashFlows, projectedBenefitPresentValue,
                         obligationRollforwardEvidenceReference = input.EmployeeBenefitObligationRollforwardEvidenceReference,
                         planAssetsRollforwardEvidenceReference = input.EmployeeBenefitPlanAssetsRollforwardEvidenceReference,
                         netInterestEvidenceReference = input.EmployeeBenefitNetInterestEvidenceReference,
