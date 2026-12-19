@@ -674,6 +674,12 @@ namespace ApexERP.Application.Services
                         // A currently reversed payroll source remains in historical balances
                         // until its exact posted compensating journal's effective date.
                         var sourceJournal = payrollJournalsById[journalId];
+                        if (sourceJournal.EntryDate.Year != payrollRun.PeriodYear ||
+                            sourceJournal.EntryDate.Month != payrollRun.PeriodMonth ||
+                            sourceJournal.Reference is null ||
+                            Math.Abs(sourceJournal.Lines.Sum(line => line.BaseDebit) -
+                                sourceJournal.Lines.Sum(line => line.BaseCredit)) > Tolerance)
+                            hasBlockingExceptions = true;
                         if (sourceJournal.Status == JournalStatus.Reversed)
                         {
                             if (!payrollReversalsByOriginal.TryGetValue(journalId, out var reversals) ||
@@ -703,7 +709,8 @@ namespace ApexERP.Application.Services
                                         pair.First.FundCentreId == pair.Second.FundCentreId &&
                                         pair.First.GrantId == pair.Second.GrantId &&
                                         pair.First.ProjectId == pair.Second.ProjectId &&
-                                        pair.First.TaxCodeId == pair.Second.TaxCodeId);
+                                        pair.First.TaxCodeId == pair.Second.TaxCodeId &&
+                                        pair.First.Narrative == pair.Second.Narrative);
                                 if (!exactReversal)
                                     hasBlockingExceptions = true;
                                 else if (reversal.EntryDate < endExclusive)
