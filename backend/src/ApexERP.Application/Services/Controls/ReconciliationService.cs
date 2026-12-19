@@ -638,7 +638,7 @@ namespace ApexERP.Application.Services
                             account.CompanyId == companyId && grantAccountIds.Contains(account.Id))
                             .ToDictionaryAsync(account => account.Id, ct);
                     var invalidGrantSourceJournals = grantJournals
-                        .Where(journal => journal.Reference != null &&
+                        .Where(journal => !journal.ReversalOfId.HasValue && journal.Reference != null &&
                             (journal.Reference.StartsWith("GRANT-RECEIPT-", StringComparison.Ordinal) ||
                              journal.Reference.StartsWith("GRANT-RECOVERY-", StringComparison.Ordinal)))
                         .GroupBy(journal => journal.Reference!, StringComparer.Ordinal)
