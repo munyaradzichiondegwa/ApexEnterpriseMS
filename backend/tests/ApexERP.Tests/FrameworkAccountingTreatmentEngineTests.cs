@@ -386,7 +386,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         var result = FrameworkAccountingTreatmentEngine.Execute(
             Policy(framework, "employee-benefits", treatmentCode), new DateTime(2026, 12, 31),
             new FrameworkAccountingEngineInput(0m, "USD",
-                EmployeeBenefitServiceRendered: true, EmployeeBenefitCategory: "defined-contribution",
+                EmployeeBenefitServiceRendered: true, EmployeeBenefitServiceEvidenceReference: "PAYROLL-SERVICE-2026-12", EmployeeBenefitCategory: "defined-contribution",
                 EmployeeBenefitContribution: 125m));
         Assert.True(result.Recognised);
         Assert.Equal(125m, result.RecognisedAmount);
@@ -404,11 +404,11 @@ public sealed class FrameworkAccountingTreatmentEngineTests
     {
         var policy = Policy(framework, "employee-benefits", treatmentCode);
         var common = new FrameworkAccountingEngineInput(0m, "USD",
-            EmployeeBenefitServiceRendered: true, EmployeeBenefitCategory: "defined-benefit",
+            EmployeeBenefitServiceRendered: true, EmployeeBenefitServiceEvidenceReference: "PAYROLL-SERVICE-2026-12", EmployeeBenefitCategory: "defined-benefit",
             EmployeeBenefitDefinedBenefitObligation: 1200m, EmployeeBenefitPlanAssets: 900m,
             EmployeeBenefitCurrentServiceCost: 100m, EmployeeBenefitDiscountRate: 0.08m,
             EmployeeBenefitActuarialValuationReference: "ACT-VAL-2026-001",
-            EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 1),
+            EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 1), EmployeeBenefitActuarialRollForwardEvidenceReference: "ACTUARIAL-ROLL-FORWARD-2026-12",
             EmployeeBenefitNetInterest: 20m, EmployeeBenefitRemeasurement: -15m,
             EmployeeBenefitInterestCost: 70m, EmployeeBenefitExpectedReturnOnPlanAssets: 50m,
             EmployeeBenefitPriorServiceCostAmortisation: 5m,
@@ -436,12 +436,12 @@ public sealed class FrameworkAccountingTreatmentEngineTests
     {
         var policy = Policy("IFRS", "employee-benefits", "ifrs.employee-benefits.ias19");
         var input = new FrameworkAccountingEngineInput(0m, "USD",
-            EmployeeBenefitServiceRendered: true, EmployeeBenefitCategory: "defined-benefit",
+            EmployeeBenefitServiceRendered: true, EmployeeBenefitServiceEvidenceReference: "PAYROLL-SERVICE-2026-12", EmployeeBenefitCategory: "defined-benefit",
             EmployeeBenefitDefinedBenefitObligation: 800m, EmployeeBenefitPlanAssets: 1000m,
             EmployeeBenefitCurrentServiceCost: 50m, EmployeeBenefitNetInterest: 10m,
             EmployeeBenefitRemeasurement: 5m, EmployeeBenefitDiscountRate: 0.07m,
             EmployeeBenefitActuarialValuationReference: "ACT-VAL-SURPLUS",
-            EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 1),
+            EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 1), EmployeeBenefitActuarialRollForwardEvidenceReference: "ACTUARIAL-ROLL-FORWARD-2026-12",
             EmployeeBenefitActuarialValuationMethod: "projected-unit-credit",
             EmployeeBenefitActuaryName: "Independent Actuary", EmployeeBenefitActuaryCredential: "ACT-REG-001",
             EmployeeBenefitMortalityAssumptionReference: "MORTALITY-2026",
@@ -460,7 +460,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
     {
         var policy = Policy("IFRS", "employee-benefits", "ifrs.employee-benefits.ias19");
         var input = new FrameworkAccountingEngineInput(0m, "USD",
-            EmployeeBenefitServiceRendered: true, EmployeeBenefitCategory: "short-term",
+            EmployeeBenefitServiceRendered: true, EmployeeBenefitServiceEvidenceReference: "PAYROLL-SERVICE-2026-12", EmployeeBenefitEstimateEvidenceReference: "BENEFIT-ESTIMATE-2026-12", EmployeeBenefitCategory: "short-term",
             EmployeeBenefitShortTermAmount: 450m, EmployeeBenefitShortTermSettlementMonths: 6);
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
         Assert.Equal(450m, result.MeasuredCarryingAmount);
@@ -474,12 +474,12 @@ public sealed class FrameworkAccountingTreatmentEngineTests
     {
         var policy = Policy("IFRS", "employee-benefits", "ifrs.employee-benefits.ias19");
         var input = new FrameworkAccountingEngineInput(0m, "USD",
-            EmployeeBenefitServiceRendered: true, EmployeeBenefitCategory: "other-long-term",
+            EmployeeBenefitServiceRendered: true, EmployeeBenefitServiceEvidenceReference: "PAYROLL-SERVICE-2026-12", EmployeeBenefitCategory: "other-long-term",
             EmployeeBenefitDefinedBenefitObligation: 500m, EmployeeBenefitPlanAssets: 0m,
             EmployeeBenefitCurrentServiceCost: 40m, EmployeeBenefitNetInterest: 10m,
             EmployeeBenefitRemeasurement: -5m, EmployeeBenefitDiscountRate: 0.07m,
             EmployeeBenefitActuarialValuationReference: "ACT-OTHER-LONG-TERM",
-            EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 1),
+            EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 1), EmployeeBenefitActuarialRollForwardEvidenceReference: "ACTUARIAL-ROLL-FORWARD-2026-12",
             EmployeeBenefitActuarialValuationMethod: "projected-unit-credit",
             EmployeeBenefitActuaryName: "Independent Actuary", EmployeeBenefitActuaryCredential: "ACT-REG-001",
             EmployeeBenefitMortalityAssumptionReference: "MORTALITY-2026",
@@ -497,7 +497,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         var policy = Policy("IFRS", "employee-benefits", "ifrs.employee-benefits.ias19");
         var input = new FrameworkAccountingEngineInput(0m, "USD",
             EmployeeBenefitServiceRendered: false, EmployeeBenefitCategory: "termination",
-            EmployeeBenefitTerminationAmount: 750m, EmployeeBenefitTerminationSettlementMonths: 6);
+            EmployeeBenefitTerminationAmount: 750m, EmployeeBenefitTerminationSettlementMonths: 6, EmployeeBenefitTerminationEvidenceReference: "TERMINATION-OFFER-2026-12");
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input));
         var recognised = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
@@ -513,6 +513,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         var input = new FrameworkAccountingEngineInput(0m, "USD",
             EmployeeBenefitServiceRendered: false, EmployeeBenefitCategory: "termination",
             EmployeeBenefitTerminationAmount: 121m, EmployeeBenefitTerminationSettlementMonths: 24,
+            EmployeeBenefitTerminationEvidenceReference: "TERMINATION-OFFER-2026-12",
             EmployeeBenefitDiscountRate: 0.10m, EmployeeBenefitTerminationOfferIrrevocable: true);
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
         Assert.Equal(100m, result.RecognisedAmount);
@@ -524,8 +525,9 @@ public sealed class FrameworkAccountingTreatmentEngineTests
     {
         var policy = Policy("IFRS", "employee-benefits", "ifrs.employee-benefits.ias19");
         var input = new FrameworkAccountingEngineInput(0m, "USD",
-            EmployeeBenefitServiceRendered: true, EmployeeBenefitCategory: "short-term",
-            EmployeeBenefitShortTermAmount: 450m, EmployeeBenefitShortTermSettlementMonths: 13);
+            EmployeeBenefitServiceRendered: true, EmployeeBenefitServiceEvidenceReference: "PAYROLL-SERVICE-2026-12", EmployeeBenefitEstimateEvidenceReference: "BENEFIT-ESTIMATE-2026-12", EmployeeBenefitCategory: "short-term",
+            EmployeeBenefitShortTermAmount: 450m, EmployeeBenefitShortTermSettlementMonths: 13,
+            EmployeeBenefitEstimateEvidenceReference: "BENEFIT-ESTIMATE-2026-12");
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input));
     }
