@@ -439,11 +439,41 @@ public sealed class GroupFinancialStatementPackService
             case "FINANCIAL-INSTRUMENTS-RISK":
             case "IFRS-7-9-FINANCIAL-INSTRUMENTS":
             case "IPSAS-41-FINANCIAL-INSTRUMENTS":
-                return (0, "Trade ageing is available in the entity notes, but instrument classification, expected credit loss and liquidity/market-risk schedules are not yet linked to this disclosure.");
+                var receivableAgeingRows = CountEvidenceRows(notes.TradeReceivablesAgeing);
+                var payableAgeingRows = CountEvidenceRows(notes.TradePayablesAgeing);
+                var ageingRows = receivableAgeingRows + payableAgeingRows;
+                return (ageingRows, ageingRows == 0
+                    ? "No trade receivables or payables ageing rows were available at the reporting date; classification, expected credit loss and liquidity/market-risk evidence remains outstanding."
+                    : $"Derived supporting evidence includes {receivableAgeingRows} receivables-ageing row(s) and {payableAgeingRows} payables-ageing row(s). Ageing is not an expected-credit-loss model and does not establish instrument classification, maturity analysis, concentration or market-risk completeness.");
+            case "IFRS-16-LEASES":
+            case "IPSAS-43-LEASES":
+                return (0, "No period-end lease liability, right-of-use asset or lease maturity schedule is linked to this notes source model; do not infer lease completeness from GL balances.");
+            case "IAS-12-INCOME-TAX":
+                return (0, "No current/deferred income-tax reconciliation or temporary-difference schedule is linked to this notes source model; tax-return and GL evidence require separate reconciliation.");
+            case "IAS-19-EMPLOYEE-BENEFITS":
+            case "IPSAS-39-EMPLOYEE-BENEFITS":
+                return (0, "No defined-benefit obligation, plan-asset or actuarial sensitivity schedule is linked to this notes source model; payroll totals alone are not an actuarial valuation.");
+            case "US-GAAP-606-842-REVENUE-LEASES":
+                return (notes.SegmentReporting.Count,
+                    notes.SegmentReporting.Count == 0
+                        ? "No customer-contract disaggregation schedule is available; ASC 842 lease maturity and expense schedules are also not linked."
+                        : "Segment revenue is supporting evidence only; ASC 606 contract disaggregation and ASC 842 lease maturity/expense schedules require separate source evidence.");
+            case "US-GAAP-740-715-TAX-BENEFITS":
+                return (0, "No ASC 740 deferred-tax/uncertain-tax-position or ASC 715 benefit-obligation/actuarial schedule is linked to this notes source model.");
+            case "US-GAAP-820-850-FAIRVALUE-RELATEDPARTY":
+                return (notes.RelatedPartyTransactions.Count,
+                    notes.RelatedPartyTransactions.Count == 0
+                        ? "No linked intercompany related-party schedule is available; external related parties and fair-value hierarchy measurements require separate assessment."
+                        : "Linked intercompany transactions support related-party disclosure only; external related parties and ASC 820 valuation hierarchy evidence remain separate requirements.");
             default:
                 return (0, "No structured source schedule is linked to this disclosure topic; preparer evidence and applicability assessment are required.");
         }
     }
+
+    private static int CountEvidenceRows(object? source) =>
+        source is System.Collections.IEnumerable rows
+            ? rows.Cast<object>().Count()
+            : 0;
 
     private async Task<GroupChangesInEquityResult> BuildChangesInEquityAsync(
         DateTime periodStart, DateTime periodEnd, ConsolidationResult opening, ConsolidationResult closing,
