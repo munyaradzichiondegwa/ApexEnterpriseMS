@@ -45,6 +45,7 @@ namespace ApexERP.API.Controllers
         string RevisedAssessment, string RevisedAction, IReadOnlyList<string> RemediationEvidence,
         DateTime RevisedDueDate);
     public sealed record ResolveGroupPolicyDifferenceRequest(IReadOnlyList<string> ResolutionEvidence);
+    public sealed record CalculateIfrs9EclScheduleRequest(string JurisdictionCode, string FrameworkCode, DateTime AsOfDate);
 
 
     public sealed record ApproveManagementPerformanceMeasureRequest(
@@ -880,6 +881,49 @@ namespace ApexERP.API.Controllers
             try { return Ok(await _frameworkAccountingRules.ResolveGroupPolicyDifferenceCaseAsync(
                 CompanyId, caseId, UserId, request.ResolutionEvidence, ct)); }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("framework-source-schedules/ifrs9-ecl")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> CalculateIfrs9ExpectedCreditLossSchedule(
+            [FromBody] CalculateIfrs9EclScheduleRequest request, CancellationToken ct)
+        {
+            if (!string.Equals(request.FrameworkCode, "IFRS", StringComparison.OrdinalIgnoreCase))
+                return BadRequest(new { error = "The IFRS 9 simplified-approach provision matrix is available only for entities configured under IFRS; other frameworks require their own approved credit-loss method." });
+            try
+            {
+                var policies = await _frameworkAccountingRules.ListAsync(
+                    CompanyId, request.JurisdictionCode, request.FrameworkCode, "financial-instruments", ct);
+                var policy = policies.Where(x => x.Status == "Published" && x.ApprovedBy.HasValue &&
+                        x.ApprovedAt.HasValue && x.PublishedAt.HasValue &&
+                        x.EffectiveFrom.Date <= request.AsOfDate.Date &&
+                        (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= request.AsOfDate.Date) &&
+                        FrameworkSourceScheduleEngine.IsSupported(x.FrameworkCode, "financial-instruments",
+                            x.ExecutableTreatmentCode ?? string.Empty))
+                    .OrderByDescending(x => x.IsLocalOverride).ThenByDescending(x => x.EffectiveFrom)
+                    .ThenByDescending(x => x.Version).FirstOrDefault();
+                if (policy == null || string.IsNullOrWhiteSpace(policy.TreatmentParametersJson))
+                    return Conflict(new { error = "No published, approved and effective IFRS 9 ECL policy with a versioned provision-matrix scenario set is configured." });
+                var parameters = JsonSerializer.Deserialize<EclPolicyTreatmentParameters>(
+                    policy.TreatmentParametersJson, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                if (parameters?.Scenarios == null)
+                    return Conflict(new { error = "The approved ECL policy does not contain a valid scenario matrix." });
+                var result = await _notes.CalculateReceivableExpectedCreditLossAsync(
+                    CompanyId, policy.RuleId, request.AsOfDate, parameters.Scenarios, ct);
+                return Ok(new
+                {
+                    policy.RuleId, policy.Version, policy.StandardReference, policy.EffectiveFrom,
+                    policy.EffectiveTo, asOfDate = request.AsOfDate.Date, result.GrossExposure,
+                    result.Scenarios, result.WeightedExpectedCreditLoss, result.CoveragePercent,
+                    result.MeasurementBasis, sourceEvidence = new[]
+                    {
+                        $"AR-AGEING:{CompanyId:N}:{request.AsOfDate:yyyyMMdd}",
+                        $"AR-OPEN-INVOICE-SUBLEDGER:{CompanyId:N}:{request.AsOfDate:yyyyMMdd}"
+                    }
+                });
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+            catch (JsonException) { return Conflict(new { error = "The approved ECL treatment parameters are malformed." }); }
         }
 
         [HttpPost("framework-accounting-policies/execute")]
