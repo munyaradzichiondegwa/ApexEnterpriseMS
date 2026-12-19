@@ -13,7 +13,7 @@ const AREAS = ["AP", "AR", "Inventory", "FixedAssets", "Payroll", "PayrollStatut
 export default function ReconciliationPage() {
   return (
     <AppShell>
-      <PageHeader title="Sub-ledger to General Ledger reconciliation" subtitle="Cross-module control for AP, AR, inventory, fixed assets, payroll, PAYE/NSSA/AIDS Levy, bank and invoice VAT/WHT balances against their General Ledger control accounts. Differences must be explained and independently signed off." />
+      <PageHeader title="Sub-ledger to General Ledger reconciliation" subtitle="Cross-module control for AP, AR, inventory, fixed assets, payroll and PAYE/NSSA; project costs and WIP; grant receipts and expenditure; public-sector fund-centre actuals and commitments; bank and VAT/WHT balances against the General Ledger. Differences must be explained and independently signed off." />
       <SubLedgers />
     </AppShell>
   );
