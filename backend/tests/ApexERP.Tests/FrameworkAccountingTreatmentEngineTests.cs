@@ -856,7 +856,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
 
         Assert.False(result.Recognised);
         Assert.Equal(0m, result.MeasuredCarryingAmount);
-        Assert.Contains("\\"recognised\\":false", result.DisclosureScheduleJson);
+        Assert.Contains("\"recognised\":false", result.DisclosureScheduleJson);
     }
 
     [Theory]
