@@ -958,13 +958,13 @@ public static class FrameworkAccountingAdvancedEngine
             string.IsNullOrWhiteSpace(x.MainBusinessActivityAssessmentEvidenceReference) ||
             mainBusinessActivities.Any(activity => !allowedMainActivities.Contains(activity.ActivityType) ||
                 activity.EffectiveFrom.Date > x.FirstApplicationPeriodStart.Date ||
-                activity.EffectiveTo.HasValue && (activity.EffectiveTo.Value.Date < x.FirstApplicationPeriodStart.Date ||
+                activity.EffectiveTo.HasValue && (activity.EffectiveTo.Value.Date < x.FirstApplicationPeriodEnd.Date ||
                     activity.EffectiveTo.Value.Date < activity.EffectiveFrom.Date) ||
                 string.IsNullOrWhiteSpace(activity.JudgementReference) ||
                 string.IsNullOrWhiteSpace(activity.EvidenceReference) ||
                 activity.ApprovedBy == Guid.Empty || activity.ApprovedBy == x.PreparedBy ||
                 activity.ApprovedBy == x.ReviewedBy || activity.ApprovedBy == x.ApprovedBy ||
-                activity.ApprovedAt == default || activity.ApprovedAt.Date > date.Date) ||
+                activity.ApprovedAt == default || activity.ApprovedAt.Date > x.FirstApplicationPeriodStart.Date) ||
             mainBusinessActivities.GroupBy(activity => activity.ActivityType, StringComparer.Ordinal)
                 .Any(group => group.Count() > 1))
             throw new InvalidOperationException("IFRS 18 requires an evidenced assessment of whether investing in assets or providing financing to customers is a main business activity; any declaration must be effective-dated and independently approved.");
