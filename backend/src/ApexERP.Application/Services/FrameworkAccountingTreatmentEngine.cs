@@ -916,7 +916,7 @@ public static class FrameworkAccountingTreatmentEngine
                 if (input.EmployeeBenefitReportingPeriodStart == default ||
                     input.EmployeeBenefitReportingPeriodStart.Date >= asOfDate.Date)
                     throw new InvalidOperationException("Defined-benefit interest calculations require an explicit reporting-period start date before the reporting date.");
-                var reportingPeriodDays = (asOfDate.Date - input.EmployeeBenefitReportingPeriodStart.Date).TotalDays;
+                var reportingPeriodDays = (decimal)(asOfDate.Date - input.EmployeeBenefitReportingPeriodStart.Date).TotalDays;
                 var netPositionMovements = input.EmployeeBenefitNetPositionMovements ??
                     Array.Empty<EmployeeBenefitNetPositionMovement>();
                 if (netPositionMovements.Any(movement => movement.MovementDate.Date < input.EmployeeBenefitReportingPeriodStart.Date ||
@@ -942,14 +942,14 @@ public static class FrameworkAccountingTreatmentEngine
                         MidpointRounding.AwayFromZero))
                     throw new InvalidOperationException("Dated employee-benefit contributions and benefit payments must reconcile exactly to the obligation and plan-asset roll-forward totals.");
                 decimal RemainingPeriodFraction(DateTime movementDate) =>
-                    (asOfDate.Date - movementDate.Date).TotalDays / reportingPeriodDays;
+                    (decimal)(asOfDate.Date - movementDate.Date).TotalDays / reportingPeriodDays;
                 var weightedObligationBenefitsPaid = netPositionMovements.Sum(movement =>
-                    movement.ObligationBenefitsPaid * (decimal)RemainingPeriodFraction(movement.MovementDate));
+                    movement.ObligationBenefitsPaid * RemainingPeriodFraction(movement.MovementDate));
                 var weightedObligationSettlementMovements = netPositionMovements.Sum(movement =>
-                    movement.ObligationSettlementMovement * (decimal)RemainingPeriodFraction(movement.MovementDate));
+                    movement.ObligationSettlementMovement * RemainingPeriodFraction(movement.MovementDate));
                 var weightedPlanAssetMovements = netPositionMovements.Sum(movement =>
                     (movement.EmployerContribution - movement.PlanAssetBenefitsPaid +
-                     movement.PlanAssetSettlementMovement) * (decimal)RemainingPeriodFraction(movement.MovementDate));
+                     movement.PlanAssetSettlementMovement) * RemainingPeriodFraction(movement.MovementDate));
                 var expectedInterestCost = Math.Round((input.EmployeeBenefitOpeningObligation.Value -
                     weightedObligationBenefitsPaid + weightedObligationSettlementMovements) * input.EmployeeBenefitDiscountRate,
                     scale, MidpointRounding.AwayFromZero);
