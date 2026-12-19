@@ -1854,3 +1854,10 @@ These items are implementation increments. PR #141 remains open/unmerged until t
 - Earlier workflow runs were cancelled when newer commits superseded them. Cancellation is not a test pass. The final exact-head workflow must complete backend build + unit/PostgreSQL integration, frontend typecheck/unit/build/browser acceptance, migration drift/clean install/rollback/hardening and recovery jobs before any status can be upgraded.
 - No schema migration was introduced by these engine and reconciliation additions.
 - Remaining beyond this batch: complete executable framework coverage for financial instruments/expected credit losses, business combinations, associates/joint ventures, agriculture/biological assets, insurance and other specialised topics; complete framework-specific note disclosure checklists against current authoritative editions; deeper project/procurement/payroll/WIP source-to-ledger acceptance across partial receipts, accruals, settlement and reversals; public-sector appropriation/commitment/release/actual lifecycle scenarios; and independent accounting validation. Engine/catalogue additions do not establish framework compliance certification or statutory sign-off.
+
+
+## Reporting & BI continuation — 19 December 2026
+
+- Project reconciliation now preserves missing/invalid WIP configuration and per-work-order validation failures as explicit blocking exceptions rather than losing the reconciliation result to a validation exception. Cancellation is not swallowed.
+- Added PostgreSQL negative acceptance for missing company WIP configuration in the project labour bridge.
+- Exact-head CI is running for the latest commit. Backend/PostgreSQL, migration lifecycle/hardening and frontend/browser results must all complete successfully before this increment is accepted.
