@@ -189,6 +189,30 @@ public sealed record FrameworkStatementPackInput(
     IReadOnlyList<ComparativeStatementLineInput>? ComparativeLines = null,
     string? ComparativeSourceFingerprint = null);
 
+public sealed record IpsasCashBasisThirdPartyPaymentLine(
+    string PaymentReference, string PayingEntity, string Recipient, string Purpose,
+    decimal Amount, string EvidenceReference, bool IncludedInStatement);
+public sealed record IpsasCashBasisExternalAssistanceLine(
+    string Donor, string AssistanceType, decimal CashReceived, DateTime ReceiptDate,
+    string EvidenceReference, bool Restricted);
+public sealed record IpsasCashBasisControlledEntityLine(
+    string EntityCode, string EntityName, string ControlBasis, bool IncludedInReportingEntity,
+    decimal CashReceipts, decimal CashPayments, string EvidenceReference);
+public sealed record IpsasCashBasisStatementPackInput(
+    DateTime PeriodStart, DateTime PeriodEnd, string Currency,
+    IReadOnlyList<StatementLineInput> Lines,
+    decimal OpeningCash, decimal CashReceipts, decimal CashPayments, decimal ClosingCash,
+    bool CashBalancesReconciled, string CashReconciliationEvidenceReference,
+    bool BudgetComparisonRequired, bool BudgetComparisonComplete,
+    IReadOnlyList<PublicSectorBudgetComparisonLine>? BudgetLines,
+    IReadOnlyList<IpsasCashBasisThirdPartyPaymentLine>? ThirdPartyPayments,
+    IReadOnlyList<IpsasCashBasisExternalAssistanceLine>? ExternalAssistance,
+    IReadOnlyList<IpsasCashBasisControlledEntityLine>? ControlledEntities,
+    bool ThirdPartyPaymentDisclosureComplete, bool ExternalAssistanceDisclosureComplete,
+    bool ControlledEntitiesDisclosureComplete, bool AccountingPoliciesDisclosureComplete,
+    string SourceFingerprint, string ApprovalReference, Guid PreparedBy, Guid ReviewedBy, Guid ApprovedBy,
+    IReadOnlyList<FrameworkDisclosureEvidence>? DisclosureEvidence = null);
+
 public sealed record FrameworkAdvancedAccountingResult(
     string FrameworkCode, string TopicCode, string TreatmentCode, DateTime AsOfDate,
     bool Recognised, decimal RecognisedAmount, decimal CarryingAmount,
@@ -206,6 +230,11 @@ public static class FrameworkAccountingAdvancedEngine
     public static bool IsSupported(string framework, string topic, string treatmentCode) =>
         topic switch
         {
+            "cash-basis-recognition" => framework == "IPSAS_CASH" && treatmentCode == "ipsas_cash.cash-basis.recognition",
+            "cash-flows" => framework == "IPSAS_CASH" && treatmentCode == "ipsas_cash.cash-basis.cash-flow-statement",
+            "controlled-entities" => framework == "IPSAS_CASH" && treatmentCode == "ipsas_cash.cash-basis.controlled-entities",
+            "third-party-payments" => framework == "IPSAS_CASH" && treatmentCode == "ipsas_cash.cash-basis.third-party-payments",
+            "disclosures" => framework == "IPSAS_CASH" && treatmentCode == "ipsas_cash.cash-basis.disclosures",
             "government-grants-transfers" =>
                 (framework == "IFRS" && treatmentCode == "ifrs.grants.ias20.recipient") ||
                 (framework == "IFRS_FOR_SME" && treatmentCode == "ifrs-sme.grants.section24.recipient") ||
@@ -248,6 +277,9 @@ public static class FrameworkAccountingAdvancedEngine
             "first-time-adoption" => ExecuteFirstTimeAdoption(rule, asOfDate, (FirstTimeAdoptionInput)input),
             "ifrs18-transition" when rule.FrameworkCode == "IFRS" => ExecuteIfrs18Transition(rule, asOfDate, (Ifrs18TransitionInput)input),
             "presentation" or "notes-disclosures" or "public-sector-statements" => ExecuteStatementPack(rule, asOfDate, (FrameworkStatementPackInput)input),
+            "cash-basis-recognition" or "cash-flows" or "controlled-entities" or "third-party-payments" or "disclosures"
+                when rule.FrameworkCode == "IPSAS_CASH" =>
+                    ExecuteIpsasCashBasisStatementPack(rule, asOfDate, (IpsasCashBasisStatementPackInput)input),
             _ => throw new InvalidOperationException("No advanced executable treatment is registered for this framework/topic.")
         };
     }
