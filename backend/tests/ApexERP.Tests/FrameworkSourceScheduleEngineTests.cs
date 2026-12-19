@@ -72,12 +72,12 @@ public sealed class FrameworkSourceScheduleEngineTests
     [Fact]
     public void Tax_schedule_reconciles_current_tax_and_keeps_deferred_tax_by_jurisdiction_and_authority()
     {
-        var input = new TaxScheduleInput(Basis(), 1000m, 100m, 50m, 200m, 25m, 12.5m,
+        var input = new TaxScheduleInput(Basis(), 1000m, 100m, 50m, 200m, 0m, 0m, 25m, 12.5m,
             new CurrentTaxRollForward(40m, 200m, 0m, 100m, 10m, 130m),
             new[]
             {
                 new TaxTemporaryDifference("ZW", "ZIMRA", "USD", "Deductible temporary difference",
-                    100m, 25m, true, 25m, 0m, 5m),
+                    100m, 25m, true, 20m, 0m, 5m),
                 new TaxTemporaryDifference("ZW", "ZIMRA", "USD", "Taxable temporary difference",
                     80m, 25m, false, 0m, 20m, 0m),
                 new TaxTemporaryDifference("US", "IRS", "USD", "US taxable temporary difference",
