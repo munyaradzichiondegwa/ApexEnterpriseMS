@@ -368,6 +368,10 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
         var f = await SeedAsync(db);
         var periodId = Guid.NewGuid();
         var journalId = Guid.NewGuid();
+        var receiptPeriodId = Guid.NewGuid();
+        var receiptJournalId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+        var receiptId = Guid.NewGuid();
         await using (var seed = db.NewContext(f.CompanyA, tenantId: f.TenantA))
         {
             seed.AccountingPeriods.Add(new AccountingPeriod
@@ -382,20 +386,38 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
                 EntryDate = new DateTime(2026, 10, 1), PeriodId = periodId,
                 Source = JournalSource.Manual, Status = JournalStatus.Posted
             });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = receiptPeriodId, CompanyId = f.CompanyA, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = receiptJournalId, CompanyId = f.CompanyA, EntryNo = "ECL-JE-002",
+                EntryDate = new DateTime(2026, 12, 15), PeriodId = receiptPeriodId,
+                Source = JournalSource.AR, Status = JournalStatus.Posted
+            });
             seed.JournalLines.AddRange(
                 new JournalLine { JournalEntryId = journalId, GlAccountId = f.GlA,
                     Debit = 200m, Credit = 0m, Currency = "USD", ExchangeRate = 1m,
                     BaseDebit = 200m, BaseCredit = 0m },
                 new JournalLine { JournalEntryId = journalId, GlAccountId = f.GlA,
                     Debit = 0m, Credit = 200m, Currency = "USD", ExchangeRate = 1m,
-                    BaseDebit = 0m, BaseCredit = 200m });
+                    BaseDebit = 0m, BaseCredit = 200m },
+                new JournalLine { JournalEntryId = receiptJournalId, GlAccountId = f.GlA,
+                    Debit = 50m, Credit = 0m, Currency = "USD", ExchangeRate = 1m,
+                    BaseDebit = 50m, BaseCredit = 0m },
+                new JournalLine { JournalEntryId = receiptJournalId, GlAccountId = f.GlA,
+                    Debit = 0m, Credit = 50m, Currency = "USD", ExchangeRate = 1m,
+                    BaseDebit = 0m, BaseCredit = 50m });
             seed.ArInvoices.AddRange(
                 new ArInvoice
                 {
-                    CompanyId = f.CompanyA, InvoiceNo = "ECL-POSTED", CustomerId = f.CustomerA,
+                    Id = invoiceId, CompanyId = f.CompanyA, InvoiceNo = "ECL-POSTED", CustomerId = f.CustomerA,
                     InvoiceDate = new DateTime(2026, 10, 1), DueDate = new DateTime(2026, 11, 14),
                     Currency = "USD", ExchangeRate = 1m, Subtotal = 200m, Total = 200m,
-                    Outstanding = 200m, Status = InvoiceStatus.Posted, JournalEntryId = journalId
+                    Outstanding = 150m, Status = InvoiceStatus.Posted, JournalEntryId = journalId
                 },
                 new ArInvoice
                 {
@@ -411,6 +433,17 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
                     Currency = "USD", ExchangeRate = 1m, Subtotal = 300m, Total = 300m,
                     Outstanding = 300m, Status = InvoiceStatus.Cancelled
                 });
+            seed.ArReceipts.Add(new ArReceipt
+            {
+                Id = receiptId, CompanyId = f.CompanyA, ReceiptNo = "ECL-RCPT-001",
+                CustomerId = f.CustomerA, ReceiptDate = new DateTime(2026, 12, 15),
+                Currency = "USD", Amount = 50m, PaymentMethod = PaymentMethod.Cash,
+                JournalEntryId = receiptJournalId
+            });
+            seed.ArReceiptAllocations.Add(new ArReceiptAllocation
+            {
+                ArReceiptId = receiptId, ArInvoiceId = invoiceId, AmountApplied = 50m
+            });
             await seed.SaveChangesAsync();
         }
 
@@ -432,13 +465,17 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
             })
         };
 
+        var ageingBeforeReceipt = await ar.GetAgeingAsync(f.CompanyA, new DateTime(2026, 12, 10));
+        var ageingAfterReceipt = await ar.GetAgeingAsync(f.CompanyA, new DateTime(2026, 12, 31));
+        Assert.Equal(200m, Assert.Single(ageingBeforeReceipt).Total);
+        Assert.Equal(150m, Assert.Single(ageingAfterReceipt).Total);
         var result = await notes.CalculateReceivableExpectedCreditLossAsync(
             f.CompanyA, Guid.NewGuid(), new DateTime(2026, 12, 31), scenarios);
 
-        Assert.Equal(200m, result.GrossExposure);
-        Assert.Equal(10m, result.Scenarios[0].ExpectedLoss);
-        Assert.Equal(20m, result.Scenarios[1].ExpectedLoss);
-        Assert.Equal(13m, result.WeightedExpectedCreditLoss);
+        Assert.Equal(150m, result.GrossExposure);
+        Assert.Equal(7.5m, result.Scenarios[0].ExpectedLoss);
+        Assert.Equal(15m, result.Scenarios[1].ExpectedLoss);
+        Assert.Equal(9.75m, result.WeightedExpectedCreditLoss);
     }
 
 }
