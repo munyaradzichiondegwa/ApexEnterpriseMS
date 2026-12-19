@@ -1141,9 +1141,19 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), "USD", lines,
             100m, 100m, 50m, 150m, true, "CASH-RECON-2026",
             true, true, budget,
-            new[] { new IpsasCashBasisThirdPartyPaymentLine("TP-001", "Treasury", "Hospital", "Supplier payment on behalf", 20m, "TP-EVIDENCE-001", true) },
+            new[]
+            {
+                new IpsasCashBasisThirdPartyPaymentLine("TP-001", "Treasury", "Hospital", "Supplier payment on behalf", 20m, "TP-EVIDENCE-001", true),
+                new IpsasCashBasisThirdPartyPaymentLine("TP-002", "Donor", "Clinic", "Direct payment not included in cash statement", 5m, "TP-EVIDENCE-002", false,
+                    "Payment was made directly to the supplier and is disclosed separately.")
+            },
             new[] { new IpsasCashBasisExternalAssistanceLine("Donor A", "Grant", 50m, new DateTime(2026, 6, 30), "ASSISTANCE-EVIDENCE-001", true, "Restricted to primary care services.") },
-            new[] { new IpsasCashBasisControlledEntityLine("ENTITY-01", "Controlled Entity", "Control through governing board", true, 40m, 30m, "CONTROL-EVIDENCE-001") },
+            new[]
+            {
+                new IpsasCashBasisControlledEntityLine("ENTITY-01", "Controlled Entity", "Control through governing board", true, 40m, 30m, "CONTROL-EVIDENCE-001"),
+                new IpsasCashBasisControlledEntityLine("ENTITY-02", "Excluded Controlled Entity", "Control assessment concluded exclusion is permitted", false, 0m, 0m,
+                    "CONTROL-EVIDENCE-002", "Excluded under the documented IPSAS cash-basis reporting-entity criteria.")
+            },
             true, true, true, true, "IPSAS-CASH-SOURCE", "IPSAS-CASH-APPROVAL",
             preparer, reviewer, approver, disclosureEvidence,
             new DateTime(2025, 1, 1), new DateTime(2025, 12, 31), comparative, "IPSAS-CASH-COMP",
