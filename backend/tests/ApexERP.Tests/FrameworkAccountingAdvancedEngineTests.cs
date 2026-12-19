@@ -282,6 +282,20 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             input with { ComparativeLines = ComparativeStatementLines(lines).Skip(1).ToArray() });
         Assert.False(incompleteComparativeMapping.Complete);
         Assert.Contains(incompleteComparativeMapping.Exceptions, issue => issue.Contains("comparative statement-line coverage"));
+        var unbalancedComparative = ComparativeStatementLines(lines)
+            .Select(line => line.LineCode == "TOTAL_EQUITY" &&
+                line.StatementCode == (framework == "US_GAAP" ? "balance-sheet" : "statement-of-financial-position")
+                ? line with { Amount = line.Amount + 1m } : line).ToArray();
+        var badComparativePosition = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+            input with { ComparativeLines = unbalancedComparative });
+        Assert.False(badComparativePosition.Complete);
+        Assert.Contains(badComparativePosition.Exceptions, issue => issue.Contains("Comparative statement of financial position"));
+        var unbalancedComparativeCash = ComparativeStatementLines(lines)
+            .Select(line => line.LineCode == "CLOSING_CASH" ? line with { Amount = line.Amount + 1m } : line).ToArray();
+        var badComparativeCash = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+            input with { ComparativeLines = unbalancedComparativeCash });
+        Assert.False(badComparativeCash.Complete);
+        Assert.Contains(badComparativeCash.Exceptions, issue => issue.Contains("Comparative cash flow"));
     }
 
     [Fact]
