@@ -375,4 +375,85 @@ public sealed class FrameworkAccountingTreatmentEngineTests
                     ImpairmentUndiscountedCashFlows: 900m)));
     }
 
+    [Theory]
+    [InlineData("IFRS", "ifrs.employee-benefits.ias19")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.employee-benefits.section28")]
+    [InlineData("US_GAAP", "us-gaap.employee-benefits.asc715")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.employee-benefits.ipsas39")]
+    public void Employee_benefit_defined_contribution_is_recognised_for_service_rendered(
+        string framework, string treatmentCode)
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy(framework, "employee-benefits", treatmentCode), new DateTime(2026, 12, 31),
+            new FrameworkAccountingEngineInput(0m, "USD",
+                EmployeeBenefitServiceRendered: true, EmployeeBenefitCategory: "defined-contribution",
+                EmployeeBenefitContribution: 125m));
+        Assert.True(result.Recognised);
+        Assert.Equal(125m, result.RecognisedAmount);
+        Assert.Equal(125m, result.MeasuredCarryingAmount);
+        Assert.Contains("defined-contribution", result.DisclosureScheduleJson);
+    }
+
+    [Theory]
+    [InlineData("IFRS", "ifrs.employee-benefits.ias19")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.employee-benefits.section28")]
+    [InlineData("US_GAAP", "us-gaap.employee-benefits.asc715")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.employee-benefits.ipsas39")]
+    public void Employee_benefit_defined_benefit_requires_actuarial_evidence_and_measures_funded_status(
+        string framework, string treatmentCode)
+    {
+        var policy = Policy(framework, "employee-benefits", treatmentCode);
+        var common = new FrameworkAccountingEngineInput(0m, "USD",
+            EmployeeBenefitServiceRendered: true, EmployeeBenefitCategory: "defined-benefit",
+            EmployeeBenefitDefinedBenefitObligation: 1200m, EmployeeBenefitPlanAssets: 900m,
+            EmployeeBenefitCurrentServiceCost: 100m, EmployeeBenefitDiscountRate: 0.08m,
+            EmployeeBenefitActuarialValuationReference: "ACT-VAL-2026-001",
+            EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 1),
+            EmployeeBenefitNetInterest: 20m, EmployeeBenefitRemeasurement: -15m,
+            EmployeeBenefitInterestCost: 70m, EmployeeBenefitExpectedReturnOnPlanAssets: 50m,
+            EmployeeBenefitPriorServiceCostAmortisation: 5m,
+            EmployeeBenefitActuarialGainLossAmortisation: 3m);
+        var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), common);
+        Assert.True(result.Recognised);
+        Assert.Equal(300m, result.MeasuredCarryingAmount);
+        Assert.Equal(framework == "US_GAAP" ? 128m : 120m, result.RecognisedAmount);
+        Assert.Contains("ACT-VAL-2026-001", result.DisclosureScheduleJson);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
+                common with { EmployeeBenefitActuarialValuationReference = null }));
+    }
+
+    [Fact]
+    public void Employee_benefit_defined_benefit_surplus_requires_asset_ceiling_evidence()
+    {
+        var policy = Policy("IFRS", "employee-benefits", "ifrs.employee-benefits.ias19");
+        var input = new FrameworkAccountingEngineInput(0m, "USD",
+            EmployeeBenefitServiceRendered: true, EmployeeBenefitCategory: "defined-benefit",
+            EmployeeBenefitDefinedBenefitObligation: 800m, EmployeeBenefitPlanAssets: 1000m,
+            EmployeeBenefitCurrentServiceCost: 50m, EmployeeBenefitNetInterest: 10m,
+            EmployeeBenefitRemeasurement: 5m, EmployeeBenefitDiscountRate: 0.07m,
+            EmployeeBenefitActuarialValuationReference: "ACT-VAL-SURPLUS",
+            EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 1));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input));
+        var capped = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
+            input with { EmployeeBenefitAssetCeiling = 75m });
+        Assert.Equal(-75m, capped.MeasuredCarryingAmount);
+    }
+
+    [Fact]
+    public void Employee_benefit_short_term_requires_undiscounted_amount_and_service()
+    {
+        var policy = Policy("IFRS", "employee-benefits", "ifrs.employee-benefits.ias19");
+        var input = new FrameworkAccountingEngineInput(0m, "USD",
+            EmployeeBenefitServiceRendered: true, EmployeeBenefitCategory: "short-term",
+            EmployeeBenefitShortTermAmount: 450m);
+        var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
+        Assert.Equal(450m, result.MeasuredCarryingAmount);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
+                input with { EmployeeBenefitServiceRendered = false }));
+    }
+
 }
