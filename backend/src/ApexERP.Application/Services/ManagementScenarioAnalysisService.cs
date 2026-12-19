@@ -96,16 +96,16 @@ public sealed class ManagementScenarioAnalysisService
                     ? g.Sum(x => x.BaseCredit - x.BaseDebit)
                     : g.Sum(x => x.BaseDebit - x.BaseCredit)
             }).ToListAsync(ct);
-        var monthlyActuals = monthlyActualRows
-            .GroupBy(x => new { x.Year, x.Month })
-            .OrderBy(x => x.Key.Year).ThenBy(x => x.Key.Month)
-            .Select(group =>
-            {
-                var revenue = group.Where(x => x.Type == GlAccountType.Income).Sum(x => x.Amount);
-                var expense = group.Where(x => x.Type == GlAccountType.Expense).Sum(x => x.Amount);
-                return new ManagementActualMonth(new DateTime(group.Key.Year, group.Key.Month, 1),
-                    revenue, expense, revenue - expense);
-            }).ToList();
+        // Return a continuous three-month series. Months with no postings are zero-activity
+        // periods, not missing observations that should disappear from management trend charts.
+        var monthlyActuals = Enumerable.Range(0, 3).Select(offset =>
+        {
+            var period = actualsStart.AddMonths(offset);
+            var rows = monthlyActualRows.Where(x => x.Year == period.Year && x.Month == period.Month).ToList();
+            var revenue = rows.Where(x => x.Type == GlAccountType.Income).Sum(x => x.Amount);
+            var expense = rows.Where(x => x.Type == GlAccountType.Expense).Sum(x => x.Amount);
+            return new ManagementActualMonth(period, revenue, expense, revenue - expense);
+        }).ToList();
 
         var actualRevenue = actuals.Where(x => x.Type == GlAccountType.Income).Sum(x => x.Amount);
         var actualExpense = actuals.Where(x => x.Type == GlAccountType.Expense).Sum(x => x.Amount);
