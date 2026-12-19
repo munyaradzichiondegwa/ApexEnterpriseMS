@@ -20,6 +20,7 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var otherCustomerId = Guid.NewGuid();
         var otherSupplierId = Guid.NewGuid();
         var companyPeriodId = Guid.NewGuid();
+        var companyFebruaryPeriodId = Guid.NewGuid();
         var otherCompanyPeriodId = Guid.NewGuid();
         var arJournalId = Guid.NewGuid();
         var apJournalId = Guid.NewGuid();
@@ -59,6 +60,11 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 {
                     Id = companyPeriodId, CompanyId = companyId, Year = 2026, PeriodNo = 1,
                     StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31)
+                },
+                new AccountingPeriod
+                {
+                    Id = companyFebruaryPeriodId, CompanyId = companyId, Year = 2026, PeriodNo = 2,
+                    StartDate = new DateTime(2026, 2, 1), EndDate = new DateTime(2026, 2, 28)
                 },
                 new AccountingPeriod
                 {
@@ -109,8 +115,8 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 },
                 new JournalEntry
                 {
-                    Id = apReversalJournalId, CompanyId = companyId, PeriodId = companyPeriodId,
-                    EntryNo = "TAX-AP-REVERSAL", Reference = "AP-REVERSED", EntryDate = new DateTime(2026, 1, 25),
+                    Id = apReversalJournalId, CompanyId = companyId, PeriodId = companyFebruaryPeriodId,
+                    EntryNo = "TAX-AP-REVERSAL", Reference = "AP-REVERSED", EntryDate = new DateTime(2026, 2, 10),
                     Source = JournalSource.AP, Status = JournalStatus.Posted, ReversalOfId = reversedApJournalId
                 });
             seed.JournalLines.AddRange(
@@ -174,16 +180,36 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var wht = await tax.GenerateWhtReportAsync(companyId, start, endAtMidnight);
 
         Assert.Equal(15m, vat.OutputVat);
-        Assert.Equal(5m, vat.InputVat); // 5 active + 7 original - 7 evidenced reversal
+        Assert.Equal(12m, vat.InputVat); // 5 active + 7 original; reversal is in February
         Assert.Equal(10m, vat.NetVatPayable);
-        Assert.Equal(3, wht.Count);
+        Assert.Equal(2, wht.Count);
         var activeWht = Assert.Single(wht, x => x.InvoiceNo == "AP-END-DAY");
         Assert.Equal(10m, activeWht.WhtAmount);
         Assert.Equal(0.1m, activeWht.WhtRate);
-        var reversedWht = wht.Where(x => x.InvoiceNo == "AP-REVERSED").ToList();
-        Assert.Equal(2, reversedWht.Count);
-        Assert.Contains(reversedWht, x => !x.IsReversal && x.WhtAmount == 3m);
-        Assert.Contains(reversedWht, x => x.IsReversal && x.WhtAmount == -3m);
+        var originalWht = Assert.Single(wht, x => x.InvoiceNo == "AP-REVERSED");
+        Assert.Equal(3m, originalWht.WhtAmount);
+        Assert.False(originalWht.IsReversal);
+
+        var februaryVat = await tax.GenerateVatReturnAsync(companyId,
+            new DateTime(2026, 2, 1), new DateTime(2026, 2, 28));
+        Assert.Equal(-7m, februaryVat.InputVat);
+        var februaryWht = await tax.GenerateWhtReportAsync(companyId,
+            new DateTime(2026, 2, 1), new DateTime(2026, 2, 28));
+        var reversalWht = Assert.Single(februaryWht);
+        Assert.Equal("AP-REVERSED", reversalWht.InvoiceNo);
+        Assert.Equal(-3m, reversalWht.WhtAmount);
+        Assert.True(reversalWht.IsReversal);
+
+        var invalidatedReversalLine = await context.JournalLines.FirstAsync(x =>
+            x.JournalEntryId == apReversalJournalId && x.GlAccountId == vatInputAccountId);
+        invalidatedReversalLine.Credit = 6m;
+        invalidatedReversalLine.BaseCredit = 6m;
+        await context.SaveChangesAsync();
+        var invalidReversalVat = await tax.GenerateVatReturnAsync(companyId,
+            new DateTime(2026, 2, 1), new DateTime(2026, 2, 28));
+        Assert.Equal(0m, invalidReversalVat.InputVat);
+        Assert.Empty(await tax.GenerateWhtReportAsync(companyId,
+            new DateTime(2026, 2, 1), new DateTime(2026, 2, 28)));
     }
 
 }
