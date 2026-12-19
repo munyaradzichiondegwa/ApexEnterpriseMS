@@ -135,8 +135,11 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                 new DateTime(2025, 1, 1), "PPE-REGISTER-2025") },
             ThreeYearCumulativeInflationRate: 1.5m, EconomyAssessmentEvidenceReference: "ECONOMY-ASSESSMENT-2026",
             PeriodStart: new DateTime(2025, 1, 1), CompleteRemeasurementSchedule: true,
-            ComparativeInformationRestated: true, StatementTotalsReconciled: true,
-            SourceFingerprint: "IAS29-SOURCE-SHA", StatementReconciliationEvidenceReference: "IAS29-STATEMENT-RECON-2026");
+            ComparativeInformationRestated: true, ComparativePeriodStart: new DateTime(2024, 1, 1),
+            ComparativePeriodEnd: new DateTime(2024, 12, 31),
+            ComparativeRestatementItems: new[] { new HyperinflationRestatementItem("PPE-COMP", "non-monetary", 800m,
+                new DateTime(2024, 1, 1), "PPE-COMP-2024") },
+            StatementTotalsReconciled: true, SourceFingerprint: "IAS29-SOURCE-SHA", StatementReconciliationEvidenceReference: "IAS29-STATEMENT-RECON-2026");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(2500m, result.CarryingAmount);
         Assert.Equal(-150m, result.RecognisedAmount);
@@ -342,8 +345,11 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                 new HyperinflationRestatementItem("CASH", "monetary", 200m, new DateTime(2026, 1, 1), "CASH-LEDGER-2026")
             }, ThreeYearCumulativeInflationRate: 1.5m, EconomyAssessmentEvidenceReference: "ECONOMY-ASSESSMENT-2026",
             PeriodStart: new DateTime(2025, 1, 1), CompleteRemeasurementSchedule: true,
-            ComparativeInformationRestated: true, StatementTotalsReconciled: true,
-            SourceFingerprint: "IAS29-MULTI-SHA", StatementReconciliationEvidenceReference: "IAS29-MULTI-RECON");
+            ComparativeInformationRestated: true, ComparativePeriodStart: new DateTime(2025, 1, 1),
+            ComparativePeriodEnd: new DateTime(2025, 12, 31),
+            ComparativeRestatementItems: new[] { new HyperinflationRestatementItem("PPE-COMP", "non-monetary", 900m,
+                new DateTime(2025, 1, 1), "PPE-COMP-2025") },
+            StatementTotalsReconciled: true, SourceFingerprint: "IAS29-MULTI-SHA", StatementReconciliationEvidenceReference: "IAS29-MULTI-RECON");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(3325m, result.CarryingAmount);
         Assert.Contains("restatedItems", result.DisclosureScheduleJson);
@@ -711,8 +717,11 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                 new DateTime(2025, 1, 1), $"PPE-REGISTER-{framework}") },
             ThreeYearCumulativeInflationRate: 1.5m, EconomyAssessmentEvidenceReference: $"ECONOMY-{framework}",
             PeriodStart: new DateTime(2025, 1, 1), CompleteRemeasurementSchedule: true,
-            ComparativeInformationRestated: true, StatementTotalsReconciled: true,
-            SourceFingerprint: $"SOURCE-{framework}", StatementReconciliationEvidenceReference: $"RECON-{framework}");
+            ComparativeInformationRestated: true, ComparativePeriodStart: new DateTime(2024, 1, 1),
+            ComparativePeriodEnd: new DateTime(2024, 12, 31),
+            ComparativeRestatementItems: new[] { new HyperinflationRestatementItem("PPE-COMP", "non-monetary", 800m,
+                new DateTime(2024, 1, 1), $"PPE-COMP-{framework}") },
+            StatementTotalsReconciled: true, SourceFingerprint: $"SOURCE-{framework}", StatementReconciliationEvidenceReference: $"RECON-{framework}");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(2500m, result.CarryingAmount);
         Assert.True(result.Complete);
