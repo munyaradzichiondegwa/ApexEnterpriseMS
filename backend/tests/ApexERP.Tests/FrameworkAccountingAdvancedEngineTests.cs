@@ -677,6 +677,10 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.False(result.Complete);
         Assert.Contains(result.Exceptions, x => x.Contains("budget comparison"));
         Assert.Contains(result.Exceptions, x => x.Contains("service-performance"));
+        var duplicate = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+            input with { Lines = lines.Concat(new[] { lines.First(line => line.LineCode == "TOTAL_ASSETS") }).ToArray() });
+        Assert.False(duplicate.Complete);
+        Assert.Contains(duplicate.Exceptions, x => x.Contains("duplicate statement/line"));
     }
     [Fact]
     public void Foreign_operation_translation_reserve_reconciles_opening_rate_income_and_owner_transactions()
@@ -1976,6 +1980,10 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.True(result.Complete);
         Assert.Equal(50m, result.RecognisedAmount);
         Assert.Contains("Cash Basis IPSAS", result.DisclosureScheduleJson);
+        var duplicateEvidence = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+            input with { DisclosureEvidence = disclosureEvidence.Concat(new[] { disclosureEvidence[0] }).ToArray() });
+        Assert.False(duplicateEvidence.Complete);
+        Assert.Contains(duplicateEvidence.Exceptions, x => x.Contains("exactly one evidence record"));
 
         var invalid = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
             input with { Lines = lines.Select(line => line.LineCode == "CASH_PAYMENTS"
