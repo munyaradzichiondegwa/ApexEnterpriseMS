@@ -155,6 +155,7 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-DRAFT", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 77m, Status = InvoiceStatus.Draft },
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-CANCELLED", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 55m, Status = InvoiceStatus.Cancelled },
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-POSTED-WITHOUT-JOURNAL", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 50m, Status = InvoiceStatus.Posted },
+                new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-MISMATCHED-JOURNAL-REFERENCE", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 11m, Status = InvoiceStatus.Posted, JournalEntryId = arJournalId },
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-DRAFT-JOURNAL", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 40m, Status = InvoiceStatus.Posted, JournalEntryId = draftArJournalId },
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-CROSS-COMPANY-JOURNAL", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 60m, Status = InvoiceStatus.Posted, JournalEntryId = otherArJournalId });
             seed.ApInvoices.AddRange(
