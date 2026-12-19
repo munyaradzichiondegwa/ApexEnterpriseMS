@@ -440,7 +440,8 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitExpectedEmployerContributionsNextYear: 75m,
             EmployeeBenefitRiskNarrative: "The plan is exposed to longevity, salary growth, inflation, discount-rate and investment-return risks.",
             EmployeeBenefitAssetLiabilityMatchingStrategy: "Duration-matched government bonds and diversified growth assets are reviewed annually.",
-            EmployeeBenefitFutureCashFlowEvidenceReference: "ACTUARIAL-CASH-FLOW-2026");
+            EmployeeBenefitFutureCashFlowEvidenceReference: "ACTUARIAL-CASH-FLOW-2026",
+            EmployeeBenefitProjectedBenefitCashFlows: ProjectedBenefitCashFlows(1200m, 0.08m, new DateTime(2026, 12, 1)));
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), common);
         Assert.True(result.Recognised);
         Assert.Equal(300m, result.MeasuredCarryingAmount);
@@ -489,6 +490,16 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitCurrentPortion: -25m, EmployeeBenefitNonCurrentPortion: -50m,
             EmployeeBenefitSensitivityObligationIncrease1Pct: 75m,
             EmployeeBenefitSensitivityObligationDecrease1Pct: 68m,
+            EmployeeBenefitSensitivityEvidenceReference: "ACTUARIAL-SENSITIVITY-SURPLUS",
+            EmployeeBenefitSensitivityScenarios: SensitivityScenarios(75m, 68m),
+            EmployeeBenefitMaturityAnalysis: MaturityAnalysis(800m),
+            EmployeeBenefitPlanAssetComposition: PlanAssetComposition(1000m),
+            EmployeeBenefitWeightedAverageDurationYears: 15m,
+            EmployeeBenefitExpectedEmployerContributionsNextYear: 60m,
+            EmployeeBenefitRiskNarrative: "The surplus remains exposed to longevity, salary, inflation and asset volatility risks.",
+            EmployeeBenefitAssetLiabilityMatchingStrategy: "Plan assets are invested in a duration-aware diversified portfolio.",
+            EmployeeBenefitFutureCashFlowEvidenceReference: "ACTUARIAL-CASH-FLOW-SURPLUS",
+            EmployeeBenefitProjectedBenefitCashFlows: ProjectedBenefitCashFlows(800m, 0.07m, new DateTime(2026, 12, 1)));
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input));
         var capped = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
@@ -548,7 +559,8 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitExpectedEmployerContributionsNextYear: 0m,
             EmployeeBenefitRiskNarrative: "The unfunded long-term benefit is exposed to salary, inflation, discount-rate and employee-retention assumptions.",
             EmployeeBenefitAssetLiabilityMatchingStrategy: "The entity funds expected payments directly from operating cash flows.",
-            EmployeeBenefitFutureCashFlowEvidenceReference: "ACTUARIAL-CASH-FLOW-OTHER-LONG-TERM");
+            EmployeeBenefitFutureCashFlowEvidenceReference: "ACTUARIAL-CASH-FLOW-OTHER-LONG-TERM",
+            EmployeeBenefitProjectedBenefitCashFlows: ProjectedBenefitCashFlows(500m, 0.07m, new DateTime(2026, 12, 1)));
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
         Assert.Equal(45m, result.RecognisedAmount);
         Assert.Equal(0m, result.OtherComprehensiveIncome);
@@ -624,6 +636,18 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
                 input with { EmployeeBenefitMultiEmployerDeficitFundingObligation = null }));
     }
+
+    private static IReadOnlyList<EmployeeBenefitProjectedBenefitCashFlow> ProjectedBenefitCashFlows(
+        decimal presentValue, decimal annualDiscountRate, DateTime valuationDate) =>
+        Enumerable.Range(1, 4).Select(year =>
+        {
+            var paymentDate = valuationDate.AddYears(year);
+            var years = (paymentDate.Date - valuationDate.Date).TotalDays / 365d;
+            var projectedPayment = Math.Round(presentValue / 4m *
+                (decimal)Math.Pow(1d + (double)annualDiscountRate, years), 8);
+            return new EmployeeBenefitProjectedBenefitCashFlow(paymentDate, projectedPayment,
+                annualDiscountRate, $"PROJECTED-BENEFIT-CASH-FLOW-{year}");
+        }).ToArray();
 
     private static IReadOnlyList<EmployeeBenefitActuarialSensitivity> SensitivityScenarios(decimal discountIncrease, decimal discountDecrease) =>
         new[]
