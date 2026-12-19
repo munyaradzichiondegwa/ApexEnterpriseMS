@@ -482,7 +482,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.True(statement.GetProperty("isBalanced").GetBoolean());
         // The unclassified segment fixture adds EUR 1 to subsidiary cash, translated at the 1.5 closing rate.
         Assert.Equal(626.5m, statement.GetProperty("totalAssets").GetDecimal());
-        Assert.Equal(94.2m, statement.GetProperty("totalNonControllingInterest").GetDecimal());
+        // The EUR 1 subsidiary cash fixture also increases subsidiary net assets by USD 1.50; 20% NCI is USD 0.30 higher.
+        Assert.Equal(94.5m, statement.GetProperty("totalNonControllingInterest").GetDecimal());
         Assert.Equal(0m, statement.GetProperty("reconciliationDifference").GetDecimal());
 
         var comparativeResponse = await client.GetAsync(
