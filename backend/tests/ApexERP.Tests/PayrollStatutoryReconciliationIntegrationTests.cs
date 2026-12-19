@@ -374,6 +374,86 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         Assert.Equal(0m, result.GlTotal);
         Assert.Equal(0m, result.Difference);
     }
+    [PostgresFact]
+    public async Task Payroll_statutory_bridge_rejects_balanced_source_journal_with_misclassified_payroll_cost()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var payrollRunId = Guid.NewGuid();
+        var journalId = Guid.NewGuid();
+        var salaryExpenseId = Guid.NewGuid();
+        var employerNssaExpenseId = Guid.NewGuid();
+        var netPayId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Misclassified payroll journal company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 4,
+                StartDate = new DateTime(2026, 4, 1), EndDate = new DateTime(2026, 4, 30)
+            });
+            seed.Employees.Add(new Employee
+            {
+                Id = employeeId, CompanyId = companyId, EmployeeNo = "EMP-STAT-MISMATCH",
+                FirstName = "Misclassified", LastName = "Employee", StartDate = new DateTime(2025, 1, 1),
+                BasicSalary = 1000m, Currency = "USD", IsActive = true
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = salaryExpenseId, CompanyId = companyId, Code = "5000", Name = "Salaries", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
+                new GlAccount { Id = employerNssaExpenseId, CompanyId = companyId, Code = "5010", Name = "Employer NSSA", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
+                new GlAccount { Id = netPayId, CompanyId = companyId, Code = "2130", Name = "Net salaries payable", Type = GlAccountType.Liability, Currency = "USD", IsActive = true });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = journalId, CompanyId = companyId, PeriodId = periodId,
+                EntryNo = "PAYROLL-202604-MISCLASSIFIED", Reference = "PAYROLL-202604-MISCLASSIFIED",
+                EntryDate = new DateTime(2026, 4, 30), Source = JournalSource.Payroll,
+                Status = JournalStatus.Posted
+            });
+            seed.PayrollRuns.Add(new PayrollRun
+            {
+                Id = payrollRunId, CompanyId = companyId, PeriodMonth = 4, PeriodYear = 2026,
+                Currency = "USD", Status = PayrollRunStatus.Posted, JournalEntryId = journalId,
+                Lines = new List<PayrollLine>
+                {
+                    new()
+                    {
+                        Id = Guid.NewGuid(), EmployeeId = employeeId, BasicPay = 1000m,
+                        GrossPay = 1000m, Paye = 0m, NssaEmployee = 0m,
+                        NssaEmployer = 0m, AidsLevy = 0m, NetPay = 1000m
+                    }
+                }
+            });
+            // The journal balances and statutory control balances are zero, but one unit
+            // has been incorrectly classified as employer NSSA expense instead of salary.
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = journalId, GlAccountId = salaryExpenseId, Debit = 999m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 999m, Narrative = "Gross salaries expense" },
+                new JournalLine { JournalEntryId = journalId, GlAccountId = employerNssaExpenseId, Debit = 1m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 1m, Narrative = "NSSA employer contribution expense" },
+                new JournalLine { JournalEntryId = journalId, GlAccountId = netPayId, Credit = 1000m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 1000m, Narrative = "Net salaries payable to employees" });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var audit = new AuditService(context);
+        var settings = new SettingsService(context);
+        var governance = new GovernanceService(context, audit, settings);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var service = new ReconciliationService(context, gl, governance, settings, audit);
+        await AddAcceptedFilingEvidenceAsync(context, companyId, payrollRunId, 2026, 4,
+            1000m, 0m, 0m, 0m, 0m);
+
+        var result = await service.RunAsync(
+            companyId, "PayrollStatutory", new DateTime(2026, 4, 30), Guid.NewGuid());
+        Assert.Equal("Unreconciled", result.Status);
+        Assert.Contains("statutory", result.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static async Task AddAcceptedFilingEvidenceAsync(
         ApexERP.Infrastructure.Data.ApexErpDbContext context, Guid companyId, Guid payrollRunId,
         int year, int month, decimal gross, decimal paye, decimal nssaEmployee,
