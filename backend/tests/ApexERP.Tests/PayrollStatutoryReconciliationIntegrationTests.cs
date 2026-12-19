@@ -140,7 +140,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
             seed.JournalEntries.Add(new JournalEntry
             {
                 Id = journalId, CompanyId = companyId, PeriodId = periodId,
-                EntryNo = "PAYROLL-202603-USD", EntryDate = new DateTime(2026, 3, 31),
+                EntryNo = "PAYROLL-202603-USD", Reference = "PAYROLL-202603-USD", EntryDate = new DateTime(2026, 3, 31),
                 Source = JournalSource.Payroll, Status = JournalStatus.Posted
             });
             seed.PayrollRuns.Add(new PayrollRun
@@ -331,7 +331,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
             seed.JournalEntries.Add(new JournalEntry
             {
                 Id = journalId, CompanyId = companyId, PeriodId = periodId,
-                EntryNo = "PAYROLL-202604-USD", EntryDate = new DateTime(2026, 4, 30),
+                EntryNo = "PAYROLL-202604-USD", Reference = "PAYROLL-202604-USD", EntryDate = new DateTime(2026, 4, 30),
                 Source = JournalSource.Payroll, Status = JournalStatus.Posted
             });
             seed.PayrollRuns.Add(new PayrollRun
