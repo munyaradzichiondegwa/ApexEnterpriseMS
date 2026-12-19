@@ -185,11 +185,22 @@ namespace ApexERP.Application.Services
                 .ToListAsync(ct);
             if (allocationCounts.Any(x => allocationRows.Count(row => row.ArInvoiceId == x.InvoiceId) != x.Count))
                 throw new InvalidOperationException("AR receipt allocations without valid same-company posted receipt journals prevent ECL source reconciliation.");
-            var creditNotes = await _db.ArCreditNotes.IgnoreQueryFilters()
+            var creditNoteRows = await (
+                from creditNote in _db.ArCreditNotes.IgnoreQueryFilters()
+                join journal in _db.JournalEntries.IgnoreQueryFilters() on creditNote.JournalEntryId equals (Guid?)journal.Id
+                where creditNote.CompanyId == companyId && invoiceIds.Contains(creditNote.ArInvoiceId) &&
+                    creditNote.Status == "Posted" && creditNote.JournalEntryId.HasValue &&
+                    journal.CompanyId == companyId && journal.Status == JournalStatus.Posted
+                select new { CreditNoteId = creditNote.Id, creditNote.ArInvoiceId,
+                    creditNote.Amount, journal.EntryDate, JournalId = journal.Id }
+            ).ToListAsync(ct);
+            var creditNoteCounts = await _db.ArCreditNotes.IgnoreQueryFilters()
                 .Where(x => x.CompanyId == companyId && invoiceIds.Contains(x.ArInvoiceId) && x.Status == "Posted")
+                .GroupBy(x => x.ArInvoiceId)
+                .Select(group => new { InvoiceId = group.Key, Count = group.Count() })
                 .ToListAsync(ct);
-            if (creditNotes.Count > 0)
-                throw new InvalidOperationException("Posted AR credit notes are present; reconcile their dated source journals and invoice effects before calculating ECL.");
+            if (creditNoteCounts.Any(x => creditNoteRows.Count(row => row.ArInvoiceId == x.InvoiceId) != x.Count))
+                throw new InvalidOperationException("Posted AR credit notes without valid same-company posted journals prevent ECL source reconciliation.");
             var fxRates = await _db.ExchangeRates.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.CompanyId == companyId && x.RateDate < endExclusive && x.Rate > 0m)
                 .ToListAsync(ct);
@@ -197,16 +208,17 @@ namespace ApexERP.Application.Services
             foreach (var invoice in invoices)
             {
                 var allocations = allocationRows.Where(x => x.ArInvoiceId == invoice.Id).ToArray();
+                var credits = creditNoteRows.Where(x => x.ArInvoiceId == invoice.Id).ToArray();
                 var allocationTotal = allocations.Sum(x => x.AmountApplied);
-                if (allocations.Any(x => x.AmountApplied < 0m) || invoice.Total < 0m ||
-                    allocationTotal > invoice.Total ||
-                    Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - allocationTotal)) > 0.01m)
-                    throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} does not reconcile to its posted receipt-allocation history; ECL is blocked until the source movement is classified.");
-                if (invoice.ExchangeRate <= 0m)
-                    throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} has no valid transaction exchange rate.");
-                var outstandingAtDate = Math.Max(0m, invoice.Total -
-                    allocations.Where(x => x.ReceiptDate < endExclusive && x.EntryDate < endExclusive)
-                        .Sum(x => x.AmountApplied));
+                var creditTotal = credits.Sum(x => x.Amount);
+                if (allocations.Any(x => x.AmountApplied < 0m) || credits.Any(x => x.Amount < 0m) ||
+                    invoice.Total < 0m || allocationTotal + creditTotal > invoice.Total ||
+                    Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - allocationTotal - creditTotal)) > 0.01m)
+                    throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} does not reconcile to its posted receipt-allocation and credit-note history; ECL is blocked until the source movement is classified.");
+                var appliedAtDate = allocations.Where(x => x.ReceiptDate < endExclusive && x.EntryDate < endExclusive)
+                    .Sum(x => x.AmountApplied);
+                var creditedAtDate = credits.Where(x => x.EntryDate < endExclusive).Sum(x => x.Amount);
+                var outstandingAtDate = Math.Max(0m, invoice.Total - appliedAtDate - creditedAtDate);
                 if (outstandingAtDate <= 0m) continue;
                 var from = invoice.Currency.Trim().ToUpperInvariant();
                 var to = company.FunctionalCurrency.Trim().ToUpperInvariant();
@@ -238,6 +250,8 @@ namespace ApexERP.Application.Services
                     $"AR-RECEIPT-ALLOCATION-IDS:{string.Join(",", allocationRows.Select(x => x.AllocationId.ToString("N")))}",
                     $"AR-RECEIPT-IDS:{string.Join(",", allocationRows.Select(x => x.ReceiptId.ToString("N")).Distinct())}",
                     $"AR-RECEIPT-JOURNAL-IDS:{string.Join(",", allocationRows.Select(x => x.ReceiptJournalId.ToString("N")).Distinct())}",
+                    $"AR-CREDIT-NOTE-IDS:{string.Join(",", creditNoteRows.Select(x => x.CreditNoteId.ToString("N")))}",
+                    $"AR-CREDIT-NOTE-JOURNAL-IDS:{string.Join(",", creditNoteRows.Select(x => x.JournalId.ToString("N")).Distinct())}",
                     $"AR-CLOSING-FX-RATE-IDS:{string.Join(",", fxRates.Select(x => x.Id.ToString("N")))}"
                 },
                 "IFRS 9 simplified-approach lifetime ECL provision matrix; dated posted invoice and receipt-allocation history, reconciled to current outstanding balances, translated at reporting-date closing rates.");
