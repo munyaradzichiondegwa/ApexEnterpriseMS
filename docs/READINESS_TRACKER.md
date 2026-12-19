@@ -1998,3 +1998,9 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Added authenticated group reporting endpoint requiring `group.consolidation.read`; PostgreSQL service and API tests cover divergent and missing subsidiary policies plus denial without group permission.
 - Disclosure evidence now rejects empty, null and blank schedules rather than accepting any non-empty JSON object.
 - Still open: cross-jurisdiction group policy evaluation, explicit approval and rationale workflow for accepted policy differences, complete framework disclosure treatment, independent accounting validation, and exact-head CI.
+
+### Framework disclosure field contracts and group policy workspace — implementation added; exact-head verification pending — 19 December 2026
+- Statement-pack policy templates can declare required schedule fields by disclosure code. The engine validates the field map and rejects missing, blank, null or empty required schedule values; positive and negative acceptance was added.
+- Group policy consistency is exposed in the Group workspace, using the authenticated API to compare parent/subsidiary effective policies. Missing policies and semantic divergence remain explicit.
+- Browser acceptance covers the policy workspace; API acceptance covers group permission denial and missing subsidiary policy configuration.
+- Still open: cross-jurisdiction group policy comparison, governed approval of accepted group policy differences, complete topic-specific disclosure derivation from source systems, all framework-specific schedules, independent accounting review and exact-head CI.
