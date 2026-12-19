@@ -412,7 +412,7 @@ public static class FrameworkAccountingAdvancedEngine
                 i.ItemType == "income-statement" && i.TransactionRate <= 0m))
                 throw new InvalidOperationException("ASC 830 highly-inflationary remeasurement requires a complete item schedule, current rates for monetary items, historical rates for non-monetary items, transaction/average rates for income and expenses, and prior translated carrying amounts for monetary items.");
             var translated = new List<object>();
-            decimal totalTranslated = 0m, monetaryGainLoss = 0m;
+            decimal totalTranslated = 0m, balanceSheetTotal = 0m, monetaryGainLoss = 0m;
             foreach (var item in items)
             {
                 var rate = item.ItemType switch
@@ -426,6 +426,7 @@ public static class FrameworkAccountingAdvancedEngine
                 if (item.ItemType == "monetary")
                     monetaryGainLoss += amount - item.PriorReportingCurrencyCarryingAmount!.Value;
                 totalTranslated += amount;
+                if (item.ItemType != "income-statement") balanceSheetTotal += amount;
                 translated.Add(new { item.AccountCode, item.ItemType, item.LocalCurrencyAmount, rate,
                     translatedAmount = amount, item.PriorReportingCurrencyCarryingAmount });
             }
@@ -439,7 +440,7 @@ public static class FrameworkAccountingAdvancedEngine
                 netMonetaryRemeasurementGainLoss = monetaryGainLoss,
                 recognitionBasis = "For a foreign entity in a highly inflationary economy, the reporting currency is used as the functional currency. Monetary assets and liabilities use current exchange rates; non-monetary balances use historical rates; income and expenses use transaction-date rates or valid averages. Remeasurement gains and losses are recognised in income."
             };
-            return Result(rule, date, true, monetaryGainLoss, totalTranslated, 0, 0, monetaryGainLoss,
+            return Result(rule, date, true, monetaryGainLoss, balanceSheetTotal, 0, 0, monetaryGainLoss,
                 true, "ASC 830 reporting-currency remeasurement; monetary remeasurement gain/loss in earnings",
                 usDisclosure, []);
         }
@@ -463,7 +464,7 @@ public static class FrameworkAccountingAdvancedEngine
             new HyperinflationRestatementItem("SOURCE-HISTORICAL-COST", "non-monetary", x.HistoricalCostAmount, x.HistoricalCostDate)
         };
         if (itemsToRestate.Count == 0 || itemsToRestate.Any(i => string.IsNullOrWhiteSpace(i.AccountCode) ||
-            i.Amount < 0m || i.MeasurementDate == default ||
+            i.MeasurementDate == default ||
             i.ItemType is not ("non-monetary" or "equity" or "income-expense" or "monetary")))
             throw new InvalidOperationException("IAS 29/IPSAS 10 restatement items require account codes, valid dates, non-negative amounts and supported monetary, non-monetary, equity or income-expense classifications.");
         if (itemsToRestate.GroupBy(i => i.AccountCode, StringComparer.Ordinal).Any(g => g.Count() > 1))
