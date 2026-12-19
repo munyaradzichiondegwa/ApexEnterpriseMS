@@ -159,7 +159,10 @@ public sealed record FrameworkAccountingEngineInput(
     string? EmployeeBenefitPlanAssetSettlementEvidenceReference = null,
     decimal EmployeeBenefitCapitalisedAmount = 0m,
     string? EmployeeBenefitCapitalisationTarget = null,
-    string? EmployeeBenefitCapitalisationEvidenceReference = null);
+    string? EmployeeBenefitCapitalisationEvidenceReference = null,
+    decimal? EmployeeBenefitOpeningAssetCeiling = null,
+    decimal? EmployeeBenefitAssetCeilingRemeasurement = null,
+    string? EmployeeBenefitAssetCeilingEvidenceReference = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -937,16 +940,43 @@ public static class FrameworkAccountingTreatmentEngine
                         expectedPlanAssetInterestForActualReturn.Value - input.EmployeeBenefitPlanAssetRemeasurement.Value, scale,
                         MidpointRounding.AwayFromZero) != 0m)
                     throw new InvalidOperationException("Actual plan-asset return must reconcile to the framework-specific interest/expected-return component and the separately identified remeasurement.");
-                if (rule.FrameworkCode != "US_GAAP" &&
-                    (!input.EmployeeBenefitPlanAssetInterestIncome.HasValue ||
-                     !input.EmployeeBenefitNetInterest.HasValue ||
-                     string.IsNullOrWhiteSpace(input.EmployeeBenefitNetInterestEvidenceReference) ||
-                     Math.Round(input.EmployeeBenefitInterestCost.Value - input.EmployeeBenefitPlanAssetInterestIncome.Value, scale,
-                         MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitNetInterest.Value, scale,
-                         MidpointRounding.AwayFromZero)))
-                    throw new InvalidOperationException("Net interest under the IFRS/SME/IPSAS approach must reconcile to interest on the opening obligation less interest on plan assets, with valuation evidence.");
+                decimal assetCeilingInterest = 0m;
+                if (rule.FrameworkCode != "US_GAAP")
+                {
+                    if (!input.EmployeeBenefitPlanAssetInterestIncome.HasValue ||
+                        !input.EmployeeBenefitNetInterest.HasValue ||
+                        string.IsNullOrWhiteSpace(input.EmployeeBenefitNetInterestEvidenceReference))
+                        throw new InvalidOperationException("IFRS/SME/IPSAS net interest requires separately evidenced opening obligation, plan-asset and asset-ceiling interest components.");
+                    var openingNetPosition = input.EmployeeBenefitOpeningObligation.Value -
+                        input.EmployeeBenefitOpeningPlanAssets.Value;
+                    var openingRecognisedNetPosition = openingNetPosition;
+                    if (openingNetPosition < 0m)
+                    {
+                        if (!input.EmployeeBenefitOpeningAssetCeiling.HasValue ||
+                            input.EmployeeBenefitOpeningAssetCeiling.Value < 0m ||
+                            string.IsNullOrWhiteSpace(input.EmployeeBenefitAssetCeilingEvidenceReference))
+                            throw new InvalidOperationException("An opening defined-benefit surplus requires an evidenced opening asset ceiling to calculate net interest.");
+                        openingRecognisedNetPosition = -Math.Min(-openingNetPosition,
+                            input.EmployeeBenefitOpeningAssetCeiling.Value);
+                    }
+                    if (input.EmployeeBenefitAssetCeiling.HasValue &&
+                        (!input.EmployeeBenefitAssetCeilingRemeasurement.HasValue ||
+                         string.IsNullOrWhiteSpace(input.EmployeeBenefitAssetCeilingEvidenceReference)))
+                        throw new InvalidOperationException("A closing asset-ceiling restriction requires a separately evidenced asset-ceiling remeasurement.");
+                    assetCeilingInterest = Math.Round((openingRecognisedNetPosition - openingNetPosition) *
+                        input.EmployeeBenefitDiscountRate, scale, MidpointRounding.AwayFromZero);
+                    var expectedNetInterest = Math.Round(openingRecognisedNetPosition *
+                        input.EmployeeBenefitDiscountRate, scale, MidpointRounding.AwayFromZero);
+                    if (Math.Round(input.EmployeeBenefitInterestCost.Value -
+                        input.EmployeeBenefitPlanAssetInterestIncome.Value + assetCeilingInterest,
+                        scale, MidpointRounding.AwayFromZero) != expectedNetInterest ||
+                        Math.Round(input.EmployeeBenefitNetInterest.Value, scale, MidpointRounding.AwayFromZero) !=
+                        expectedNetInterest)
+                        throw new InvalidOperationException("Net interest must reconcile to the opening recognised net defined-benefit liability/asset, including the opening asset-ceiling effect.");
+                }
                 var netRemeasurement = input.EmployeeBenefitObligationRemeasurement.Value -
-                    input.EmployeeBenefitPlanAssetRemeasurement.Value;
+                    input.EmployeeBenefitPlanAssetRemeasurement.Value +
+                    input.EmployeeBenefitAssetCeilingRemeasurement.GetValueOrDefault();
                 if (!input.EmployeeBenefitRemeasurement.HasValue ||
                     Math.Round(netRemeasurement, scale, MidpointRounding.AwayFromZero) !=
                     Math.Round(input.EmployeeBenefitRemeasurement.Value, scale, MidpointRounding.AwayFromZero))
@@ -1068,6 +1098,9 @@ public static class FrameworkAccountingTreatmentEngine
                         obligationRollforwardEvidenceReference = input.EmployeeBenefitObligationRollforwardEvidenceReference,
                         planAssetsRollforwardEvidenceReference = input.EmployeeBenefitPlanAssetsRollforwardEvidenceReference,
                         netInterestEvidenceReference = input.EmployeeBenefitNetInterestEvidenceReference,
+                        assetCeilingInterest, input.EmployeeBenefitOpeningAssetCeiling,
+                        input.EmployeeBenefitAssetCeilingRemeasurement,
+                        input.EmployeeBenefitAssetCeilingEvidenceReference,
                         capitalisedAmount = input.EmployeeBenefitCapitalisedAmount,
                         capitalisationTarget = input.EmployeeBenefitCapitalisationTarget,
                         capitalisationEvidenceReference = input.EmployeeBenefitCapitalisationEvidenceReference,
