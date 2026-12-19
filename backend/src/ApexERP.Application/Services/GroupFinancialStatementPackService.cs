@@ -565,8 +565,19 @@ public sealed class GroupFinancialStatementPackService
             // control balance, an unmodelled adjustment exists and the historical amount fails closed.
             var receivables = await _db.ArInvoices.IgnoreQueryFilters()
                 .Where(x => x.CompanyId == company.Id && x.InvoiceDate < endExclusive &&
-                    x.Status != InvoiceStatus.Cancelled)
+                    x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled)
                 .ToListAsync(ct);
+            var receivableJournalIds = receivables.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+            var receivablePostedJournals = await _db.JournalEntries.IgnoreQueryFilters()
+                .Where(j => j.CompanyId == company.Id && j.Status == JournalStatus.Posted &&
+                    receivableJournalIds.Contains(j.Id) && j.EntryDate < endExclusive)
+                .Select(j => j.Id).ToListAsync(ct);
+            foreach (var invoice in receivables.Where(x => !x.JournalEntryId.HasValue ||
+                !receivablePostedJournals.Contains(x.JournalEntryId.Value)))
+                exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} lacks an eligible same-company posted source journal at the reporting date; translation is excluded.");
+            receivables = receivables.Where(x => x.JournalEntryId.HasValue &&
+                receivablePostedJournals.Contains(x.JournalEntryId.Value)).ToList();
             var receivableIds = receivables.Select(x => x.Id).ToList();
             var arAllocationRows = new List<(Guid InvoiceId, DateTime ReceiptDate, decimal AmountApplied)>();
             if (receivableIds.Count > 0)
@@ -576,7 +587,7 @@ public sealed class GroupFinancialStatementPackService
                     join receipt in _db.ArReceipts.IgnoreQueryFilters() on allocation.ArReceiptId equals receipt.Id
                     join journal in _db.JournalEntries.IgnoreQueryFilters() on receipt.JournalEntryId equals (Guid?)journal.Id
                     where receipt.CompanyId == company.Id && receipt.JournalEntryId.HasValue &&
-                        journal.Status == JournalStatus.Posted && receivableIds.Contains(allocation.ArInvoiceId)
+                        journal.CompanyId == company.Id && journal.Status == JournalStatus.Posted && receivableIds.Contains(allocation.ArInvoiceId)
                     select new { allocation.ArInvoiceId, receipt.ReceiptDate, allocation.AmountApplied }
                 ).ToListAsync(ct);
                 arAllocationRows.AddRange(rows.Select(x => (x.ArInvoiceId, x.ReceiptDate, x.AmountApplied)));
@@ -603,6 +614,17 @@ public sealed class GroupFinancialStatementPackService
                 .Where(x => x.CompanyId == company.Id && x.InvoiceDate < endExclusive &&
                     x.Status != InvoiceStatus.Cancelled)
                 .ToListAsync(ct);
+            var payableJournalIds = payables.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+            var payablePostedJournals = await _db.JournalEntries.IgnoreQueryFilters()
+                .Where(j => j.CompanyId == company.Id && j.Status == JournalStatus.Posted &&
+                    payableJournalIds.Contains(j.Id) && j.EntryDate < endExclusive)
+                .Select(j => j.Id).ToListAsync(ct);
+            foreach (var invoice in payables.Where(x => !x.JournalEntryId.HasValue ||
+                !payablePostedJournals.Contains(x.JournalEntryId.Value)))
+                exceptions.Add($"AP invoice {company.Name}/{invoice.InvoiceNo} lacks an eligible same-company posted source journal at the reporting date; translation is excluded.");
+            payables = payables.Where(x => x.JournalEntryId.HasValue &&
+                payablePostedJournals.Contains(x.JournalEntryId.Value)).ToList();
             var payableIds = payables.Select(x => x.Id).ToList();
             var apAllocationRows = new List<(Guid InvoiceId, DateTime PaymentDate, decimal AmountApplied)>();
             if (payableIds.Count > 0)
@@ -612,7 +634,7 @@ public sealed class GroupFinancialStatementPackService
                     join payment in _db.ApPayments.IgnoreQueryFilters() on allocation.ApPaymentId equals payment.Id
                     join journal in _db.JournalEntries.IgnoreQueryFilters() on payment.JournalEntryId equals (Guid?)journal.Id
                     where payment.CompanyId == company.Id && payment.JournalEntryId.HasValue &&
-                        journal.Status == JournalStatus.Posted && payableIds.Contains(allocation.ApInvoiceId)
+                        journal.CompanyId == company.Id && journal.Status == JournalStatus.Posted && payableIds.Contains(allocation.ApInvoiceId)
                     select new { allocation.ApInvoiceId, payment.PaymentDate, allocation.AmountApplied }
                 ).ToListAsync(ct);
                 apAllocationRows.AddRange(rows.Select(x => (x.ApInvoiceId, x.PaymentDate, x.AmountApplied)));
