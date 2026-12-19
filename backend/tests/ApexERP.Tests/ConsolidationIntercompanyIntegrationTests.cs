@@ -248,6 +248,47 @@ public sealed class ConsolidationIntercompanyIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Duplicate_intercompany_journal_ownership_blocks_group_profit_and_loss_elimination()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m, addMatchedTransaction: true);
+
+        await using (var context = db.NewContext(group.ParentId, tenantId: group.TenantId))
+        {
+            var original = await context.IntercompanyTransactions.IgnoreQueryFilters()
+                .SingleAsync(x => x.FromCompanyId == group.CompanyAId && x.ToCompanyId == group.CompanyBId);
+            context.IntercompanyTransactions.Add(new IntercompanyTransaction
+            {
+                CompanyId = group.ParentId,
+                FromCompanyId = original.FromCompanyId,
+                ToCompanyId = original.ToCompanyId,
+                TransactionDate = original.TransactionDate,
+                Description = "Duplicate ownership acceptance fixture",
+                Amount = original.Amount,
+                Currency = original.Currency,
+                Status = IntercompanyStatus.Matched,
+                SourceJournalEntryId = original.SourceJournalEntryId,
+                MirrorJournalEntryId = original.MirrorJournalEntryId
+            });
+            await context.SaveChangesAsync();
+        }
+
+        await using var reporting = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var service = new ConsolidationService(reporting, new ReportingService(reporting), new GroupScopeService(reporting));
+        var result = await service.ConsolidateIncomeStatementAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+
+        Assert.Equal(100m, result.TotalRevenue);
+        Assert.Equal(100m, result.TotalExpenses);
+        Assert.Equal(0m, result.NetProfit);
+        Assert.Equal(2, result.Exceptions.Count);
+        Assert.All(result.Exceptions, exception =>
+            Assert.Contains("linked by more than one intercompany transaction", exception.Reason));
+        Assert.Equal(100m, Assert.Single(result.RevenueLines).ConsolidatedAmount);
+        Assert.Equal(100m, Assert.Single(result.ExpenseLines).ConsolidatedAmount);
+    }
+
+    [PostgresFact]
     public async Task Cross_currency_intercompany_difference_is_not_hidden_by_elimination()
     {
         await using var db = await TestDb.CreateAsync();
