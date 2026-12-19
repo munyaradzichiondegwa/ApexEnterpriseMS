@@ -499,6 +499,15 @@ namespace ApexERP.Application.Services
 
                 var sourceJournalId = transaction.SourceJournalEntryId.Value;
                 var mirrorJournalId = transaction.MirrorJournalEntryId.Value;
+                if (duplicateLinkedJournalIds.Contains(sourceJournalId) ||
+                    duplicateLinkedJournalIds.Contains(mirrorJournalId))
+                {
+                    intercompanyExceptions.Add(new IntercompanyEliminationException(
+                        transaction.FromCompanyId, transaction.ToCompanyId, transactionCode,
+                        transaction.Amount, 0m, transaction.Amount,
+                        "A source or mirror journal is linked by more than one intercompany transaction; duplicate journal ownership blocks P&L elimination."));
+                    continue;
+                }
                 var sourceValid = journalHeaders.TryGetValue(sourceJournalId, out var sourceHeader) &&
                     sourceHeader.CompanyId == transaction.FromCompanyId &&
                     sourceHeader.Status is JournalStatus.Posted or JournalStatus.Reversed;
