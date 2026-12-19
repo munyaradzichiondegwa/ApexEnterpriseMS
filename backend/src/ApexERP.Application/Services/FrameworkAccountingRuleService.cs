@@ -952,6 +952,19 @@ public sealed class FrameworkAccountingRuleService
         var key = GroupPolicyDifferenceKeyPrefix(rootCompanyId) + item.CaseId.ToString("N");
         await _db.InTransactionAsync(async token =>
         {
+            await _db.AcquireTransactionLockAsync(
+                $"group-policy-difference-topic:{rootCompanyId:N}:{framework}:{jurisdiction}:{topic}:{request.AsOfDate:yyyyMMdd}", token);
+            var existingJson = await _db.CompanySettings.AsNoTracking()
+                .Where(x => x.CompanyId == rootCompanyId &&
+                    x.Key.StartsWith(GroupPolicyDifferenceKeyPrefix(rootCompanyId)))
+                .Select(x => x.Value).ToListAsync(token);
+            var duplicateActiveCase = existingJson.Select(value =>
+                    JsonSerializer.Deserialize<GroupPolicyDifferenceCase>(value, JsonOptions))
+                .Any(existing => existing != null && existing.FrameworkCode == framework &&
+                    existing.JurisdictionCode == jurisdiction && existing.TopicCode == topic &&
+                    existing.AsOfDate.Date == request.AsOfDate.Date && existing.Status != "Resolved");
+            if (duplicateActiveCase)
+                throw new InvalidOperationException("An unresolved or approved group policy-difference case already exists for this topic and reporting date.");
             await _db.AcquireTransactionLockAsync($"group-policy-difference:{rootCompanyId:N}:{item.CaseId:N}", token);
             _db.CompanySettings.Add(new CompanySetting { CompanyId = rootCompanyId, Key = key,
                 Value = JsonSerializer.Serialize(item, JsonOptions) });
