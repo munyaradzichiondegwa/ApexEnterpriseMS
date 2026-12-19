@@ -432,6 +432,16 @@ public sealed class PeriodisedGrantBudgetReportingIntegrationTests
         Assert.Equal(300m, report.TotalBudget);
         Assert.Equal(325m, report.TotalActual);
         Assert.Equal(-25m, report.TotalVariance);
+
+        var northOnly = await service.GetGrantPeriodAsync(
+            companyId, grantId, new DateTime(2026, 2, 1), new DateTime(2026, 2, 28),
+            CancellationToken.None, northId);
+        Assert.True(northOnly.Comparable);
+        var scopedNorth = Assert.Single(northOnly.Lines);
+        Assert.Equal("NORTH", scopedNorth.DimensionCode);
+        Assert.Equal(100m, northOnly.TotalBudget);
+        Assert.Equal(75m, northOnly.TotalActual);
+        Assert.Equal(25m, northOnly.TotalVariance);
     }
 
     [PostgresFact]
