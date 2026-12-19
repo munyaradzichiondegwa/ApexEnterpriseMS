@@ -1,0 +1,204 @@
+using ApexERP.Application.Services;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class FrameworkAccountingAdvancedEngineTests
+{
+    private static FrameworkAccountingPolicyRule Policy(string framework, string topic, string code) =>
+        new(Guid.NewGuid(), Guid.NewGuid(), framework, "GB", "2026", 1, topic, "Approved standard reference",
+            new DateTime(2026, 1, 1), null, "Approved recognition policy with evidence.",
+            "Approved measurement policy with evidence.", "Approved presentation policy with evidence.",
+            "{}", "Documented policy rationale and applicability.", "https://www.example.org/standard",
+            false, null, null, null, "Published", Guid.NewGuid(), DateTime.UtcNow,
+            Guid.NewGuid(), DateTime.UtcNow, Guid.NewGuid(), DateTime.UtcNow, DateTime.UtcNow, code, "{}");
+
+    [Theory]
+    [InlineData("IFRS", "ifrs.grants.ias20.recipient")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.grants.section24.recipient")]
+    public void Income_grants_are_matched_to_related_expenses(string framework, string code)
+    {
+        var rule = Policy(framework, "government-grants-transfers", code);
+        var input = new GrantAccountingInput("recipient", "income", 1000m, 1000m,
+            600m, 550m, true, false, false, false, false, false, false, 0m,
+            true, true, 0m, 0m, 0, 0, false, 0m, false, false);
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(550m, result.RecognisedAmount);
+        Assert.Equal(450m, result.CarryingAmount);
+        Assert.True(result.Complete);
+        Assert.Contains("systematically", result.DisclosureScheduleJson);
+    }
+
+    [Fact]
+    public void US_GAAP_conditional_nfp_contribution_is_deferred_until_barrier_is_met()
+    {
+        var rule = Policy("US_GAAP", "government-grants-transfers",
+            "us-gaap.contributions.asc958-605.nfp-recipient");
+        var input = new GrantAccountingInput("recipient", "income", 500m, 500m, 0m, 0m,
+            false, false, true, true, true, false, false, 0m,
+            true, true, 0m, 0m, 0, 0, false, 0m, false, false);
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(0m, result.RecognisedAmount);
+        Assert.Equal(500m, result.CarryingAmount);
+        Assert.Contains("Refundable advance", result.Presentation);
+    }
+
+    [Fact]
+    public void US_GAAP_business_entity_grant_does_not_inherit_nfp_contribution_guidance()
+    {
+        var rule = Policy("US_GAAP", "government-grants-transfers",
+            "us-gaap.contributions.asc958-605.nfp-recipient");
+        var input = new GrantAccountingInput("recipient", "income", 500m, 500m, 0m, 0m,
+            true, true, false, false, false, false, false, 0m,
+            true, true, 0m, 0m, 0, 0, false, 0m, false, false);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input));
+    }
+
+    [Fact]
+    public void IPSAS_48_provider_transfer_expense_uses_binding_arrangement_obligation_progress()
+    {
+        var rule = Policy("IPSAS_ACCRUAL", "government-grants-transfers",
+            "ipsas.transfers.ipsas48-provider");
+        var input = new GrantAccountingInput("provider", "transfer", 1000m, 1000m, 0m, 0m,
+            true, false, false, false, false, true, true, 40m,
+            true, true, 0m, 0m, 0, 0, false, 0m, false, false);
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(400m, result.RecognisedAmount);
+        Assert.Equal(600m, result.CarryingAmount);
+    }
+
+    [Theory]
+    [InlineData("IFRS", "ifrs.foreign-currency.ias21")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.foreign-currency.section30")]
+    [InlineData("US_GAAP", "us-gaap.foreign-currency.asc830")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.foreign-currency.ipsas4")]
+    public void Foreign_currency_monetary_items_retranslate_at_closing_rate(
+        string framework, string code)
+    {
+        var rule = Policy(framework, "foreign-currency", code);
+        var input = new FxAccountingInput("USD", "ZWL", "ZWL", "monetary", 100m,
+            25000m, 250m, 300m, 250m, 0m, 300m, false, 0m, 0m, 0m, 0m,
+            true, true, "RATE-2026-12-31");
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(5000m, result.ExchangeDifference);
+        Assert.Equal(30000m, result.CarryingAmount);
+        Assert.Contains("closing rate", result.DisclosureScheduleJson);
+    }
+
+    [Fact]
+    public void Historical_cost_non_monetary_item_is_not_retranslated_at_closing_rate()
+    {
+        var rule = Policy("IFRS", "foreign-currency", "ifrs.foreign-currency.ias21");
+        var input = new FxAccountingInput("USD", "ZWL", "ZWL", "non-monetary-historical-cost",
+            100m, 25000m, 250m, 300m, 250m, 0m, 300m, false, 0m, 0m, 0m, 0m,
+            true, true, "RATE-HISTORICAL");
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(25000m, result.CarryingAmount);
+        Assert.Equal(0m, result.ExchangeDifference);
+    }
+
+    [Fact]
+    public void IAS29_restates_historical_cost_and_computes_net_monetary_position_result()
+    {
+        var rule = Policy("IFRS", "hyperinflation", "ifrs.hyperinflation.ias29");
+        var input = new HyperinflationAccountingInput("ZWL", "CPI",
+            new[] { new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
+                    new HyperinflationIndexPoint(new DateTime(2026, 12, 31), 250m) },
+            new[] { new HyperinflationExposure(new DateTime(2025, 1, 1), 100m) },
+            1000m, new DateTime(2025, 1, 1), 100m, true, true, false, "ZIMSTAT-CPI-2026-12");
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(2500m, result.CarryingAmount);
+        Assert.Equal(-150m, result.RecognisedAmount);
+        Assert.True(result.Complete);
+    }
+
+    [Fact]
+    public void US_GAAP_hyperinflation_is_not_misapplied_as_IAS29_restatement()
+    {
+        var rule = Policy("US_GAAP", "hyperinflation", "us-gaap.hyperinflation.asc830-highly-inflationary");
+        var input = new HyperinflationAccountingInput("ARS", "CPI",
+            new[] { new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
+                    new HyperinflationIndexPoint(new DateTime(2026, 12, 31), 250m) },
+            new[] { new HyperinflationExposure(new DateTime(2025, 1, 1), 100m) },
+            1000m, new DateTime(2025, 1, 1), 100m, true, true, false, "CPI-2026");
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input));
+    }
+
+    [Fact]
+    public void Policy_transition_requires_three_way_independent_approval_and_reconciles_opening_equity()
+    {
+        var rule = Policy("IFRS", "accounting-policies-estimates-errors",
+            "ifrs.policy-transition.controlled");
+        var input = new AccountingPolicyTransitionInput("change-policy", "New standard requires retrospective application.",
+            true, false, true, false, 1000m, 1150m, 200m, 225m, 250m, 260m,
+            "IAS8-PREVIOUS", "IFRS-NEW", new DateTime(2026, 1, 1), "POLICY-MEMO-1",
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(150m, result.EquityAdjustment);
+        Assert.Equal(25m, result.RecognisedAmount);
+        Assert.True(result.Complete);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+                input with { ApprovedBy = input.PreparedBy }));
+    }
+
+    [Fact]
+    public void IFRS18_transition_requires_approved_comparative_mappings_and_complete_disclosures()
+    {
+        var rule = Policy("IFRS", "ifrs18-transition", "ifrs.presentation.ifrs18-transition");
+        var lines = new[]
+        {
+            new Ifrs18TransitionLine("4000", "Sales", "Revenue", "Operating", 1000m, true, "GL-4000"),
+            new Ifrs18TransitionLine("5000", "Interest", "Finance", "Financing", -100m, true, "GL-5000")
+        };
+        var input = new Ifrs18TransitionInput(new DateTime(2027, 1, 1), new DateTime(2027, 12, 31),
+            new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), lines,
+            900m, 900m, true, true, true, true, "SHA256-REPORT", "IFRS18-TRANSITION-APPROVAL");
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
+        Assert.True(result.Complete);
+        Assert.Equal(0m, result.RecognisedAmount);
+        Assert.Contains("totalProfitOrLossPreserved", result.DisclosureScheduleJson);
+        var incomplete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31),
+            input with { RequiredNoteDisclosuresComplete = false });
+        Assert.False(incomplete.Complete);
+        Assert.NotEmpty(incomplete.Exceptions);
+    }
+
+    [Theory]
+    [InlineData("IFRS")]
+    [InlineData("IFRS_FOR_SME")]
+    [InlineData("US_GAAP")]
+    [InlineData("IPSAS_ACCRUAL")]
+    public void Statement_pack_requires_balanced_statements_and_complete_notes(string framework)
+    {
+        var rule = Policy(framework, "presentation", $"{framework.ToLowerInvariant()}.presentation.statement-pack");
+        var input = new FrameworkStatementPackInput(framework, new DateTime(2026, 1, 1),
+            new DateTime(2026, 12, 31), "USD",
+            new[] { new StatementLineInput("SFP", "Cash", 100m, true, true, "GL-SHA") },
+            1000m, 600m, 400m, 100m, 150m, 40m, 10m,
+            400m, 450m, 60m, -10m, true, true, true, true, true, true, true,
+            true, true, true, false, true, "PACK-SHA");
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.True(result.Complete);
+        var incomplete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+            input with { FrameworkSpecificNotesComplete = false });
+        Assert.False(incomplete.Complete);
+        Assert.Contains(incomplete.Exceptions, x => x.Contains("Framework-specific notes"));
+    }
+
+    [Fact]
+    public void IPSAS_statement_pack_requires_budget_and_public_sector_disclosures()
+    {
+        var rule = Policy("IPSAS_ACCRUAL", "presentation", "ipsas_accrual.presentation.statement-pack");
+        var input = new FrameworkStatementPackInput("IPSAS_ACCRUAL", new DateTime(2026, 1, 1),
+            new DateTime(2026, 12, 31), "USD", Array.Empty<StatementLineInput>(),
+            1000m, 600m, 400m, 100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m,
+            true, true, true, true, true, true, true, true, true, true, true, false, "IPSAS-PACK");
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.False(result.Complete);
+        Assert.Contains(result.Exceptions, x => x.Contains("budget comparison"));
+        Assert.Contains(result.Exceptions, x => x.Contains("service-performance"));
+    }
+}
