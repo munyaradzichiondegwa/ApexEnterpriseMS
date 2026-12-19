@@ -286,6 +286,8 @@ public sealed class GroupCrossFrameworkPolicyGovernanceIntegrationTests
             new[] { "WP-REV-2026-001-R2", "REV-SENSITIVITY-REVIEW-002" }, new DateTime(2027, 5, 31));
         var finalReview = await service.ReviewGroupPolicyDifferenceCaseAsync(parentId, created.CaseId, finalReviewer);
         Assert.Equal("Reviewed", finalReview.Status);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ApproveGroupPolicyDifferenceCaseAsync(parentId, created.CaseId, owner));
         var approved = await service.ApproveGroupPolicyDifferenceCaseAsync(parentId, created.CaseId, approver);
         Assert.Equal("Approved", approved.Status);
         var governedReport = await service.GetGroupPolicyConsistencyAsync(
