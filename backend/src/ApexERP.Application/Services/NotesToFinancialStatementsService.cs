@@ -23,7 +23,12 @@ namespace ApexERP.Application.Services
         List<ShareCapitalNoteLine> ShareCapital,
         List<RelatedPartyNoteLine> RelatedPartyTransactions,
         List<SegmentNoteLine> SegmentReporting,
-        List<FinancialStatementNote> OtherDisclosures);
+        List<FinancialStatementNote> OtherDisclosures)
+    {
+        public EclScheduleResult? ExpectedCreditLossSchedule { get; init; }
+        public string ExpectedCreditLossScheduleStatus { get; init; } =
+            "No approved, effective IFRS 9 ECL schedule has been executed from posted AR source records.";
+    }
 
     /// <summary>
     /// Necessary Financial Report #5: Notes to the Financial Statements. Every section here is
