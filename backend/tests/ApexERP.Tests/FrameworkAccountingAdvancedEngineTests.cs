@@ -274,6 +274,14 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             input with { FrameworkSpecificNotesComplete = false });
         Assert.False(incomplete.Complete);
         Assert.Contains(incomplete.Exceptions, x => x.Contains("Framework-specific notes"));
+        var missingComparative = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+            input with { ComparativeLines = Array.Empty<ComparativeStatementLineInput>() });
+        Assert.False(missingComparative.Complete);
+        Assert.Contains(missingComparative.Exceptions, issue => issue.Contains("comparative information"));
+        var incompleteComparativeMapping = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+            input with { ComparativeLines = ComparativeStatementLines(lines).Skip(1).ToArray() });
+        Assert.False(incompleteComparativeMapping.Complete);
+        Assert.Contains(incompleteComparativeMapping.Exceptions, issue => issue.Contains("comparative statement-line coverage"));
     }
 
     [Fact]
