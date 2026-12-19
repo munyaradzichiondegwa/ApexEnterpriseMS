@@ -188,7 +188,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
             Id = Guid.NewGuid(), CompanyId = companyId, Module = "Payroll",
             EntityType = "PayrollStatutoryReturn", EntityId = filingId,
             Action = "PayrollStatutoryReturn.Prepared", Timestamp = new DateTime(2026, 3, 31, 9, 0, 0, DateTimeKind.Utc),
-            AfterValueJson = $"{{\\"FilingId\\":\\"{filingId}\\",\\"CompanyId\\":\\"{companyId}\\",\\"Year\\":2026,\\"Month\\":3,\\"Paye\\":100,\\"NssaEmployee\\":45,\\"NssaEmployer\\":45,\\"AidsLevy\\":3}}"
+            AfterValueJson = System.Text.Json.JsonSerializer.Serialize(new { FilingId = filingId, CompanyId = companyId, Year = 2026, Month = 3, Paye = 100m, NssaEmployee = 45m, NssaEmployer = 45m, AidsLevy = 3m })
         });
         await context.SaveChangesAsync();
         var missingFilingEvidence = await service.RunAsync(
@@ -204,14 +204,14 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
                 Id = Guid.NewGuid(), CompanyId = companyId, Module = "Payroll",
                 EntityType = "PayrollStatutoryReturn", EntityId = filingId,
                 Action = "PayrollStatutoryReturn.Submitted", Timestamp = new DateTime(2026, 3, 31, 10, 0, 0, DateTimeKind.Utc),
-                AfterValueJson = $"{{\\"Agency\\":\\"{agency}\\",\\"SubmittedAt\\":\\"2026-03-31T10:00:00Z\\",\\"SubmissionReference\\":\\"SUB-{agency}-001\\",\\"EvidenceReference\\":\\"evidence/submission/{agency}\\\"}}"
+                AfterValueJson = System.Text.Json.JsonSerializer.Serialize(new { Agency = agency, SubmittedAt = new DateTime(2026, 3, 31, 10, 0, 0, DateTimeKind.Utc), SubmissionReference = $"SUB-{agency}-001", EvidenceReference = $"evidence/submission/{agency}" })
             });
             context.AuditLogs.Add(new AuditLogEntry
             {
                 Id = Guid.NewGuid(), CompanyId = companyId, Module = "Payroll",
                 EntityType = "PayrollStatutoryReturn", EntityId = filingId,
                 Action = "PayrollStatutoryReturn.Acknowledged", Timestamp = new DateTime(2026, 3, 31, 11, 0, 0, DateTimeKind.Utc),
-                AfterValueJson = $"{{\\"Agency\\":\\"{agency}\\",\\"Accepted\\":true,\\"AcknowledgedAt\\":\\"2026-03-31T11:00:00Z\\",\\"AcknowledgementReference\\":\\"ACK-{agency}-001\\",\\"EvidenceReference\\":\\"evidence/acknowledgement/{agency}\\\"}}"
+                AfterValueJson = System.Text.Json.JsonSerializer.Serialize(new { Agency = agency, Accepted = true, AcknowledgedAt = new DateTime(2026, 3, 31, 11, 0, 0, DateTimeKind.Utc), AcknowledgementReference = $"ACK-{agency}-001", EvidenceReference = $"evidence/acknowledgement/{agency}" })
             });
         }
         await context.SaveChangesAsync();
