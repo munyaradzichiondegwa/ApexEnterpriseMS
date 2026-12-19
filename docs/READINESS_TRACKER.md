@@ -1974,3 +1974,8 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 ### Consolidated intercompany note provenance — implementation; verification pending — 19 December 2026
 - Group note disclosures now include source/mirror journal IDs and expected-company evidence statuses. Invalid or missing journal links become blocking note exceptions.
 - Added PostgreSQL acceptance for a matched source/mirror transaction. Await exact-head backend/PostgreSQL, migration/hardening and frontend/browser verification.
+
+
+### Unified management dashboard budget scopes — implementation; positive data acceptance pending — 19 December 2026
+- Removed the artificial one-scope-only restriction. Public-sector, grant and project approved budgets can be requested together but remain independent report objects and are never summed across unlike scopes.
+- Added authenticated API validation coverage proving multiple selectors are accepted; the current fixture deliberately exercises invalid IDs and confirms service-level conflict rather than request rejection. Add a positive multi-scope fixture with valid approved budgets before marking this complete.
