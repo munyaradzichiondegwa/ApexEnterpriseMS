@@ -1071,16 +1071,16 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         }, "IPSAS-CASH-SOURCE-SHA");
         var comparativeLines = new[]
         {
-            new ComparativeStatementLineInput(statement, "OPENING_CASH_BALANCE", 80m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
-            new ComparativeStatementLineInput(statement, "CASH_RECEIPTS", 180m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
-            new ComparativeStatementLineInput(statement, "CASH_PAYMENTS", 110m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
-            new ComparativeStatementLineInput(statement, "NET_CASH_MOVEMENT", 70m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
-            new ComparativeStatementLineInput(statement, "CLOSING_CASH_BALANCE", 150m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
-            new ComparativeStatementLineInput(statement, "THIRD_PARTY_PAYMENTS_RECEIPTS", 10m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
-            new ComparativeStatementLineInput(statement, "THIRD_PARTY_PAYMENTS_PAYMENTS", 10m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
-            new ComparativeStatementLineInput(statement, "EXTERNAL_ASSISTANCE_RECEIPTS", 30m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
-            new ComparativeStatementLineInput(statement, "CONTROLLED_ENTITY_CASH_RECEIPTS", 60m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
-            new ComparativeStatementLineInput(statement, "CONTROLLED_ENTITY_CASH_PAYMENTS", 30m, true, true, "IPSAS-CASH-COMPARATIVE-SHA)
+            new ComparativeStatementLineInput(statement, "OPENING_CASH_BALANCE", 80m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
+            new ComparativeStatementLineInput(statement, "CASH_RECEIPTS", 180m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
+            new ComparativeStatementLineInput(statement, "CASH_PAYMENTS", 110m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
+            new ComparativeStatementLineInput(statement, "NET_CASH_MOVEMENT", 70m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
+            new ComparativeStatementLineInput(statement, "CLOSING_CASH_BALANCE", 150m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
+            new ComparativeStatementLineInput(statement, "THIRD_PARTY_PAYMENTS_RECEIPTS", 10m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
+            new ComparativeStatementLineInput(statement, "THIRD_PARTY_PAYMENTS_PAYMENTS", 10m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
+            new ComparativeStatementLineInput(statement, "EXTERNAL_ASSISTANCE_RECEIPTS", 30m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
+            new ComparativeStatementLineInput(statement, "CONTROLLED_ENTITY_CASH_RECEIPTS", 60m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
+            new ComparativeStatementLineInput(statement, "CONTROLLED_ENTITY_CASH_PAYMENTS", 30m, true, true, "IPSAS-CASH-COMPARATIVE-SHA")
         };
         var input = new IpsasCashBasisStatementPackInput(new DateTime(2026, 1, 1),
             new DateTime(2026, 12, 31), "USD", lines, 100m, 200m, 120m, 180m,
