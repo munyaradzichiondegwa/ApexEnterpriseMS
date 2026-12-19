@@ -886,3 +886,7 @@ The current final verification candidate also corrects authenticated maker-check
 The latest full-head run passed frontend/browser and all 36 migration, RLS and recovery checks; backend passed 794/795 tests. The remaining failure was a stale exact-string assertion in the authenticated framework-policy coverage test: the service correctly reports “Policy configured — executable accounting treatment not yet linked” for the configured revenue policy. The test now asserts that current status. This does not change framework coverage or certify the revenue engine; completeness flags remain false. A fresh exact-head full pipeline is required before merge.
 
 The latest final verification candidate includes the framework coverage assertion correction; it preserves all false framework/engine completeness flags. Full exact-head backend, frontend, migration, RLS, recovery and browser checks remain required before merge.
+
+
+### 19 December 2026 — AP reversal procurement-certification safeguard
+AP invoice reversal now checks the append-only procurement lifecycle before compensating the original GL journal. If the invoice has an active certified contract payment milestone, reversal is blocked until an independently authorised certification-withdrawal workflow exists. This prevents an invoice from being cancelled in AP/GL while its statutory procurement payment certification remains in force. The safeguard is included in the current PR #142 engineering candidate; exact-head backend, PostgreSQL, migration, frontend and browser verification is pending.
