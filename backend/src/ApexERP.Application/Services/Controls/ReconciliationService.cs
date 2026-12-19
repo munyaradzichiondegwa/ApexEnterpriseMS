@@ -173,6 +173,59 @@ namespace ApexERP.Application.Services
         // ---------------------------------------------------------------------------------------------
         // Runs
         // ---------------------------------------------------------------------------------------------
+        private static bool IsBalancedPostedSourceJournal(JournalEntry journal) =>
+            journal.Lines.Count >= 2 &&
+            Math.Abs(journal.Lines.Sum(line => line.Debit) - journal.Lines.Sum(line => line.Credit)) <= Tolerance &&
+            Math.Abs(journal.Lines.Sum(line => line.BaseDebit) - journal.Lines.Sum(line => line.BaseCredit)) <= Tolerance &&
+            journal.Lines.All(line => line.Debit >= 0m && line.Credit >= 0m &&
+                line.BaseDebit >= 0m && line.BaseCredit >= 0m &&
+                !(line.Debit > 0m && line.Credit > 0m) &&
+                !(line.BaseDebit > 0m && line.BaseCredit > 0m));
+
+        private static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal)
+        {
+            if (original.CompanyId != reversal.CompanyId || original.Status != JournalStatus.Reversed ||
+                reversal.Status != JournalStatus.Posted || reversal.ReversalOfId != original.Id ||
+                original.Source != reversal.Source || original.Reference != reversal.Reference ||
+                original.Lines.Count < 2 || original.Lines.Count != reversal.Lines.Count)
+                return false;
+            var remaining = reversal.Lines.ToList();
+            foreach (var source in original.Lines)
+            {
+                var matches = remaining.Where(candidate =>
+                    candidate.GlAccountId == source.GlAccountId &&
+                    candidate.Debit == source.Credit && candidate.Credit == source.Debit &&
+                    candidate.BaseDebit == source.BaseCredit && candidate.BaseCredit == source.BaseDebit &&
+                    string.Equals(candidate.Currency, source.Currency, StringComparison.OrdinalIgnoreCase) &&
+                    candidate.ExchangeRate == source.ExchangeRate &&
+                    candidate.CostCentreId == source.CostCentreId &&
+                    candidate.FundCentreId == source.FundCentreId &&
+                    candidate.GrantId == source.GrantId &&
+                    candidate.TaxCodeId == source.TaxCodeId &&
+                    candidate.ProjectId == source.ProjectId).ToList();
+                if (matches.Count != 1) return false;
+                remaining.Remove(matches[0]);
+            }
+            return remaining.Count == 0 &&
+                IsBalancedPostedSourceJournal(original) && IsBalancedPostedSourceJournal(reversal);
+        }
+
+        private static bool HasExactFundCentreInvoiceMovement(
+            JournalEntry journal, Guid fundCentreId, ApInvoice invoice, decimal expectedBaseAmount)
+        {
+            if (invoice.ExchangeRate <= 0m || string.IsNullOrWhiteSpace(invoice.Currency) ||
+                !IsBalancedPostedSourceJournal(journal))
+                return false;
+            var tagged = journal.Lines.Where(line => line.FundCentreId == fundCentreId).ToList();
+            return tagged.Count > 0 &&
+                tagged.All(line =>
+                    string.Equals(line.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) &&
+                    line.ExchangeRate == invoice.ExchangeRate &&
+                    Math.Abs(line.BaseDebit - line.Debit * invoice.ExchangeRate) <= Tolerance &&
+                    Math.Abs(line.BaseCredit - line.Credit * invoice.ExchangeRate) <= Tolerance) &&
+                Math.Abs(tagged.Sum(line => line.BaseDebit - line.BaseCredit) - expectedBaseAmount) <= Tolerance;
+        }
+
         private static bool GrantJournalReversesExactly(JournalEntry original, JournalEntry reversal)
         {
             if (reversal.CompanyId != original.CompanyId ||
@@ -1314,6 +1367,15 @@ namespace ApexERP.Application.Services
                         : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                             .Where(x => x.CompanyId == companyId && commitmentInvoiceJournalIds.Contains(x.Id))
                             .ToDictionaryAsync(x => x.Id, ct);
+                    var commitmentJournalAccountIds = commitmentInvoiceJournals.Values
+                        .SelectMany(journal => journal.Lines).Select(line => line.GlAccountId)
+                        .Distinct().ToList();
+                    var validCommitmentJournalAccountIds = commitmentJournalAccountIds.Count == 0
+                        ? new HashSet<Guid>()
+                        : (await _db.GlAccounts.AsNoTracking().Where(account =>
+                            account.CompanyId == companyId && account.IsActive && account.IsPostable &&
+                            commitmentJournalAccountIds.Contains(account.Id))
+                            .Select(account => account.Id).ToListAsync(ct)).ToHashSet();
                     foreach (var commitment in commitments)
                     {
                         var events = commitmentEvents.Where(x => x.CommitmentId == commitment.Id).ToList();
@@ -1426,14 +1488,20 @@ namespace ApexERP.Application.Services
                             var invoiceAmount = Math.Round(invoice.Subtotal * invoice.ExchangeRate, 2,
                                 MidpointRounding.AwayFromZero);
                             postedInvoiceAmount += invoiceAmount;
+                            var exactInvoiceJournal = invoice.JournalEntryId.HasValue &&
+                                commitmentInvoiceJournals.TryGetValue(invoice.JournalEntryId.Value, out var invoiceJournal) &&
+                                invoiceJournal.CompanyId == companyId &&
+                                invoiceJournal.Source == JournalSource.AP &&
+                                invoiceJournal.Status == JournalStatus.Posted &&
+                                !invoiceJournal.ReversalOfId.HasValue &&
+                                invoiceJournal.Reference == invoice.InvoiceNo &&
+                                invoiceJournal.EntryDate.Date == invoice.InvoiceDate.Date &&
+                                invoiceJournal.Lines.All(line => validCommitmentJournalAccountIds.Contains(line.GlAccountId)) &&
+                                HasExactFundCentreInvoiceMovement(invoiceJournal, commitment.FundCentreId,
+                                    invoice, invoiceAmount);
                             if (invoice.PurchaseOrderId != commitment.PurchaseOrderId ||
                                 invoice.FundCentreId != commitment.FundCentreId ||
-                                !invoice.JournalEntryId.HasValue ||
-                                !commitmentInvoiceJournals.TryGetValue(invoice.JournalEntryId.Value, out var invoiceJournal) ||
-                                invoiceJournal.Source != JournalSource.AP ||
-                                invoiceJournal.Status != JournalStatus.Posted ||
-                                invoiceJournal.Reference != invoice.InvoiceNo ||
-                                !invoiceJournal.Lines.Any(line => line.FundCentreId == commitment.FundCentreId && line.Debit > 0m))
+                                !invoice.JournalEntryId.HasValue || !exactInvoiceJournal)
                                 hasBlockingExceptions = true;
 
                             var sourceReference = $"AP:{invoice.InvoiceNo}:{invoice.Id:D}";
@@ -1455,16 +1523,24 @@ namespace ApexERP.Application.Services
                                 x.SourceReference == sourceReference).ToList();
                             var originalValid = invoice.JournalEntryId.HasValue &&
                                 commitmentInvoiceJournals.TryGetValue(invoice.JournalEntryId.Value, out var originalJournal) &&
+                                originalJournal.CompanyId == companyId &&
                                 originalJournal.Source == JournalSource.AP &&
                                 originalJournal.Status == JournalStatus.Reversed &&
-                                originalJournal.Reference == invoice.InvoiceNo;
+                                !originalJournal.ReversalOfId.HasValue &&
+                                originalJournal.Reference == invoice.InvoiceNo &&
+                                originalJournal.EntryDate.Date == invoice.InvoiceDate.Date &&
+                                originalJournal.Lines.All(line => validCommitmentJournalAccountIds.Contains(line.GlAccountId)) &&
+                                HasExactFundCentreInvoiceMovement(originalJournal, commitment.FundCentreId,
+                                    invoice, originalAmount);
                             var reversalValid = invoice.ReversalJournalEntryId.HasValue &&
                                 commitmentInvoiceJournals.TryGetValue(invoice.ReversalJournalEntryId.Value, out var reversalJournal) &&
                                 reversalJournal.CompanyId == companyId &&
+                                reversalJournal.Source == JournalSource.AP &&
                                 reversalJournal.Status == JournalStatus.Posted &&
                                 reversalJournal.ReversalOfId == invoice.JournalEntryId &&
                                 reversalJournal.Reference == invoice.InvoiceNo &&
-                                reversalJournal.Lines.Any(line => line.FundCentreId == commitment.FundCentreId && line.Credit > 0m);
+                                reversalJournal.Lines.All(line => validCommitmentJournalAccountIds.Contains(line.GlAccountId)) &&
+                                JournalReversesExactly(originalJournal!, reversalJournal);
                             if (invoice.PurchaseOrderId != commitment.PurchaseOrderId ||
                                 invoice.FundCentreId != commitment.FundCentreId ||
                                 !originalValid || !reversalValid || originalEvent.Count != 1 ||
