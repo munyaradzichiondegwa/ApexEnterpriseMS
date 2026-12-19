@@ -236,13 +236,13 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
         Assert.Contains("Unlinked or manual control-account movements", run.Explanation);
         Assert.DoesNotContain("CN-CREDIT-TAX-001", run.Explanation);
 
-        // A manually posted credit must not hide the VAT debit from the credit note.
-        // Once that unrelated offset is draft, the evidenced invoice/credit-note lifecycle ties.
-        var manualOffset = await context.JournalEntries.SingleAsync(x => x.Id == offsetJournalId);
-        manualOffset.Status = JournalStatus.Draft;
-        await context.SaveChangesAsync();
+        // Reverse the unrelated manual offset through the immutable ledger lifecycle.
+        // Its later reversal must not rewrite the historical balance before the reversal date.
+        var offsetReversal = await gl.ReverseAsync(companyId, offsetJournalId,
+            invoiceDate.AddDays(3), "Reverse the unrelated manual VAT-control offset.");
+        Assert.Equal(offsetJournalId, offsetReversal.ReversalOfId);
         var matchedCreditNote = await reconciliation.RunAsync(
-            companyId, "Tax", invoiceDate.AddDays(2), Guid.NewGuid());
+            companyId, "Tax", invoiceDate.AddDays(3), Guid.NewGuid());
         Assert.Equal("Reconciled", matchedCreditNote.Status);
         Assert.Equal(12m, matchedCreditNote.SubledgerTotal);
         Assert.Equal(12m, matchedCreditNote.GlTotal);
@@ -251,14 +251,14 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
         // The credit-note effect remains in a historical balance before its exact reversal,
         // then returns to the original invoice VAT liability from the reversal's effective date.
         var creditNoteReversal = await gl.ReverseAsync(companyId, creditNoteJournalId,
-            invoiceDate.AddDays(3), "Reverse the posted credit note for lifecycle acceptance.");
+            invoiceDate.AddDays(4), "Reverse the posted credit note for lifecycle acceptance.");
         Assert.Equal(creditNoteJournalId, creditNoteReversal.ReversalOfId);
         var beforeCreditNoteReversal = await reconciliation.RunAsync(
-            companyId, "Tax", invoiceDate.AddDays(2), Guid.NewGuid());
+            companyId, "Tax", invoiceDate.AddDays(3), Guid.NewGuid());
         Assert.Equal("Reconciled", beforeCreditNoteReversal.Status);
         Assert.Equal(12m, beforeCreditNoteReversal.SubledgerTotal);
         var afterCreditNoteReversal = await reconciliation.RunAsync(
-            companyId, "Tax", invoiceDate.AddDays(3), Guid.NewGuid());
+            companyId, "Tax", invoiceDate.AddDays(4), Guid.NewGuid());
         Assert.Equal("Reconciled", afterCreditNoteReversal.Status);
         Assert.Equal(15m, afterCreditNoteReversal.SubledgerTotal);
         Assert.Equal(15m, afterCreditNoteReversal.GlTotal);
