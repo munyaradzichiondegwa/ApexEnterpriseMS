@@ -406,4 +406,35 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input));
     }
 
+    [Fact]
+    public void IFRS_first_time_adoption_reconciles_opening_equity_and_comparative_profit_or_loss()
+    {
+        var rule = Policy("IFRS", "first-time-adoption", "ifrs.first-time-adoption.controlled");
+        var input = new FirstTimeAdoptionInput("LOCAL_GAAP", "IFRS",
+            new DateTime(2026, 1, 1), new DateTime(2026, 1, 1), new DateTime(2026, 12, 31),
+            1000m, 1150m, 500m, 550m,
+            new[]
+            {
+                new FirstTimeAdoptionAdjustment("PPE", "remeasure", "asset", 1000m, 1200m, 200m,
+                    "IFRS1.10", "Fair value deemed-cost election approved.", "PPE-VALUATION-2026", true),
+                new FirstTimeAdoptionAdjustment("PROVISION", "remeasure", "liability", 200m, 250m, -50m,
+                    "IFRS1.10", "Provision measurement aligned to IFRS recognition and measurement.", "PROVISION-ACTUARY-2026", true)
+            },
+            new[]
+            {
+                new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "IFRS15", "REVENUE-RECON-2026"),
+                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 1500m, 1550m, "IAS19", "EXPENSE-RECON-2026")
+            },
+            true, true, "IFRS1-SOURCE-SHA", "IFRS1-APPROVAL",
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(150m, result.EquityAdjustment);
+        Assert.Equal(50m, result.RecognisedAmount);
+        Assert.True(result.Complete);
+        Assert.Contains("openingEquityReconciliation", result.DisclosureScheduleJson);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+                input with { NewFrameworkOpeningEquity = 1200m }));
+    }
+
 }
