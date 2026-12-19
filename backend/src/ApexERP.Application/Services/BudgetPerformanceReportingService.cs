@@ -281,8 +281,8 @@ public sealed class BudgetPerformanceReportingService
         var company = await _db.Companies.AsNoTracking()
             .FirstAsync(x => x.Id == companyId, ct);
         var allocationStatus = "NoDirectProjectAttribution";
-        var projectPeriodComplete = project.EndDate.HasValue &&
-            project.EndDate.Value.Date <= DateTime.UtcNow.Date;
+        var projectPeriodComplete = project.Status == ProjectStatus.Completed &&
+            project.EndDate.HasValue && project.EndDate.Value.Date <= DateTime.UtcNow.Date;
         var comparable = false;
         decimal? postedExpense = null;
         decimal? variance = null;
