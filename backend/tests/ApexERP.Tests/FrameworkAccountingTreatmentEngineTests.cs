@@ -445,7 +445,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitActuarialValuationMethod: "projected-unit-credit",
             EmployeeBenefitActuaryName: "Independent Actuary", EmployeeBenefitActuaryCredential: "ACT-REG-001",
             EmployeeBenefitMortalityAssumptionReference: "MORTALITY-2026",
-            EmployeeBenefitCurrentPortion: -50m, EmployeeBenefitNonCurrentPortion: -150m,
+            EmployeeBenefitCurrentPortion: -25m, EmployeeBenefitNonCurrentPortion: -50m,
             EmployeeBenefitSensitivityObligationIncrease1Pct: 75m,
             EmployeeBenefitSensitivityObligationDecrease1Pct: 68m);
         Assert.Throws<InvalidOperationException>(() =>
