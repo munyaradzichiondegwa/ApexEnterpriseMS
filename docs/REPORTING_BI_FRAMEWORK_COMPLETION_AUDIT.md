@@ -1040,3 +1040,12 @@ The following implementation and acceptance changes were added to the Reporting 
 - Exposed the comparison at `GET /api/v1/reports/group/accounting-policy-consistency`, protected by `group.consolidation.read`. PostgreSQL service acceptance covers a divergent subsidiary policy; authenticated API acceptance covers a missing subsidiary policy and permission denial.
 - Tightened disclosure schedule evidence validation: blank strings, nulls, empty arrays and nested empty objects no longer count as prepared schedule evidence. Regression cases cover those false-positive forms.
 - These additions are pending exact-head backend/PostgreSQL, migration and browser verification. The group comparison is currently limited to one selected framework and jurisdiction per request; cross-jurisdiction statutory differences, documented group exceptions, topic-by-topic executable disclosure coverage and independent accounting review remain open. No framework compliance certification is implied.
+
+## Further framework disclosure and group policy engineering — 19 December 2026
+
+- Approved statement-pack policy templates can define `requiredDisclosureFields` per disclosure code. The engine validates the configured schema and rejects missing, blank or empty field values in the source-linked schedule evidence. Negative acceptance covers omitted required fields; positive acceptance covers a populated framework-specific schedule.
+- Empty JSON objects, blank strings, nulls, empty arrays and nested empty objects are rejected as disclosure schedule evidence.
+- Group accounting-policy consistency is available through an authenticated reporting API and a new Group workspace tab. It compares effective policies across the root and active subsidiaries, shows topic-level divergence/missing configuration, and preserves subsidiary policy autonomy.
+- The group API/service and browser tests cover divergence, missing policy configuration and permission denial. The selected comparison remains scoped to one framework and jurisdiction per request; cross-jurisdiction group harmonisation and formal acceptance/approval of policy differences are not yet implemented.
+
+**Verification boundary:** the code and acceptance changes are committed, but exact-head backend/PostgreSQL, frontend/browser and migration/hardening results must pass before this increment is treated as verified. The framework disclosure engine still depends on approved policy schemas and supplied evidence; it does not derive every disclosure from subledgers or replace independent technical accounting review.
