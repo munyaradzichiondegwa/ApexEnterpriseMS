@@ -516,7 +516,7 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             CompanyId = companyId, CommitmentId = commitmentId, Sequence = 1,
             EventType = "Created", AmountDelta = 100m, RealisedAmountDelta = 0m,
             OutstandingAmount = 100m, Reason = "Approved PO commitment",
-            SourceReference = "PO:PO-COMMITMENT-001", ActorId = actorId,
+            SourceReference = "PO-COMMITMENT-001", ActorId = actorId,
             OccurredAtUtc = new DateTime(2026, 1, 1)
         });
         await seed.SaveChangesAsync();
