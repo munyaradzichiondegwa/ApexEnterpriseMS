@@ -455,15 +455,26 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         Assert.Contains("reversal source journals", result.Explanation, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task Grant_bridge_rejects_a_reversal_with_a_different_source_or_reference(
-        bool corruptReference, bool corruptSource)
+    [PostgresFact]
+    public async Task Grant_bridge_rejects_a_reversal_with_a_different_journal_reference()
     {
         await using var db = await TestDb.CreateAsync();
         var scenario = await SeedGrantJournalChainAsync(db, corruptReversal: false,
-            corruptReversalReference: corruptReference, corruptReversalSource: corruptSource);
+            corruptReversalReference: true);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "Grant", new DateTime(2026, 1, 31), scenario.ActorId);
+
+        Assert.Equal("Unreconciled", result.Status);
+        Assert.Contains("reversal source journals", result.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
+    public async Task Grant_bridge_rejects_a_reversal_with_a_different_journal_source()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedGrantJournalChainAsync(db, corruptReversal: false,
+            corruptReversalSource: true);
         await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
         var result = await CreateReconciliationService(context).RunAsync(
             scenario.CompanyId, "Grant", new DateTime(2026, 1, 31), scenario.ActorId);
