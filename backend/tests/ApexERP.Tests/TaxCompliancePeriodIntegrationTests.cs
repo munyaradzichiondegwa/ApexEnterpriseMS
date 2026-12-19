@@ -29,6 +29,9 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var reversedApJournalId = Guid.NewGuid();
         var apReversalJournalId = Guid.NewGuid();
         var vatInputAccountId = Guid.NewGuid();
+        var vatOutputAccountId = Guid.NewGuid();
+        var arControlAccountId = Guid.NewGuid();
+        var revenueAccountId = Guid.NewGuid();
         var whtPayableAccountId = Guid.NewGuid();
         var expenseAccountId = Guid.NewGuid();
         var apControlAccountId = Guid.NewGuid();
@@ -75,6 +78,9 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = vatInputAccountId, CompanyId = companyId, Code = "1410", Name = "VAT input", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = vatOutputAccountId, CompanyId = companyId, Code = "2200", Name = "VAT output", Type = GlAccountType.Liability, Currency = "USD" },
+                new GlAccount { Id = arControlAccountId, CompanyId = companyId, Code = "1200", Name = "AR control", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = revenueAccountId, CompanyId = companyId, Code = "4000", Name = "Revenue", Type = GlAccountType.Income, Currency = "USD" },
                 new GlAccount { Id = whtPayableAccountId, CompanyId = companyId, Code = "2210", Name = "WHT payable", Type = GlAccountType.Liability, Currency = "USD" },
                 new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6100", Name = "Expense", Type = GlAccountType.Expense, Currency = "USD" },
                 new GlAccount { Id = apControlAccountId, CompanyId = companyId, Code = "2100", Name = "AP control", Type = GlAccountType.Liability, Currency = "USD" });
@@ -128,6 +134,9 @@ public sealed class TaxCompliancePeriodIntegrationTests
                     Source = JournalSource.AP, Status = JournalStatus.Posted, ReversalOfId = reversedApJournalId
                 });
             seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = arJournalId, GlAccountId = arControlAccountId, Debit = 115m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 115m },
+                new JournalLine { JournalEntryId = arJournalId, GlAccountId = revenueAccountId, Credit = 100m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 100m },
+                new JournalLine { JournalEntryId = arJournalId, GlAccountId = vatOutputAccountId, Credit = 15m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 15m },
                 new JournalLine { JournalEntryId = apJournalId, GlAccountId = expenseAccountId, Debit = 100m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 100m },
                 new JournalLine { JournalEntryId = apJournalId, GlAccountId = vatInputAccountId, Debit = 5m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 5m },
                 new JournalLine { JournalEntryId = apJournalId, GlAccountId = whtPayableAccountId, Credit = 10m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 10m },
@@ -166,7 +175,7 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 Name = "Other tax customer", Currency = "USD", IsActive = true
             });
             seed.ArInvoices.AddRange(
-                new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-END-DAY", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 15m, Status = InvoiceStatus.Posted, JournalEntryId = arJournalId },
+                new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-END-DAY", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), Currency = "USD", ExchangeRate = 1m, Subtotal = 100m, VatAmount = 15m, Total = 115m, Status = InvoiceStatus.Posted, JournalEntryId = arJournalId, VatOutputAccountId = vatOutputAccountId },
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-NEXT-DAY", InvoiceDate = nextDay, DueDate = nextDay.AddDays(30), VatAmount = 99m, Status = InvoiceStatus.Posted },
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-DRAFT", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 77m, Status = InvoiceStatus.Draft },
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-CANCELLED", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 55m, Status = InvoiceStatus.Cancelled },
@@ -198,6 +207,11 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var wht = await tax.GenerateWhtReportAsync(companyId, start, endAtMidnight);
 
         Assert.Equal(15m, vat.OutputVat);
+        Assert.Equal(4, vat.Exceptions!.Count);
+        Assert.Contains(vat.Exceptions, x => x.Contains("AR-POSTED-WITHOUT-JOURNAL", StringComparison.Ordinal));
+        Assert.Contains(vat.Exceptions, x => x.Contains("AR-MISMATCHED-JOURNAL-REFERENCE", StringComparison.Ordinal));
+        Assert.Contains(vat.Exceptions, x => x.Contains("AR-DRAFT-JOURNAL", StringComparison.Ordinal));
+        Assert.Contains(vat.Exceptions, x => x.Contains("AR-CROSS-COMPANY-JOURNAL", StringComparison.Ordinal));
         Assert.Equal(12m, vat.InputVat); // 5 active + 7 original; reversal is in February
         Assert.Equal(3m, vat.NetVatPayable);
         Assert.Equal(2, wht.Count);
