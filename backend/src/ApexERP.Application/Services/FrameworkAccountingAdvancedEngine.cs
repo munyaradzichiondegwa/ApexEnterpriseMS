@@ -809,6 +809,13 @@ public static class FrameworkAccountingAdvancedEngine
         {
             exceptions.Add("The approved disclosure template is not valid JSON.");
         }
+        if (rule.FrameworkCode == "IPSAS_ACCRUAL")
+            requiredDisclosures = requiredDisclosures.Concat(new[]
+            {
+                "ipsas-budget-comparison", "ipsas-service-performance", "ipsas-non-exchange-revenue",
+                "ipsas-social-benefits", "ipsas-service-concessions", "ipsas-heritage-assets",
+                "ipsas-control-and-consolidation", "ipsas-public-sector-related-parties"
+            }).Distinct(StringComparer.Ordinal).ToArray();
         if (requiredStatements.Length == 0 || requiredDisclosures.Length == 0)
             exceptions.Add("Approved statement and disclosure requirements cannot be empty.");
         var presentedStatements = (x.PresentedStatementCodes ?? x.Lines.Select(l => l.StatementCode).Distinct(StringComparer.Ordinal).ToArray())
