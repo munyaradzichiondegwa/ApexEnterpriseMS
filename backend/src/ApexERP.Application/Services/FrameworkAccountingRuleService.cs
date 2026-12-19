@@ -417,9 +417,15 @@ public sealed class FrameworkAccountingRuleService
             coverage.Add(new FrameworkRequirementCoverage(requirement.Code, requirement.Name,
                 selected?.StandardReference ?? StandardReference(normalizedFramework, requirement.Code),
                 selected == null ? "Policy configuration required" :
-                    selected.ExecutableTreatmentCode != null
-                        ? "Executable topic treatment configured — independent accounting validation pending"
-                        : "Policy configured — executable accounting treatment not yet linked",
+                    selected.ExecutableTreatmentCode != null &&
+                    (!FrameworkAccountingTreatmentEngine.IsSupported(normalizedFramework, requirement.Code, selected.ExecutableTreatmentCode) &&
+                     !FrameworkAccountingAdvancedEngine.IsSupported(normalizedFramework, requirement.Code, selected.ExecutableTreatmentCode))
+                        ? "Policy configured — executable accounting treatment is not registered" :
+                    selected.ExecutableTreatmentCode != null && !HasCompleteDisclosureTemplate(selected.DisclosureTemplateJson)
+                        ? "Executable treatment configured — disclosure template incomplete"
+                        : selected.ExecutableTreatmentCode != null
+                            ? "Executable topic treatment configured — independent accounting validation pending"
+                            : "Policy configured — executable accounting treatment not yet linked",
                 selected));
         }
         var policyConfigurationComplete = coverage.All(x => x.EffectiveRule != null);
@@ -512,6 +518,41 @@ public sealed class FrameworkAccountingRuleService
                 ? "The selected accounting framework is separate from Zimbabwe's PAAB adoption register. Under SI 137 of 2026, a local PAAB Gazette pronouncement takes precedence over an inconsistent international standard to the extent of the inconsistency. No local override is inferred without its own approved policy record."
                 : "Policy configuration and registered engines are not independent accounting validation. No statutory or framework-compliance certification is implied.",
             independentAccountingValidationComplete);
+    }
+
+    private static bool HasCompleteDisclosureTemplate(string? templateJson)
+    {
+        if (string.IsNullOrWhiteSpace(templateJson)) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(templateJson);
+            var root = document.RootElement;
+            if (root.ValueKind == JsonValueKind.Array)
+                return root.GetArrayLength() > 0 && root.EnumerateArray().All(item =>
+                    item.ValueKind == JsonValueKind.Object &&
+                    item.EnumerateObject().Any(property => !string.IsNullOrWhiteSpace(property.Name)));
+            if (root.ValueKind != JsonValueKind.Object) return false;
+
+            // A syntactically valid empty object is not a disclosure schedule. Require at
+            // least one explicit schedule/field/section collection so coverage reflects
+            // a usable disclosure specification rather than JSON parseability alone.
+            foreach (var key in new[] { "requiredSchedules", "requiredFields", "sections", "disclosureItems" })
+            {
+                if (!root.TryGetProperty(key, out var entries) || entries.ValueKind != JsonValueKind.Array ||
+                    entries.GetArrayLength() == 0) continue;
+                var validEntries = entries.EnumerateArray().All(entry =>
+                    entry.ValueKind == JsonValueKind.String
+                        ? !string.IsNullOrWhiteSpace(entry.GetString())
+                        : entry.ValueKind == JsonValueKind.Object &&
+                          entry.EnumerateObject().Any(property => !string.IsNullOrWhiteSpace(property.Name)));
+                if (validEntries) return true;
+            }
+            return false;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     public async Task<FrameworkAccountingExecutionResult> ExecuteAsync(
