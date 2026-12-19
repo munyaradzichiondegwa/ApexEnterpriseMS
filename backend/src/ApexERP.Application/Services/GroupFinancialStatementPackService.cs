@@ -431,7 +431,6 @@ public sealed class GroupFinancialStatementPackService
                         : "Derived from configured reporting dimensions and posted segment activity; aggregation and CODM/service-segment assessment remain required.");
             case "REVENUE-DISAGGREGATION":
             case "IFRS-15-REVENUE":
-            case "US-GAAP-606-842-REVENUE-LEASES":
                 return (notes.SegmentReporting.Count,
                     notes.SegmentReporting.Count == 0
                         ? "No customer-contract disaggregation source schedule identified."
