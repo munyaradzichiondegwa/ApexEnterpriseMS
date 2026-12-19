@@ -608,7 +608,7 @@ public static class FrameworkAccountingTreatmentEngine
                 recognised = true;
                 var terminationMonths = input.EmployeeBenefitTerminationSettlementMonths.Value;
                 var terminationDiscountFactor = terminationMonths > 12 && input.EmployeeBenefitDiscountRate > 0m
-                    ? (decimal)Math.Pow((double)(1m + input.EmployeeBenefitDiscountRate), terminationMonths / 12m)
+                    ? (decimal)Math.Pow((double)(1m + input.EmployeeBenefitDiscountRate), (double)terminationMonths / 12d)
                     : 1m;
                 recognisedAmount = Math.Round(input.EmployeeBenefitTerminationAmount.Value / terminationDiscountFactor,
                     scale, MidpointRounding.AwayFromZero);
