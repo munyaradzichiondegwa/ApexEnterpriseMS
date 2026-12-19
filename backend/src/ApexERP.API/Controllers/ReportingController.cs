@@ -494,7 +494,7 @@ namespace ApexERP.API.Controllers
                 var scenarios = await _scenarioAnalysis.RunAsync(CompanyId, scopedScenarioRequest, ct);
                 var approvedPublicSectorBudget = publicSectorFinancialYear.HasValue
                     ? await _budgetPerformance.GetPublicSectorAsync(
-                        CompanyId, publicSectorFinancialYear.Value, null, ct)
+                        CompanyId, publicSectorFinancialYear.Value, scopedScenarioRequest.FundCentreId, ct)
                     : null;
                 var approvedGrantBudget = selectedGrantId.HasValue
                     ? await _budgetPerformance.GetGrantPeriodAsync(CompanyId, selectedGrantId.Value, from, to, ct)
@@ -514,6 +514,10 @@ namespace ApexERP.API.Controllers
                         PeriodEnd = scenarios.ForecastStart.AddMonths(scenarios.HorizonMonths).AddDays(-1),
                         BudgetScheduleComparable = approvedGrantForecastBudget.Comparable,
                         ScenarioActualsAreGrantScoped = scenarios.ActualsScope == "grant",
+                        IsComparable = approvedGrantForecastBudget.Comparable && scenarios.ActualsScope == "grant" &&
+                            approvedGrantForecastBudget.Lines.Select(x => x.AccountCode).Distinct(StringComparer.OrdinalIgnoreCase)
+                                .All(code => scenarios.Scenarios.All(s => s.AccountProjections.Any(x =>
+                                    x.AccountCode.Equals(code, StringComparison.OrdinalIgnoreCase)))),
                         Basis = "Approved periodised grant budget is matched to grant-scoped scenario projections by GL account. Cost-centre budget lines are aggregated only within the selected grant; no project, public-sector or company-wide amounts are substituted.",
                         Scenarios = scenarios.Scenarios.Select(scenario =>
                         {
@@ -542,6 +546,18 @@ namespace ApexERP.API.Controllers
                 // Keep each approved scope independent: a public-sector vote, grant award and
                 // project budget are separate control populations and must never be added
                 // together or substituted for one another in the management dashboard.
+                var scenarioPublicSectorBudgetAlignment = approvedPublicSectorBudget == null ? null : new
+                {
+                    Scope = "public-sector",
+                    BudgetPeriodStart = approvedPublicSectorBudget.PeriodStart,
+                    BudgetPeriodEnd = approvedPublicSectorBudget.PeriodEnd,
+                    ForecastPeriodStart = scenarios.ForecastStart,
+                    ForecastPeriodEnd = scenarios.ForecastStart.AddMonths(scenarios.HorizonMonths).AddDays(-1),
+                    ScenarioActualsAreFundCentreScoped = scenarios.ActualsScope == "fund-centre",
+                    IsPeriodAligned = approvedPublicSectorBudget.PeriodStart == scenarios.ForecastStart.Date &&
+                        approvedPublicSectorBudget.PeriodEnd == scenarios.ForecastStart.AddMonths(scenarios.HorizonMonths).AddDays(-1).Date,
+                    Basis = "The approved public-sector fiscal-year schedule is shown alongside account-level scenario projections. It is comparable only when the selected fund-centre scope and the complete fiscal-year forecast period align; annual appropriations are not prorated into partial horizons."
+                };
                 var budgetBases = new[]
                 {
                     approvedPublicSectorBudget?.BasisNote,
@@ -560,6 +576,7 @@ namespace ApexERP.API.Controllers
                     ApprovedGrantBudget = approvedGrantBudget,
                     ApprovedGrantForecastBudget = approvedGrantForecastBudget,
                     ScenarioGrantBudgetComparison = scenarioGrantBudgetComparison,
+                    ScenarioPublicSectorBudgetAlignment = scenarioPublicSectorBudgetAlignment,
                     ProjectGlBridge = projectGlBridge,
                     Drilldown = new
                     {
