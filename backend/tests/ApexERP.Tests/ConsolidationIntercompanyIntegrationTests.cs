@@ -54,6 +54,21 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         seed.GlAccounts.AddRange(
             new GlAccount
             {
+                CompanyId = parentId, Code = "BANK-GROUP", Name = "Group cash",
+                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true
+            },
+            new GlAccount
+            {
+                CompanyId = companyAId, Code = "BANK-SELLER", Name = "Seller cash",
+                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true
+            },
+            new GlAccount
+            {
+                CompanyId = companyBId, Code = "BANK-BUYER", Name = "Buyer cash",
+                Type = GlAccountType.Asset, Currency = buyerCurrency, IsBankAccount = true
+            },
+            new GlAccount
+            {
                 Id = intercompanyAccountId, CompanyId = companyAId, Code = "IC-100",
                 Name = "Due from group company", Type = GlAccountType.Asset, Currency = "USD",
                 IsIntercompanyAccount = true, IntercompanyCounterpartyCompanyId = companyBId
