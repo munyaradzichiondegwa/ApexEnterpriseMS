@@ -188,6 +188,38 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     }
 
     [Fact]
+    public void Accounting_policy_election_requires_permitted_option_and_pre_effective_independent_approval()
+    {
+        var rule = Policy("IFRS", "accounting-policies-estimates-errors",
+            "ifrs.policy-transition.controlled");
+        var input = new AccountingPolicyTransitionInput("change-policy",
+            "Required transition to the approved expected-credit-loss measurement election.",
+            true, false, true, false, 1000m, 1100m, 1000m, 1050m, 500m, 550m,
+            "IAS39-POLICY", "IFRS9-POLICY", new DateTime(2026, 1, 1), "POLICY-CHANGE-EVIDENCE",
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            PolicyElections: new[]
+            {
+                new AccountingPolicyElection("ECL-TRANSITION", "simplified-approach",
+                    new[] { "simplified-approach", "general-approach" },
+                    new DateTime(2026, 1, 1), "IFRS9-TRANSITION-REQUIREMENT",
+                    "ECL-ELECTION-MEMO-2025", Guid.NewGuid(), new DateTime(2025, 12, 20), true)
+            },
+            AccountingPoliciesDisclosureComplete: true);
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.True(result.Complete);
+        Assert.Equal(50m, result.RecognisedAmount);
+        var lateApproval = input with
+        {
+            PolicyElections = input.PolicyElections!.Select(e => e with
+            {
+                ApprovedAt = new DateTime(2026, 1, 2)
+            }).ToArray()
+        };
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), lateApproval));
+    }
+
+    [Fact]
     public void Policy_transition_applies_estimates_prospectively_and_controls_voluntary_policy_changes()
     {
         var rule = Policy("IFRS", "accounting-policies-estimates-errors",
