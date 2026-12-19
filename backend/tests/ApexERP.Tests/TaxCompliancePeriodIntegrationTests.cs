@@ -29,6 +29,8 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var mismatchedApJournalId = Guid.NewGuid();
         var reversedApJournalId = Guid.NewGuid();
         var apReversalJournalId = Guid.NewGuid();
+        var invalidReversalOriginalJournalId = Guid.NewGuid();
+        var invalidReversalJournalId = Guid.NewGuid();
         var vatInputAccountId = Guid.NewGuid();
         var vatOutputAccountId = Guid.NewGuid();
         var arControlAccountId = Guid.NewGuid();
@@ -141,6 +143,19 @@ public sealed class TaxCompliancePeriodIntegrationTests
                     Id = apReversalJournalId, CompanyId = companyId, PeriodId = companyFebruaryPeriodId,
                     EntryNo = "TAX-AP-REVERSAL", Reference = "AP-REVERSED", EntryDate = new DateTime(2026, 2, 10),
                     Source = JournalSource.AP, Status = JournalStatus.Posted, ReversalOfId = reversedApJournalId
+                },
+                new JournalEntry
+                {
+                    Id = invalidReversalOriginalJournalId, CompanyId = companyId, PeriodId = companyPeriodId,
+                    EntryNo = "TAX-AP-INVALID-ORIGINAL", Reference = "AP-INVALID-REVERSAL",
+                    EntryDate = new DateTime(2026, 1, 12), Source = JournalSource.AP, Status = JournalStatus.Reversed
+                },
+                new JournalEntry
+                {
+                    Id = invalidReversalJournalId, CompanyId = companyId, PeriodId = companyFebruaryPeriodId,
+                    EntryNo = "TAX-AP-INVALID-REVERSAL", Reference = "AP-INVALID-REVERSAL",
+                    EntryDate = new DateTime(2026, 2, 12), Source = JournalSource.AP, Status = JournalStatus.Posted,
+                    ReversalOfId = invalidReversalOriginalJournalId
                 });
             seed.JournalLines.AddRange(
                 new JournalLine { JournalEntryId = arJournalId, GlAccountId = arControlAccountId, Debit = 115m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 115m },
@@ -165,7 +180,14 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 new JournalLine { JournalEntryId = apReversalJournalId, GlAccountId = vatInputAccountId, Credit = 7m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 7m },
                 new JournalLine { JournalEntryId = apReversalJournalId, GlAccountId = expenseAccountId, Credit = 100m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 100m },
                 new JournalLine { JournalEntryId = apReversalJournalId, GlAccountId = whtPayableAccountId, Debit = 3m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 3m },
-                new JournalLine { JournalEntryId = apReversalJournalId, GlAccountId = apControlAccountId, Debit = 104m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 104m });
+                new JournalLine { JournalEntryId = apReversalJournalId, GlAccountId = apControlAccountId, Debit = 104m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 104m },
+                new JournalLine { JournalEntryId = invalidReversalOriginalJournalId, GlAccountId = expenseAccountId, Debit = 100m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 100m },
+                new JournalLine { JournalEntryId = invalidReversalOriginalJournalId, GlAccountId = vatInputAccountId, Debit = 4m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 4m },
+                new JournalLine { JournalEntryId = invalidReversalOriginalJournalId, GlAccountId = apControlAccountId, Credit = 104m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 104m },
+                // Balanced reversal evidence, but it reverses only 3 of the original 4 VAT units.
+                new JournalLine { JournalEntryId = invalidReversalJournalId, GlAccountId = expenseAccountId, Credit = 100m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 100m },
+                new JournalLine { JournalEntryId = invalidReversalJournalId, GlAccountId = vatInputAccountId, Credit = 3m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 3m },
+                new JournalLine { JournalEntryId = invalidReversalJournalId, GlAccountId = apControlAccountId, Debit = 103m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 103m });
             seed.Customers.Add(new Customer
             {
                 Id = customerId, CompanyId = companyId, Code = "TAX-CUSTOMER",
@@ -201,6 +223,7 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-END-DAY", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 5m, WhtAmount = 10m, Subtotal = 100m, Status = InvoiceStatus.Posted, JournalEntryId = apJournalId, VatInputAccountId = vatInputAccountId, WhtPayableAccountId = whtPayableAccountId },
                 new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-MISMATCHED-VAT", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 50m, WhtAmount = 0m, Subtotal = 100m, Total = 150m, Status = InvoiceStatus.Posted, JournalEntryId = mismatchedApJournalId, VatInputAccountId = vatInputAccountId },
                 new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-REVERSED", InvoiceDate = new DateTime(2026, 1, 10), DueDate = new DateTime(2026, 2, 9), VatAmount = 7m, WhtAmount = 3m, Subtotal = 100m, Status = InvoiceStatus.Cancelled, JournalEntryId = reversedApJournalId, ReversalJournalEntryId = apReversalJournalId, VatInputAccountId = vatInputAccountId, WhtPayableAccountId = whtPayableAccountId, ReversedAtUtc = new DateTime(2026, 1, 25, 12, 0, 0, DateTimeKind.Utc), ReversalReason = "Test reversal", ReversedBy = Guid.NewGuid() },
+                new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-INVALID-REVERSAL", InvoiceDate = new DateTime(2026, 1, 12), DueDate = new DateTime(2026, 2, 11), Currency = "USD", ExchangeRate = 1m, VatAmount = 4m, WhtAmount = 0m, Subtotal = 100m, Total = 104m, Status = InvoiceStatus.Cancelled, JournalEntryId = invalidReversalOriginalJournalId, ReversalJournalEntryId = invalidReversalJournalId, VatInputAccountId = vatInputAccountId, ReversedAtUtc = new DateTime(2026, 1, 25, 12, 0, 0, DateTimeKind.Utc), ReversalReason = "Invalid reversal fixture", ReversedBy = Guid.NewGuid() },
                 new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-NEXT-DAY", InvoiceDate = nextDay, DueDate = nextDay.AddDays(30), VatAmount = 90m, WhtAmount = 9m, Subtotal = 900m, Status = InvoiceStatus.Posted },
                 new ApInvoice { CompanyId = otherCompanyId, SupplierId = otherSupplierId, InvoiceNo = "AP-OTHER-TENANT", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 500m, WhtAmount = 250m, Subtotal = 500m, Status = InvoiceStatus.Posted, JournalEntryId = otherApJournalId },
                 new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-POSTED-WITHOUT-JOURNAL", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 30m, WhtAmount = 20m, Subtotal = 200m, Status = InvoiceStatus.Posted },
@@ -221,14 +244,15 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var wht = await tax.GenerateWhtReportAsync(companyId, start, endAtMidnight);
 
         Assert.Equal(15m, vat.OutputVat);
-        Assert.Equal(5, vat.Exceptions!.Count);
+        Assert.Equal(6, vat.Exceptions!.Count);
         Assert.Contains(vat.Exceptions, x => x.Contains("AR-POSTED-WITHOUT-JOURNAL", StringComparison.Ordinal));
         Assert.Contains(vat.Exceptions, x => x.Contains("AR-MISMATCHED-JOURNAL-REFERENCE", StringComparison.Ordinal));
         Assert.Contains(vat.Exceptions, x => x.Contains("AR-DRAFT-JOURNAL", StringComparison.Ordinal));
         Assert.Contains(vat.Exceptions, x => x.Contains("AR-CROSS-COMPANY-JOURNAL", StringComparison.Ordinal));
         Assert.Contains(vat.Exceptions, x => x.Contains("AR-VAT-LINE-MISMATCH", StringComparison.Ordinal));
-        Assert.Equal(12m, vat.InputVat); // 5 active + 7 original; reversal is in February
-        Assert.Equal(3m, vat.NetVatPayable);
+        Assert.Contains(vat.Exceptions, x => x.Contains("AP-INVALID-REVERSAL", StringComparison.Ordinal));
+        Assert.Equal(16m, vat.InputVat); // 5 active + 7 valid original + 4 original with a non-exact future reversal.
+        Assert.Equal(-1m, vat.NetVatPayable);
         Assert.Equal(2, wht.Count);
         var activeWht = Assert.Single(wht, x => x.InvoiceNo == "AP-END-DAY");
         Assert.Equal(10m, activeWht.WhtAmount);
