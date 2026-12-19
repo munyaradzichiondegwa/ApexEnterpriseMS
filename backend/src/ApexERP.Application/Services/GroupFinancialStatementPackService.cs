@@ -41,13 +41,22 @@ public sealed record GroupNoteTranslatedAmount(
     Guid CompanyId, string CompanyName, string Schedule, string Description, string SourceCurrency,
     DateTime EffectiveDate, string RateBasis, decimal FunctionalAmount, decimal PresentationAmount,
     decimal AppliedRate);
+public sealed record GroupNoteConsolidatedAmount(
+    string Schedule, string Description, string PresentationCurrency,
+    decimal PresentationAmount, int ContributingEntityCount);
 public sealed record GroupNotesDisclosureResult(
     string PresentationCurrency, IReadOnlyList<GroupEntityNotesDisclosure> EntitySchedules,
     IReadOnlyList<GroupIntercompanyDisclosure> IntraGroupTransactions,
     IReadOnlyList<GroupNoteTranslatedAmount> TranslatedAmounts,
     IReadOnlyList<GroupNoteRateEvidence> RateEvidence,
     IReadOnlyList<string> TranslationExceptions,
-    IReadOnlyList<string> ConsolidationDisclosures, bool AmountsTranslatedToPresentationCurrency);
+    IReadOnlyList<string> ConsolidationDisclosures, bool AmountsTranslatedToPresentationCurrency)
+{
+    // Entity-level translated rows remain the audit trail. This separate aggregation is the
+    // group-presentation view and never merges unlike schedules or unlike disclosure captions.
+    public IReadOnlyList<GroupNoteConsolidatedAmount> ConsolidatedAmounts { get; init; } =
+        Array.Empty<GroupNoteConsolidatedAmount>();
+}
 
 public sealed record GroupStatementReconciliationResult(
     bool StatementOfFinancialPositionBalanced, bool CashFlowReconciled, bool CashFlowTiesToPosition,
@@ -1053,7 +1062,19 @@ public sealed class GroupFinancialStatementPackService
         if (exceptions.Count > 0)
             disclosures.Add("Group notes are not fully translated or complete. Review every translation exception and retain source functional-currency schedules alongside translated evidence.");
 
+        var consolidatedAmounts = translated
+            .GroupBy(x => new { x.Schedule, x.Description })
+            .Select(group => new GroupNoteConsolidatedAmount(
+                group.Key.Schedule, group.Key.Description, presentationCurrency,
+                group.Sum(x => x.PresentationAmount),
+                group.Select(x => x.CompanyId).Distinct().Count()))
+            .OrderBy(x => x.Schedule).ThenBy(x => x.Description, StringComparer.Ordinal)
+            .ToList();
+
         return new GroupNotesDisclosureResult(presentationCurrency, schedules, internalNotes, translated,
-            rateEvidence, exceptions, disclosures, exceptions.Count == 0);
+            rateEvidence, exceptions, disclosures, exceptions.Count == 0)
+        {
+            ConsolidatedAmounts = consolidatedAmounts
+        };
     }
 }
