@@ -187,7 +187,7 @@ public sealed class TaxCompliancePeriodIntegrationTests
 
         Assert.Equal(15m, vat.OutputVat);
         Assert.Equal(12m, vat.InputVat); // 5 active + 7 original; reversal is in February
-        Assert.Equal(10m, vat.NetVatPayable);
+        Assert.Equal(3m, vat.NetVatPayable);
         Assert.Equal(2, wht.Count);
         var activeWht = Assert.Single(wht, x => x.InvoiceNo == "AP-END-DAY");
         Assert.Equal(10m, activeWht.WhtAmount);
