@@ -253,7 +253,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         await using var db = await TestDb.CreateAsync();
         var group = await SeedGroupAsync(db, 100m, addMatchedTransaction: true);
 
-        await using (var context = db.NewContext(group.ParentId, tenantId: group.TenantId))
+        await using (var context = db.NewContext(null))
         {
             var original = await context.IntercompanyTransactions.IgnoreQueryFilters()
                 .SingleAsync(x => x.FromCompanyId == group.CompanyAId && x.ToCompanyId == group.CompanyBId);
