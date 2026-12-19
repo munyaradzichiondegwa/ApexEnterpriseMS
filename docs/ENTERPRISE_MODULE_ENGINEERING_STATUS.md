@@ -390,3 +390,7 @@ PR #142 now prevents reversal of an unpaid posted AP invoice when its purchase o
 
 ### 19 December 2026 — exact-head reporting FX acceptance correction
 The full #142 pipeline reached 794/795 backend tests; frontend/browser and migration/security/recovery jobs passed. The sole failure was an obsolete assertion in the inherited Reporting & BI authenticated API test: the group-note translator identifies an intra-group disclosure by its stable schedule, source currency and effective date, while the test expected the human-readable transaction description (the service intentionally uses the transaction ID as the translated record description). The assertion now selects the CHF intra-group transaction disclosure by schedule, CHF currency and 10 January 2026 effective date, while retaining the expected translated amount and CHF rate-source evidence checks. This changes the test selector only, not accounting calculations or tenant controls. Correction commit: 6ddc69709bb772e363a1dbf04fd83730ae5d2526. A new exact-head full pipeline is required; PR #142 remains unmerged until it passes.
+
+
+### 19 December 2026 — Reporting & BI snapshot retrieval response correction
+The full-statement snapshot GET endpoint now exposes the persisted issue status at the response root, matching the create endpoint and preserving the sealed report JSON/hash. This addresses the authenticated API regression found during PR #142 exact-head verification. Acceptance remains pending a complete green exact-head pipeline.
