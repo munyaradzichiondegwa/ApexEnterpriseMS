@@ -34,6 +34,11 @@ public sealed class ReportingDimensionDrilldownService
             (periodEnd.Date - periodStart.Date).TotalDays > 3660)
             throw new ArgumentException("A company, dimension, and valid reporting period of no more than ten years are required.");
 
+        if (string.IsNullOrWhiteSpace(dimensionType))
+            throw new ArgumentException("A supported reporting dimension type is required.", nameof(dimensionType));
+        if (_db.CurrentCompanyId.HasValue && _db.CurrentCompanyId.Value != companyId)
+            throw new InvalidOperationException("Dimension reporting is restricted to the authenticated legal company.");
+
         var kind = dimensionType.Trim().ToLowerInvariant();
         var costCentreIds = new List<Guid>();
         switch (kind)
@@ -64,7 +69,7 @@ public sealed class ReportingDimensionDrilldownService
                     throw new InvalidOperationException("The grant was not found in the authenticated company.");
                 break;
             default:
-                throw new ArgumentException("Dimension type must be cost-centre, segment, fund-centre or grant.");
+                throw new ArgumentException("Dimension type must be branch, cost-centre, segment, fund-centre or grant.");
         }
 
         var endExclusive = ReportingDates.EndExclusive(periodEnd);
@@ -73,6 +78,7 @@ public sealed class ReportingDimensionDrilldownService
                     join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
                     where journal.CompanyId == companyId && account.CompanyId == companyId &&
                         (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                        journal.Source != JournalSource.YearEnd &&
                         journal.EntryDate >= ReportingDates.StartInclusive(periodStart) && journal.EntryDate < endExclusive
                     select new { line, journal, account };
 
