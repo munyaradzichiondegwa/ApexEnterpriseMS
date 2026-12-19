@@ -1452,7 +1452,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                 false, false, "Government-grant conditions and unfulfilled obligations assessed under the third edition.",
                 "SME-SECTION24-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
             new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-28-employee-benefits", "IFRS for SMEs Section 28", true, "applied",
-                false, true, "Employee-benefit measurement and comparative disclosures reconciled.",
+                false, false, "Employee-benefit measurement and comparative disclosures reconciled through the comparative-benefits adjustment schedule.",
                 "SME-SECTION28-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
             new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-30-foreign-currency", "IFRS for SMEs Section 30", true, "no-adjustment",
                 false, false, "Foreign-currency and hyperinflation transition impacts assessed; no additional opening adjustment identified.",
