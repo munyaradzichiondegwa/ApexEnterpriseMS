@@ -114,6 +114,43 @@ public sealed class ReportIssuanceIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Group_report_cannot_be_approved_when_completion_limitations_remain_even_if_reconciliation_flags_are_true()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var rootId = Guid.NewGuid();
+        var preparer = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Group Disclosure Gate Tenant" });
+            seed.Companies.Add(new Company { Id = rootId, TenantId = tenantId, Name = "Group Disclosure Gate Root", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(rootId, tenantId: tenantId);
+        var audit = new AuditService(context);
+        var issuance = new ReportIssuanceService(context, audit,
+            new FinancialStatementSnapshotService(context, audit),
+            new GroupFinancialStatementSnapshotService(context, audit));
+        var snapshots = new GroupFinancialStatementSnapshotService(context, audit);
+        var snapshot = await snapshots.CreateAsync(rootId, preparer,
+            new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), new[] { rootId },
+            """{"reconciliation":{"isComplete":true,"isNumericallyReconciled":true},"completionLimitations":["Framework-specific disclosures have not been independently validated"],"reportingContext":{"accountingPolicyCoverage":{"coverageComplete":true}}}""");
+
+        await issuance.PrepareAsync(rootId, "group", snapshot.SnapshotHash, preparer);
+        await issuance.ReviewAsync(rootId, "group", snapshot.SnapshotHash, reviewer,
+            "Review confirms disclosure limitations remain outstanding.");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            issuance.ApproveAsync(rootId, "group", snapshot.SnapshotHash, approver,
+                "Approval is blocked while disclosure limitations remain."));
+        var timeline = await issuance.GetAsync(rootId, "group", snapshot.SnapshotHash);
+        Assert.Equal("Reviewed", timeline.Status);
+        Assert.Null(timeline.ApprovedBy);
+    }
+
+    [PostgresFact]
     public async Task Group_report_issuance_requires_four_distinct_authenticated_actors_and_persists_the_full_lifecycle()
     {
         await using var db = await TestDb.CreateAsync();
