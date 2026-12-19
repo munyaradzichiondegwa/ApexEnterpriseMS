@@ -26,7 +26,7 @@ public sealed record LeaseScheduleResult(decimal CalculatedLiability, decimal Li
 public sealed record TaxTemporaryDifference(string Jurisdiction, string TaxAuthority, string Currency,
     string Description, decimal TaxBaseDifference, decimal EnactedRatePercent, bool IsDeductible,
     decimal RecognisedDeferredTaxAsset, decimal RecognisedDeferredTaxLiability,
-    decimal ValuationAllowance);
+    decimal UnrecognisedAmount);
 public sealed record CurrentTaxRollForward(decimal OpeningPayable, decimal CurrentTaxExpense,
     decimal PriorPeriodAdjustment, decimal TaxPaid, decimal WithholdingCredits, decimal ClosingPayableReported);
 public sealed record TaxScheduleInput(SourceScheduleBasis Basis, decimal AccountingProfitBeforeTax,
@@ -34,7 +34,7 @@ public sealed record TaxScheduleInput(SourceScheduleBasis Basis, decimal Account
     decimal TaxRatePercent, decimal TaxCredits, CurrentTaxRollForward CurrentTax,
     IReadOnlyList<TaxTemporaryDifference> TemporaryDifferences);
 public sealed record DeferredTaxJurisdictionResult(string Jurisdiction, string TaxAuthority, string Currency,
-    decimal GrossDeferredTaxAsset, decimal ValuationAllowance, decimal NetDeferredTaxAsset,
+    decimal GrossDeferredTaxAsset, decimal UnrecognisedAmount, decimal NetDeferredTaxAsset,
     decimal DeferredTaxLiability);
 public sealed record TaxScheduleResult(decimal TaxableProfit, decimal CalculatedCurrentTax,
     decimal CurrentTaxExpenseDifference, decimal CurrentTaxDifference,
@@ -151,10 +151,12 @@ public static class FrameworkSourceScheduleEngine
     {
         ValidateBasis(input.Basis);
         if (input.TaxRatePercent < 0m || input.TaxRatePercent > 100m || input.TaxCredits < 0m ||
-            input.TaxLossUtilised < 0m || input.PermanentAdditions < 0m || input.PermanentDeductions < 0m)
+            input.TaxLossUtilised < 0m || input.PermanentAdditions < 0m || input.PermanentDeductions < 0m ||
+            input.TemporaryDifferenceAdditions < 0m || input.TemporaryDifferenceDeductions < 0m)
             throw new InvalidOperationException("Tax rates, credits, losses and permanent-difference inputs must be non-negative and rates cannot exceed 100 percent.");
         var taxable = input.AccountingProfitBeforeTax + input.PermanentAdditions -
-            input.PermanentDeductions - input.TaxLossUtilised;
+            input.PermanentDeductions + input.TemporaryDifferenceAdditions -
+            input.TemporaryDifferenceDeductions - input.TaxLossUtilised;
         var currentTax = Math.Max(0m, taxable * input.TaxRatePercent / 100m - input.TaxCredits);
         var roll = input.CurrentTax;
         if (new[] { roll.OpeningPayable, roll.CurrentTaxExpense, roll.TaxPaid, roll.WithholdingCredits, roll.ClosingPayableReported }.Any(x => x < 0m))
@@ -170,16 +172,16 @@ public static class FrameworkSourceScheduleEngine
         {
             if (group.Any(x => string.IsNullOrWhiteSpace(x.Jurisdiction) || string.IsNullOrWhiteSpace(x.TaxAuthority) ||
                 string.IsNullOrWhiteSpace(x.Currency) || string.IsNullOrWhiteSpace(x.Description) ||
-                x.EnactedRatePercent < 0m || x.EnactedRatePercent > 100m || x.ValuationAllowance < 0m))
+                x.EnactedRatePercent < 0m || x.EnactedRatePercent > 100m || x.UnrecognisedAmount < 0m))
                 throw new InvalidOperationException("Deferred-tax differences require a jurisdiction, tax authority, currency, description and enacted rate.");
-            decimal dta = 0m, dtl = 0m, allowance = 0m;
+            decimal dta = 0m, dtl = 0m, unrecognised = 0m;
             foreach (var item in group)
             {
                 var calculated = Math.Abs(item.TaxBaseDifference) * item.EnactedRatePercent / 100m;
                 if (item.IsDeductible)
                 {
                     dta += calculated;
-                    allowance += item.ValuationAllowance;
+                    unrecognised += item.UnrecognisedAmount;
                     if (item.RecognisedDeferredTaxAsset < 0m || item.RecognisedDeferredTaxLiability != 0m)
                         throw new InvalidOperationException("Deductible temporary differences must map to deferred tax assets, not deferred tax liabilities.");
                 }
@@ -187,16 +189,16 @@ public static class FrameworkSourceScheduleEngine
                 {
                     dtl += calculated;
                     if (item.RecognisedDeferredTaxLiability < 0m || item.RecognisedDeferredTaxAsset != 0m ||
-                        item.ValuationAllowance != 0m)
+                        item.UnrecognisedAmount != 0m)
                         throw new InvalidOperationException("Taxable temporary differences must map to deferred tax liabilities; valuation allowances apply only to deferred tax assets.");
                 }
             }
             var reportedDta = group.Where(x => x.IsDeductible).Sum(x => x.RecognisedDeferredTaxAsset);
             var reportedDtl = group.Where(x => !x.IsDeductible).Sum(x => x.RecognisedDeferredTaxLiability);
-            if (Math.Abs(reportedDta - dta) > 0.01m || Math.Abs(reportedDtl - dtl) > 0.01m ||
-                allowance > dta + 0.01m) complete = false;
+            if (Math.Abs(reportedDta - Math.Max(0m, dta - unrecognised)) > 0.01m ||
+                Math.Abs(reportedDtl - dtl) > 0.01m || unrecognised > dta + 0.01m) complete = false;
             deferred.Add(new DeferredTaxJurisdictionResult(group.Key.Jurisdiction, group.Key.TaxAuthority,
-                group.Key.Currency, dta, allowance, Math.Max(0m, dta - allowance), dtl));
+                group.Key.Currency, dta, unrecognised, Math.Max(0m, dta - unrecognised), dtl));
         }
         return new TaxScheduleResult(taxable, Math.Round(currentTax, 2, MidpointRounding.ToEven),
             currentExpenseDifference, currentDifference, deferred,
