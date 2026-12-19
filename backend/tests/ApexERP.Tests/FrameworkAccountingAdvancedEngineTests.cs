@@ -86,7 +86,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var input = new GrantAccountingInput("provider", "transfer", 1000m, 1000m, 0m, 0m,
             true, false, false, false, false, true, true, 40m,
             true, true, 0m, 0m, 0, 0, false, 0m, false, false,
-            Currency: "USD", GrantCashMovementEvidenceReference: "TRANSFER-DISBURSEMENT-001", CashMovementReconciledToGl: true);
+            Currency: "USD", GrantCashMovementEvidenceReference: "TRANSFER-DISBURSEMENT-001", CashMovementReconciledToGl: true,
+            RecipientObligationProgressEvidenceReference: "RECIPIENT-PERFORMANCE-REPORT-2026",
+            ProviderAdvanceRecoverable: true, ProviderAdvanceRecoveryEvidenceReference: "BINDING-AGREEMENT-RECOVERY-CLAUSE");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(400m, result.RecognisedAmount);
         Assert.Equal(600m, result.CarryingAmount);
@@ -904,6 +906,59 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             } });
         Assert.False(incomplete.Complete);
         Assert.Contains(incomplete.Exceptions, message => message.Contains("management-defined performance measure"));
+    }
+
+    [Fact]
+    public void IPSAS47_nonbinding_recipient_resource_recognition_separates_present_obligation()
+    {
+        var rule = Policy("IPSAS_ACCRUAL", "government-grants-transfers",
+            "ipsas.grants.ipsas47-recipient");
+        var input = new GrantAccountingInput("recipient", "income", 1000m, 1000m,
+            0m, 0m, true, true, false, false, false, false, false, 0m,
+            true, true, 0m, 0m, 0, 0, false, 0m, false, false,
+            Currency: "USD", GrantCashMovementEvidenceReference: "IPSAS47-CASH-RECEIPT",
+            CashMovementReconciledToGl: true, RecipientPresentObligationAmount: 250m,
+            RecipientPresentObligationEvidenceReference: "IPSAS47-PRESENT-OBLIGATION-REPORT");
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(750m, result.RecognisedAmount);
+        Assert.Equal(250m, result.CarryingAmount);
+        Assert.Contains("RecipientPresentObligationAmount", result.DisclosureScheduleJson);
+        Assert.True(result.Complete);
+    }
+
+    [Fact]
+    public void IPSAS48_provider_transfer_requires_performance_evidence_and_reconciles_opening_and_closing_balance()
+    {
+        var rule = Policy("IPSAS_ACCRUAL", "government-grants-transfers",
+            "ipsas.transfers.ipsas48-provider");
+        var input = new GrantAccountingInput("provider", "transfer", 1000m, 300m, 0m, 0m,
+            true, false, false, false, false, true, true, 60m,
+            true, true, 0m, 0m, 0, 0, false, 0m, false, false,
+            Currency: "USD", GrantCashMovementEvidenceReference: "IPSAS48-DISBURSEMENT-300",
+            CashMovementReconciledToGl: true, RecipientObligationProgressEvidenceReference: "RECIPIENT-PERFORMANCE-60PCT",
+            ProviderTransferExpenseRecognisedPriorPeriods: 200m,
+            ProviderTransferOpeningPayable: 100m,
+            ProviderTransferOpeningBalanceEvidenceReference: "OPENING-TRANSFER-PAYABLE-2026");
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(400m, result.RecognisedAmount);
+        Assert.Equal(-200m, result.CarryingAmount);
+        Assert.Contains("Accrued transfer expense payable", result.Presentation);
+    }
+
+    [Fact]
+    public void IPSAS48_nonbinding_provider_transfer_requires_present_obligation_evidence()
+    {
+        var rule = Policy("IPSAS_ACCRUAL", "government-grants-transfers",
+            "ipsas.transfers.ipsas48-provider");
+        var input = new GrantAccountingInput("provider", "transfer", 500m, 0m, 0m, 0m,
+            true, false, false, false, false, false, false, 0m,
+            true, true, 0m, 0m, 0, 0, false, 0m, false, false,
+            Currency: "USD", ProviderHasPresentObligation: true,
+            ProviderPresentObligationEvidenceReference: "PRESENT-OBLIGATION-DECISION",
+            ProviderTransferObligationAmount: 500m);
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(500m, result.RecognisedAmount);
+        Assert.Equal(-500m, result.CarryingAmount);
     }
 
 }
