@@ -47,6 +47,10 @@ export default function ReportsPage() {
   const [cashForecast, setCashForecast] = useState<any>(null);
   const [scenarioAnalysis, setScenarioAnalysis] = useState<any>(null);
   const [scenarioInputs, setScenarioInputs] = useState({ horizonMonths: 12, revenueGrowth: 2, expenseGrowth: 1 });
+  const [scenarioScopeType, setScenarioScopeType] = useState("company");
+  const [scenarioScopeId, setScenarioScopeId] = useState("");
+  const [scenarioCostCentreId, setScenarioCostCentreId] = useState("");
+  const [scenarioPublicSectorFinancialYear, setScenarioPublicSectorFinancialYear] = useState(String(new Date().getFullYear()));
   const [dimensionType, setDimensionType] = useState("branch");
   const [dimensionOptions, setDimensionOptions] = useState<Record<string, any[]>>({});
   const [dimensionId, setDimensionId] = useState("");
@@ -607,15 +611,32 @@ export default function ReportsPage() {
     setLoading(true);
     setScenarioAnalysis(null);
     try {
-      const response = await api.post("/reports/scenario-analysis", {
+      const query = new URLSearchParams({
+        from: range.from, to: range.to,
+        compareFrom: compareRange.from, compareTo: compareRange.to
+      });
+      if (scenarioScopeType === "fund-centre" && scenarioPublicSectorFinancialYear.trim())
+        query.set("publicSectorFinancialYear", scenarioPublicSectorFinancialYear.trim());
+      if (scenarioScopeType === "grant" && scenarioScopeId) query.set("grantId", scenarioScopeId);
+      if (scenarioScopeType === "project" && scenarioScopeId) query.set("projectId", scenarioScopeId);
+      const response = await api.post(`/reports/management-dashboard?${query.toString()}`, {
         asOfDate: range.to,
         horizonMonths: scenarioInputs.horizonMonths,
+        fundCentreId: scenarioScopeType === "fund-centre" ? scenarioScopeId || null : null,
+        costCentreId: scenarioCostCentreId || null,
         scenarios: [
           { name: "Baseline", monthlyRevenueGrowthPercent: 0, monthlyExpenseGrowthPercent: 0 },
           { name: "User scenario", monthlyRevenueGrowthPercent: scenarioInputs.revenueGrowth, monthlyExpenseGrowthPercent: scenarioInputs.expenseGrowth }
         ]
       });
-      setScenarioAnalysis(response.data);
+      setScenarioAnalysis({
+        ...response.data.scenarioAnalysis,
+        scenarioGrantBudgetComparison: response.data.scenarioGrantBudgetComparison,
+        scenarioPublicSectorBudgetAlignment: response.data.scenarioPublicSectorBudgetAlignment,
+        approvedGrantBudget: response.data.approvedGrantBudget,
+        approvedPublicSectorBudget: response.data.approvedPublicSectorBudget,
+        projectGlBridge: response.data.projectGlBridge
+      });
       setLoadedKey(dateRangeKey(range));
     } catch (e) { setError(extractErrorMessage(e)); }
     finally { setLoading(false); }
@@ -893,6 +914,47 @@ export default function ReportsPage() {
               <input className="input w-36" type="number" min="-100" max="100" step="0.1" value={scenarioInputs.expenseGrowth}
                 onChange={e => setScenarioInputs({ ...scenarioInputs, expenseGrowth: Math.max(-100, Math.min(100, Number(e.target.value) || 0)) })} />
             </div>
+            <div>
+              <label className="label">Budget / scenario scope</label>
+              <select className="input min-w-44" value={scenarioScopeType} onChange={e => {
+                setScenarioScopeType(e.target.value);
+                setScenarioScopeId((dimensionOptions[e.target.value] ?? [])[0]?.id ?? "");
+                setScenarioAnalysis(null);
+              }}>
+                <option value="company">Company-wide</option>
+                <option value="fund-centre">Public-sector fund centre</option>
+                <option value="grant">Grant</option>
+                <option value="project">Project</option>
+              </select>
+            </div>
+            {scenarioScopeType !== "company" && (
+              <div>
+                <label className="label">{scenarioScopeType === "fund-centre" ? "Fund centre" : scenarioScopeType === "grant" ? "Grant" : "Project"}</label>
+                <select className="input min-w-56" value={scenarioScopeId} onChange={e => setScenarioScopeId(e.target.value)}>
+                  <option value="">Select scope</option>
+                  {(dimensionOptions[scenarioScopeType] ?? []).map((option: any) => (
+                    <option key={option.id} value={option.id}>{dimensionOptionLabel(option)}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {scenarioScopeType === "fund-centre" && (
+              <div>
+                <label className="label">Public-sector financial year</label>
+                <input className="input w-32" type="number" min="2000" max="2200"
+                  value={scenarioPublicSectorFinancialYear}
+                  onChange={e => setScenarioPublicSectorFinancialYear(e.target.value)} />
+              </div>
+            )}
+            <div>
+              <label className="label">Cost-centre filter (optional)</label>
+              <select className="input min-w-52" value={scenarioCostCentreId} onChange={e => setScenarioCostCentreId(e.target.value)}>
+                <option value="">All cost centres in selected scope</option>
+                {(dimensionOptions["cost-centre"] ?? []).map((option: any) => (
+                  <option key={option.id} value={option.id}>{dimensionOptionLabel(option)}</option>
+                ))}
+              </select>
+            </div>
             <button className="btn-primary" onClick={() => void runScenarioAnalysis()} disabled={loading || !range.to}>Run scenario analysis</button>
           </div>
           <p className="text-xs text-slate-500">The baseline uses the trailing three calendar months of posted GL income and expense. The user scenario compounds the assumptions above monthly. This is a management what-if analysis, not an approved budget, statistical forecast or complete cash forecast.</p>
@@ -925,6 +987,73 @@ export default function ReportsPage() {
                   )))}</tbody>
                 </table>
               </div>
+              {scenarioAnalysis.scenarioGrantBudgetComparison && (
+                <div className="card overflow-x-auto">
+                  <h3 className="font-semibold mb-2">Approved grant budget vs scenario forecast</h3>
+                  <p className="text-xs text-slate-500 mb-2">{scenarioAnalysis.scenarioGrantBudgetComparison.basis}</p>
+                  <p className="text-xs mb-2">Comparable: {scenarioAnalysis.scenarioGrantBudgetComparison.isComparable ? "Yes" : "No — investigate schedule or scope exceptions"}</p>
+                  {scenarioAnalysis.scenarioGrantBudgetComparison.scenarios ? scenarioAnalysis.scenarioGrantBudgetComparison.scenarios.map((scenario: any) => (
+                    <div key={scenario.name} className="mb-4">
+                      <strong>{scenario.name}</strong>
+                      <table className="table-base"><thead><tr><th>GL account</th><th className="text-right">Approved budget</th><th className="text-right">Projected forecast</th><th className="text-right">Variance</th></tr></thead>
+                        <tbody>{scenario.accounts.map((line: any) => <tr key={line.accountCode}>
+                          <td>{line.accountCode}</td><td className="text-right">{line.approvedBudget == null ? "—" : fmt(line.approvedBudget)}</td>
+                          <td className="text-right">{line.projectedForecast == null ? "—" : fmt(line.projectedForecast)}</td>
+                          <td className="text-right">{line.variance == null ? "—" : fmt(line.variance)}</td>
+                        </tr>)}</tbody>
+                      </table>
+                    </div>
+                  )) : <p className="text-xs text-amber-700">The grant schedule is not comparable; account variances are withheld.</p>}
+                </div>
+              )}
+              {scenarioAnalysis.scenarioPublicSectorBudgetAlignment && (
+                <div className="card overflow-x-auto">
+                  <h3 className="font-semibold mb-2">Approved public-sector budget vs scenario forecast</h3>
+                  <p className="text-xs text-slate-500 mb-2">{scenarioAnalysis.scenarioPublicSectorBudgetAlignment.basis}</p>
+                  <p className="text-xs mb-2">Comparable: {scenarioAnalysis.scenarioPublicSectorBudgetAlignment.isComparable ? "Yes" : "No — fiscal period or fund-centre scope is not aligned"}</p>
+                  {scenarioAnalysis.scenarioPublicSectorBudgetAlignment.scenarios ? scenarioAnalysis.scenarioPublicSectorBudgetAlignment.scenarios.map((scenario: any) => (
+                    <div key={scenario.name} className="mb-4">
+                      <strong>{scenario.name}</strong>
+                      <table className="table-base"><thead><tr><th>GL account</th><th className="text-right">Approved budget</th><th className="text-right">Projected forecast</th><th className="text-right">Variance</th></tr></thead>
+                        <tbody>{scenario.accounts.map((line: any) => <tr key={line.accountCode}>
+                          <td>{line.accountCode}</td><td className="text-right">{line.approvedBudget == null ? "—" : fmt(line.approvedBudget)}</td>
+                          <td className="text-right">{line.projectedForecast == null ? "—" : fmt(line.projectedForecast)}</td>
+                          <td className="text-right">{line.variance == null ? "—" : fmt(line.variance)}</td>
+                        </tr>)}</tbody>
+                      </table>
+                    </div>
+                  )) : <p className="text-xs text-amber-700">The approved fiscal-year budget cannot be compared with this forecast period and scope.</p>}
+                </div>
+              )}
+              {scenarioAnalysis.projectGlBridge && (
+                <div className="card overflow-x-auto">
+                  <h3 className="font-semibold mb-2">Project budget and posted-cost bridge</h3>
+                  <p className="text-xs text-slate-500 mb-2">{scenarioAnalysis.projectGlBridge.basisNote}</p>
+                  <div className="grid md:grid-cols-3 gap-3 text-sm">
+                    <div><span className="text-xs text-slate-500">Project budget (lifetime)</span><div className="font-semibold">{fmt(scenarioAnalysis.projectGlBridge.projectBudget)}</div></div>
+                    <div><span className="text-xs text-slate-500">Posted GL expense</span><div className="font-semibold">{scenarioAnalysis.projectGlBridge.postedGlExpense == null ? "—" : fmt(scenarioAnalysis.projectGlBridge.postedGlExpense)}</div></div>
+                    <div><span className="text-xs text-slate-500">Budget variance</span><div className="font-semibold">{scenarioAnalysis.projectGlBridge.budgetVariance == null ? "—" : fmt(scenarioAnalysis.projectGlBridge.budgetVariance)}</div></div>
+                  </div>
+                  <p className="text-xs mt-2">Project budget is lifetime-based and is not presented as a periodised scenario budget. GL bridge comparable: {scenarioAnalysis.projectGlBridge.comparable ? "Yes" : "No"}.</p>
+                </div>
+              )}
+              {scenarioAnalysis.approvedGrantBudget && (
+                <div className="card text-xs text-slate-500">Selected-period grant budget: {scenarioAnalysis.approvedGrantBudget.comparable ? "comparable" : "not comparable"} · {scenarioAnalysis.approvedGrantBudget.basisNote}</div>
+              )}
+              {scenarioAnalysis.approvedPublicSectorBudget && (
+                <div className="card text-xs text-slate-500">Approved public-sector allocation: {scenarioAnalysis.approvedPublicSectorBudget.comparable ? "comparable" : "not comparable"} · {scenarioAnalysis.approvedPublicSectorBudget.basisNote}</div>
+              )}
+              {scenarioAnalysis.actualAccountBreakdown?.length > 0 && (
+                <div className="card overflow-x-auto">
+                  <h3 className="font-semibold mb-2">Posted actuals by GL account</h3>
+                  <table className="table-base"><thead><tr><th>Account</th><th>Type</th><th className="text-right">Actual</th><th className="text-right">Journals</th><th className="text-right">Lines</th></tr></thead>
+                    <tbody>{scenarioAnalysis.actualAccountBreakdown.map((line: any) => <tr key={line.accountId}>
+                      <td>{line.accountCode} — {line.accountName}</td><td>{line.accountType}</td>
+                      <td className="text-right">{fmt(line.amount)}</td><td className="text-right">{line.journalCount}</td><td className="text-right">{line.lineCount}</td>
+                    </tr>)}</tbody>
+                  </table>
+                </div>
+              )}
               <div className="card text-xs text-slate-500">{scenarioAnalysis.basisAndLimitations}</div>
             </>
           )}
