@@ -170,4 +170,39 @@ public sealed class ReportIssuanceIntegrationTests
         Assert.Equal(published.Events.Select(x => x.EventHash), reopened.Events.Select(x => x.EventHash));
     }
 
+
+    [PostgresFact]
+    public async Task Snapshot_lookup_rejects_payload_stored_under_a_different_hash()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Snapshot key tenant" });
+            seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Snapshot key company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var audit = new AuditService(context);
+        var company = new FinancialStatementSnapshotService(context, audit);
+        var group = new GroupFinancialStatementSnapshotService(context, audit);
+        var start = new DateTime(2026, 1, 1);
+        var end = new DateTime(2026, 12, 31);
+        var companySnapshot = await company.CreateAsync(companyId, actorId, start, end, """{"value":1}""");
+        var groupSnapshot = await group.CreateAsync(companyId, actorId, start, end, new[] { companyId }, """{"value":2}""");
+        var companyWrongHash = new string(companySnapshot.SnapshotHash[0] == '0' ? '1' : '0', 64);
+        var groupWrongHash = new string(groupSnapshot.SnapshotHash[0] == '0' ? '1' : '0', 64);
+        var jsonOptions = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        context.CompanySettings.AddRange(
+            new CompanySetting { CompanyId = companyId, Key = "reporting.financial-statement-snapshot.v1." + companyWrongHash, Value = System.Text.Json.JsonSerializer.Serialize(companySnapshot, jsonOptions) },
+            new CompanySetting { CompanyId = companyId, Key = "reporting.group-financial-statement-snapshot.v1." + groupWrongHash, Value = System.Text.Json.JsonSerializer.Serialize(groupSnapshot, jsonOptions) });
+        await context.SaveChangesAsync();
+        Assert.NotNull(await company.GetAsync(companyId, companySnapshot.SnapshotHash));
+        Assert.NotNull(await group.GetAsync(companyId, groupSnapshot.SnapshotHash));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => company.GetAsync(companyId, companyWrongHash));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => group.GetAsync(companyId, groupWrongHash));
+    }
 }
