@@ -7,7 +7,10 @@ namespace ApexERP.Application.Services;
 public sealed record BudgetPerformanceLine(
     string DimensionCode, string DimensionName, string AccountCode, string AccountName,
     decimal Budget, decimal Actual, decimal Variance, decimal VariancePercent,
-    string ActualBasis, bool OverBudget);
+    string ActualBasis, bool OverBudget)
+{
+    public bool HasApprovedBudget { get; init; } = true;
+}
 
 public sealed record BudgetPerformanceReport(
     Guid CompanyId, string Scope, string PeriodBasis, DateTime? PeriodStart, DateTime? PeriodEnd,
@@ -217,7 +220,7 @@ public sealed class BudgetPerformanceReportingService
                 budget, actual, budget - actual,
                 budget == 0m ? 0m : Math.Round((budget - actual) / budget * 100m, 2),
                 "Posted/reversed journal lines dated within the selected period and tagged to this grant, GL account and cost centre; budget uses matching cost-centre period rows or a full-calendar-year annual row.",
-                actual > budget);
+                actual > budget) { HasApprovedBudget = selectedBudget.ContainsKey(key) };
         }).OrderBy(x => x.DimensionCode, StringComparer.Ordinal)
           .ThenBy(x => x.AccountCode, StringComparer.Ordinal).ToList();
 

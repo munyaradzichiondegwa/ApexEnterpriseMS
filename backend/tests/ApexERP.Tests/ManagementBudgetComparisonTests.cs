@@ -11,12 +11,12 @@ public sealed class ManagementBudgetComparisonTests
     {
         var budget = new[]
         {
-            Line("4000", -120m), Line("5000", 80m), Line("5000", 20m), Line("6000", 0m)
+            Line("4000", -120m), Line("5000", 80m), Line("5000", 20m), Line("6000", 0m), Line("8000", 0m) with { HasApprovedBudget = false }
         };
         var projections = new[]
         {
             Projection("4000", GlAccountType.Income, 50m), Projection("4000", GlAccountType.Income, 60m),
-            Projection("5000", GlAccountType.Expense, 90m), Projection("7000", GlAccountType.Expense, 0m)
+            Projection("5000", GlAccountType.Expense, 90m), Projection("7000", GlAccountType.Expense, 0m), Projection("8000", GlAccountType.Expense, 12m)
         };
         var rows = ManagementBudgetComparison.Compare(budget, projections).ToDictionary(x => x.AccountCode);
         Assert.Equal(-10m, rows["4000"].Variance);
@@ -27,6 +27,9 @@ public sealed class ManagementBudgetComparisonTests
         Assert.Null(rows["7000"].ApprovedBudget);
         Assert.Null(rows["7000"].Variance);
         Assert.False(rows["7000"].HasApprovedBudget);
+        Assert.Null(rows["8000"].ApprovedBudget);
+        Assert.Null(rows["8000"].Variance);
+        Assert.False(rows["8000"].HasApprovedBudget);
     }
 
     [Fact]

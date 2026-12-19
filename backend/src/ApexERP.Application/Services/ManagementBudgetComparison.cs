@@ -22,7 +22,7 @@ public static class ManagementBudgetComparison
         IReadOnlyList<BudgetPerformanceLine> budget,
         IReadOnlyList<ManagementScenarioAccountProjection> projections)
     {
-        var budgets = budget.GroupBy(x => x.AccountCode, StringComparer.OrdinalIgnoreCase)
+        var budgets = budget.Where(x => x.HasApprovedBudget).GroupBy(x => x.AccountCode, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(x => x.Key, x => x.Sum(y => y.Budget), StringComparer.OrdinalIgnoreCase);
         var forecasts = projections.GroupBy(x => x.AccountCode, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(x => x.Key, x => new
