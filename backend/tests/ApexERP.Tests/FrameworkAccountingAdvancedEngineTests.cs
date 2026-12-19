@@ -928,8 +928,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             0m, 0m, 0m, 0m, 0m, true, true, "EUR-USD-CLOSE",
             PresentationClosingRate: 0.80m, PresentationRateEvidenceReference: "USD-GBP-CLOSE");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
-        Assert.Equal(100m, result.CarryingAmount);
-        Assert.Equal(8m, result.ExchangeDifference);
+        Assert.Equal(80m, result.CarryingAmount);
+        Assert.Equal(10m, result.ExchangeDifference);
         Assert.Contains("presentationCurrencyAmount", result.DisclosureScheduleJson);
         Assert.Contains("USD-GBP-CLOSE", result.DisclosureScheduleJson);
     }
@@ -1006,6 +1006,12 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
                 input with { PolicyElections = new[] { election with { ConsistentlyApplied = false } } }));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+                input with { PolicyElections = new[] { election with { SelectedOption = "fair-value" } } }));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+                input with { PolicyElections = new[] { election with { ApprovedAt = new DateTime(2026, 1, 2) } } }));
     }
 
     [Fact]
