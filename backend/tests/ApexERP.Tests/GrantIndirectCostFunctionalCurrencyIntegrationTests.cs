@@ -181,6 +181,20 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Grant_reconciliation_accepts_an_exact_original_and_reversal_journal_pair()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedGrantReconciliationAsync(db, reverseOriginal: true, addReversal: true);
+
+        await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var service = new ReconciliationService(ctx, null!, null!, null!, new AuditService(ctx));
+        var run = await service.RunAsync(scenario.CompanyId, "Grant",
+            new DateTime(2026, 12, 31), Guid.NewGuid());
+
+        Assert.Equal("Reconciled", run.Status);
+    }
+
+    [PostgresFact]
     public async Task Grant_reconciliation_rejects_a_reversed_source_journal_without_its_exact_reversal()
     {
         await using var db = await TestDb.CreateAsync();
@@ -197,7 +211,7 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
     }
 
     private static async Task<GrantReconciliationScenario> SeedGrantReconciliationAsync(
-        TestDb db, bool reverseOriginal)
+        TestDb db, bool reverseOriginal, bool addReversal = false)
     {
         var tenantId = Guid.NewGuid();
         var companyId = Guid.NewGuid();
@@ -206,6 +220,7 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
         var expenseId = Guid.NewGuid();
         var offsetId = Guid.NewGuid();
         var journalId = Guid.NewGuid();
+        var reversalJournalId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
 
         await using var seed = db.NewContext(null);
@@ -272,6 +287,29 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
                 Debit = 0m, Credit = 100m, Currency = "USD", ExchangeRate = 1m,
                 BaseDebit = 0m, BaseCredit = 100m, Narrative = "Grant programme funding"
             });
+        if (addReversal)
+        {
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = reversalJournalId, CompanyId = companyId, EntryNo = $"JE-REV-{reversalJournalId:N}",
+                Description = "Exact grant source reversal", EntryDate = new DateTime(2026, 6, 16),
+                PeriodId = periodId, Source = JournalSource.Manual, Status = JournalStatus.Posted,
+                Reference = "GRANT-RECEIPT-RECON-001", ReversalOfId = journalId
+            });
+            seed.JournalLines.AddRange(
+                new JournalLine
+                {
+                    JournalEntryId = reversalJournalId, GlAccountId = expenseId, GrantId = grantId,
+                    Debit = 0m, Credit = 100m, Currency = "USD", ExchangeRate = 1m,
+                    BaseDebit = 0m, BaseCredit = 100m, Narrative = "Reversal of grant programme expenditure"
+                },
+                new JournalLine
+                {
+                    JournalEntryId = reversalJournalId, GlAccountId = offsetId, GrantId = grantId,
+                    Debit = 100m, Credit = 0m, Currency = "USD", ExchangeRate = 1m,
+                    BaseDebit = 100m, BaseCredit = 0m, Narrative = "Reversal of grant programme funding"
+                });
+        }
         await seed.SaveChangesAsync();
         return new GrantReconciliationScenario(tenantId, companyId);
     }
