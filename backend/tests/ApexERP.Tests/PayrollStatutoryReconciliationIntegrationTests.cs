@@ -188,7 +188,17 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
             Id = Guid.NewGuid(), CompanyId = companyId, Module = "Payroll",
             EntityType = "PayrollStatutoryReturn", EntityId = filingId,
             Action = "PayrollStatutoryReturn.Prepared", Timestamp = new DateTime(2026, 3, 31, 9, 0, 0, DateTimeKind.Utc),
-            AfterValueJson = System.Text.Json.JsonSerializer.Serialize(new { FilingId = filingId, CompanyId = companyId, Year = 2026, Month = 3, Paye = 100m, NssaEmployee = 45m, NssaEmployer = 45m, AidsLevy = 3m })
+            AfterValueJson = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                FilingId = filingId, CompanyId = companyId, TaxpayerTin = "TIN-TEST",
+                Year = 2026, Month = 3, Currency = "USD", EmployeeCount = 1, GrossPayroll = 1000m,
+                Paye = 100m, NssaEmployee = 45m, NssaEmployer = 45m, AidsLevy = 3m,
+                TotalLiability = 193m, YtdGrossPayroll = 1000m, YtdPaye = 100m,
+                YtdNssaEmployee = 45m, YtdNssaEmployer = 45m, YtdAidsLevy = 3m,
+                YtdTotalLiability = 193m, PayrollRunIds = new[] { payrollRunId },
+                PreparedAtUtc = new DateTime(2026, 3, 31, 9, 0, 0, DateTimeKind.Utc),
+                SnapshotHash = "test-snapshot-hash"
+            })
         });
         await context.SaveChangesAsync();
         var missingFilingEvidence = await service.RunAsync(
