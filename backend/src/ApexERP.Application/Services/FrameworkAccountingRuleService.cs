@@ -889,6 +889,7 @@ public sealed class FrameworkAccountingRuleService
         var approvedTopics = relevantCases.Where(x => x.Status is "Approved" or "Resolved")
             .Select(x => x.TopicCode).ToHashSet(StringComparer.Ordinal);
         var ungovernedDifferences = topics.Where(x => x.Complete && !x.Consistent &&
+                !x.ComparisonBasis.StartsWith("Framework-specific topic;", StringComparison.Ordinal) &&
                 !approvedTopics.Contains(x.TopicCode))
             .Select(x => x.TopicCode).OrderBy(x => x, StringComparer.Ordinal).ToArray();
         return new GroupAccountingPolicyConsistencyReport(rootCompanyId, normalizedFramework,
@@ -932,6 +933,8 @@ public sealed class FrameworkAccountingRuleService
             throw new InvalidOperationException("Missing company policies or jurisdiction/framework profiles must be completed before a policy-difference case can be approved.");
         if (topicStatus.Consistent)
             throw new InvalidOperationException("A policy-difference case cannot be opened for a topic already assessed as consistent.");
+        if (topicStatus.ComparisonBasis.StartsWith("Framework-specific topic;", StringComparison.Ordinal))
+            throw new InvalidOperationException("A framework-exclusive topic is not a cross-framework policy difference; retain its not-applicable status and assess its group-presentation consequences separately.");
         if (string.IsNullOrWhiteSpace(request.DifferenceSummary) || request.DifferenceSummary.Trim().Length < 20 ||
             string.IsNullOrWhiteSpace(request.AccountingAssessment) || request.AccountingAssessment.Trim().Length < 30 ||
             string.IsNullOrWhiteSpace(request.RemediationAction) || request.RemediationAction.Trim().Length < 20 ||
