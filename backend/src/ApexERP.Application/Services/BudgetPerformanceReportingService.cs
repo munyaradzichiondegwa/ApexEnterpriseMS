@@ -56,10 +56,20 @@ public sealed class BudgetPerformanceReportingService
             x.ApprovedBudget, x.PostedActuals, x.Variance, x.VariancePercent,
             "Posted GL actuals on the same fiscal-year, fund-centre, cost-centre and GL-account dimensions",
             x.PostedActuals > x.ApprovedBudget)).ToList();
-        var comparable = rows.Count > 0 && rows.All(x => x.Budget != 0m || x.Actual == 0m);
+        var budgetAccountIds = lines.Select(x => x.GlAccountId).Distinct().ToList();
+        var unattributedActual = budgetAccountIds.Count == 0 ? 0m :
+            (await (from line in _db.JournalLines.AsNoTracking()
+                join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                where journal.CompanyId == companyId && budgetAccountIds.Contains(line.GlAccountId) &&
+                    !line.FundCentreId.HasValue && journal.EntryDate >= start &&
+                    journal.EntryDate < start.AddYears(1) &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                select (decimal?)(line.BaseDebit - line.BaseCredit)).SumAsync(ct)) ?? 0m;
+        var comparable = rows.Count > 0 && rows.All(x => x.Budget != 0m || x.Actual == 0m) &&
+            unattributedActual == 0m;
         var basis = comparable
             ? "Approved Public Sector Budget Allocation variance report using posted accrual GL actuals on the same fiscal-year, fund-centre, cost-centre and GL-account dimensions. IPSAS 24 original/final budget comparison remains a separate versioned statement workflow."
-            : "Not fully comparable: actual-only dimensions with no approved budget remain visible and must be explained; this operational allocation report is not the separate IPSAS 24 original/final budget statement.";
+            : $"Not fully comparable: actual-only dimensions, unallocated GL movements on budget accounts (net {unattributedActual}), or missing approved budget coverage must be explained; this operational allocation report is not the separate IPSAS 24 original/final budget statement.";
         return Build(companyId, "public-sector", "Approved fiscal-year budget vs posted accrual GL actuals",
             start, start.AddYears(1).AddTicks(-1), financialYear, comparable, basis, rows);
     }
@@ -107,6 +117,11 @@ public sealed class BudgetPerformanceReportingService
         var budgetLines = await _db.GrantBudgetLines.AsNoTracking()
             .Where(x => x.GrantId == grantId && x.PeriodYear >= firstYear && x.PeriodYear <= lastYear)
             .ToListAsync(ct);
+        var budgetAccountIdsForPeriod = budgetLines.Select(x => x.GlAccountId).Distinct().ToList();
+        var ownedBudgetAccountCount = await _db.GlAccounts.AsNoTracking()
+            .CountAsync(x => x.CompanyId == companyId && budgetAccountIdsForPeriod.Contains(x.Id), ct);
+        if (ownedBudgetAccountCount != budgetAccountIdsForPeriod.Count)
+            throw new InvalidOperationException("Every grant budget account must belong to the selected company; cross-company budget dimensions are rejected.");
 
         var monthlyScheduleKeys = budgetLines.Where(x => x.PeriodMonth.HasValue)
             .Select(x => (x.GlAccountId, x.CostCentreId, x.PeriodYear)).ToHashSet();
@@ -207,15 +222,16 @@ public sealed class BudgetPerformanceReportingService
             (coveredMonths.TryGetValue(key, out var months) && expectedMonths.All(months.Contains)));
         var hasUnresolvedCostCentre = dimensionKeys.Any(key =>
             key.CostCentreId.HasValue && !costCentres.ContainsKey(key.CostCentreId.Value));
+        var hasUnresolvedAccount = dimensionKeys.Any(key => !accounts.ContainsKey(key.AccountId));
         var periodAlignedToMonths = start.Day == 1 &&
             endExclusive == new DateTime(periodEnd.Year, periodEnd.Month, 1).AddMonths(1);
         var comparable = rows.Count > 0 && !excludedAnnualBudget && !hasUnbudgetedActuals &&
-            !hasUnresolvedCostCentre && monthlyCoverageComplete &&
+            !hasUnresolvedCostCentre && !hasUnresolvedAccount && monthlyCoverageComplete &&
             (monthlyScheduleKeys.Count == 0 || periodAlignedToMonths);
 
         var basis = comparable
             ? "Period-aligned grant budget versus posted grant-tagged GL actuals by GL account and cost centre."
-            : "Not fully comparable: annual budgets cannot be prorated into partial years, monthly schedules must cover every selected month and account/cost-centre combination, actual-only combinations remain visible, and unresolved cost-centre references block comparison.";
+            : "Not fully comparable: annual budgets cannot be prorated into partial years, monthly schedules must cover every selected month and account/cost-centre combination, actual-only combinations remain visible, and unresolved or cross-company GL account/cost-centre references block comparison.";
         return Build(companyId, "grant", "Selected calendar period: cost-centre and GL-account periodised grant budget vs posted grant-tagged GL actuals",
             start, periodEnd.Date, null, comparable, basis, rows);
     }
