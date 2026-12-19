@@ -439,6 +439,38 @@ public sealed class FrameworkAccountingRuleService
         }, ct);
     }
 
+    public async Task<IReadOnlyList<FrameworkAccountingPolicyRule>> ListGroupEntityPoliciesAsync(
+        Guid rootCompanyId, Guid entityCompanyId, string jurisdiction, string framework,
+        string? topicCode = null, CancellationToken ct = default)
+    {
+        if (rootCompanyId == Guid.Empty || entityCompanyId == Guid.Empty)
+            throw new InvalidOperationException("A root company and group entity are required.");
+        var scope = new GroupScopeService(_db);
+        var parentMap = await scope.LoadParentMapAsync(ct);
+        var groupIds = GroupGraph.Descendants(parentMap, rootCompanyId);
+        groupIds.Add(rootCompanyId);
+        if (!groupIds.Contains(entityCompanyId))
+            throw new InvalidOperationException("The requested policy entity is outside the root company's active tenant group.");
+        var j = NormalizeJurisdiction(jurisdiction);
+        var f = NormalizeFramework(framework);
+        var topic = string.IsNullOrWhiteSpace(topicCode) ? null : NormalizeTopic(topicCode);
+        var prefix = $"{KeyPrefix}{j}:{f}:";
+        using (_db.CrossTenantScope())
+        {
+            var rootTenantId = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.Id == rootCompanyId).Select(x => x.TenantId).SingleOrDefaultAsync(ct);
+            var entityTenantId = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.Id == entityCompanyId).Select(x => x.TenantId).SingleOrDefaultAsync(ct);
+            if (!rootTenantId.HasValue || rootTenantId != entityTenantId)
+                throw new InvalidOperationException("Group policy access cannot cross customer-organisation tenant boundaries.");
+            var rows = await _db.CompanySettings.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == entityCompanyId && x.Key.StartsWith(prefix))
+                .Select(x => x.Value).ToListAsync(ct);
+            return rows.Select(Deserialize).Where(x => topic == null || x.TopicCode == topic)
+                .OrderBy(x => x.TopicCode, StringComparer.Ordinal).ThenBy(x => x.Version).ToArray();
+        }
+    }
+
     public async Task<IReadOnlyList<FrameworkAccountingPolicyRule>> ListAsync(
         Guid companyId, string jurisdiction, string framework, string? topicCode = null, CancellationToken ct = default)
     {
