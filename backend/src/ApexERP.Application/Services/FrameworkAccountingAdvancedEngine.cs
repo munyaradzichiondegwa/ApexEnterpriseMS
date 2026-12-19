@@ -33,7 +33,11 @@ public sealed record GrantAccountingInput(
     string? ProviderPresentObligationEvidenceReference = null,
     decimal ProviderTransferObligationAmount = 0m,
     bool ProviderAdvanceRecoverable = false,
-    string? ProviderAdvanceRecoveryEvidenceReference = null);
+    string? ProviderAdvanceRecoveryEvidenceReference = null,
+    decimal GrantPreviouslyRecognisedAmount = 0m,
+    decimal? GrantRelatedAssetCarryingAmountBeforeRepayment = null,
+    decimal? GrantRelatedAccumulatedDepreciation = null,
+    string? GrantRepaymentAssetDepreciationEvidenceReference = null);
 
 public sealed record FxAccountingInput(
     string Currency, string FunctionalCurrency, string PresentationCurrency,
@@ -320,6 +324,9 @@ public static class FrameworkAccountingAdvancedEngine
             x.GrantReceivableRecognisedThisPeriod < 0 ||
             x.AssetDepreciationThisPeriod < 0 || x.AssetMonthsThisPeriod < 0 ||
             x.ProviderTransferExpenseRecognisedPriorPeriods < 0m ||
+            x.GrantPreviouslyRecognisedAmount < 0m ||
+            x.GrantRelatedAssetCarryingAmountBeforeRepayment < 0m ||
+            x.GrantRelatedAccumulatedDepreciation < 0m ||
             x.ProviderTransferOpeningPrepayment < 0m || x.ProviderTransferOpeningPayable < 0m ||
             x.ProviderTransferObligationAmount < 0m ||
             (x.ProviderTransferOpeningPrepayment > 0m && x.ProviderTransferOpeningPayable > 0m) ||
@@ -357,7 +364,21 @@ public static class FrameworkAccountingAdvancedEngine
             if (role != "recipient")
                 throw new InvalidOperationException("This ASC 958-605 slice addresses recipient contributions only; provider-side government assistance requires a separately scoped authoritative policy.");
             var conditional = x.HasSubstantiveBarrier && x.HasRightOfReturnOrRelease;
-            if (conditional && x.DonorRestrictionOnly)
+            if (x.RepaymentConditionBreach && x.GrantRepayable)
+            {
+                var refundableAdvance = x.DeferredIncomeOpening + x.CashReceived;
+                var advanceReduction = Math.Min(x.RepaymentAmount, refundableAdvance);
+                var recognisedContributionReversal = x.RepaymentAmount - advanceReduction;
+                if (recognisedContributionReversal > x.GrantPreviouslyRecognisedAmount)
+                    throw new InvalidOperationException("ASC 958 contribution repayment exceeds the refundable advance and previously recognised contribution balance.");
+                recognised = -recognisedContributionReversal;
+                carrying = refundableAdvance - advanceReduction;
+                basis = "Conditional contribution repayment first reduces the refundable advance liability; any excess reverses previously recognised contribution revenue as an expense.";
+                presentation = carrying > 0m
+                    ? "Remaining refundable advance liability after repayment"
+                    : "Contribution reversal expense where repayment exceeds refundable advances";
+            }
+            else if (conditional && x.DonorRestrictionOnly)
                 exceptions.Add("Donor restriction is not itself a substantive condition; assess the barrier and right-of-return/release separately.");
             if (conditional && !x.ConditionsSatisfied)
             {
@@ -378,19 +399,48 @@ public static class FrameworkAccountingAdvancedEngine
         {
             if (role != "recipient")
                 throw new InvalidOperationException("IAS 20 and the SME grant section address recipient accounting; provider-side transfers require a separately applicable expense standard.");
-            if (!x.ReasonableAssuranceOfReceipt)
+            if (x.RepaymentConditionBreach && x.GrantRepayable)
+            {
+                if (nature == "income" ||
+                    nature == "asset" && x.AssetGrantPresentation.Trim().Equals("deferred-income", StringComparison.OrdinalIgnoreCase))
+                {
+                    var availableDeferred = x.DeferredIncomeOpening + x.CashReceived + x.GrantReceivableRecognisedThisPeriod;
+                    var deferredReduction = Math.Min(x.RepaymentAmount, availableDeferred);
+                    var immediateExpense = x.RepaymentAmount - deferredReduction;
+                    if (immediateExpense > x.GrantPreviouslyRecognisedAmount)
+                        throw new InvalidOperationException("Grant repayment exceeds the deferred-income balance and the amount of grant benefit previously recognised in profit or loss.");
+                    recognised = -immediateExpense;
+                    carrying = availableDeferred - deferredReduction;
+                    basis = "Grant repayment first reduces unamortised deferred grant income; any excess is recognised immediately in profit or loss as required by the applicable grant presentation method.";
+                    presentation = carrying > 0m
+                        ? "Reduced deferred grant income liability after repayment"
+                        : "Immediate repayment expense where repayment exceeds deferred grant income";
+                }
+                else if (nature == "asset" &&
+                    x.AssetGrantPresentation.Trim().Equals("deduct-asset", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!x.GrantRelatedAssetCarryingAmountBeforeRepayment.HasValue ||
+                        !x.GrantRelatedAccumulatedDepreciation.HasValue ||
+                        x.GrantRelatedAccumulatedDepreciation.Value > x.RepaymentAmount ||
+                        string.IsNullOrWhiteSpace(x.GrantRepaymentAssetDepreciationEvidenceReference))
+                        throw new InvalidOperationException("Repayment of an asset grant deducted from asset cost requires the asset carrying amount before repayment, cumulative grant-related depreciation and a reconciled depreciation schedule.");
+                    recognised = -x.GrantRelatedAccumulatedDepreciation.Value;
+                    carrying = x.GrantRelatedAssetCarryingAmountBeforeRepayment.Value +
+                        x.RepaymentAmount - x.GrantRelatedAccumulatedDepreciation.Value -
+                        x.AssetDepreciationThisPeriod;
+                    if (carrying < 0m)
+                        throw new InvalidOperationException("The reinstated asset carrying amount cannot be negative after grant repayment and depreciation catch-up.");
+                    basis = "Repayment of an asset grant previously deducted from asset cost reinstates the grant amount in the asset carrying value and recognises cumulative additional depreciation immediately.";
+                    presentation = "Reinstated asset carrying amount after grant repayment and cumulative depreciation catch-up";
+                }
+                else throw new InvalidOperationException("Asset grant repayment requires the original deferred-income or deduct-asset presentation method.");
+            }
+            else if (!x.ReasonableAssuranceOfReceipt)
             {
                 basis = "No recognition until reasonable assurance exists that the entity will comply with attached conditions and receive the grant.";
                 recognised = 0;
                 carrying = x.CashReceived;
                 presentation = "Advance received pending reasonable assurance";
-            }
-            else if (x.RepaymentConditionBreach && x.GrantRepayable)
-            {
-                recognised = -x.RepaymentAmount;
-                carrying = -x.RepaymentAmount;
-                basis = "Repayable grant following breach is treated as a change in estimate/repayment under the applicable grant standard; prior recognition and presentation method must be reversed consistently.";
-                presentation = "Grant repayment payable and reversal of prior grant benefit";
             }
             else if (nature == "asset")
             {
@@ -474,11 +524,13 @@ public static class FrameworkAccountingAdvancedEngine
                 var cumulativeExpense = x.IsBindingArrangement
                     ? x.AwardAmount * x.RecipientObligationProgressPercent / 100m
                     : x.ProviderTransferObligationAmount;
-                if (x.ProviderTransferExpenseRecognisedPriorPeriods > cumulativeExpense)
-                    throw new InvalidOperationException("Prior-period transfer expense cannot exceed the cumulative enforceable obligation/performance earned to date.");
-                recognised = cumulativeExpense - x.ProviderTransferExpenseRecognisedPriorPeriods;
+                if (x.ProviderTransferExpenseRecognisedPriorPeriods > cumulativeExpense ||
+                    x.RepaymentAmount > cumulativeExpense)
+                    throw new InvalidOperationException("Prior-period transfer expense and recipient repayment cannot exceed the cumulative enforceable obligation/performance earned to date.");
+                recognised = cumulativeExpense - x.RepaymentAmount -
+                    x.ProviderTransferExpenseRecognisedPriorPeriods;
                 var closingProviderNetPosition = x.ProviderTransferOpeningPrepayment -
-                    x.ProviderTransferOpeningPayable + x.CashReceived - recognised;
+                    x.ProviderTransferOpeningPayable + x.CashReceived - x.RepaymentAmount - recognised;
                 if (closingProviderNetPosition > 0m &&
                     (!x.ProviderAdvanceRecoverable || string.IsNullOrWhiteSpace(x.ProviderAdvanceRecoveryEvidenceReference)))
                     throw new InvalidOperationException("A provider transfer advance can be recognised as an asset only where the provider has an evidenced enforceable right to recover or apply the advance against future recipient performance.");
@@ -515,7 +567,9 @@ public static class FrameworkAccountingAdvancedEngine
                 x.GrantRepayable, x.RepaymentConditionBreach, x.RepaymentAmount, x.GrantRepaymentEvidenceReference,
                 x.ProviderTransferExpenseRecognisedPriorPeriods, x.ProviderTransferOpeningPrepayment,
                 x.ProviderTransferOpeningPayable, x.ProviderTransferOpeningBalanceEvidenceReference,
-                x.ProviderAdvanceRecoverable, x.ProviderAdvanceRecoveryEvidenceReference },
+                x.ProviderAdvanceRecoverable, x.ProviderAdvanceRecoveryEvidenceReference,
+                x.GrantPreviouslyRecognisedAmount, x.GrantRelatedAssetCarryingAmountBeforeRepayment,
+                x.GrantRelatedAccumulatedDepreciation, x.GrantRepaymentAssetDepreciationEvidenceReference },
             recognitionBasis = basis, presentation, exceptions
         };
         return Result(rule, date, recognised != 0, recognised, carrying, 0, 0, 0, complete, presentation, disclosure, exceptions);
