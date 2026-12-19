@@ -394,7 +394,7 @@ namespace ApexERP.Application.Services
                             allocation.Status == JournalStatus.Posted &&
                             allocation.Source == JournalSource.Payroll &&
                             allocation.EntryDate.Date == timesheet.Date.Date &&
-                            lines.Count is 2 or 3 &&
+                            lines.Count == (employerCredits.Count == 1 ? 3 : 2) &&
                             wipDebits.Count == 1 && wipDebits[0].ProjectId == timesheet.ProjectId &&
                             wipDebits[0].Currency.Length > 0 && wipDebits[0].ExchangeRate > 0m &&
                             salaryCredits.Count == 1 &&
