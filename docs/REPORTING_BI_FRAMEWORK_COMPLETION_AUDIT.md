@@ -929,3 +929,10 @@ The previous exact-head run #50479984443 remains historical evidence only: 956/9
 - Added framework-matrix negative acceptance for unsupported formulas, positive formula acceptance, specific-identification evidence, and missing valuation evidence.
 - These are bounded treatment controls, not complete inventory-framework coverage. NRV/replacement-cost valuation methodology, cost-flow calculations and other specialised inventory scenarios still require broader executable schedules and independent accounting review.
 - Exact-head backend/PostgreSQL, frontend/browser and migration/hardening verification is required before this increment is accepted. No merge or release is implied.
+
+
+## Consolidated PPE note period-boundary correction — 19 December 2026
+
+- Group note translation now limits PPE revaluation and depreciation movements to the requested reporting period, inclusive of the period end. Future-dated movements are no longer pulled into an earlier group reporting pack.
+- Added PostgreSQL group-pack acceptance with both in-period and subsequent-period revaluation/depreciation records; the pack must include only the in-period movements.
+- Exact-head backend/PostgreSQL, migration/hardening and frontend/browser verification remains the acceptance gate. The test is not considered passed until CI completes on the final branch head.
