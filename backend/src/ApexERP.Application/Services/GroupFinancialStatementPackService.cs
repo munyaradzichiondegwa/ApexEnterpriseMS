@@ -412,7 +412,6 @@ public sealed class GroupFinancialStatementPackService
                         ? "No fixed-asset movement schedule identified."
                         : "Derived from fixed-asset register and posted GL movements; measurement and note review remain required.");
             case "INVENTORY":
-            case "IFRS-SME-SECTION-34":
                 var inventoryCount = notes.Inventory.Count;
                 var incompleteInventory = notes.Inventory.Count(x => !x.MovementHistoryComplete);
                 return (inventoryCount, incompleteInventory > 0
