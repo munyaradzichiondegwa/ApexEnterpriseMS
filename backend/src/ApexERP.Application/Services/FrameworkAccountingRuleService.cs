@@ -418,6 +418,28 @@ public sealed class FrameworkAccountingRuleService
         return FrameworkAccountingTreatmentEngine.Execute(rule, asOfDate.Date, input);
     }
 
+    public async Task<FrameworkAdvancedAccountingResult> ExecuteAdvancedAsync(
+        Guid companyId, string jurisdiction, string framework, string topic, DateTime asOfDate,
+        object input, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty) throw new InvalidOperationException("A company is required.");
+        var j = NormalizeJurisdiction(jurisdiction);
+        var f = NormalizeFramework(framework);
+        var t = NormalizeTopic(topic);
+        var rules = await ListCoreAsync(companyId, j, f, t, ct);
+        var rule = rules.Where(x => x.Status == "Published" &&
+                x.EffectiveFrom.Date <= asOfDate.Date &&
+                (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= asOfDate.Date))
+            .OrderByDescending(x => x.IsLocalOverride)
+            .ThenByDescending(x => x.EffectiveFrom)
+            .ThenByDescending(x => x.Version)
+            .FirstOrDefault()
+            ?? throw new InvalidOperationException("No published, effective advanced accounting policy exists for this company, framework, jurisdiction, topic and date.");
+        if (!FrameworkAccountingAdvancedEngine.IsSupported(f, t, rule.ExecutableTreatmentCode ?? ""))
+            throw new InvalidOperationException("The published policy does not reference a registered advanced framework treatment.");
+        return FrameworkAccountingAdvancedEngine.Execute(rule, asOfDate.Date, input);
+    }
+
     public async Task<object> GetZimbabweAdoptionRegisterAsync(Guid companyId, CancellationToken ct = default)
     {
         var rows = await _db.CompanySettings.AsNoTracking()
