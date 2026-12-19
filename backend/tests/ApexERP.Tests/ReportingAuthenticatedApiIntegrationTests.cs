@@ -72,6 +72,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var groupReaderRoleId = Guid.NewGuid();
         var parentPeriod2025 = Guid.NewGuid();
         var parentPeriod2026 = Guid.NewGuid();
+        var parentPeriod2026February = Guid.NewGuid();
         var subsidiaryPeriod2025 = Guid.NewGuid();
         var subsidiaryPeriod2026 = Guid.NewGuid();
         var parentCashId = Guid.NewGuid();
@@ -145,6 +146,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                     StartDate = new DateTime(2025, 1, 1), EndDate = new DateTime(2025, 1, 31), Status = PeriodStatus.Closed },
                 new AccountingPeriod { Id = parentPeriod2026, CompanyId = parentId, Year = 2026, PeriodNo = 1,
                     StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31), Status = PeriodStatus.Closed },
+                new AccountingPeriod { Id = parentPeriod2026February, CompanyId = parentId, Year = 2026, PeriodNo = 2,
+                    StartDate = new DateTime(2026, 2, 1), EndDate = new DateTime(2026, 2, 28), Status = PeriodStatus.Open },
                 new AccountingPeriod { Id = subsidiaryPeriod2025, CompanyId = subsidiaryId, Year = 2025, PeriodNo = 1,
                     StartDate = new DateTime(2025, 1, 1), EndDate = new DateTime(2025, 1, 31), Status = PeriodStatus.Closed },
                 new AccountingPeriod { Id = subsidiaryPeriod2026, CompanyId = subsidiaryId, Year = 2026, PeriodNo = 1,
@@ -1136,7 +1139,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             var apAudit = new ApexERP.Application.Services.AuditService(apPostingContext);
             var apGl = new ApexERP.Application.Services.GlPostingService(apPostingContext, apAudit, new ApexERP.Application.Services.JournalControlOptions());
             var apService = new ApexERP.Application.Services.ApService(apPostingContext, apGl);
-            var apInvoice = await apService.CreateInvoiceAsync(parentId, apSupplierId, new DateTime(2026, 1, 28),
+            var apInvoice = await apService.CreateInvoiceAsync(parentId, apSupplierId, new DateTime(2026, 2, 10),
                 "USD", 1m, new[] { new ApexERP.Application.Services.ApInvoiceLineRequest("API reversal test", 1m, 45m, null, apExpenseId) });
             await apService.PostInvoiceAsync(parentId, apInvoice.Id, apControlId, apVatInputId, apWhtPayableId);
             apiReversalInvoiceId = apInvoice.Id;
@@ -1145,14 +1148,14 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             "Bearer", AccessToken(tenantId, parentId, """["reports.financial.read"]""", readOnlyRoleId, "Financial Report Reader", readOnlyUserId));
         var deniedApReversal = await client.PostAsJsonAsync(
             $"/api/v1/ap/invoices/{apiReversalInvoiceId}/reverse",
-            new { reversalDate = new DateTime(2026, 1, 29), reason = "Permission denial acceptance." });
+            new { reversalDate = new DateTime(2026, 2, 11), reason = "Permission denial acceptance." });
         Assert.Equal(HttpStatusCode.Forbidden, deniedApReversal.StatusCode);
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer", AccessToken(tenantId, parentId, permissions));
         var apiReversalResponse = await client.PostAsJsonAsync(
             $"/api/v1/ap/invoices/{apiReversalInvoiceId}/reverse",
-            new { reversalDate = new DateTime(2026, 1, 29), reason = "Authenticated API acceptance reversal." });
+            new { reversalDate = new DateTime(2026, 2, 11), reason = "Authenticated API acceptance reversal." });
         Assert.Equal(HttpStatusCode.OK, apiReversalResponse.StatusCode);
         var apiReversalPayload = await apiReversalResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.True(apiReversalPayload.TryGetProperty("reversalJournalEntryId", out var apiReversalJournalId));
