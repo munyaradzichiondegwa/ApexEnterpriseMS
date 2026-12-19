@@ -497,6 +497,13 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         var pack = await service.GetStatementPackAsync(
             group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
 
+        Assert.False(pack.Reconciliation.IsComplete);
+        Assert.Contains(pack.CompletionLimitations, x =>
+            x.Contains("Framework-specific consolidated note matrices", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "IPSAS-BUDGET-COMPARISON");
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "IFRS-18-PRESENTATION-MPM");
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "US-GAAP-REVENUE");
+
         var revaluations = pack.Notes.TranslatedAmounts
             .Where(x => x.CompanyId == group.CompanyAId && x.Schedule == "PPE revaluation movement").ToList();
         var depreciation = pack.Notes.TranslatedAmounts
