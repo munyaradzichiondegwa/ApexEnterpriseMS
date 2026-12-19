@@ -43,7 +43,7 @@ public sealed record GrantAccountingInput(
     string? GrantPreviouslyRecognisedEvidenceReference = null,
     bool GrantPreviouslyRecognisedReconciledToGl = false,
     string? ProviderTransferPriorExpenseEvidenceReference = null,
-    DateTime GrantPeriodStart = default,
+    DateTime GrantAnnualReportingPeriodStart = default,
     bool IsPublicBusinessEntity = false,
     bool Asc832EarlyAdoptionApproved = false,
     bool FinancialStatementsNotYetIssued = false,
@@ -707,7 +707,7 @@ public static class FrameworkAccountingAdvancedEngine
         if (rule.ExecutableTreatmentCode != "us-gaap.grants.asc832.business-entity" || x.IsNotForProfitEntity ||
             !string.Equals(x.Role, "recipient", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("ASC 832 is available only to business-entity recipients; not-for-profit contributions remain under ASC 958-605.");
-        if (x.GrantPeriodStart == default)
+        if (x.GrantAnnualReportingPeriodStart == default)
             throw new InvalidOperationException("ASC 832 execution requires the reporting-period start date to test the effective date.");
         if (x.GovernmentGrantScope is not ("government-grant" or "forgivable-loan") ||
             string.IsNullOrWhiteSpace(x.GovernmentGrantScopeEvidenceReference) ||
@@ -716,7 +716,7 @@ public static class FrameworkAccountingAdvancedEngine
         var effectivePeriodStart = x.IsPublicBusinessEntity
             ? new DateTime(2028, 12, 16)
             : new DateTime(2029, 12, 16);
-        if (x.GrantPeriodStart.Date < effectivePeriodStart.Date &&
+        if (x.GrantAnnualReportingPeriodStart.Date < effectivePeriodStart.Date &&
             (!x.Asc832EarlyAdoptionApproved || !x.FinancialStatementsNotYetIssued ||
              string.IsNullOrWhiteSpace(x.Asc832EarlyAdoptionEvidenceReference)))
             throw new InvalidOperationException("ASC 832 is not yet mandatory for this entity's reporting period; early adoption requires approval, evidence and financial statements not yet issued or made available for issuance.");
@@ -886,7 +886,7 @@ public static class FrameworkAccountingAdvancedEngine
         var disclosure = new
         {
             standard = "ASC 832-10 (ASU 2025-10)", rule.StandardEdition,
-            x.GrantPeriodStart, effectivePeriodStart, x.IsPublicBusinessEntity,
+            x.GrantAnnualReportingPeriodStart, effectivePeriodStart, x.IsPublicBusinessEntity,
             earlyAdoption = new { x.Asc832EarlyAdoptionApproved, x.FinancialStatementsNotYetIssued,
                 x.Asc832EarlyAdoptionEvidenceReference },
             transition = new { x.Asc832TransitionMethod, x.Asc832TransitionEvidenceReference,
