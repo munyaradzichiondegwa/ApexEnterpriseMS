@@ -266,7 +266,16 @@ namespace ApexERP.Application.Services
                     }
                     else
                     {
-                        if (existing.Type != line.Type)
+                        // Reciprocal intercompany receivables/payables may share a code while
+                        // having opposite balance-sheet classifications. They are matched and
+                        // eliminated by account identity below, not by the shared code.
+                        var reciprocalBalanceCode = (existing.Type == GlAccountType.Asset && line.Type == GlAccountType.Liability ||
+                            existing.Type == GlAccountType.Liability && line.Type == GlAccountType.Asset) &&
+                            companyAccounts.Where(a => a.Code == line.Code).All(a => a.IsIntercompanyAccount &&
+                                a.IntercompanyCounterpartyCompanyId.HasValue) &&
+                            accountsById.Values.Where(a => a.Code == line.Code).All(a => a.IsIntercompanyAccount &&
+                                a.IntercompanyCounterpartyCompanyId.HasValue);
+                        if (existing.Type != line.Type && !reciprocalBalanceCode)
                             throw new InvalidOperationException(
                                 $"Group account code {line.Code} has inconsistent account types across legal entities; " +
                                 "configure a consistent group chart mapping before consolidation.");
