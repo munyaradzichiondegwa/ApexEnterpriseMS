@@ -2087,11 +2087,11 @@ public static class FrameworkAccountingAdvancedEngine
                             var fields = fieldDefinition.Value.ValueKind == JsonValueKind.Array
                                 ? fieldDefinition.Value.EnumerateArray().Select(value => value.GetString() ?? "").ToArray()
                                 : Array.Empty<string>();
-                            if (!requiredDisclosures.Contains(fieldDefinition.Name, StringComparer.Ordinal) ||
+                            if (string.IsNullOrWhiteSpace(fieldDefinition.Name) ||
                                 fields.Length == 0 || fields.Any(string.IsNullOrWhiteSpace) ||
                                 fields.Distinct(StringComparer.Ordinal).Count() != fields.Length)
                             {
-                                exceptions.Add($"Disclosure field schema for {fieldDefinition.Name} must reference a required disclosure code and contain unique, non-empty field names.");
+                                exceptions.Add($"Disclosure field schema for {fieldDefinition.Name} must contain unique, non-empty field names.");
                                 continue;
                             }
                             requiredDisclosureFields[fieldDefinition.Name] = fields;
@@ -2179,6 +2179,9 @@ public static class FrameworkAccountingAdvancedEngine
         };
         requiredDisclosures = requiredDisclosures.Concat(mandatoryFrameworkDisclosures)
             .Distinct(StringComparer.Ordinal).ToArray();
+        foreach (var schemaCode in requiredDisclosureFields.Keys.Where(code =>
+                     !requiredDisclosures.Contains(code, StringComparer.Ordinal)))
+            exceptions.Add($"Disclosure field schema for {schemaCode} must reference a required disclosure code.");
         if (rule.FrameworkCode == "IPSAS_ACCRUAL" && x.BudgetComparisonRequired)
             requiredStatements = requiredStatements.Append("statement-of-comparison-of-budget-and-actual-amounts").ToArray();
         if (requiredStatements.Length == 0 || requiredDisclosures.Length == 0)
