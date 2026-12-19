@@ -143,7 +143,9 @@ public sealed record FrameworkAccountingEngineInput(
     string? EmployeeBenefitAssetLiabilityMatchingStrategy = null,
     string? EmployeeBenefitFutureCashFlowEvidenceReference = null,
     string? EmployeeBenefitTerminationDiscountRateEvidenceReference = null,
-    IReadOnlyList<EmployeeBenefitProjectedBenefitCashFlow>? EmployeeBenefitProjectedBenefitCashFlows = null);
+    IReadOnlyList<EmployeeBenefitProjectedBenefitCashFlow>? EmployeeBenefitProjectedBenefitCashFlows = null,
+    decimal? EmployeeBenefitExpectedReturnRate = null,
+    string? EmployeeBenefitExpectedReturnRateEvidenceReference = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -832,12 +834,36 @@ public static class FrameworkAccountingTreatmentEngine
                     Math.Round(planAssetRollforward, scale, MidpointRounding.AwayFromZero) !=
                     Math.Round(input.EmployeeBenefitPlanAssets.Value, scale, MidpointRounding.AwayFromZero))
                     throw new InvalidOperationException("The actuarial defined-benefit obligation and plan-asset roll-forwards do not reconcile to their independently valued closing balances.");
-                var expectedPlanAssetInterest = rule.FrameworkCode == "US_GAAP"
+                var expectedInterestCost = Math.Round(input.EmployeeBenefitOpeningObligation.Value *
+                    input.EmployeeBenefitDiscountRate, scale, MidpointRounding.AwayFromZero);
+                if (Math.Round(input.EmployeeBenefitInterestCost.Value, scale, MidpointRounding.AwayFromZero) != expectedInterestCost)
+                    throw new InvalidOperationException("Defined-benefit interest cost must reconcile to the opening obligation and the approved discount rate for the reporting period.");
+                decimal? expectedPlanAssetInterest;
+                if (rule.FrameworkCode == "US_GAAP")
+                {
+                    if (!input.EmployeeBenefitExpectedReturnRate.HasValue ||
+                        input.EmployeeBenefitExpectedReturnRate.Value < 0m ||
+                        string.IsNullOrWhiteSpace(input.EmployeeBenefitExpectedReturnRateEvidenceReference))
+                        throw new InvalidOperationException("US GAAP expected return on plan assets requires a supported, evidenced expected-return assumption.");
+                    expectedPlanAssetInterest = Math.Round(input.EmployeeBenefitOpeningPlanAssets.Value *
+                        input.EmployeeBenefitExpectedReturnRate.Value, scale, MidpointRounding.AwayFromZero);
+                }
+                else
+                {
+                    expectedPlanAssetInterest = Math.Round(input.EmployeeBenefitOpeningPlanAssets.Value *
+                        input.EmployeeBenefitDiscountRate, scale, MidpointRounding.AwayFromZero);
+                }
+                var expectedPlanAssetInterestAmount = rule.FrameworkCode == "US_GAAP"
                     ? input.EmployeeBenefitExpectedReturnOnPlanAssets
                     : input.EmployeeBenefitPlanAssetInterestIncome;
-                if (!expectedPlanAssetInterest.HasValue ||
+                if (!expectedPlanAssetInterestAmount.HasValue ||
+                    Math.Round(expectedPlanAssetInterestAmount.Value, scale, MidpointRounding.AwayFromZero) !=
+                    Math.Round(expectedPlanAssetInterest.Value, scale, MidpointRounding.AwayFromZero))
+                    throw new InvalidOperationException("Plan-asset interest income or expected return must reconcile to opening plan assets and the framework-specific rate assumption.");
+                var expectedPlanAssetInterestForActualReturn = expectedPlanAssetInterestAmount;
+                if (!expectedPlanAssetInterestForActualReturn.HasValue ||
                     Math.Round(input.EmployeeBenefitActualReturnOnPlanAssets.Value -
-                        expectedPlanAssetInterest.Value - input.EmployeeBenefitPlanAssetRemeasurement.Value, scale,
+                        expectedPlanAssetInterestForActualReturn.Value - input.EmployeeBenefitPlanAssetRemeasurement.Value, scale,
                         MidpointRounding.AwayFromZero) != 0m)
                     throw new InvalidOperationException("Actual plan-asset return must reconcile to the framework-specific interest/expected-return component and the separately identified remeasurement.");
                 if (rule.FrameworkCode != "US_GAAP" &&
@@ -978,7 +1004,9 @@ public static class FrameworkAccountingTreatmentEngine
                     planAssetsRollforward = new { opening = input.EmployeeBenefitOpeningPlanAssets,
                         employerContributions = input.EmployeeBenefitEmployerContributions,
                         actualReturn = input.EmployeeBenefitActualReturnOnPlanAssets,
-                        interestOrExpectedReturn = expectedPlanAssetInterest,
+                        interestOrExpectedReturn = expectedPlanAssetInterestForActualReturn,
+                        expectedReturnRate = input.EmployeeBenefitExpectedReturnRate,
+                        expectedReturnRateEvidenceReference = input.EmployeeBenefitExpectedReturnRateEvidenceReference,
                         remeasurement = input.EmployeeBenefitPlanAssetRemeasurement,
                         benefitsPaid = input.EmployeeBenefitPlanAssetBenefitsPaid,
                         fxMovement = input.EmployeeBenefitPlanAssetFxMovement,
