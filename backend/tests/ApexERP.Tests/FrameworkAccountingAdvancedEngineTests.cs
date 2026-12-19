@@ -250,7 +250,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var disclosureCodes = new[] { "accounting-policies", "material-judgements", "estimation-uncertainty",
             "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific" };
         disclosureCodes = FrameworkDisclosures(framework, disclosureCodes);
-        var lines = statementCodes.Select(code => new StatementLineInput(code, "TOTAL", 0m, true, true, $"SRC-{code}")).ToArray();
+        var lines = StatementLines(framework, statementCodes, 1000m, 600m, 400m,
+            100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m);
         var input = new FrameworkStatementPackInput(framework, new DateTime(2026, 1, 1),
             new DateTime(2026, 12, 31), "USD", lines,
             1000m, 600m, 400m, 100m, 150m, 40m, 10m,
@@ -277,7 +278,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             "ipsas-social-benefits", "ipsas-service-concessions", "ipsas-heritage-assets",
             "ipsas-control-and-consolidation", "ipsas-public-sector-related-parties" };
         disclosures = FrameworkDisclosures("IPSAS_ACCRUAL", disclosures);
-        var lines = statements.Select(code => new StatementLineInput(code, "TOTAL", 0m, true, true, $"SRC-{code}")).ToArray();
+        var lines = StatementLines("IPSAS_ACCRUAL", statements, 1000m, 600m, 400m,
+            100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m);
         var input = new FrameworkStatementPackInput("IPSAS_ACCRUAL", new DateTime(2026, 1, 1),
             new DateTime(2026, 12, 31), "USD", lines,
             1000m, 600m, 400m, 100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m,
@@ -409,6 +411,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new PublicSectorServicePerformanceLine("HEALTH-01", "Primary care visits", 10000m, 9500m,
                 "visits", "SERVICE-REPORT-2026", true)
         };
+        var lines = StatementLines("IPSAS_ACCRUAL", statements, 1000m, 600m, 400m,
+            100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m, budget);
         var input = new FrameworkStatementPackInput("IPSAS_ACCRUAL", new DateTime(2026, 1, 1),
             new DateTime(2026, 12, 31), "USD", lines, 1000m, 600m, 400m,
             100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m,
@@ -533,6 +537,65 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
                 input with { PolicyElections = new[] { election with { ConsistentlyApplied = false } } }));
+    }
+
+    private static StatementLineInput[] StatementLines(string framework, IEnumerable<string> statementCodes,
+        decimal totalAssets, decimal totalLiabilities, decimal totalEquity,
+        decimal openingCash, decimal closingCash, decimal netCashMovement, decimal fxEffectOnCash,
+        decimal openingEquity, decimal closingEquity, decimal totalComprehensiveIncome, decimal ownerTransactions,
+        IEnumerable<PublicSectorBudgetComparisonLine>? budgetLines = null)
+    {
+        var position = framework == "US_GAAP" ? "balance-sheet" : "statement-of-financial-position";
+        var performance = framework switch
+        {
+            "US_GAAP" => "income-statement",
+            "IPSAS_ACCRUAL" => "statement-of-financial-performance",
+            _ => "statement-of-profit-or-loss-and-oci"
+        };
+        var cash = framework == "IPSAS_ACCRUAL" ? "cash-flow-statement" : "statement-of-cash-flows";
+        var equity = framework switch
+        {
+            "US_GAAP" => "statement-of-stockholders-equity",
+            "IPSAS_ACCRUAL" => "statement-of-changes-in-net-assets",
+            _ => "statement-of-changes-in-equity"
+        };
+        var result = new List<StatementLineInput>();
+        void Add(string statement, string line, decimal amount) =>
+            result.Add(new StatementLineInput(statement, line, amount, true, true, $"SRC-{statement}-{line}"));
+        foreach (var statement in statementCodes)
+        {
+            if (statement == position)
+            {
+                Add(statement, "TOTAL_ASSETS", totalAssets);
+                Add(statement, "TOTAL_LIABILITIES", totalLiabilities);
+                Add(statement, "TOTAL_EQUITY", totalEquity);
+            }
+            else if (statement == cash)
+            {
+                Add(statement, "OPENING_CASH", openingCash);
+                Add(statement, "NET_CASH_MOVEMENT", netCashMovement);
+                Add(statement, "FX_EFFECT_ON_CASH", fxEffectOnCash);
+                Add(statement, "CLOSING_CASH", closingCash);
+            }
+            else if (statement == equity)
+            {
+                Add(statement, "OPENING_EQUITY", openingEquity);
+                Add(statement, "TOTAL_COMPREHENSIVE_INCOME", totalComprehensiveIncome);
+                Add(statement, "OWNER_TRANSACTIONS", ownerTransactions);
+                Add(statement, "CLOSING_EQUITY", closingEquity);
+            }
+            else if (statement == performance && framework != "US_GAAP")
+                Add(statement, "TOTAL_COMPREHENSIVE_INCOME", totalComprehensiveIncome);
+            else if (statement == "statement-of-comparison-of-budget-and-actual-amounts" &&
+                budgetLines != null && budgetLines.Any())
+            {
+                Add(statement, "TOTAL_FINAL_BUDGET", budgetLines.Sum(line => line.FinalBudget));
+                Add(statement, "TOTAL_ACTUAL", budgetLines.Sum(line => line.Actual));
+            }
+            else
+                Add(statement, "TOTAL", 0m);
+        }
+        return result.ToArray();
     }
 
     private static string[] FrameworkDisclosures(string framework, IEnumerable<string> existing)
