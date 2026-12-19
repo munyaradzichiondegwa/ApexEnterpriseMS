@@ -673,7 +673,7 @@ public sealed class FrameworkAccountingRuleService
         ("US_GAAP", "intangible-assets") => "FASB ASC Topic 350",
         ("US_GAAP", "investment-property") => "FASB ASC Topic 970",
         ("US_GAAP", "business-combinations") => "FASB ASC Topic 805",
-        ("US_GAAP", "government-grants-transfers") => "FASB ASC Topics 832 and 958-605, as applicable",
+        ("US_GAAP", "government-grants-transfers") => "FASB ASC Topic 832 (ASU 2025-10) for business entities; ASC 958-605 for not-for-profit contributions",
         ("US_GAAP", "borrowing-costs") => "FASB ASC Topic 835-20",
         ("US_GAAP", "associates-joint-ventures") => "FASB ASC Topics 323 and 810",
         ("IPSAS_ACCRUAL", "accounting-policies-estimates-errors") => "IPSAS 3",
