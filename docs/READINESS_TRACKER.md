@@ -1883,3 +1883,10 @@ Management performance reporting now preserves every calendar month in the selec
 - Enforced authenticated legal-company scope inside `ManagementScenarioAnalysisService`, rather than relying only on controller-supplied company context.
 - Added PostgreSQL negative acceptance for requesting a different legal company in the same tenant.
 - Verification remains pending on the exact current PR #141 head. Do not mark this increment accepted until backend/PostgreSQL and the complete applicable pipeline pass.
+
+
+## Grant periodised budget/actual reconciliation — 19 December 2026
+
+- Excluded year-end transfer journals from the selected-period grant actual calculation.
+- Added a PostgreSQL regression with an in-period, grant-tagged year-end transfer to prove it does not inflate grant programme expenditure.
+- Awaiting exact-head backend/PostgreSQL and full applicable pipeline verification.
