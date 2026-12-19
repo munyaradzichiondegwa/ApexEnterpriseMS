@@ -105,7 +105,8 @@ public static class FrameworkAccountingAdvancedEngine
             "accounting-policies-estimates-errors" =>
                 treatmentCode == $"{framework.ToLowerInvariant()}.policy-transition.controlled",
             "ifrs18-transition" => framework == "IFRS" && treatmentCode == "ifrs.presentation.ifrs18-transition",
-            "presentation" => treatmentCode == $"{framework.ToLowerInvariant()}.presentation.statement-pack",
+            "presentation" or "notes-disclosures" => treatmentCode == $"{framework.ToLowerInvariant()}.presentation.statement-pack",
+            "public-sector-statements" => framework == "IPSAS_ACCRUAL" && treatmentCode == "ipsas_accrual.presentation.statement-pack",
             _ => false
         };
 
@@ -124,7 +125,7 @@ public static class FrameworkAccountingAdvancedEngine
             "hyperinflation" => ExecuteHyperinflation(rule, asOfDate, (HyperinflationAccountingInput)input),
             "accounting-policies-estimates-errors" => ExecutePolicyTransition(rule, asOfDate, (AccountingPolicyTransitionInput)input),
             "ifrs18-transition" when rule.FrameworkCode == "IFRS" => ExecuteIfrs18Transition(rule, asOfDate, (Ifrs18TransitionInput)input),
-            "presentation" => ExecuteStatementPack(rule, asOfDate, (FrameworkStatementPackInput)input),
+            "presentation" or "notes-disclosures" or "public-sector-statements" => ExecuteStatementPack(rule, asOfDate, (FrameworkStatementPackInput)input),
             _ => throw new InvalidOperationException("No advanced executable treatment is registered for this framework/topic.")
         };
     }
