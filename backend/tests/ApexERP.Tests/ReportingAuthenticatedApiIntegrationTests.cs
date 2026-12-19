@@ -82,6 +82,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var parentProjectId = Guid.NewGuid();
         var parentGrantId = Guid.NewGuid();
         var parentDonorId = Guid.NewGuid();
+        var parentFundCentreId = Guid.NewGuid();
         var subsidiaryCashId = Guid.NewGuid();
         var subsidiaryNonCashAssetSameCodeId = Guid.NewGuid();
         var subsidiaryEquityId = Guid.NewGuid();
@@ -115,7 +116,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new CustomerOrganisation { Id = tenantId, Name = "Reporting API tenant A", IsActive = true },
                 new CustomerOrganisation { Id = outsideTenantId, Name = "Reporting API tenant B", IsActive = true });
             seed.Companies.AddRange(
-                new Company { Id = parentId, TenantId = tenantId, Name = "Reporting Parent", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true },
+                new Company { Id = parentId, TenantId = tenantId, Name = "Reporting Parent", BaseCurrency = "USD", FunctionalCurrency = "USD", IsPublicSectorEntity = true, IsActive = true },
                 new Company { Id = subsidiaryId, TenantId = tenantId, Name = "Reporting EUR Subsidiary", BaseCurrency = "EUR", FunctionalCurrency = "EUR", ParentCompanyId = parentId, OwnershipPercentage = 80m, IsActive = true },
                 new Company { Id = outsideCompanyId, TenantId = outsideTenantId, Name = "Outside Reporting Company", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
             seed.SubscriptionPlans.Add(new SubscriptionPlan
@@ -192,6 +193,19 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new GrantBudgetLine { Id = Guid.NewGuid(), GrantId = parentGrantId, GlAccountId = parentProjectExpenseId, PeriodYear = 2026, PeriodMonth = 1, BudgetAmount = 100m },
                 new GrantBudgetLine { Id = Guid.NewGuid(), GrantId = parentGrantId, GlAccountId = parentProjectExpenseId, PeriodYear = 2026, PeriodMonth = 2, BudgetAmount = 150m },
                 new GrantBudgetLine { Id = Guid.NewGuid(), GrantId = parentGrantId, GlAccountId = parentProjectExpenseId, PeriodYear = 2026, PeriodMonth = 3, BudgetAmount = 150m });
+            seed.FundCentres.Add(new FundCentre
+            {
+                Id = parentFundCentreId, CompanyId = parentId, Code = "VOTE-REPORT-01",
+                Name = "Management dashboard vote", Level = FundCentreLevel.Vote,
+                FinancialYear = 2026, AppropriationAmount = 200m
+            });
+            seed.PublicSectorBudgetAllocations.Add(new PublicSectorBudgetAllocation
+            {
+                CompanyId = parentId, FundCentreId = parentFundCentreId,
+                GlAccountId = parentProjectExpenseId, FinancialYear = 2026,
+                Amount = 200m, Status = PublicSectorBudgetAllocationStatus.Approved,
+                ApprovedBy = userId, ApprovedAt = new DateTime(2026, 1, 1)
+            });
             seed.Projects.Add(new Project
             {
                 Id = parentProjectId, CompanyId = parentId, ProjectNo = "PRJ-REPORT-01",
@@ -212,7 +226,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 {
                     JournalEntryId = projectGrantActual.Id, GlAccountId = parentProjectExpenseId,
                     Debit = 50m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 50m,
-                    ProjectId = parentProjectId, GrantId = parentGrantId
+                    ProjectId = parentProjectId, GrantId = parentGrantId,
+                    FundCentreId = parentFundCentreId
                 },
                 new JournalLine
                 {
@@ -1053,7 +1068,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Contains("grant", supportedDrilldowns);
 
         var dashboardMultiBudgetResponse = await client.PostAsJsonAsync(
-            $"/api/v1/reports/management-dashboard?from=2026-01-01&to=2026-01-31&compareFrom=2025-01-01&compareTo=2025-01-31&grantId={parentGrantId}&projectId={parentProjectId}",
+            $"/api/v1/reports/management-dashboard?from=2026-01-01&to=2026-01-31&compareFrom=2025-01-01&compareTo=2025-01-31&publicSectorFinancialYear=2026&grantId={parentGrantId}&projectId={parentProjectId}",
             new
             {
                 asOfDate = new DateTime(2026, 1, 31),
@@ -1065,6 +1080,10 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var multiBudgetDashboard = await dashboardMultiBudgetResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.Equal("grant", multiBudgetDashboard.GetProperty("scenarioAnalysis").GetProperty("actualsScope").GetString());
         Assert.Equal("grant", multiBudgetDashboard.GetProperty("approvedGrantBudget").GetProperty("scope").GetString());
+        var publicSectorPopulation = multiBudgetDashboard.GetProperty("approvedPublicSectorBudget");
+        Assert.Equal("public-sector", publicSectorPopulation.GetProperty("scope").GetString());
+        Assert.Equal(200m, publicSectorPopulation.GetProperty("totalBudget").GetDecimal());
+        Assert.Equal(50m, publicSectorPopulation.GetProperty("totalActual").GetDecimal());
         var grantBudgetPopulation = multiBudgetDashboard.GetProperty("approvedGrantBudget");
         Assert.Equal(100m, grantBudgetPopulation.GetProperty("totalBudget").GetDecimal());
         Assert.Equal(50m, grantBudgetPopulation.GetProperty("totalActual").GetDecimal());
