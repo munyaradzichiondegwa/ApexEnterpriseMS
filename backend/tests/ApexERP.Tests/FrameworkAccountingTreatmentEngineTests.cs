@@ -688,4 +688,32 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         Assert.Contains("GOVERNMENT-BOND-DISCOUNT-CURVE-2026", result.DisclosureScheduleJson);
     }
 
+    [Fact]
+    public void Employee_benefit_multi_employer_plan_recognises_contribution_and_deficit_funding_obligation()
+    {
+        var policy = Policy("IFRS", "employee-benefits", "ifrs.employee-benefits.ias19");
+        var input = new FrameworkAccountingEngineInput(0m, "USD",
+            EmployeeBenefitServiceRendered: true,
+            EmployeeBenefitServiceEvidenceReference: "MULTI-EMPLOYER-SERVICE-2026",
+            EmployeeBenefitCategory: "defined-benefit",
+            EmployeeBenefitMultiEmployerPlan: true,
+            EmployeeBenefitMultiEmployerClassification: "defined-benefit",
+            EmployeeBenefitMultiEmployerReliableAllocationAvailable: false,
+            EmployeeBenefitMultiEmployerContributionPayable: 50m,
+            EmployeeBenefitMultiEmployerDeficitFundingObligation: 25m,
+            EmployeeBenefitMultiEmployerEvidenceReference: "MULTI-EMPLOYER-PLAN-REPORT",
+            EmployeeBenefitMultiEmployerInsufficientInformationReason: "The plan administrator does not provide reliable entity-level actuarial allocation.",
+            EmployeeBenefitMultiEmployerFundingArrangement: "Participating employers fund agreed deficit calls.",
+            EmployeeBenefitMultiEmployerContributionRateMethod: "Payroll percentage",
+            EmployeeBenefitMultiEmployerMinimumFundingRequirement: 10m,
+            EmployeeBenefitMultiEmployerOtherEntityLiabilityDescription: "Other participating employers remain responsible for their own shares.",
+            EmployeeBenefitMultiEmployerDeficitAllocationTerms: "Deficit calls are allocated by the plan's actuarial funding formula.",
+            EmployeeBenefitMultiEmployerWindUpWithdrawalTerms: "Withdrawal requires settlement of the employer's allocated deficit share.");
+        var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
+        Assert.True(result.Recognised);
+        Assert.Equal(75m, result.RecognisedAmount);
+        Assert.Equal(75m, result.MeasuredCarryingAmount);
+        Assert.Contains("deficitFundingObligation", result.DisclosureScheduleJson);
+    }
+
 }
