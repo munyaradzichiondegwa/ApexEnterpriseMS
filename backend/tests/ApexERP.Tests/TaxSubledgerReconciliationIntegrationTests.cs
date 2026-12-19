@@ -99,5 +99,23 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
         Assert.Equal(-2m, withUnlinkedMovement.Difference);
         Assert.Contains("Unlinked or manual control-account movements", withUnlinkedMovement.Explanation);
 
+        var sourceComponent = await context.InvoiceTaxComponents.AsNoTracking()
+            .FirstAsync(x => x.CompanyId == companyId && x.InvoiceKind == "AR" && x.InvoiceId == invoice.Id);
+        context.InvoiceTaxComponents.Add(new InvoiceTaxComponent
+        {
+            CompanyId = companyId, InvoiceKind = "AR", InvoiceId = Guid.NewGuid(),
+            TaxCodeId = sourceComponent.TaxCodeId, TaxType = sourceComponent.TaxType,
+            TaxableBase = sourceComponent.TaxableBase, Rate = sourceComponent.Rate,
+            Amount = sourceComponent.Amount, GlAccountId = sourceComponent.GlAccountId,
+            TaxAccountMappingId = sourceComponent.TaxAccountMappingId,
+            MappingVersionNumber = sourceComponent.MappingVersionNumber,
+            JournalEntryId = sourceComponent.JournalEntryId, JournalLineId = sourceComponent.JournalLineId
+        });
+        await context.SaveChangesAsync();
+
+        var orphanedSource = await reconciliation.RunAsync(
+            companyId, "Tax", invoiceDate.AddDays(2), Guid.NewGuid());
+        Assert.Equal("Unreconciled", orphanedSource.Status);
+        Assert.Contains("exact same-company source invoice", orphanedSource.Explanation);
     }
 }
