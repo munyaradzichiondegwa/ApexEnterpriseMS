@@ -47,7 +47,18 @@ public sealed record FxAccountingInput(
     bool IsNetInvestmentInForeignOperation = false, bool ConsolidatedStatements = false,
     bool UnderlyingFairValueGainRecognisedInOci = false,
     decimal? PresentationOpeningRate = null, decimal? PresentationClosingRate = null, decimal? PresentationHistoricalRate = null,
-    decimal? PresentationFairValueRate = null, string? PresentationRateEvidenceReference = null);
+    decimal? PresentationFairValueRate = null, string? PresentationRateEvidenceReference = null,
+    string? ForeignOperationTranslationEvidenceReference = null,
+    string? ForeignOperationOpeningNetAssetsEvidenceReference = null,
+    string? ForeignOperationClosingNetAssetsEvidenceReference = null,
+    string? ForeignOperationIncomeExpenseEvidenceReference = null,
+    string? ForeignOperationOwnerTransactionsEvidenceReference = null,
+    decimal NciAttributionPercentage = 0m,
+    bool IsSubsidiaryForeignOperation = false,
+    decimal? DisposalPercentage = null,
+    bool ControlLostOnDisposal = false,
+    string? DisposalEvidenceReference = null,
+    string? NetInvestmentMonetaryItemEvidenceReference = null);
 
 public sealed record HyperinflationIndexPoint(DateTime Date, decimal Index);
 public sealed record HyperinflationExposure(DateTime ExposureDate, decimal NetMonetaryPosition, string EvidenceReference);
@@ -540,6 +551,8 @@ public static class FrameworkAccountingAdvancedEngine
             }
             if (x.IsNetInvestmentInForeignOperation && x.ConsolidatedStatements)
             {
+                if (string.IsNullOrWhiteSpace(x.NetInvestmentMonetaryItemEvidenceReference))
+                    throw new InvalidOperationException("OCI classification of a net-investment monetary item requires evidence that settlement is neither planned nor likely in the foreseeable future.");
                 oci = difference;
                 difference = 0m;
             }
@@ -578,6 +591,19 @@ public static class FrameworkAccountingAdvancedEngine
         {
             if (!x.IsForeignOperation)
                 throw new InvalidOperationException("Foreign-operation translation requires a verified foreign-operation scope.");
+            if (x.NciAttributionPercentage is < 0m or > 100m ||
+                string.IsNullOrWhiteSpace(x.ForeignOperationTranslationEvidenceReference) ||
+                string.IsNullOrWhiteSpace(x.ForeignOperationOpeningNetAssetsEvidenceReference) ||
+                string.IsNullOrWhiteSpace(x.ForeignOperationClosingNetAssetsEvidenceReference) ||
+                string.IsNullOrWhiteSpace(x.ForeignOperationIncomeExpenseEvidenceReference) ||
+                string.IsNullOrWhiteSpace(x.ForeignOperationOwnerTransactionsEvidenceReference) ||
+                (x.DisposalPercentage.HasValue &&
+                    (x.DisposalPercentage.Value <= 0m || x.DisposalPercentage.Value > 100m ||
+                     string.IsNullOrWhiteSpace(x.DisposalEvidenceReference))) ||
+                (!x.DisposalPercentage.HasValue && x.ControlLostOnDisposal) ||
+                (x.ControlLostOnDisposal && x.DisposalPercentage != 100m) ||
+                (!x.IsSubsidiaryForeignOperation && x.NciAttributionPercentage > 0m))
+                throw new InvalidOperationException("Foreign-operation translation requires independently evidenced opening/closing net assets, transaction-rate income/expenses, owner transactions, valid NCI attribution and supported disposal controls.");
             var presentationRateRequired = !string.Equals(x.PresentationCurrency, x.FunctionalCurrency, StringComparison.OrdinalIgnoreCase);
             if (presentationRateRequired &&
                 (!x.PresentationOpeningRate.HasValue || x.PresentationOpeningRate.Value <= 0m ||
@@ -592,11 +618,34 @@ public static class FrameworkAccountingAdvancedEngine
                 x.IncomeExpenseAtTransactionRates - x.OwnerTransactionsAtTransactionRates,
                 2, MidpointRounding.AwayFromZero);
             presentationAmount = closingTranslated;
-            cta = x.OpeningCta + ctaMovement;
+            var closingCtaBeforeDisposal = x.OpeningCta + ctaMovement;
+            var nciCta = Math.Round(closingCtaBeforeDisposal * x.NciAttributionPercentage / 100m, 2, MidpointRounding.AwayFromZero);
+            var ownersCta = closingCtaBeforeDisposal - nciCta;
+            decimal reclassifiedCta = 0m;
+            decimal reattributedToNci = 0m;
+            if (x.DisposalPercentage.HasValue)
+            {
+                var disposalShare = Math.Round(ownersCta * x.DisposalPercentage.Value / 100m, 2, MidpointRounding.AwayFromZero);
+                if (x.IsSubsidiaryForeignOperation && !x.ControlLostOnDisposal)
+                {
+                    reattributedToNci = disposalShare;
+                    ownersCta -= disposalShare;
+                    nciCta += disposalShare;
+                }
+                else
+                {
+                    reclassifiedCta = disposalShare;
+                    ownersCta -= disposalShare;
+                }
+            }
+            cta = x.ControlLostOnDisposal ? 0m : ownersCta + nciCta;
+            var closingCtaMovement = cta - x.OpeningCta;
             difference = ctaMovement;
             amount = Math.Round(closingTranslated, 2, MidpointRounding.AwayFromZero);
-            basis = "Foreign operation assets and liabilities are translated at closing rates, income and expenses at transaction-date rates (or a valid approximation); resulting translation difference is accumulated in OCI/CTA subject to disposal and NCI allocation.";
-            presentation = "Foreign-operation translation reserve in OCI/equity";
+            basis = "Foreign-operation assets and liabilities are translated at closing rates and income/expenses at transaction-date rates; the resulting CTA is allocated to owners and NCI, reattributed on a subsidiary disposal without loss of control, or reclassified to profit or loss on disposal/loss of control.";
+            presentation = x.ControlLostOnDisposal
+                ? "Foreign operation disposed; parent-attributable cumulative CTA reclassified to profit or loss and NCI reserve derecognised"
+                : "Foreign-operation translation reserve in OCI/equity";
         }
         else throw new InvalidOperationException("Foreign-currency item type is unsupported; choose monetary, non-monetary-historical-cost, non-monetary-fair-value or foreign-operation.");
         var disclosure = new
@@ -609,11 +658,22 @@ public static class FrameworkAccountingAdvancedEngine
             foreignCurrencyAmount = x.ForeignCurrencyAmount, functionalCarryingAmount = x.FunctionalCarryingAmount,
             translatedAmount = amount, presentationCurrencyAmount = presentationAmount,
             presentationRateEvidenceReference = x.PresentationRateEvidenceReference, exchangeDifference = difference, cta,
+            foreignOperation = item == "foreign-operation" ? new
+            {
+                x.ForeignOperationTranslationEvidenceReference,
+                x.ForeignOperationOpeningNetAssetsEvidenceReference,
+                x.ForeignOperationClosingNetAssetsEvidenceReference,
+                x.ForeignOperationIncomeExpenseEvidenceReference,
+                x.ForeignOperationOwnerTransactionsEvidenceReference,
+                x.NciAttributionPercentage, ownersCta, nciCta, reattributedToNci, reclassifiedCta,
+                closingCtaMovement, x.DisposalPercentage, x.ControlLostOnDisposal, x.DisposalEvidenceReference
+            } : null,
             recognitionBasis = basis, presentation
         };
-        return Result(rule, date, true, item == "foreign-operation" ? 0m : difference,
+        return Result(rule, date, true,
+            item == "foreign-operation" ? reclassifiedCta : difference,
             presentationAmount ?? amount, item == "foreign-operation" ? cta : 0m,
-            item == "foreign-operation" ? difference : oci, difference, true, presentation, disclosure, []);
+            item == "foreign-operation" ? difference - reclassifiedCta : oci, difference, true, presentation, disclosure, []);
     }
 
     private static FrameworkAdvancedAccountingResult ExecuteHyperinflation(
