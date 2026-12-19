@@ -77,6 +77,9 @@ public sealed class TaxCompliancePeriodIntegrationTests
                     Id = otherCompanyPeriodId, CompanyId = otherCompanyId, Year = 2026, PeriodNo = 1,
                     StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31)
                 });
+            seed.TaxCodes.AddRange(
+                new TaxCode { Id = standardVatCodeId, CompanyId = companyId, Code = "VAT-STD", Name = "Standard VAT", Rate = 0.05m, Type = TaxType.VAT, EffectiveFrom = new DateTime(2026, 1, 1) },
+                new TaxCode { Id = tourismVatCodeId, CompanyId = companyId, Code = "VAT-TOUR", Name = "Tourism VAT", Rate = 0.10m, Type = TaxType.VAT, EffectiveFrom = new DateTime(2026, 1, 1) });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = vatInputAccountId, CompanyId = companyId, Code = "1410", Name = "VAT input", Type = GlAccountType.Asset, Currency = "USD" },
                 new GlAccount { Id = vatOutputAccountId, CompanyId = companyId, Code = "2200", Name = "VAT output", Type = GlAccountType.Liability, Currency = "USD" },
@@ -278,6 +281,8 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var unbackedCreditJournalId = Guid.NewGuid();
         var revenueAccountId = Guid.NewGuid();
         var vatAccountId = Guid.NewGuid();
+        var standardVatCodeId = Guid.NewGuid();
+        var tourismVatCodeId = Guid.NewGuid();
         var arControlAccountId = Guid.NewGuid();
         var expenseAccountId = Guid.NewGuid();
         var payableAccountId = Guid.NewGuid();
@@ -339,7 +344,8 @@ public sealed class TaxCompliancePeriodIntegrationTests
             seed.JournalLines.AddRange(
                 new JournalLine { JournalEntryId = invoiceJournalId, GlAccountId = arControlAccountId, Debit = 115m, BaseDebit = 115m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = invoiceJournalId, GlAccountId = revenueAccountId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m },
-                new JournalLine { JournalEntryId = invoiceJournalId, GlAccountId = vatAccountId, Credit = 15m, BaseCredit = 15m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = invoiceJournalId, GlAccountId = vatAccountId, Credit = 5m, BaseCredit = 5m, Currency = "USD", ExchangeRate = 1m, TaxCodeId = standardVatCodeId },
+                new JournalLine { JournalEntryId = invoiceJournalId, GlAccountId = vatAccountId, Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m, TaxCodeId = tourismVatCodeId },
                 new JournalLine { JournalEntryId = validCreditJournalId, GlAccountId = revenueAccountId, Debit = 20m, BaseDebit = 20m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = validCreditJournalId, GlAccountId = vatAccountId, Debit = 3m, BaseDebit = 3m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = validCreditJournalId, GlAccountId = arControlAccountId, Credit = 23m, BaseCredit = 23m, Currency = "USD", ExchangeRate = 1m },
