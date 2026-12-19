@@ -200,8 +200,9 @@ public sealed class GroupFinancialStatementPackService
             limitations.Add("No matched internal cash-settlement pair was identified in the period; this does not establish that no intercompany cash activity occurred.");
         if (accountingPolicyConsistency == null)
             limitations.Add("No framework/jurisdiction was selected for group accounting-policy consistency; group policy alignment remains unassessed.");
-        else if (!accountingPolicyConsistency.PolicyConfigurationComplete || !accountingPolicyConsistency.PoliciesConsistent)
-            limitations.Add("Group accounting-policy configuration is incomplete or divergent for the selected framework and jurisdiction; resolve each topic exception before approval.");
+        else if (!accountingPolicyConsistency.PolicyConfigurationComplete ||
+            accountingPolicyConsistency.UngovernedDifferenceTopics.Count > 0)
+            limitations.Add("Group accounting-policy configuration is incomplete or has comparable policy differences without independently approved group assessments; resolve missing policies and govern every shared-topic difference before approval.");
         // Independent accounting validation is a separate immutable issuance lifecycle
         // (Prepared -> Reviewed -> Approved -> Published). Do not make technical readiness
         // permanently false by inserting the review gate itself into the technical exception list.
