@@ -3390,6 +3390,9 @@ namespace ApexERP.Application.Services
                 : await _db.CostCentres.AsNoTracking()
                     .Where(x => x.CompanyId == companyId && costCentreIds.Contains(x.Id))
                     .ToDictionaryAsync(x => x.Id, ct);
+            if (funds.Count != fundIds.Count || accounts.Count != accountIds.Count ||
+                costCentres.Count != costCentreIds.Count)
+                throw new InvalidOperationException("Approved public-sector budget dimensions must resolve to fund centres, GL accounts and cost centres owned by the selected company.");
             var budgetByKey = allocations.ToDictionary(x =>
                 (x.FundCentreId, x.GlAccountId, x.CostCentreId), x => x.Budget);
             var actualByKey = actuals.ToDictionary(x =>
@@ -3506,6 +3509,9 @@ namespace ApexERP.Application.Services
                 : await _db.CostCentres.AsNoTracking()
                     .Where(x => x.CompanyId == companyId && costCentreIds.Contains(x.Id))
                     .ToDictionaryAsync(x => x.Id, ct);
+            if (funds.Count != fundIds.Count || accounts.Count != accountIds.Count ||
+                costCentres.Count != costCentreIds.Count)
+                throw new InvalidOperationException("Approved public-sector classification dimensions must resolve to fund centres, GL accounts and cost centres owned by the selected company.");
             var budgetByKey = approved.ToDictionary(x =>
                 (x.FundCentreId, x.GlAccountId, x.CostCentreId), x => x.Budget);
             var actualByKey = actuals.ToDictionary(x =>
