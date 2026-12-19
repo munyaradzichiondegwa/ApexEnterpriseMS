@@ -27,7 +27,11 @@ public sealed record ManagementScenarioAnalysis(
     int ActualsMonths, decimal ActualRevenue, decimal ActualOperatingExpense,
     decimal AverageMonthlyRevenue, decimal AverageMonthlyOperatingExpense,
     DateTime ForecastStart, int HorizonMonths, string BasisAndLimitations,
-    IReadOnlyList<ManagementScenarioResult> Scenarios);
+    IReadOnlyList<ManagementScenarioResult> Scenarios)
+{
+    public IReadOnlyList<ManagementActualMonth> MonthlyActuals { get; init; } =
+        Array.Empty<ManagementActualMonth>();
+}
 
 /// <summary>
 /// Transparent, assumption-driven management planning scenarios based on posted GL actuals.
