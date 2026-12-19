@@ -941,3 +941,12 @@ The previous exact-head run #50479984443 remains historical evidence only: 956/9
 ## Consolidated note presentation aggregation — 19 December 2026
 
 Group note schedules now expose a separate presentation-level aggregation alongside the retained company-level translated rows. Aggregation is by schedule and disclosure caption, reports the presentation currency and contributing-entity count, and does not discard the source-company translation/rate evidence. The first PostgreSQL assertion covers PPE movement aggregation and source-detail retention. This is a presentation aggregation layer, not a substitute for framework-specific note rules, intercompany note eliminations, or independent accounting review. Exact-head backend/PostgreSQL, migration, frontend and browser verification remains required.
+
+
+## Source-to-ledger, group-note and management-analytics continuation — 19 December 2026
+
+- Project labour reconciliation now distinguishes the unique original timesheet allocation from its reversal lifecycle. An allocation is accepted as active only when posted with no reversal, or as reversed only when exactly one same-company posted journal exactly reverses every original line and preserves source, reference, account, currency/rate and dimensions. This avoids treating an exact reversal as a duplicate original allocation while preserving fail-closed handling for malformed or partial reversals. PostgreSQL acceptance covers an exact project allocation reversal; exact-head verification is pending.
+- Group notes now expose aggregated presentation amounts by schedule/caption while retaining company-level translated amounts and rate evidence. PostgreSQL assertions cover PPE movement aggregation and source detail.
+- Management scenario actuals now include a same-company posted-GL account breakdown with account IDs/codes, journal counts and line counts. Positive acceptance reconciles the account breakdown to the scenario baseline and excludes non-P&L accounts.
+
+These are bounded improvements, not completion of all tax/payroll/project/grant/public-sector bridges, all framework disclosures, or group accounting-policy requirements. Exact-head backend/PostgreSQL, migration/hardening, frontend and browser verification remains outstanding.
