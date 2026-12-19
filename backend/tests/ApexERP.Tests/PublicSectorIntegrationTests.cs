@@ -2321,9 +2321,11 @@ namespace ApexERP.Tests
                 });
             await ctx.SaveChangesAsync();
             var finalReport = await service.GetBudgetVarianceReportAsync(companyId, 2026, fundCentreId);
-            Assert.Equal(3, finalReport.Count);
-            Assert.Equal(120m, finalReport.Single(x => x.AccountCode == "5200").ApprovedBudget);
-            Assert.Equal(0m, finalReport.Single(x => x.AccountCode == "5200").PostedActuals);
+            Assert.Equal(4, finalReport.Count);
+            var approvedTraining = Assert.Single(finalReport, x => x.AccountCode == "5200");
+            Assert.Equal(120m, approvedTraining.ApprovedBudget);
+            Assert.Equal(0m, approvedTraining.PostedActuals);
+            Assert.Equal(120m, approvedTraining.Variance);
             var actualOnly = Assert.Single(finalReport, x => x.AccountCode == "5300");
             Assert.Equal(0m, actualOnly.ApprovedBudget);
             Assert.Equal(40m, actualOnly.PostedActuals);
