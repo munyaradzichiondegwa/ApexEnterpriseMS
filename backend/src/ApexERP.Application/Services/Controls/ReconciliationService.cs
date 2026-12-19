@@ -411,10 +411,9 @@ namespace ApexERP.Application.Services
                     .ToDictionaryAsync(x => x.Id, ct);
                 if (payrollJournals.Count != payrollJournalIds.Count)
                     return "A payroll source journal is not posted, balanced, or dated in the filing period.";
-                var payrollReversals = await _db.JournalEntries.AsNoTracking()
+                var payrollReversals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                     .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
                         payrollJournalIds.Contains(x.ReversalOfId.Value) && x.Status == JournalStatus.Posted)
-                    .Select(x => new { OriginalId = x.ReversalOfId!.Value, x.EntryDate })
                     .ToListAsync(ct);
                 var filingPeriodEnd = new DateTime(year, month, DateTime.DaysInMonth(year, month));
                 if (sourceRuns.Any(run =>
@@ -423,7 +422,8 @@ namespace ApexERP.Application.Services
                     var reversals = payrollReversals.Where(x => x.OriginalId == journal.Id).ToList();
                     var sourceStatusValid = journal.Status == JournalStatus.Posted && reversals.Count == 0 ||
                         journal.Status == JournalStatus.Reversed && reversals.Count == 1 &&
-                        reversals[0].EntryDate.Date > filingPeriodEnd.Date;
+                        reversals[0].EntryDate.Date > filingPeriodEnd.Date &&
+                        JournalReversesExactly(journal, reversals[0]);
                     return journal.Source != JournalSource.Payroll || !sourceStatusValid ||
                         journal.EntryDate.Year != year || journal.EntryDate.Month != month ||
                         !IsBalancedPostedSourceJournal(journal) ||
