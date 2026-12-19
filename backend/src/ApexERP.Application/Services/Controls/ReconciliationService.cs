@@ -182,17 +182,35 @@ namespace ApexERP.Application.Services
                 string.IsNullOrWhiteSpace(reversal.Reference))
                 return false;
 
-            var originalAmounts = original.Lines.Where(line => line.GrantId.HasValue)
-                .GroupBy(line => new { line.GrantId, line.GlAccountId })
-                .ToDictionary(group => group.Key,
-                    group => group.Sum(line => line.BaseDebit - line.BaseCredit));
-            var reversalAmounts = reversal.Lines.Where(line => line.GrantId.HasValue)
-                .GroupBy(line => new { line.GrantId, line.GlAccountId })
-                .ToDictionary(group => group.Key,
-                    group => group.Sum(line => line.BaseDebit - line.BaseCredit));
-            return originalAmounts.Count > 0 && originalAmounts.Count == reversalAmounts.Count &&
-                originalAmounts.All(pair => reversalAmounts.TryGetValue(pair.Key, out var amount) &&
-                    Math.Abs(pair.Value + amount) <= Tolerance);
+            if (original.Lines.Count == 0 || original.Lines.Count != reversal.Lines.Count ||
+                !original.Lines.Any(line => line.GrantId.HasValue))
+                return false;
+
+            // A grant reversal must reverse the complete source journal, not merely its
+            // grant-tagged subset. Otherwise balanced, untagged additions could be hidden
+            // inside an otherwise matching grant reversal.
+            var remaining = reversal.Lines.ToList();
+            foreach (var source in original.Lines)
+            {
+                var matches = remaining.Where(candidate =>
+                    candidate.GlAccountId == source.GlAccountId &&
+                    candidate.Debit == source.Credit && candidate.Credit == source.Debit &&
+                    candidate.BaseDebit == source.BaseCredit && candidate.BaseCredit == source.BaseDebit &&
+                    string.Equals(candidate.Currency, source.Currency, StringComparison.OrdinalIgnoreCase) &&
+                    candidate.ExchangeRate == source.ExchangeRate &&
+                    candidate.CostCentreId == source.CostCentreId &&
+                    candidate.FundCentreId == source.FundCentreId &&
+                    candidate.GrantId == source.GrantId &&
+                    candidate.TaxCodeId == source.TaxCodeId &&
+                    candidate.ProjectId == source.ProjectId).ToList();
+                if (matches.Count != 1)
+                    return false;
+                remaining.Remove(matches[0]);
+            }
+
+            return remaining.Count == 0 &&
+                Math.Abs(reversal.Lines.Sum(line => line.Debit) - original.Lines.Sum(line => line.Credit)) <= Tolerance &&
+                Math.Abs(reversal.Lines.Sum(line => line.Credit) - original.Lines.Sum(line => line.Debit)) <= Tolerance;
         }
 
         private async Task<string?> ValidatePayrollStatutoryFilingEvidenceAsync(
