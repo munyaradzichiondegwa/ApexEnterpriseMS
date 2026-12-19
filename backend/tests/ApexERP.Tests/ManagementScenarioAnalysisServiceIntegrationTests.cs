@@ -172,6 +172,17 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
             });
         }
 
+        Assert.Equal("company-wide", result.ActualsScope);
+        foreach (var scenario in result.Scenarios)
+        foreach (var month in scenario.Months)
+        {
+            var accountForecast = scenario.AccountProjections.Where(x => x.PeriodStart == month.PeriodStart).ToList();
+            Assert.Equal(month.ProjectedRevenue, accountForecast
+                .Where(x => x.AccountType == GlAccountType.Income.ToString()).Sum(x => x.ProjectedAmount));
+            Assert.Equal(month.ProjectedOperatingExpense, accountForecast
+                .Where(x => x.AccountType == GlAccountType.Expense.ToString()).Sum(x => x.ProjectedAmount));
+        }
+
         var baseline = result.Scenarios.Single(x => x.Name == "Baseline");
         Assert.Equal(2533.34m, baseline.TotalProjectedRevenue);
         Assert.Equal(1500m, baseline.TotalProjectedOperatingExpense);
@@ -260,5 +271,12 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.RunAsync(requestedCompanyId, request));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RunAsync(authenticatedCompanyId, request with { GrantId = Guid.NewGuid() }));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.RunAsync(authenticatedCompanyId, request with
+            {
+                GrantId = Guid.NewGuid(), ProjectId = Guid.NewGuid()
+            }));
     }
 }
