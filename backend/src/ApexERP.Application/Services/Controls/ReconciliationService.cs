@@ -541,8 +541,7 @@ namespace ApexERP.Application.Services
                                 var expectedInvoiceStatus = journal.Status == JournalStatus.Reversed
                                     ? invoice.Status == InvoiceStatus.Cancelled
                                     : invoice.Status is InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid;
-                                var exactInvoiceReference = journal.Reference ==
-                                    $"AP:{invoice.InvoiceNo}:{invoice.Id:D}";
+                                var exactInvoiceReference = journal.Reference == invoice.InvoiceNo;
                                 var taggedExpense = grantJournalLines.Where(line =>
                                     line.GrantId == invoice.GrantId &&
                                     grantAccounts.TryGetValue(line.GlAccountId, out var account) &&
