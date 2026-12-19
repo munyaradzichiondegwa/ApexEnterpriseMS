@@ -394,3 +394,9 @@ The full #142 pipeline reached 794/795 backend tests; frontend/browser and migra
 
 ### 19 December 2026 — Reporting & BI snapshot retrieval response correction
 The full-statement snapshot GET endpoint now exposes the persisted issue status at the response root, matching the create endpoint and preserving the sealed report JSON/hash. This addresses the authenticated API regression found during PR #142 exact-head verification. Acceptance remains pending a complete green exact-head pipeline.
+
+
+### Reporting & BI continuation — group note aggregation (19 December 2026)
+- Added group presentation totals for translated note schedules, while retaining entity-level translated rows as the audit trail.
+- Added PostgreSQL acceptance assertions for PPE movement aggregation and source detail.
+- Exact-head CI is pending; do not treat this increment as complete or mergeable until all PR #141 checks pass.
