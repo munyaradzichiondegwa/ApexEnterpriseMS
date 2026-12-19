@@ -1717,3 +1717,7 @@ The previous full run passed frontend/browser and all 36 migration/RLS/recovery 
 - [ ] Pass backend/PostgreSQL, migration, frontend and browser verification on the exact final PR #142 head.
 - [ ] Independently assess whether a separate authorised certification-withdrawal workflow is required for the full procurement lifecycle; this PR does not implement that workflow.
 Do not merge PR #142 until the executable regression and exact-head verification gates are satisfied.
+
+
+### 19 December 2026 — exact-head reporting FX acceptance correction
+The full #142 pipeline reached 794/795 backend tests; frontend/browser and migration/security/recovery jobs passed. The sole failure was an obsolete assertion in the inherited Reporting & BI authenticated API test: the group-note translator identifies an intra-group disclosure by its stable schedule, source currency and effective date, while the test expected the human-readable transaction description (the service intentionally uses the transaction ID as the translated record description). The assertion now selects the CHF intra-group transaction disclosure by schedule, CHF currency and 10 January 2026 effective date, while retaining the expected translated amount and CHF rate-source evidence checks. This changes the test selector only, not accounting calculations or tenant controls. Correction commit: 6ddc69709bb772e363a1dbf04fd83730ae5d2526. A new exact-head full pipeline is required; PR #142 remains unmerged until it passes.
