@@ -343,7 +343,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             {
                 new HyperinflationRestatementItem("PPE", "non-monetary", 1000m, new DateTime(2025, 1, 1), "PPE-REGISTER-2025"),
                 new HyperinflationRestatementItem("EQUITY", "equity", 500m, new DateTime(2026, 1, 1), "EQUITY-ROLLFORWARD-2026"),
-                new HyperinflationRestatementItem("CASH", "monetary", 200m, new DateTime(2026, 1, 1), "CASH-LEDGER-2026")
+                new HyperinflationRestatementItem("CASH", "monetary", 200m, new DateTime(2026, 1, 1), "CASH-LEDGER-2026"),
+                new HyperinflationRestatementItem("CURRENT-COST-ASSET", "current-cost", 100m, new DateTime(2026, 1, 1), "CURRENT-COST-VALUATION-2026")
             }, ThreeYearCumulativeInflationRate: 1.5m, EconomyAssessmentEvidenceReference: "ECONOMY-ASSESSMENT-2026",
             PeriodStart: new DateTime(2025, 1, 1), CompleteRemeasurementSchedule: true,
             ComparativeInformationRestated: true, ComparativePeriodStart: new DateTime(2024, 1, 1),
@@ -352,8 +353,13 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                 new DateTime(2024, 1, 1), "PPE-COMP-2024") },
             StatementTotalsReconciled: true, SourceFingerprint: "IAS29-MULTI-SHA", StatementReconciliationEvidenceReference: "IAS29-MULTI-RECON");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
-        Assert.Equal(3325m, result.CarryingAmount);
+        Assert.Equal(3425m, result.CarryingAmount);
         Assert.Contains("restatedItems", result.DisclosureScheduleJson);
+        Assert.Contains("comparativeRestatedItems", result.DisclosureScheduleJson);
+        Assert.Contains("CURRENT-COST-ASSET", result.DisclosureScheduleJson);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+                input with { ComparativeRestatementItems = Array.Empty<HyperinflationRestatementItem>() }));
     }
 
     [Fact]
