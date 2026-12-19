@@ -986,13 +986,20 @@ namespace ApexERP.Application.Services
                     var budgetAccountIds = await _db.GrantBudgetLines.AsNoTracking()
                         .Where(x => grants.Contains(x.GrantId))
                         .Select(x => x.GlAccountId).Distinct().ToListAsync(ct);
+                    var validGrantBudgetAccountIds = budgetAccountIds.Count == 0
+                        ? new List<Guid>()
+                        : await _db.GlAccounts.AsNoTracking()
+                            .Where(x => x.CompanyId == companyId && budgetAccountIds.Contains(x.Id))
+                            .Select(x => x.Id).ToListAsync(ct);
+                    var invalidGrantBudgetAccounts =
+                        validGrantBudgetAccountIds.Count != budgetAccountIds.Count;
                     var taggedLines = await (from line in _db.JournalLines.AsNoTracking()
                         join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
                         where line.GrantId.HasValue &&
                             journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
                             (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
                         select new { line.GrantId, line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
-                    var accountIds = budgetAccountIds.Concat(taggedLines.Select(x => x.GlAccountId))
+                    var accountIds = validGrantBudgetAccountIds.Concat(taggedLines.Select(x => x.GlAccountId))
                         .Distinct().ToList();
                     var grantJournals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                         .Where(journal => journal.CompanyId == companyId &&
@@ -1191,13 +1198,15 @@ namespace ApexERP.Application.Services
                     sub = taggedLines.Sum(x => x.BaseDebit - x.BaseCredit);
                     gl = await GlDebitBalanceAsync(companyId, accountIds, asOf, ct);
                     hasBlockingExceptions = grants.Count == 0 || unpostedGrantActivity ||
-                        invalidGrantAttribution || invalidGrantSourceJournals ||
+                        invalidGrantAttribution || invalidGrantSourceJournals || invalidGrantBudgetAccounts ||
                         (taggedLines.Count == 0 && budgetAccountIds.Count > 0);
                     basis = "Grant receipts, receivables, expenditure, recoveries and reversals are sourced from same-company grant-tagged posted/reversed journal lines and exact source links; approved grant-budget accounts are included in the GL comparison even where no grant-tagged activity exists. Untagged/manual movements on those shared accounts remain visible as differences. Draft journals, missing grant attribution and absent source activity against configured grant budgets block sign-off. Cash/receivable evidence and framework grant-recognition controls remain separately enforced by GrantService.";
                     if (unpostedGrantActivity)
                         basis += " Unposted grant-tagged journal activity exists.";
                     if (invalidGrantAttribution)
                         basis += " Grant journal attribution does not resolve to a grant owned by this company.";
+                    if (invalidGrantBudgetAccounts)
+                        basis += " One or more approved grant-budget GL accounts do not resolve to active company-owned ledger accounts.";
                     if (invalidGrantSourceJournals)
                         basis += " One or more grant receipt, expenditure, recovery or reversal source journals are unbalanced, lack exact source evidence, or do not reverse the original grant-tagged journal lines.";
                     break;
