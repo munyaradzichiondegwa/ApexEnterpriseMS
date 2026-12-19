@@ -105,6 +105,28 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The posted grant bank-account movement does not reconcile exactly to the declared receipt/disbursement amount and direction.");
             }
 
+            if (input.RepaymentAmount > 0m)
+            {
+                if (string.IsNullOrWhiteSpace(input.GrantRepaymentEvidenceReference) ||
+                    !input.GrantRepaymentReconciledToGl)
+                    throw new InvalidOperationException("A grant repayment evidence reference and explicit GL reconciliation are required.");
+                var repaymentRows = await (
+                    from line in _db.JournalLines.AsNoTracking()
+                    join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+                    where line.GrantId == grantId && account.CompanyId == companyId && account.IsBankAccount &&
+                        line.JournalEntry!.CompanyId == companyId &&
+                        line.JournalEntry.Reference == input.GrantRepaymentEvidenceReference &&
+                        line.JournalEntry.Status == JournalStatus.Posted &&
+                        line.JournalEntry.EntryDate >= periodStart.Date && line.JournalEntry.EntryDate <= periodEnd.Date
+                    select new { line.JournalEntryId, Movement = line.BaseDebit - line.BaseCredit }).ToListAsync(ct);
+                var expectedRepaymentMovement = string.Equals(input.Role, "provider", StringComparison.OrdinalIgnoreCase)
+                    ? input.RepaymentAmount : -input.RepaymentAmount;
+                if (repaymentRows.Count == 0 || repaymentRows.Select(row => row.JournalEntryId).Distinct().Count() != 1 ||
+                    Math.Round(repaymentRows.Sum(row => row.Movement), 2, MidpointRounding.AwayFromZero) !=
+                    Math.Round(expectedRepaymentMovement, 2, MidpointRounding.AwayFromZero))
+                    throw new InvalidOperationException("Grant repayment evidence must resolve to exactly one posted, same-company, grant-tagged bank journal and reconcile to the repayment amount and direction.");
+            }
+
             if (input.GrantReceivableRecognisedThisPeriod > 0m)
             {
                 if (string.IsNullOrWhiteSpace(input.GrantReceivableEvidenceReference) ||
