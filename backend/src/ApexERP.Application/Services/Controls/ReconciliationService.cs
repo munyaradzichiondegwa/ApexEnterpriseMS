@@ -465,11 +465,11 @@ namespace ApexERP.Application.Services
                         ? new List<ApInvoice>()
                         : await _db.ApInvoices.AsNoTracking().Where(x =>
                             x.CompanyId == companyId && x.CommitmentId.HasValue &&
-                            commitmentIds.Contains(x.CommitmentId.Value) && x.InvoiceDate < endExclusive &&
-                            (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
-                             x.Status == InvoiceStatus.Paid)).ToListAsync(ct);
-                    var commitmentInvoiceJournalIds = commitmentInvoices.Where(x => x.JournalEntryId.HasValue)
-                        .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+                            commitmentIds.Contains(x.CommitmentId.Value) && x.InvoiceDate < endExclusive)
+                            .ToListAsync(ct);
+                    var commitmentInvoiceJournalIds = commitmentInvoices
+                        .SelectMany(x => new[] { x.JournalEntryId, x.ReversalJournalEntryId })
+                        .Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
                     var commitmentInvoiceJournals = commitmentInvoiceJournalIds.Count == 0
                         ? new Dictionary<Guid, JournalEntry>()
                         : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
@@ -491,8 +491,13 @@ namespace ApexERP.Application.Services
 
                         var invoicesForCommitment = commitmentInvoices
                             .Where(x => x.CommitmentId == commitment.Id).ToList();
+                        var activeInvoices = invoicesForCommitment.Where(x =>
+                            x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
+                            x.Status == InvoiceStatus.Paid).ToList();
+                        var reversedInvoices = invoicesForCommitment.Where(x =>
+                            x.Status == InvoiceStatus.Cancelled && x.JournalEntryId.HasValue).ToList();
                         decimal postedInvoiceAmount = 0m;
-                        foreach (var invoice in invoicesForCommitment)
+                        foreach (var invoice in activeInvoices)
                         {
                             var invoiceAmount = Math.Round(invoice.Subtotal * invoice.ExchangeRate, 2,
                                 MidpointRounding.AwayFromZero);
@@ -511,13 +516,45 @@ namespace ApexERP.Application.Services
                             var realisationEvents = events.Where(x => x.EventType == "Realised" &&
                                 x.SourceReference == sourceReference).ToList();
                             if (realisationEvents.Count != 1 ||
-                                Math.Abs(realisationEvents.Sum(x => x.RealisedAmountDelta) - invoiceAmount) > Tolerance)
+                                Math.Abs(realisationEvents.Sum(x => x.RealisedAmountDelta) - invoiceAmount) > Tolerance ||
+                                events.Any(x => x.EventType == "RealisationReversed" && x.SourceReference == sourceReference))
                                 hasBlockingExceptions = true;
                         }
-                        var apRealisationEvents = events.Where(x => x.EventType == "Realised" &&
+                        foreach (var invoice in reversedInvoices)
+                        {
+                            var sourceReference = $"AP:{invoice.InvoiceNo}:{invoice.Id:D}";
+                            var originalAmount = Math.Round(invoice.Subtotal * invoice.ExchangeRate, 2,
+                                MidpointRounding.AwayFromZero);
+                            var originalEvent = events.Where(x => x.EventType == "Realised" &&
+                                x.SourceReference == sourceReference).ToList();
+                            var reversalEvents = events.Where(x => x.EventType == "RealisationReversed" &&
+                                x.SourceReference == sourceReference).ToList();
+                            var originalValid = invoice.JournalEntryId.HasValue &&
+                                commitmentInvoiceJournals.TryGetValue(invoice.JournalEntryId.Value, out var originalJournal) &&
+                                originalJournal.Source == JournalSource.AP &&
+                                originalJournal.Status == JournalStatus.Reversed &&
+                                originalJournal.Reference == invoice.InvoiceNo;
+                            var reversalValid = invoice.ReversalJournalEntryId.HasValue &&
+                                commitmentInvoiceJournals.TryGetValue(invoice.ReversalJournalEntryId.Value, out var reversalJournal) &&
+                                reversalJournal.CompanyId == companyId &&
+                                reversalJournal.Status == JournalStatus.Posted &&
+                                reversalJournal.ReversalOfId == invoice.JournalEntryId &&
+                                reversalJournal.Reference == invoice.InvoiceNo &&
+                                reversalJournal.Lines.Any(line => line.FundCentreId == commitment.FundCentreId && line.Credit > 0m);
+                            if (invoice.PurchaseOrderId != commitment.PurchaseOrderId ||
+                                invoice.FundCentreId != commitment.FundCentreId ||
+                                !originalValid || !reversalValid || originalEvent.Count != 1 ||
+                                reversalEvents.Count != 1 ||
+                                Math.Abs(originalEvent.Sum(x => x.RealisedAmountDelta) - originalAmount) > Tolerance ||
+                                Math.Abs(reversalEvents.Sum(x => x.RealisedAmountDelta) + originalAmount) > Tolerance)
+                                hasBlockingExceptions = true;
+                        }
+                        var apRealisationEvents = events.Where(x =>
+                            (x.EventType == "Realised" || x.EventType == "RealisationReversed") &&
                             x.SourceReference.StartsWith("AP:", StringComparison.Ordinal)).ToList();
-                        if (apRealisationEvents.Any(x => !invoicesForCommitment.Any(invoice =>
-                            x.SourceReference == $"AP:{invoice.InvoiceNo}:{invoice.Id:D}")) ||
+                        if (apRealisationEvents.Any(x =>
+                            !invoicesForCommitment.Any(invoice =>
+                                x.SourceReference == $"AP:{invoice.InvoiceNo}:{invoice.Id:D}")) ||
                             Math.Abs(postedInvoiceAmount - commitment.RealisedAmount) > Tolerance)
                             hasBlockingExceptions = true;
                     }
