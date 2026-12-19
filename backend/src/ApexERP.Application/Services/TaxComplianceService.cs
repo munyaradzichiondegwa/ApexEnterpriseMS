@@ -338,8 +338,7 @@ namespace ApexERP.Application.Services
                 else if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid))
                 {
                     if (invoiceInPeriod)
-                        exceptions.Add($"AP invoice {invoice.InvoiceNo} has an unsupported lifecycle status and its tax movement requires review.");
-                    continue;
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} has an unsupported lifecycle status while its original posted tax journal remains effective; the source-backed original movement is retained.");
                 }
 
                 var includeOriginal = invoiceInPeriod;
