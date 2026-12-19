@@ -392,6 +392,24 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         Assert.Equal(125m, result.RecognisedAmount);
         Assert.Equal(125m, result.MeasuredCarryingAmount);
         Assert.Contains("defined-contribution", result.DisclosureScheduleJson);
+        var capitalised = FrameworkAccountingTreatmentEngine.Execute(
+            Policy(framework, "employee-benefits", treatmentCode), new DateTime(2026, 12, 31),
+            new FrameworkAccountingEngineInput(0m, "USD",
+                EmployeeBenefitServiceRendered: true, EmployeeBenefitServiceEvidenceReference: "PAYROLL-SERVICE-2026-12",
+                EmployeeBenefitCategory: "defined-contribution", EmployeeBenefitContribution: 125m,
+                EmployeeBenefitCapitalisedAmount: 40m, EmployeeBenefitCapitalisationTarget: "inventory",
+                EmployeeBenefitCapitalisationEvidenceReference: "INVENTORY-LABOUR-ALLOCATION-2026"));
+        Assert.Equal(85m, capitalised.RecognisedAmount);
+        Assert.Equal(125m, capitalised.MeasuredCarryingAmount);
+        Assert.Contains("capitalisedAmount", capitalised.DisclosureScheduleJson);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(
+                Policy(framework, "employee-benefits", treatmentCode), new DateTime(2026, 12, 31),
+                new FrameworkAccountingEngineInput(0m, "USD",
+                    EmployeeBenefitServiceRendered: true, EmployeeBenefitServiceEvidenceReference: "PAYROLL-SERVICE-2026-12",
+                    EmployeeBenefitCategory: "defined-contribution", EmployeeBenefitContribution: 125m,
+                    EmployeeBenefitCapitalisedAmount: 150m, EmployeeBenefitCapitalisationTarget: "inventory",
+                    EmployeeBenefitCapitalisationEvidenceReference: "INVALID-LABOUR-ALLOCATION")));
     }
 
     [Theory]
