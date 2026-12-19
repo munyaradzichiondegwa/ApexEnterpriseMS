@@ -55,10 +55,19 @@ public sealed class ReportingDimensionDrilldownIntegrationTests
                 CompanyId = otherCompanyId, EntryNo = "DIM-B-001", EntryDate = new DateTime(2026, 1, 31, 19, 0, 0, DateTimeKind.Utc),
                 PeriodId = periodId, Source = JournalSource.Manual, Status = JournalStatus.Posted
             };
-            seed.JournalEntries.AddRange(ownJournal, otherJournal);
+            var yearEndJournal = new JournalEntry
+            {
+                CompanyId = companyId, EntryNo = "DIM-A-YE", EntryDate = new DateTime(2026, 1, 31, 20, 0, 0, DateTimeKind.Utc),
+                PeriodId = periodId, Source = JournalSource.YearEnd, Status = JournalStatus.Posted
+            };
+            seed.JournalEntries.AddRange(ownJournal, otherJournal, yearEndJournal);
             seed.JournalLines.AddRange(
                 new JournalLine { JournalEntryId = ownJournal.Id, GlAccountId = accountId, CostCentreId = costCentreId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m },
-                new JournalLine { JournalEntryId = otherJournal.Id, GlAccountId = otherAccountId, CostCentreId = otherCostCentreId, Credit = 900m, BaseCredit = 900m, Currency = "USD", ExchangeRate = 1m });
+                // A corrupted cross-company account reference must not enter the selected company's analytics.
+                new JournalLine { JournalEntryId = ownJournal.Id, GlAccountId = otherAccountId, CostCentreId = costCentreId, Credit = 700m, BaseCredit = 700m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = otherJournal.Id, GlAccountId = otherAccountId, CostCentreId = otherCostCentreId, Credit = 900m, BaseCredit = 900m, Currency = "USD", ExchangeRate = 1m },
+                // Closing transfers are excluded from operating dimension analytics.
+                new JournalLine { JournalEntryId = yearEndJournal.Id, GlAccountId = accountId, CostCentreId = costCentreId, Credit = 300m, BaseCredit = 300m, Currency = "USD", ExchangeRate = 1m });
             await seed.SaveChangesAsync();
         }
 
