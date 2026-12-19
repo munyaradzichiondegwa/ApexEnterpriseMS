@@ -309,4 +309,64 @@ public sealed class ConsolidationFxIntegrationTests
         Assert.Contains("Period Subsidiary: Reporting date falls before the period end", error.Message);
     }
 
+    [PostgresFact]
+    public async Task Consolidation_rejects_a_future_only_translation_rate_instead_of_applying_it_early()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var parentId = Guid.NewGuid();
+        var subsidiaryId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var parentPeriodId = Guid.NewGuid();
+        var cashId = Guid.NewGuid();
+        var equityId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+                { Id = tenantId, Name = "Future FX rate tenant", IsActive = true });
+            seed.Companies.AddRange(
+                new Company { Id = parentId, TenantId = tenantId, Name = "USD parent",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true },
+                new Company { Id = subsidiaryId, TenantId = tenantId, Name = "GBP subsidiary",
+                    BaseCurrency = "GBP", FunctionalCurrency = "GBP", ParentCompanyId = parentId,
+                    OwnershipPercentage = 100m, IsActive = true });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = cashId, CompanyId = subsidiaryId, Code = "1000",
+                    Name = "Cash", Type = GlAccountType.Asset, Currency = "GBP" },
+                new GlAccount { Id = equityId, CompanyId = subsidiaryId, Code = "3000",
+                    Name = "Share capital", Type = GlAccountType.Equity, Currency = "GBP" });
+            seed.AccountingPeriods.AddRange(
+                new AccountingPeriod { Id = parentPeriodId, CompanyId = parentId, Year = 2026,
+                    PeriodNo = 1, StartDate = new DateTime(2026, 1, 1),
+                    EndDate = new DateTime(2026, 1, 31), Status = PeriodStatus.Closed },
+                new AccountingPeriod { Id = periodId, CompanyId = subsidiaryId, Year = 2026,
+                    PeriodNo = 1, StartDate = new DateTime(2026, 1, 1),
+                    EndDate = new DateTime(2026, 1, 31), Status = PeriodStatus.Closed });
+            var journal = new JournalEntry
+                { CompanyId = subsidiaryId, PeriodId = periodId, EntryNo = "FUTURE-FX-001",
+                    EntryDate = new DateTime(2026, 1, 15), Source = JournalSource.Manual,
+                    Status = JournalStatus.Posted };
+            seed.JournalEntries.Add(journal);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = cashId,
+                    Debit = 100m, Currency = "GBP", ExchangeRate = 1m, BaseDebit = 100m },
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = equityId,
+                    Credit = 100m, Currency = "GBP", ExchangeRate = 1m, BaseCredit = 100m });
+            seed.ExchangeRates.Add(new ExchangeRate
+                { CompanyId = subsidiaryId, FromCurrency = "GBP", ToCurrency = "USD",
+                    RateDate = new DateTime(2026, 2, 1), Rate = 1.25m,
+                    RateSource = "Future-only test quote", SourceReference = "FX-FUTURE-ONLY" });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(parentId, tenantId: tenantId);
+        var service = new ConsolidationService(context, new ReportingService(context), new GroupScopeService(context));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ConsolidateAsync(parentId, new DateTime(2026, 1, 31)));
+
+        Assert.Contains("No GBP/USD exchange rate", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("2026-01-31", error.Message, StringComparison.Ordinal);
+    }
+
 }
