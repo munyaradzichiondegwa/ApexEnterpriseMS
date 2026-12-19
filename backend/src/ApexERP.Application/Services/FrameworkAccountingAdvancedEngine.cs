@@ -462,7 +462,7 @@ public static class FrameworkAccountingAdvancedEngine
             }
             else if (conditional && x.DonorRestrictionOnly)
                 exceptions.Add("Donor restriction is not itself a substantive condition; assess the barrier and right-of-return/release separately.");
-            if (conditional && !x.ConditionsSatisfied)
+            else if (conditional && !x.ConditionsSatisfied)
             {
                 recognised = 0;
                 carrying = x.DeferredIncomeOpening + x.CashReceived;
