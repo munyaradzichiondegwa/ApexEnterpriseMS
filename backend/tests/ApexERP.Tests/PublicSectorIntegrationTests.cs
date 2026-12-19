@@ -2191,7 +2191,7 @@ namespace ApexERP.Tests
                 seed.Companies.Add(new Company
                 {
                     Id = companyId, Name = "Dimensional Budget MDA",
-                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                    BaseCurrency = "USD", FunctionalCurrency = "USD", FiscalYearStartMonth = 1
                 });
                 seed.FundCentres.Add(new FundCentre
                 {
