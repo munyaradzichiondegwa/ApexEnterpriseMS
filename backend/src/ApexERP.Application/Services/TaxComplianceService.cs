@@ -29,7 +29,8 @@ namespace ApexERP.Application.Services
                     i.Status != InvoiceStatus.Cancelled && i.JournalEntryId.HasValue &&
                     _db.JournalEntries.Any(j => j.Id == i.JournalEntryId.Value &&
                         j.CompanyId == companyId && j.Source == JournalSource.AR &&
-                        j.Status == JournalStatus.Posted) &&
+                        j.Status == JournalStatus.Posted && j.Reference == i.InvoiceNo &&
+                        j.EntryDate.Date == i.InvoiceDate.Date) &&
                     i.InvoiceDate >= start && i.InvoiceDate < endExclusive)
                 .SumAsync(i => i.VatAmount, ct);
 
