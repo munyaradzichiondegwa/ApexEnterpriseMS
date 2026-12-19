@@ -119,9 +119,9 @@ public static class FrameworkSourceScheduleEngine
         ValidateBasis(input.Basis);
         var l = input.Liability;
         var r = input.RightOfUseAsset;
-        if (new[] { l.Opening, l.Additions, l.InterestAccretion, l.Remeasurements,
-            l.Payments, l.Derecognitions, l.ClosingReported, r.Opening, r.Additions, r.Remeasurements,
-            r.Depreciation, r.Impairment, r.Disposals, r.ClosingReported }.Any(x => x < 0m) ||
+        if (new[] { l.Opening, l.Additions, l.InterestAccretion, l.Payments, l.Derecognitions,
+            l.ClosingReported, r.Opening, r.Additions, r.Depreciation, r.Impairment,
+            r.Disposals, r.ClosingReported }.Any(x => x < 0m) ||
             input.Maturities == null || input.Maturities.Any(x => string.IsNullOrWhiteSpace(x.Period) || x.UndiscountedPayments < 0m))
             throw new InvalidOperationException("Lease roll-forward amounts and contractual maturity cash flows must be non-negative; use signed movement fields for credits or FX gains.");
         var liability = l.Opening + l.Additions + l.InterestAccretion + l.Remeasurements +
@@ -146,6 +146,8 @@ public static class FrameworkSourceScheduleEngine
             input.PermanentDeductions - input.TaxLossUtilised;
         var currentTax = Math.Max(0m, taxable * input.TaxRatePercent / 100m - input.TaxCredits);
         var roll = input.CurrentTax;
+        if (new[] { roll.OpeningPayable, roll.TaxPaid, roll.WithholdingCredits, roll.ClosingPayableReported }.Any(x => x < 0m))
+            throw new InvalidOperationException("Current-tax payable, payments, credits and closing balances must be non-negative.");
         var currentClosing = roll.OpeningPayable + currentTax + roll.PriorPeriodAdjustment -
             roll.TaxPaid - roll.WithholdingCredits;
         var currentDifference = Math.Round(currentClosing - roll.ClosingPayableReported, 2, MidpointRounding.ToEven);
