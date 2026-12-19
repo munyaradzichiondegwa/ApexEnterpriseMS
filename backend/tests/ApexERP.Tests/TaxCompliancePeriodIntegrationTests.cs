@@ -297,8 +297,10 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var preservedReversalVat = await tax.GenerateVatReturnAsync(companyId,
             new DateTime(2026, 2, 1), new DateTime(2026, 2, 28));
         Assert.Equal(-7m, preservedReversalVat.InputVat);
-        var preservedReversalWht = Assert.Single(await tax.GenerateWhtReportAsync(companyId,
-            new DateTime(2026, 2, 1), new DateTime(2026, 2, 28)));
+        var preservedWhtReport = await tax.GenerateWhtReportAsync(companyId,
+            new DateTime(2026, 2, 1), new DateTime(2026, 2, 28));
+        var preservedReversalWht = Assert.Single(preservedWhtReport.Lines);
+        Assert.Single(preservedWhtReport.Exceptions);
         Assert.Equal(-3m, preservedReversalWht.WhtAmount);
         Assert.True(preservedReversalWht.IsReversal);
     }
