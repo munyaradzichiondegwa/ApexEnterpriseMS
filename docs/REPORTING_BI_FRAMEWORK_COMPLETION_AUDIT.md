@@ -888,3 +888,26 @@ The previous exact-head run #50479984443 remains historical evidence only: 956/9
 - Project is now an executable reporting dimension for direct journal-line drill-through. The project must belong to the authenticated legal company; only posted/reversed same-company journals and same-company GL accounts are included, and untagged activity is not inferred into project totals.
 - Added PostgreSQL service acceptance for direct project attribution, exclusion of untagged and other-company activity, and rejection of cross-company project IDs. Authenticated dashboard acceptance now checks project/grant drill-through metadata and rejects conflicting budget selectors.
 - Exact-head backend/PostgreSQL, frontend and migration verification remain pending for these latest changes. No merge, accounting-compliance certification or production release is claimed.
+
+
+## Reporting & BI multi-milestone continuation — 19 December 2026
+
+### Consolidated group presentation and NCI
+- Updated the authenticated group-reporting acceptance totals for the balanced EUR 1 unmapped-segment journal. The journal contributes USD 1.50 at the relevant translation rate to consolidated revenue, operating cash movement and closing cash; the test now carries the related net-result and 20% NCI effects through comparative reporting.
+- The fixture remains deliberately unclassified for segment disclosure, so the financial totals include the posted journal while the group note separately retains the missing segment-mapping exception. Classification gaps are not used as a reason to silently omit posted ledger activity.
+
+### Management analytics and dimension drill-through
+- Added direct project as a supported reporting dimension. Project drill-down validates that the project belongs to the authenticated company and returns only journal lines explicitly tagged with that ProjectId; shared or untagged cost-centre activity is not inferred into a project.
+- Added PostgreSQL acceptance for direct project attribution, untagged-cost exclusion, account/company isolation and rejection of a project belonging to another company. The management-dashboard metadata now advertises project drill-through alongside branch, cost centre, segment, fund centre and grant.
+- The management dashboard now composes the selected approved grant-period budget or project GL bridge with comparative performance, operational KPIs, data coverage and scenario analysis, while keeping approved budget scopes explicit and avoiding substitution of billable timesheet value for posted project cost.
+
+### AR output VAT credit-note bridge
+- VAT output returns now deduct posted AR credit notes only when the credit-note journal is same-company, posted, dated in the selected return period, sourced from AR, and references the exact credit-note number.
+- The credit-note journal must contain the exact expected revenue reversal, VAT output and receivable legs, including account, currency, exchange-rate and base-currency amounts. Balanced but additional unauthorised journal legs are rejected.
+- A credit note is also required to resolve to its original same-company posted AR invoice journal, with the invoice reference/date and (when configured) the original VAT output credit matching the invoice record. Missing journal links, orphaned invoices and malformed journals are surfaced as VAT-return exceptions rather than silently reducing output VAT.
+- Added PostgreSQL acceptance for valid partial credit-note VAT, balanced extra-line tampering, missing original invoice journal and missing credit-note journal link. The output VAT amount is reduced only by the valid source-backed credit note.
+
+### Verification state
+- These source and acceptance changes are on PR #141, current head 83577208265faabe907ac14fa97ed8f39baefc99.
+- Workflow 50491030459 is pending for this exact head. The earlier run on b3da3816 was superseded by the additional tax negative-case test and does not verify this commit.
+- No exact-head pass, merge or production deployment is claimed. Continue to require backend/PostgreSQL, frontend/browser and migration/hardening success before release consideration. Framework-by-framework accounting and disclosure completeness, remaining source-to-ledger lifecycle acceptance, independent accounting review and production release evidence remain separate open gates.
