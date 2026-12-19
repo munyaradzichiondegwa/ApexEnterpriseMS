@@ -1957,3 +1957,9 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Added distinct source journal IDs to aggregate and monthly account actuals, preserving drill-through provenance alongside amount, journal count and line count.
 - Acceptance asserts source IDs are non-empty, distinct and consistent with journal counts.
 - Await exact-head backend/PostgreSQL, migration/hardening, frontend and browser verification. This does not close approved-budget/forecast integration or the remaining subledger bridges.
+
+
+### AP/AR effective reversal-date bridge — implementation; exact-head verification pending — 19 December 2026
+- Reconciliation now evaluates invoice and settlement reversal eligibility using the compensating journal's effective date, preserving pre-reversal historical balances and restoring outstanding balances after reversal.
+- Added PostgreSQL acceptance for AP payments and AR receipts with reversals after the earlier as-of date, asserting both periods tie to GL.
+- Keep AP/AR bridge partial until exact-head tests pass and remaining credit-note, FX and allocation-evidence scenarios are accepted.
