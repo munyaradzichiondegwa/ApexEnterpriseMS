@@ -1402,7 +1402,9 @@ public static class FrameworkAccountingAdvancedEngine
                 throw new InvalidOperationException("Prospective Section 23 transition must preserve the previous policy for every contract already in progress, disclose current-period revenue for those contracts, and not restate their comparative revenue.");
         }
         else if (revenueAssessment.Outcome != "applied" ||
-            !revenueAssessment.ComparativeAdjustmentRequired ||
+            !(x.RequirementAssessments ?? Array.Empty<FirstTimeAdoptionRequirementAssessment>()).Any(assessment =>
+                assessment.RequirementCode == "comparative-revenue" && assessment.Outcome == "applied" &&
+                assessment.ComparativeAdjustmentRequired) ||
             !x.ComparativeAdjustments.Any(adjustment => adjustment.RequirementReference == "comparative-revenue"))
             throw new InvalidOperationException("Retrospective Section 23 transition requires approved comparative revenue adjustments under the revised revenue section.");
         if (!x.ConsolidationExceptionAssessmentComplete ||
