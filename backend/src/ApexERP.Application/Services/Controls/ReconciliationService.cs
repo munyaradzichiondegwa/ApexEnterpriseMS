@@ -78,7 +78,7 @@ namespace ApexERP.Application.Services
                 reversal.ReversalOfId != original.Id ||
                 reversal.Status != JournalStatus.Posted ||
                 original.Status != JournalStatus.Reversed ||
-                !string.Equals(reversal.Reference, original.Reference, StringComparison.Ordinal))
+                string.IsNullOrWhiteSpace(reversal.Reference))
                 return false;
 
             var originalAmounts = original.Lines.Where(line => line.GrantId.HasValue)
