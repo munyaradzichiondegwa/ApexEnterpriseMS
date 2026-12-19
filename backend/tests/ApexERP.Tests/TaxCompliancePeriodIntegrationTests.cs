@@ -86,7 +86,7 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 new JournalEntry
                 {
                     Id = apJournalId, CompanyId = companyId, PeriodId = companyPeriodId,
-                    EntryNo = "TAX-AP-POSTED", EntryDate = endOfDay, Source = JournalSource.AP, Status = JournalStatus.Posted
+                    EntryNo = "TAX-AP-POSTED", Reference = "AP-END-DAY", EntryDate = endOfDay, Source = JournalSource.AP, Status = JournalStatus.Posted
                 },
                 new JournalEntry
                 {
