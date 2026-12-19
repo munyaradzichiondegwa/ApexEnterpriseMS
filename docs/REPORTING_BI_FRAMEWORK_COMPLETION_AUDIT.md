@@ -741,3 +741,14 @@ Further fail-closed accounting controls have been added to the advanced framewor
 - **Policy transitions:** where full retrospective application is genuinely impracticable, the engine now requires a documented reason, evidence and earliest practicable application date, and explicitly avoids fabricating prior-period or opening-equity adjustments.
 
 These controls are now covered by deterministic regression fixtures. The current PR head must still pass the full backend/PostgreSQL, migration/security/recovery, frontend and browser pipeline. The new calculation contracts remain dependent on approved subledger/actuarial/rate/index source data and accounting-policy validation; they do not themselves post every resulting journal or establish full framework compliance. No independent accounting sign-off, statutory certification, merge or production release is claimed.
+
+
+### 19 December 2026 — actuarial measurement and IPSAS cash-basis depth
+
+Additional executable requirements now cover:
+
+- Defined-benefit and other-long-term employee obligations are independently calculated from dated, evidenced projected benefit cash flows discounted at their cash-flow-specific rates. The resulting present value must reconcile to the actuarially reported obligation before the opening/closing obligation and plan-asset roll-forwards can be accepted. Long-dated termination benefits require an evidenced discount rate; multi-employer deficit-funding obligations are included in expense and liability.
+- IFRS 18 comparative category reclassification from investing/financing to operating now requires an effective-dated, independently approved main-business-activity judgement for investing in assets or providing financing to customers. The judgement must cover the full first application period and be referenced by the affected comparative line.
+- Cash Basis IPSAS now has a separate statement-pack execution path for cash receipts/payments, opening-to-closing cash reconciliation, prior-year comparative cash lines, budget-to-actual comparison, third-party payments, external assistance, controlled-entity inclusion/exclusion and restrictions/commitments note schedules. The engine requires reviewed, source-reconciled note evidence and returns incomplete when any schedule fails.
+
+These are still bounded, source-driven execution paths. They do not generate the actuarial projections, establish all controlled-entity judgements, post every transition/grant journal or replace independent technical review. Exact-head CI and external accounting/adoption validation remain release gates.
