@@ -389,6 +389,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         await using var db = await TestDb.CreateAsync();
         var group = await SeedGroupAsync(db, 100m);
         var assetId = Guid.NewGuid();
+        var secondEntityAssetId = Guid.NewGuid();
         await using (var seed = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
         {
             var assetAccount = new GlAccount
@@ -449,6 +450,42 @@ public sealed class ConsolidationIntercompanyIntegrationTests
                 });
             await seed.SaveChangesAsync();
         }
+        await using (var secondEntity = db.NewContext(group.CompanyBId, tenantId: group.TenantId))
+        {
+            var assetAccount = new GlAccount
+            {
+                CompanyId = group.CompanyBId, Code = "PPE-ASSET", Name = "PPE asset",
+                Type = GlAccountType.Asset, Currency = "USD"
+            };
+            var depreciationExpense = new GlAccount
+            {
+                CompanyId = group.CompanyBId, Code = "PPE-DEP-EXP", Name = "Depreciation expense",
+                Type = GlAccountType.Expense, Currency = "USD"
+            };
+            var accumulatedDepreciation = new GlAccount
+            {
+                CompanyId = group.CompanyBId, Code = "PPE-ACC-DEP", Name = "Accumulated depreciation",
+                Type = GlAccountType.Asset, Currency = "USD"
+            };
+            secondEntity.GlAccounts.AddRange(assetAccount, depreciationExpense, accumulatedDepreciation);
+            var category = new AssetCategory
+            {
+                CompanyId = group.CompanyBId, Name = "PPE test category",
+                AssetAccountId = assetAccount.Id,
+                DepreciationExpenseAccountId = depreciationExpense.Id,
+                AccumulatedDepreciationAccountId = accumulatedDepreciation.Id
+            };
+            secondEntity.AssetCategories.Add(category);
+            secondEntity.FixedAssets.Add(new FixedAsset
+            {
+                Id = secondEntityAssetId, CompanyId = group.CompanyBId, AssetNo = "PPE-PERIOD-002",
+                Name = "Shared group asset caption", CategoryId = category.Id,
+                AcquisitionDate = new DateTime(2025, 1, 1), AcquisitionCost = 2000m,
+                DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 120,
+                CurrentNbv = 2000m, Status = AssetStatus.Active
+            });
+            await secondEntity.SaveChangesAsync();
+        }
 
         await using var ctx = db.NewContext(group.ParentId, tenantId: group.TenantId);
         var consolidation = new ConsolidationService(ctx, new ReportingService(ctx), new GroupScopeService(ctx));
@@ -479,6 +516,12 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             x => x.Schedule == "PPE depreciation movement" &&
                 x.Description == assetId.ToString());
         Assert.Equal(depreciation.Sum(x => x.PresentationAmount), consolidatedDepreciation.PresentationAmount);
+
+        var consolidatedClosingPpe = Assert.Single(pack.Notes.ConsolidatedAmounts,
+            x => x.Schedule == "Property, plant and equipment closing carrying amount" &&
+                x.Description == "Shared group asset caption");
+        Assert.Equal(1, consolidatedClosingPpe.ContributingEntityCount);
+        Assert.Equal(2000m, consolidatedClosingPpe.PresentationAmount);
     }
 
     [PostgresFact]
