@@ -1224,8 +1224,15 @@ namespace ApexERP.Application.Services
                     var fundCentreIds = await _db.FundCentres.AsNoTracking()
                         .Where(x => x.CompanyId == companyId)
                         .Select(x => x.Id).ToListAsync(ct);
+                    var approvedBudgetVersionIds = await _db.PublicSectorBudgetVersions.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId &&
+                            x.Status == PublicSectorBudgetVersionStatus.Approved &&
+                            x.PeriodStart < endExclusive)
+                        .Select(x => x.Id).ToListAsync(ct);
                     var budgetAccountIds = await _db.PublicSectorBudgetVersionLines.AsNoTracking()
-                        .Where(x => x.CompanyId == companyId && fundCentreIds.Contains(x.FundCentreId))
+                        .Where(x => x.CompanyId == companyId &&
+                            approvedBudgetVersionIds.Contains(x.BudgetVersionId) &&
+                            fundCentreIds.Contains(x.FundCentreId))
                         .Select(x => x.GlAccountId).Distinct().ToListAsync(ct);
                     var taggedLines = await (from line in _db.JournalLines.AsNoTracking()
                         join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
@@ -1235,6 +1242,13 @@ namespace ApexERP.Application.Services
                         select new { line.FundCentreId, line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
                     var accountIds = budgetAccountIds.Concat(taggedLines.Select(x => x.GlAccountId))
                         .Distinct().ToList();
+                    var validPublicSectorAccounts = accountIds.Count == 0
+                        ? new List<Guid>()
+                        : await _db.GlAccounts.AsNoTracking().Where(x =>
+                            x.CompanyId == companyId && x.IsActive && x.IsPostable &&
+                            accountIds.Contains(x.Id)).Select(x => x.Id).ToListAsync(ct);
+                    var invalidPublicSectorAccountAttribution =
+                        validPublicSectorAccounts.Count != accountIds.Count;
                     var unpostedFundActivity = await (from line in _db.JournalLines.AsNoTracking()
                         join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
                         where line.FundCentreId.HasValue && fundCentreIds.Contains(line.FundCentreId.Value) &&
@@ -1442,8 +1456,9 @@ namespace ApexERP.Application.Services
                     var invalidFundAttribution = taggedLines.Any(x =>
                         !x.FundCentreId.HasValue || !validFundCentreIds.Contains(x.FundCentreId.Value));
                     sub = taggedLines.Sum(x => x.BaseDebit - x.BaseCredit);
-                    gl = await GlDebitBalanceAsync(companyId, accountIds, asOf, ct);
+                    gl = await GlDebitBalanceAsync(companyId, validPublicSectorAccounts, asOf, ct);
                     hasBlockingExceptions = hasBlockingExceptions || unpostedFundActivity || invalidFundAttribution ||
+                        invalidPublicSectorAccountAttribution ||
                         (fundCentreIds.Count > 0 && taggedLines.Count == 0 && budgetAccountIds.Count > 0);
                     basis = "Appropriation/fund-centre expenditure is reconstructed from fund-centre-tagged posted/reversed GL lines and compared with complete same-company GL balances on approved budget accounts. Active procurement commitments are independently checked against append-only ledger closing balances, realised movements, same-company purchase-order/fund-centre links and posted AP invoice journals with one-to-one realisation evidence; encumbrances are not misrepresented as GAAP GL liabilities. Untagged/manual movements, unposted activity, invalid fund references and broken commitment evidence block sign-off.";
                     if (commitments.Count > 0)
@@ -1452,6 +1467,8 @@ namespace ApexERP.Application.Services
                         basis += " Unposted fund-centre journal activity exists.";
                     if (invalidFundAttribution)
                         basis += " Fund-centre journal attribution does not resolve to a fund centre owned by this company.";
+                    if (invalidPublicSectorAccountAttribution)
+                        basis += " One or more approved budget or fund-tagged journal accounts are inactive, non-postable, or not owned by this company.";
                     break;
                 }
                 case "Bank":
