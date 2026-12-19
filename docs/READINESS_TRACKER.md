@@ -1897,3 +1897,13 @@ Management performance reporting now preserves every calendar month in the selec
 - Corrected tax bridge component eligibility to apply posted invoice reversals by their effective journal date, not merely by the source journal's current `Reversed` status.
 - Added PostgreSQL acceptance for a VAT-bearing AR invoice reversal, zero net tax subledger/GL balance at the reversal date, and preservation of the pre-reversal as-of balance.
 - Pending exact-head CI verification.
+
+
+## Reporting & BI multi-workstream increment — 19 December 2026
+
+- Framework disclosures: explicit framework-specific group checklist schedules added for IFRS, IFRS for SMEs, US GAAP and accrual IPSAS; cross-framework treatment-code and not-yet-effective policy negative tests added. Applicability still requires the legal entity's approved framework profile and materiality assessment.
+- Payroll bridge: exact original/reversal journal matching added, with reversal-date-aware as-of statutory liability reconstruction and PostgreSQL acceptance for pre/post reversal periods.
+- Management analytics: integrated dashboard API added for comparative ledger performance, operational KPIs, data coverage, scenario analysis, optional approved public-sector budget and dimension drill-through.
+- Project/WIP, grant and public-sector bridges already contain source-link, exact payroll allocation, WIP exception, grant reversal and commitment-ledger sequence controls; these remain subject to exact-head regression verification.
+- Consolidation retains translation and intercompany elimination exception controls; group qualitative disclosure completeness now surfaces framework-specific applicability rather than hiding it under generic notes.
+- Final acceptance remains pending: exact-head CI, migration drift/clean install/hardening, browser acceptance, tenant/permission isolation, recovery evidence and independent accounting review.
