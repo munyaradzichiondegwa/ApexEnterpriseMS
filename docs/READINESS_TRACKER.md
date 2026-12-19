@@ -1969,3 +1969,8 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Added AP/AR as-of acceptance for both source-invoice reversals and settlement reversals, validating pre- and post-effective-date subledger-to-GL balances.
 - Added exact source journal IDs to each monthly dimensional drill-down aggregate and assertions for segment/project drill-through.
 - Management account actuals also carry source journal IDs at aggregate and monthly levels. All of these additions remain unaccepted until exact-head backend/PostgreSQL, migration/hardening, frontend and browser jobs complete successfully.
+
+
+### Consolidated intercompany note provenance — implementation; verification pending — 19 December 2026
+- Group note disclosures now include source/mirror journal IDs and expected-company evidence statuses. Invalid or missing journal links become blocking note exceptions.
+- Added PostgreSQL acceptance for a matched source/mirror transaction. Await exact-head backend/PostgreSQL, migration/hardening and frontend/browser verification.
