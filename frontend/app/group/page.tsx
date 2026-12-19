@@ -12,7 +12,7 @@ const defaultPeriodEnd = dateInput(new Date(Date.UTC(todayUtc.getUTCFullYear(), 
 const defaultComparativeEnd = dateInput(new Date(Date.UTC(todayUtc.getUTCFullYear() - 1, todayUtc.getUTCMonth() + 1, 0)));
 
 export default function GroupPage() {
-  const [tab, setTab] = useState<"structure" | "intercompany" | "consolidated">("structure");
+  const [tab, setTab] = useState<"structure" | "intercompany" | "consolidated" | "accounting-policies">("structure");
   const { user, can } = useAuth();
   const [companies, setCompanies] = useState<any[]>([]);
   const [reconciliation, setReconciliation] = useState<any[]>([]);
@@ -26,6 +26,10 @@ export default function GroupPage() {
   const [sealedGroupSnapshotHash, setSealedGroupSnapshotHash] = useState<string | null>(null);
   const [groupIssuance, setGroupIssuance] = useState<any>(null);
   const [groupIssuanceNote, setGroupIssuanceNote] = useState("");
+  const [groupPolicyConsistency, setGroupPolicyConsistency] = useState<any>(null);
+  const [policyFramework, setPolicyFramework] = useState("IFRS");
+  const [policyJurisdiction, setPolicyJurisdiction] = useState("");
+  const [policyAsOf, setPolicyAsOf] = useState(defaultPeriodEnd);
   const [comparativeConsolidatedIncome, setComparativeConsolidatedIncome] = useState<any>(null);
   const [incomeFrom, setIncomeFrom] = useState(defaultPeriodStart);
   const [incomeTo, setIncomeTo] = useState(defaultPeriodEnd);
@@ -71,6 +75,27 @@ export default function GroupPage() {
   async function loadReconciliation() {
     try { setReconciliation((await api.get("/group/intercompany/reconciliation")).data); } catch (err) { setError(extractErrorMessage(err)); }
   }
+  async function loadGroupPolicyConsistency() {
+    try {
+      setError(null);
+      let jurisdiction = policyJurisdiction.trim().toUpperCase();
+      let framework = policyFramework;
+      if (!jurisdiction) {
+        const context = await api.get("/reports/context?asOf=" + policyAsOf);
+        jurisdiction = String(context.data.jurisdictionCode ?? "").toUpperCase();
+        framework = String(context.data.reportingFramework ?? framework);
+        if (jurisdiction) setPolicyJurisdiction(jurisdiction);
+        if (framework && framework !== "Not configured") setPolicyFramework(framework);
+      }
+      if (!/^[A-Z]{2}$/.test(jurisdiction)) {
+        setError("Configure or enter the group's two-letter jurisdiction code before comparing accounting policies.");
+        return;
+      }
+      const query = new URLSearchParams({ jurisdictionCode: jurisdiction, frameworkCode: framework, asOfDate: policyAsOf });
+      setGroupPolicyConsistency((await api.get("/reports/group/accounting-policy-consistency?" + query.toString())).data);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
 
   async function loadConsolidated(companyId: string) {
     try {
@@ -266,8 +291,65 @@ export default function GroupPage() {
         <button className={tab === "structure" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("structure")}>Group Structure</button>
         <button className={tab === "intercompany" ? "btn-primary" : "btn-secondary"} onClick={() => { setTab("intercompany"); loadReconciliation(); }}>Inter-Company</button>
         <button className={tab === "consolidated" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("consolidated")}>Consolidated Statements</button>
+        {can("group.consolidation.read") && <button className={tab === "accounting-policies" ? "btn-primary" : "btn-secondary"} onClick={() => { setTab("accounting-policies"); setGroupPolicyConsistency(null); }}>Accounting Policy Consistency</button>}
       </div>
 
+
+      {tab === "accounting-policies" && can("group.consolidation.read") && (
+        <div className="space-y-4">
+          <div className="card">
+            <h2 className="font-semibold mb-2">Group accounting-policy consistency</h2>
+            <p className="text-sm text-slate-600 mb-3">Compare the root company and active subsidiaries' effective published policies. Differences remain visible; no subsidiary policy is overwritten or automatically harmonised.</p>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+              <label className="text-xs text-slate-600">Framework
+                <select className="input-base mt-1 w-full" value={policyFramework} onChange={e => setPolicyFramework(e.target.value)}>
+                  <option value="IFRS">IFRS</option><option value="IFRS_FOR_SME">IFRS for SMEs</option>
+                  <option value="US_GAAP">US GAAP</option><option value="IPSAS_ACCRUAL">IPSAS (accrual)</option>
+                </select>
+              </label>
+              <label className="text-xs text-slate-600">Jurisdiction (ISO alpha-2)
+                <input className="input-base mt-1 w-full" maxLength={2} value={policyJurisdiction} onChange={e => setPolicyJurisdiction(e.target.value.toUpperCase())} placeholder="e.g. ZW" />
+              </label>
+              <label className="text-xs text-slate-600">Effective date
+                <input className="input-base mt-1 w-full" type="date" value={policyAsOf} onChange={e => setPolicyAsOf(e.target.value)} />
+              </label>
+              <button className="btn-primary" onClick={() => void loadGroupPolicyConsistency()}>Compare group policies</button>
+            </div>
+          </div>
+          {groupPolicyConsistency && (
+            <div className="card overflow-x-auto">
+              <div className="flex flex-wrap gap-3 items-center justify-between mb-3">
+                <div>
+                  <h3 className="font-semibold">Policy comparison · {groupPolicyConsistency.frameworkCode} · {groupPolicyConsistency.jurisdictionCode} · {String(groupPolicyConsistency.asOfDate).slice(0, 10)}</h3>
+                  <p className="text-xs text-slate-500">{groupPolicyConsistency.companyCount} active group entities assessed</p>
+                </div>
+                <div className="flex gap-2 text-xs font-semibold">
+                  <span className={groupPolicyConsistency.policyConfigurationComplete ? "text-emerald-700" : "text-amber-700"}>{groupPolicyConsistency.policyConfigurationComplete ? "Configuration complete" : "Missing policy configuration"}</span>
+                  <span className={groupPolicyConsistency.policiesConsistent ? "text-emerald-700" : "text-amber-700"}>{groupPolicyConsistency.policiesConsistent ? "Policies aligned" : "Differences require review"}</span>
+                </div>
+              </div>
+              <table className="table-base">
+                <thead><tr><th>Policy topic</th><th>Group status</th><th>Entity-level policy decisions</th></tr></thead>
+                <tbody>{groupPolicyConsistency.topics.map((topic: any) => (
+                  <tr key={topic.topicCode}>
+                    <td><strong>{topic.topicName}</strong><div className="text-xs text-slate-500">{topic.topicCode}</div></td>
+                    <td>{topic.consistent ? "Aligned" : topic.complete ? "Policy divergence" : "Incomplete"}</td>
+                    <td><div className="space-y-1">{topic.companies.map((company: any) => (
+                      <div key={company.companyId} className="text-xs">
+                        <strong>{companies.find((item: any) => item.id === company.companyId)?.name ?? company.companyId.slice(0, 8)}</strong>
+                        {" · "}{company.status}
+                        {company.standardReference ? " · " + company.standardReference + " · v" + company.version : ""}
+                        {company.localPronouncementReference ? " · " + company.localPronouncementReference : ""}
+                      </div>
+                    ))}</div></td>
+                  </tr>
+                ))}</tbody>
+              </table>
+              <p className="text-xs text-slate-500 mt-3">{groupPolicyConsistency.complianceBoundary}</p>
+            </div>
+          )}
+        </div>
+      )}
       {tab === "structure" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 card overflow-x-auto">
