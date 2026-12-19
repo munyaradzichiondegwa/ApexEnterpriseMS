@@ -878,3 +878,13 @@ The previous exact-head run #50479984443 remains historical evidence only: 956/9
 - Management scenario analytics now emits a continuous three-calendar-month actuals series. A month with no posted activity is returned with zero revenue, expense and result instead of disappearing from trend output. PostgreSQL acceptance covers this zero-activity month while preserving the actuals baseline and scenario calculations.
 - Exact-head verification for the current branch head is queued; neither new acceptance test is marked passed until backend/PostgreSQL, migration/hardening and frontend/browser jobs complete successfully.
 - Framework-specific executable recognition/measurement and disclosure schedules, full source-to-ledger lifecycle coverage, consolidated framework-specific presentation and independent accounting review remain open. PR #141 remains unmerged; no deployment is claimed.
+
+
+## Management dashboard budget and project drill-through increment — 19 December 2026
+
+- The integrated management dashboard now accepts one explicit approved budget scope: a public-sector financial year, a grant, or a project. Multiple simultaneous scopes and empty identifiers are rejected rather than combining unlike budget bases.
+- A selected grant is returned as a period-aligned grant budget versus posted grant-tagged GL actual report for the dashboard's selected period. Annual grant budgets are not prorated into partial periods; incomplete monthly coverage and actual-only combinations remain visible as comparability limitations.
+- A selected project returns its project GL bridge, preserving posted expense, direct project attribution, exclusive legacy cost-centre treatment, and approved timesheet billable value as distinct measures. The bridge does not mislabel billable value as payroll cost or ledger actual.
+- Project is now an executable reporting dimension for direct journal-line drill-through. The project must belong to the authenticated legal company; only posted/reversed same-company journals and same-company GL accounts are included, and untagged activity is not inferred into project totals.
+- Added PostgreSQL service acceptance for direct project attribution, exclusion of untagged and other-company activity, and rejection of cross-company project IDs. Authenticated dashboard acceptance now checks project/grant drill-through metadata and rejects conflicting budget selectors.
+- Exact-head backend/PostgreSQL, frontend and migration verification remain pending for these latest changes. No merge, accounting-compliance certification or production release is claimed.
