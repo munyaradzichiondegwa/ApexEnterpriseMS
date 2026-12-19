@@ -56,12 +56,17 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
         Assert.Equal(1200m, result.ActualOperatingExpense);
         Assert.Equal(2000m / 3m, result.AverageMonthlyRevenue);
         Assert.Equal(400m, result.AverageMonthlyOperatingExpense);
+        Assert.Equal("company-wide", result.ActualsScope);
         var growth = result.Scenarios.Single(x => x.Name == "Growth");
         Assert.Equal(733.33m, growth.Months[0].ProjectedRevenue);
         Assert.Equal(420m, growth.Months[0].ProjectedOperatingExpense);
         Assert.Equal(806.67m, growth.Months[1].ProjectedRevenue);
         Assert.Equal(441m, growth.Months[1].ProjectedOperatingExpense);
         Assert.Equal(679m, growth.TotalProjectedOperatingResult);
+        Assert.Equal(growth.TotalProjectedRevenue, growth.AccountProjections
+            .Where(x => x.AccountType == GlAccountType.Income.ToString()).Sum(x => x.ProjectedAmount));
+        Assert.Equal(growth.TotalProjectedOperatingExpense, growth.AccountProjections
+            .Where(x => x.AccountType == GlAccountType.Expense.ToString()).Sum(x => x.ProjectedAmount));
         Assert.Equal(3, result.MonthlyActuals.Count);
         Assert.Equal(new DateTime(2026, 11, 1), result.MonthlyActuals[1].PeriodStart);
         Assert.Equal(0m, result.MonthlyActuals[1].Revenue);
