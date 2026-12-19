@@ -700,3 +700,7 @@ The authenticated group report issuance test's final backend failure was traced 
 
 ### 18 December 2026 — framework policy coverage test status correction
 The latest authenticated reporting test run reached the policy coverage stage after the maker-checker fixture correction. Its final failure was a stale status-string expectation: current service output is “Policy configured — executable accounting treatment not yet linked”, while the test still expected a prior label. The test expectation has been aligned to the live service contract. Coverage completeness and engine-completeness assertions remain false, so no framework certification is implied. Exact-head CI remains required.
+
+
+### 19 December 2026 — AP reversal and procurement certification consistency
+A further AP reversal control was identified during cross-module review: an unpaid posted invoice may already be referenced by an append-only certified procurement payment milestone. Reversing such an invoice without withdrawing the certification would leave procurement evidence inconsistent with AP/GL. PR #142 now checks the procurement lifecycle certification events for the invoice's purchase order and blocks reversal where a certification exists. There is no certification-withdrawal workflow in this increment; the control therefore fails closed and requires an independently authorised withdrawal process before reversal. This is not a claim that procurement certification withdrawal is complete. Exact-head CI and dedicated regression coverage remain required.
