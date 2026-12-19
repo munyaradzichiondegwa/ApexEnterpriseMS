@@ -212,6 +212,17 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Grant_bridge_rejects_expenditure_journals_without_the_exact_linked_AP_invoice()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedGrantJournalChainAsync(db, corruptReversal: false, missingApInvoice: true);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "Grant", new DateTime(2026, 1, 31), scenario.ActorId);
+        Assert.Equal("Unreconciled", result.Status);
+    }
+
+    [PostgresFact]
     public async Task Grant_bridge_rejects_a_reversal_that_does_not_exactly_offset_its_original_journal()
     {
         await using var db = await TestDb.CreateAsync();
@@ -310,10 +321,11 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     }
 
     private static async Task<(Guid TenantId, Guid CompanyId, Guid ActorId)> SeedGrantJournalChainAsync(
-        TestDb db, bool corruptReversal)
+        TestDb db, bool corruptReversal, bool missingApInvoice = false)
     {
         var tenantId = Guid.NewGuid(); var companyId = Guid.NewGuid(); var actorId = Guid.NewGuid();
-        var donorId = Guid.NewGuid(); var grantId = Guid.NewGuid();
+        var donorId = Guid.NewGuid(); var grantId = Guid.NewGuid(); var supplierId = Guid.NewGuid();
+        var apInvoiceId = Guid.NewGuid(); var apExpenseJournalId = Guid.NewGuid();
         var bankId = Guid.NewGuid(); var expenseId = Guid.NewGuid();
         var payableId = Guid.NewGuid(); var incomeId = Guid.NewGuid();
         var originalId = Guid.NewGuid(); var reversalId = Guid.NewGuid();
@@ -323,6 +335,8 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
         seed.Customers.Add(new Customer { Id = donorId, CompanyId = companyId, Code = "DONOR-RECON",
             Name = "Donor", Currency = "USD", IsActive = true });
+        seed.Suppliers.Add(new Supplier { Id = supplierId, CompanyId = companyId, Code = "SUP-RECON",
+            Name = "Grant supplier", Currency = "USD", IsActive = true });
         seed.Grants.Add(new Grant { Id = grantId, CompanyId = companyId, GrantNo = "GR-RECON",
             Title = "Grant journal chain", DonorCustomerId = donorId, AwardAmount = 1000m,
             Currency = "USD", StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31),
@@ -354,10 +368,23 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         };
         seed.JournalEntries.AddRange(
             MakeJournal("GRANT-RECEIPT", "GRANT-RECEIPT-001", JournalStatus.Posted, bankId, payableId, 100m),
-            MakeJournal("GRANT-EXPENDITURE", "GRANT-EXPENDITURE-001", JournalStatus.Posted, expenseId, payableId, 50m),
             MakeJournal("GRANT-RECOVERY", $"GRANT-RECOVERY-{grantId:N}-202601", JournalStatus.Posted, expenseId, incomeId, 5m),
             MakeJournal("GRANT-ORIGINAL-REVERSAL", "GRANT-EXPENDITURE-REVERSAL", JournalStatus.Reversed,
                 expenseId, payableId, 10m));
+        var apExpense = MakeJournal("GRANT-EXPENDITURE", $"AP:INV-GRANT-001:{apInvoiceId:D}",
+            JournalStatus.Posted, expenseId, payableId, 50m);
+        apExpense.Id = apExpenseJournalId;
+        apExpense.Source = JournalSource.AP;
+        seed.JournalEntries.Add(apExpense);
+        if (!missingApInvoice)
+            seed.ApInvoices.Add(new ApInvoice
+            {
+                Id = apInvoiceId, CompanyId = companyId, SupplierId = supplierId,
+                InvoiceNo = "INV-GRANT-001", InvoiceDate = new DateTime(2026, 1, 15),
+                DueDate = new DateTime(2026, 2, 14), Currency = "USD", ExchangeRate = 1m,
+                Subtotal = 50m, VatAmount = 0m, WhtAmount = 0m, Total = 50m, Outstanding = 50m,
+                Status = InvoiceStatus.Posted, JournalEntryId = apExpenseJournalId, GrantId = grantId
+            });
         var original = await seed.JournalEntries.SingleAsync(x => x.EntryNo == "GRANT-ORIGINAL-REVERSAL");
         seed.JournalEntries.Add(MakeJournal("GRANT-REVERSAL", "GRANT-EXPENDITURE-REVERSAL",
             JournalStatus.Posted, payableId, expenseId, corruptReversal ? 9m : 10m, original.Id));
