@@ -911,3 +911,11 @@ The previous exact-head run #50479984443 remains historical evidence only: 956/9
 - These source and acceptance changes are on PR #141, current head 83577208265faabe907ac14fa97ed8f39baefc99.
 - Workflow 50491030459 is pending for this exact head. The earlier run on b3da3816 was superseded by the additional tax negative-case test and does not verify this commit.
 - No exact-head pass, merge or production deployment is claimed. Continue to require backend/PostgreSQL, frontend/browser and migration/hardening success before release consideration. Framework-by-framework accounting and disclosure completeness, remaining source-to-ledger lifecycle acceptance, independent accounting review and production release evidence remain separate open gates.
+
+
+## AP tax source-journal component validation — 19 December 2026
+
+- VAT returns and WHT reports now accept AP invoice movements only when the immutable invoice VAT/WHT amounts reconcile to the exact same-company posted AP source journal tax-control lines.
+- VAT input evidence requires the recorded VAT input account to be a same-company asset account, positive debit-only tax lines, matching invoice currency and exchange rate, matching base-currency values, and a summed debit equal to the invoice VAT amount.
+- WHT evidence requires the recorded WHT payable account to be a same-company liability account and exactly one credit line equal to the invoice WHT amount, with matching currency, rate and base value.
+- Added a balanced-but-misclassified source journal regression whose VAT control debit is one unit below the invoice VAT amount; it must not inflate the VAT return. Exact-head CI remains pending.
