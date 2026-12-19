@@ -400,4 +400,49 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         Assert.DoesNotContain(pack.Notes.TranslatedAmounts, x => x.Description == "AGEING-NO-JOURNAL");
         Assert.False(pack.Reconciliation.IsComplete);
     }
+    [PostgresFact]
+    public async Task Group_notes_reject_allocations_without_posted_receipt_evidence()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m);
+        await using (var seed = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
+        {
+            var journal = await seed.JournalEntries.SingleAsync(j => j.EntryNo == "JE-IC-SELL");
+            var customer = new Customer { CompanyId = group.CompanyAId, Code = "ALLOC-CUST", Name = "Allocation customer", Currency = "USD" };
+            var invoice = new ArInvoice
+            {
+                CompanyId = group.CompanyAId, CustomerId = customer.Id, InvoiceNo = "ALLOC-INVOICE",
+                InvoiceDate = new DateTime(2026, 1, 10), DueDate = new DateTime(2026, 1, 31),
+                Currency = "USD", Status = InvoiceStatus.Posted, Subtotal = 100m, Total = 100m,
+                Outstanding = 100m, JournalEntryId = journal.Id
+            };
+            var receipt = new ArReceipt
+            {
+                CompanyId = group.CompanyAId, CustomerId = customer.Id, ReceiptNo = "UNPOSTED-RECEIPT",
+                ReceiptDate = new DateTime(2026, 1, 20), Currency = "USD", Amount = 10m
+            };
+            seed.Customers.Add(customer);
+            seed.ArInvoices.Add(invoice);
+            seed.ArReceipts.Add(receipt);
+            seed.ArReceiptAllocations.Add(new ArReceiptAllocation
+            {
+                ArReceiptId = receipt.Id, ArInvoiceId = invoice.Id, AmountApplied = 10m
+            });
+            seed.GlAccounts.Add(new GlAccount
+            {
+                CompanyId = group.CompanyAId, Code = "BANK-ALLOC", Name = "Bank",
+                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true
+            });
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var consolidation = new ConsolidationService(ctx, new ReportingService(ctx), new GroupScopeService(ctx));
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        var notes = new NotesToFinancialStatementsService(ctx, new ArService(ctx, gl), new ApService(ctx, gl));
+        var service = new GroupFinancialStatementPackService(ctx, consolidation, new GroupCashFlowStatementService(ctx, consolidation), notes);
+        var pack = await service.GetStatementPackAsync(group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+        Assert.Contains(pack.Notes.TranslationExceptions, x => x.Contains("ALLOC-INVOICE") && x.Contains("posted receipt journal"));
+        Assert.DoesNotContain(pack.Notes.TranslatedAmounts, x => x.Description == "ALLOC-INVOICE");
+        Assert.False(pack.Reconciliation.IsComplete);
+    }
 }
