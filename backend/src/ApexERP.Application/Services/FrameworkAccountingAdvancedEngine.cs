@@ -171,6 +171,12 @@ public static class FrameworkAccountingAdvancedEngine
             throw new InvalidOperationException("Grant cash receipts/disbursements require source evidence and reconciliation to posted cash/receivable/payable GL entries.");
         var role = x.Role.Trim().ToLowerInvariant();
         var nature = x.GrantNature.Trim().ToLowerInvariant();
+        if (framework == "IPSAS_ACCRUAL" &&
+            ((role == "recipient" && rule.ExecutableTreatmentCode != "ipsas.grants.ipsas47-recipient") ||
+             (role == "provider" && rule.ExecutableTreatmentCode != "ipsas.transfers.ipsas48-provider")))
+            throw new InvalidOperationException("IPSAS recipient revenue must use IPSAS 47 and transfer-provider expense must use IPSAS 48; these roles cannot share a treatment code.");
+        if (framework is "IFRS" or "IFRS_FOR_SME" or "US_GAAP" && role != "recipient")
+            throw new InvalidOperationException("The selected grant treatment code is a recipient-side treatment; provider-side transfers require a separately applicable standard.");
         decimal recognised = 0, carrying = 0, equity = 0;
         var exceptions = new List<string>();
         var presentation = "";
