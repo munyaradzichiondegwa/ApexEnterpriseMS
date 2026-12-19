@@ -969,11 +969,13 @@ public sealed class GroupFinancialStatementPackService
                         -asset.AcquisitionCost, "PPE disposals at historical cost", asset.Name,
                         "Historical acquisition-date rate");
             }
-            foreach (var revaluation in revaluations.Where(x => x.RevaluationDate >= periodStart.Date))
+            foreach (var revaluation in revaluations.Where(x =>
+                x.RevaluationDate.Date >= periodStart.Date && x.RevaluationDate.Date <= periodEnd.Date))
                 TryTranslate(company.Id, company.Name, functionalCurrency, revaluation.RevaluationDate,
                     revaluation.SurplusAmount, "PPE revaluation movement", revaluation.FixedAssetId.ToString(),
                     "Revaluation measurement-date rate");
-            foreach (var charge in depreciation.Where(x => x.PeriodDate >= periodStart.Date))
+            foreach (var charge in depreciation.Where(x =>
+                x.PeriodDate.Date >= periodStart.Date && x.PeriodDate.Date <= periodEnd.Date))
                 TryTranslate(company.Id, company.Name, functionalCurrency, charge.PeriodDate,
                     charge.Amount, "PPE depreciation movement", charge.FixedAssetId.ToString(),
                     "Depreciation transaction-date rate");
