@@ -460,21 +460,24 @@ public static class FrameworkAccountingAdvancedEngine
                     ? "Remaining refundable advance liability after repayment"
                     : "Contribution reversal expense where repayment exceeds refundable advances";
             }
-            else if (conditional && x.DonorRestrictionOnly)
-                exceptions.Add("Donor restriction is not itself a substantive condition; assess the barrier and right-of-return/release separately.");
-            else if (conditional && !x.ConditionsSatisfied)
-            {
-                recognised = 0;
-                carrying = x.DeferredIncomeOpening + x.CashReceived;
-                basis = "Conditional contribution: defer recognition until the substantive barrier is substantially met; cash received in advance is a refundable advance liability.";
-                presentation = "Refundable advance / conditional contribution liability";
-            }
             else
             {
-                recognised = x.DeferredIncomeOpening + (x.CashReceived > 0 ? x.CashReceived : x.AwardAmount);
-                carrying = 0;
-                basis = "Unconditional contribution recognised when received or when an unconditional promise is made; donor restrictions affect classification and release, not whether a condition exists.";
-                presentation = "Contribution revenue, classified with donor restrictions as applicable";
+                if (conditional && x.DonorRestrictionOnly)
+                    exceptions.Add("Donor restriction is not itself a substantive condition; assess the barrier and right-of-return/release separately.");
+                if (conditional && !x.ConditionsSatisfied)
+                {
+                    recognised = 0;
+                    carrying = x.DeferredIncomeOpening + x.CashReceived;
+                    basis = "Conditional contribution: defer recognition until the substantive barrier is substantially met; cash received in advance is a refundable advance liability.";
+                    presentation = "Refundable advance / conditional contribution liability";
+                }
+                else
+                {
+                    recognised = x.DeferredIncomeOpening + (x.CashReceived > 0 ? x.CashReceived : x.AwardAmount);
+                    carrying = 0;
+                    basis = "Unconditional contribution recognised when received or when an unconditional promise is made; donor restrictions affect classification and release, not whether a condition exists.";
+                    presentation = "Contribution revenue, classified with donor restrictions as applicable";
+                }
             }
         }
         else if (framework == "IFRS" || framework == "IFRS_FOR_SME")
