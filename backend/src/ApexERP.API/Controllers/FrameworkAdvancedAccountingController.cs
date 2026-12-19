@@ -39,6 +39,9 @@ public sealed class FrameworkAdvancedAccountingController : ApiControllerBase
                 "first-time-adoption" => request.Input.Deserialize<FirstTimeAdoptionInput>()!,
                 "ifrs18-transition" => request.Input.Deserialize<Ifrs18TransitionInput>()!,
                 "presentation" or "notes-disclosures" or "public-sector-statements" => request.Input.Deserialize<FrameworkStatementPackInput>()!,
+                "cash-basis-recognition" or "cash-flows" or "controlled-entities" or "third-party-payments" or "disclosures"
+                    when request.FrameworkCode.Trim().ToUpperInvariant() == "IPSAS_CASH" =>
+                        request.Input.Deserialize<IpsasCashBasisStatementPackInput>()!,
                 _ => throw new InvalidOperationException("No advanced input contract is registered for this topic.")
             };
         }
