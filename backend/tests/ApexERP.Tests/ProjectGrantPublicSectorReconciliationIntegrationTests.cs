@@ -162,6 +162,21 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Project_bridge_records_missing_WIP_configuration_as_a_blocking_reconciliation_exception()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedProjectPayrollAllocationAsync(
+            db, JournalSource.Payroll, duplicate: false, missingWipConfiguration: true);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "Project", new DateTime(2026, 12, 31), scenario.ActorId);
+
+        Assert.Equal("Unreconciled", result.Status);
+        Assert.Contains("WIP asset account", result.Explanation, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("WIP/configuration exceptions", result.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
     public async Task Project_bridge_accepts_the_exact_original_posted_payroll_allocation_journal()
     {
         await using var db = await TestDb.CreateAsync();
@@ -266,7 +281,7 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     }
 
     private static async Task<(Guid TenantId, Guid CompanyId, Guid ActorId)> SeedProjectPayrollAllocationAsync(
-        TestDb db, JournalSource source, bool duplicate)
+        TestDb db, JournalSource source, bool duplicate, bool missingWipConfiguration = false)
     {
         var tenantId = Guid.NewGuid(); var companyId = Guid.NewGuid(); var actorId = Guid.NewGuid();
         var roleId = Guid.NewGuid(); var projectId = Guid.NewGuid(); var employeeId = Guid.NewGuid();
@@ -298,8 +313,9 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
                 Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
             new GlAccount { Id = salaryId, CompanyId = companyId, Code = "6100", Name = "Salary expense",
                 Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
-        seed.CompanySettings.Add(new CompanySetting { CompanyId = companyId,
-            Key = "inventory.accounting.wipAccountId", Value = wipId.ToString("D") });
+        if (!missingWipConfiguration)
+            seed.CompanySettings.Add(new CompanySetting { CompanyId = companyId,
+                Key = "inventory.accounting.wipAccountId", Value = wipId.ToString("D") });
         void AddAllocation(Guid id, string entryNo) => seed.JournalEntries.Add(new JournalEntry
         {
             Id = id, CompanyId = companyId, PeriodId = periodId, EntryNo = entryNo,
