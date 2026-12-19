@@ -829,3 +829,10 @@ Exact source head `210894d41e9fcc0a56e120b123643b53a230a243` passed [workflow 50
 - Periodised grant budget-versus-actual reporting now excludes year-end transfer journals from posted operating expenditure actuals, preventing retained-earnings/closing transfers from distorting programme expenditure variances.
 - The PostgreSQL acceptance fixture includes a grant-tagged year-end transfer inside the selected dates and asserts it is excluded while ordinary posted grant-tagged journals remain included.
 - Exact-head CI is required; the new regression is not yet accepted as passed.
+
+
+## Tax source-to-ledger reversal timing — 19 December 2026
+
+- Tax invoice-component balances now respect the effective reversal date. A source invoice journal marked `Reversed` remains in the subledger basis until its posted compensating journal falls within the selected as-of period; once the reversal date is reached, the original component is neutralised. The GL side continues to include posted and reversed journal movements, so historical as-of reports do not prematurely erase an invoice that was still outstanding at that date.
+- PostgreSQL acceptance now reverses a VAT-bearing AR invoice, verifies the tax bridge nets to zero at the reversal date, and retains the pre-reversal-period manual control-account difference case.
+- Exact-head backend/PostgreSQL and full pipeline verification are required before this correction is accepted.
