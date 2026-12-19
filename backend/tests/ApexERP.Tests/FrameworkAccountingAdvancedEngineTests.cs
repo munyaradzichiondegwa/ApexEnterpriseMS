@@ -171,7 +171,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         };
         var input = new Ifrs18TransitionInput(new DateTime(2027, 1, 1), new DateTime(2027, 12, 31),
             new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), lines,
-            900m, 900m, true, true, true, true, "SHA256-REPORT", "IFRS18-TRANSITION-APPROVAL");
+            900m, 900m, true, true, true, true, "SHA256-REPORT", "IFRS18-TRANSITION-APPROVAL", Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
         Assert.True(result.Complete);
         Assert.Equal(0m, result.RecognisedAmount);
