@@ -465,6 +465,16 @@ public sealed class FrameworkAccountingTreatmentEngineTests
 
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
+                common with { EmployeeBenefitInterestCost = 70m }));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
+                common with { EmployeeBenefitPlanAssetInterestIncome = 50m }));
+        if (framework == "US_GAAP")
+            Assert.Throws<InvalidOperationException>(() =>
+                FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
+                    common with { EmployeeBenefitExpectedReturnRateEvidenceReference = null }));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
                 common with { EmployeeBenefitActuarialValuationReference = null }));
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
