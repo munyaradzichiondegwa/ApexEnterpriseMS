@@ -191,10 +191,14 @@ public sealed record FrameworkStatementPackInput(
 
 public sealed record IpsasCashBasisThirdPartyPaymentLine(
     string PaymentReference, string PayingEntity, string Recipient, string Purpose,
-    decimal Amount, string EvidenceReference, bool IncludedInStatement);
+    decimal Amount, string EvidenceReference, bool IncludedInStatement,
+    string? InclusionExclusionReason = null);
 public sealed record IpsasCashBasisExternalAssistanceLine(
     string Donor, string AssistanceType, decimal CashReceived, DateTime ReceiptDate,
-    string EvidenceReference, bool Restricted);
+    string EvidenceReference, bool Restricted, string? RestrictionTerms = null);
+public sealed record IpsasCashBasisRestrictionCommitmentLine(
+    string ItemType, string Description, decimal Amount, string Currency,
+    DateTime? ExpectedSettlementDate, string EvidenceReference);
 public sealed record IpsasCashBasisControlledEntityLine(
     string EntityCode, string EntityName, string ControlBasis, bool IncludedInReportingEntity,
     decimal CashReceipts, decimal CashPayments, string EvidenceReference,
@@ -215,7 +219,8 @@ public sealed record IpsasCashBasisStatementPackInput(
     IReadOnlyList<FrameworkDisclosureEvidence>? DisclosureEvidence = null,
     DateTime ComparativePeriodStart = default, DateTime ComparativePeriodEnd = default,
     IReadOnlyList<ComparativeStatementLineInput>? ComparativeLines = null,
-    string? ComparativeSourceFingerprint = null);
+    string? ComparativeSourceFingerprint = null,
+    IReadOnlyList<IpsasCashBasisRestrictionCommitmentLine>? RestrictionsAndCommitments = null);
 
 public sealed record FrameworkAdvancedAccountingResult(
     string FrameworkCode, string TopicCode, string TreatmentCode, DateTime AsOfDate,
@@ -1134,7 +1139,8 @@ public static class FrameworkAccountingAdvancedEngine
                 string.IsNullOrWhiteSpace(payment.PayingEntity) ||
                 string.IsNullOrWhiteSpace(payment.Recipient) ||
                 string.IsNullOrWhiteSpace(payment.Purpose) ||
-                string.IsNullOrWhiteSpace(payment.EvidenceReference)) ||
+                string.IsNullOrWhiteSpace(payment.EvidenceReference) ||
+                (!payment.IncludedInStatement && string.IsNullOrWhiteSpace(payment.InclusionExclusionReason))) ||
             thirdParty.GroupBy(payment => payment.PaymentReference, StringComparer.Ordinal).Any(group => group.Count() > 1))
             exceptions.Add("Third-party payments made on behalf of the reporting entity require complete payor, recipient, purpose, amount and source evidence.");
         var thirdPartyIncluded = thirdParty.Where(payment => payment.IncludedInStatement).Sum(payment => payment.Amount);
@@ -1150,7 +1156,8 @@ public static class FrameworkAccountingAdvancedEngine
         if (!x.ExternalAssistanceDisclosureComplete ||
             assistance.Any(item => item.CashReceived < 0m || item.ReceiptDate.Date < x.PeriodStart.Date ||
                 item.ReceiptDate.Date > x.PeriodEnd.Date || string.IsNullOrWhiteSpace(item.Donor) ||
-                string.IsNullOrWhiteSpace(item.AssistanceType) || string.IsNullOrWhiteSpace(item.EvidenceReference)))
+                string.IsNullOrWhiteSpace(item.AssistanceType) || string.IsNullOrWhiteSpace(item.EvidenceReference) ||
+                (item.Restricted && string.IsNullOrWhiteSpace(item.RestrictionTerms))))
             exceptions.Add("External assistance disclosures require donor, assistance type, reporting-period receipt amount, restrictions and source evidence.");
         if (assistance.Sum(item => item.CashReceived) > 0m)
         {
@@ -1177,6 +1184,19 @@ public static class FrameworkAccountingAdvancedEngine
                 includedControlledEntities.Sum(entity => entity.CashPayments) > x.CashPayments)
                 exceptions.Add("Included controlled-entity cash receipts/payments exceed the consolidated reporting-entity totals.");
         }
+
+        var restrictionsAndCommitments = x.RestrictionsAndCommitments ?? Array.Empty<IpsasCashBasisRestrictionCommitmentLine>();
+        if (restrictionsAndCommitments.Any(item =>
+                item.ItemType is not ("restriction" or "commitment") ||
+                string.IsNullOrWhiteSpace(item.Description) || item.Amount < 0m ||
+                string.IsNullOrWhiteSpace(item.Currency) || item.Currency.Length != 3 ||
+                string.IsNullOrWhiteSpace(item.EvidenceReference) ||
+                item.ItemType == "commitment" && !item.ExpectedSettlementDate.HasValue) ||
+            restrictionsAndCommitments.GroupBy(item => new { item.ItemType, item.Description }, StringComparer.Ordinal)
+                .Any(group => group.Count() > 1))
+            exceptions.Add("Cash-basis restrictions and commitments require unique types/descriptions, non-negative amounts, currency, evidence and settlement dates for commitments.");
+        foreach (var item in restrictionsAndCommitments)
+            if (item.Currency.Length == 3) ValidateCurrency(item.Currency);
 
         var budget = x.BudgetLines ?? Array.Empty<PublicSectorBudgetComparisonLine>();
         if (x.BudgetComparisonRequired)
@@ -1227,7 +1247,8 @@ public static class FrameworkAccountingAdvancedEngine
             if (notApplicable && ((code == "cash-basis-third-party-payments" && thirdParty.Count > 0) ||
                 (code == "cash-basis-external-assistance" && assistance.Count > 0) ||
                 (code == "cash-basis-controlled-entities" && controlled.Count > 0) ||
-                (code == "cash-basis-budget-comparison" && (x.BudgetComparisonRequired || budget.Count > 0))))
+                (code == "cash-basis-budget-comparison" && (x.BudgetComparisonRequired || budget.Count > 0)) ||
+                (code == "cash-basis-restrictions-and-commitments" && restrictionsAndCommitments.Count > 0)))
                 exceptions.Add($"Cash-basis disclosure {code} cannot be marked not applicable when related source transactions or statutory requirements exist.");
         }
         var disclosure = JsonSerializer.Serialize(new
@@ -1237,6 +1258,7 @@ public static class FrameworkAccountingAdvancedEngine
             openingCash = x.OpeningCash, cashReceipts = x.CashReceipts, cashPayments = x.CashPayments,
             closingCash = x.ClosingCash, cashReconciliationEvidenceReference = x.CashReconciliationEvidenceReference,
             thirdPartyPayments = thirdParty, externalAssistance = assistance, controlledEntities = controlled,
+            restrictionsAndCommitments,
             budgetComparison = new { x.BudgetComparisonRequired, lines = budget },
             comparativePeriodStart = x.ComparativePeriodStart, comparativePeriodEnd = x.ComparativePeriodEnd,
             comparativeLines, comparativeSourceFingerprint = x.ComparativeSourceFingerprint,
