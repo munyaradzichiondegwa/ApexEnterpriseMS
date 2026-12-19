@@ -2023,8 +2023,6 @@ namespace ApexERP.Application.Services
                             string.Join(" | ", creditNoteTaxExceptions.Take(12));
                     break;
                 }
-                default: throw new InvalidOperationException("Area must be one of: " + string.Join(", ", Areas));                    break;
-                }
                 default: throw new InvalidOperationException("Area must be one of: " + string.Join(", ", Areas));
             }
 
