@@ -105,6 +105,20 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The posted grant bank-account movement does not reconcile exactly to the declared receipt/disbursement amount and direction.");
             }
 
+            if (input.GrantReceivableRecognisedThisPeriod > 0m)
+            {
+                if (string.IsNullOrWhiteSpace(input.GrantReceivableEvidenceReference) ||
+                    !input.GrantReceivableReconciledToArGl)
+                    throw new InvalidOperationException("A grant receivable evidence reference and explicit AR/GL reconciliation are required.");
+                var receivableEvidenceExists = await _db.JournalLines.AsNoTracking().AnyAsync(line =>
+                    line.GrantId == grantId && line.JournalEntry!.CompanyId == companyId &&
+                    line.JournalEntry.Reference == input.GrantReceivableEvidenceReference &&
+                    line.JournalEntry.Status == JournalStatus.Posted &&
+                    line.JournalEntry.EntryDate >= periodStart.Date && line.JournalEntry.EntryDate <= periodEnd.Date, ct);
+                if (!receivableEvidenceExists)
+                    throw new InvalidOperationException("The grant receivable reference does not resolve to a posted, same-company, grant-tagged journal in the selected period.");
+            }
+
             var grantBudgetLines = await _db.GrantBudgetLines.AsNoTracking()
                 .Where(line => line.GrantId == grantId && line.PeriodYear >= periodStart.Year &&
                     line.PeriodYear <= periodEnd.Year &&
