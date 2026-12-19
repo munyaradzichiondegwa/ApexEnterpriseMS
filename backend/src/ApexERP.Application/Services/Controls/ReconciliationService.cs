@@ -428,16 +428,25 @@ namespace ApexERP.Application.Services
                             projects.Contains(x.ProjectId.Value))
                         .Select(x => x.Id).ToListAsync(ct);
                     var unreconciledWipWorkOrders = 0;
+                    var wipReconciliationExceptions = new List<string>();
                     if (projectWorkOrderIds.Count > 0)
                     {
                         if (_manufacturing == null)
+                        {
                             unreconciledWipWorkOrders = projectWorkOrderIds.Count;
+                            wipReconciliationExceptions.Add("Manufacturing WIP reconciliation service is unavailable for project work orders.");
+                        }
                         else
                         {
                             foreach (var workOrderId in projectWorkOrderIds)
                             {
                                 var wip = await _manufacturing.GetWipReconciliationAsync(companyId, workOrderId, ct);
-                                if (!wip.Reconciled) unreconciledWipWorkOrders++;
+                                if (!wip.Reconciled)
+                                {
+                                    unreconciledWipWorkOrders++;
+                                    wipReconciliationExceptions.AddRange(wip.Exceptions.Select(issue =>
+                                        $"{wip.WorkOrderNumber}: {issue}"));
+                                }
                             }
                         }
                     }
@@ -456,7 +465,12 @@ namespace ApexERP.Application.Services
                     if (invalidProjectAttribution)
                         basis += " Project journal attribution does not resolve to a project owned by this company.";
                     if (unreconciledWipWorkOrders > 0)
+                    {
                         basis += $" {unreconciledWipWorkOrders} project work order(s) have unverified or unreconciled material, labour, overhead and finished-goods WIP roll-forwards.";
+                        if (wipReconciliationExceptions.Count > 0)
+                            basis += " Recorded WIP exceptions: " +
+                                string.Join(" | ", wipReconciliationExceptions.Take(12));
+                    }
                     break;
                 }
                 case "Grant":
