@@ -67,6 +67,11 @@ public sealed record Ifrs18TransitionInput(
 
 public sealed record StatementLineInput(string StatementCode, string LineCode, decimal Amount,
     bool MappingApproved, bool SourceReconciled, string SourceFingerprint);
+public sealed record PublicSectorBudgetComparisonLine(string BudgetLineCode, decimal OriginalBudget,
+    decimal FinalBudget, decimal Actual, bool IsMaterialVariance, string VarianceExplanation,
+    string ApprovedBudgetReference, string BudgetBasis, string EntityScopeReference, string TimingBasis);
+public sealed record PublicSectorServicePerformanceLine(string ServiceCode, string OutputMeasure,
+    decimal Target, decimal Actual, string Unit, string EvidenceReference, bool IndependentlyReviewed);
 public sealed record FrameworkStatementPackInput(
     string FrameworkCode, DateTime PeriodStart, DateTime PeriodEnd, string Currency,
     IReadOnlyList<StatementLineInput> Lines, decimal TotalAssets, decimal TotalLiabilities,
@@ -84,7 +89,11 @@ public sealed record FrameworkStatementPackInput(
     IReadOnlyList<string>? CompletedDisclosureCodes = null,
     bool MaterialityAssessmentComplete = false,
     bool DisclosureCrossReferencesComplete = false,
-    bool SourceSchedulesReconciled = false);
+    bool SourceSchedulesReconciled = false,
+    IReadOnlyList<PublicSectorBudgetComparisonLine>? PublicSectorBudgetLines = null,
+    IReadOnlyList<PublicSectorServicePerformanceLine>? PublicSectorServicePerformanceLines = null,
+    bool BudgetAccountingBasisReconciliationComplete = false,
+    bool AppropriationToGlReconciliationComplete = false);
 
 public sealed record FrameworkAdvancedAccountingResult(
     string FrameworkCode, string TopicCode, string TreatmentCode, DateTime AsOfDate,
@@ -650,10 +659,42 @@ public static class FrameworkAccountingAdvancedEngine
         if (!x.TaxNotePresent) exceptions.Add("Tax disclosure schedule is missing or not applicable with documented rationale.");
         if (!x.CashFlowNotePresent) exceptions.Add("Cash and cash-flow disclosure schedule is missing.");
         if (!x.FrameworkSpecificNotesComplete) exceptions.Add("Framework-specific notes and disclosure requirements are incomplete.");
+        decimal budgetVarianceTotal = 0m;
+        object[] budgetComparisonSchedule = Array.Empty<object>();
         if (x.BudgetComparisonRequired && !x.BudgetComparisonComplete)
             exceptions.Add("Required original/final budget comparison and basis reconciliation are incomplete.");
+        if (rule.FrameworkCode == "IPSAS_ACCRUAL" && x.BudgetComparisonRequired)
+        {
+            var budgetLines = x.PublicSectorBudgetLines ?? Array.Empty<PublicSectorBudgetComparisonLine>();
+            if (budgetLines.Count == 0 || budgetLines.Any(line =>
+                string.IsNullOrWhiteSpace(line.BudgetLineCode) ||
+                string.IsNullOrWhiteSpace(line.ApprovedBudgetReference) ||
+                string.IsNullOrWhiteSpace(line.BudgetBasis) ||
+                string.IsNullOrWhiteSpace(line.EntityScopeReference) ||
+                string.IsNullOrWhiteSpace(line.TimingBasis) ||
+                line.IsMaterialVariance && string.IsNullOrWhiteSpace(line.VarianceExplanation)))
+                exceptions.Add("IPSAS 24 budget comparison requires approved original/final budget evidence, actuals, comparable basis, entity/timing scope and explanations for material variances.");
+            if (!x.BudgetAccountingBasisReconciliationComplete)
+                exceptions.Add("IPSAS 24 budget-to-financial-statement accounting-basis reconciliation is incomplete.");
+            if (!x.AppropriationToGlReconciliationComplete)
+                exceptions.Add("Public-sector appropriation and expenditure balances are not reconciled to the general ledger.");
+            budgetVarianceTotal = budgetLines.Sum(line => line.Actual - line.FinalBudget);
+            budgetComparisonSchedule = budgetLines.Select(line => (object)new
+            {
+                line.BudgetLineCode, line.OriginalBudget, line.FinalBudget, line.Actual,
+                variance = line.Actual - line.FinalBudget, line.IsMaterialVariance,
+                line.VarianceExplanation, line.ApprovedBudgetReference, line.BudgetBasis,
+                line.EntityScopeReference, line.TimingBasis
+            }).ToArray();
+        }
         if (rule.FrameworkCode == "IPSAS_ACCRUAL" && !x.PublicSectorServicePerformanceDisclosuresComplete)
             exceptions.Add("IPSAS public-sector service-performance and accountability disclosures are incomplete.");
+        var servicePerformance = x.PublicSectorServicePerformanceLines ?? Array.Empty<PublicSectorServicePerformanceLine>();
+        if (rule.FrameworkCode == "IPSAS_ACCRUAL" && servicePerformance.Any(line =>
+            string.IsNullOrWhiteSpace(line.ServiceCode) || string.IsNullOrWhiteSpace(line.OutputMeasure) ||
+            string.IsNullOrWhiteSpace(line.Unit) || string.IsNullOrWhiteSpace(line.EvidenceReference) ||
+            !line.IndependentlyReviewed))
+            exceptions.Add("Public-sector service-performance measures require defined outputs, units, evidence and independent review.");
         if (x.Lines.Any(l => !l.MappingApproved || !l.SourceReconciled || string.IsNullOrWhiteSpace(l.SourceFingerprint)))
             exceptions.Add("One or more statement lines lack approved mapping, source reconciliation or provenance.");
         var disclosure = new
@@ -669,7 +710,10 @@ public static class FrameworkAccountingAdvancedEngine
                 x.MaterialJudgementsNotePresent, x.EstimationUncertaintyNotePresent, x.RelatedPartyNotePresent,
                 x.CommitmentsContingenciesNotePresent, x.TaxNotePresent, x.CashFlowNotePresent,
                 x.FrameworkSpecificNotesComplete, x.BudgetComparisonRequired, x.BudgetComparisonComplete,
+                x.BudgetAccountingBasisReconciliationComplete, x.AppropriationToGlReconciliationComplete,
                 x.PublicSectorServicePerformanceDisclosuresComplete },
+            publicSectorBudget = new { lines = budgetComparisonSchedule, totalVariance = budgetVarianceTotal },
+            publicSectorServicePerformance = servicePerformance,
             exceptions
         };
         return Result(rule, date, true, 0, x.TotalAssets, 0, 0, 0, exceptions.Count == 0,
