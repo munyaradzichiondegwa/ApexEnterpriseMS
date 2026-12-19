@@ -968,3 +968,11 @@ The new tests and query changes require exact-head backend/PostgreSQL, frontend 
 - Payroll statutory exact reversal and project labour exact reversal both have negative acceptance for a source-currency mismatch despite matching nominal amounts.
 - Management analytics adds monthly GL account drilldown, including journal and line counts, and reconciles each month back to the revenue/expense series.
 - Latest test additions are pending exact-head verification. Remaining tax/payroll, project/WIP, grant and public-sector bridge coverage, full framework disclosure, elimination exceptions and BI drilldowns remain in scope.
+
+
+## Management actual source-journal drill-through — 19 December 2026
+
+- Account-level and monthly account-level actuals now include the exact distinct source journal IDs behind each reported amount, in addition to journal and line counts.
+- Source identities are retrieved from the same company-scoped, posted/reversed, non-year-end and period-bounded population as the reported balances. This enables reviewers to trace the aggregate back to its ledger evidence without treating counts as sufficient provenance.
+- PostgreSQL acceptance now checks that each source-ID list is distinct, non-empty and agrees with its journal count at aggregate and monthly levels.
+- This is management-report traceability, not a substitute for source-subledger reconciliation or transaction-level permission controls. Exact-head CI is required before acceptance.
