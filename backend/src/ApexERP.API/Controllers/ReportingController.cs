@@ -520,28 +520,14 @@ namespace ApexERP.API.Controllers
                             approvedGrantForecastBudget.Lines.Select(x => x.AccountCode).Distinct(StringComparer.OrdinalIgnoreCase)
                                 .All(code => scenarios.Scenarios.All(s => s.AccountProjections.Any(x =>
                                     x.AccountCode.Equals(code, StringComparison.OrdinalIgnoreCase)))),
-                        Basis = "Approved periodised grant budget is matched to grant-scoped scenario projections by GL account. Cost-centre budget lines are aggregated only within the selected grant; no project, public-sector or company-wide amounts are substituted.",
+                        Basis = "Approved periodised grant budget is matched to grant-scoped scenario projections by GL account. Budget and variance use debit-positive ledger signs; projected forecast is shown in account-normal signs. Cost-centre budget lines are aggregated only within the selected grant; no project, public-sector or company-wide amounts are substituted.",
                         Scenarios = scenarios.Scenarios.Select(scenario =>
                         {
-                            var projectedByAccount = scenario.AccountProjections
-                                .GroupBy(x => x.AccountCode)
-                                .ToDictionary(x => x.Key, x => x.Sum(y => y.ProjectedAmount), StringComparer.OrdinalIgnoreCase);
-                            var budgetByAccount = approvedGrantForecastBudget.Lines
-                                .GroupBy(x => x.AccountCode)
-                                .ToDictionary(x => x.Key, x => x.Sum(y => y.Budget), StringComparer.OrdinalIgnoreCase);
-                            var accountCodes = budgetByAccount.Keys.Union(projectedByAccount.Keys, StringComparer.OrdinalIgnoreCase)
-                                .OrderBy(x => x, StringComparer.Ordinal).ToList();
                             return new
                             {
                                 scenario.Name,
-                                Accounts = accountCodes.Select(code => new
-                                {
-                                    AccountCode = code,
-                                    ApprovedBudget = budgetByAccount.GetValueOrDefault(code),
-                                    ProjectedForecast = projectedByAccount.GetValueOrDefault(code),
-                                    Variance = budgetByAccount.GetValueOrDefault(code) - projectedByAccount.GetValueOrDefault(code),
-                                    HasScenarioBaseline = projectedByAccount.ContainsKey(code)
-                                }).ToList()
+                                Accounts = ManagementBudgetComparison.Compare(
+                                    approvedGrantForecastBudget.Lines, scenario.AccountProjections)
                             };
                         }).ToList()
                     };

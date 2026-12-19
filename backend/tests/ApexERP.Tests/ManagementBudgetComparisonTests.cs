@@ -1,0 +1,44 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class ManagementBudgetComparisonTests
+{
+    [Fact]
+    public void Compares_normal_sign_forecasts_to_debit_positive_budgets_without_inventing_missing_values()
+    {
+        var budget = new[]
+        {
+            Line("4000", -120m), Line("5000", 80m), Line("5000", 20m), Line("6000", 0m)
+        };
+        var projections = new[]
+        {
+            Projection("4000", GlAccountType.Income, 50m), Projection("4000", GlAccountType.Income, 60m),
+            Projection("5000", GlAccountType.Expense, 90m), Projection("7000", GlAccountType.Expense, 0m)
+        };
+        var rows = ManagementBudgetComparison.Compare(budget, projections).ToDictionary(x => x.AccountCode);
+        Assert.Equal(-10m, rows["4000"].Variance);
+        Assert.Equal(10m, rows["5000"].Variance);
+        Assert.Null(rows["6000"].ProjectedForecast);
+        Assert.Null(rows["6000"].Variance);
+        Assert.False(rows["6000"].HasScenarioBaseline);
+        Assert.Null(rows["7000"].ApprovedBudget);
+        Assert.Null(rows["7000"].Variance);
+        Assert.False(rows["7000"].HasApprovedBudget);
+    }
+
+    [Fact]
+    public void Rejects_mixed_account_types_in_a_single_account_population()
+    {
+        Assert.Throws<InvalidOperationException>(() => ManagementBudgetComparison.Compare(
+            new[] { Line("4000", 10m) },
+            new[] { Projection("4000", GlAccountType.Income, 5m), Projection("4000", GlAccountType.Expense, 5m) }));
+    }
+
+    private static BudgetPerformanceLine Line(string code, decimal amount) =>
+        new("CC", "Cost centre", code, code, amount, 0m, 0m, 0m, "test", false);
+    private static ManagementScenarioAccountProjection Projection(string code, GlAccountType type, decimal amount) =>
+        new(Guid.NewGuid(), code, code, type.ToString(), new DateTime(2027, 1, 1), amount);
+}
