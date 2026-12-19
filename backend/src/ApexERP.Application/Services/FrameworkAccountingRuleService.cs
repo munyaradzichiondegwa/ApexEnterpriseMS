@@ -61,6 +61,7 @@ public sealed class FrameworkAccountingRuleService
             [
                 ("presentation", "Financial statement presentation and subtotals"),
                 ("accounting-policies-estimates-errors", "Accounting policies, estimates and errors"),
+                ("first-time-adoption", "First-time adoption of IFRS Accounting Standards"),
                 ("cash-flows", "Cash flow statements"),
                 ("revenue", "Revenue from contracts with customers"),
                 ("financial-instruments", "Financial instruments and expected credit losses"),
@@ -97,6 +98,7 @@ public sealed class FrameworkAccountingRuleService
             [
                 ("presentation", "Financial statement presentation"),
                 ("accounting-policies-estimates-errors", "Accounting policies, estimates and errors"),
+                ("first-time-adoption", "First-time adoption of IFRS for SMEs"),
                 ("cash-flows", "Statement of cash flows"),
                 ("revenue", "Revenue"),
                 ("financial-instruments", "Financial instruments"),
@@ -169,6 +171,7 @@ public sealed class FrameworkAccountingRuleService
             [
                 ("presentation", "Financial statement presentation"),
                 ("accounting-policies-estimates-errors", "Accounting policies, changes in estimates and errors"),
+                ("first-time-adoption", "First-time adoption of accrual IPSAS"),
                 ("cash-flows", "Cash flow statements"),
                 ("revenue", "Revenue from exchange and non-exchange transactions"),
                 ("financial-instruments", "Financial instruments"),
