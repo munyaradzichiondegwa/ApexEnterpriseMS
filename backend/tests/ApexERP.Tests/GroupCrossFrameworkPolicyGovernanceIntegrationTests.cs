@@ -241,6 +241,7 @@ public sealed class GroupCrossFrameworkPolicyGovernanceIntegrationTests
         var owner = Guid.NewGuid();
         var reviewer = Guid.NewGuid();
         var secondReviewer = Guid.NewGuid();
+        var finalReviewer = Guid.NewGuid();
         var approver = Guid.NewGuid();
         await using var context = db.NewContext(parentId, tenantId: tenantId);
         var service = new FrameworkAccountingRuleService(context, new AuditService(context));
@@ -265,6 +266,16 @@ public sealed class GroupCrossFrameworkPolicyGovernanceIntegrationTests
         Assert.Equal("Draft", resubmitted.Status);
         var reviewed = await service.ReviewGroupPolicyDifferenceCaseAsync(parentId, created.CaseId, secondReviewer);
         Assert.Equal("Reviewed", reviewed.Status);
+        var returnedAfterReview = await service.ReturnGroupPolicyDifferenceCaseForRemediationAsync(
+            parentId, created.CaseId, secondReviewer,
+            "The updated bridge still lacks independently reviewed sensitivity evidence for the policy adjustment.");
+        Assert.Equal("RemediationRequired", returnedAfterReview.Status);
+        await service.ResubmitGroupPolicyDifferenceCaseAsync(parentId, created.CaseId, owner,
+            "The final assessment documents the policy bridge and sensitivity analysis and reconciles the group adjustment.",
+            "Complete the contract-level reconciliation and retain independent sensitivity review evidence.",
+            new[] { "WP-REV-2026-001-R2", "REV-SENSITIVITY-REVIEW-002" }, new DateTime(2027, 5, 31));
+        var finalReview = await service.ReviewGroupPolicyDifferenceCaseAsync(parentId, created.CaseId, finalReviewer);
+        Assert.Equal("Reviewed", finalReview.Status);
         var approved = await service.ApproveGroupPolicyDifferenceCaseAsync(parentId, created.CaseId, approver);
         Assert.Equal("Approved", approved.Status);
         var governedReport = await service.GetGroupPolicyConsistencyAsync(
