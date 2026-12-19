@@ -24,6 +24,7 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var companyFebruaryPeriodId = Guid.NewGuid();
         var otherCompanyPeriodId = Guid.NewGuid();
         var arJournalId = Guid.NewGuid();
+        var mismatchedVatJournalId = Guid.NewGuid();
         var apJournalId = Guid.NewGuid();
         var mismatchedApJournalId = Guid.NewGuid();
         var reversedApJournalId = Guid.NewGuid();
@@ -92,6 +93,11 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 },
                 new JournalEntry
                 {
+                    Id = mismatchedVatJournalId, CompanyId = companyId, PeriodId = companyPeriodId,
+                    EntryNo = "TAX-AR-VAT-MISMATCH", Reference = "AR-VAT-LINE-MISMATCH", EntryDate = endOfDay, Source = JournalSource.AR, Status = JournalStatus.Posted
+                },
+                new JournalEntry
+                {
                     Id = apJournalId, CompanyId = companyId, PeriodId = companyPeriodId,
                     EntryNo = "TAX-AP-POSTED", Reference = "AP-END-DAY", EntryDate = endOfDay, Source = JournalSource.AP, Status = JournalStatus.Posted
                 },
@@ -137,6 +143,10 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 new JournalLine { JournalEntryId = arJournalId, GlAccountId = arControlAccountId, Debit = 115m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 115m },
                 new JournalLine { JournalEntryId = arJournalId, GlAccountId = revenueAccountId, Credit = 100m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 100m },
                 new JournalLine { JournalEntryId = arJournalId, GlAccountId = vatOutputAccountId, Credit = 15m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 15m },
+                new JournalLine { JournalEntryId = mismatchedVatJournalId, GlAccountId = arControlAccountId, Debit = 105m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 105m },
+                new JournalLine { JournalEntryId = mismatchedVatJournalId, GlAccountId = revenueAccountId, Credit = 101m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 101m },
+                // The journal is balanced, but the posted VAT control component is one unit short.
+                new JournalLine { JournalEntryId = mismatchedVatJournalId, GlAccountId = vatOutputAccountId, Credit = 4m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 4m },
                 new JournalLine { JournalEntryId = apJournalId, GlAccountId = expenseAccountId, Debit = 100m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 100m },
                 new JournalLine { JournalEntryId = apJournalId, GlAccountId = vatInputAccountId, Debit = 5m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 5m },
                 new JournalLine { JournalEntryId = apJournalId, GlAccountId = whtPayableAccountId, Credit = 10m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 10m },
@@ -176,6 +186,7 @@ public sealed class TaxCompliancePeriodIntegrationTests
             });
             seed.ArInvoices.AddRange(
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-END-DAY", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), Currency = "USD", ExchangeRate = 1m, Subtotal = 100m, VatAmount = 15m, Total = 115m, Status = InvoiceStatus.Posted, JournalEntryId = arJournalId, VatOutputAccountId = vatOutputAccountId },
+                new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-VAT-LINE-MISMATCH", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), Currency = "USD", ExchangeRate = 1m, Subtotal = 100m, VatAmount = 5m, Total = 105m, Status = InvoiceStatus.Posted, JournalEntryId = mismatchedVatJournalId, VatOutputAccountId = vatOutputAccountId },
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-NEXT-DAY", InvoiceDate = nextDay, DueDate = nextDay.AddDays(30), VatAmount = 99m, Status = InvoiceStatus.Posted },
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-DRAFT", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 77m, Status = InvoiceStatus.Draft },
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-CANCELLED", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 55m, Status = InvoiceStatus.Cancelled },
@@ -207,11 +218,12 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var wht = await tax.GenerateWhtReportAsync(companyId, start, endAtMidnight);
 
         Assert.Equal(15m, vat.OutputVat);
-        Assert.Equal(4, vat.Exceptions!.Count);
+        Assert.Equal(5, vat.Exceptions!.Count);
         Assert.Contains(vat.Exceptions, x => x.Contains("AR-POSTED-WITHOUT-JOURNAL", StringComparison.Ordinal));
         Assert.Contains(vat.Exceptions, x => x.Contains("AR-MISMATCHED-JOURNAL-REFERENCE", StringComparison.Ordinal));
         Assert.Contains(vat.Exceptions, x => x.Contains("AR-DRAFT-JOURNAL", StringComparison.Ordinal));
         Assert.Contains(vat.Exceptions, x => x.Contains("AR-CROSS-COMPANY-JOURNAL", StringComparison.Ordinal));
+        Assert.Contains(vat.Exceptions, x => x.Contains("AR-VAT-LINE-MISMATCH", StringComparison.Ordinal));
         Assert.Equal(12m, vat.InputVat); // 5 active + 7 original; reversal is in February
         Assert.Equal(3m, vat.NetVatPayable);
         Assert.Equal(2, wht.Count);
