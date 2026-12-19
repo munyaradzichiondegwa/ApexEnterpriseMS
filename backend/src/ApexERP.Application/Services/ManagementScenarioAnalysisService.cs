@@ -125,8 +125,12 @@ public sealed class ManagementScenarioAnalysisService
             {
                 revenue *= 1m + assumption.MonthlyRevenueGrowthPercent / 100m;
                 expense *= 1m + assumption.MonthlyExpenseGrowthPercent / 100m;
+                // Derive the displayed result from the displayed components so that
+                // every month and the summed scenario reconcile to the cent.
+                var displayedRevenue = Math.Round(revenue, 2);
+                var displayedExpense = Math.Round(expense, 2);
                 months.Add(new ManagementScenarioMonth(month, forecastStart.AddMonths(month - 1),
-                    Math.Round(revenue, 2), Math.Round(expense, 2), Math.Round(revenue - expense, 2)));
+                    displayedRevenue, displayedExpense, displayedRevenue - displayedExpense));
             }
             return new ManagementScenarioResult(assumption.Name.Trim(),
                 assumption.MonthlyRevenueGrowthPercent, assumption.MonthlyExpenseGrowthPercent, months,
