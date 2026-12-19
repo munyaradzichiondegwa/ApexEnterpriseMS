@@ -514,13 +514,13 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         });
         seed.Employees.Add(new Employee
         {
-            Id = employeeId, CompanyId = companyId, EmployeeNo = $"EMP-{employeeId:N}",
+            Id = employeeId, CompanyId = companyId, EmployeeNo = "EMP-RECON",
             FirstName = "Project", LastName = "Worker", StartDate = new DateTime(2026, 1, 1),
             BasicSalary = 1000m
         });
         seed.Projects.Add(new Project
         {
-            Id = projectId, CompanyId = companyId, ProjectNo = $"PRJ-{projectId:N}",
+            Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-RECON",
             Name = "Payroll allocation project", ManagerId = managerId,
             StartDate = new DateTime(2026, 1, 1), Budget = 1000m
         });
@@ -553,7 +553,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         });
         seed.JournalEntries.Add(new JournalEntry
         {
-            Id = journalId, CompanyId = companyId, EntryNo = $"JE-{journalId:N}",
+            Id = journalId, CompanyId = companyId, EntryNo = "JE-PROJ-RECON",
             Description = "Project labour allocation", EntryDate = new DateTime(2026, 12, 15),
             PeriodId = periodId, Source = allocationSource, Status = JournalStatus.Posted,
             Reference = $"PROJECT-LABOUR-{timesheetId:N}"
