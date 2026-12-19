@@ -252,4 +252,49 @@ public sealed class ReportIssuanceIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => company.GetAsync(companyId, companyWrongHash));
         await Assert.ThrowsAsync<InvalidOperationException>(() => group.GetAsync(companyId, groupWrongHash));
     }
+
+    [PostgresFact]
+    public async Task Group_report_can_be_approved_with_explicitly_approved_cross_framework_differences_but_not_ungoverned_differences()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var rootId = Guid.NewGuid();
+        var preparer = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+                { Id = tenantId, Name = "Cross-framework issuance tenant" });
+            seed.Companies.Add(new Company { Id = rootId, TenantId = tenantId,
+                Name = "Cross-framework issuance root", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            await seed.SaveChangesAsync();
+        }
+        await using var context = db.NewContext(rootId, tenantId: tenantId);
+        var audit = new AuditService(context);
+        var snapshots = new GroupFinancialStatementSnapshotService(context, audit);
+        var issuance = new ReportIssuanceService(context, audit,
+            new FinancialStatementSnapshotService(context, audit), snapshots);
+
+        var ungoverned = await snapshots.CreateAsync(rootId, preparer,
+            new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), new[] { rootId },
+            """{"reconciliation":{"isComplete":true,"isNumericallyReconciled":true},"completionLimitations":[],"accountingPolicyConsistency":{"policyConfigurationComplete":true,"policiesConsistent":false,"ungovernedDifferenceTopics":["revenue"]}}""");
+        await issuance.PrepareAsync(rootId, "group", ungoverned.SnapshotHash, preparer);
+        await issuance.ReviewAsync(rootId, "group", ungoverned.SnapshotHash, reviewer,
+            "The shared revenue policy difference has no approved group assessment.");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            issuance.ApproveAsync(rootId, "group", ungoverned.SnapshotHash, approver,
+                "Cannot approve an ungoverned group policy difference."));
+
+        var governed = await snapshots.CreateAsync(rootId, preparer,
+            new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), new[] { rootId },
+            """{"reconciliation":{"isComplete":true,"isNumericallyReconciled":true},"completionLimitations":[],"accountingPolicyConsistency":{"policyConfigurationComplete":true,"policiesConsistent":false,"ungovernedDifferenceTopics":[],"differenceCases":[{"status":"Approved","topicCode":"revenue"}]}}""");
+        await issuance.PrepareAsync(rootId, "group", governed.SnapshotHash, preparer);
+        await issuance.ReviewAsync(rootId, "group", governed.SnapshotHash, reviewer,
+            "The revenue policy difference has a documented approved group assessment.");
+        var approved = await issuance.ApproveAsync(rootId, "group", governed.SnapshotHash, approver,
+            "Approve subject to the recorded group policy assessment.");
+        Assert.Equal("Approved", approved.Status);
+    }
+
 }
