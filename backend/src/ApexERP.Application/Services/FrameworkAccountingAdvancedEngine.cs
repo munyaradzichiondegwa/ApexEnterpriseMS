@@ -61,7 +61,7 @@ public sealed record FxAccountingInput(
     string? NetInvestmentMonetaryItemEvidenceReference = null);
 
 public sealed record HyperinflationIndexPoint(DateTime Date, decimal Index);
-public sealed record HyperinflationExposure(DateTime ExposureDate, decimal NetMonetaryPosition, string EvidenceReference);
+public sealed record HyperinflationExposure(DateTime ExposureDate, decimal NetMonetaryPositionChange, string EvidenceReference);
 public sealed record HyperinflationRestatementItem(string AccountCode, string ItemType, decimal Amount, DateTime MeasurementDate, string EvidenceReference);
 public sealed record HighInflationRemeasurementItem(string AccountCode, string ItemType, decimal LocalCurrencyAmount, decimal HistoricalRate, decimal ClosingRate, decimal TransactionRate, decimal? PriorReportingCurrencyCarryingAmount = null, DateTime RateDate = default, string? RateEvidenceReference = null);
 public sealed record HyperinflationAccountingInput(
@@ -86,7 +86,8 @@ public sealed record HyperinflationAccountingInput(
     DateTime ComparativePeriodStart = default,
     DateTime ComparativePeriodEnd = default,
     IReadOnlyList<HyperinflationRestatementItem>? ComparativeRestatementItems = null,
-    string? ComparativeSourceFingerprint = null);
+    string? ComparativeSourceFingerprint = null,
+    string? OpeningNetMonetaryPositionEvidenceReference = null);
 
 public sealed record FirstTimeAdoptionAdjustment(
     string AccountCode, string AdjustmentType, string AccountNature, decimal PreviousFrameworkAmount,
@@ -755,12 +756,14 @@ public static class FrameworkAccountingAdvancedEngine
                 usDisclosure, []);
         }
 
-        if (x.IndexPoints.Count < 2 || x.Exposures.Count == 0 ||
+        if (x.IndexPoints.Count < 2 ||
             string.IsNullOrWhiteSpace(x.IndexSourceReference) ||
+            string.IsNullOrWhiteSpace(x.OpeningNetMonetaryPositionEvidenceReference) ||
             x.Exposures.Any(exposure => exposure.ExposureDate.Date < x.PeriodStart.Date ||
                 exposure.ExposureDate.Date > date.Date || string.IsNullOrWhiteSpace(exposure.EvidenceReference)) ||
-            x.Exposures.GroupBy(exposure => exposure.ExposureDate.Date).Any(group => group.Count() > 1))
-            throw new InvalidOperationException("IAS 29/IPSAS 10 restatement requires dated general price-index history, net monetary-position exposure movements and an authoritative index source.");
+            x.Exposures.GroupBy(exposure => exposure.EvidenceReference, StringComparer.Ordinal)
+                .Any(group => group.Count() > 1))
+            throw new InvalidOperationException("IAS 29/IPSAS 10 restatement requires a supported opening net monetary position, dated movement schedule, general price-index history and authoritative source evidence.");
         var endIndex = x.IndexPoints.Where(p => p.Date.Date <= date.Date).OrderByDescending(p => p.Date).FirstOrDefault()
             ?? throw new InvalidOperationException("No general price index exists on or before the reporting date.");
         if (endIndex.Index <= 0 || x.IndexPoints.Any(point => point.Index <= 0 || point.Date.Date > date.Date) ||
@@ -814,12 +817,14 @@ public static class FrameworkAccountingAdvancedEngine
                 };
             }).ToArray();
         }
-        decimal monetaryGainLoss = 0m;
+        decimal monetaryGainLoss = -x.OpeningNetMonetaryPosition *
+            (RestatementIndex(x.PeriodStart) - 1m);
         foreach (var exposure in x.Exposures)
         {
             if (exposure.ExposureDate.Date > date.Date)
-                throw new InvalidOperationException("A monetary exposure cannot post-date the reporting period.");
-            monetaryGainLoss += -exposure.NetMonetaryPosition * (RestatementIndex(exposure.ExposureDate) - 1m);
+                throw new InvalidOperationException("A monetary exposure movement cannot post-date the reporting period.");
+            monetaryGainLoss += -exposure.NetMonetaryPositionChange *
+                (RestatementIndex(exposure.ExposureDate) - 1m);
         }
         monetaryGainLoss = Math.Round(monetaryGainLoss, 2, MidpointRounding.AwayFromZero);
         var restatedTotal = restatedItems.Sum(i => i.restatedAmount);
@@ -841,6 +846,9 @@ public static class FrameworkAccountingAdvancedEngine
             comparativePeriod = new { x.ComparativePeriodStart, x.ComparativePeriodEnd },
             comparativeSourceFingerprint = x.ComparativeSourceFingerprint,
             comparativeRestatedItems,
+            openingNetMonetaryPosition = x.OpeningNetMonetaryPosition,
+            openingNetMonetaryPositionEvidenceReference = x.OpeningNetMonetaryPositionEvidenceReference,
+            netMonetaryPositionMovements = x.Exposures,
             netMonetaryPositionResult = monetaryGainLoss, x.CurrentCostBasis,
             comparativeInformationMustAlsoBeRestated = true, recognitionBasis = basis
         };
