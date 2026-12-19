@@ -592,10 +592,23 @@ public sealed class GroupFinancialStatementPackService
                 ).ToListAsync(ct);
                 arAllocationRows.AddRange(rows.Select(x => (x.ArInvoiceId, x.ReceiptDate, x.AmountApplied)));
             }
+            // Do not silently discard allocations with missing or ineligible journal evidence.
+            var arAllocationCounts = await _db.ArReceiptAllocations.IgnoreQueryFilters()
+                .Where(a => receivableIds.Contains(a.ArInvoiceId))
+                .GroupBy(a => a.ArInvoiceId).Select(g => new { InvoiceId = g.Key, Count = g.Count() })
+                .ToListAsync(ct);
+            var arInvalidAllocationIds = arAllocationCounts
+                .Where(a => arAllocationRows.Count(row => row.InvoiceId == a.InvoiceId) != a.Count)
+                .Select(a => a.InvoiceId).ToHashSet();
             var arAllocations = arAllocationRows.GroupBy(x => x.InvoiceId)
                 .ToDictionary(x => x.Key, x => x.Sum(y => y.AmountApplied));
             foreach (var invoice in receivables)
             {
+                if (arInvalidAllocationIds.Contains(invoice.Id))
+                {
+                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has allocations without an eligible same-company posted receipt journal; translation is excluded.");
+                    continue;
+                }
                 var allApplied = arAllocations.GetValueOrDefault(invoice.Id);
                 if (arAllocationRows.Any(x => x.InvoiceId == invoice.Id && x.AmountApplied < 0m) ||
                     allApplied > invoice.Total || invoice.Total < 0m)
@@ -645,10 +658,23 @@ public sealed class GroupFinancialStatementPackService
                 ).ToListAsync(ct);
                 apAllocationRows.AddRange(rows.Select(x => (x.ApInvoiceId, x.PaymentDate, x.AmountApplied)));
             }
+            // Do not silently discard allocations with missing or ineligible journal evidence.
+            var apAllocationCounts = await _db.ApPaymentAllocations.IgnoreQueryFilters()
+                .Where(a => payableIds.Contains(a.ApInvoiceId))
+                .GroupBy(a => a.ApInvoiceId).Select(g => new { InvoiceId = g.Key, Count = g.Count() })
+                .ToListAsync(ct);
+            var apInvalidAllocationIds = apAllocationCounts
+                .Where(a => apAllocationRows.Count(row => row.InvoiceId == a.InvoiceId) != a.Count)
+                .Select(a => a.InvoiceId).ToHashSet();
             var apAllocations = apAllocationRows.GroupBy(x => x.InvoiceId)
                 .ToDictionary(x => x.Key, x => x.Sum(y => y.AmountApplied));
             foreach (var invoice in payables)
             {
+                if (apInvalidAllocationIds.Contains(invoice.Id))
+                {
+                    exceptions.Add($"AP invoice {company.Name}/{invoice.InvoiceNo} has allocations without an eligible same-company posted payment journal; translation is excluded.");
+                    continue;
+                }
                 var allApplied = apAllocations.GetValueOrDefault(invoice.Id);
                 if (apAllocationRows.Any(x => x.InvoiceId == invoice.Id && x.AmountApplied < 0m) ||
                     allApplied > invoice.Total || invoice.Total < 0m)
