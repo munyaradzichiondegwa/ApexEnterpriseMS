@@ -142,7 +142,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new[] { new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
                     new HyperinflationIndexPoint(new DateTime(2026, 12, 31), 250m) },
             new[] { new HyperinflationExposure(new DateTime(2025, 1, 1), 100m) },
-            1000m, new DateTime(2025, 1, 1), 100m, true, true, false, "CPI-2026");
+            1000m, new DateTime(2025, 1, 1), 100m, true, true, false, "CPI-2026", ThreeYearCumulativeInflationRate: 1.5m, EconomyAssessmentEvidenceReference: "ECONOMY-ASSESSMENT-2026");
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input));
     }
@@ -286,10 +286,10 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             0m, default, 0m, true, true, false, "ASC830-HIGH-INFLATION",
             UsGaapRemeasurementItems: new[]
             {
-                new HighInflationRemeasurementItem("CASH", "monetary", 100m, 0m, 3m, 0m, 250m),
+                new HighInflationRemeasurementItem("CASH", "monetary", 100m, 0m, 3m, 0m, 250m, new DateTime(2026, 12, 31), "RATE-ARS-USD-CLOSE"),
                 new HighInflationRemeasurementItem("PPE", "non-monetary-historical-cost", 100m, 2m, 3m, 0m),
-                new HighInflationRemeasurementItem("REVENUE", "income-statement", 50m, 0m, 0m, 2.5m)
-            }, ReportingCurrency: "USD");
+                new HighInflationRemeasurementItem("REVENUE", "income-statement", 50m, 0m, 0m, 2.5m, null, new DateTime(2026, 12, 31), "RATE-ARS-USD-AVG")
+            }, ReportingCurrency: "USD", ThreeYearCumulativeInflationRate: 1.2m, EconomyAssessmentEvidenceReference: "ECONOMY-ASSESSMENT-ASC830");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(50m, result.RecognisedAmount);
         Assert.Equal(500m, result.CarryingAmount);
