@@ -1786,6 +1786,20 @@ public static class FrameworkAccountingAdvancedEngine
         catch (JsonException) { return false; }
     }
 
+    private static bool DisclosureScheduleContainsFields(string? json, IReadOnlyList<string> requiredFields)
+    {
+        if (string.IsNullOrWhiteSpace(json) || requiredFields.Count == 0) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
+            return requiredFields.All(field =>
+                document.RootElement.TryGetProperty(field, out var value) &&
+                HasMeaningfulDisclosureContent(value));
+        }
+        catch (JsonException) { return false; }
+    }
+
     private static bool HasMeaningfulDisclosureContent(JsonElement value) => value.ValueKind switch
     {
         JsonValueKind.String => !string.IsNullOrWhiteSpace(value.GetString()),
@@ -2032,6 +2046,7 @@ public static class FrameworkAccountingAdvancedEngine
         };
         string[] requiredDisclosures = ["accounting-policies", "material-judgements", "estimation-uncertainty",
             "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific"];
+        var requiredDisclosureFields = new Dictionary<string, string[]>(StringComparer.Ordinal);
         if (rule.FrameworkCode == "IPSAS_ACCRUAL")
             requiredDisclosures = requiredDisclosures.Concat(new[]
             {
@@ -2060,6 +2075,29 @@ public static class FrameworkAccountingAdvancedEngine
                         .Distinct(StringComparer.Ordinal).ToArray();
                 else
                     exceptions.Add("The approved policy template does not define requiredDisclosureCodes.");
+
+                if (template.RootElement.TryGetProperty("requiredDisclosureFields", out var fieldMap))
+                {
+                    if (fieldMap.ValueKind != JsonValueKind.Object)
+                        exceptions.Add("requiredDisclosureFields must be an object mapping disclosure codes to required field arrays.");
+                    else
+                    {
+                        foreach (var fieldDefinition in fieldMap.EnumerateObject())
+                        {
+                            var fields = fieldDefinition.Value.ValueKind == JsonValueKind.Array
+                                ? fieldDefinition.Value.EnumerateArray().Select(value => value.GetString() ?? "").ToArray()
+                                : Array.Empty<string>();
+                            if (!requiredDisclosures.Contains(fieldDefinition.Name, StringComparer.Ordinal) ||
+                                fields.Length == 0 || fields.Any(string.IsNullOrWhiteSpace) ||
+                                fields.Distinct(StringComparer.Ordinal).Count() != fields.Length)
+                            {
+                                exceptions.Add($"Disclosure field schema for {fieldDefinition.Name} must reference a required disclosure code and contain unique, non-empty field names.");
+                                continue;
+                            }
+                            requiredDisclosureFields[fieldDefinition.Name] = fields;
+                        }
+                    }
+                }
             }
         }
         catch (JsonException)
@@ -2232,8 +2270,10 @@ public static class FrameworkAccountingAdvancedEngine
                 !string.Equals(item.SourceFingerprint, x.SourceFingerprint, StringComparison.Ordinal) || !item.SourceReconciledToGl ||
                 !item.MaterialityAssessed || !item.CrossReferencesComplete ||
                 (!item.ComparativeInformationIncluded && !item.ComparativeNotRequiredWithRationale) ||
-                !ValidDisclosureSchedule(item.ScheduleJson))
-                exceptions.Add($"Disclosure {code} has invalid evidence, unsupported status, missing rationale, period/source reconciliation, comparative information, materiality, cross-reference or independent review.");
+                !ValidDisclosureSchedule(item.ScheduleJson) ||
+                requiredDisclosureFields.TryGetValue(code, out var requiredFields) &&
+                    !DisclosureScheduleContainsFields(item.ScheduleJson, requiredFields))
+                exceptions.Add($"Disclosure {code} has invalid evidence, unsupported status, missing rationale, period/source reconciliation, comparative information, materiality, cross-reference, required schedule fields or independent review.");
         }
         if (evidence.GroupBy(item => item.DisclosureCode, StringComparer.Ordinal).Any(group => group.Count() > 1))
             exceptions.Add("Disclosure evidence contains duplicate codes.");
