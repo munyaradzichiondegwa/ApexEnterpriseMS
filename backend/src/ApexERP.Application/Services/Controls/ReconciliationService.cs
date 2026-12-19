@@ -1110,12 +1110,12 @@ namespace ApexERP.Application.Services
                             grantApJournalIds.Contains(invoice.JournalEntryId.Value))
                             .ToListAsync(ct);
                     var grantAccountIds = grantJournals.SelectMany(journal => journal.Lines)
-                        .Where(line => line.GrantId.HasValue).Select(line => line.GlAccountId)
-                        .Distinct().ToList();
+                        .Select(line => line.GlAccountId).Distinct().ToList();
                     var grantAccounts = grantAccountIds.Count == 0
                         ? new Dictionary<Guid, GlAccount>()
                         : await _db.GlAccounts.AsNoTracking().Where(account =>
-                            account.CompanyId == companyId && grantAccountIds.Contains(account.Id))
+                            account.CompanyId == companyId && account.IsActive && account.IsPostable &&
+                            grantAccountIds.Contains(account.Id))
                             .ToDictionaryAsync(account => account.Id, ct);
                     var invalidGrantSourceJournals = grantJournals
                         .Where(journal => !journal.ReversalOfId.HasValue && journal.Reference != null &&
@@ -1130,9 +1130,15 @@ namespace ApexERP.Application.Services
                                 journal.Status != JournalStatus.Reversed) ||
                             string.IsNullOrWhiteSpace(journal.Reference) ||
                             grantJournalLines.Count == 0 ||
+                            Math.Abs(journal.Lines.Sum(line => line.Debit) -
+                                journal.Lines.Sum(line => line.Credit)) > Tolerance ||
                             Math.Abs(journal.Lines.Sum(line => line.BaseDebit) -
                                 journal.Lines.Sum(line => line.BaseCredit)) > Tolerance ||
-                            grantJournalLines.Any(line => !grantAccounts.ContainsKey(line.GlAccountId)))
+                            journal.Lines.Any(line => line.Debit < 0m || line.Credit < 0m ||
+                                line.BaseDebit < 0m || line.BaseCredit < 0m ||
+                                line.Debit > 0m && line.Credit > 0m ||
+                                line.BaseDebit > 0m && line.BaseCredit > 0m ||
+                                !grantAccounts.ContainsKey(line.GlAccountId)))
                         {
                             invalidGrantSourceJournals = true;
                             continue;
@@ -1157,7 +1163,15 @@ namespace ApexERP.Application.Services
                                 var expectedInvoiceStatus = isReversedSource
                                     ? invoice.Status == InvoiceStatus.Cancelled
                                     : invoice.Status is InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid;
-                                var exactInvoiceReference = journal.Reference == invoice.InvoiceNo;
+                                var exactInvoiceReference = journal.Reference == invoice.InvoiceNo &&
+                                    journal.EntryDate.Date == invoice.InvoiceDate.Date;
+                                var exactInvoiceCurrency = invoice.ExchangeRate > 0m &&
+                                    !string.IsNullOrWhiteSpace(invoice.Currency) &&
+                                    journal.Lines.All(line =>
+                                        string.Equals(line.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) &&
+                                        line.ExchangeRate == invoice.ExchangeRate &&
+                                        Math.Abs(line.BaseDebit - line.Debit * invoice.ExchangeRate) <= Tolerance &&
+                                        Math.Abs(line.BaseCredit - line.Credit * invoice.ExchangeRate) <= Tolerance);
                                 var taggedExpense = grantJournalLines.Where(line =>
                                     line.GrantId == invoice.GrantId &&
                                     grantAccounts.TryGetValue(line.GlAccountId, out var account) &&
@@ -1165,7 +1179,8 @@ namespace ApexERP.Application.Services
                                     .Sum(line => line.BaseDebit - line.BaseCredit);
                                 var expectedExpenseMovement = invoice.Subtotal * invoice.ExchangeRate *
                                     (isApReversal ? -1m : 1m);
-                                if (!expectedInvoiceStatus || !exactInvoiceReference ||
+                                if (!expectedInvoiceStatus || !exactInvoiceReference || !exactInvoiceCurrency ||
+                                    invoice.Subtotal <= 0m ||
                                     Math.Abs(taggedExpense - expectedExpenseMovement) > Tolerance)
                                     invalidGrantSourceJournals = true;
                                 if (journal.Status == JournalStatus.Reversed)
