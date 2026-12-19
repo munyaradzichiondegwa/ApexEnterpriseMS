@@ -101,7 +101,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             true, true, 0m, 1000m, 120, 12, false, 0m, false, false,
             AssetMonthsThisPeriod: 12, AssetGrantPresentation: presentation,
             Currency: "USD", GrantCashMovementEvidenceReference: "ASC832-CASH-RECEIPT",
-            CashMovementReconciledToGl: true, GrantPeriodStart: new DateTime(2029, 1, 1),
+            CashMovementReconciledToGl: true, GrantAnnualReportingPeriodStart: new DateTime(2029, 1, 1),
             IsPublicBusinessEntity: true, Asc832TransitionMethod: "modified-prospective",
             Asc832TransitionEvidenceReference: "ASC832-TRANSITION-MEMO",
             GovernmentGrantScope: "government-grant",
@@ -170,7 +170,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var input = Asc832BusinessGrantInput() with
         {
             GrantNature = "income", AssetCost = 0m, AssetUsefulLifeMonths = 0,
-            AssetGrantPresentation = "deferred-income", GrantPeriodStart = new DateTime(2028, 1, 1)
+            AssetGrantPresentation = "deferred-income", GrantAnnualReportingPeriodStart = new DateTime(2028, 1, 1)
         };
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2028, 12, 31), input));
@@ -183,6 +183,25 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2028, 12, 31),
                 early with { FinancialStatementsNotYetIssued = false }));
+    }
+
+    [Fact]
+    public void ASC832_effective_date_uses_annual_fiscal_year_start_not_interim_period_start()
+    {
+        var rule = Policy("US_GAAP", "government-grants-transfers", "us-gaap.grants.asc832.business-entity");
+        var nonPublicEntity = Asc832BusinessGrantInput() with
+        {
+            IsPublicBusinessEntity = false,
+            GrantAnnualReportingPeriodStart = new DateTime(2029, 1, 1),
+            GrantNature = "income", AssetCost = 0m, AssetUsefulLifeMonths = 0
+        };
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2029, 12, 31), nonPublicEntity));
+        var effectivePeriod = nonPublicEntity with
+        {
+            GrantAnnualReportingPeriodStart = new DateTime(2030, 1, 1)
+        };
+        Assert.True(FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2030, 12, 31), effectivePeriod).Complete);
     }
 
     [Fact]
