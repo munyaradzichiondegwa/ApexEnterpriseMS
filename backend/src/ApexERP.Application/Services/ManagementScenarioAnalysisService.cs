@@ -21,6 +21,10 @@ public sealed record ManagementActualAccount(
     Guid AccountId, string AccountCode, string AccountName, string AccountType,
     decimal Amount, int JournalCount, int LineCount);
 
+public sealed record ManagementActualAccountMonth(
+    Guid AccountId, string AccountCode, string AccountName, string AccountType,
+    DateTime PeriodStart, decimal Amount, int JournalCount, int LineCount);
+
 public sealed record ManagementScenarioResult(
     string Name, decimal MonthlyRevenueGrowthPercent, decimal MonthlyExpenseGrowthPercent,
     IReadOnlyList<ManagementScenarioMonth> Months, decimal TotalProjectedRevenue,
@@ -37,6 +41,8 @@ public sealed record ManagementScenarioAnalysis(
         Array.Empty<ManagementActualMonth>();
     public IReadOnlyList<ManagementActualAccount> ActualAccountBreakdown { get; init; } =
         Array.Empty<ManagementActualAccount>();
+    public IReadOnlyList<ManagementActualAccountMonth> MonthlyAccountBreakdown { get; init; } =
+        Array.Empty<ManagementActualAccountMonth>();
 }
 
 /// <summary>
@@ -140,6 +146,35 @@ public sealed class ManagementScenarioAnalysisService
             .OrderBy(x => x.AccountType, StringComparer.Ordinal)
             .ThenBy(x => x.AccountCode, StringComparer.Ordinal).ToList();
 
+        var monthlyAccountRows = await (from line in _db.JournalLines.AsNoTracking()
+            join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+            join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+            where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                journal.Source != JournalSource.YearEnd &&
+                journal.EntryDate >= actualsStart && journal.EntryDate < endExclusive &&
+                (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
+            group new { line, journal } by new
+            {
+                account.Id, account.Code, account.Name, account.Type,
+                journal.EntryDate.Year, journal.EntryDate.Month
+            } into grouped
+            select new
+            {
+                grouped.Key.Id, grouped.Key.Code, grouped.Key.Name, Type = grouped.Key.Type,
+                grouped.Key.Year, grouped.Key.Month,
+                Amount = grouped.Key.Type == GlAccountType.Income
+                    ? grouped.Sum(x => x.line.BaseCredit - x.line.BaseDebit)
+                    : grouped.Sum(x => x.line.BaseDebit - x.line.BaseCredit),
+                JournalCount = grouped.Select(x => x.journal.Id).Distinct().Count(),
+                LineCount = grouped.Count()
+            }).ToListAsync(ct);
+        var monthlyAccountBreakdown = monthlyAccountRows
+            .Select(x => new ManagementActualAccountMonth(x.Id, x.Code, x.Name, x.Type.ToString(),
+                new DateTime(x.Year, x.Month, 1), x.Amount, x.JournalCount, x.LineCount))
+            .OrderBy(x => x.PeriodStart).ThenBy(x => x.AccountType, StringComparer.Ordinal)
+            .ThenBy(x => x.AccountCode, StringComparer.Ordinal).ToList();
+
         var actualRevenue = actuals.Where(x => x.Type == GlAccountType.Income).Sum(x => x.Amount);
         var actualExpense = actuals.Where(x => x.Type == GlAccountType.Expense).Sum(x => x.Amount);
         if (actualRevenue <= 0m && actualExpense <= 0m)
@@ -178,7 +213,8 @@ public sealed class ManagementScenarioAnalysisService
             scenarios)
         {
             MonthlyActuals = monthlyActuals,
-            ActualAccountBreakdown = actualAccountBreakdown
+            ActualAccountBreakdown = actualAccountBreakdown,
+            MonthlyAccountBreakdown = monthlyAccountBreakdown
         };
     }
 }
