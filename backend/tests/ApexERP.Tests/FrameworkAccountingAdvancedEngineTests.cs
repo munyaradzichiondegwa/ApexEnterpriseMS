@@ -207,6 +207,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             "IFRS" or "IFRS_FOR_SME" => new[] { "statement-of-financial-position", "statement-of-profit-or-loss-and-oci",
                 "statement-of-changes-in-equity", "statement-of-cash-flows" },
             "US_GAAP" => new[] { "balance-sheet", "income-statement", "statement-of-cash-flows", "statement-of-stockholders-equity" },
+            "IPSAS_ACCRUAL" => new[] { "statement-of-financial-position", "statement-of-financial-performance",
+                "statement-of-changes-in-net-assets", "cash-flow-statement" },
             _ => Array.Empty<string>()
         };
         var disclosureCodes = new[] { "accounting-policies", "material-judgements", "estimation-uncertainty",
@@ -231,7 +233,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     {
         var rule = Policy("IPSAS_ACCRUAL", "presentation", "ipsas_accrual.presentation.statement-pack");
         var statements = new[] { "statement-of-financial-position", "statement-of-financial-performance",
-            "statement-of-changes-in-net-assets", "cash-flow-statement" };
+            "statement-of-changes-in-net-assets", "cash-flow-statement", "statement-of-comparison-of-budget-and-actual-amounts" };
         var disclosures = new[] { "accounting-policies", "material-judgements", "estimation-uncertainty",
             "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific",
             "ipsas-budget-comparison", "ipsas-service-performance", "ipsas-non-exchange-revenue",
@@ -333,7 +335,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var rule = Policy("IPSAS_ACCRUAL", "public-sector-statements",
             "ipsas_accrual.presentation.statement-pack");
         var statements = new[] { "statement-of-financial-position", "statement-of-financial-performance",
-            "statement-of-changes-in-net-assets", "cash-flow-statement" };
+            "statement-of-changes-in-net-assets", "cash-flow-statement", "statement-of-comparison-of-budget-and-actual-amounts" };
         var disclosures = new[] { "accounting-policies", "material-judgements", "estimation-uncertainty",
             "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific",
             "ipsas-budget-comparison", "ipsas-service-performance", "ipsas-non-exchange-revenue",
