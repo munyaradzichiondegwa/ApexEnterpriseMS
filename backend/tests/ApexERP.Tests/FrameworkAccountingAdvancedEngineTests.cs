@@ -678,4 +678,44 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Contains(result.Exceptions, message => message.Contains("service-performance measures"));
     }
 
+    [Theory]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.foreign-currency.section30")]
+    [InlineData("US_GAAP", "us-gaap.foreign-currency.asc830")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.foreign-currency.ipsas4")]
+    public void Foreign_currency_monetary_remeasurement_is_registered_for_each_non_IFRS_framework(
+        string framework, string treatmentCode)
+    {
+        var rule = Policy(framework, "foreign-currency", treatmentCode);
+        var input = new FxAccountingInput("EUR", "USD", "USD", "monetary", 100m,
+            90m, 0.90m, 1.00m, 0.95m, 0.90m, 0m, 1m, false,
+            0m, 0m, 0m, 0m, 0m, true, true, $"FX-{framework}-MONETARY");
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(100m, result.CarryingAmount);
+        Assert.Equal(10m, result.ExchangeDifference);
+        Assert.True(result.Complete);
+    }
+
+    [Theory]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.hyperinflation.section31")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.hyperinflation.ipsas10")]
+    public void General_price_index_hyperinflation_is_registered_for_SME_and_IPSAS(
+        string framework, string treatmentCode)
+    {
+        var rule = Policy(framework, "hyperinflation", treatmentCode);
+        var input = new HyperinflationAccountingInput("ZWL", "CPI",
+            new[] { new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
+                    new HyperinflationIndexPoint(new DateTime(2026, 12, 31), 250m) },
+            new[] { new HyperinflationExposure(new DateTime(2025, 1, 1), 100m, $"MONETARY-EXPOSURE-{framework}") },
+            1000m, new DateTime(2025, 1, 1), 100m, true, true, false, $"INDEX-{framework}",
+            RestatementItems: new[] { new HyperinflationRestatementItem("PPE", "non-monetary", 1000m,
+                new DateTime(2025, 1, 1), $"PPE-REGISTER-{framework}") },
+            ThreeYearCumulativeInflationRate: 1.5m, EconomyAssessmentEvidenceReference: $"ECONOMY-{framework}",
+            PeriodStart: new DateTime(2025, 1, 1), CompleteRemeasurementSchedule: true,
+            ComparativeInformationRestated: true, StatementTotalsReconciled: true,
+            SourceFingerprint: $"SOURCE-{framework}", StatementReconciliationEvidenceReference: $"RECON-{framework}");
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(2500m, result.CarryingAmount);
+        Assert.True(result.Complete);
+    }
+
 }
