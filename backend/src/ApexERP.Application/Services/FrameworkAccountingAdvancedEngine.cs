@@ -28,7 +28,9 @@ public sealed record FxAccountingInput(
     decimal OwnerTransactionsAtTransactionRates, decimal OpeningCta, bool ExchangeabilityAssessmentComplete,
     bool RateEstimationMethodApproved, string RateEvidenceReference,
     bool IsNetInvestmentInForeignOperation = false, bool ConsolidatedStatements = false,
-    bool UnderlyingFairValueGainRecognisedInOci = false);
+    bool UnderlyingFairValueGainRecognisedInOci = false,
+    decimal? PresentationClosingRate = null, decimal? PresentationHistoricalRate = null,
+    decimal? PresentationFairValueRate = null, string? PresentationRateEvidenceReference = null);
 
 public sealed record HyperinflationIndexPoint(DateTime Date, decimal Index);
 public sealed record HyperinflationExposure(DateTime ExposureDate, decimal NetMonetaryPosition);
@@ -346,9 +348,8 @@ public static class FrameworkAccountingAdvancedEngine
         ValidateCurrency(x.Currency); ValidateCurrency(x.FunctionalCurrency); ValidateCurrency(x.PresentationCurrency);
         if (string.Equals(x.Currency, x.FunctionalCurrency, StringComparison.OrdinalIgnoreCase) ||
             x.TransactionDateRate <= 0 || x.ClosingRate <= 0 || x.OpeningRate <= 0 ||
-            x.HistoricalRate <= 0 || x.FairValueDateRate <= 0 ||
             string.IsNullOrWhiteSpace(x.RateEvidenceReference))
-            throw new InvalidOperationException("Foreign-currency accounting requires distinct currencies, positive evidenced rates and non-negative source balances.");
+            throw new InvalidOperationException("Foreign-currency accounting requires distinct transaction and functional currencies, positive applicable rates and source-rate evidence.");
         var item = x.ItemType.Trim().ToLowerInvariant();
         var framework = rule.FrameworkCode;
         if (framework == "US_GAAP" && !x.ExchangeabilityAssessmentComplete)
@@ -358,11 +359,18 @@ public static class FrameworkAccountingAdvancedEngine
         if (!x.ExchangeabilityAssessmentComplete && !x.RateEstimationMethodApproved)
             throw new InvalidOperationException("A lack-of-exchangeability rate cannot be used without an approved estimation method.");
         decimal amount, difference = 0, cta = 0, oci = 0;
+        decimal? presentationAmount = null;
         string basis, presentation;
         if (item == "monetary")
         {
             amount = Math.Round(x.ForeignCurrencyAmount * x.ClosingRate, 2, MidpointRounding.AwayFromZero);
             difference = amount - x.FunctionalCarryingAmount;
+            if (!string.Equals(x.PresentationCurrency, x.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!x.PresentationClosingRate.HasValue || x.PresentationClosingRate.Value <= 0m || string.IsNullOrWhiteSpace(x.PresentationRateEvidenceReference))
+                    throw new InvalidOperationException("Presentation translation of a monetary balance requires an evidenced reporting-date functional-to-presentation closing rate.");
+                presentationAmount = Math.Round(amount * x.PresentationClosingRate.Value, 2, MidpointRounding.AwayFromZero);
+            }
             if (x.IsNetInvestmentInForeignOperation && x.ConsolidatedStatements)
             {
                 oci = difference;
@@ -373,14 +381,28 @@ public static class FrameworkAccountingAdvancedEngine
         }
         else if (item == "non-monetary-historical-cost")
         {
+            if (x.HistoricalRate <= 0m) throw new InvalidOperationException("Historical-cost measurement requires the transaction-date rate.");
             amount = Math.Round(x.ForeignCurrencyAmount * x.HistoricalRate, 2, MidpointRounding.AwayFromZero);
-            basis = "Non-monetary item measured at historical cost retains the transaction-date exchange rate; it is not retranslated at the closing rate.";
+            if (!string.Equals(x.PresentationCurrency, x.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!x.PresentationHistoricalRate.HasValue || x.PresentationHistoricalRate.Value <= 0m || string.IsNullOrWhiteSpace(x.PresentationRateEvidenceReference))
+                    throw new InvalidOperationException("Historical-cost presentation translation requires the corresponding historical functional-to-presentation rate.");
+                presentationAmount = Math.Round(amount * x.PresentationHistoricalRate.Value, 2, MidpointRounding.AwayFromZero);
+            }
+            basis = "Non-monetary item measured at historical cost retains the transaction-date exchange rate in functional currency; presentation translation uses the corresponding historical rate.";
             presentation = "Non-monetary asset/liability at historical transaction-date rate";
         }
         else if (item == "non-monetary-fair-value")
         {
+            if (x.FairValueDateRate <= 0m) throw new InvalidOperationException("Fair-value measurement requires the rate at the valuation date.");
             amount = Math.Round(x.FairValueAtMeasurementDate * x.FairValueDateRate, 2, MidpointRounding.AwayFromZero);
             difference = amount - x.FunctionalCarryingAmount;
+            if (!string.Equals(x.PresentationCurrency, x.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!x.PresentationFairValueRate.HasValue || x.PresentationFairValueRate.Value <= 0m || string.IsNullOrWhiteSpace(x.PresentationRateEvidenceReference))
+                    throw new InvalidOperationException("Fair-value presentation translation requires the corresponding valuation-date functional-to-presentation rate.");
+                presentationAmount = Math.Round(amount * x.PresentationFairValueRate.Value, 2, MidpointRounding.AwayFromZero);
+            }
             if (x.UnderlyingFairValueGainRecognisedInOci) { oci = difference; difference = 0m; }
             basis = "Non-monetary item measured at fair value uses the exchange rate at the date fair value was measured; the exchange component follows the underlying fair-value gain or loss presentation.";
             presentation = oci != 0m ? "Fair-value exchange component recognised in OCI with the underlying valuation" : "Fair-value-measured non-monetary item at valuation-date exchange rate";
@@ -408,12 +430,13 @@ public static class FrameworkAccountingAdvancedEngine
             rates = new { x.TransactionDateRate, x.ClosingRate, x.OpeningRate, x.HistoricalRate, x.FairValueDateRate,
                 evidence = x.RateEvidenceReference, x.ExchangeabilityAssessmentComplete, x.RateEstimationMethodApproved },
             foreignCurrencyAmount = x.ForeignCurrencyAmount, functionalCarryingAmount = x.FunctionalCarryingAmount,
-            translatedAmount = amount, exchangeDifference = difference, cta,
+            translatedAmount = amount, presentationCurrencyAmount = presentationAmount,
+            presentationRateEvidenceReference = x.PresentationRateEvidenceReference, exchangeDifference = difference, cta,
             recognitionBasis = basis, presentation
         };
-        return Result(rule, date, true, item == "foreign-operation" ? 0m : difference, amount,
-            item == "foreign-operation" ? cta : 0m, item == "foreign-operation" ? difference : oci,
-            difference, true, presentation, disclosure, []);
+        return Result(rule, date, true, item == "foreign-operation" ? 0m : difference,
+            presentationAmount ?? amount, item == "foreign-operation" ? cta : 0m,
+            item == "foreign-operation" ? difference : oci, difference, true, presentation, disclosure, []);
     }
 
     private static FrameworkAdvancedAccountingResult ExecuteHyperinflation(
