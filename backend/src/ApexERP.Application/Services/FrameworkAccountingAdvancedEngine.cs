@@ -84,9 +84,36 @@ public sealed record FrameworkAdvancedAccountingResult(
 /// </summary>
 public static class FrameworkAccountingAdvancedEngine
 {
+    public static bool IsSupported(string framework, string topic, string treatmentCode) =>
+        topic switch
+        {
+            "government-grants-transfers" =>
+                (framework == "IFRS" && treatmentCode == "ifrs.grants.ias20.recipient") ||
+                (framework == "IFRS_FOR_SME" && treatmentCode == "ifrs-sme.grants.section24.recipient") ||
+                (framework == "US_GAAP" && treatmentCode == "us-gaap.contributions.asc958-605.nfp-recipient") ||
+                (framework == "IPSAS_ACCRUAL" && treatmentCode is "ipsas.grants.ipsas47-recipient" or "ipsas.transfers.ipsas48-provider"),
+            "foreign-currency" =>
+                (framework == "IFRS" && treatmentCode == "ifrs.foreign-currency.ias21") ||
+                (framework == "IFRS_FOR_SME" && treatmentCode == "ifrs-sme.foreign-currency.section30") ||
+                (framework == "US_GAAP" && treatmentCode == "us-gaap.foreign-currency.asc830") ||
+                (framework == "IPSAS_ACCRUAL" && treatmentCode == "ipsas.foreign-currency.ipsas4"),
+            "hyperinflation" =>
+                (framework == "IFRS" && treatmentCode == "ifrs.hyperinflation.ias29") ||
+                (framework == "IFRS_FOR_SME" && treatmentCode == "ifrs-sme.hyperinflation.section31") ||
+                (framework == "US_GAAP" && treatmentCode == "us-gaap.hyperinflation.asc830-highly-inflationary") ||
+                (framework == "IPSAS_ACCRUAL" && treatmentCode == "ipsas.hyperinflation.ipsas10"),
+            "accounting-policies-estimates-errors" =>
+                treatmentCode == $"{framework.ToLowerInvariant()}.policy-transition.controlled",
+            "ifrs18-transition" => framework == "IFRS" && treatmentCode == "ifrs.presentation.ifrs18-transition",
+            "presentation" => treatmentCode == $"{framework.ToLowerInvariant()}.presentation.statement-pack",
+            _ => false
+        };
+
     public static FrameworkAdvancedAccountingResult Execute(
         FrameworkAccountingPolicyRule rule, DateTime asOfDate, object input)
     {
+        if (!IsSupported(rule.FrameworkCode, rule.TopicCode, rule.ExecutableTreatmentCode ?? ""))
+            throw new InvalidOperationException("No registered advanced treatment exists for this framework/topic/treatment code.");
         if (rule.Status != "Published" || rule.EffectiveFrom.Date > asOfDate.Date ||
             (rule.EffectiveTo.HasValue && rule.EffectiveTo.Value.Date < asOfDate.Date))
             throw new InvalidOperationException("The framework policy is not published and effective on the requested date.");
