@@ -3865,6 +3865,9 @@ namespace ApexERP.Application.Services
                     commitment.ReleasedDate = DateTime.UtcNow;
                 }
                 var appliedRealisedAmount = commitment.RealisedAmount - previousRealisedAmount;
+                // The database guard validates the event against the persisted aggregate.
+                // Both writes remain inside the same transaction and advisory locks.
+                await _db.SaveChangesAsync(token);
                 await AppendCommitmentLedgerEntryAsync(commitment, "Realised", 0m, appliedRealisedAmount,
                     commitment.Status == CommitmentStatus.Active ? commitment.Amount - commitment.RealisedAmount : 0m,
                     "Posted AP invoice realisation",
