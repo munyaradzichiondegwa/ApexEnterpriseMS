@@ -153,7 +153,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             TangibleNonmonetaryAssetFairValueEvidenceReference = "INDEPENDENT-ASSET-FAIR-VALUE",
             AssetCost = 0m, GrantRelatedAssetCostsIncurredThisPeriod = 0m,
             CashReceived = 0m, GrantCashMovementEvidenceReference = null,
-            CashMovementReconciledToGl = false, AssetCostEvidenceReference = "ENTITY-ASSET-COST-BASIS"
+            CashMovementReconciledToGl = false, AssetCostEvidenceReference = "ENTITY-ASSET-COST-BASIS", AssetDepreciationThisPeriod = 0m
         };
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2029, 12, 31), input);
         Assert.Equal(0m, result.CarryingAmount);
@@ -513,7 +513,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) },
             TransitionDisclosureEvidence: transitionEvidence);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
-        Assert.True(result.Complete);
+        Assert.True(result.Complete, string.Join("; ", result.Exceptions));
         Assert.Equal(0m, result.RecognisedAmount);
         Assert.Contains("totalProfitOrLossPreserved", result.DisclosureScheduleJson);
         Assert.Contains("lineLevelReconciliation", result.DisclosureScheduleJson);
@@ -612,7 +612,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             ComparativeLines: ComparativeStatementLines(lines),
             ComparativeSourceFingerprint: "COMPARATIVE-SOURCE-SHA");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
-        Assert.True(result.Complete);
+        Assert.True(result.Complete, string.Join("; ", result.Exceptions));
         var mismatchedLine = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
             input with { Lines = StatementLines(framework, statementCodes, 999m, 600m, 400m,
                 100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m) });
@@ -835,7 +835,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             .Single(item => item.GetProperty("accountCode").GetString() == "CASH-COMP");
         Assert.Equal(250m / 90m, comparativeCash.GetProperty("factor").GetDecimal());
         Assert.Equal(555.56m, comparativeCash.GetProperty("restatedAmount").GetDecimal());
-        Assert.Equal(3888.89m, disclosure.RootElement.GetProperty("comparativeRestatedTotal").GetDecimal());
+        Assert.Equal(3888.89m, disclosure.RootElement.GetProperty("comparativeRestatedItems").EnumerateArray().Sum(item => item.GetProperty("restatedAmount").GetDecimal()));
         Assert.Contains("restatedItems", result.DisclosureScheduleJson);
         Assert.Contains("comparativeRestatedItems", result.DisclosureScheduleJson);
         Assert.Contains("CURRENT-COST-ASSET", result.DisclosureScheduleJson);
@@ -1090,7 +1090,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new DateTime(2025, 1, 1), new DateTime(2025, 12, 31), comparativeLines,
             "IPSAS-CASH-COMPARATIVE-SHA");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
-        Assert.True(result.Complete);
+        Assert.True(result.Complete, string.Join("; ", result.Exceptions));
         Assert.Equal(180m, result.CarryingAmount);
         Assert.Contains("cash-basis-budget-comparison", result.DisclosureScheduleJson);
 
@@ -1338,7 +1338,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             OperatingExpensePresentationMethod: "nature", TotalOperatingExpenses: 300m,
             OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) });
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
-        Assert.True(result.Complete);
+        Assert.True(result.Complete, string.Join("; ", result.Exceptions));
     }
 
     [Fact]
@@ -1590,7 +1590,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             with { StandardEdition = "2025" };
         var input = SmeThirdEditionTransitionInput();
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
-        Assert.True(result.Complete);
+        Assert.True(result.Complete, string.Join("; ", result.Exceptions));
         Assert.Equal(150m, result.EquityAdjustment);
         Assert.Equal(50m, result.RecognisedAmount);
         Assert.Contains("prospective", result.DisclosureScheduleJson);
@@ -1612,7 +1612,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             with { StandardEdition = "2025" };
         var input = SmeThirdEditionTransitionInput(revenueRetrospective: true);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
-        Assert.True(result.Complete);
+        Assert.True(result.Complete, string.Join("; ", result.Exceptions));
         Assert.Equal(150m, result.EquityAdjustment);
         Assert.Equal(150m, result.RecognisedAmount);
         Assert.Contains("retrospective", result.DisclosureScheduleJson);
@@ -1670,7 +1670,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             OperatingExpensePresentationMethod: "nature", TotalOperatingExpenses: 300m,
             OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) });
         var complete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
-        Assert.True(complete.Complete);
+        Assert.True(complete.Complete, string.Join("; ", complete.Exceptions));
         var incomplete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31),
             input with { MpmReconciliations = new[]
             {
