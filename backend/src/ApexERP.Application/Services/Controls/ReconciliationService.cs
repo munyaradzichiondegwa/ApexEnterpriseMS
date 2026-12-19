@@ -402,10 +402,10 @@ namespace ApexERP.Application.Services
                             journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
                             journal.Status != JournalStatus.Posted && journal.Status != JournalStatus.Reversed
                         select line.Id).AnyAsync(ct);
+                    var projectAttributionIds = projectLines.Where(line => line.ProjectId.HasValue)
+                        .Select(line => line.ProjectId!.Value).Distinct().ToList();
                     var validProjectIds = await _db.Projects.AsNoTracking()
-                        .Where(x => x.CompanyId == companyId && projectLines
-                            .Where(line => line.ProjectId.HasValue).Select(line => line.ProjectId!.Value)
-                            .Distinct().Contains(x.Id))
+                        .Where(x => x.CompanyId == companyId && projectAttributionIds.Contains(x.Id))
                         .Select(x => x.Id).ToListAsync(ct);
                     var invalidProjectAttribution = projectLines.Any(x =>
                         !x.ProjectId.HasValue || !validProjectIds.Contains(x.ProjectId.Value));
@@ -468,10 +468,10 @@ namespace ApexERP.Application.Services
                             journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
                             journal.Status != JournalStatus.Posted && journal.Status != JournalStatus.Reversed
                         select line.Id).AnyAsync(ct);
+                    var grantAttributionIds = taggedLines.Where(line => line.GrantId.HasValue)
+                        .Select(line => line.GrantId!.Value).Distinct().ToList();
                     var validGrantIds = await _db.Grants.AsNoTracking()
-                        .Where(x => x.CompanyId == companyId && taggedLines
-                            .Where(line => line.GrantId.HasValue).Select(line => line.GrantId!.Value)
-                            .Distinct().Contains(x.Id))
+                        .Where(x => x.CompanyId == companyId && grantAttributionIds.Contains(x.Id))
                         .Select(x => x.Id).ToListAsync(ct);
                     var invalidGrantAttribution = taggedLines.Any(x =>
                         !x.GrantId.HasValue || !validGrantIds.Contains(x.GrantId.Value));
@@ -617,10 +617,10 @@ namespace ApexERP.Application.Services
                             Math.Abs(postedInvoiceAmount - commitment.RealisedAmount) > Tolerance)
                             hasBlockingExceptions = true;
                     }
+                    var fundAttributionIds = taggedLines.Where(line => line.FundCentreId.HasValue)
+                        .Select(line => line.FundCentreId!.Value).Distinct().ToList();
                     var validFundCentreIds = await _db.FundCentres.AsNoTracking()
-                        .Where(x => x.CompanyId == companyId && taggedLines
-                            .Where(line => line.FundCentreId.HasValue).Select(line => line.FundCentreId!.Value)
-                            .Distinct().Contains(x.Id))
+                        .Where(x => x.CompanyId == companyId && fundAttributionIds.Contains(x.Id))
                         .Select(x => x.Id).ToListAsync(ct);
                     var invalidFundAttribution = taggedLines.Any(x =>
                         !x.FundCentreId.HasValue || !validFundCentreIds.Contains(x.FundCentreId.Value));
