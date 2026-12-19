@@ -667,31 +667,42 @@ namespace ApexERP.Application.Services
             }
         }
 
-        /// <summary>AP ageing analysis: buckets outstanding invoice balances into current/30/60/90+ days.</summary>
+        /// <summary>Ageing of open, posted and same-company journal-backed AP invoices; amounts are expressed in functional currency.</summary>
         public async Task<List<(Guid SupplierId, string SupplierName, decimal Current, decimal Days30, decimal Days60, decimal Days90Plus, decimal Total)>>
             GetAgeingAsync(Guid companyId, DateTime asOfDate, CancellationToken ct = default)
         {
             var openInvoices = await _db.ApInvoices
                 .Include(i => i.Supplier)
-                .Where(i => i.CompanyId == companyId && i.Outstanding > 0 && i.Status == InvoiceStatus.Posted)
+                .Where(i => i.CompanyId == companyId && i.Outstanding > 0 &&
+                    i.Status == InvoiceStatus.Posted && i.JournalEntryId.HasValue &&
+                    i.InvoiceDate < ReportingDates.EndExclusive(asOfDate))
                 .ToListAsync(ct);
+            var journalIds = openInvoices.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+            var postedJournalIds = journalIds.Length == 0 ? new HashSet<Guid>() :
+                (await _db.JournalEntries.AsNoTracking()
+                    .Where(j => j.CompanyId == companyId && journalIds.Contains(j.Id) &&
+                        j.Status == JournalStatus.Posted && j.EntryDate < ReportingDates.EndExclusive(asOfDate))
+                    .Select(j => j.Id).ToListAsync(ct)).ToHashSet();
+            openInvoices = openInvoices.Where(x => x.JournalEntryId.HasValue &&
+                postedJournalIds.Contains(x.JournalEntryId.Value)).ToList();
+            if (openInvoices.Any(x => x.ExchangeRate <= 0m))
+                throw new InvalidOperationException("AP ageing requires a positive invoice-to-functional-currency exchange rate for every posted source invoice.");
 
-            return openInvoices
-                .GroupBy(i => i.SupplierId)
-                .Select(g =>
+            return openInvoices.GroupBy(i => i.SupplierId).Select(g =>
+            {
+                var name = g.First().Supplier?.Name ?? "Unknown";
+                decimal current = 0m, d30 = 0m, d60 = 0m, d90 = 0m;
+                foreach (var invoice in g)
                 {
-                    var name = g.First().Supplier?.Name ?? "Unknown";
-                    decimal current = 0, d30 = 0, d60 = 0, d90 = 0;
-                    foreach (var inv in g)
-                    {
-                        var daysOverdue = (asOfDate - inv.DueDate).Days;
-                        if (daysOverdue <= 0) current += inv.Outstanding;
-                        else if (daysOverdue <= 30) d30 += inv.Outstanding;
-                        else if (daysOverdue <= 60) d60 += inv.Outstanding;
-                        else d90 += inv.Outstanding;
-                    }
-                    return (g.Key, name, current, d30, d60, d90, current + d30 + d60 + d90);
-                }).ToList();
+                    var functionalOutstanding = invoice.Outstanding * invoice.ExchangeRate;
+                    var daysOverdue = (asOfDate.Date - invoice.DueDate.Date).Days;
+                    if (daysOverdue <= 0) current += functionalOutstanding;
+                    else if (daysOverdue <= 30) d30 += functionalOutstanding;
+                    else if (daysOverdue <= 60) d60 += functionalOutstanding;
+                    else d90 += functionalOutstanding;
+                }
+                return (g.Key, name, current, d30, d60, d90, current + d30 + d60 + d90);
+            }).ToList();
         }
 
         private async Task<Guid> ResolveInventoryAccountAsync(Guid companyId, string key, GlAccountType expectedType,
