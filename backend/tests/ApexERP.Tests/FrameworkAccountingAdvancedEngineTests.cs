@@ -333,7 +333,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     {
         var rule = Policy("IFRS", "hyperinflation", "ifrs.hyperinflation.ias29");
         var input = new HyperinflationAccountingInput("ZWL", "CPI",
-            new[] { new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
+            new[] { new HyperinflationIndexPoint(new DateTime(2024, 1, 1), 80m),
+                    new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
                     new HyperinflationIndexPoint(new DateTime(2026, 1, 1), 200m),
                     new HyperinflationIndexPoint(new DateTime(2026, 12, 31), 250m) },
             new[] { new HyperinflationExposure(new DateTime(2025, 1, 1), 100m, "MONETARY-EXPOSURE-2025") },
@@ -345,10 +346,10 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                 new HyperinflationRestatementItem("CASH", "monetary", 200m, new DateTime(2026, 1, 1), "CASH-LEDGER-2026")
             }, ThreeYearCumulativeInflationRate: 1.5m, EconomyAssessmentEvidenceReference: "ECONOMY-ASSESSMENT-2026",
             PeriodStart: new DateTime(2025, 1, 1), CompleteRemeasurementSchedule: true,
-            ComparativeInformationRestated: true, ComparativePeriodStart: new DateTime(2025, 1, 1),
-            ComparativePeriodEnd: new DateTime(2025, 12, 31),
+            ComparativeInformationRestated: true, ComparativePeriodStart: new DateTime(2024, 1, 1),
+            ComparativePeriodEnd: new DateTime(2024, 12, 31),
             ComparativeRestatementItems: new[] { new HyperinflationRestatementItem("PPE-COMP", "non-monetary", 900m,
-                new DateTime(2025, 1, 1), "PPE-COMP-2025") },
+                new DateTime(2024, 1, 1), "PPE-COMP-2024") },
             StatementTotalsReconciled: true, SourceFingerprint: "IAS29-MULTI-SHA", StatementReconciliationEvidenceReference: "IAS29-MULTI-RECON");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(3325m, result.CarryingAmount);
