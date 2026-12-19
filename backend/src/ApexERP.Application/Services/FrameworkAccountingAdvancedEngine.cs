@@ -779,6 +779,13 @@ public static class FrameworkAccountingAdvancedEngine
         };
         string[] requiredDisclosures = ["accounting-policies", "material-judgements", "estimation-uncertainty",
             "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific"];
+        if (rule.FrameworkCode == "IPSAS_ACCRUAL")
+            requiredDisclosures = requiredDisclosures.Concat(new[]
+            {
+                "ipsas-budget-comparison", "ipsas-service-performance", "ipsas-non-exchange-revenue",
+                "ipsas-social-benefits", "ipsas-service-concessions", "ipsas-heritage-assets",
+                "ipsas-control-and-consolidation", "ipsas-public-sector-related-parties"
+            }).ToArray();
         try
         {
             using var template = JsonDocument.Parse(rule.DisclosureTemplateJson);
@@ -906,7 +913,9 @@ public static class FrameworkAccountingAdvancedEngine
         if (rule.FrameworkCode == "IPSAS_ACCRUAL" && servicePerformance.Any(line =>
             string.IsNullOrWhiteSpace(line.ServiceCode) || string.IsNullOrWhiteSpace(line.OutputMeasure) ||
             string.IsNullOrWhiteSpace(line.Unit) || string.IsNullOrWhiteSpace(line.EvidenceReference) ||
-            !line.IndependentlyReviewed))
+            line.Target < 0m || line.Actual < 0m || !line.IndependentlyReviewed))
+            exceptions.Add("Public-sector service-performance measures require non-negative targets/actuals, defined outputs, units, evidence and independent review.");
+        if (rule.FrameworkCode == "IPSAS_ACCRUAL" && servicePerformance.GroupBy(line => line.ServiceCode, StringComparer.Ordinal).Any(group => group.Count() > 1))
             exceptions.Add("Public-sector service-performance measures require defined outputs, units, evidence and independent review.");
         if (x.Lines.Any(l => !l.MappingApproved || !l.SourceReconciled || string.IsNullOrWhiteSpace(l.SourceFingerprint)))
             exceptions.Add("One or more statement lines lack approved mapping, source reconciliation or provenance.");
