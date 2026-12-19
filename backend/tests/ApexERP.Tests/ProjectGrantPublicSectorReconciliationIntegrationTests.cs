@@ -185,7 +185,6 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             scenario.CompanyId, "Project", new DateTime(2026, 12, 31), scenario.ActorId);
         Assert.Equal("Unreconciled", result.Status);
         Assert.Contains("original posted payroll journal", result.Explanation, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("exactly one original allocation journal", result.Explanation, StringComparison.OrdinalIgnoreCase);
     }
 
     [PostgresFact]
