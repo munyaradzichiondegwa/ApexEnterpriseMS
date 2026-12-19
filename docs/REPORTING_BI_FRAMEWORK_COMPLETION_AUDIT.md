@@ -919,3 +919,13 @@ The previous exact-head run #50479984443 remains historical evidence only: 956/9
 - VAT input evidence requires the recorded VAT input account to be a same-company asset account, positive debit-only tax lines, matching invoice currency and exchange rate, matching base-currency values, and a summed debit equal to the invoice VAT amount.
 - WHT evidence requires the recorded WHT payable account to be a same-company liability account and exactly one credit line equal to the invoice WHT amount, with matching currency, rate and base value.
 - Added a balanced-but-misclassified source journal regression whose VAT control debit is one unit below the invoice VAT amount; it must not inflate the VAT return. Exact-head CI remains pending.
+
+
+## Inventory framework-engine hardening — 19 December 2026
+
+- Inventory execution now rejects unrecognised cost formulas rather than silently applying lower-of-cost-and-NRV to unsupported methods. The executable set is explicitly limited to FIFO, weighted-average and specific identification; US GAAP LIFO/retail remain outside this treatment and require a separately validated lower-of-cost-or-market engine.
+- Specific identification now requires an explicit justification and source reference demonstrating non-interchangeable items or project segregation. The evidence reference is included in the disclosure schedule.
+- Both lower-of-cost-and-NRV and IPSAS non-exchange current-replacement-cost measurements now require dated valuation evidence, surfaced in the generated schedule.
+- Added framework-matrix negative acceptance for unsupported formulas, positive formula acceptance, specific-identification evidence, and missing valuation evidence.
+- These are bounded treatment controls, not complete inventory-framework coverage. NRV/replacement-cost valuation methodology, cost-flow calculations and other specialised inventory scenarios still require broader executable schedules and independent accounting review.
+- Exact-head backend/PostgreSQL, frontend/browser and migration/hardening verification is required before this increment is accepted. No merge or release is implied.
