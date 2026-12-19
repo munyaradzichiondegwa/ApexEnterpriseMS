@@ -913,7 +913,7 @@ public sealed class GroupFinancialStatementPackService
             .Select(x => new
             {
                 x.Id, x.TransactionDate, x.FromCompanyId, x.ToCompanyId,
-                x.Amount, x.Currency, x.Status
+                x.Description, x.Amount, x.Currency, x.Status
             }).ToListAsync(ct);
         var internalNotes = new List<GroupIntercompanyDisclosure>();
         foreach (var item in intercompany)
@@ -924,7 +924,8 @@ public sealed class GroupFinancialStatementPackService
                 item.Amount, item.Currency, item.Status.ToString()));
             TryTranslate(item.FromCompanyId, companyNames.GetValueOrDefault(item.FromCompanyId, "Unknown group entity"),
                 item.Currency, item.TransactionDate, item.Amount, "Intra-group transaction disclosure",
-                item.Id.ToString(), "Transaction-date rate");
+                string.IsNullOrWhiteSpace(item.Description) ? item.Id.ToString() : item.Description,
+                "Transaction-date rate");
         }
 
         var disclosures = new List<string>
