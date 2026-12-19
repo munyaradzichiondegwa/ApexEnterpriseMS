@@ -277,10 +277,19 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     }
 
     [PostgresFact]
-    public async Task Public_sector_bridge_rejects_a_commitment_ledger_with_a_sequence_gap_or_wrong_source()
+    public async Task Commitment_ledger_database_guard_rejects_a_sequence_gap()
     {
         await using var db = await TestDb.CreateAsync();
-        var scenario = await SeedCommitmentLedgerAsync(db, sequence: 2, sourceReference: "UNRELATED-SOURCE");
+        await Assert.ThrowsAsync<DbUpdateException>(() =>
+            SeedCommitmentLedgerAsync(db, sequence: 3, sourceReference: $"AP:ORPHAN:{Guid.NewGuid():D}"));
+    }
+
+    [PostgresFact]
+    public async Task Public_sector_bridge_rejects_a_realisation_without_an_exact_linked_AP_invoice()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedCommitmentLedgerAsync(
+            db, sequence: 2, sourceReference: $"AP:ORPHAN:{Guid.NewGuid():D}");
         await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
         var result = await CreateReconciliationService(context).RunAsync(
             scenario.CompanyId, "PublicSector", new DateTime(2026, 1, 31), scenario.ActorId);
@@ -508,9 +517,10 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         seed.PurchaseOrders.Add(new PurchaseOrder { Id = purchaseOrderId, CompanyId = companyId,
             VendorId = vendorId, PoNo = "PO-COMMITMENT-001", IssueDate = new DateTime(2026, 1, 1),
             Status = PurchaseOrderStatus.Approved, Total = 100m, Currency = "USD", FundCentreId = fundCentreId });
-        seed.Commitments.Add(new Commitment { Id = commitmentId, CompanyId = companyId,
+        var commitment = new Commitment { Id = commitmentId, CompanyId = companyId,
             FundCentreId = fundCentreId, PurchaseOrderId = purchaseOrderId, Amount = 100m,
-            RealisedAmount = 0m, Status = CommitmentStatus.Active, CommittedDate = new DateTime(2026, 1, 1) });
+            RealisedAmount = 0m, Status = CommitmentStatus.Active, CommittedDate = new DateTime(2026, 1, 1) };
+        seed.Commitments.Add(commitment);
         seed.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
         {
             CompanyId = companyId, CommitmentId = commitmentId, Sequence = 1,
@@ -522,7 +532,6 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         await seed.SaveChangesAsync();
         if (sequence > 1)
         {
-            var commitment = await seed.Commitments.SingleAsync(x => x.Id == commitmentId);
             commitment.RealisedAmount = 10m;
             await seed.SaveChangesAsync();
             seed.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
