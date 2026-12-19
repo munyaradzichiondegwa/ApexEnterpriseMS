@@ -926,11 +926,7 @@ namespace ApexERP.API.Controllers
                     policy.RuleId, policy.Version, policy.StandardReference, policy.EffectiveFrom,
                     policy.EffectiveTo, asOfDate = request.AsOfDate.Date, result.GrossExposure,
                     result.Scenarios, result.WeightedExpectedCreditLoss, result.CoveragePercent,
-                    result.MeasurementBasis, sourceEvidence = new[]
-                    {
-                        $"AR-AGEING:{CompanyId:N}:{request.AsOfDate:yyyyMMdd}",
-                        $"AR-OPEN-INVOICE-SUBLEDGER:{CompanyId:N}:{request.AsOfDate:yyyyMMdd}"
-                    }
+                    result.MeasurementBasis, sourceEvidence = result.SourceEvidenceReferences
                 });
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
