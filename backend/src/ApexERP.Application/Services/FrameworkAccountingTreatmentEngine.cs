@@ -416,7 +416,7 @@ public static class FrameworkAccountingTreatmentEngine
                     : acquisitionType == "software-to-be-sold" && input.IntangibleSoftwareTechnologicalFeasibilityReached;
             // IFRS for SMEs Section 18 expenses internally generated research and development.
             var acquired = acquisitionType is "separately-acquired" or "business-combination";
-            var recognised = input.IntangibleIdentifiable && input.IntangibleControl &&
+            recognised = input.IntangibleIdentifiable && input.IntangibleControl &&
                 input.IntangibleFutureBenefitsOrServicePotentialProbable && input.IntangibleCostReliablyMeasurable &&
                 (acquired || developmentEligible);
             if (isResearch || (isDevelopment && !developmentEligible) ||
