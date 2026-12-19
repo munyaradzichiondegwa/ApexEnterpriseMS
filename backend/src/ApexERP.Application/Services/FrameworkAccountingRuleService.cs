@@ -60,6 +60,8 @@ public sealed class FrameworkAccountingRuleService
             ["IFRS"] =
             [
                 ("presentation", "Financial statement presentation and subtotals"),
+                ("notes-disclosures", "Framework-specific notes and disclosure schedules"),
+                ("ifrs18-transition", "IFRS 18 transition and comparative restatement"),
                 ("accounting-policies-estimates-errors", "Accounting policies, estimates and errors"),
                 ("first-time-adoption", "First-time adoption of IFRS Accounting Standards"),
                 ("cash-flows", "Cash flow statements"),
@@ -97,6 +99,7 @@ public sealed class FrameworkAccountingRuleService
             ["IFRS_FOR_SME"] =
             [
                 ("presentation", "Financial statement presentation"),
+                ("notes-disclosures", "IFRS for SMEs presentation and disclosure schedules"),
                 ("accounting-policies-estimates-errors", "Accounting policies, estimates and errors"),
                 ("first-time-adoption", "First-time adoption of IFRS for SMEs"),
                 ("cash-flows", "Statement of cash flows"),
@@ -134,6 +137,7 @@ public sealed class FrameworkAccountingRuleService
             ["US_GAAP"] =
             [
                 ("presentation", "Financial statement presentation"),
+                ("notes-disclosures", "US GAAP presentation and disclosure schedules"),
                 ("accounting-policies-estimates-errors", "Accounting changes and error corrections"),
                 ("cash-flows", "Statement of cash flows"),
                 ("revenue", "Revenue recognition"),
@@ -170,6 +174,8 @@ public sealed class FrameworkAccountingRuleService
             ["IPSAS_ACCRUAL"] =
             [
                 ("presentation", "Financial statement presentation"),
+                ("public-sector-statements", "IPSAS public-sector financial statements and budget accountability"),
+                ("notes-disclosures", "IPSAS public-sector notes and disclosure schedules"),
                 ("accounting-policies-estimates-errors", "Accounting policies, changes in estimates and errors"),
                 ("first-time-adoption", "First-time adoption of accrual IPSAS"),
                 ("cash-flows", "Cash flow statements"),
