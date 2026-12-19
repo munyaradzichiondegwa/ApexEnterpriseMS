@@ -1082,3 +1082,9 @@ The following implementation and acceptance changes were added to the Reporting 
 - Added authenticated API assertions that cross-framework shared topics remain incomplete when entity policies are missing, cannot be reported consistent, and expose the non-equivalence comparison basis.
 - Added focused tests for actual AR/AP ageing row counts and explicit absence of linked lease, tax and actuarial schedules. These tests verify evidence boundaries, not statutory completeness.
 - The previous exact-head run references were superseded by subsequent test and source corrections. Final backend/PostgreSQL, migration/hardening, frontend and browser verification must run against the documentation-inclusive PR head; no pass is claimed before completion.
+
+### Verified jurisdiction-profile enforcement — implementation added; exact-head CI pending — 20 December 2026
+- Group policy governance and entity disclosure applicability now use only verified tenant-jurisdiction profiles. An unverified profile or conflicting multiple-primary profiles no longer selects an arbitrary country/framework or silently inherits the parent's context.
+- Legacy parent-context fallback is retained only for groups with no jurisdiction-profile rows at all. Once profiles exist, any unverified, ambiguous or missing company profile is a blocking configuration gap in both policy comparison and framework-specific disclosure applicability.
+- PostgreSQL acceptance now covers an unverified subsidiary profile and a second subsidiary with conflicting verified primary profiles; both must remain unresolved and block group policy configuration completeness.
+- The latest code/test additions supersede earlier pending-run references. Exact-head backend/PostgreSQL, migration/hardening, frontend and browser CI remains required before these controls are marked verified.
