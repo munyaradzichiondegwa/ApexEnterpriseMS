@@ -1413,7 +1413,11 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         foreach (var invalid in new[]
         {
             validEvidence[0] with { SourceFingerprint = "OTHER-LEDGER" },
-            validEvidence[0] with { ScheduleJson = "{}" }
+            validEvidence[0] with { ScheduleJson = "{}" },
+            validEvidence[0] with { ScheduleJson = """{"schedule":""}""" },
+            validEvidence[0] with { ScheduleJson = """{"items":[]}""" },
+            validEvidence[0] with { ScheduleJson = """{"schedule":null}""" },
+            validEvidence[0] with { ScheduleJson = """{"schedule":{"lines":[]}}""" }
         })
         {
             var changed = validEvidence.ToArray();
