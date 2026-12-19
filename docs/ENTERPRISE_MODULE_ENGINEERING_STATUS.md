@@ -407,3 +407,9 @@ The full-statement snapshot GET endpoint now exposes the persisted issue status 
 - Consolidated group note presentation now aggregates by schedule/caption while retaining entity-level translated evidence.
 - Management scenario reporting now exposes same-company posted-GL account-level actuals and source journal/line counts, with reconciliation assertions.
 - Exact-head verification is pending; no completion or mergeability claim until all PR #141 CI gates pass.
+
+
+### Reporting & BI continuation — reversal and monthly drilldown (19 December 2026)
+- Strengthened payroll statutory and project labour source reversal acceptance to reject amount-matching but currency-mismatched journals.
+- Added monthly GL account breakdowns to management scenario actuals, with month-to-account reconciliation assertions.
+- Exact-head CI remains required; these increments do not close the remaining Reporting & BI workstream.
