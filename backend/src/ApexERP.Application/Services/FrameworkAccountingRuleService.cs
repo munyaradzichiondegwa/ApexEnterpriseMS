@@ -1433,6 +1433,12 @@ public sealed class FrameworkAccountingRuleService
         ("IPSAS_ACCRUAL", "hyperinflation") => "IPSAS 10",
         ("IPSAS_ACCRUAL", "exploration-evaluation") => "No dedicated IPSAS extractive-activities standard; assess IPSAS 45 and 46 and sector requirements",
         ("IPSAS_ACCRUAL", "social-benefits") => "IPSAS 42",
+        ("IFRS", "ifrs18-transition") => "IFRS 18, Appendix C transition requirements and related amendments",
+        ("IFRS", "notes-disclosures") => "IFRS Accounting Standards topic-specific presentation and disclosure requirements",
+        ("IFRS_FOR_SME", "notes-disclosures") => "IFRS for SMEs 2025, Sections 3–8 and topic-specific disclosure requirements",
+        ("US_GAAP", "notes-disclosures") => "FASB ASC Topic 235 and applicable topic-specific disclosure requirements",
+        ("IPSAS_ACCRUAL", "notes-disclosures") => "IPSAS 1 and topic-specific IPSAS disclosure requirements",
+        ("IPSAS_ACCRUAL", "public-sector-statements") => "IPSAS 1, IPSAS 2, IPSAS 24 and applicable public-sector topic standards",
         _ => "Confirm applicable current edition in the authoritative standard-setter source"
     };
 }
