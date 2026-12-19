@@ -579,13 +579,10 @@ public static class FrameworkAccountingAdvancedEngine
                 throw new InvalidOperationException("Index point is invalid or post-dates the reporting period.");
             return endIndex.Index / point.Index;
         }
-        var itemsToRestate = x.RestatementItems ?? new[]
-        {
-            new HyperinflationRestatementItem("SOURCE-HISTORICAL-COST", "non-monetary", x.HistoricalCostAmount, x.HistoricalCostDate)
-        };
+        var itemsToRestate = x.RestatementItems ?? Array.Empty<HyperinflationRestatementItem>();
         if (itemsToRestate.Count == 0 || itemsToRestate.Any(i => string.IsNullOrWhiteSpace(i.AccountCode) ||
-            i.MeasurementDate == default || i.MeasurementDate.Date < x.PeriodStart.Date ||
-            i.MeasurementDate.Date > date.Date || string.IsNullOrWhiteSpace(i.EvidenceReference) ||
+            i.MeasurementDate == default || i.MeasurementDate.Date > date.Date ||
+            string.IsNullOrWhiteSpace(i.EvidenceReference) ||
             i.ItemType is not ("non-monetary" or "equity" or "income-expense" or "monetary")))
             throw new InvalidOperationException("IAS 29/IPSAS 10 restatement items require account codes, valid dates, non-negative amounts and supported monetary, non-monetary, equity or income-expense classifications.");
         if (itemsToRestate.GroupBy(i => i.AccountCode, StringComparer.Ordinal).Any(g => g.Count() > 1))
