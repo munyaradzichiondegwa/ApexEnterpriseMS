@@ -469,4 +469,41 @@ public sealed class FrameworkAccountingTreatmentEngineTests
                 input with { EmployeeBenefitServiceRendered = false }));
     }
 
+    [Fact]
+    public void Other_long_term_employee_benefits_recognise_remeasurement_in_profit_or_loss()
+    {
+        var policy = Policy("IFRS", "employee-benefits", "ifrs.employee-benefits.ias19");
+        var input = new FrameworkAccountingEngineInput(0m, "USD",
+            EmployeeBenefitServiceRendered: true, EmployeeBenefitCategory: "other-long-term",
+            EmployeeBenefitDefinedBenefitObligation: 500m, EmployeeBenefitPlanAssets: 0m,
+            EmployeeBenefitCurrentServiceCost: 40m, EmployeeBenefitNetInterest: 10m,
+            EmployeeBenefitRemeasurement: -5m, EmployeeBenefitDiscountRate: 0.07m,
+            EmployeeBenefitActuarialValuationReference: "ACT-OTHER-LONG-TERM",
+            EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 1),
+            EmployeeBenefitActuarialValuationMethod: "projected-unit-credit",
+            EmployeeBenefitActuaryName: "Independent Actuary", EmployeeBenefitActuaryCredential: "ACT-REG-001",
+            EmployeeBenefitMortalityAssumptionReference: "MORTALITY-2026",
+            EmployeeBenefitCurrentPortion: 100m, EmployeeBenefitNonCurrentPortion: 400m,
+            EmployeeBenefitSensitivityObligationIncrease1Pct: 20m,
+            EmployeeBenefitSensitivityObligationDecrease1Pct: 18m);
+        var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
+        Assert.Equal(45m, result.RecognisedAmount);
+        Assert.Equal(0m, result.OtherComprehensiveIncome);
+    }
+
+    [Fact]
+    public void Termination_benefits_require_irrevocable_offer_or_recognised_restructuring()
+    {
+        var policy = Policy("IFRS", "employee-benefits", "ifrs.employee-benefits.ias19");
+        var input = new FrameworkAccountingEngineInput(0m, "USD",
+            EmployeeBenefitServiceRendered: true, EmployeeBenefitCategory: "termination",
+            EmployeeBenefitTerminationAmount: 750m, EmployeeBenefitTerminationSettlementMonths: 6);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input));
+        var recognised = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
+            input with { EmployeeBenefitTerminationOfferIrrevocable = true });
+        Assert.Equal(750m, recognised.RecognisedAmount);
+        Assert.Contains("Current termination-benefit", recognised.PresentationClassification);
+    }
+
 }
