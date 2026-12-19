@@ -513,12 +513,28 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             RealisedAmount = 0m, Status = CommitmentStatus.Active, CommittedDate = new DateTime(2026, 1, 1) });
         seed.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
         {
-            CompanyId = companyId, CommitmentId = commitmentId, Sequence = sequence,
+            CompanyId = companyId, CommitmentId = commitmentId, Sequence = 1,
             EventType = "Created", AmountDelta = 100m, RealisedAmountDelta = 0m,
             OutstandingAmount = 100m, Reason = "Approved PO commitment",
-            SourceReference = sourceReference, ActorId = actorId, OccurredAtUtc = new DateTime(2026, 1, 1)
+            SourceReference = "PO:PO-COMMITMENT-001", ActorId = actorId,
+            OccurredAtUtc = new DateTime(2026, 1, 1)
         });
         await seed.SaveChangesAsync();
+        if (sequence > 1)
+        {
+            var commitment = await seed.Commitments.SingleAsync(x => x.Id == commitmentId);
+            commitment.RealisedAmount = 10m;
+            await seed.SaveChangesAsync();
+            seed.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
+            {
+                CompanyId = companyId, CommitmentId = commitmentId, Sequence = sequence,
+                EventType = "Realised", AmountDelta = 0m, RealisedAmountDelta = 10m,
+                OutstandingAmount = 90m, Reason = "Commitment realisation source validation",
+                SourceReference = sourceReference, ActorId = actorId,
+                OccurredAtUtc = new DateTime(2026, 1, 1, 0, 5, 0, DateTimeKind.Utc)
+            });
+            await seed.SaveChangesAsync();
+        }
         return (tenantId, companyId, actorId);
     }
 }
