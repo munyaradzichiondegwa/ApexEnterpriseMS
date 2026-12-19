@@ -897,10 +897,12 @@ namespace ApexERP.API.Controllers
                 var verifiedProfiles = entityProfiles.Where(x =>
                     string.Equals(x.ConfigurationStatus, "Verified", StringComparison.OrdinalIgnoreCase)).ToArray();
                 var primaryProfiles = verifiedProfiles.Where(x => x.IsPrimary).ToArray();
-                if (primaryProfiles.Length != 1 ||
-                    !string.Equals(primaryProfiles[0].CountryCode, request.JurisdictionCode, StringComparison.OrdinalIgnoreCase) ||
-                    !string.Equals(primaryProfiles[0].ReportingFramework, request.FrameworkCode, StringComparison.OrdinalIgnoreCase))
-                    return Conflict(new { error = "The IFRS 9 ECL schedule requires one verified, unambiguous primary entity jurisdiction/framework profile matching the request." });
+                var selectedProfile = primaryProfiles.Length == 1 ? primaryProfiles[0] :
+                    primaryProfiles.Length == 0 && verifiedProfiles.Length == 1 ? verifiedProfiles[0] : null;
+                if (selectedProfile == null ||
+                    !string.Equals(selectedProfile.CountryCode, request.JurisdictionCode, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(selectedProfile.ReportingFramework, request.FrameworkCode, StringComparison.OrdinalIgnoreCase))
+                    return Conflict(new { error = "The IFRS 9 ECL schedule requires one verified, unambiguous entity jurisdiction/framework profile matching the request." });
                 var policies = await _frameworkAccountingRules.ListAsync(
                     CompanyId, request.JurisdictionCode, request.FrameworkCode, "financial-instruments", ct);
                 var policy = policies.Where(x => x.Status == "Published" && x.ApprovedBy.HasValue &&
