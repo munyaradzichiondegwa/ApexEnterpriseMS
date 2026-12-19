@@ -419,3 +419,9 @@ The full-statement snapshot GET endpoint now exposes the persisted issue status 
 - Exposed the comparison through the authenticated reporting API with explicit group-consolidation read permission.
 - Tightened framework disclosure evidence validation to reject empty/blank schedule payloads and added negative acceptance cases.
 - Exact-head verification is pending. Cross-jurisdiction policy comparison, approved group-policy exception governance, full framework disclosure engines and independent accounting review remain outstanding.
+
+### Reporting & BI continuation — executable disclosure schemas and group policy workspace (19 December 2026)
+- Framework policy templates now support disclosure-code-specific required schedule fields; statement-pack execution validates those fields against the supplied evidence schedules and rejects empty/blank content.
+- Added the group accounting-policy consistency API and Group workspace tab, including topic-level missing/divergent policy reporting.
+- Added PostgreSQL, authenticated API and Playwright coverage for the new controls.
+- Exact-head verification remains pending. Cross-jurisdiction group policy harmonisation, group exception approval, complete subledger-derived disclosure schedules and independent accounting validation remain outstanding.
