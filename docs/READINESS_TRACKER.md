@@ -1938,3 +1938,10 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Consolidation: added group presentation totals for translated note schedules/captions without discarding entity-level source/rate evidence; added PPE note assertions.
 - Management analytics: added posted-GL actual account breakdown with journal/line counts and assertions that the breakdown ties to scenario baseline totals and excludes balance-sheet accounts.
 - All new tests await a fresh exact-head PR #141 workflow. Do not mark these increments complete or mergeable until backend/PostgreSQL, migrations/hardening, frontend and browser jobs pass.
+
+
+### Reporting & BI — additional source and analytics controls (19 December 2026)
+- Payroll statutory source reversals now require exact line-by-line reversal matching; a balanced but currency-mismatched reversal is a negative PostgreSQL acceptance case.
+- Project labour source reversals now have a negative PostgreSQL acceptance case for changed source currency.
+- Management analytics now exposes monthly account-level actuals and acceptance ties each month to the monthly revenue/expense series while excluding non-P&L accounts.
+- Exact-head verification for these new changes is pending. Source bridges, consolidation, analytics and final release evidence remain active.
