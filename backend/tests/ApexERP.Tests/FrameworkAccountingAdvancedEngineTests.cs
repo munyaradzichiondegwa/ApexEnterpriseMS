@@ -83,6 +83,115 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input));
     }
 
+    private static GrantAccountingInput Asc832BusinessGrantInput(
+        string nature = "income", string presentation = "deferred-income") =>
+        new("recipient", nature, 500m, 500m, 300m, 300m,
+            true, true, false, false, false, false, false, 0m,
+            true, true, 0m, 1000m, 120, 12, false, 0m, false, false,
+            AssetMonthsThisPeriod: 12, AssetGrantPresentation: presentation,
+            Currency: "USD", GrantCashMovementEvidenceReference: "ASC832-CASH-RECEIPT",
+            CashMovementReconciledToGl: true, GrantPeriodStart: new DateTime(2029, 1, 1),
+            IsPublicBusinessEntity: true, Asc832TransitionMethod: "modified-prospective",
+            Asc832TransitionEvidenceReference: "ASC832-TRANSITION-MEMO",
+            GovernmentGrantScope: "government-grant",
+            GovernmentGrantScopeEvidenceReference: "GOVERNMENT-GRANT-SCOPE-MEMO",
+            GrantProbabilityAssessmentEvidenceReference: "ASC832-PROBABILITY-ASSESSMENT",
+            GrantRelatedAssetCostsIncurredThisPeriod: 1000m,
+            GrantRelatedAssetCostEvidenceReference: "ASC832-ASSET-COST-REGISTER");
+
+    [Fact]
+    public void ASC832_business_entity_income_grant_matches_related_expense_and_discloses_scope()
+    {
+        var rule = Policy("US_GAAP", "government-grants-transfers", "us-gaap.grants.asc832.business-entity");
+        var input = Asc832BusinessGrantInput() with
+        {
+            GrantNature = "income", AssetCost = 0m, AssetUsefulLifeMonths = 0,
+            AssetGrantPresentation = "deferred-income"
+        };
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2029, 12, 31), input);
+        Assert.Equal(300m, result.RecognisedAmount);
+        Assert.Equal(200m, result.CarryingAmount);
+        Assert.Contains("ASC 832-10", result.DisclosureScheduleJson);
+        Assert.Contains("GOVERNMENT-GRANT-SCOPE-MEMO", result.DisclosureScheduleJson);
+    }
+
+    [Theory]
+    [InlineData("deferred-income", 50m, 450m)]
+    [InlineData("cost-accumulation", 0m, 400m)]
+    public void ASC832_asset_grants_apply_deferred_income_or_cost_accumulation(
+        string presentation, decimal expectedIncome, decimal expectedCarrying)
+    {
+        var rule = Policy("US_GAAP", "government-grants-transfers", "us-gaap.grants.asc832.business-entity");
+        var input = Asc832BusinessGrantInput("asset", presentation);
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2029, 12, 31), input);
+        Assert.Equal(expectedIncome, result.RecognisedAmount);
+        Assert.Equal(expectedCarrying, result.CarryingAmount);
+    }
+
+    [Fact]
+    public void ASC832_tangible_nonmonetary_grant_requires_fair_value_even_under_cost_accumulation()
+    {
+        var rule = Policy("US_GAAP", "government-grants-transfers", "us-gaap.grants.asc832.business-entity");
+        var input = Asc832BusinessGrantInput("asset", "cost-accumulation") with
+        {
+            TangibleNonmonetaryAssetGrant = true,
+            TangibleNonmonetaryAssetFairValue = 500m,
+            TangibleNonmonetaryAssetFairValueEvidenceReference = "INDEPENDENT-ASSET-FAIR-VALUE",
+            AssetCost = 0m, GrantRelatedAssetCostsIncurredThisPeriod = 0m,
+            CashReceived = 0m, GrantCashMovementEvidenceReference = null,
+            CashMovementReconciledToGl = false, AssetCostEvidenceReference = "ENTITY-ASSET-COST-BASIS"
+        };
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2029, 12, 31), input);
+        Assert.Equal(0m, result.CarryingAmount);
+        Assert.Contains("INDEPENDENT-ASSET-FAIR-VALUE", result.DisclosureScheduleJson);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2029, 12, 31),
+                input with { TangibleNonmonetaryAssetFairValueEvidenceReference = null }));
+    }
+
+    [Fact]
+    public void ASC832_early_adoption_and_transition_method_are_evidenced()
+    {
+        var rule = Policy("US_GAAP", "government-grants-transfers", "us-gaap.grants.asc832.business-entity");
+        var input = Asc832BusinessGrantInput() with
+        {
+            GrantNature = "income", AssetCost = 0m, AssetUsefulLifeMonths = 0,
+            AssetGrantPresentation = "deferred-income", GrantPeriodStart = new DateTime(2028, 1, 1)
+        };
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2028, 12, 31), input));
+        var early = input with
+        {
+            Asc832EarlyAdoptionApproved = true, FinancialStatementsNotYetIssued = true,
+            Asc832EarlyAdoptionEvidenceReference = "ASC832-EARLY-ADOPTION-APPROVAL"
+        };
+        Assert.True(FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2028, 12, 31), early).Complete);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2028, 12, 31),
+                early with { FinancialStatementsNotYetIssued = false }));
+    }
+
+    [Fact]
+    public void ASC832_income_grant_repayment_reduces_deferred_income_before_earnings()
+    {
+        var rule = Policy("US_GAAP", "government-grants-transfers", "us-gaap.grants.asc832.business-entity");
+        var input = Asc832BusinessGrantInput() with
+        {
+            GrantNature = "income", AssetCost = 0m, AssetUsefulLifeMonths = 0,
+            AssetGrantPresentation = "deferred-income", DeferredIncomeOpening = 300m,
+            CashReceived = 0m, GrantCashMovementEvidenceReference = null,
+            CashMovementReconciledToGl = false, RepaymentAmount = 350m,
+            GrantRepayable = true, RepaymentConditionBreach = true,
+            GrantRepaymentEvidenceReference = "ASC832-REPAYMENT-DEMAND",
+            GrantRepaymentReconciledToGl = true, GrantPreviouslyRecognisedAmount = 50m,
+            GrantPreviouslyRecognisedEvidenceReference = "ASC832-PRIOR-REVENUE-GL",
+            GrantPreviouslyRecognisedReconciledToGl = true
+        };
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2029, 12, 31), input);
+        Assert.Equal(-50m, result.RecognisedAmount);
+        Assert.Equal(0m, result.CarryingAmount);
+    }
+
     [Fact]
     public void IPSAS_48_provider_transfer_expense_uses_binding_arrangement_obligation_progress()
     {
