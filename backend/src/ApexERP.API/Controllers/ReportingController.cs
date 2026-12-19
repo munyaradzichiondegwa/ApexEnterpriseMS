@@ -497,11 +497,13 @@ namespace ApexERP.API.Controllers
                         CompanyId, publicSectorFinancialYear.Value, scopedScenarioRequest.FundCentreId, ct)
                     : null;
                 var approvedGrantBudget = selectedGrantId.HasValue
-                    ? await _budgetPerformance.GetGrantPeriodAsync(CompanyId, selectedGrantId.Value, from, to, ct)
+                    ? await _budgetPerformance.GetGrantPeriodAsync(CompanyId, selectedGrantId.Value, from, to, ct,
+                        scopedScenarioRequest.CostCentreId)
                     : null;
                 var approvedGrantForecastBudget = selectedGrantId.HasValue
                     ? await _budgetPerformance.GetGrantPeriodAsync(CompanyId, selectedGrantId.Value,
-                        scenarios.ForecastStart, scenarios.ForecastStart.AddMonths(scenarios.HorizonMonths).AddDays(-1), ct)
+                        scenarios.ForecastStart, scenarios.ForecastStart.AddMonths(scenarios.HorizonMonths).AddDays(-1), ct,
+                        scopedScenarioRequest.CostCentreId)
                     : null;
                 var projectGlBridge = selectedProjectId.HasValue
                     ? await _budgetPerformance.GetProjectGlBridgeAsync(CompanyId, selectedProjectId.Value, ct)
