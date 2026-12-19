@@ -486,10 +486,24 @@ namespace ApexERP.API.Controllers
                 var dataCoverage = await _operational.GetDataCoverageAsync(CompanyId, ct);
                 var selectedGrantId = grantId ?? scenarioRequest.GrantId;
                 var selectedProjectId = projectId ?? scenarioRequest.ProjectId;
+
+                // Budget selectors are independent reporting populations. They may be
+                // requested together, but the scenario baseline itself must use at most
+                // one primary ledger dimension. Preserve an explicit scenario scope from
+                // the body; infer a grant/project scenario scope only when exactly one
+                // such budget was selected and no primary scope was supplied.
+                var hasExplicitScenarioPrimaryScope = scenarioRequest.GrantId.HasValue ||
+                    scenarioRequest.ProjectId.HasValue || scenarioRequest.FundCentreId.HasValue;
+                var hasSingleGrantOrProjectBudget =
+                    (grantId.HasValue ? 1 : 0) + (projectId.HasValue ? 1 : 0) == 1;
+                var inferBudgetScenarioScope = !hasExplicitScenarioPrimaryScope &&
+                    hasSingleGrantOrProjectBudget;
                 var scopedScenarioRequest = scenarioRequest with
                 {
-                    GrantId = selectedGrantId,
-                    ProjectId = selectedProjectId
+                    GrantId = scenarioRequest.GrantId ??
+                        (inferBudgetScenarioScope ? selectedGrantId : null),
+                    ProjectId = scenarioRequest.ProjectId ??
+                        (inferBudgetScenarioScope ? selectedProjectId : null)
                 };
                 var scenarios = await _scenarioAnalysis.RunAsync(CompanyId, scopedScenarioRequest, ct);
                 var approvedPublicSectorBudget = publicSectorFinancialYear.HasValue
