@@ -1,6 +1,7 @@
 using ApexERP.Application.Services;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace ApexERP.Tests;
