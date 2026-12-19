@@ -1664,8 +1664,49 @@ namespace ApexERP.Application.Services
                         sub += sign * ((component?.Debit ?? 0m) - (component?.Credit ?? 0m));
                         gl += sign * ((ledger?.Debit ?? 0m) - (ledger?.Credit ?? 0m));
                     }
-                    hasBlockingExceptions = Math.Abs(Math.Round(sub - gl, 2)) > Tolerance;
+                    var postedArCreditNotes = await _db.ArCreditNotes.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && x.Status == "Posted")
+                        .ToListAsync(ct);
+                    var creditInvoiceIds = postedArCreditNotes.Select(x => x.ArInvoiceId).Distinct().ToList();
+                    var creditInvoices = creditInvoiceIds.Count == 0
+                        ? new Dictionary<Guid, ArInvoice>()
+                        : await _db.ArInvoices.AsNoTracking()
+                            .Where(x => x.CompanyId == companyId && creditInvoiceIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, ct);
+                    var creditJournalIds = postedArCreditNotes.Where(x => x.JournalEntryId.HasValue)
+                        .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+                    var creditJournals = creditJournalIds.Count == 0
+                        ? new Dictionary<Guid, JournalEntry>()
+                        : await _db.JournalEntries.AsNoTracking()
+                            .Where(x => x.CompanyId == companyId && creditJournalIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, ct);
+                    var creditNotesWithoutTaxComponents = new List<string>();
+                    foreach (var creditNote in postedArCreditNotes)
+                    {
+                        if (!creditInvoices.TryGetValue(creditNote.ArInvoiceId, out var sourceInvoice) ||
+                            sourceInvoice.Total <= 0m || sourceInvoice.VatAmount <= 0m)
+                            continue;
+                        var creditVat = Math.Round(creditNote.Amount * sourceInvoice.VatAmount /
+                            sourceInvoice.Total, 2, MidpointRounding.ToEven);
+                        if (creditVat <= 0m) continue;
+                        if (creditNote.JournalEntryId.HasValue &&
+                            creditJournals.TryGetValue(creditNote.JournalEntryId.Value, out var creditJournal) &&
+                            creditJournal.EntryDate >= endExclusive)
+                            continue;
+
+                        // InvoiceTaxComponent currently supports original AR/AP invoices only.
+                        // A posted VAT-bearing credit note therefore remains a blocking lifecycle
+                        // exception until its own immutable tax-component schema and evidence exist.
+                        creditNotesWithoutTaxComponents.Add(
+                            $"AR credit note {creditNote.CreditNoteNo} has VAT of {creditVat:N2} but no immutable credit-note tax component; manual GL offsets cannot make the Tax reconciliation complete.");
+                    }
+
+                    hasBlockingExceptions = Math.Abs(Math.Round(sub - gl, 2)) > Tolerance ||
+                        creditNotesWithoutTaxComponents.Count > 0;
                     basis = "Approved company-owned VAT/WHT mappings and immutable invoice tax components linked to exact posted journal lines; input VAT is debit-nature and output VAT/WHT is credit-nature. Unlinked or manual control-account movements remain visible as reconciliation differences.";
+                    if (creditNotesWithoutTaxComponents.Count > 0)
+                        basis += " Posted AR credit-note VAT remains a blocking source-lifecycle exception because the immutable tax-component schema currently covers original AR/AP invoices only. " +
+                            string.Join(" | ", creditNotesWithoutTaxComponents.Take(12));
                     break;
                 }
                 default: throw new InvalidOperationException("Area must be one of: " + string.Join(", ", Areas));
