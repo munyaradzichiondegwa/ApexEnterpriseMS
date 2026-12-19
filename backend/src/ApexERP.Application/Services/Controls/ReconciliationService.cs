@@ -637,7 +637,10 @@ namespace ApexERP.Application.Services
                         : await _db.GlAccounts.AsNoTracking().Where(account =>
                             account.CompanyId == companyId && grantAccountIds.Contains(account.Id))
                             .ToDictionaryAsync(account => account.Id, ct);
-                    var invalidGrantSourceJournals = false;
+                    var invalidGrantSourceJournals = grantJournals
+                        .Where(journal => !string.IsNullOrWhiteSpace(journal.Reference))
+                        .GroupBy(journal => journal.Reference!, StringComparer.Ordinal)
+                        .Any(group => group.Count() != 1);
                     foreach (var journal in grantJournals)
                     {
                         var grantJournalLines = journal.Lines.Where(line => line.GrantId.HasValue).ToList();
@@ -704,11 +707,47 @@ namespace ApexERP.Application.Services
                             var taggedMovement = grantGroup.Sum(line => line.BaseDebit - line.BaseCredit);
                             var hasBankMovement = grantGroup.Any(line =>
                                 grantAccounts.TryGetValue(line.GlAccountId, out var account) && account.IsBankAccount);
-                            if (hasBankMovement &&
-                                (Math.Abs(taggedMovement) > Tolerance ||
-                                 !grantGroup.Any(line => grantAccounts.TryGetValue(line.GlAccountId,
-                                     out var account) && !account.IsBankAccount)))
-                                invalidGrantSourceJournals = true;
+                            if (hasBankMovement)
+                            {
+                                var bankLines = grantGroup.Where(line =>
+                                    grantAccounts.TryGetValue(line.GlAccountId, out var account) &&
+                                    account.IsBankAccount).ToList();
+                                var offsetLines = grantGroup.Where(line =>
+                                    grantAccounts.TryGetValue(line.GlAccountId, out var account) &&
+                                    !account.IsBankAccount).ToList();
+                                if (Math.Abs(taggedMovement) > Tolerance || bankLines.Count != 1 ||
+                                    offsetLines.Count == 0)
+                                    invalidGrantSourceJournals = true;
+                                if (journal.Reference!.StartsWith("GRANT-RECEIPT-", StringComparison.Ordinal) &&
+                                    (bankLines.Count != 1 || offsetLines.Count != 1))
+                                    invalidGrantSourceJournals = true;
+                            }
+
+                            if (journal.Reference!.StartsWith("GRANT-RECOVERY-", StringComparison.Ordinal))
+                            {
+                                var referenceParts = journal.Reference.Split('-', StringSplitOptions.None);
+                                var recoveryExpenseLines = grantGroup.Where(line =>
+                                    grantAccounts.TryGetValue(line.GlAccountId, out var account) &&
+                                    account.Type == GlAccountType.Expense &&
+                                    line.BaseDebit > 0m && line.BaseCredit == 0m).ToList();
+                                var recoveryIncomeLines = grantGroup.Where(line =>
+                                    grantAccounts.TryGetValue(line.GlAccountId, out var account) &&
+                                    account.Type == GlAccountType.Income &&
+                                    line.BaseCredit > 0m && line.BaseDebit == 0m).ToList();
+                                var exactRecoveryReference = referenceParts.Length == 4 &&
+                                    Guid.TryParseExact(referenceParts[2], "N", out var referenceGrantId) &&
+                                    referenceGrantId == grantGroup.Key &&
+                                    referenceParts[3].Length == 6 &&
+                                    referenceParts[3].All(char.IsDigit);
+                                if (!exactRecoveryReference || grantGroup.Count() != 2 ||
+                                    recoveryExpenseLines.Count != 1 || recoveryIncomeLines.Count != 1 ||
+                                    Math.Abs(recoveryExpenseLines.Sum(line => line.BaseDebit) -
+                                        recoveryIncomeLines.Sum(line => line.BaseCredit)) > Tolerance ||
+                                    recoveryExpenseLines.Concat(recoveryIncomeLines).Any(line =>
+                                        line.Currency != recoveryExpenseLines[0].Currency ||
+                                        line.ExchangeRate != recoveryExpenseLines[0].ExchangeRate))
+                                    invalidGrantSourceJournals = true;
+                            }
                         }
 
                         if (journal.Status == JournalStatus.Reversed)
