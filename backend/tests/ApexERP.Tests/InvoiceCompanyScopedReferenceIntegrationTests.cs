@@ -478,4 +478,71 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
         Assert.Equal(9.75m, result.WeightedExpectedCreditLoss);
     }
 
+
+    [PostgresFact]
+    public async Task Ap_ageing_reconstructs_historical_balance_from_posted_payment_allocations()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db);
+        var invoicePeriodId = Guid.NewGuid();
+        var invoiceJournalId = Guid.NewGuid();
+        var paymentPeriodId = Guid.NewGuid();
+        var paymentJournalId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+        var paymentId = Guid.NewGuid();
+        await using (var seed = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            seed.AccountingPeriods.AddRange(
+                new AccountingPeriod { Id = invoicePeriodId, CompanyId = f.CompanyA, Year = 2026,
+                    PeriodNo = 10, StartDate = new DateTime(2026, 10, 1), EndDate = new DateTime(2026, 10, 31),
+                    Status = PeriodStatus.Open },
+                new AccountingPeriod { Id = paymentPeriodId, CompanyId = f.CompanyA, Year = 2026,
+                    PeriodNo = 12, StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                    Status = PeriodStatus.Open });
+            seed.JournalEntries.AddRange(
+                new JournalEntry { Id = invoiceJournalId, CompanyId = f.CompanyA, EntryNo = "AP-INV-JE",
+                    EntryDate = new DateTime(2026, 10, 15), PeriodId = invoicePeriodId,
+                    Source = JournalSource.AP, Status = JournalStatus.Posted },
+                new JournalEntry { Id = paymentJournalId, CompanyId = f.CompanyA, EntryNo = "AP-PAY-JE",
+                    EntryDate = new DateTime(2026, 12, 15), PeriodId = paymentPeriodId,
+                    Source = JournalSource.AP, Status = JournalStatus.Posted });
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = invoiceJournalId, GlAccountId = f.GlA,
+                    Debit = 200m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 200m, BaseCredit = 0m },
+                new JournalLine { JournalEntryId = invoiceJournalId, GlAccountId = f.GlA,
+                    Debit = 0m, Credit = 200m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = 200m },
+                new JournalLine { JournalEntryId = paymentJournalId, GlAccountId = f.GlA,
+                    Debit = 50m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 50m, BaseCredit = 0m },
+                new JournalLine { JournalEntryId = paymentJournalId, GlAccountId = f.GlA,
+                    Debit = 0m, Credit = 50m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = 50m });
+            seed.ApInvoices.Add(new ApInvoice
+            {
+                Id = invoiceId, CompanyId = f.CompanyA, InvoiceNo = "AP-AGE-001",
+                SupplierId = f.SupplierA, InvoiceDate = new DateTime(2026, 10, 15),
+                DueDate = new DateTime(2026, 11, 14), Currency = "USD", ExchangeRate = 1m,
+                Subtotal = 200m, VatAmount = 0m, WhtAmount = 0m, Total = 200m,
+                Outstanding = 150m, Status = InvoiceStatus.Posted, JournalEntryId = invoiceJournalId
+            });
+            seed.ApPayments.Add(new ApPayment
+            {
+                Id = paymentId, CompanyId = f.CompanyA, PaymentNo = "AP-PAY-001",
+                SupplierId = f.SupplierA, PaymentDate = new DateTime(2026, 12, 15),
+                Currency = "USD", Amount = 50m, PaymentMethod = PaymentMethod.BankTransfer,
+                JournalEntryId = paymentJournalId
+            });
+            seed.ApPaymentAllocations.Add(new ApPaymentAllocation
+            {
+                ApPaymentId = paymentId, ApInvoiceId = invoiceId, AmountApplied = 50m
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(f.CompanyA, tenantId: f.TenantA);
+        var ap = new ApService(context, Gl(context));
+        var beforePayment = await ap.GetAgeingAsync(f.CompanyA, new DateTime(2026, 12, 10));
+        var afterPayment = await ap.GetAgeingAsync(f.CompanyA, new DateTime(2026, 12, 31));
+        Assert.Equal(200m, Assert.Single(beforePayment).Total);
+        Assert.Equal(150m, Assert.Single(afterPayment).Total);
+    }
+
 }
