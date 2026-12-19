@@ -121,6 +121,10 @@ public sealed class TaxCompliancePeriodIntegrationTests
                     Source = JournalSource.AP, Status = JournalStatus.Posted, ReversalOfId = reversedApJournalId
                 });
             seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = apJournalId, GlAccountId = expenseAccountId, Debit = 100m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 100m },
+                new JournalLine { JournalEntryId = apJournalId, GlAccountId = vatInputAccountId, Debit = 5m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 5m },
+                new JournalLine { JournalEntryId = apJournalId, GlAccountId = whtPayableAccountId, Credit = 10m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 10m },
+                new JournalLine { JournalEntryId = apJournalId, GlAccountId = apControlAccountId, Credit = 95m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 95m },
                 new JournalLine { JournalEntryId = reversedApJournalId, GlAccountId = vatInputAccountId, Debit = 7m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 7m },
                 new JournalLine { JournalEntryId = reversedApJournalId, GlAccountId = expenseAccountId, Debit = 100m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 100m },
                 new JournalLine { JournalEntryId = reversedApJournalId, GlAccountId = whtPayableAccountId, Credit = 3m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 3m },
