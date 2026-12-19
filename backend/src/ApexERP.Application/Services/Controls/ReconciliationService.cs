@@ -546,15 +546,23 @@ namespace ApexERP.Application.Services
                         if (journal.Reference.StartsWith("GRANT-RECOVERY-", StringComparison.Ordinal))
                         {
                             var recoveryLines = grantJournalLines;
+                            var validRecoveryDirections = journal.ReversalOfId.HasValue
+                                ? recoveryLines.Count(line => grantAccounts.TryGetValue(line.GlAccountId,
+                                    out var account) && account.Type == GlAccountType.Expense &&
+                                    line.Credit > 0m && line.Debit == 0m) == 1 &&
+                                  recoveryLines.Count(line => grantAccounts.TryGetValue(line.GlAccountId,
+                                    out var account) && account.Type == GlAccountType.Income &&
+                                    line.Debit > 0m && line.Credit == 0m) == 1
+                                : recoveryLines.Count(line => grantAccounts.TryGetValue(line.GlAccountId,
+                                    out var account) && account.Type == GlAccountType.Expense &&
+                                    line.Debit > 0m && line.Credit == 0m) == 1 &&
+                                  recoveryLines.Count(line => grantAccounts.TryGetValue(line.GlAccountId,
+                                    out var account) && account.Type == GlAccountType.Income &&
+                                    line.Credit > 0m && line.Debit == 0m) == 1;
                             if (journal.Source != JournalSource.Manual ||
                                 recoveryLines.Count != 2 ||
                                 recoveryLines.Any(line => !grantAccounts.ContainsKey(line.GlAccountId)) ||
-                                recoveryLines.Count(line => grantAccounts.TryGetValue(line.GlAccountId,
-                                    out var account) && account.Type == GlAccountType.Expense &&
-                                    line.Debit > 0m && line.Credit == 0m) != 1 ||
-                                recoveryLines.Count(line => grantAccounts.TryGetValue(line.GlAccountId,
-                                    out var account) && account.Type == GlAccountType.Income &&
-                                    line.Credit > 0m && line.Debit == 0m) != 1 ||
+                                !validRecoveryDirections ||
                                 Math.Abs(recoveryLines.Sum(line => line.Debit) -
                                     recoveryLines.Sum(line => line.Credit)) > Tolerance)
                                 invalidGrantSourceJournals = true;
