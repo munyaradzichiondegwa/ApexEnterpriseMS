@@ -97,8 +97,31 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             Policy("IFRS", "inventory", "ifrs.inventory.lower-cost-nrv"), new DateTime(2025, 12, 31),
             new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: true,
                 CostReliablyMeasurable: true, NetRealisableValue: 85m,
-                InventoryCostingMethod: costingMethod));
+                InventoryCostingMethod: costingMethod,
+                InventorySpecificIdentificationJustified: costingMethod == "Specific Identification",
+                InventorySpecificIdentificationEvidenceReference:
+                    costingMethod == "Specific Identification" ? "PROJECT-SEGREGATION-001" : null));
         Assert.Equal(85m, result.MeasuredCarryingAmount);
+    }
+
+    [Fact]
+    public void Inventory_specific_identification_requires_project_or_noninterchangeable_item_evidence()
+    {
+        var policy = Policy("IFRS", "inventory", "ifrs.inventory.lower-cost-nrv");
+        var input = new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: true,
+            CostReliablyMeasurable: true, NetRealisableValue: 85m,
+            InventoryCostingMethod: "Specific Identification");
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31), input));
+
+        var evidenced = input with
+        {
+            InventorySpecificIdentificationJustified = true,
+            InventorySpecificIdentificationEvidenceReference = "PROJECT-SEGREGATION-001"
+        };
+        var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31), evidenced);
+        Assert.Equal(85m, result.MeasuredCarryingAmount);
+        Assert.Contains("PROJECT-SEGREGATION-001", result.DisclosureScheduleJson);
     }
 
     [Fact]
