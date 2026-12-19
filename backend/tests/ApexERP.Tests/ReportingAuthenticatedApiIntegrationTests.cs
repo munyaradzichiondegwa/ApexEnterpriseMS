@@ -643,6 +643,14 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 Assert.DoesNotContain("IPSAS-BUDGET-COMPARISON", codes);
         }
 
+        var nonZimbabwePackResponse = await client.GetAsync(
+            groupPackUrl + "&jurisdictionCode=GB&frameworkCode=IFRS");
+        Assert.Equal(HttpStatusCode.OK, nonZimbabwePackResponse.StatusCode);
+        var nonZimbabwePack = await nonZimbabwePackResponse.Content.ReadFromJsonAsync<JsonElement>();
+        var nonZimbabweCodes = nonZimbabwePack.GetProperty("report").GetProperty("qualitativeDisclosureChecklist")
+            .EnumerateArray().Select(item => item.GetProperty("code").GetString()!).ToArray();
+        Assert.DoesNotContain("PAAB-ADOPTION-REGISTER", nonZimbabweCodes);
+
         var incompleteFrameworkContext = await client.GetAsync(
             groupPackUrl + "&jurisdictionCode=ZW");
         Assert.Equal(HttpStatusCode.BadRequest, incompleteFrameworkContext.StatusCode);
