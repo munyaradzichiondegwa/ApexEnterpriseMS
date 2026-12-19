@@ -125,6 +125,7 @@ namespace ApexERP.Application.Services
             decimal approvedBudgetForPeriod = 0m;
             foreach (var accountId in budgetAccountIds)
             {
+                decimal approvedBudgetForAccount = 0m;
                 var accountMonthlyLines = grantBudgetLines.Where(line => line.GlAccountId == accountId &&
                     line.PeriodMonth.HasValue).ToList();
                 if (accountMonthlyLines.Count > 0)
@@ -136,7 +137,7 @@ namespace ApexERP.Application.Services
                             line.PeriodMonth == month.Month).ToArray();
                         if (monthLines.Length != 1)
                             throw new InvalidOperationException($"Grant account {accountId} must have exactly one approved monthly budget line for {month:yyyy-MM}; missing or duplicate periods are not treated as zero or summed.");
-                        approvedBudgetForPeriod += monthLines[0].BudgetAmount;
+                        approvedBudgetForAccount += monthLines[0].BudgetAmount;
                     }
                 }
                 else
@@ -151,13 +152,16 @@ namespace ApexERP.Application.Services
                         var yearLines = annualLines.Where(line => line.PeriodYear == year).ToArray();
                         if (yearLines.Length != 1)
                             throw new InvalidOperationException($"Grant account {accountId} must have exactly one approved annual budget for {year}.");
-                        approvedBudgetForPeriod += yearLines[0].BudgetAmount;
+                        approvedBudgetForAccount += yearLines[0].BudgetAmount;
                     }
                 }
+                var actualForAccount = postedGrantExpenses.Where(line => line.GlAccountId == accountId)
+                    .Sum(line => line.Amount);
+                if (grant.EnforceRestriction && actualForAccount > approvedBudgetForAccount)
+                    throw new InvalidOperationException($"Posted grant costs for account {accountId} ({actualForAccount}) exceed its approved period budget ({approvedBudgetForAccount}); grant recognition is blocked until the account-level budget variance is approved.");
+                approvedBudgetForPeriod += approvedBudgetForAccount;
             }
             var eligibleCosts = postedGrantExpenses.Sum(line => line.Amount);
-            if (grant.EnforceRestriction && eligibleCosts > approvedBudgetForPeriod)
-                throw new InvalidOperationException($"Posted eligible grant costs ({eligibleCosts}) exceed the approved period budget ({approvedBudgetForPeriod}); grant recognition is blocked until the budget variance is approved.");
             if (eligibleCosts < 0m)
                 throw new InvalidOperationException("Grant eligible expense activity is net credit; investigate reversals and source-account classification before recognition.");
 
