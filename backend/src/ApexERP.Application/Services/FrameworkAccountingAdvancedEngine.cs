@@ -785,6 +785,14 @@ public static class FrameworkAccountingAdvancedEngine
             throw new InvalidOperationException("IAS 29/IPSAS 10 restatement items require account codes, valid dates, non-negative amounts and supported monetary, non-monetary, equity or income-expense classifications.");
         if (itemsToRestate.GroupBy(i => i.AccountCode, StringComparer.Ordinal).Any(g => g.Count() > 1))
             throw new InvalidOperationException("A hyperinflation restatement schedule cannot contain duplicate account codes.");
+        if (x.HistoricalCostAmount < 0m ||
+            x.HistoricalCostAmount > 0m &&
+            (x.HistoricalCostDate == default ||
+             !itemsToRestate.Any(item => item.ItemType == "non-monetary" &&
+                 item.MeasurementDate.Date == x.HistoricalCostDate.Date &&
+                 Math.Round(item.Amount, 2, MidpointRounding.AwayFromZero) ==
+                 Math.Round(x.HistoricalCostAmount, 2, MidpointRounding.AwayFromZero))))
+            throw new InvalidOperationException("The historical-cost control amount and date must reconcile to an evidenced non-monetary item in the complete hyperinflation restatement schedule.");
         var restatedItems = itemsToRestate.Select(item => new
         {
             item.AccountCode, item.ItemType, originalAmount = item.Amount, item.MeasurementDate,
