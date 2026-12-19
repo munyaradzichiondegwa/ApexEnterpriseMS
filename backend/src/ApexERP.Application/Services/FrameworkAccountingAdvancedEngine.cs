@@ -70,7 +70,12 @@ public sealed record FrameworkStatementPackInput(
     bool TaxNotePresent, bool CashFlowNotePresent, bool FrameworkSpecificNotesComplete,
     bool BudgetComparisonRequired, bool BudgetComparisonComplete,
     bool PublicSectorServicePerformanceDisclosuresComplete,
-    string SourceFingerprint);
+    string SourceFingerprint,
+    IReadOnlyList<string>? PresentedStatementCodes = null,
+    IReadOnlyList<string>? CompletedDisclosureCodes = null,
+    bool MaterialityAssessmentComplete = false,
+    bool DisclosureCrossReferencesComplete = false,
+    bool SourceSchedulesReconciled = false);
 
 public sealed record FrameworkAdvancedAccountingResult(
     string FrameworkCode, string TopicCode, string TreatmentCode, DateTime AsOfDate,
