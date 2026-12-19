@@ -266,6 +266,10 @@ namespace ApexERP.Application.Services
                     }
                     else
                     {
+                        if (existing.Type != line.Type)
+                            throw new InvalidOperationException(
+                                $"Group account code {line.Code} has inconsistent account types across legal entities; " +
+                                "configure a consistent group chart mapping before consolidation.");
                         aggregated[line.Code] = existing with
                         {
                             GroupAmount = existing.GroupAmount + net,
@@ -914,6 +918,14 @@ namespace ApexERP.Application.Services
                     return selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
                 };
             }
+
+            // A translation reserve may explain differences between exchange rates, never an
+            // unbalanced functional-currency ledger. Reject source imbalance before translation.
+            var functionalDifference = movements.Sum(m => m.BaseDebit - m.BaseCredit);
+            if (functionalDifference != 0m)
+                throw new InvalidOperationException(
+                    $"Company {company.Name} has an unbalanced functional-currency trial balance ({functionalDifference}); " +
+                    "correct the source ledger before consolidation. FX translation reserve cannot absorb a source imbalance.");
 
             var accountBalances = new Dictionary<Guid, decimal>();
             var movementGroups = movements.GroupBy(m => m.GlAccountId).ToDictionary(g => g.Key, g => g.ToList());
