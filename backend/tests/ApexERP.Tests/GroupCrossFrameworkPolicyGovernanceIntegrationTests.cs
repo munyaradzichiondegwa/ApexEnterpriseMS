@@ -185,4 +185,76 @@ public sealed class GroupCrossFrameworkPolicyGovernanceIntegrationTests
             StringComparison.Ordinal);
     }
 
+
+    [PostgresFact]
+    public async Task Group_policy_difference_requires_independent_review_approval_and_verified_resolution()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var parentId = Guid.NewGuid();
+        var subsidiaryId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+                { Id = tenantId, Name = "Group policy difference workflow tenant" });
+            seed.Companies.AddRange(
+                new Company { Id = parentId, TenantId = tenantId, Name = "IFRS parent",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = subsidiaryId, TenantId = tenantId, ParentCompanyId = parentId,
+                    Name = "US GAAP subsidiary", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.TenantJurisdictions.AddRange(
+                new TenantJurisdiction { TenantId = tenantId, CompanyId = parentId, CountryCode = "ZW",
+                    ReportingFramework = "IFRS", IsPrimary = true, FunctionalCurrency = "USD",
+                    ConfigurationStatus = "Verified" },
+                new TenantJurisdiction { TenantId = tenantId, CompanyId = subsidiaryId, CountryCode = "US",
+                    ReportingFramework = "US_GAAP", IsPrimary = true, FunctionalCurrency = "USD",
+                    ConfigurationStatus = "Verified" });
+            await seed.SaveChangesAsync();
+        }
+
+        var preparer = Guid.NewGuid();
+        var owner = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var secondReviewer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        await using var context = db.NewContext(parentId, tenantId: tenantId);
+        var service = new FrameworkAccountingRuleService(context, new AuditService(context));
+        var request = new GroupPolicyDifferenceDraftRequest(
+            "IFRS", "ZW", new DateTime(2026, 12, 31), "revenue",
+            "IFRS and US GAAP revenue policies use different variable-consideration and contract-cost requirements.",
+            "The group must retain each entity's framework-specific policy and assess adjustments required for group presentation without assuming the recognition models are identical.",
+            "Prepare a documented bridge between local revenue accounting and the selected group presentation basis, supported by contract-level calculations.",
+            owner, new DateTime(2027, 3, 31), new[] { "WP-REV-2026-001" });
+
+        var created = await service.CreateGroupPolicyDifferenceCaseAsync(parentId, preparer, request);
+        Assert.Equal("Draft", created.Status);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ReviewGroupPolicyDifferenceCaseAsync(parentId, created.CaseId, preparer));
+        var returned = await service.ReturnGroupPolicyDifferenceCaseForRemediationAsync(
+            parentId, created.CaseId, reviewer, "The group adjustment bridge does not yet reconcile contract assets and variable consideration.");
+        Assert.Equal("RemediationRequired", returned.Status);
+        var resubmitted = await service.ResubmitGroupPolicyDifferenceCaseAsync(parentId, created.CaseId,
+            owner, "The revised assessment identifies the entity-level recognition differences and the group adjustment required.",
+            "Reconcile contract balances by customer contract and post approved consolidation-only adjustments.",
+            new[] { "WP-REV-2026-001-R1", "CONTRACT-POPULATION-2026-12" }, new DateTime(2027, 4, 30));
+        Assert.Equal("Draft", resubmitted.Status);
+        var reviewed = await service.ReviewGroupPolicyDifferenceCaseAsync(parentId, created.CaseId, secondReviewer);
+        Assert.Equal("Reviewed", reviewed.Status);
+        var approved = await service.ApproveGroupPolicyDifferenceCaseAsync(parentId, created.CaseId, approver);
+        Assert.Equal("Approved", approved.Status);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ResolveGroupPolicyDifferenceCaseAsync(parentId, created.CaseId, Guid.NewGuid(),
+                new[] { "REMEDIATION-COMPLETE-WP" }));
+
+        var listed = await service.ListGroupPolicyDifferenceCasesAsync(parentId);
+        var onlyCase = Assert.Single(listed);
+        Assert.Equal(created.CaseId, onlyCase.CaseId);
+        Assert.Equal("Approved", onlyCase.Status);
+        Assert.Equal(owner, onlyCase.RemediationOwnerId);
+        await using var otherCompanyContext = db.NewContext(subsidiaryId, tenantId: tenantId);
+        var otherCompanyService = new FrameworkAccountingRuleService(
+            otherCompanyContext, new AuditService(otherCompanyContext));
+        Assert.Empty(await otherCompanyService.ListGroupPolicyDifferenceCasesAsync(subsidiaryId));
+    }
+
 }
