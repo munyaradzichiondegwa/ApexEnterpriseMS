@@ -957,9 +957,9 @@ export default function ReportsPage() {
                 ))}
               </select>
             </div>
-            <button className="btn-primary" onClick={() => void runScenarioAnalysis()} disabled={loading || !range.to}>Run scenario analysis</button>
+            <button className="btn-primary" onClick={() => void runScenarioAnalysis()} disabled={loading || !range.to || (scenarioScopeType !== "company" && !scenarioScopeId) || (scenarioScopeType === "fund-centre" && !scenarioPublicSectorFinancialYear.trim())}>Run scenario analysis</button>
           </div>
-          <p className="text-xs text-slate-500">The baseline uses the trailing three calendar months of posted GL income and expense. The user scenario compounds the assumptions above monthly. This is a management what-if analysis, not an approved budget, statistical forecast or complete cash forecast.</p>
+          <p className="text-xs text-slate-500">The baseline uses the trailing three calendar months of posted GL income and expense within the selected scope. Approved grant and aligned public-sector budgets are compared by GL account without being substituted for scenario assumptions. Project lifetime budgets remain separate from periodised forecasts. This is a management what-if analysis, not an approved forecast or complete cash forecast.</p>
           {scenarioAnalysis && (
             <>
               <div className="grid md:grid-cols-2 gap-3">
