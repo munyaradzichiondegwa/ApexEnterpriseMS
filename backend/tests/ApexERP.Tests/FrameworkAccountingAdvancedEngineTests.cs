@@ -271,4 +271,44 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Equal(1080m, result.CarryingAmount);
     }
 
+    [Fact]
+    public void US_GAAP_highly_inflationary_entity_uses_ASC830_reporting_currency_remeasurement()
+    {
+        var rule = Policy("US_GAAP", "hyperinflation", "us-gaap.hyperinflation.asc830-highly-inflationary");
+        var input = new HyperinflationAccountingInput("ARS", "CPI",
+            Array.Empty<HyperinflationIndexPoint>(), Array.Empty<HyperinflationExposure>(),
+            0m, default, 0m, true, true, false, "ASC830-HIGH-INFLATION",
+            UsGaapRemeasurementItems: new[]
+            {
+                new HighInflationRemeasurementItem("CASH", "monetary", 100m, 0m, 3m, 0m, 250m),
+                new HighInflationRemeasurementItem("PPE", "non-monetary-historical-cost", 100m, 2m, 3m, 0m),
+                new HighInflationRemeasurementItem("REVENUE", "income-statement", 50m, 0m, 0m, 2.5m)
+            }, ReportingCurrency: "USD");
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(50m, result.RecognisedAmount);
+        Assert.Equal(575m, result.CarryingAmount);
+        Assert.Contains("reporting-currency-as-functional-currency", result.DisclosureScheduleJson);
+    }
+
+    [Fact]
+    public void IAS29_restates_multiple_non_monetary_equity_and_performance_items()
+    {
+        var rule = Policy("IFRS", "hyperinflation", "ifrs.hyperinflation.ias29");
+        var input = new HyperinflationAccountingInput("ZWL", "CPI",
+            new[] { new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
+                    new HyperinflationIndexPoint(new DateTime(2026, 1, 1), 200m),
+                    new HyperinflationIndexPoint(new DateTime(2026, 12, 31), 250m) },
+            new[] { new HyperinflationExposure(new DateTime(2025, 1, 1), 100m) },
+            0m, default, 100m, true, true, false, "ZIMSTAT-CPI-2026",
+            RestatementItems: new[]
+            {
+                new HyperinflationRestatementItem("PPE", "non-monetary", 1000m, new DateTime(2025, 1, 1)),
+                new HyperinflationRestatementItem("EQUITY", "equity", 500m, new DateTime(2026, 1, 1)),
+                new HyperinflationRestatementItem("CASH", "monetary", 200m, new DateTime(2026, 1, 1))
+            });
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(3325m, result.CarryingAmount);
+        Assert.Contains("restatedItems", result.DisclosureScheduleJson);
+    }
+
 }
