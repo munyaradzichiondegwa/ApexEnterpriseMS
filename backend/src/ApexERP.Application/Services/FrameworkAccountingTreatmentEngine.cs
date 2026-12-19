@@ -723,7 +723,7 @@ public static class FrameworkAccountingTreatmentEngine
                 };
             }
             else
-                throw new InvalidOperationException("Employee-benefit category must be defined-contribution, short-term or defined-benefit; termination and other long-term benefit cases require a separately approved treatment.");
+                throw new InvalidOperationException("Employee-benefit category must be defined-contribution, short-term, defined-benefit, other-long-term or termination.");
         }
         else if (rule.TopicCode == "provisions")
         {
