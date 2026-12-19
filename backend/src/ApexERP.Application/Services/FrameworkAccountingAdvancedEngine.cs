@@ -74,7 +74,8 @@ public sealed record HyperinflationAccountingInput(
     string? StatementReconciliationEvidenceReference = null,
     DateTime ComparativePeriodStart = default,
     DateTime ComparativePeriodEnd = default,
-    IReadOnlyList<HyperinflationRestatementItem>? ComparativeRestatementItems = null);
+    IReadOnlyList<HyperinflationRestatementItem>? ComparativeRestatementItems = null,
+    string? ComparativeSourceFingerprint = null);
 
 public sealed record FirstTimeAdoptionAdjustment(
     string AccountCode, string AdjustmentType, string AccountNature, decimal PreviousFrameworkAmount,
@@ -579,7 +580,8 @@ public static class FrameworkAccountingAdvancedEngine
             (!x.ComparativeInformationRestated || x.ComparativePeriodStart == default ||
              x.ComparativePeriodEnd == default || x.ComparativePeriodStart.Date > x.ComparativePeriodEnd.Date ||
              x.ComparativePeriodEnd.Date >= x.PeriodStart.Date ||
-             x.ComparativeRestatementItems is null || x.ComparativeRestatementItems.Count == 0))
+             x.ComparativeRestatementItems is null || x.ComparativeRestatementItems.Count == 0 ||
+             string.IsNullOrWhiteSpace(x.ComparativeSourceFingerprint)))
             throw new InvalidOperationException("IAS 29/IPSAS 10 comparative financial information requires its own prior-period dated item schedule and must be restated into the current reporting-date measuring unit.");
         if (!x.EconomyAssessmentApproved || !x.FunctionalCurrencyIsHyperinflationary ||
             string.IsNullOrWhiteSpace(x.EconomyAssessmentEvidenceReference) ||
@@ -729,6 +731,7 @@ public static class FrameworkAccountingAdvancedEngine
             x.SourceFingerprint, x.PriceIndexName, indexSourceReference = x.IndexSourceReference, reportingDateIndex = endIndex.Index,
             restatedItems, totalRestatedAmount = restatedTotal,
             comparativePeriod = new { x.ComparativePeriodStart, x.ComparativePeriodEnd },
+            comparativeSourceFingerprint = x.ComparativeSourceFingerprint,
             comparativeRestatedItems,
             netMonetaryPositionResult = monetaryGainLoss, x.CurrentCostBasis,
             comparativeInformationMustAlsoBeRestated = true, recognitionBasis = basis
