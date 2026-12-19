@@ -2265,13 +2265,17 @@ namespace ApexERP.Tests
             await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             var report = await service.GetBudgetVarianceReportAsync(companyId, 2026, fundCentreId);
-            var line = Assert.Single(report);
+            var line = Assert.Single(report, x => x.CostCentreCode == "CC-OPS");
+            var unallocated = Assert.Single(report, x => x.CostCentreCode == null);
             Assert.Equal("5100", line.AccountCode);
-            Assert.Equal("CC-OPS", line.CostCentreCode);
             Assert.Equal(80m, line.ApprovedBudget);
             Assert.Equal(25m, line.PostedActuals);
             Assert.Equal(55m, line.Variance);
             Assert.Equal(68.75m, line.VariancePercent);
+            Assert.Equal("5100", unallocated.AccountCode);
+            Assert.Equal(0m, unallocated.ApprovedBudget);
+            Assert.Equal(10m, unallocated.PostedActuals);
+            Assert.Equal(-10m, unallocated.Variance);
 
             var classification = await service.GetClassificationScheduleAsync(companyId, 2026, fundCentreId);
             var classifiedTravel = Assert.Single(classification, x => x.ObjectiveCode == "CC-OPS");
