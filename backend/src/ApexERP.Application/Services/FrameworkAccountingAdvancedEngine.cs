@@ -1780,10 +1780,20 @@ public static class FrameworkAccountingAdvancedEngine
         try
         {
             using var document = JsonDocument.Parse(json);
-            return document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.EnumerateObject().Any();
+            return document.RootElement.ValueKind == JsonValueKind.Object &&
+                document.RootElement.EnumerateObject().Any(property => HasMeaningfulDisclosureContent(property.Value));
         }
         catch (JsonException) { return false; }
     }
+
+    private static bool HasMeaningfulDisclosureContent(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.String => !string.IsNullOrWhiteSpace(value.GetString()),
+        JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => true,
+        JsonValueKind.Array => value.EnumerateArray().Any(HasMeaningfulDisclosureContent),
+        JsonValueKind.Object => value.EnumerateObject().Any(property => HasMeaningfulDisclosureContent(property.Value)),
+        _ => false
+    };
 
     private static FrameworkAdvancedAccountingResult ExecuteIpsasCashBasisStatementPack(
         FrameworkAccountingPolicyRule rule, DateTime date, IpsasCashBasisStatementPackInput x)
