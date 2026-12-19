@@ -333,7 +333,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     {
         var rule = Policy("IFRS", "hyperinflation", "ifrs.hyperinflation.ias29");
         var input = new HyperinflationAccountingInput("ZWL", "CPI",
-            new[] { new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
+            new[] { new HyperinflationIndexPoint(new DateTime(2024, 1, 1), 80m),
+                    new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
                     new HyperinflationIndexPoint(new DateTime(2026, 1, 1), 200m),
                     new HyperinflationIndexPoint(new DateTime(2026, 12, 31), 250m) },
             new[] { new HyperinflationExposure(new DateTime(2026, 1, 1), 25m, "MONETARY-EXPOSURE-MOVEMENT-2026") },
@@ -1416,7 +1417,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     {
         var rule = Policy(framework, "hyperinflation", treatmentCode);
         var input = new HyperinflationAccountingInput("ZWL", "CPI",
-            new[] { new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
+            new[] { new HyperinflationIndexPoint(new DateTime(2024, 1, 1), 80m),
+                    new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
                     new HyperinflationIndexPoint(new DateTime(2026, 12, 31), 250m) },
             new[] { new HyperinflationExposure(new DateTime(2026, 1, 1), 25m, $"MONETARY-EXPOSURE-MOVEMENT-{framework}") },
             1000m, new DateTime(2025, 1, 1), 100m, true, true, false, $"INDEX-{framework}",
