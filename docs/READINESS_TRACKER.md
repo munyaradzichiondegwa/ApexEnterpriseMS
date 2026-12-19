@@ -1991,3 +1991,10 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Head `5625bafeb84ccc16aa797d034c5d6466c7cbd9c5`: push run [#50529893611](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50529893611) completed successfully for backend/PostgreSQL, frontend and migrations/hardening. Backend: 989 passed, 0 failed, 0 skipped.
 - PR run [#50529897461](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50529897461): frontend and migrations passed; backend was still running at the time of this observation.
 - This verifies the specified commit only. This documentation update creates a new head requiring fresh exact-head verification. Remaining framework-specific accounting acceptance, source-to-ledger exceptions, budget/scenario dimensional integration and production gates remain open. No merge or deployment claimed.
+
+### Group accounting-policy consistency and disclosure evidence — implementation added; exact-head verification pending — 19 December 2026
+- Added group-level effective-policy comparison across a root company and its active subsidiaries for a selected framework, jurisdiction and reporting date.
+- Missing policies and semantic differences across recognition, measurement, presentation, disclosure templates, standard editions, local overrides and executable treatment parameters are surfaced per topic.
+- Added authenticated group reporting endpoint requiring `group.consolidation.read`; PostgreSQL service and API tests cover divergent and missing subsidiary policies plus denial without group permission.
+- Disclosure evidence now rejects empty, null and blank schedules rather than accepting any non-empty JSON object.
+- Still open: cross-jurisdiction group policy evaluation, explicit approval and rationale workflow for accepted policy differences, complete framework disclosure treatment, independent accounting validation, and exact-head CI.
