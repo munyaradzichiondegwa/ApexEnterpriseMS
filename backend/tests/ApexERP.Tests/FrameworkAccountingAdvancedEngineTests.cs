@@ -94,7 +94,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     {
         var rule = Policy(framework, "foreign-currency", code);
         var input = new FxAccountingInput("USD", "ZWL", "ZWL", "monetary", 100m,
-            25000m, 250m, 300m, 250m, 0m, 300m, false, 0m, 0m, 0m, 0m,
+            25000m, 250m, 300m, 250m, 250m, 0m, 300m, false, 0m, 0m, 0m, 0m, 0m,
             true, true, "RATE-2026-12-31");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(5000m, result.ExchangeDifference);
