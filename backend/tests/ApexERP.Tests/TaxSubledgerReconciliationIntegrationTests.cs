@@ -107,6 +107,7 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
             CompanyId = companyId, InvoiceKind = "AR", InvoiceId = Guid.NewGuid(),
             TaxCodeId = sourceComponent.TaxCodeId, TaxType = sourceComponent.TaxType,
             TaxableBase = sourceComponent.TaxableBase, Rate = sourceComponent.Rate,
+            InvoiceLineId = sourceComponent.InvoiceLineId,
             Amount = sourceComponent.Amount, GlAccountId = sourceComponent.GlAccountId,
             TaxAccountMappingId = sourceComponent.TaxAccountMappingId,
             MappingVersionNumber = sourceComponent.MappingVersionNumber,
