@@ -18,7 +18,10 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             _ => Array.Empty<string>()
         };
         var disclosures = new[] { "accounting-policies", "material-judgements", "estimation-uncertainty",
-            "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific" };
+            "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific",
+            "ipsas-budget-comparison", "ipsas-service-performance", "ipsas-non-exchange-revenue",
+            "ipsas-social-benefits", "ipsas-service-concessions", "ipsas-heritage-assets",
+            "ipsas-control-and-consolidation", "ipsas-public-sector-related-parties" };
         var template = topic is "presentation" or "notes-disclosures" or "public-sector-statements"
             ? JsonSerializer.Serialize(new { requiredStatementCodes = statements, requiredDisclosureCodes = disclosures })
             : "{}";
