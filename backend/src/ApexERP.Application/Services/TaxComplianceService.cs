@@ -107,7 +107,7 @@ namespace ApexERP.Application.Services
                 {
                     if (!invoice.VatOutputAccountId.HasValue ||
                         !accounts.TryGetValue(invoice.VatOutputAccountId.Value, out var account) ||
-                        !account.IsActive || account.Type != GlAccountType.Liability)
+                        !account.IsActive || !account.IsPostable || account.Type != GlAccountType.Liability)
                     {
                         exceptions.Add($"AR invoice {invoice.InvoiceNo} has no active same-company VAT output liability account and was excluded from output VAT.");
                         continue;
