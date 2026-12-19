@@ -916,7 +916,7 @@ public static class FrameworkAccountingAdvancedEngine
             line.Target < 0m || line.Actual < 0m || !line.IndependentlyReviewed))
             exceptions.Add("Public-sector service-performance measures require non-negative targets/actuals, defined outputs, units, evidence and independent review.");
         if (rule.FrameworkCode == "IPSAS_ACCRUAL" && servicePerformance.GroupBy(line => line.ServiceCode, StringComparer.Ordinal).Any(group => group.Count() > 1))
-            exceptions.Add("Public-sector service-performance measures require defined outputs, units, evidence and independent review.");
+            exceptions.Add("Public-sector service-performance schedule contains duplicate service codes.");
         if (x.Lines.Any(l => !l.MappingApproved || !l.SourceReconciled || string.IsNullOrWhiteSpace(l.SourceFingerprint)))
             exceptions.Add("One or more statement lines lack approved mapping, source reconciliation or provenance.");
         var disclosure = new
