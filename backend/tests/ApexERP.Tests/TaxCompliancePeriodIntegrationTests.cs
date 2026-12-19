@@ -31,6 +31,8 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var apReversalJournalId = Guid.NewGuid();
         var invalidReversalOriginalJournalId = Guid.NewGuid();
         var invalidReversalJournalId = Guid.NewGuid();
+        var standardVatCodeId = Guid.NewGuid();
+        var tourismVatCodeId = Guid.NewGuid();
         var vatInputAccountId = Guid.NewGuid();
         var vatOutputAccountId = Guid.NewGuid();
         var arControlAccountId = Guid.NewGuid();
