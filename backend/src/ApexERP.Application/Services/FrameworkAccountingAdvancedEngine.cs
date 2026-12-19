@@ -590,8 +590,8 @@ public static class FrameworkAccountingAdvancedEngine
                     futurePeriods = "Apply prospectively where affected", x.PreviousPolicyReference,
                     x.NewPolicyReference, x.EvidenceReference, approval = new { x.PreparedBy, x.ReviewedBy, x.ApprovedBy } }, []);
         }
-        if (type is not ("change-policy" or "prior-period-error" or "first-time-adoption"))
-            throw new InvalidOperationException("Transition type must be change-policy, change-estimate, prior-period-error or first-time-adoption.");
+        if (type is not ("change-policy" or "prior-period-error") || x.FirstTimeAdoption)
+            throw new InvalidOperationException("Use the dedicated first-time-adoption engine for IFRS 1, IFRS for SMEs Section 35 or IPSAS 33; this transition engine handles policy changes and prior-period errors only.");
         if (type == "change-policy" && !x.RequiredByNewStandard && !x.MoreReliableAndRelevant)
             throw new InvalidOperationException("A voluntary accounting-policy change must provide more reliable and relevant information.");
         var elections = x.PolicyElections ?? Array.Empty<AccountingPolicyElection>();
@@ -604,8 +604,8 @@ public static class FrameworkAccountingAdvancedEngine
                 e.ApprovedBy == x.PreparedBy || e.ApprovedBy == x.ReviewedBy ||
                 e.ApprovedAt == default || !e.ConsistentlyApplied))
             throw new InvalidOperationException("Accounting-policy elections require a unique code, permitted selected option, effective date, authoritative reference, evidence, independent approval and consistent application.");
-        if (!x.RetrospectiveApplicationPracticable && !x.FirstTimeAdoption)
-            throw new InvalidOperationException("Retrospective application is impracticable; the engine requires the earliest practicable date and evidence rather than inventing an opening adjustment.");
+        if (!x.RetrospectiveApplicationPracticable)
+            throw new InvalidOperationException("Retrospective application is impracticable; provide the earliest practicable application date and supporting evidence through the controlled transition workflow.");
         var openingAdjustment = x.OpeningEquityAfter - x.OpeningEquityBefore;
         var comparativeAdjustment = x.ComparativeProfitOrLossRestated - x.ComparativeProfitOrLossAsReported;
         var disclosure = new
