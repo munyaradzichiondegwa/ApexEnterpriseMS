@@ -181,6 +181,46 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         Assert.Equal(193m, reconciled.GlTotal);
         Assert.Equal(0m, reconciled.Difference);
 
+        // A prepared return without filed evidence must block statutory reconciliation.
+        var filingId = Guid.NewGuid();
+        context.AuditLogs.Add(new AuditLogEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = companyId, Module = "Payroll",
+            EntityType = "PayrollStatutoryReturn", EntityId = filingId,
+            Action = "PayrollStatutoryReturn.Prepared", Timestamp = new DateTime(2026, 3, 31, 9, 0, 0, DateTimeKind.Utc),
+            AfterValueJson = $"{{\\"FilingId\\":\\"{filingId}\\",\\"CompanyId\\":\\"{companyId}\\",\\"Year\\":2026,\\"Month\\":3,\\"Paye\\":100,\\"NssaEmployee\\":45,\\"NssaEmployer\\":45,\\"AidsLevy\\":3}}"
+        });
+        await context.SaveChangesAsync();
+        var missingFilingEvidence = await service.RunAsync(
+            companyId, "PayrollStatutory", new DateTime(2026, 3, 31), Guid.NewGuid());
+        Assert.Equal("Unreconciled", missingFilingEvidence.Status);
+        Assert.Equal(193m, missingFilingEvidence.SubledgerTotal);
+        Assert.Equal(193m, missingFilingEvidence.GlTotal);
+
+        foreach (var agency in new[] { "ZIMRA", "NSSA" })
+        {
+            context.AuditLogs.Add(new AuditLogEntry
+            {
+                Id = Guid.NewGuid(), CompanyId = companyId, Module = "Payroll",
+                EntityType = "PayrollStatutoryReturn", EntityId = filingId,
+                Action = "PayrollStatutoryReturn.Submitted", Timestamp = new DateTime(2026, 3, 31, 10, 0, 0, DateTimeKind.Utc),
+                AfterValueJson = $"{{\\"Agency\\":\\"{agency}\\",\\"SubmittedAt\\":\\"2026-03-31T10:00:00Z\\",\\"SubmissionReference\\":\\"SUB-{agency}-001\\",\\"EvidenceReference\\":\\"evidence/submission/{agency}\\\"}}"
+            });
+            context.AuditLogs.Add(new AuditLogEntry
+            {
+                Id = Guid.NewGuid(), CompanyId = companyId, Module = "Payroll",
+                EntityType = "PayrollStatutoryReturn", EntityId = filingId,
+                Action = "PayrollStatutoryReturn.Acknowledged", Timestamp = new DateTime(2026, 3, 31, 11, 0, 0, DateTimeKind.Utc),
+                AfterValueJson = $"{{\\"Agency\\":\\"{agency}\\",\\"Accepted\\":true,\\"AcknowledgedAt\\":\\"2026-03-31T11:00:00Z\\",\\"AcknowledgementReference\\":\\"ACK-{agency}-001\\",\\"EvidenceReference\\":\\"evidence/acknowledgement/{agency}\\\"}}"
+            });
+        }
+        await context.SaveChangesAsync();
+        var filedAndAcknowledged = await service.RunAsync(
+            companyId, "PayrollStatutory", new DateTime(2026, 3, 31), Guid.NewGuid());
+        Assert.Equal("Reconciled", filedAndAcknowledged.Status);
+        Assert.Equal(193m, filedAndAcknowledged.SubledgerTotal);
+        Assert.Equal(193m, filedAndAcknowledged.GlTotal);
+
         // A payroll reversal is effective on its own journal date. The historical
         // March close must retain the liability; the April as-of view must net it to zero.
         var payrollReversal = await gl.ReverseAsync(companyId, journalId,
