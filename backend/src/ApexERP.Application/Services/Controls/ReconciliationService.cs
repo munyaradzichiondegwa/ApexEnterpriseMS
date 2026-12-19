@@ -692,27 +692,39 @@ namespace ApexERP.Application.Services
                             else
                             {
                                 var reversal = reversals[0];
-                                var originalLines = sourceJournal.Lines.OrderBy(x => x.GlAccountId)
-                                    .ThenBy(x => x.Currency).ThenBy(x => x.Debit).ThenBy(x => x.Credit).ToList();
-                                var reversalLines = reversal.Lines.OrderBy(x => x.GlAccountId)
-                                    .ThenBy(x => x.Currency).ThenBy(x => x.Debit).ThenBy(x => x.Credit).ToList();
+                                var originalGroups = sourceJournal.Lines.GroupBy(line => new
+                                {
+                                    line.GlAccountId, line.Currency, line.ExchangeRate, line.CostCentreId,
+                                    line.FundCentreId, line.GrantId, line.ProjectId, line.TaxCodeId, line.Narrative
+                                }).ToDictionary(group => group.Key, group => new
+                                {
+                                    Debit = group.Sum(line => line.Debit),
+                                    Credit = group.Sum(line => line.Credit),
+                                    BaseDebit = group.Sum(line => line.BaseDebit),
+                                    BaseCredit = group.Sum(line => line.BaseCredit),
+                                    Count = group.Count()
+                                });
+                                var reversalGroups = reversal.Lines.GroupBy(line => new
+                                {
+                                    line.GlAccountId, line.Currency, line.ExchangeRate, line.CostCentreId,
+                                    line.FundCentreId, line.GrantId, line.ProjectId, line.TaxCodeId, line.Narrative
+                                }).ToDictionary(group => group.Key, group => new
+                                {
+                                    Debit = group.Sum(line => line.Debit),
+                                    Credit = group.Sum(line => line.Credit),
+                                    BaseDebit = group.Sum(line => line.BaseDebit),
+                                    BaseCredit = group.Sum(line => line.BaseCredit),
+                                    Count = group.Count()
+                                });
                                 var exactReversal = reversal.ReversalOfId == sourceJournal.Id &&
                                     reversal.CompanyId == companyId && reversal.Source == JournalSource.Payroll &&
-                                    originalLines.Count == reversalLines.Count &&
-                                    originalLines.Zip(reversalLines).All(pair =>
-                                        pair.First.GlAccountId == pair.Second.GlAccountId &&
-                                        pair.First.Currency == pair.Second.Currency &&
-                                        pair.First.ExchangeRate == pair.Second.ExchangeRate &&
-                                        pair.First.Debit == pair.Second.Credit &&
-                                        pair.First.Credit == pair.Second.Debit &&
-                                        pair.First.BaseDebit == pair.Second.BaseCredit &&
-                                        pair.First.BaseCredit == pair.Second.BaseDebit &&
-                                        pair.First.CostCentreId == pair.Second.CostCentreId &&
-                                        pair.First.FundCentreId == pair.Second.FundCentreId &&
-                                        pair.First.GrantId == pair.Second.GrantId &&
-                                        pair.First.ProjectId == pair.Second.ProjectId &&
-                                        pair.First.TaxCodeId == pair.Second.TaxCodeId &&
-                                        pair.First.Narrative == pair.Second.Narrative);
+                                    originalGroups.Count == reversalGroups.Count &&
+                                    originalGroups.All(pair => reversalGroups.TryGetValue(pair.Key, out var reversed) &&
+                                        pair.Value.Count == reversed.Count &&
+                                        pair.Value.Debit == reversed.Credit &&
+                                        pair.Value.Credit == reversed.Debit &&
+                                        pair.Value.BaseDebit == reversed.BaseCredit &&
+                                        pair.Value.BaseCredit == reversed.BaseDebit);
                                 if (!exactReversal)
                                     hasBlockingExceptions = true;
                                 else if (reversal.EntryDate < endExclusive)
