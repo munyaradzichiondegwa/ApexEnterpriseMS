@@ -87,13 +87,22 @@ namespace ApexERP.Application.Services
                 if (string.IsNullOrWhiteSpace(input.GrantCashMovementEvidenceReference) ||
                     !input.CashMovementReconciledToGl)
                     throw new InvalidOperationException("A grant cash movement reference and explicit GL reconciliation are required.");
-                var cashEvidenceExists = await _db.JournalLines.AsNoTracking().AnyAsync(line =>
-                    line.GrantId == grantId && line.JournalEntry!.CompanyId == companyId &&
-                    line.JournalEntry.Reference == input.GrantCashMovementEvidenceReference &&
-                    line.JournalEntry.Status == JournalStatus.Posted &&
-                    line.JournalEntry.EntryDate >= periodStart.Date && line.JournalEntry.EntryDate <= periodEnd.Date, ct);
-                if (!cashEvidenceExists)
-                    throw new InvalidOperationException("The grant cash movement evidence reference does not resolve to a posted, same-company, grant-tagged journal in the selected accounting period.");
+                var cashMovement = await (
+                    from line in _db.JournalLines.AsNoTracking()
+                    join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+                    where line.GrantId == grantId && account.CompanyId == companyId && account.IsBankAccount &&
+                        line.JournalEntry!.CompanyId == companyId &&
+                        line.JournalEntry.Reference == input.GrantCashMovementEvidenceReference &&
+                        line.JournalEntry.Status == JournalStatus.Posted &&
+                        line.JournalEntry.EntryDate >= periodStart.Date && line.JournalEntry.EntryDate <= periodEnd.Date
+                    select line.BaseDebit - line.BaseCredit).ToListAsync(ct);
+                if (cashMovement.Count == 0)
+                    throw new InvalidOperationException("The grant cash movement evidence reference must resolve to a posted, same-company, grant-tagged bank-account journal line in the selected accounting period.");
+                var expectedCashMovement = string.Equals(input.Role, "provider", StringComparison.OrdinalIgnoreCase)
+                    ? -input.CashReceived : input.CashReceived;
+                if (Math.Round(cashMovement.Sum(), 2, MidpointRounding.AwayFromZero) !=
+                    Math.Round(expectedCashMovement, 2, MidpointRounding.AwayFromZero))
+                    throw new InvalidOperationException("The posted grant bank-account movement does not reconcile exactly to the declared receipt/disbursement amount and direction.");
             }
 
             var grantBudgetLines = await _db.GrantBudgetLines.AsNoTracking()
