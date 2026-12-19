@@ -688,6 +688,24 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Contains(emptyFieldSchema.Exceptions,
             issue => issue.Contains("unique, non-empty field names"));
 
+        var nonStringFieldSchemaRule = fieldSchemaRule with
+        {
+            DisclosureTemplateJson = JsonSerializer.Serialize(new
+            {
+                requiredStatementCodes = statementCodes,
+                requiredDisclosureCodes = disclosureCodes,
+                requiredDisclosureFields = new Dictionary<string, object[]>
+                {
+                    ["framework-specific"] = new object[] { "scheduleTitle", 17 }
+                }
+            })
+        };
+        var nonStringFieldSchema = FrameworkAccountingAdvancedEngine.Execute(nonStringFieldSchemaRule,
+            new DateTime(2026, 12, 31), input with { DisclosureEvidence = fieldEvidence });
+        Assert.False(nonStringFieldSchema.Complete);
+        Assert.Contains(nonStringFieldSchema.Exceptions,
+            issue => issue.Contains("unique, non-empty field names"));
+
         var malformedDisclosureCodesRule = rule with
         {
             DisclosureTemplateJson = JsonSerializer.Serialize(new
