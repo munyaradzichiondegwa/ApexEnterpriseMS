@@ -84,7 +84,7 @@ public sealed class OperationalReportingService
                 from line in _db.JournalLines
                 join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
                 join account in _db.GlAccounts on line.GlAccountId equals account.Id
-                where journal.CompanyId == companyId &&
+                where journal.CompanyId == companyId && account.CompanyId == companyId &&
                     (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                     journal.Source != JournalSource.YearEnd &&
                     journal.EntryDate >= start && journal.EntryDate < endExclusive &&
@@ -107,13 +107,25 @@ public sealed class OperationalReportingService
                         ? g.Sum(x => x.BaseCredit - x.BaseDebit)
                         : g.Sum(x => x.BaseDebit - x.BaseCredit)))
                 .OrderBy(x => x.AccountType).ThenBy(x => x.AccountCode).ToArray();
-            var monthly = rows.GroupBy(x => new { x.EntryDate.Year, x.EntryDate.Month })
-                .Select(g =>
+            var monthlyActivity = rows.GroupBy(x => new { x.EntryDate.Year, x.EntryDate.Month })
+                .ToDictionary(g => (g.Key.Year, g.Key.Month), g =>
                 {
                     var revenue = g.Where(x => x.AccountType == GlAccountType.Income).Sum(x => x.BaseCredit - x.BaseDebit);
                     var expenses = g.Where(x => x.AccountType == GlAccountType.Expense).Sum(x => x.BaseDebit - x.BaseCredit);
-                    return new ManagementPerformanceMonth(g.Key.Year, g.Key.Month, revenue, expenses, revenue - expenses);
-                }).OrderBy(x => x.Year).ThenBy(x => x.Month).ToArray();
+                    return (Revenue: revenue, Expenses: expenses);
+                });
+            // Keep zero-activity months in the series so charts and period comparisons do not
+            // silently compress the calendar or imply that omitted months were not reported.
+            var monthly = new List<ManagementPerformanceMonth>();
+            var monthCursor = new DateTime(periodFrom.Year, periodFrom.Month, 1);
+            var finalMonth = new DateTime(periodTo.Year, periodTo.Month, 1);
+            while (monthCursor <= finalMonth)
+            {
+                var totals = monthlyActivity.GetValueOrDefault((monthCursor.Year, monthCursor.Month));
+                monthly.Add(new ManagementPerformanceMonth(monthCursor.Year, monthCursor.Month,
+                    totals.Revenue, totals.Expenses, totals.Revenue - totals.Expenses));
+                monthCursor = monthCursor.AddMonths(1);
+            }
             var revenueTotal = accountBreakdown.Where(x => x.AccountType == GlAccountType.Income.ToString()).Sum(x => x.Amount);
             var expenseTotal = accountBreakdown.Where(x => x.AccountType == GlAccountType.Expense.ToString()).Sum(x => x.Amount);
             return new ManagementPerformancePeriod(periodFrom.Date, periodTo.Date, currency,
