@@ -156,7 +156,10 @@ public sealed record FrameworkAccountingEngineInput(
     decimal? EmployeeBenefitCurtailmentGainLoss = null,
     string? EmployeeBenefitCurtailmentEvidenceReference = null,
     string? EmployeeBenefitObligationSettlementEvidenceReference = null,
-    string? EmployeeBenefitPlanAssetSettlementEvidenceReference = null);
+    string? EmployeeBenefitPlanAssetSettlementEvidenceReference = null,
+    decimal EmployeeBenefitCapitalisedAmount = 0m,
+    string? EmployeeBenefitCapitalisationTarget = null,
+    string? EmployeeBenefitCapitalisationEvidenceReference = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -686,9 +689,15 @@ public static class FrameworkAccountingTreatmentEngine
             }
             else if (category == "defined-contribution")
             {
+                if (input.EmployeeBenefitCapitalisedAmount > input.EmployeeBenefitContribution ||
+                    input.EmployeeBenefitCapitalisedAmount > 0m &&
+                    (string.IsNullOrWhiteSpace(input.EmployeeBenefitCapitalisationTarget) ||
+                     string.IsNullOrWhiteSpace(input.EmployeeBenefitCapitalisationEvidenceReference)))
+                    throw new InvalidOperationException("Capitalised employee contributions cannot exceed the service cost and require an evidenced inventory, PPE, project-WIP or other eligible asset allocation.");
                 recognised = true;
-                recognisedAmount = Math.Round(input.EmployeeBenefitContribution, scale, MidpointRounding.AwayFromZero);
-                carryingAmount = recognisedAmount;
+                carryingAmount = Math.Round(input.EmployeeBenefitContribution, scale, MidpointRounding.AwayFromZero);
+                recognisedAmount = Math.Round(input.EmployeeBenefitContribution - input.EmployeeBenefitCapitalisedAmount,
+                    scale, MidpointRounding.AwayFromZero);
                 recognitionBasis = "Recognise the contribution payable as an expense and liability as employees render service, unless another applicable standard requires or permits capitalisation.";
                 presentation = "Employee-benefit expense and current employee-benefit payable";
                 disclosure = new
@@ -696,7 +705,10 @@ public static class FrameworkAccountingTreatmentEngine
                     topic = "employee-benefits", category,
                     currency = input.Currency.Trim().ToUpperInvariant(),
                     serviceRendered = true, serviceEvidenceReference = input.EmployeeBenefitServiceEvidenceReference,
-                    contributionPayable = recognisedAmount,
+                    contributionPayable = carryingAmount,
+                    capitalisedAmount = input.EmployeeBenefitCapitalisedAmount,
+                    capitalisationTarget = input.EmployeeBenefitCapitalisationTarget,
+                    capitalisationEvidenceReference = input.EmployeeBenefitCapitalisationEvidenceReference,
                     expenseRecognised = recognisedAmount, recognitionBasis,
                     policyReference = rule.StandardReference, policyEdition = rule.StandardEdition,
                     policyVersion = rule.Version
@@ -710,9 +722,15 @@ public static class FrameworkAccountingTreatmentEngine
                     input.EmployeeBenefitShortTermSettlementMonths.Value < 0 ||
                     input.EmployeeBenefitShortTermSettlementMonths.Value > 12)
                     throw new InvalidOperationException("Short-term benefits require an evidenced undiscounted estimate expected to be settled within 12 months after the reporting period.");
+                if (input.EmployeeBenefitCapitalisedAmount > input.EmployeeBenefitShortTermAmount.Value ||
+                    input.EmployeeBenefitCapitalisedAmount > 0m &&
+                    (string.IsNullOrWhiteSpace(input.EmployeeBenefitCapitalisationTarget) ||
+                     string.IsNullOrWhiteSpace(input.EmployeeBenefitCapitalisationEvidenceReference)))
+                    throw new InvalidOperationException("Capitalised short-term benefits cannot exceed the service amount and require an evidenced eligible asset allocation.");
                 recognised = true;
-                recognisedAmount = Math.Round(input.EmployeeBenefitShortTermAmount.Value, scale, MidpointRounding.AwayFromZero);
-                carryingAmount = recognisedAmount;
+                carryingAmount = Math.Round(input.EmployeeBenefitShortTermAmount.Value, scale, MidpointRounding.AwayFromZero);
+                recognisedAmount = Math.Round(input.EmployeeBenefitShortTermAmount.Value - input.EmployeeBenefitCapitalisedAmount,
+                    scale, MidpointRounding.AwayFromZero);
                 recognitionBasis = "Recognise short-term employee benefits when service is rendered and measure the expected settlement amount without discounting.";
                 presentation = "Current employee-benefit expense and payable";
                 disclosure = new
@@ -721,7 +739,10 @@ public static class FrameworkAccountingTreatmentEngine
                     currency = input.Currency.Trim().ToUpperInvariant(),
                     serviceRendered = true, serviceEvidenceReference = input.EmployeeBenefitServiceEvidenceReference,
                     estimateEvidenceReference = input.EmployeeBenefitEstimateEvidenceReference,
-                    undiscountedSettlementAmount = recognisedAmount,
+                    undiscountedSettlementAmount = carryingAmount,
+                    capitalisedAmount = input.EmployeeBenefitCapitalisedAmount,
+                    capitalisationTarget = input.EmployeeBenefitCapitalisationTarget,
+                    capitalisationEvidenceReference = input.EmployeeBenefitCapitalisationEvidenceReference,
                     settlementMonths = input.EmployeeBenefitShortTermSettlementMonths,
                     expenseRecognised = recognisedAmount, recognitionBasis,
                     policyReference = rule.StandardReference, policyEdition = rule.StandardEdition,
