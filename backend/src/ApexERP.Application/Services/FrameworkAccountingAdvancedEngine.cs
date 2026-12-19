@@ -1780,7 +1780,7 @@ public static class FrameworkAccountingAdvancedEngine
         try
         {
             using var document = JsonDocument.Parse(json);
-            return document.RootElement.ValueKind == JsonValueKind.Object;
+            return document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.EnumerateObject().Any();
         }
         catch (JsonException) { return false; }
     }
@@ -2218,7 +2218,8 @@ public static class FrameworkAccountingAdvancedEngine
                 item.ReviewedAt < item.PreparedAt ||
                 item.Status == "not-applicable" && string.IsNullOrWhiteSpace(item.Rationale) ||
                 item.PeriodStart.Date != x.PeriodStart.Date || item.PeriodEnd.Date != x.PeriodEnd.Date ||
-                string.IsNullOrWhiteSpace(item.SourceFingerprint) || !item.SourceReconciledToGl ||
+                string.IsNullOrWhiteSpace(item.SourceFingerprint) ||
+                !string.Equals(item.SourceFingerprint, x.SourceFingerprint, StringComparison.Ordinal) || !item.SourceReconciledToGl ||
                 !item.MaterialityAssessed || !item.CrossReferencesComplete ||
                 (!item.ComparativeInformationIncluded && !item.ComparativeNotRequiredWithRationale) ||
                 !ValidDisclosureSchedule(item.ScheduleJson))
