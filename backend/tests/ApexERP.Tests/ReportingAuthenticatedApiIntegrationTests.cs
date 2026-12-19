@@ -948,6 +948,33 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(20m, management.GetProperty("current").GetProperty("netResult").GetDecimal());
         Assert.Equal(10m, management.GetProperty("comparative").GetProperty("netResult").GetDecimal());
 
+        var dashboardResponse = await client.PostAsJsonAsync(
+            "/api/v1/reports/management-dashboard?from=2026-01-01&to=2026-01-31&compareFrom=2025-01-01&compareTo=2025-01-31",
+            new
+            {
+                asOfDate = new DateTime(2026, 1, 31),
+                horizonMonths = 2,
+                scenarios = new[] { new { name = "Base", monthlyRevenueGrowthPercent = 0m, monthlyExpenseGrowthPercent = 0m } }
+            });
+        Assert.Equal(HttpStatusCode.OK, dashboardResponse.StatusCode);
+        var dashboard = await dashboardResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal(20m, dashboard.GetProperty("performance").GetProperty("current").GetProperty("revenue").GetDecimal());
+        Assert.True(dashboard.TryGetProperty("operationalKpis", out _));
+        Assert.True(dashboard.TryGetProperty("dataCoverage", out _));
+        Assert.True(dashboard.TryGetProperty("scenarioAnalysis", out _));
+        Assert.Contains("cost-centre", dashboard.GetProperty("drilldown").GetProperty("supportedDimensions")
+            .EnumerateArray().Select(x => x.GetString()));
+
+        var dashboardInvalidBudgetYear = await client.PostAsJsonAsync(
+            "/api/v1/reports/management-dashboard?from=2026-01-01&to=2026-01-31&compareFrom=2025-01-01&compareTo=2025-01-31&publicSectorFinancialYear=1800",
+            new
+            {
+                asOfDate = new DateTime(2026, 1, 31),
+                horizonMonths = 2,
+                scenarios = new[] { new { name = "Base", monthlyRevenueGrowthPercent = 0m, monthlyExpenseGrowthPercent = 0m } }
+            });
+        Assert.Equal(HttpStatusCode.BadRequest, dashboardInvalidBudgetYear.StatusCode);
+
         var reversedPeriod = await client.GetAsync(
             "/api/v1/reports/management-performance?from=2026-02-01&to=2026-01-01&compareFrom=2025-01-01&compareTo=2025-01-31");
         Assert.Equal(HttpStatusCode.BadRequest, reversedPeriod.StatusCode);
