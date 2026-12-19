@@ -105,6 +105,10 @@ public sealed class ReportingDimensionDrilldownIntegrationTests
         var otherCompanyId = Guid.NewGuid();
         var projectId = Guid.NewGuid();
         var otherProjectId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var otherManagerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var otherRoleId = Guid.NewGuid();
         var accountId = Guid.NewGuid();
         var otherAccountId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
@@ -117,9 +121,15 @@ public sealed class ReportingDimensionDrilldownIntegrationTests
             seed.Companies.AddRange(
                 new Company { Id = companyId, TenantId = tenantId, Name = "Project analytics company", BaseCurrency = "USD", FunctionalCurrency = "USD" },
                 new Company { Id = otherCompanyId, TenantId = tenantId, Name = "Other project company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Roles.AddRange(
+                new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" },
+                new Role { Id = otherRoleId, CompanyId = otherCompanyId, Name = "Other Project Manager" });
+            seed.Users.AddRange(
+                new User { Id = managerId, CompanyId = companyId, Email = "project-manager@example.test", PasswordHash = "test-hash", RoleId = roleId, FirstName = "Project", LastName = "Manager" },
+                new User { Id = otherManagerId, CompanyId = otherCompanyId, Email = "other-project-manager@example.test", PasswordHash = "test-hash", RoleId = otherRoleId, FirstName = "Other", LastName = "Manager" });
             seed.Projects.AddRange(
-                new Project { Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-AN-01", Name = "Directly attributed project", ManagerId = Guid.NewGuid(), StartDate = start, Budget = 1000m },
-                new Project { Id = otherProjectId, CompanyId = otherCompanyId, ProjectNo = "PRJ-AN-02", Name = "Other-company project", ManagerId = Guid.NewGuid(), StartDate = start, Budget = 1000m });
+                new Project { Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-AN-01", Name = "Directly attributed project", ManagerId = managerId, StartDate = start, Budget = 1000m },
+                new Project { Id = otherProjectId, CompanyId = otherCompanyId, ProjectNo = "PRJ-AN-02", Name = "Other-company project", ManagerId = otherManagerId, StartDate = start, Budget = 1000m });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = accountId, CompanyId = companyId, Code = "5100", Name = "Project labour", Type = GlAccountType.Expense, Currency = "USD" },
                 new GlAccount { Id = otherAccountId, CompanyId = otherCompanyId, Code = "5100", Name = "Other project labour", Type = GlAccountType.Expense, Currency = "USD" });
