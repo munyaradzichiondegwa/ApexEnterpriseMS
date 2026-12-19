@@ -1578,7 +1578,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             ? new[]
             {
                 new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "IFRS for SMEs Section 23",
-                    "SME-REVENUE-RESTATEMENT", true, "sme-third-edition-section-23-revenue"),
+                    "SME-REVENUE-RESTATEMENT", true, "comparative-revenue"),
                 new FirstTimeAdoptionComparativeAdjustment("BENEFITS", -1500m, -1450m, "IFRS for SMEs Section 28",
                     "SME-BENEFITS-RESTATEMENT", true, "comparative-benefits")
             }
