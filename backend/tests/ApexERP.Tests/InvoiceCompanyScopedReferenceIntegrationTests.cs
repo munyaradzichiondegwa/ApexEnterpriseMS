@@ -476,6 +476,10 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
         Assert.Equal(7.5m, result.Scenarios[0].ExpectedLoss);
         Assert.Equal(15m, result.Scenarios[1].ExpectedLoss);
         Assert.Equal(9.75m, result.WeightedExpectedCreditLoss);
+        Assert.Contains(result.SourceEvidenceReferences,
+            reference => reference.Contains(invoiceId.ToString("N"), StringComparison.Ordinal));
+        Assert.Contains(result.SourceEvidenceReferences,
+            reference => reference.Contains(receiptJournalId.ToString("N"), StringComparison.Ordinal));
     }
 
 
