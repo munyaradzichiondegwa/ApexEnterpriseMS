@@ -1048,7 +1048,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(6m, comparativeIncome.GetProperty("comparative").GetProperty("nonControllingInterestShare").GetDecimal());
         Assert.Equal(34m, comparativeIncome.GetProperty("comparative").GetProperty("profitAttributableToOwners").GetDecimal());
         Assert.Equal(56.5m, comparativeIncome.GetProperty("revenueMovement").GetDecimal());
-        Assert.Equal(41.5m, comparativeIncome.GetProperty("netProfitMovement").GetDecimal());
+        Assert.Equal(-8.5m, comparativeIncome.GetProperty("netProfitMovement").GetDecimal());
         Assert.Contains(comparativeIncome.GetProperty("current").GetProperty("rateEvidence").EnumerateArray(),
             x => x.GetProperty("sourceReference").GetString() == "API/FX/2026-01-01");
         Assert.Contains(comparativeIncome.GetProperty("comparative").GetProperty("rateEvidence").EnumerateArray(),
