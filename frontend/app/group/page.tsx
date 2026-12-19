@@ -616,6 +616,22 @@ export default function GroupPage() {
                   {groupStatementPack.reconciliation.isComplete ? "Complete — approval required" : "DRAFT — outstanding issues"}
                 </span>
               </div>
+              <div className="rounded border border-slate-200 p-3 mt-3">
+                <h4 className="font-medium mb-1">Group accounting-policy alignment</h4>
+                {groupStatementPack.accountingPolicyConsistency ? (
+                  <>
+                    <p className="text-xs text-slate-600">
+                      {groupStatementPack.accountingPolicyConsistency.frameworkCode} · {groupStatementPack.accountingPolicyConsistency.jurisdictionCode} · as at {String(groupStatementPack.accountingPolicyConsistency.asOfDate).slice(0, 10)}
+                    </p>
+                    <p className={groupStatementPack.accountingPolicyConsistency.policyConfigurationComplete && groupStatementPack.accountingPolicyConsistency.policiesConsistent ? "text-sm text-emerald-700" : "text-sm text-amber-700"}>
+                      {groupStatementPack.accountingPolicyConsistency.policyConfigurationComplete ? "Policy topics configured across the group" : "Policy configuration gaps remain"} · {groupStatementPack.accountingPolicyConsistency.policiesConsistent ? "Policies aligned" : "Policy differences require group-accountant assessment"}
+                    </p>
+                    <p className="text-xs text-slate-500">{groupStatementPack.accountingPolicyConsistency.topics.filter((topic: any) => !topic.complete || !topic.consistent).length} topics require attention.</p>
+                  </>
+                ) : (
+                  <p className="text-sm text-amber-700">Framework and jurisdiction context was not supplied. Group policy alignment has not been assessed for this pack.</p>
+                )}
+              </div>
               <h4 className="font-medium mt-3 mb-2">Five-statement reconciliation</h4>
               <table className="table-base">
                 <thead><tr><th>Control</th><th>Status</th><th className="text-right">Difference ({groupStatementPack.presentationCurrency})</th></tr></thead>
