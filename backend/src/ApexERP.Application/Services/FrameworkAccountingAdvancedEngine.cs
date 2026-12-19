@@ -482,6 +482,25 @@ public static class FrameworkAccountingAdvancedEngine
         {
             if (role == "recipient")
             {
+                if (x.RepaymentConditionBreach && x.GrantRepayable)
+                {
+                    var unsatisfiedObligation = x.IsBindingArrangement
+                        ? x.DeferredIncomeOpening + x.AwardAmount *
+                            (100m - x.RecipientObligationProgressPercent) / 100m
+                        : x.DeferredIncomeOpening + (x.RecipientPresentObligationAmount ?? 0m);
+                    var liabilityReduction = Math.Min(x.RepaymentAmount, unsatisfiedObligation);
+                    var revenueReversal = x.RepaymentAmount - liabilityReduction;
+                    if (revenueReversal > x.GrantPreviouslyRecognisedAmount)
+                        throw new InvalidOperationException("IPSAS 47 repayment exceeds unsatisfied obligations and previously recognised non-exchange revenue.");
+                    recognised = -revenueReversal;
+                    carrying = unsatisfiedObligation - liabilityReduction;
+                    basis = "IPSAS 47 repayment first settles the unsatisfied binding-arrangement or present-obligation liability; any excess reverses previously recognised non-exchange revenue.";
+                    presentation = carrying > 0m
+                        ? "Remaining non-exchange transfer obligation after repayment"
+                        : "Non-exchange revenue reversal where repayment exceeds the transfer liability";
+                }
+                else
+                {
                 if (!x.ResourceControlled || !x.AmountReliablyMeasurable)
                     throw new InvalidOperationException("IPSAS 47 non-exchange resource recognition requires control of a measurable resource.");
                 if (x.IsBindingArrangement && !x.RecipientHasEnforceableObligations)
@@ -504,6 +523,7 @@ public static class FrameworkAccountingAdvancedEngine
                     ? "IPSAS 47 binding-arrangement revenue is recognised as enforceable recipient obligations are satisfied; unsatisfied obligations remain a liability."
                     : "IPSAS 47 non-binding non-exchange resources are recognised when controlled and measurable, subject to any present obligation that requires liability recognition.";
                 presentation = x.IsBindingArrangement ? "Non-exchange revenue and liability for unsatisfied obligations" : "Non-exchange revenue; disclose restrictions and any present obligations";
+                }
             }
             else if (role == "provider")
             {
