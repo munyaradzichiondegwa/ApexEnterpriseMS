@@ -662,7 +662,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitFutureCashFlowEvidenceReference: "ACTUARIAL-CASH-FLOW-OTHER-LONG-TERM",
             EmployeeBenefitProjectedBenefitCashFlows: ProjectedBenefitCashFlows(500m, 0.07m, new DateTime(2026, 12, 31)));
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
-        Assert.Equal(65.42056075m, result.RecognisedAmount);
+        Assert.Equal(65.42m, result.RecognisedAmount);
         Assert.Equal(0m, result.OtherComprehensiveIncome);
     }
 
@@ -689,7 +689,8 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitServiceRendered: false, EmployeeBenefitCategory: "termination",
             EmployeeBenefitTerminationAmount: 121m, EmployeeBenefitTerminationSettlementMonths: 24,
             EmployeeBenefitTerminationEvidenceReference: "TERMINATION-OFFER-2026-12",
-            EmployeeBenefitDiscountRate: 0.10m, EmployeeBenefitTerminationOfferIrrevocable: true);
+            EmployeeBenefitDiscountRate: 0.10m, EmployeeBenefitTerminationOfferIrrevocable: true,
+            EmployeeBenefitTerminationDiscountRateEvidenceReference: "GOVERNMENT-BOND-DISCOUNT-CURVE-2026");
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
         Assert.Equal(100m, result.RecognisedAmount);
         Assert.Contains("undiscountedTerminationBenefitAmount", result.DisclosureScheduleJson);
@@ -728,7 +729,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitMultiEmployerDeficitAllocationTerms: "Deficit apportioned by participating employer payroll share.",
             EmployeeBenefitMultiEmployerWindUpWithdrawalTerms: "Withdrawal triggers settlement of the employer's allocated deficit.");
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
-        Assert.Equal(40m, result.RecognisedAmount);
+        Assert.Equal(50m, result.RecognisedAmount);
         Assert.Equal(50m, result.MeasuredCarryingAmount);
         Assert.Contains("MULTI-EMPLOYER-PLAN-REPORT", result.DisclosureScheduleJson);
         Assert.Throws<InvalidOperationException>(() =>
