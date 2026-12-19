@@ -311,4 +311,35 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Contains("restatedItems", result.DisclosureScheduleJson);
     }
 
+    [Fact]
+    public void IPSAS_public_sector_pack_reconciles_budget_appropriation_and_service_performance()
+    {
+        var rule = Policy("IPSAS_ACCRUAL", "public-sector-statements",
+            "ipsas_accrual.presentation.statement-pack");
+        var statements = new[] { "statement-of-financial-position", "statement-of-financial-performance",
+            "statement-of-changes-in-net-assets", "cash-flow-statement" };
+        var disclosures = new[] { "accounting-policies", "material-judgements", "estimation-uncertainty",
+            "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific" };
+        var lines = statements.Select(code => new StatementLineInput(code, "TOTAL", 0m, true, true, $"SRC-{code}")).ToArray();
+        var budget = new[]
+        {
+            new PublicSectorBudgetComparisonLine("VOTE-01", 1000m, 1200m, 1150m, false, "",
+                "APPROVED-BUDGET-2026", "cash-to-accrual-reconciliation-ref-1", "MDAs-in-scope", "FY-2026")
+        };
+        var service = new[]
+        {
+            new PublicSectorServicePerformanceLine("HEALTH-01", "Primary care visits", 10000m, 9500m,
+                "visits", "SERVICE-REPORT-2026", true)
+        };
+        var input = new FrameworkStatementPackInput("IPSAS_ACCRUAL", new DateTime(2026, 1, 1),
+            new DateTime(2026, 12, 31), "USD", lines, 1000m, 600m, 400m,
+            100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m,
+            true, true, true, true, true, true, true, true, true, true, true, true, "IPSAS-PUBLIC-SECTOR",
+            statements, disclosures, true, true, true, budget, service, true, true);
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.True(result.Complete);
+        Assert.Contains("totalVariance", result.DisclosureScheduleJson);
+        Assert.Contains("Primary care visits", result.DisclosureScheduleJson);
+    }
+
 }
