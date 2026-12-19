@@ -707,8 +707,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             },
             new[]
             {
-                new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "IFRS15", "REVENUE-RECON-2026"),
-                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 1500m, 1550m, "IAS19", "EXPENSE-RECON-2026")
+                new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "IFRS15", "REVENUE-RECON-2026", true),
+                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 1500m, 1550m, "IAS19", "EXPENSE-RECON-2026", true)
             },
             true, true, "IFRS1-SOURCE-SHA", "IFRS1-APPROVAL",
             Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
@@ -1152,8 +1152,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             },
             new[]
             {
-                new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "REVENUE-STANDARD", "REVENUE-RECON-2026"),
-                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 1500m, 1550m, "BENEFITS-STANDARD", "EXPENSE-RECON-2026")
+                new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "REVENUE-STANDARD", "REVENUE-RECON-2026", true),
+                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 1500m, 1550m, "BENEFITS-STANDARD", "EXPENSE-RECON-2026", true)
             },
             true, true, "FRAMEWORK-TRANSITION-SOURCE-SHA", "FRAMEWORK-TRANSITION-APPROVAL",
             Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
@@ -1358,8 +1358,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             },
             new[]
             {
-                new FirstTimeAdoptionComparativeAdjustment("REVENUE", 1000m, 1030m, "IFRS15", "REVENUE-TRANSITION-2025"),
-                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 500m, 520m, "IAS19", "BENEFIT-TRANSITION-2025")
+                new FirstTimeAdoptionComparativeAdjustment("REVENUE", 1000m, 1030m, "IFRS15", "REVENUE-TRANSITION-2025", true),
+                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 500m, 520m, "IAS19", "BENEFIT-TRANSITION-2025", true)
             },
             true, true, "IFRS1-SOURCE-SHA", "IFRS1-TRANSITION-APPROVAL",
             Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
