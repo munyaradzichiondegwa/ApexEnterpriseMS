@@ -798,3 +798,11 @@ Exact source head `210894d41e9fcc0a56e120b123643b53a230a243` passed [workflow 50
 - Framework statement-pack duplicate mappings and duplicate cash-basis disclosure evidence now produce incomplete results rather than throwing or selecting an arbitrary record; regression cases added.
 - Company and group snapshot retrieval verifies the requested hash against the verified payload, in addition to the existing list and database immutability guards.
 - Exact-head CI is required for these changes. The earlier 948-test pass applies only to its recorded earlier commit. Framework disclosure completeness, independent accounting review, group consolidation and source-to-ledger acceptance remain open; no merge or production release is asserted.
+
+
+## 19 December 2026 — disclosure and group evidence hardening
+
+- CI run 50469059694 passed at cd31e7aec72d5bb8fbc65dacbf31783d0239d468 after correcting the group-notes test fixture. This result does not cover subsequent commits.
+- Framework statement-pack disclosure evidence must match the pack's source fingerprint; empty JSON objects are not accepted as schedules. Negative tests cover mismatched source fingerprints and empty schedules.
+- Group AR/AP ageing rejects allocations whose receipt/payment and posted journal cannot be authenticated within the same company, rather than silently omitting them. A PostgreSQL regression covers an unposted receipt allocation.
+- Remaining: independent framework-by-framework disclosure review and schedule-level content validation; positive and negative control-account and reversal acceptance; consolidated and management analytics acceptance; exact-head full pipeline and release evidence. No merge or production release is certified by this entry.
