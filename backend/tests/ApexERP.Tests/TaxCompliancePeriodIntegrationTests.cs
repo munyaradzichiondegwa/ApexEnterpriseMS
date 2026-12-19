@@ -335,6 +335,9 @@ public sealed class TaxCompliancePeriodIntegrationTests
             seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "AR VAT credit company", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
             seed.Customers.Add(new Customer { Id = customerId, CompanyId = companyId, Code = "VAT-CUST", Name = "VAT credit customer", Currency = "USD", IsActive = true });
             seed.AccountingPeriods.Add(new AccountingPeriod { Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 4, StartDate = new DateTime(2026, 4, 1), EndDate = new DateTime(2026, 4, 30) });
+            seed.TaxCodes.AddRange(
+                new TaxCode { Id = standardVatCodeId, CompanyId = companyId, Code = "VAT-STD", Name = "Standard VAT", Rate = 0.05m, Type = TaxType.VAT, EffectiveFrom = new DateTime(2026, 1, 1) },
+                new TaxCode { Id = tourismVatCodeId, CompanyId = companyId, Code = "VAT-TOUR", Name = "Tourism VAT", Rate = 0.10m, Type = TaxType.VAT, EffectiveFrom = new DateTime(2026, 1, 1) });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = revenueAccountId, CompanyId = companyId, Code = "4000", Name = "Sales", Type = GlAccountType.Income, Currency = "USD" },
                 new GlAccount { Id = vatAccountId, CompanyId = companyId, Code = "2200", Name = "VAT output", Type = GlAccountType.Liability, Currency = "USD" },
