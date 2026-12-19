@@ -56,10 +56,12 @@ public sealed class BudgetPerformanceReportingService
             x.ApprovedBudget, x.PostedActuals, x.Variance, x.VariancePercent,
             "Posted GL actuals on the same fiscal-year, fund-centre, cost-centre and GL-account dimensions",
             x.PostedActuals > x.ApprovedBudget)).ToList();
-        return Build(companyId, "public-sector", "Versioned approved fiscal-year budget vs posted accrual GL actuals",
-            start, start.AddYears(1).AddTicks(-1), financialYear, true,
-            "This is the existing approved Public Sector Budget Allocation variance report. It is not the separate IPSAS 24 original/final budget statement; use the versioned IPSAS 24 comparison workflow for statutory budget-to-financial-statement reconciliation.",
-            rows);
+        var comparable = rows.Count > 0 && rows.All(x => x.Budget != 0m || x.Actual == 0m);
+        var basis = comparable
+            ? "Approved Public Sector Budget Allocation variance report using posted accrual GL actuals on the same fiscal-year, fund-centre, cost-centre and GL-account dimensions. IPSAS 24 original/final budget comparison remains a separate versioned statement workflow."
+            : "Not fully comparable: actual-only dimensions with no approved budget remain visible and must be explained; this operational allocation report is not the separate IPSAS 24 original/final budget statement.";
+        return Build(companyId, "public-sector", "Approved fiscal-year budget vs posted accrual GL actuals",
+            start, start.AddYears(1).AddTicks(-1), financialYear, comparable, basis, rows);
     }
 
     public async Task<BudgetPerformanceReport> GetGrantAsync(
@@ -263,6 +265,8 @@ public sealed class BudgetPerformanceReportingService
         var company = await _db.Companies.AsNoTracking()
             .FirstAsync(x => x.Id == companyId, ct);
         var allocationStatus = "NoDirectProjectAttribution";
+        var projectPeriodComplete = project.EndDate.HasValue &&
+            project.EndDate.Value.Date <= DateTime.UtcNow.Date;
         var comparable = false;
         decimal? postedExpense = null;
         decimal? variance = null;
@@ -304,7 +308,9 @@ public sealed class BudgetPerformanceReportingService
             accountLines = actuals.OrderBy(x => x.AccountCode, StringComparer.Ordinal).ToList();
             postedExpense = accountLines.Sum(x => x.PostedExpense);
             variance = project.Budget - postedExpense.Value;
-            comparable = true;
+            // A lifetime project budget cannot be compared with partial-life actuals.
+            // Keep the GL bridge visible, but withhold comparability until the project period ends.
+            comparable = projectPeriodComplete;
             allocationStatus = directLineCount > 0
                 ? legacyCostCentreIsExclusive
                     ? "DirectProjectTagWithExclusiveLegacyCostCentre"
@@ -321,10 +327,12 @@ public sealed class BudgetPerformanceReportingService
         }
 
         var basis = comparable
-            ? "Project budget compared with posted/reversed expense journal lines directly tagged to this project, plus legacy untagged lines from an exclusive project cost centre where available. Approved timesheet billable value is a separate operational measure, not payroll cost."
+            ? "Completed-project lifetime budget compared with posted/reversed expense journal lines directly tagged to this project, plus legacy untagged lines from an exclusive project cost centre where available. Approved timesheet billable value is a separate operational measure, not payroll cost."
             : allocationStatus == "SharedCostCentreNotAllocated"
                 ? "Not comparable: the cost centre is shared and no direct ProjectId-tagged expense journal lines exist for the period. Shared GL expense is deliberately not apportioned."
-                : "Not comparable: no direct project-tagged expense journal lines or exclusive legacy project cost-centre activity exist. Approved timesheet billable value is not substituted for payroll or GL cost.";
+                : !projectPeriodComplete && postedExpense.HasValue
+                    ? "Not comparable: the project is still open or has no completed end date, so lifetime budget cannot be compared with partial-life posted costs. Directly attributed GL costs remain visible."
+                    : "Not comparable: no direct project-tagged expense journal lines or exclusive legacy project cost-centre activity exist. Approved timesheet billable value is not substituted for payroll or GL cost.";
 
         return new ProjectGlBridgeReport(companyId, projectId, project.ProjectNo, project.Name,
             company.FunctionalCurrency, periodStart, periodEnd, project.CostCentreId, project.Budget,
