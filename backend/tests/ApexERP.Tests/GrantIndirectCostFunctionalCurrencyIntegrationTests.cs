@@ -268,7 +268,7 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
             });
         seed.JournalEntries.Add(new JournalEntry
         {
-            Id = journalId, CompanyId = companyId, EntryNo = $"JE-{journalId:N}",
+            Id = journalId, CompanyId = companyId, EntryNo = "JE-GRANT-RECON",
             Description = "Grant source evidence", EntryDate = new DateTime(2026, 6, 15),
             PeriodId = periodId, Source = JournalSource.Manual,
             Status = reverseOriginal ? JournalStatus.Reversed : JournalStatus.Posted,
@@ -291,7 +291,7 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
         {
             seed.JournalEntries.Add(new JournalEntry
             {
-                Id = reversalJournalId, CompanyId = companyId, EntryNo = $"JE-REV-{reversalJournalId:N}",
+                Id = reversalJournalId, CompanyId = companyId, EntryNo = "JE-REV-GRANT-RECON",
                 Description = "Exact grant source reversal", EntryDate = new DateTime(2026, 6, 16),
                 PeriodId = periodId, Source = JournalSource.Manual, Status = JournalStatus.Posted,
                 Reference = "GRANT-RECEIPT-RECON-001", ReversalOfId = journalId
