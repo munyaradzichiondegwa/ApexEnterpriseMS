@@ -53,7 +53,8 @@ public sealed class FrameworkSourceScheduleEngineTests
     [Fact]
     public void Lease_schedule_reconciles_liability_rou_asset_and_undiscounted_maturity_cashflows()
     {
-        var input = new LeaseScheduleInput(Basis(),
+        var basis = Basis();
+        var input = new LeaseScheduleInput(basis,
             new LeaseLiabilityMovement(1000m, 100m, 50m, 20m, -5m, 150m, 0m, 1015m),
             new LeaseRightOfUseMovement(900m, 100m, 20m, 80m, 10m, 0m, 930m),
             new[] { new LeaseMaturityBucket("Within one year", 400m),
@@ -65,6 +66,7 @@ public sealed class FrameworkSourceScheduleEngineTests
         Assert.Equal(1015m, result.CalculatedLiability);
         Assert.Equal(930m, result.CalculatedRightOfUseAsset);
         Assert.Equal(1100m, result.UndiscountedMaturities);
+        Assert.Equal(basis.SourceEvidenceReferences, result.SourceEvidenceReferences);
         var mismatch = input with { Liability = input.Liability with { ClosingReported = 1000m } };
         Assert.False(FrameworkSourceScheduleEngine.ReconcileLeaseSchedule(mismatch).Reconciled);
     }
@@ -72,7 +74,8 @@ public sealed class FrameworkSourceScheduleEngineTests
     [Fact]
     public void Tax_schedule_reconciles_current_tax_and_keeps_deferred_tax_by_jurisdiction_and_authority()
     {
-        var input = new TaxScheduleInput(Basis(), 1000m, 100m, 50m, 200m, 40m, 10m, 25m, 12.5m,
+        var basis = Basis();
+        var input = new TaxScheduleInput(basis, 1000m, 100m, 50m, 200m, 40m, 10m, 25m, 12.5m,
             new CurrentTaxRollForward(40m, 207.5m, 0m, 100m, 10m, 137.5m),
             new[]
             {
@@ -94,6 +97,7 @@ public sealed class FrameworkSourceScheduleEngineTests
         Assert.Equal(20m, result.DeferredTax.Single(x => x.Jurisdiction == "ZW").DeferredTaxLiability);
         Assert.Equal(8.4m, result.DeferredTax.Single(x => x.Jurisdiction == "US").DeferredTaxLiability);
         Assert.True(result.DeferredTaxEvidenceComplete);
+        Assert.Equal(basis.SourceEvidenceReferences, result.SourceEvidenceReferences);
         var mismatch = input with { CurrentTax = input.CurrentTax with { ClosingPayableReported = 150m } };
         Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(mismatch).CurrentTaxReconciled);
     }
@@ -101,7 +105,8 @@ public sealed class FrameworkSourceScheduleEngineTests
     [Fact]
     public void Actuarial_schedule_reconciles_obligation_and_plan_assets_and_requires_actuary_sensitivity_evidence()
     {
-        var input = new ActuarialScheduleInput(Basis(), "Independent Actuary", "ACT-2026-001",
+        var basis = Basis();
+        var input = new ActuarialScheduleInput(basis, "Independent Actuary", "ACT-2026-001",
             new DateTime(2026, 12, 31),
             new ActuarialObligationMovement(1000m, 100m, 40m, 50m, 20m, 10m, 30m, 0m, 1170m),
             new PlanAssetMovement(800m, 50m, 10m, 40m, 20m, 5m, 30m, 0m, 885m),
@@ -113,6 +118,7 @@ public sealed class FrameworkSourceScheduleEngineTests
         Assert.Equal(1170m, result.CalculatedObligation);
         Assert.Equal(885m, result.CalculatedPlanAssets);
         Assert.Equal(285m, result.NetDefinedBenefitLiability);
+        Assert.Equal(basis.SourceEvidenceReferences, result.SourceEvidenceReferences);
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkSourceScheduleEngine.ReconcileActuarialSchedule(input with { Sensitivities = Array.Empty<ActuarialSensitivity>() }));
     }
@@ -120,7 +126,8 @@ public sealed class FrameworkSourceScheduleEngineTests
     [Fact]
     public void Fair_value_schedule_checks_hierarchy_evidence_and_level_three_rollforward()
     {
-        var input = new FairValueScheduleInput(Basis(),
+        var basis = Basis();
+        var input = new FairValueScheduleInput(basis,
             new[]
             {
                 new FairValueMeasurement("FV-1", "Listed shares", 50m, "USD", 1,
@@ -140,6 +147,7 @@ public sealed class FrameworkSourceScheduleEngineTests
         Assert.Equal(30m, result.LevelTwoTotal);
         Assert.Equal(20m, result.LevelThreeTotal);
         Assert.Equal(20m, result.LevelThreeCalculatedClosing);
+        Assert.Equal(basis.SourceEvidenceReferences, result.SourceEvidenceReferences);
         var incomplete = input with { Measurements = new[] { input.Measurements[0] with { InputsObservable = false } ,
             input.Measurements[1], input.Measurements[2] } };
         Assert.False(FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(incomplete).HierarchyEvidenceComplete);
