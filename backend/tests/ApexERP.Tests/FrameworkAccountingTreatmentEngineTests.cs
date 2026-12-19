@@ -479,6 +479,28 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
                 common with { EmployeeBenefitPlanAssets = 901m }));
+
+        var planEventInput = common with
+        {
+            EmployeeBenefitPastServiceCost = 10m,
+            EmployeeBenefitPastServiceCostEvidenceReference = "PLAN-AMENDMENT-PAST-SERVICE-COST",
+            EmployeeBenefitPlanAmendmentOccurred = true,
+            EmployeeBenefitPlanAmendmentEvidenceReference = "PLAN-AMENDMENT-APPROVAL",
+            EmployeeBenefitSettlementOccurred = true,
+            EmployeeBenefitSettlementGainLoss = 25m,
+            EmployeeBenefitSettlementEvidenceReference = "PLAN-SETTLEMENT-APPROVAL",
+            EmployeeBenefitObligationSettlementMovement = -10m,
+            EmployeeBenefitObligationSettlementEvidenceReference = "DBO-SETTLEMENT-ROLLFORWARD",
+            EmployeeBenefitCurtailmentOccurred = true,
+            EmployeeBenefitCurtailmentGainLoss = -5m,
+            EmployeeBenefitCurtailmentEvidenceReference = "PLAN-CURTAILMENT-APPROVAL"
+        };
+        var planEventResult = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), planEventInput);
+        Assert.Equal(framework == "US_GAAP" ? 143.6m : 145.6m, planEventResult.RecognisedAmount);
+        Assert.Contains("planEvents", planEventResult.DisclosureScheduleJson);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
+                planEventInput with { EmployeeBenefitSettlementEvidenceReference = null }));
     }
 
     [Fact]
