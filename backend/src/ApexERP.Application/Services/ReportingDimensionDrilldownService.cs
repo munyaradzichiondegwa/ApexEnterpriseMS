@@ -7,7 +7,10 @@ namespace ApexERP.Application.Services;
 public sealed record ReportingDimensionDrilldownRow(
     DateTime Month, Guid AccountId, string AccountCode, string AccountName,
     string JournalSource, string Currency, decimal Debit, decimal Credit, decimal Net,
-    int JournalCount, int LineCount);
+    int JournalCount, int LineCount)
+{
+    public IReadOnlyList<Guid> SourceJournalIds { get; init; } = Array.Empty<Guid>();
+}
 
 public sealed record ReportingDimensionDrilldownResult(
     Guid CompanyId, string DimensionType, Guid DimensionId, DateTime PeriodStart, DateTime PeriodEnd,
@@ -116,9 +119,24 @@ public sealed class ReportingDimensionDrilldownService
                 JournalCount = g.Select(x => x.journal.Id).Distinct().Count(),
                 LineCount = g.Count()
             }).ToListAsync(ct);
+        // Return the exact journal identities behind each monthly/account/source/currency
+        // aggregate so reviewers can navigate from a dimensional KPI to its ledger evidence.
+        var sourceLinks = await lines.Select(x => new
+        {
+            x.journal.EntryDate.Year, x.journal.EntryDate.Month, AccountId = x.account.Id,
+            Source = x.journal.Source, x.line.Currency, JournalId = x.journal.Id
+        }).Distinct().ToListAsync(ct);
+        var sourceIdsByRow = sourceLinks.GroupBy(x =>
+                (x.Year, x.Month, x.AccountId, x.Source, x.Currency))
+            .ToDictionary(x => x.Key,
+                x => (IReadOnlyList<Guid>)x.Select(y => y.JournalId).Distinct().OrderBy(y => y).ToList());
         var rows = groupedRows.Select(x => new ReportingDimensionDrilldownRow(
                 new DateTime(x.Year, x.Month, 1), x.Id, x.Code, x.Name, x.Source.ToString(),
-                x.Currency, x.Debit, x.Credit, x.Net, x.JournalCount, x.LineCount))
+                x.Currency, x.Debit, x.Credit, x.Net, x.JournalCount, x.LineCount)
+            {
+                SourceJournalIds = sourceIdsByRow.GetValueOrDefault(
+                    (x.Year, x.Month, x.Id, x.Source, x.Currency), Array.Empty<Guid>())
+            })
             .OrderBy(x => x.Month).ThenBy(x => x.AccountCode).ThenBy(x => x.JournalSource).ToList();
 
         var company = await _db.Companies.AsNoTracking().FirstAsync(x => x.Id == companyId, ct);
