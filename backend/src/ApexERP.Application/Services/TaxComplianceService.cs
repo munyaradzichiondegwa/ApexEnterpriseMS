@@ -24,24 +24,16 @@ namespace ApexERP.Application.Services
             Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
         {
             var (start, endExclusive) = PeriodBounds(periodStart, periodEnd);
-            var outputVat = await _db.ArInvoices
-                .Where(i => i.CompanyId == companyId && i.Status != InvoiceStatus.Draft &&
-                    i.Status != InvoiceStatus.Cancelled && i.JournalEntryId.HasValue &&
-                    _db.JournalEntries.Any(j => j.Id == i.JournalEntryId.Value &&
-                        j.CompanyId == companyId && j.Source == JournalSource.AR &&
-                        j.Status == JournalStatus.Posted && j.Reference == i.InvoiceNo &&
-                        j.EntryDate.Date == i.InvoiceDate.Date) &&
-                    i.InvoiceDate >= start && i.InvoiceDate < endExclusive)
-                .SumAsync(i => i.VatAmount, ct);
-
+            var arInvoices = await LoadArOutputVatInvoicesAsync(companyId, start, endExclusive, ct);
             var arCredits = await LoadArCreditNoteVatCreditsAsync(companyId, start, endExclusive, ct);
-            var outputVatAfterCredits = outputVat - arCredits.CreditVat;
+            var outputVat = arInvoices.OutputVat - arCredits.CreditVat;
             var apInvoices = await LoadApTaxInvoicesAsync(companyId, start, endExclusive, ct);
             var inputVat = apInvoices.Sum(x =>
                 (x.IncludeOriginal ? x.Invoice.VatAmount : 0m) -
                 (x.IncludeReversal ? x.Invoice.VatAmount : 0m));
-            return new VatReturnResult(outputVatAfterCredits, inputVat, outputVatAfterCredits - inputVat,
-                start, endExclusive.AddTicks(-1), arCredits.Exceptions);
+            var exceptions = arInvoices.Exceptions.Concat(arCredits.Exceptions).ToList();
+            return new VatReturnResult(outputVat, inputVat, outputVat - inputVat,
+                start, endExclusive.AddTicks(-1), exceptions);
         }
 
         public async Task<List<WhtReportLine>> GenerateWhtReportAsync(
@@ -67,6 +59,76 @@ namespace ApexERP.Application.Services
                 .ThenBy(x => x.IsReversal).ToList();
         }
 
+
+        private async Task<(decimal OutputVat, List<string> Exceptions)> LoadArOutputVatInvoicesAsync(
+            Guid companyId, DateTime start, DateTime endExclusive, CancellationToken ct)
+        {
+            var invoices = await _db.ArInvoices.AsNoTracking()
+                .Where(x => x.CompanyId == companyId &&
+                    x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled &&
+                    x.InvoiceDate >= start && x.InvoiceDate < endExclusive)
+                .ToListAsync(ct);
+            var journalIds = invoices.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+            var journals = journalIds.Count == 0
+                ? new Dictionary<Guid, JournalEntry>()
+                : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && journalIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
+            var accountIds = invoices.Where(x => x.VatOutputAccountId.HasValue)
+                .Select(x => x.VatOutputAccountId!.Value).Distinct().ToList();
+            var accounts = accountIds.Count == 0
+                ? new Dictionary<Guid, GlAccount>()
+                : await _db.GlAccounts.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && accountIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
+
+            decimal outputVat = 0m;
+            var exceptions = new List<string>();
+            foreach (var invoice in invoices)
+            {
+                if (!invoice.JournalEntryId.HasValue ||
+                    !journals.TryGetValue(invoice.JournalEntryId.Value, out var journal) ||
+                    journal.Source != JournalSource.AR || journal.Status != JournalStatus.Posted ||
+                    journal.ReversalOfId.HasValue || journal.Reference != invoice.InvoiceNo ||
+                    journal.EntryDate.Date != invoice.InvoiceDate.Date ||
+                    Math.Abs(journal.Lines.Sum(x => x.Debit) - journal.Lines.Sum(x => x.Credit)) > 0.005m)
+                {
+                    exceptions.Add($"AR invoice {invoice.InvoiceNo} has no matching same-company balanced posted invoice journal and was excluded from output VAT.");
+                    continue;
+                }
+                if (invoice.VatAmount < 0m || invoice.Total <= 0m ||
+                    string.IsNullOrWhiteSpace(invoice.Currency) || invoice.ExchangeRate <= 0m)
+                {
+                    exceptions.Add($"AR invoice {invoice.InvoiceNo} has invalid VAT, total, currency or exchange-rate values and was excluded from output VAT.");
+                    continue;
+                }
+                if (invoice.VatAmount > 0m)
+                {
+                    if (!invoice.VatOutputAccountId.HasValue ||
+                        !accounts.TryGetValue(invoice.VatOutputAccountId.Value, out var account) ||
+                        !account.IsActive || account.Type != GlAccountType.Liability)
+                    {
+                        exceptions.Add($"AR invoice {invoice.InvoiceNo} has no active same-company VAT output liability account and was excluded from output VAT.");
+                        continue;
+                    }
+                    var vatLines = journal.Lines.Where(x => x.GlAccountId == account.Id).ToList();
+                    if (vatLines.Count != 1 || vatLines[0].Debit != 0m ||
+                        vatLines[0].Credit != invoice.VatAmount ||
+                        !string.Equals(vatLines[0].Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        vatLines[0].ExchangeRate != invoice.ExchangeRate ||
+                        Math.Abs(vatLines[0].BaseCredit - invoice.VatAmount * invoice.ExchangeRate) > 0.005m ||
+                        Math.Abs(vatLines[0].BaseDebit) > 0.005m)
+                    {
+                        exceptions.Add($"AR invoice {invoice.InvoiceNo} VAT component does not match its exact posted VAT output control-account line and was excluded from output VAT.");
+                        continue;
+                    }
+                }
+                outputVat += invoice.VatAmount;
+            }
+
+            return (outputVat, exceptions);
+        }
 
         private async Task<(decimal CreditVat, List<string> Exceptions)> LoadArCreditNoteVatCreditsAsync(
             Guid companyId, DateTime start, DateTime endExclusive, CancellationToken ct)
