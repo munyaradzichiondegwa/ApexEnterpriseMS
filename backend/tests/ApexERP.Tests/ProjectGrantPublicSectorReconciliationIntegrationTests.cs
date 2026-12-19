@@ -630,7 +630,9 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
                 DueDate = new DateTime(2026, 2, 14), Currency = "USD", ExchangeRate = 1m,
                 Subtotal = 10m, VatAmount = 0m, WhtAmount = 0m, Total = 10m, Outstanding = 0m,
                 Status = InvoiceStatus.Cancelled, JournalEntryId = originalReversalJournalId,
-                ReversalJournalEntryId = reversalJournalId, GrantId = grantId
+                ReversalJournalEntryId = reversalJournalId, GrantId = grantId,
+                ReversedAtUtc = new DateTime(2026, 1, 20, 12, 0, 0, DateTimeKind.Utc),
+                ReversedBy = Guid.NewGuid(), ReversalReason = "Grant invoice reversal evidence"
             });
         }
         await seed.SaveChangesAsync();
