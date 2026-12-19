@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.Application.Services
 {
-    public record VatReturnResult(decimal OutputVat, decimal InputVat, decimal NetVatPayable, DateTime PeriodStart, DateTime PeriodEnd);
+    public record VatReturnResult(decimal OutputVat, decimal InputVat, decimal NetVatPayable, DateTime PeriodStart, DateTime PeriodEnd, IReadOnlyList<string>? Exceptions = null);
     public record WhtReportLine(string SupplierName, string InvoiceNo, decimal GrossAmount,
         decimal WhtRate, decimal WhtAmount, bool IsReversal = false);
 
@@ -34,12 +34,14 @@ namespace ApexERP.Application.Services
                     i.InvoiceDate >= start && i.InvoiceDate < endExclusive)
                 .SumAsync(i => i.VatAmount, ct);
 
+            var arCredits = await LoadArCreditNoteVatCreditsAsync(companyId, start, endExclusive, ct);
+            var outputVatAfterCredits = outputVat - arCredits.CreditVat;
             var apInvoices = await LoadApTaxInvoicesAsync(companyId, start, endExclusive, ct);
             var inputVat = apInvoices.Sum(x =>
                 (x.IncludeOriginal ? x.Invoice.VatAmount : 0m) -
                 (x.IncludeReversal ? x.Invoice.VatAmount : 0m));
-            return new VatReturnResult(outputVat, inputVat, outputVat - inputVat,
-                start, endExclusive.AddTicks(-1));
+            return new VatReturnResult(outputVatAfterCredits, inputVat, outputVatAfterCredits - inputVat,
+                start, endExclusive.AddTicks(-1), arCredits.Exceptions);
         }
 
         public async Task<List<WhtReportLine>> GenerateWhtReportAsync(
@@ -63,6 +65,78 @@ namespace ApexERP.Application.Services
             }
             return result.OrderBy(x => x.InvoiceNo, StringComparer.Ordinal)
                 .ThenBy(x => x.IsReversal).ToList();
+        }
+
+
+        private async Task<(decimal CreditVat, List<string> Exceptions)> LoadArCreditNoteVatCreditsAsync(
+            Guid companyId, DateTime start, DateTime endExclusive, CancellationToken ct)
+        {
+            var notes = await _db.ArCreditNotes.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.Status == "Posted" && x.JournalEntryId.HasValue)
+                .Join(_db.ArInvoices.AsNoTracking().Where(x => x.CompanyId == companyId),
+                    note => note.ArInvoiceId, invoice => invoice.Id,
+                    (note, invoice) => new { Note = note, Invoice = invoice })
+                .ToListAsync(ct);
+            var journalIds = notes.Select(x => x.Note.JournalEntryId!.Value).Distinct().ToList();
+            var journals = journalIds.Count == 0
+                ? new Dictionary<Guid, JournalEntry>()
+                : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && journalIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
+
+            decimal creditVat = 0m;
+            var exceptions = new List<string>();
+            foreach (var item in notes)
+            {
+                var note = item.Note;
+                var invoice = item.Invoice;
+                if (!journals.TryGetValue(note.JournalEntryId!.Value, out var journal) ||
+                    journal.Source != JournalSource.AR || journal.Status != JournalStatus.Posted ||
+                    journal.ReversalOfId.HasValue || journal.Reference != note.CreditNoteNo ||
+                    note.Amount <= 0m || invoice.Total <= 0m || invoice.VatAmount < 0m ||
+                    note.Amount > invoice.Total ||
+                    !HasExactCreditNoteLines(note, invoice, journal))
+                {
+                    exceptions.Add($"AR credit note {note.CreditNoteNo} has missing or non-matching same-company posted journal evidence and was excluded from output VAT.");
+                    continue;
+                }
+
+                if (journal.EntryDate >= start && journal.EntryDate < endExclusive)
+                    creditVat += CalculateCreditNoteVat(note.Amount, invoice.VatAmount, invoice.Total);
+            }
+
+            return (creditVat, exceptions);
+        }
+
+        private static decimal CalculateCreditNoteVat(decimal creditAmount, decimal invoiceVat, decimal invoiceTotal) =>
+            invoiceVat > 0m && invoiceTotal > 0m
+                ? Math.Round(creditAmount * invoiceVat / invoiceTotal, 2, MidpointRounding.ToEven)
+                : 0m;
+
+        private static bool HasExactCreditNoteLines(ArCreditNote note, ArInvoice invoice, JournalEntry journal)
+        {
+            var vat = CalculateCreditNoteVat(note.Amount, invoice.VatAmount, invoice.Total);
+            var net = note.Amount - vat;
+            var expectedCount = vat > 0m ? 3 : 2;
+            if (journal.Lines.Count != expectedCount || !invoice.VatOutputAccountId.HasValue && vat > 0m ||
+                !note.RevenueReversalAccountId.HasValue || !note.ArControlAccountId.HasValue ||
+                (vat > 0m && note.VatOutputAccountId != invoice.VatOutputAccountId))
+                return false;
+
+            bool ExactLine(Guid accountId, decimal debit, decimal credit)
+            {
+                var matches = journal.Lines.Where(x => x.GlAccountId == accountId &&
+                    x.Debit == debit && x.Credit == credit &&
+                    string.Equals(x.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) &&
+                    x.ExchangeRate == invoice.ExchangeRate &&
+                    Math.Abs(x.BaseDebit - debit * invoice.ExchangeRate) <= 0.005m &&
+                    Math.Abs(x.BaseCredit - credit * invoice.ExchangeRate) <= 0.005m).ToList();
+                return matches.Count == 1;
+            }
+
+            return ExactLine(note.RevenueReversalAccountId.Value, net, 0m) &&
+                (vat == 0m || ExactLine(note.VatOutputAccountId!.Value, vat, 0m)) &&
+                ExactLine(note.ArControlAccountId.Value, 0m, note.Amount);
         }
 
         private sealed record ApTaxMovement(ApInvoice Invoice, bool IncludeOriginal, bool IncludeReversal);
