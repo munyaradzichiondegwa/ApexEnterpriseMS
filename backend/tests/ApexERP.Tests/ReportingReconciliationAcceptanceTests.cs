@@ -77,27 +77,34 @@ public sealed class ReportingReconciliationAcceptanceTests
         seed.Commitments.Add(new Commitment
         {
             Id = commitmentId, CompanyId = companyId, FundCentreId = fundCentreId,
-            PurchaseOrderId = purchaseOrderId, Amount = 120m, RealisedAmount = 0m,
+            PurchaseOrderId = purchaseOrderId, Amount = 100m, RealisedAmount = 0m,
             Status = CommitmentStatus.Active, CommittedDate = new DateTime(2026, 1, 15)
         });
-        seed.CommitmentLedgerEntries.AddRange(
-            new CommitmentLedgerEntry
-            {
-                CompanyId = companyId, CommitmentId = commitmentId, Sequence = 1,
-                EventType = "Created", AmountDelta = 100m, RealisedAmountDelta = 0m,
-                OutstandingAmount = 100m, Reason = "Initial approved purchase order commitment",
-                SourceReference = "PO-RECON-001", ActorId = actorId, OccurredAtUtc = occurredAt
-            },
-            new CommitmentLedgerEntry
-            {
-                CompanyId = companyId, CommitmentId = commitmentId, Sequence = sequenceGap ? 3 : 2,
-                EventType = "Adjusted", AmountDelta = 20m, RealisedAmountDelta = 0m,
-                OutstandingAmount = 120m,
-                Reason = "Approved purchase order value adjustment | Authority evidence: APPROVED-CHANGE-ORDER-001",
-                SourceReference = "COMMITMENT-ADJUSTMENT:AUTH-RECON-001",
-                ActorId = actorId, OccurredAtUtc = occurredAt.AddMinutes(5)
-            });
+        seed.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
+        {
+            CompanyId = companyId, CommitmentId = commitmentId, Sequence = 1,
+            EventType = "Created", AmountDelta = 100m, RealisedAmountDelta = 0m,
+            OutstandingAmount = 100m, Reason = "Initial approved purchase order commitment",
+            SourceReference = "PO:PO-RECON-001", ActorId = actorId, OccurredAtUtc = occurredAt
+        });
         await seed.SaveChangesAsync();
+        if (sequenceGap)
+        {
+            // The database trigger rejects sequence gaps before they can enter the ledger.
+            var commitment = await seed.Commitments.SingleAsync(x => x.Id == commitmentId);
+            commitment.RealisedAmount = 10m;
+            await seed.SaveChangesAsync();
+            seed.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
+            {
+                CompanyId = companyId, CommitmentId = commitmentId, Sequence = 3,
+                EventType = "Realised", AmountDelta = 0m, RealisedAmountDelta = 10m,
+                OutstandingAmount = 90m, Reason = "Realisation with a deliberate sequence gap",
+                SourceReference = "AP:RECONCILIATION-TEST", ActorId = actorId,
+                OccurredAtUtc = occurredAt.AddMinutes(5)
+            });
+            await Assert.ThrowsAsync<Microsoft.EntityFrameworkCore.DbUpdateException>(() => seed.SaveChangesAsync());
+            return new CommitmentScenario(companyId);
+        }
         return new CommitmentScenario(companyId);
     }
 
