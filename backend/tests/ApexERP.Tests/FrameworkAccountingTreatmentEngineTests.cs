@@ -426,7 +426,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitDefinedBenefitObligation: 1211.2m, EmployeeBenefitPlanAssets: 915.6m,
             EmployeeBenefitCurrentServiceCost: 100m, EmployeeBenefitDiscountRate: 0.08m,
             EmployeeBenefitActuarialValuationReference: "ACT-VAL-2026-001",
-            EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 1), EmployeeBenefitActuarialRollForwardEvidenceReference: "ACTUARIAL-ROLL-FORWARD-2026-12",
+            EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 31), EmployeeBenefitReportingPeriodStart: new DateTime(2026, 1, 1), EmployeeBenefitActuarialRollForwardEvidenceReference: "ACTUARIAL-ROLL-FORWARD-2026-12",
             EmployeeBenefitNetInterest: 15.6m, EmployeeBenefitRemeasurement: -15m,
             EmployeeBenefitInterestCost: 81.2m, EmployeeBenefitExpectedReturnOnPlanAssets: 65.6m,
             EmployeeBenefitOpeningObligation: 1015m, EmployeeBenefitOpeningPlanAssets: 820m,
@@ -543,7 +543,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitOpeningAssetCeiling: 75m,
             EmployeeBenefitAssetCeilingEvidenceReference: "ASSET-CEILING-ECONOMIC-BENEFIT-REPORT",
             EmployeeBenefitActuarialValuationReference: "ACT-VAL-SURPLUS",
-            EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 1), EmployeeBenefitActuarialRollForwardEvidenceReference: "ACTUARIAL-ROLL-FORWARD-2026-12",
+            EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 31), EmployeeBenefitReportingPeriodStart: new DateTime(2026, 1, 1), EmployeeBenefitActuarialRollForwardEvidenceReference: "ACTUARIAL-ROLL-FORWARD-2026-12",
             EmployeeBenefitActuarialValuationMethod: "projected-unit-credit",
             EmployeeBenefitActuaryName: "Independent Actuary", EmployeeBenefitActuaryCredential: "ACT-REG-001",
             EmployeeBenefitMortalityAssumptionReference: "MORTALITY-2026",
@@ -562,7 +562,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitRiskNarrative: "The surplus remains exposed to longevity, salary, inflation and asset volatility risks.",
             EmployeeBenefitAssetLiabilityMatchingStrategy: "Plan assets are invested in a duration-aware diversified portfolio.",
             EmployeeBenefitFutureCashFlowEvidenceReference: "ACTUARIAL-CASH-FLOW-SURPLUS",
-            EmployeeBenefitProjectedBenefitCashFlows: ProjectedBenefitCashFlows(800m, 0.07m, new DateTime(2026, 12, 1)));
+            EmployeeBenefitProjectedBenefitCashFlows: ProjectedBenefitCashFlows(800m, 0.07m, new DateTime(2026, 12, 31)));
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input));
         var capped = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
@@ -604,7 +604,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitPlanAssetsRollforwardEvidenceReference: "ASSET-OTHER-LONG-TERM-ROLL",
             EmployeeBenefitNetInterestEvidenceReference: "NET-INTEREST-OTHER-LONG-TERM",
             EmployeeBenefitActuarialValuationReference: "ACT-OTHER-LONG-TERM",
-            EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 1), EmployeeBenefitActuarialRollForwardEvidenceReference: "ACTUARIAL-ROLL-FORWARD-2026-12",
+            EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 31), EmployeeBenefitReportingPeriodStart: new DateTime(2026, 1, 1), EmployeeBenefitActuarialRollForwardEvidenceReference: "ACTUARIAL-ROLL-FORWARD-2026-12",
             EmployeeBenefitActuarialValuationMethod: "projected-unit-credit",
             EmployeeBenefitActuaryName: "Independent Actuary", EmployeeBenefitActuaryCredential: "ACT-REG-001",
             EmployeeBenefitMortalityAssumptionReference: "MORTALITY-2026",
@@ -623,7 +623,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitRiskNarrative: "The unfunded long-term benefit is exposed to salary, inflation, discount-rate and employee-retention assumptions.",
             EmployeeBenefitAssetLiabilityMatchingStrategy: "The entity funds expected payments directly from operating cash flows.",
             EmployeeBenefitFutureCashFlowEvidenceReference: "ACTUARIAL-CASH-FLOW-OTHER-LONG-TERM",
-            EmployeeBenefitProjectedBenefitCashFlows: ProjectedBenefitCashFlows(500m, 0.07m, new DateTime(2026, 12, 1)));
+            EmployeeBenefitProjectedBenefitCashFlows: ProjectedBenefitCashFlows(500m, 0.07m, new DateTime(2026, 12, 31)));
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
         Assert.Equal(65.42056075m, result.RecognisedAmount);
         Assert.Equal(0m, result.OtherComprehensiveIncome);
