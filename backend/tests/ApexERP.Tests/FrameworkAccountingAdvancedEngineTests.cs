@@ -618,6 +618,39 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         input = input with { BudgetComparisonRequired = false };
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.True(result.Complete, string.Join("; ", result.Exceptions));
+
+        var fieldSchemaRule = rule with
+        {
+            DisclosureTemplateJson = JsonSerializer.Serialize(new
+            {
+                requiredStatementCodes = statementCodes,
+                requiredDisclosureCodes = disclosureCodes,
+                requiredDisclosureFields = new Dictionary<string, string[]>
+                {
+                    ["framework-specific"] = ["applicabilityAssessment", "sourceScheduleReference"]
+                }
+            })
+        };
+        var fieldEvidence = input.DisclosureEvidence!.ToArray();
+        var frameworkSpecificIndex = Array.FindIndex(fieldEvidence, item => item.DisclosureCode == "framework-specific");
+        Assert.True(frameworkSpecificIndex >= 0);
+        fieldEvidence[frameworkSpecificIndex] = fieldEvidence[frameworkSpecificIndex] with
+        {
+            ScheduleJson = """{"applicabilityAssessment":"Applicable and assessed","sourceScheduleReference":"FRAMEWORK-NOTE-001"}"""
+        };
+        var fieldSchemaPass = FrameworkAccountingAdvancedEngine.Execute(fieldSchemaRule,
+            new DateTime(2026, 12, 31), input with { DisclosureEvidence = fieldEvidence });
+        Assert.True(fieldSchemaPass.Complete, string.Join("; ", fieldSchemaPass.Exceptions));
+
+        fieldEvidence[frameworkSpecificIndex] = fieldEvidence[frameworkSpecificIndex] with
+        {
+            ScheduleJson = """{"applicabilityAssessment":"Applicable and assessed"}"""
+        };
+        var missingRequiredDisclosureField = FrameworkAccountingAdvancedEngine.Execute(fieldSchemaRule,
+            new DateTime(2026, 12, 31), input with { DisclosureEvidence = fieldEvidence });
+        Assert.False(missingRequiredDisclosureField.Complete);
+        Assert.Contains(missingRequiredDisclosureField.Exceptions,
+            issue => issue.Contains("required schedule fields"));
         var mismatchedLine = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
             input with { Lines = StatementLines(framework, statementCodes, 999m, 600m, 400m,
                 100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m) });
