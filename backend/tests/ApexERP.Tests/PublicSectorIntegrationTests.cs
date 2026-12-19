@@ -6581,7 +6581,7 @@ namespace ApexERP.Tests
                     {
                         new()
                         {
-                            Id = Guid.NewGuid(), BudgetVersionId = budgetVersionId,
+                            Id = Guid.NewGuid(), CompanyId = companyId, BudgetVersionId = budgetVersionId,
                             FundCentreId = fundCentreId, GlAccountId = budgetAccountId,
                             LineNumber = 1, Description = "Budgeted programme expense",
                             ClassificationCode = "EXP-01", Amount = 100m
@@ -6624,4 +6624,5 @@ namespace ApexERP.Tests
                 StringComparison.OrdinalIgnoreCase);
         }
 
+    }
 }
