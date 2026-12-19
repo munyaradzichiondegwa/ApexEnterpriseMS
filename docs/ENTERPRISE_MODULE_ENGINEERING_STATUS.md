@@ -425,3 +425,11 @@ The full-statement snapshot GET endpoint now exposes the persisted issue status 
 - Added the group accounting-policy consistency API and Group workspace tab, including topic-level missing/divergent policy reporting.
 - Added PostgreSQL, authenticated API and Playwright coverage for the new controls.
 - Exact-head verification remains pending. Cross-jurisdiction group policy harmonisation, group exception approval, complete subledger-derived disclosure schedules and independent accounting validation remain outstanding.
+
+
+### Reporting & BI — group framework policy carried into consolidated pack (20 December 2026)
+- Integrated effective group accounting-policy consistency into group statement-pack retrieval, sealing and current exports when framework/jurisdiction context is supplied. The Group workspace now passes context and shows policy configuration/divergence status within the pack.
+- Hardened framework disclosure template parsing to reject empty or malformed required statement/disclosure code lists rather than silently filtering invalid entries.
+- Expanded management scenario negative acceptance for draft, year-end, out-of-period and other-company ledger activity; corrected signed consolidated comparative profit movement acceptance.
+- Added tax credit-note VAT reconciliation lifecycle acceptance for manual offsets and effective-date-aware reversals.
+- Exact-head CI remains pending. This does not close Reporting & BI: cross-jurisdiction policy exception governance, source-derived disclosure schedules, approved-budget-integrated scenarios, complete source-to-ledger lifecycle coverage and independent framework review remain open.
