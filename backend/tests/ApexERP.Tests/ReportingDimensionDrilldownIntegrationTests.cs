@@ -95,4 +95,59 @@ public sealed class ReportingDimensionDrilldownIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.GetAsync(companyId, "segment", otherSegmentId, periodStart, periodEnd));
     }
+
+    [PostgresFact]
+    public async Task Project_drilldown_uses_direct_project_tags_and_rejects_cross_company_projects()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var otherCompanyId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var otherProjectId = Guid.NewGuid();
+        var accountId = Guid.NewGuid();
+        var otherAccountId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var start = new DateTime(2026, 3, 1);
+        var end = new DateTime(2026, 3, 31);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Project analytics tenant" });
+            seed.Companies.AddRange(
+                new Company { Id = companyId, TenantId = tenantId, Name = "Project analytics company", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = otherCompanyId, TenantId = tenantId, Name = "Other project company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Projects.AddRange(
+                new Project { Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-AN-01", Name = "Directly attributed project", ManagerId = Guid.NewGuid(), StartDate = start, Budget = 1000m },
+                new Project { Id = otherProjectId, CompanyId = otherCompanyId, ProjectNo = "PRJ-AN-02", Name = "Other-company project", ManagerId = Guid.NewGuid(), StartDate = start, Budget = 1000m });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = accountId, CompanyId = companyId, Code = "5100", Name = "Project labour", Type = GlAccountType.Expense, Currency = "USD" },
+                new GlAccount { Id = otherAccountId, CompanyId = otherCompanyId, Code = "5100", Name = "Other project labour", Type = GlAccountType.Expense, Currency = "USD" });
+            var direct = new JournalEntry { CompanyId = companyId, EntryNo = "PRJ-DIRECT", EntryDate = new DateTime(2026, 3, 31), PeriodId = periodId, Source = JournalSource.Manual, Status = JournalStatus.Posted };
+            var untagged = new JournalEntry { CompanyId = companyId, EntryNo = "PRJ-UNTAGGED", EntryDate = new DateTime(2026, 3, 31), PeriodId = periodId, Source = JournalSource.Manual, Status = JournalStatus.Posted };
+            var foreign = new JournalEntry { CompanyId = otherCompanyId, EntryNo = "PRJ-OTHER", EntryDate = new DateTime(2026, 3, 31), PeriodId = periodId, Source = JournalSource.Manual, Status = JournalStatus.Posted };
+            seed.JournalEntries.AddRange(direct, untagged, foreign);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = direct.Id, GlAccountId = accountId, ProjectId = projectId, Debit = 120m, BaseDebit = 120m, Currency = "USD", ExchangeRate = 1m },
+                // Shared or untagged cost-centre activity is not inferred into project results.
+                new JournalLine { JournalEntryId = untagged.Id, GlAccountId = accountId, Debit = 300m, BaseDebit = 300m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = foreign.Id, GlAccountId = otherAccountId, ProjectId = otherProjectId, Debit = 900m, BaseDebit = 900m, Currency = "USD", ExchangeRate = 1m });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var service = new ReportingDimensionDrilldownService(context);
+        var result = await service.GetAsync(companyId, "project", projectId, start, end);
+        Assert.Equal("project", result.DimensionType);
+        Assert.Equal(120m, result.TotalDebit);
+        Assert.Equal(0m, result.TotalCredit);
+        Assert.Equal(120m, result.TotalNet);
+        var row = Assert.Single(result.Rows);
+        Assert.Equal("5100", row.AccountCode);
+        Assert.Equal(1, row.JournalCount);
+        Assert.Equal(1, row.LineCount);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetAsync(companyId, "project", otherProjectId, start, end));
+    }
+
 }
