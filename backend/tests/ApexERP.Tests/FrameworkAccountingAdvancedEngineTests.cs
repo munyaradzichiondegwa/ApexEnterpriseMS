@@ -400,7 +400,6 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             "ipsas-social-benefits", "ipsas-service-concessions", "ipsas-heritage-assets",
             "ipsas-control-and-consolidation", "ipsas-public-sector-related-parties" };
         disclosures = FrameworkDisclosures("IPSAS_ACCRUAL", disclosures);
-        var lines = statements.Select(code => new StatementLineInput(code, "TOTAL", 0m, true, true, $"SRC-{code}")).ToArray();
         var budget = new[]
         {
             new PublicSectorBudgetComparisonLine("VOTE-01", 1000m, 1200m, 1150m, false, "",
@@ -746,7 +745,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var disclosures = FrameworkDisclosures("IFRS", new[] { "accounting-policies", "material-judgements",
             "estimation-uncertainty", "related-parties", "commitments-contingencies", "tax",
             "cash-and-cash-flows", "framework-specific" });
-        var lines = statements.Select(code => new StatementLineInput(code, "TOTAL", 0m, true, true, $"SRC-{code}")).ToArray();
+        var lines = StatementLines("IFRS", statements, 1000m, 600m, 400m,
+            100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m);
         var evidence = DisclosureEvidence(disclosures).Select(item => item with
         {
             SourceReconciledToGl = false,
@@ -778,7 +778,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             "ipsas-service-performance", "ipsas-non-exchange-revenue", "ipsas-social-benefits",
             "ipsas-service-concessions", "ipsas-heritage-assets", "ipsas-control-and-consolidation",
             "ipsas-public-sector-related-parties" });
-        var lines = statements.Select(code => new StatementLineInput(code, "TOTAL", 0m, true, true, $"SRC-{code}")).ToArray();
+        var lines = StatementLines("IPSAS_ACCRUAL", statements, 1000m, 600m, 400m,
+            100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m);
         var input = new FrameworkStatementPackInput("IPSAS_ACCRUAL", new DateTime(2026, 1, 1),
             new DateTime(2026, 12, 31), "USD", lines, 1000m, 600m, 400m,
             100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m,
