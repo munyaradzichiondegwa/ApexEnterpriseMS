@@ -773,39 +773,7 @@ namespace ApexERP.Application.Services
                             else
                             {
                                 var reversal = reversals[0];
-                                var originalGroups = sourceJournal.Lines.GroupBy(line => new
-                                {
-                                    line.GlAccountId, line.Currency, line.ExchangeRate, line.CostCentreId,
-                                    line.FundCentreId, line.GrantId, line.ProjectId, line.TaxCodeId
-                                }).ToDictionary(group => group.Key, group => new
-                                {
-                                    Debit = group.Sum(line => line.Debit),
-                                    Credit = group.Sum(line => line.Credit),
-                                    BaseDebit = group.Sum(line => line.BaseDebit),
-                                    BaseCredit = group.Sum(line => line.BaseCredit),
-                                    Count = group.Count()
-                                });
-                                var reversalGroups = reversal.Lines.GroupBy(line => new
-                                {
-                                    line.GlAccountId, line.Currency, line.ExchangeRate, line.CostCentreId,
-                                    line.FundCentreId, line.GrantId, line.ProjectId, line.TaxCodeId
-                                }).ToDictionary(group => group.Key, group => new
-                                {
-                                    Debit = group.Sum(line => line.Debit),
-                                    Credit = group.Sum(line => line.Credit),
-                                    BaseDebit = group.Sum(line => line.BaseDebit),
-                                    BaseCredit = group.Sum(line => line.BaseCredit),
-                                    Count = group.Count()
-                                });
-                                var exactReversal = reversal.ReversalOfId == sourceJournal.Id &&
-                                    reversal.CompanyId == companyId && reversal.Source == JournalSource.Payroll &&
-                                    originalGroups.Count == reversalGroups.Count &&
-                                    originalGroups.All(pair => reversalGroups.TryGetValue(pair.Key, out var reversed) &&
-                                        pair.Value.Count == reversed.Count &&
-                                        pair.Value.Debit == reversed.Credit &&
-                                        pair.Value.Credit == reversed.Debit &&
-                                        pair.Value.BaseDebit == reversed.BaseCredit &&
-                                        pair.Value.BaseCredit == reversed.BaseDebit);
+                                var exactReversal = JournalReversesExactly(sourceJournal, reversal);
                                 if (!exactReversal)
                                     hasBlockingExceptions = true;
                                 else if (reversal.EntryDate < endExclusive)
