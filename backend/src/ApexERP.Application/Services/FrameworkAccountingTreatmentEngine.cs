@@ -212,7 +212,9 @@ public sealed record FrameworkAccountingEngineInput(
     bool BorrowingCostsConstructionActivitiesInProgress = false,
     bool BorrowingCostsSuspended = false,
     bool BorrowingCostsSubstantiallyComplete = false,
-    string? BorrowingCostsEvidenceReference = null);
+    string? BorrowingCostsEvidenceReference = null,
+    bool InventorySpecificIdentificationJustified = false,
+    string? InventorySpecificIdentificationEvidenceReference = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -656,6 +658,10 @@ public static class FrameworkAccountingTreatmentEngine
                           string.Equals(costingMethod, "Weighted-Average", StringComparison.OrdinalIgnoreCase) ||
                           string.Equals(costingMethod, "Specific Identification", StringComparison.OrdinalIgnoreCase)))
                         throw new InvalidOperationException("This inventory treatment requires an explicitly supported FIFO, weighted-average or specific-identification cost formula; other cost formulas require a separately validated treatment.");
+                    if (string.Equals(costingMethod, "Specific Identification", StringComparison.OrdinalIgnoreCase) &&
+                        (!input.InventorySpecificIdentificationJustified ||
+                         string.IsNullOrWhiteSpace(input.InventorySpecificIdentificationEvidenceReference)))
+                        throw new InvalidOperationException("Specific identification requires evidence that inventory items are not ordinarily interchangeable or are segregated for specific projects.");
                 }
 
                 carryingAmount = Math.Round(Math.Min(input.Cost, comparisonCeiling), scale, MidpointRounding.AwayFromZero);
@@ -673,6 +679,9 @@ public static class FrameworkAccountingTreatmentEngine
                         ? "current-replacement-cost" : "net-realisable-value",
                     netRealisableValue = input.NetRealisableValue,
                     currentReplacementCost = input.CurrentReplacementCost,
+                    costingMethod = input.InventoryCostingMethod,
+                    specificIdentificationJustified = input.InventorySpecificIdentificationJustified,
+                    specificIdentificationEvidenceReference = input.InventorySpecificIdentificationEvidenceReference,
                     carryingAmount,
                     writeDown = impairment
                 },
