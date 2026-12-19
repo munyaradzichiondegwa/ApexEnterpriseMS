@@ -147,6 +147,8 @@ public sealed record Ifrs18TransitionInput(
 
 public sealed record StatementLineInput(string StatementCode, string LineCode, decimal Amount,
     bool MappingApproved, bool SourceReconciled, string SourceFingerprint);
+public sealed record ComparativeStatementLineInput(string StatementCode, string LineCode, decimal Amount,
+    bool MappingApproved, bool SourceReconciled, string SourceFingerprint);
 public sealed record FrameworkDisclosureEvidence(string DisclosureCode, string Status, string EvidenceReference,
     string Rationale, Guid PreparedBy, Guid ReviewedBy, DateTime PreparedAt, DateTime ReviewedAt,
     DateTime PeriodStart = default, DateTime PeriodEnd = default, string? ScheduleJson = null,
@@ -180,7 +182,11 @@ public sealed record FrameworkStatementPackInput(
     IReadOnlyList<PublicSectorServicePerformanceLine>? PublicSectorServicePerformanceLines = null,
     bool BudgetAccountingBasisReconciliationComplete = false,
     bool AppropriationToGlReconciliationComplete = false,
-    IReadOnlyList<FrameworkDisclosureEvidence>? DisclosureEvidence = null);
+    IReadOnlyList<FrameworkDisclosureEvidence>? DisclosureEvidence = null,
+    DateTime ComparativePeriodStart = default,
+    DateTime ComparativePeriodEnd = default,
+    IReadOnlyList<ComparativeStatementLineInput>? ComparativeLines = null,
+    string? ComparativeSourceFingerprint = null);
 
 public sealed record FrameworkAdvancedAccountingResult(
     string FrameworkCode, string TopicCode, string TreatmentCode, DateTime AsOfDate,
@@ -1242,7 +1248,30 @@ public static class FrameworkAccountingAdvancedEngine
             exceptions.Add("Cash flow does not reconcile opening to closing cash including FX effects.");
         if (Math.Round(x.ClosingEquity, 2) != Math.Round(x.OpeningEquity + x.TotalComprehensiveIncome + x.OwnerTransactions, 2))
             exceptions.Add("Changes in equity do not reconcile opening to closing equity.");
-        if (!x.ComparativePeriodPresent) exceptions.Add("Required comparative information is missing.");
+        var comparativeLines = x.ComparativeLines ?? Array.Empty<ComparativeStatementLineInput>();
+        var currentPeriodDays = (x.PeriodEnd.Date - x.PeriodStart.Date).Days;
+        var comparativePeriodDays = x.ComparativePeriodEnd == default || x.ComparativePeriodStart == default
+            ? -1 : (x.ComparativePeriodEnd.Date - x.ComparativePeriodStart.Date).Days;
+        if (!x.ComparativePeriodPresent || x.ComparativePeriodStart == default ||
+            x.ComparativePeriodEnd == default || x.ComparativePeriodEnd.Date >= x.PeriodStart.Date ||
+            comparativePeriodDays < 0 || Math.Abs(currentPeriodDays - comparativePeriodDays) > 1 ||
+            string.IsNullOrWhiteSpace(x.ComparativeSourceFingerprint) || comparativeLines.Count == 0)
+            exceptions.Add("Required comparative information requires a dated preceding comparative period, matching period length, source fingerprint and comparative statement-line schedules.");
+        if (comparativeLines.GroupBy(line => new { line.StatementCode, line.LineCode })
+                .Any(group => group.Count() > 1))
+            exceptions.Add("Comparative statement lines contain duplicate statement/line mappings.");
+        if (comparativeLines.Any(line => !requiredStatements.Contains(line.StatementCode, StringComparer.Ordinal) ||
+            string.IsNullOrWhiteSpace(line.LineCode) || !line.MappingApproved || !line.SourceReconciled ||
+            string.IsNullOrWhiteSpace(line.SourceFingerprint) ||
+            !string.Equals(line.SourceFingerprint, x.ComparativeSourceFingerprint, StringComparison.Ordinal)))
+            exceptions.Add("Comparative statement lines must use approved framework statement codes and carry reconciled, fingerprint-matched source evidence.");
+        var currentLineKeys = x.Lines.Select(line => $"{line.StatementCode}|{line.LineCode}")
+            .ToHashSet(StringComparer.Ordinal);
+        var comparativeLineKeys = comparativeLines.Select(line => $"{line.StatementCode}|{line.LineCode}")
+            .ToHashSet(StringComparer.Ordinal);
+        if (!currentLineKeys.SetEquals(comparativeLineKeys))
+            exceptions.Add("Comparative statement-line coverage does not match the current framework presentation mapping; missing and additional comparative lines must be explicitly represented.");
+
         if (!x.AccountingPoliciesNotePresent) exceptions.Add("Accounting policies note is missing.");
         if (!x.MaterialJudgementsNotePresent) exceptions.Add("Material judgements note is missing.");
         if (!x.EstimationUncertaintyNotePresent) exceptions.Add("Estimation uncertainty note is missing.");
@@ -1312,6 +1341,12 @@ public static class FrameworkAccountingAdvancedEngine
             missingDisclosures, disclosureEvidence = evidence, x.MaterialityAssessmentComplete, x.DisclosureCrossReferencesComplete, x.SourceSchedulesReconciled,
             lineCount = x.Lines.Count, mappedLineCount = x.Lines.Count(l => l.MappingApproved),
             sourceReconciledLineCount = x.Lines.Count(l => l.SourceReconciled),
+            comparativePeriod = new { x.ComparativePeriodStart, x.ComparativePeriodEnd },
+            comparativeSourceFingerprint = x.ComparativeSourceFingerprint,
+            comparativeLineCount = comparativeLines.Count,
+            comparativeMappedLineCount = comparativeLines.Count(line => line.MappingApproved),
+            comparativeSourceReconciledLineCount = comparativeLines.Count(line => line.SourceReconciled),
+            comparativeLines,
             notes = new { x.ComparativePeriodPresent, x.AccountingPoliciesNotePresent,
                 x.MaterialJudgementsNotePresent, x.EstimationUncertaintyNotePresent, x.RelatedPartyNotePresent,
                 x.CommitmentsContingenciesNotePresent, x.TaxNotePresent, x.CashFlowNotePresent,
