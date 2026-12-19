@@ -487,7 +487,7 @@ public static class FrameworkAccountingTreatmentEngine
                 input.IntangibleElapsedMonths > input.IntangibleUsefulLifeMonths && !input.IntangibleIndefiniteUsefulLife)
                 throw new InvalidOperationException("A finite intangible useful life must be positive with elapsed months within that life; an indefinite life must not carry a finite amortisation term.");
             var isResearch = acquisitionType == "internally-generated-research";
-            var isDevelopment = acquisitionType == "internally-generated-development";
+            var isDevelopment = acquisitionType is "internally-generated-development" or "internal-use-software" or "software-to-be-sold";
             var isSoftware = acquisitionType is "internal-use-software" or "software-to-be-sold";
             var developmentEligible = false;
             if (rule.FrameworkCode == "IFRS" || rule.FrameworkCode == "IPSAS_ACCRUAL")
@@ -502,8 +502,7 @@ public static class FrameworkAccountingTreatmentEngine
             recognised = input.IntangibleIdentifiable && input.IntangibleControl &&
                 input.IntangibleFutureBenefitsOrServicePotentialProbable && input.IntangibleCostReliablyMeasurable &&
                 (acquired || developmentEligible);
-            if (isResearch || (isDevelopment && !developmentEligible) ||
-                (isSoftware && rule.FrameworkCode != "US_GAAP" && !acquired))
+            if (isResearch || (isDevelopment && !developmentEligible))
                 recognised = false;
             if (rule.FrameworkCode == "US_GAAP" && isSoftware &&
                 string.IsNullOrWhiteSpace(input.IntangibleDevelopmentEvidenceReference))
