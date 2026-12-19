@@ -1044,7 +1044,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(pdfBytes, await repeatedPdfResponse.Content.ReadAsByteArrayAsync());
         var pdfText = Encoding.ASCII.GetString(pdfBytes);
         Assert.Contains(snapshotHash, pdfText);
-        Assert.Contains(snapshotIssueStatus, pdfText);
+        Assert.Contains(snapshotIssueStatus.Replace('—', '-').Replace('–', '-'), pdfText);
         Assert.Contains($"TotalAssets: {sealedAssetsText}", pdfText);
         Assert.Contains($"TotalIncome: {sealedRevenueText}", pdfText);
 
