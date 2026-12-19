@@ -210,12 +210,18 @@ public sealed class TaxCompliancePeriodIntegrationTests
             x.JournalEntryId == apReversalJournalId && x.GlAccountId == vatInputAccountId);
         invalidatedReversalLine.Credit = 6m;
         invalidatedReversalLine.BaseCredit = 6m;
-        await context.SaveChangesAsync();
-        var invalidReversalVat = await tax.GenerateVatReturnAsync(companyId,
+        await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        context.Entry(invalidatedReversalLine).State = EntityState.Unchanged;
+
+        // The attempted mutation must not alter the immutable posted reversal. The valid
+        // February reversal remains visible in the tax return after the rejected write.
+        var preservedReversalVat = await tax.GenerateVatReturnAsync(companyId,
             new DateTime(2026, 2, 1), new DateTime(2026, 2, 28));
-        Assert.Equal(0m, invalidReversalVat.InputVat);
-        Assert.Empty(await tax.GenerateWhtReportAsync(companyId,
+        Assert.Equal(-7m, preservedReversalVat.InputVat);
+        var preservedReversalWht = Assert.Single(await tax.GenerateWhtReportAsync(companyId,
             new DateTime(2026, 2, 1), new DateTime(2026, 2, 28)));
+        Assert.Equal(-3m, preservedReversalWht.WhtAmount);
+        Assert.True(preservedReversalWht.IsReversal);
     }
 
 }
