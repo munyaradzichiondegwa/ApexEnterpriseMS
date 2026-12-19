@@ -72,8 +72,8 @@ public sealed class FrameworkSourceScheduleEngineTests
     [Fact]
     public void Tax_schedule_reconciles_current_tax_and_keeps_deferred_tax_by_jurisdiction_and_authority()
     {
-        var input = new TaxScheduleInput(Basis(), 1000m, 100m, 50m, 200m, 0m, 0m, 25m, 12.5m,
-            new CurrentTaxRollForward(40m, 200m, 0m, 100m, 10m, 130m),
+        var input = new TaxScheduleInput(Basis(), 1000m, 100m, 50m, 200m, 40m, 10m, 25m, 12.5m,
+            new CurrentTaxRollForward(40m, 207.5m, 0m, 100m, 10m, 137.5m),
             new[]
             {
                 new TaxTemporaryDifference("ZW", "ZIMRA", "USD", "Deductible temporary difference",
@@ -86,8 +86,9 @@ public sealed class FrameworkSourceScheduleEngineTests
 
         var result = FrameworkSourceScheduleEngine.CalculateTaxSchedule(input);
 
-        Assert.Equal(850m, result.TaxableProfit);
-        Assert.Equal(200m, result.CalculatedCurrentTax);
+        Assert.Equal(880m, result.TaxableProfit);
+        Assert.Equal(207.5m, result.CalculatedCurrentTax);
+        Assert.Equal(0m, result.CurrentTaxExpenseDifference);
         Assert.True(result.CurrentTaxReconciled);
         Assert.Equal(2, result.DeferredTax.Count);
         Assert.Equal(20m, result.DeferredTax.Single(x => x.Jurisdiction == "ZW").DeferredTaxLiability);
