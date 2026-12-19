@@ -1000,7 +1000,8 @@ public sealed class FrameworkAccountingRuleService
             throw new InvalidOperationException("An official HTTPS source reference is required.");
         if (request.ExecutableTreatmentCode != null)
         {
-            if (!FrameworkAccountingTreatmentEngine.IsSupported(framework, topic, request.ExecutableTreatmentCode))
+            if (!FrameworkAccountingTreatmentEngine.IsSupported(framework, topic, request.ExecutableTreatmentCode) &&
+                !FrameworkAccountingAdvancedEngine.IsSupported(framework, topic, request.ExecutableTreatmentCode))
                 throw new InvalidOperationException("The executable treatment code is not supported for this framework/topic. Select a registered framework-specific engine treatment.");
             if (string.IsNullOrWhiteSpace(request.TreatmentParametersJson))
                 throw new InvalidOperationException("Executable treatments require a valid treatment-parameter JSON object.");
