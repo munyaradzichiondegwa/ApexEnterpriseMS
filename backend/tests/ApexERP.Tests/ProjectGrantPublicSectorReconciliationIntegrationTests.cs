@@ -330,6 +330,7 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         var reversalJournalId = Guid.NewGuid();
         var bankId = Guid.NewGuid(); var expenseId = Guid.NewGuid();
         var payableId = Guid.NewGuid(); var incomeId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
         var originalId = Guid.NewGuid(); var reversalId = Guid.NewGuid();
         await using var seed = db.NewContext(null);
         seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Grant journal tenant" });
@@ -343,6 +344,12 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             Title = "Grant journal chain", DonorCustomerId = donorId, AwardAmount = 1000m,
             Currency = "USD", StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31),
             IndirectCostRatePct = 10m, RestrictionsJson = "{}", EnforceRestriction = true, Status = GrantStatus.Active });
+        seed.AccountingPeriods.Add(new AccountingPeriod
+        {
+            Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 1,
+            StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31),
+            Status = PeriodStatus.Open
+        });
         seed.GlAccounts.AddRange(
             new GlAccount { Id = bankId, CompanyId = companyId, Code = "1000", Name = "Grant bank",
                 Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true },
@@ -357,7 +364,7 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         JournalEntry MakeJournal(string entryNo, string reference, JournalStatus status,
             Guid debitAccount, Guid creditAccount, decimal amount, Guid? reversalOf = null) => new()
         {
-            CompanyId = companyId, EntryNo = entryNo, Reference = reference,
+            CompanyId = companyId, PeriodId = periodId, EntryNo = entryNo, Reference = reference,
             EntryDate = new DateTime(2026, 1, 15), Source = JournalSource.Manual,
             Status = status, ReversalOfId = reversalOf,
             Lines = new List<JournalLine>
@@ -371,13 +378,13 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         seed.JournalEntries.AddRange(
             MakeJournal("GRANT-RECEIPT", "GRANT-RECEIPT-001", JournalStatus.Posted, bankId, payableId, 100m),
             MakeJournal("GRANT-RECOVERY", $"GRANT-RECOVERY-{grantId:N}-202601", JournalStatus.Posted, expenseId, incomeId, 5m));
-        var apExpense = MakeJournal("GRANT-EXPENDITURE", $"AP:INV-GRANT-001:{apInvoiceId:D}",
+        var apExpense = MakeJournal("GRANT-EXPENDITURE", "INV-GRANT-001",
             JournalStatus.Posted, expenseId, payableId, 50m);
         apExpense.Id = apExpenseJournalId;
         apExpense.Source = JournalSource.AP;
         seed.JournalEntries.Add(apExpense);
         var original = MakeJournal("GRANT-ORIGINAL-REVERSAL",
-            $"AP:INV-GRANT-REV-001:{reversalInvoiceId:D}", JournalStatus.Reversed,
+            "INV-GRANT-REV-001", JournalStatus.Reversed,
             expenseId, payableId, 10m);
         original.Id = originalReversalJournalId;
         original.Source = JournalSource.AP;
