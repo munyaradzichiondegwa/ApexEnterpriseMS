@@ -114,9 +114,9 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
         Assert.Contains(ipsasCash.Requirements, x => x.TopicCode == "controlled-entities");
         Assert.Contains(ipsasCash.Requirements, x => x.TopicCode == "third-party-payments");
         Assert.Contains(ipsasCash.Requirements, x => x.TopicCode == "disclosures");
-        Assert.True(ipsasCash.RecognitionMeasurementEngineComplete);
-        Assert.True(ipsasCash.PresentationEngineComplete);
-        Assert.True(ipsasCash.DisclosureTemplateEngineComplete);
+        Assert.False(ipsasCash.RecognitionMeasurementEngineComplete);
+        Assert.False(ipsasCash.PresentationEngineComplete);
+        Assert.False(ipsasCash.DisclosureTemplateEngineComplete);
         Assert.False(ipsasCash.IndependentAccountingValidationComplete);
         Assert.False(ipsasCash.CoverageComplete);
     }
