@@ -369,4 +369,77 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
         Assert.Contains("does not impose a parent policy", report.ComplianceBoundary);
     }
 
+
+    [PostgresFact]
+    public async Task Group_policy_consistency_resolves_each_companys_own_jurisdiction_and_framework()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var parentId = Guid.NewGuid();
+        var subsidiaryId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+                { Id = tenantId, Name = "Cross-jurisdiction policy tenant" });
+            seed.Companies.AddRange(
+                new Company { Id = parentId, TenantId = tenantId, Name = "Zimbabwe parent",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = subsidiaryId, TenantId = tenantId, ParentCompanyId = parentId,
+                    Name = "United Kingdom subsidiary", BaseCurrency = "GBP", FunctionalCurrency = "GBP" });
+            seed.TenantJurisdictions.AddRange(
+                new TenantJurisdiction { TenantId = tenantId, CompanyId = parentId,
+                    CountryCode = "ZW", ReportingFramework = "IFRS", IsPrimary = true,
+                    FunctionalCurrency = "USD", ConfigurationStatus = "Verified" },
+                new TenantJurisdiction { TenantId = tenantId, CompanyId = subsidiaryId,
+                    CountryCode = "GB", ReportingFramework = "IFRS", IsPrimary = true,
+                    FunctionalCurrency = "GBP", ConfigurationStatus = "Verified" });
+            await seed.SaveChangesAsync();
+        }
+
+        async Task PublishRevenuePolicy(Guid companyId, string jurisdiction)
+        {
+            await using var context = db.NewContext(companyId, tenantId: tenantId);
+            var service = new FrameworkAccountingRuleService(context, new AuditService(context));
+            var request = new FrameworkAccountingPolicyDraftRequest(
+                "IFRS", jurisdiction, "IFRS Accounting Standards 2026", "revenue", "IFRS 15", 1,
+                new DateTime(2026, 1, 1), null,
+                "Recognise revenue when control of the promised good or service transfers to the customer.",
+                "Measure the transaction price using approved consideration and constrained variable consideration.",
+                "Present contract assets and contract liabilities separately with related note cross-references.",
+                """{"requiredSchedules":["contract balances","disaggregation"],"comparatives":true}""",
+                "The entity documented its contract assessment and approved revenue recognition policy.",
+                "https://www.ifrs.org/issued-standards/list-of-standards/ifrs-15-revenue-from-contracts-with-customers/");
+            var preparer = Guid.NewGuid();
+            var reviewer = Guid.NewGuid();
+            var approver = Guid.NewGuid();
+            var publisher = Guid.NewGuid();
+            await service.CreateDraftAsync(companyId, preparer, request);
+            await service.ReviewAsync(companyId, jurisdiction, "IFRS", "revenue", 1, reviewer);
+            await service.ApproveAsync(companyId, jurisdiction, "IFRS", "revenue", 1, approver);
+            await service.PublishAsync(companyId, jurisdiction, "IFRS", "revenue", 1, publisher);
+        }
+
+        await PublishRevenuePolicy(parentId, "ZW");
+        await PublishRevenuePolicy(subsidiaryId, "GB");
+
+        await using var groupContext = db.NewContext(parentId, tenantId: tenantId);
+        var groupService = new FrameworkAccountingRuleService(groupContext, new AuditService(groupContext));
+        var report = await groupService.GetGroupPolicyConsistencyAsync(
+            parentId, "ZW", "IFRS", new DateTime(2026, 12, 31));
+
+        Assert.Equal(2, report.CompanyCount);
+        var revenue = Assert.Single(report.Topics, topic => topic.TopicCode == "revenue");
+        Assert.True(revenue.Complete);
+        Assert.True(revenue.Consistent);
+        Assert.Contains(revenue.Companies, company =>
+            company.CompanyId == parentId && company.JurisdictionCode == "ZW" &&
+            company.FrameworkCode == "IFRS" && company.Status == "Aligned");
+        Assert.Contains(revenue.Companies, company =>
+            company.CompanyId == subsidiaryId && company.JurisdictionCode == "GB" &&
+            company.FrameworkCode == "IFRS" && company.Status == "Aligned");
+        Assert.Contains("Each legal entity is assessed using its own effective tenant-jurisdiction",
+            report.ComplianceBoundary);
+    }
+
+
 }
