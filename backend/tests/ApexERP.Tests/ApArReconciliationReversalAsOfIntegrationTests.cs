@@ -75,12 +75,14 @@ public sealed class ApArReconciliationReversalAsOfIntegrationTests
             seed.JournalEntries.AddRange(
                 Journal(apInvoiceJournalId, "AP-INV-1", JournalSource.AP, new DateTime(2026, 12, 1)),
                 Journal(apPaymentJournalId, "AP-PAY-1", JournalSource.AP, new DateTime(2026, 12, 5)),
-                Journal(apPaymentReversalId, "AP-PAY-1", JournalSource.AP, new DateTime(2026, 12, 20), apPaymentJournalId),
+                Journal(apPaymentReversalId, "AP-PAY-1-REV", JournalSource.AP, new DateTime(2026, 12, 20), apPaymentJournalId),
                 Journal(arInvoiceJournalId, "AR-INV-1", JournalSource.AR, new DateTime(2026, 12, 1)),
                 Journal(arReceiptJournalId, "AR-REC-1", JournalSource.AR, new DateTime(2026, 12, 5)),
-                Journal(arReceiptReversalId, "AR-REC-1", JournalSource.AR, new DateTime(2026, 12, 20), arReceiptJournalId));
+                Journal(arReceiptReversalId, "AR-REC-1-REV", JournalSource.AR, new DateTime(2026, 12, 20), arReceiptJournalId));
             seed.JournalEntries.Single(x => x.Id == apPaymentJournalId).Status = JournalStatus.Reversed;
+            seed.JournalEntries.Single(x => x.Id == apPaymentReversalId).Reference = "AP-PAY-1";
             seed.JournalEntries.Single(x => x.Id == arReceiptJournalId).Status = JournalStatus.Reversed;
+            seed.JournalEntries.Single(x => x.Id == arReceiptReversalId).Reference = "AR-REC-1";
             seed.JournalLines.AddRange(
                 Line(apInvoiceJournalId, expenseId, 100m, 0m), Line(apInvoiceJournalId, apControlId, 0m, 100m),
                 Line(apPaymentJournalId, apControlId, 40m, 0m), Line(apPaymentJournalId, bankId, 0m, 40m),
