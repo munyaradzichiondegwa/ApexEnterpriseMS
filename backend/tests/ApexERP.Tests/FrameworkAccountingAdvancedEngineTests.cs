@@ -380,4 +380,30 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             FrameworkAccountingAdvancedEngine.Execute(wrongRolePolicy, new DateTime(2026, 12, 31), input));
     }
 
+    [Fact]
+    public void Monetary_item_is_first_remeasured_in_functional_currency_then_translated_to_presentation_currency()
+    {
+        var rule = Policy("IFRS", "foreign-currency", "ifrs.foreign-currency.ias21");
+        var input = new FxAccountingInput("EUR", "USD", "GBP", "monetary", 100m,
+            90m, 0.90m, 1.00m, 0.95m, 0.90m, 0m, 1m, false,
+            0m, 0m, 0m, 0m, 0m, true, true, "EUR-USD-CLOSE",
+            PresentationClosingRate: 0.80m, PresentationRateEvidenceReference: "USD-GBP-CLOSE");
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(100m, result.CarryingAmount);
+        Assert.Equal(8m, result.ExchangeDifference);
+        Assert.Contains("presentationCurrencyAmount", result.DisclosureScheduleJson);
+        Assert.Contains("USD-GBP-CLOSE", result.DisclosureScheduleJson);
+    }
+
+    [Fact]
+    public void Foreign_currency_presentation_requires_a_separate_evidenced_translation_rate()
+    {
+        var rule = Policy("IFRS", "foreign-currency", "ifrs.foreign-currency.ias21");
+        var input = new FxAccountingInput("EUR", "USD", "GBP", "monetary", 100m,
+            90m, 0.90m, 1.00m, 0.95m, 0.90m, 0m, 1m, false,
+            0m, 0m, 0m, 0m, 0m, true, true, "EUR-USD-CLOSE");
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input));
+    }
+
 }
