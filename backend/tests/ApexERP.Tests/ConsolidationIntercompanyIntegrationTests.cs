@@ -630,4 +630,38 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         Assert.Equal("Posted", disclosure.MirrorJournalEvidenceStatus);
     }
 
+    [PostgresFact]
+    public async Task Group_intercompany_note_blocks_wrong_company_and_missing_mirror_journal_evidence()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m, addMatchedTransaction: true);
+
+        await using (var seed = db.NewContext(group.ParentId, tenantId: group.TenantId))
+        {
+            var transaction = await seed.IntercompanyTransactions.IgnoreQueryFilters()
+                .SingleAsync(x => x.FromCompanyId == group.CompanyAId && x.ToCompanyId == group.CompanyBId);
+            var buyerJournal = await seed.JournalEntries.IgnoreQueryFilters()
+                .SingleAsync(x => x.CompanyId == group.CompanyBId && x.EntryNo == "JE-IC-BUY");
+            transaction.SourceJournalEntryId = buyerJournal.Id;
+            transaction.MirrorJournalEntryId = null;
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var consolidation = new ConsolidationService(ctx, new ReportingService(ctx), new GroupScopeService(ctx));
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        var notes = new NotesToFinancialStatementsService(ctx, new ArService(ctx, gl), new ApService(ctx, gl));
+        var service = new GroupFinancialStatementPackService(
+            ctx, consolidation, new GroupCashFlowStatementService(ctx, consolidation), notes);
+
+        var pack = await service.GetStatementPackAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+
+        var disclosure = Assert.Single(pack.Notes.IntraGroupTransactions);
+        Assert.Equal("Wrong company", disclosure.SourceJournalEvidenceStatus);
+        Assert.Equal("Missing link", disclosure.MirrorJournalEvidenceStatus);
+        Assert.Contains(pack.Notes.TranslationExceptions,
+            x => x.Contains("same-company posted source/mirror journal pair"));
+    }
+
 }
