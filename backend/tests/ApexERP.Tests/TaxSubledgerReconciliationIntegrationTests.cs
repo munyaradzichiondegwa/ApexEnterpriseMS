@@ -87,5 +87,17 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
         Assert.Equal(17m, withUnlinkedMovement.GlTotal);
         Assert.Equal(-2m, withUnlinkedMovement.Difference);
         Assert.Contains("Unlinked or manual control-account movements", withUnlinkedMovement.Explanation);
+
+        // A reversed invoice's immutable source components must be neutralised with its
+        // original posted journal. The compensating journal has no duplicate component rows.
+        var reversal = await gl.ReverseAsync(companyId, invoice.JournalEntryId!.Value,
+            invoiceDate.AddDays(2), "Tax subledger reversal acceptance.");
+        Assert.Equal(invoice.JournalEntryId.Value, reversal.ReversalOfId);
+        var afterReversal = await reconciliation.RunAsync(
+            companyId, "Tax", invoiceDate.AddDays(2), Guid.NewGuid());
+        Assert.Equal("Reconciled", afterReversal.Status);
+        Assert.Equal(0m, afterReversal.SubledgerTotal);
+        Assert.Equal(0m, afterReversal.GlTotal);
+        Assert.Equal(0m, afterReversal.Difference);
     }
 }
