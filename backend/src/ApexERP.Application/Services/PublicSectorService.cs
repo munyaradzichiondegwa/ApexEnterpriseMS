@@ -2803,12 +2803,14 @@ namespace ApexERP.Application.Services
                 ).ToListAsync(ct);
                 var unmappedBudgetScopeActuals = postedBudgetScopeActuals.Count(actual =>
                     !actual.FundCentreId.HasValue ||
+                    (actual.CostCentreId.HasValue && !_db.CostCentres.Any(cost =>
+                        cost.Id == actual.CostCentreId.Value && cost.CompanyId == companyId)) ||
                     !budgetScopeLines.Any(budgetLine =>
                         budgetLine.GlAccountId == actual.GlAccountId &&
                         budgetLine.FundCentreId == actual.FundCentreId.Value &&
                         budgetLine.CostCentreId == actual.CostCentreId));
                 if (unmappedBudgetScopeActuals > 0)
-                    comparabilityIssues.Add($"Accrual actual coverage is incomplete: {unmappedBudgetScopeActuals} posted income/expense GL lines are outside the approved budget dimensions or have missing Fund Centre/cost-centre mappings.");
+                    comparabilityIssues.Add($"Posted actuals have missing or unmatched Fund Centre/cost-centre dimensions; accrual actual coverage is incomplete: {unmappedBudgetScopeActuals} posted income/expense GL lines are outside the approved budget dimensions or have missing Fund Centre/cost-centre mappings.");
             }
             if (original.AccountingBasis == AccountingBasis.Cash && final != null)
             {
