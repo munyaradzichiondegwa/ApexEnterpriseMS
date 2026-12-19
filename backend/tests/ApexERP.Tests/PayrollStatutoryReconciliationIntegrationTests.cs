@@ -45,6 +45,11 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
                 Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 3,
                 StartDate = new DateTime(2026, 3, 1), EndDate = new DateTime(2026, 3, 31)
             });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = Guid.NewGuid(), CompanyId = companyId, Year = 2026, PeriodNo = 4,
+                StartDate = new DateTime(2026, 4, 1), EndDate = new DateTime(2026, 4, 30)
+            });
             seed.Employees.AddRange(
                 new Employee { Id = employeeOneId, CompanyId = companyId, EmployeeNo = "PAY-DIM-01", FirstName = "One", LastName = "Employee", StartDate = new DateTime(2025, 1, 1), BasicSalary = 1000m, Currency = "USD", IsActive = true },
                 new Employee { Id = employeeTwoId, CompanyId = companyId, EmployeeNo = "PAY-DIM-02", FirstName = "Two", LastName = "Employee", StartDate = new DateTime(2025, 1, 1), BasicSalary = 500m, Currency = "USD", IsActive = true });
@@ -175,6 +180,24 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         Assert.Equal(193m, reconciled.SubledgerTotal);
         Assert.Equal(193m, reconciled.GlTotal);
         Assert.Equal(0m, reconciled.Difference);
+
+        // A payroll reversal is effective on its own journal date. The historical
+        // March close must retain the liability; the April as-of view must net it to zero.
+        var payrollReversal = await gl.ReverseAsync(companyId, journalId,
+            new DateTime(2026, 4, 1), "Payroll statutory reversal acceptance.");
+        Assert.Equal(journalId, payrollReversal.ReversalOfId);
+
+        var beforeReversalDate = await service.RunAsync(
+            companyId, "PayrollStatutory", new DateTime(2026, 3, 31), Guid.NewGuid());
+        Assert.Equal("Reconciled", beforeReversalDate.Status);
+        Assert.Equal(193m, beforeReversalDate.SubledgerTotal);
+        Assert.Equal(193m, beforeReversalDate.GlTotal);
+
+        var onReversalDate = await service.RunAsync(
+            companyId, "PayrollStatutory", new DateTime(2026, 4, 1), Guid.NewGuid());
+        Assert.Equal("Reconciled", onReversalDate.Status);
+        Assert.Equal(0m, onReversalDate.SubledgerTotal);
+        Assert.Equal(0m, onReversalDate.GlTotal);
 
         // Posted journals are immutable. Introduce a separate, balanced posted adjustment
         // that reduces the PAYE liability by one unit instead of editing the original payroll journal.
