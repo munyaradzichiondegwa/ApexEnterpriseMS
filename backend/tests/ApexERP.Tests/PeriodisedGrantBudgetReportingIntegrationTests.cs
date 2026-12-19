@@ -268,7 +268,13 @@ public sealed class PeriodisedGrantBudgetReportingIntegrationTests
                 EntryDate = new DateTime(2026, 6, 1),
                 Source = JournalSource.Manual, Status = JournalStatus.Posted
             };
-            seed.JournalEntries.AddRange(selectedPeriod, otherGrant, draft, outside);
+            var yearEndTransfer = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "GRANT-YEAR-END-TRANSFER",
+                EntryDate = new DateTime(2026, 5, 31),
+                Source = JournalSource.YearEnd, Status = JournalStatus.Posted
+            };
+            seed.JournalEntries.AddRange(selectedPeriod, otherGrant, draft, outside, yearEndTransfer);
             seed.JournalLines.AddRange(
                 new JournalLine
                 {
@@ -294,6 +300,11 @@ public sealed class PeriodisedGrantBudgetReportingIntegrationTests
                 {
                     JournalEntryId = outside.Id, GlAccountId = budgetAccountId,
                     Debit = 900m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 900m, GrantId = grantId
+                },
+                new JournalLine
+                {
+                    JournalEntryId = yearEndTransfer.Id, GlAccountId = budgetAccountId,
+                    Debit = 300m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 300m, GrantId = grantId
                 });
             await seed.SaveChangesAsync();
         }
@@ -320,6 +331,8 @@ public sealed class PeriodisedGrantBudgetReportingIntegrationTests
         Assert.Equal(0m, lifetimeActualOnly.Budget);
         Assert.Equal(25m, lifetimeActualOnly.Actual);
         Assert.True(lifetimeActualOnly.OverBudget);
+        var lifetimeBudgeted = Assert.Single(lifetimeReport, line => line.GlAccountId == budgetAccountId);
+        Assert.Equal(960m, lifetimeBudgeted.Actual); // 60 selected-period + 900 outside-period; excludes year-end transfer.
     }
 
 
