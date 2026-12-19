@@ -665,4 +665,27 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             new EmployeeBenefitPlanAssetClass("cash-and-deposits", assets * 0.10m, "Amortised cost approximates fair value", "PLAN-ASSET-CASH")
         };
 
+    [Fact]
+    public void Employee_benefit_termination_is_discounted_only_with_evidenced_long_term_rate()
+    {
+        var policy = Policy("IFRS", "employee-benefits", "ifrs.employee-benefits.ias19");
+        var input = new FrameworkAccountingEngineInput(0m, "USD",
+            EmployeeBenefitCategory: "termination",
+            EmployeeBenefitTerminationOfferIrrevocable: true,
+            EmployeeBenefitTerminationAmount: 1200m,
+            EmployeeBenefitTerminationSettlementMonths: 24,
+            EmployeeBenefitTerminationEvidenceReference: "IRREVOCABLE-TERMINATION-OFFER-2026",
+            EmployeeBenefitDiscountRate: 0.10m);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input));
+        var evidenced = input with
+        {
+            EmployeeBenefitTerminationDiscountRateEvidenceReference = "GOVERNMENT-BOND-DISCOUNT-CURVE-2026"
+        };
+        var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), evidenced);
+        Assert.True(result.Recognised);
+        Assert.Equal(1090.91m, result.MeasuredCarryingAmount);
+        Assert.Contains("GOVERNMENT-BOND-DISCOUNT-CURVE-2026", result.DisclosureScheduleJson);
+    }
+
 }
