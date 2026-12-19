@@ -468,6 +468,17 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         Assert.Equal(10m, revaluations[0].FunctionalAmount);
         Assert.Single(depreciation);
         Assert.Equal(5m, depreciation[0].FunctionalAmount);
+
+        var consolidatedRevaluation = Assert.Single(pack.Notes.ConsolidatedAmounts,
+            x => x.Schedule == "PPE revaluation movement" &&
+                x.Description == assetId.ToString());
+        Assert.Equal(pack.PresentationCurrency, consolidatedRevaluation.PresentationCurrency);
+        Assert.Equal(revaluations.Sum(x => x.PresentationAmount), consolidatedRevaluation.PresentationAmount);
+        Assert.Equal(1, consolidatedRevaluation.ContributingEntityCount);
+        var consolidatedDepreciation = Assert.Single(pack.Notes.ConsolidatedAmounts,
+            x => x.Schedule == "PPE depreciation movement" &&
+                x.Description == assetId.ToString());
+        Assert.Equal(depreciation.Sum(x => x.PresentationAmount), consolidatedDepreciation.PresentationAmount);
     }
 
     [PostgresFact]
