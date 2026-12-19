@@ -91,11 +91,11 @@ public sealed class ApArReconciliationReversalAsOfIntegrationTests
                 Journal(arReceiptReversalId, "AR-REC-1-REV", JournalSource.AR, new DateTime(2026, 12, 20), arReceiptJournalId));
             seed.JournalEntries.Single(x => x.Id == apReversedInvoiceJournalId).Status = JournalStatus.Reversed;
             seed.JournalEntries.Single(x => x.Id == arReversedInvoiceJournalId).Status = JournalStatus.Reversed;
-            seed.JournalEntries.Single(x => x.Id == apPaymentJournalId).Status = JournalStatus.Reversed;
+            seed.JournalEntries.Local.Single(x => x.Id == apPaymentJournalId).Status = JournalStatus.Reversed;
             seed.JournalEntries.Single(x => x.Id == apInvoiceReversalId).Reference = "AP-INV-2";
             seed.JournalEntries.Single(x => x.Id == arInvoiceReversalId).Reference = "AR-INV-2";
             seed.JournalEntries.Single(x => x.Id == apPaymentReversalId).Reference = "AP-PAY-1";
-            seed.JournalEntries.Single(x => x.Id == arReceiptJournalId).Status = JournalStatus.Reversed;
+            seed.JournalEntries.Local.Single(x => x.Id == arReceiptJournalId).Status = JournalStatus.Reversed;
             seed.JournalEntries.Single(x => x.Id == arReceiptReversalId).Reference = "AR-REC-1";
             seed.JournalLines.AddRange(
                 Line(apInvoiceJournalId, expenseId, 100m, 0m), Line(apInvoiceJournalId, apControlId, 0m, 100m),
