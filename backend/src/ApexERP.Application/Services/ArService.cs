@@ -306,9 +306,20 @@ namespace ApexERP.Application.Services
                 .Select(group => new { InvoiceId = group.Key, Count = group.Count() }).ToListAsync(ct);
             if (allocationCounts.Any(x => allocationRows.Count(row => row.ArInvoiceId == x.InvoiceId) != x.Count))
                 throw new InvalidOperationException("AR ageing is blocked by receipt allocations without valid same-company posted receipt journals.");
-            if (await _db.ArCreditNotes.IgnoreQueryFilters().AnyAsync(x =>
-                x.CompanyId == companyId && invoiceIds.Contains(x.ArInvoiceId) && x.Status == "Posted", ct))
-                throw new InvalidOperationException("AR ageing requires posted credit notes to be reconciled to the invoice balance before a historical ageing result can be accepted.");
+            var creditNoteRows = await (
+                from creditNote in _db.ArCreditNotes.IgnoreQueryFilters()
+                join journal in _db.JournalEntries.IgnoreQueryFilters() on creditNote.JournalEntryId equals (Guid?)journal.Id
+                where creditNote.CompanyId == companyId && invoiceIds.Contains(creditNote.ArInvoiceId) &&
+                    creditNote.Status == "Posted" && creditNote.JournalEntryId.HasValue &&
+                    journal.CompanyId == companyId && journal.Status == JournalStatus.Posted
+                select new { creditNote.Id, creditNote.ArInvoiceId, creditNote.Amount, journal.EntryDate }
+            ).ToListAsync(ct);
+            var creditNoteCounts = await _db.ArCreditNotes.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId && invoiceIds.Contains(x.ArInvoiceId) && x.Status == "Posted")
+                .GroupBy(x => x.ArInvoiceId).Select(group => new { InvoiceId = group.Key, Count = group.Count() })
+                .ToListAsync(ct);
+            if (creditNoteCounts.Any(x => creditNoteRows.Count(row => row.ArInvoiceId == x.InvoiceId) != x.Count))
+                throw new InvalidOperationException("Posted AR credit notes without valid same-company posted source journals prevent historical ageing.");
             var fxRates = await _db.ExchangeRates.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.CompanyId == companyId && x.RateDate < endExclusive && x.Rate > 0m)
                 .ToListAsync(ct);
@@ -318,14 +329,17 @@ namespace ApexERP.Application.Services
             foreach (var invoice in invoices)
             {
                 var allocations = allocationRows.Where(x => x.ArInvoiceId == invoice.Id).ToArray();
+                var credits = creditNoteRows.Where(x => x.ArInvoiceId == invoice.Id).ToArray();
                 var appliedNow = allocations.Sum(x => x.AmountApplied);
-                if (allocations.Any(x => x.AmountApplied < 0m) || invoice.Total < 0m ||
-                    appliedNow > invoice.Total ||
-                    Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - appliedNow)) > 0.01m)
-                    throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} does not reconcile to its posted receipt-allocation history.");
-                var outstandingAtDate = Math.Max(0m, invoice.Total -
-                    allocations.Where(x => x.ReceiptDate < endExclusive && x.EntryDate < endExclusive)
-                        .Sum(x => x.AmountApplied));
+                var creditedNow = credits.Sum(x => x.Amount);
+                if (allocations.Any(x => x.AmountApplied < 0m) || credits.Any(x => x.Amount < 0m) ||
+                    invoice.Total < 0m || appliedNow + creditedNow > invoice.Total ||
+                    Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - appliedNow - creditedNow)) > 0.01m)
+                    throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} does not reconcile to its posted receipt-allocation and credit-note history.");
+                var appliedAtDate = allocations.Where(x => x.ReceiptDate < endExclusive && x.EntryDate < endExclusive)
+                    .Sum(x => x.AmountApplied);
+                var creditedAtDate = credits.Where(x => x.EntryDate < endExclusive).Sum(x => x.Amount);
+                var outstandingAtDate = Math.Max(0m, invoice.Total - appliedAtDate - creditedAtDate);
                 if (outstandingAtDate <= 0m) continue;
                 var from = invoice.Currency.Trim().ToUpperInvariant();
                 var to = companyCurrency.Trim().ToUpperInvariant();
