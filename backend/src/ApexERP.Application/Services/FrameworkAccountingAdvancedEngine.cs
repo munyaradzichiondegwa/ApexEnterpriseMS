@@ -175,7 +175,7 @@ public static class FrameworkAccountingAdvancedEngine
             ((role == "recipient" && rule.ExecutableTreatmentCode != "ipsas.grants.ipsas47-recipient") ||
              (role == "provider" && rule.ExecutableTreatmentCode != "ipsas.transfers.ipsas48-provider")))
             throw new InvalidOperationException("IPSAS recipient revenue must use IPSAS 47 and transfer-provider expense must use IPSAS 48; these roles cannot share a treatment code.");
-        if (framework is "IFRS" or "IFRS_FOR_SME" or "US_GAAP" && role != "recipient")
+        if ((framework is "IFRS" or "IFRS_FOR_SME" or "US_GAAP") && role != "recipient")
             throw new InvalidOperationException("The selected grant treatment code is a recipient-side treatment; provider-side transfers require a separately applicable standard.");
         decimal recognised = 0, carrying = 0, equity = 0;
         var exceptions = new List<string>();
