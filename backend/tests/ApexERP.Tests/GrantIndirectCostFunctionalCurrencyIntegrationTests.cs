@@ -105,6 +105,16 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
         });
         Assert.Equal(10m, postedLines.Sum(x => x.BaseDebit));
         Assert.Equal(10m, postedLines.Sum(x => x.BaseCredit));
+        Assert.All(postedLines, line => Assert.Equal(grantId, line.GrantId));
+        Assert.Equal($"GRANT-RECOVERY-{grantId:N}-202611", recovery.Reference);
+        Assert.Equal(JournalSource.Manual, recovery.Source);
+        Assert.Equal(JournalStatus.Posted, recovery.Status);
+
+        var retry = await grants.CalculateAndPostIndirectCostRecoveryAsync(
+            companyId, grantId, recoveryDate, expenseId, incomeId);
+        Assert.Equal(recovery.Id, retry.Id);
+        Assert.Single(await context.JournalEntries.Where(x =>
+            x.CompanyId == companyId && x.Reference == recovery.Reference).ToListAsync());
     }
 
     [PostgresFact]
