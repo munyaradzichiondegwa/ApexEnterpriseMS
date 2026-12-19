@@ -798,7 +798,7 @@ public sealed class FrameworkAccountingRuleService
         var crossFramework = configuredFrameworks.Length > 1;
         var policyComplete = allConfigured && topics.All(topic => topic.Complete);
         var policyConsistent = policyComplete && topics.All(topic => topic.Consistent);
-        var boundary = "Each legal entity is assessed using its own effective tenant-jurisdiction and reporting-framework configuration. The requested root framework is the group presentation basis; local framework differences and local pronouncements are not overridden or treated as equivalent. Missing jurisdiction configuration, unsupported topic equivalence, divergent policy choices and local overrides require documented group-accountant assessment and independent approval. This control does not certify compliance.";
+        var boundary = "Each legal entity is assessed using its own effective tenant-jurisdiction and reporting-framework configuration. The requested root framework is the group presentation basis; local framework differences and local pronouncements are not overridden or treated as equivalent, and no parent policy is imposed on a subsidiary. Missing jurisdiction configuration, unsupported topic equivalence, divergent policy choices and local overrides require documented group-accountant assessment and independent approval. This control does not certify compliance.";
         if (crossJurisdiction || crossFramework)
             boundary += $" This group spans {configuredJurisdictions.Length} jurisdiction(s) and {configuredFrameworks.Length} reporting framework(s); local policy alignment is not assumed.";
         if (!allConfigured)
