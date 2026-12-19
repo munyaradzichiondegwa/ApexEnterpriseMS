@@ -666,7 +666,7 @@ public static class FrameworkAccountingTreatmentEngine
                         !input.EmployeeBenefitPriorServiceCostAmortisation.HasValue ||
                         !input.EmployeeBenefitActuarialGainLossAmortisation.HasValue ||
                         new[] { input.EmployeeBenefitInterestCost.Value, input.EmployeeBenefitExpectedReturnOnPlanAssets.Value,
-                            input.EmployeeBenefitPriorServiceCostAmortisation.Value, input.EmployeeBenefitActuarialGainLossAmortisation.Value }.Any(x => x < 0m))
+                            }.Any(x => x < 0m))
                         throw new InvalidOperationException("US GAAP ASC 715 pension-cost calculation requires separately evidenced interest cost, expected return on plan assets, prior-service-cost amortisation and actuarial gain/loss amortisation.");
                     periodExpense = input.EmployeeBenefitCurrentServiceCost.Value +
                         input.EmployeeBenefitInterestCost.Value -
@@ -684,8 +684,6 @@ public static class FrameworkAccountingTreatmentEngine
                     periodExpense = input.EmployeeBenefitCurrentServiceCost.Value +
                         (input.EmployeeBenefitPastServiceCost ?? 0m) + input.EmployeeBenefitNetInterest.Value;
                     remeasurement = input.EmployeeBenefitRemeasurement.Value;
-                    if ((input.EmployeeBenefitPastServiceCost ?? 0m) < 0m)
-                        throw new InvalidOperationException("Past service cost must be supplied as a non-negative expense; credits require a separately approved adjustment.");
                     recognitionBasis = "Defined-benefit measurement uses the actuarially determined present value of the obligation less fair value of plan assets; service cost, net interest and remeasurement are separately identified under the selected framework policy.";
                 }
                 var assetCeiling = input.EmployeeBenefitAssetCeiling;
