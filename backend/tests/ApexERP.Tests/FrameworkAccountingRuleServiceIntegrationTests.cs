@@ -107,4 +107,52 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
         Assert.Contains(ipsas.Requirements, x => x.TopicCode == "government-grants-transfers" && x.StandardReference.Contains("IPSAS 48"));
         Assert.Contains(ipsas.Requirements, x => x.TopicCode == "subsequent-events" && x.StandardReference == "IPSAS 14");
     }
+    [PostgresFact]
+    public async Task Advanced_framework_treatment_can_be_published_and_executed_through_effective_policy_service()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Advanced Framework Tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Advanced Framework Company",
+                BaseCurrency = "USD", FunctionalCurrency = "ZWL"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var service = new FrameworkAccountingRuleService(context, new AuditService(context));
+        var preparer = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        var publisher = Guid.NewGuid();
+        var draft = new FrameworkAccountingPolicyDraftRequest(
+            "IFRS", "GB", "IFRS Accounting Standards 2026", "foreign-currency", "IAS 21", 1,
+            new DateTime(2026, 1, 1), null,
+            "Recognise foreign currency monetary items at the transaction-date spot rate initially.",
+            "Remeasure monetary items using the closing spot rate at each reporting date.",
+            "Present exchange differences in profit or loss except for specified net-investment and OCI cases.",
+            "{}", "The entity has a foreign-currency monetary balance and a documented functional currency.",
+            "https://www.ifrs.org/issued-standards/list-of-standards/ias-21-the-effects-of-changes-in-foreign-exchange-rates/",
+            ExecutableTreatmentCode: "ifrs.foreign-currency.ias21", TreatmentParametersJson: "{}");
+        await service.CreateDraftAsync(companyId, preparer, draft);
+        await service.ReviewAsync(companyId, "GB", "IFRS", "foreign-currency", 1, reviewer);
+        await service.ApproveAsync(companyId, "GB", "IFRS", "foreign-currency", 1, approver);
+        await service.PublishAsync(companyId, "GB", "IFRS", "foreign-currency", 1, publisher);
+
+        var input = new FxAccountingInput("USD", "ZWL", "ZWL", "monetary",
+            100m, 25000m, 250m, 300m, 250m, 250m, 0m, 300m, false,
+            0m, 0m, 0m, 0m, 0m, true, true, "IAS21-RATE-EVIDENCE");
+        var result = await service.ExecuteAdvancedAsync(companyId, "GB", "IFRS",
+            "foreign-currency", new DateTime(2026, 12, 31), input);
+
+        Assert.Equal(5000m, result.RecognisedAmount);
+        Assert.Equal(30000m, result.CarryingAmount);
+        Assert.True(result.Complete);
+    }
+
 }
