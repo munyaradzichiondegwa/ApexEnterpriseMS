@@ -1376,6 +1376,18 @@ namespace ApexERP.Application.Services
                             account.CompanyId == companyId && account.IsActive && account.IsPostable &&
                             commitmentJournalAccountIds.Contains(account.Id))
                             .Select(account => account.Id).ToListAsync(ct)).ToHashSet();
+                    var commitmentJournalPeriodIds = commitmentInvoiceJournals.Values
+                        .Select(journal => journal.PeriodId).Distinct().ToList();
+                    var commitmentJournalPeriods = commitmentJournalPeriodIds.Count == 0
+                        ? new Dictionary<Guid, AccountingPeriod>()
+                        : await _db.AccountingPeriods.AsNoTracking()
+                            .Where(period => period.CompanyId == companyId &&
+                                commitmentJournalPeriodIds.Contains(period.Id))
+                            .ToDictionaryAsync(period => period.Id, ct);
+                    bool HasValidCommitmentJournalPeriod(JournalEntry journal) =>
+                        commitmentJournalPeriods.TryGetValue(journal.PeriodId, out var period) &&
+                        journal.EntryDate.Date >= period.StartDate.Date &&
+                        journal.EntryDate.Date <= period.EndDate.Date;
                     foreach (var commitment in commitments)
                     {
                         var events = commitmentEvents.Where(x => x.CommitmentId == commitment.Id).ToList();
@@ -1496,6 +1508,7 @@ namespace ApexERP.Application.Services
                                 !invoiceJournal.ReversalOfId.HasValue &&
                                 invoiceJournal.Reference == invoice.InvoiceNo &&
                                 invoiceJournal.EntryDate.Date == invoice.InvoiceDate.Date &&
+                                HasValidCommitmentJournalPeriod(invoiceJournal) &&
                                 invoiceJournal.Lines.All(line => validCommitmentJournalAccountIds.Contains(line.GlAccountId)) &&
                                 HasExactFundCentreInvoiceMovement(invoiceJournal, commitment.FundCentreId,
                                     invoice, invoiceAmount);
@@ -1530,6 +1543,9 @@ namespace ApexERP.Application.Services
                                 !originalJournal.ReversalOfId.HasValue &&
                                 originalJournal.Reference == invoice.InvoiceNo &&
                                 originalJournal.EntryDate.Date == invoice.InvoiceDate.Date &&
+                                HasValidCommitmentJournalPeriod(originalJournal) &&
+                                invoice.ReversedAtUtc.HasValue && invoice.ReversedBy.HasValue &&
+                                !string.IsNullOrWhiteSpace(invoice.ReversalReason) &&
                                 originalJournal.Lines.All(line => validCommitmentJournalAccountIds.Contains(line.GlAccountId)) &&
                                 HasExactFundCentreInvoiceMovement(originalJournal, commitment.FundCentreId,
                                     invoice, originalAmount);
@@ -1541,6 +1557,7 @@ namespace ApexERP.Application.Services
                                 reversalJournal.Status == JournalStatus.Posted &&
                                 reversalJournal.ReversalOfId == invoice.JournalEntryId &&
                                 reversalJournal.Reference == invoice.InvoiceNo &&
+                                HasValidCommitmentJournalPeriod(reversalJournal) &&
                                 reversalJournal.Lines.All(line => validCommitmentJournalAccountIds.Contains(line.GlAccountId)) &&
                                 JournalReversesExactly(originalJournal!, reversalJournal);
                             if (invoice.PurchaseOrderId != commitment.PurchaseOrderId ||
