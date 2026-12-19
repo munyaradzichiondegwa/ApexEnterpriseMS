@@ -198,7 +198,19 @@ public sealed record FrameworkAccountingEngineInput(
     decimal InvestmentPropertyResidualValue = 0m,
     bool InvestmentPropertyValuationIndependentlyReviewed = false,
     string? InvestmentPropertyValuationEvidenceReference = null,
-    bool InvestmentPropertyUsGaapRealEstateEntityEligible = false);
+    bool InvestmentPropertyUsGaapRealEstateEntityEligible = false,
+    decimal BorrowingCostsTotalInterest = 0m,
+    decimal BorrowingCostsSpecificBorrowingInterest = 0m,
+    decimal BorrowingCostsTemporaryInvestmentIncome = 0m,
+    decimal BorrowingCostsWeightedAverageAccumulatedExpenditures = 0m,
+    decimal BorrowingCostsGeneralCapitalisationRate = 0m,
+    bool BorrowingCostsQualifyingAsset = false,
+    bool BorrowingCostsDirectlyAttributable = false,
+    bool BorrowingCostsExpendituresIncurred = false,
+    bool BorrowingCostsConstructionActivitiesInProgress = false,
+    bool BorrowingCostsSuspended = false,
+    bool BorrowingCostsSubstantiallyComplete = false,
+    string? BorrowingCostsEvidenceReference = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -233,6 +245,14 @@ public sealed record FrameworkAccountingExecutionResult(
 /// </summary>
 public static class FrameworkAccountingTreatmentEngine
 {
+    private static readonly HashSet<string> BorrowingCostTreatments = new(StringComparer.Ordinal)
+    {
+        "ifrs.borrowing-costs.ias23.qualifying-asset",
+        "ifrs-sme.borrowing-costs.section25.expense",
+        "us-gaap.borrowing-costs.asc835-20.qualifying-asset",
+        "ipsas.borrowing-costs.ipsas5.qualifying-asset"
+    };
+
     private static readonly HashSet<string> IntangibleTreatments = new(StringComparer.Ordinal)
     {
         "ifrs.intangible.ias38.cost-model",
@@ -307,6 +327,11 @@ public static class FrameworkAccountingTreatmentEngine
     };
 
     public static bool IsSupported(string framework, string topic, string treatmentCode) =>
+        topic == "borrowing-costs" && BorrowingCostTreatments.Contains(treatmentCode) &&
+            ((framework == "IFRS" && treatmentCode == "ifrs.borrowing-costs.ias23.qualifying-asset") ||
+             (framework == "IFRS_FOR_SME" && treatmentCode == "ifrs-sme.borrowing-costs.section25.expense") ||
+             (framework == "US_GAAP" && treatmentCode == "us-gaap.borrowing-costs.asc835-20.qualifying-asset") ||
+             (framework == "IPSAS_ACCRUAL" && treatmentCode == "ipsas.borrowing-costs.ipsas5.qualifying-asset")) ||
         topic == "intangible-assets" && IntangibleTreatments.Contains(treatmentCode) &&
             ((framework == "IFRS" && treatmentCode == "ifrs.intangible.ias38.cost-model") ||
              (framework == "IFRS_FOR_SME" && treatmentCode == "ifrs-sme.intangible.section18.cost-model") ||
@@ -384,7 +409,65 @@ public static class FrameworkAccountingTreatmentEngine
         var presentation = string.Empty;
         object disclosure;
 
-        if (rule.TopicCode == "intangible-assets")
+        if (rule.TopicCode == "borrowing-costs")
+        {
+            if (input.BorrowingCostsTotalInterest < 0m ||
+                input.BorrowingCostsSpecificBorrowingInterest < 0m ||
+                input.BorrowingCostsTemporaryInvestmentIncome < 0m ||
+                input.BorrowingCostsWeightedAverageAccumulatedExpenditures < 0m ||
+                input.BorrowingCostsGeneralCapitalisationRate < 0m ||
+                input.BorrowingCostsGeneralCapitalisationRate > 1m ||
+                input.BorrowingCostsTemporaryInvestmentIncome > input.BorrowingCostsSpecificBorrowingInterest ||
+                string.IsNullOrWhiteSpace(input.BorrowingCostsEvidenceReference))
+                throw new InvalidOperationException("Borrowing-cost measurement requires non-negative evidenced interest, eligible expenditure, an effective capitalisation rate and valid investment-income offsets.");
+            var qualifyingAsset = input.BorrowingCostsQualifyingAsset &&
+                input.BorrowingCostsDirectlyAttributable && input.BorrowingCostsExpendituresIncurred &&
+                input.BorrowingCostsConstructionActivitiesInProgress &&
+                !input.BorrowingCostsSuspended && !input.BorrowingCostsSubstantiallyComplete;
+            var capitalised = 0m;
+            if (rule.FrameworkCode != "IFRS_FOR_SME" && qualifyingAsset)
+            {
+                var specificNet = Math.Max(0m,
+                    input.BorrowingCostsSpecificBorrowingInterest - input.BorrowingCostsTemporaryInvestmentIncome);
+                var general = input.BorrowingCostsWeightedAverageAccumulatedExpenditures *
+                    input.BorrowingCostsGeneralCapitalisationRate;
+                capitalised = Math.Round(Math.Min(input.BorrowingCostsTotalInterest,
+                    specificNet + general), scale, MidpointRounding.AwayFromZero);
+            }
+            var expensed = Math.Round(input.BorrowingCostsTotalInterest - capitalised,
+                scale, MidpointRounding.AwayFromZero);
+            recognised = capitalised > 0m;
+            recognisedAmount = capitalised;
+            carryingAmount = capitalised;
+            presentation = capitalised > 0m
+                ? "Qualifying asset cost — capitalised borrowing costs"
+                : "Finance costs — borrowing costs expensed";
+            recognitionBasis = rule.FrameworkCode == "IFRS_FOR_SME"
+                ? "IFRS for SMEs Section 25 expenses all borrowing costs as incurred; no borrowing cost is capitalised under this treatment."
+                : "Capitalise only borrowing costs directly attributable to an evidenced qualifying asset while acquisition or construction activities are active; suspend capitalisation during extended interruption and cease when substantially all activities necessary to prepare the asset are complete.";
+            disclosure = new
+            {
+                topic = "borrowing-costs",
+                currency = input.Currency.Trim().ToUpperInvariant(),
+                recognition = new { capitalised = capitalised > 0m, qualifyingAsset,
+                    directlyAttributable = input.BorrowingCostsDirectlyAttributable,
+                    expendituresIncurred = input.BorrowingCostsExpendituresIncurred,
+                    constructionActivitiesInProgress = input.BorrowingCostsConstructionActivitiesInProgress,
+                    suspended = input.BorrowingCostsSuspended,
+                    substantiallyComplete = input.BorrowingCostsSubstantiallyComplete,
+                    basis = recognitionBasis },
+                measurement = new { totalInterestIncurred = input.BorrowingCostsTotalInterest,
+                    specificBorrowingInterest = input.BorrowingCostsSpecificBorrowingInterest,
+                    temporaryInvestmentIncome = input.BorrowingCostsTemporaryInvestmentIncome,
+                    weightedAverageAccumulatedExpenditures = input.BorrowingCostsWeightedAverageAccumulatedExpenditures,
+                    generalCapitalisationRate = input.BorrowingCostsGeneralCapitalisationRate,
+                    capitalisedBorrowingCosts = capitalised, expensedBorrowingCosts = expensed },
+                presentation,
+                evidenceReference = input.BorrowingCostsEvidenceReference,
+                policyReference = rule.StandardReference, policyEdition = rule.StandardEdition, policyVersion = rule.Version
+            };
+        }
+        else if (rule.TopicCode == "intangible-assets")
         {
             var acquisitionType = input.IntangibleAcquisitionType?.Trim().ToLowerInvariant();
             var allowedTypes = new HashSet<string>(StringComparer.Ordinal)
