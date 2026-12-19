@@ -101,7 +101,10 @@ public sealed record Ifrs18ComparativeSubtotals(decimal OperatingProfit,
 public sealed record Ifrs18MpmReconciliationLine(string MeasureName, decimal MpmAmount,
     string ClosestIfrsSubtotalCode, decimal ClosestIfrsSubtotalAmount,
     decimal ReconcilingItemsTotal, decimal TaxEffect, decimal NciEffect,
-    string EvidenceReference, bool IndependentlyApproved);
+    string EvidenceReference, bool IndependentlyApproved,
+    string? MeasurePurpose = null, string? CalculationMethodology = null,
+    string? PublicCommunicationReference = null,
+    string? TaxEffectEvidenceReference = null, string? NciEffectEvidenceReference = null);
 public sealed record Ifrs18OperatingExpenseLine(string ExpenseCode, string Classification,
     decimal Amount, string EvidenceReference, bool MappingApproved);
 public sealed record Ifrs18TransitionInput(
@@ -809,6 +812,11 @@ public static class FrameworkAccountingAdvancedEngine
              mpmLines.Any(line => string.IsNullOrWhiteSpace(line.MeasureName) ||
                  string.IsNullOrWhiteSpace(line.ClosestIfrsSubtotalCode) ||
                  string.IsNullOrWhiteSpace(line.EvidenceReference) || !line.IndependentlyApproved ||
+                 string.IsNullOrWhiteSpace(line.MeasurePurpose) ||
+                 string.IsNullOrWhiteSpace(line.CalculationMethodology) ||
+                 string.IsNullOrWhiteSpace(line.PublicCommunicationReference) ||
+                 string.IsNullOrWhiteSpace(line.TaxEffectEvidenceReference) ||
+                 string.IsNullOrWhiteSpace(line.NciEffectEvidenceReference) ||
                  Math.Round(line.MpmAmount - line.ClosestIfrsSubtotalAmount, 2) !=
                   Math.Round(line.ReconcilingItemsTotal + line.TaxEffect + line.NciEffect, 2))))
             exceptions.Add("Each management-defined performance measure requires an independently approved reconciliation to its closest IFRS subtotal, including reconciling items, tax and NCI effects.");
