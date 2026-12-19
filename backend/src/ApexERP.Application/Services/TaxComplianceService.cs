@@ -153,6 +153,17 @@ namespace ApexERP.Application.Services
                 : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                     .Where(x => x.CompanyId == companyId && journalIds.Contains(x.Id))
                     .ToDictionaryAsync(x => x.Id, ct);
+            var accountIds = notes.SelectMany(note => new[]
+                {
+                    note.RevenueReversalAccountId, note.ArControlAccountId, note.VatOutputAccountId
+                })
+                .Concat(invoices.Values.Select(invoice => invoice.VatOutputAccountId))
+                .Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToList();
+            var accounts = accountIds.Count == 0
+                ? new Dictionary<Guid, GlAccount>()
+                : await _db.GlAccounts.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && accountIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
 
             decimal creditVat = 0m;
             var exceptions = new List<string>();
@@ -174,7 +185,12 @@ namespace ApexERP.Application.Services
                     original.Source != JournalSource.AR || original.Status != JournalStatus.Posted ||
                     original.Reference != invoice.InvoiceNo || original.EntryDate.Date != invoice.InvoiceDate.Date ||
                     invoice.Status is InvoiceStatus.Draft or InvoiceStatus.Cancelled ||
-                    (invoice.VatOutputAccountId.HasValue && !HasOriginalInvoiceVatEvidence(invoice, original)) ||
+                    (invoice.VatAmount > 0m && (!invoice.VatOutputAccountId.HasValue ||
+                        !accounts.TryGetValue(invoice.VatOutputAccountId.Value, out var originalVatAccount) ||
+                        !originalVatAccount.IsActive || !originalVatAccount.IsPostable ||
+                        originalVatAccount.Type != GlAccountType.Liability ||
+                        !HasOriginalInvoiceVatEvidence(invoice, original))) ||
+                    !HasValidCreditNoteAccounts(note, invoice, accounts) ||
                     journal.Source != JournalSource.AR || journal.Status != JournalStatus.Posted ||
                     journal.ReversalOfId.HasValue || journal.Reference != note.CreditNoteNo ||
                     note.Amount <= 0m || invoice.Total <= 0m || invoice.VatAmount < 0m ||
@@ -209,6 +225,24 @@ namespace ApexERP.Application.Services
                 !(matches.Count > 1 && matches.Any(x => !x.TaxCodeId.HasValue)) &&
                 !matches.Where(x => x.TaxCodeId.HasValue).GroupBy(x => x.TaxCodeId).Any(x => x.Count() != 1) &&
                 Math.Abs(matches.Sum(x => x.Credit) - invoice.VatAmount) <= 0.005m;
+        }
+
+        private static bool HasValidCreditNoteAccounts(
+            ArCreditNote note, ArInvoice invoice, IReadOnlyDictionary<Guid, GlAccount> accounts)
+        {
+            if (!note.RevenueReversalAccountId.HasValue || !note.ArControlAccountId.HasValue ||
+                !accounts.TryGetValue(note.RevenueReversalAccountId.Value, out var revenue) ||
+                !revenue.IsActive || !revenue.IsPostable ||
+                !accounts.TryGetValue(note.ArControlAccountId.Value, out var receivable) ||
+                !receivable.IsActive || !receivable.IsPostable || receivable.Type != GlAccountType.Asset)
+                return false;
+
+            var vat = CalculateCreditNoteVat(note.Amount, invoice.VatAmount, invoice.Total);
+            if (vat <= 0m) return true;
+            return invoice.VatOutputAccountId.HasValue &&
+                note.VatOutputAccountId == invoice.VatOutputAccountId &&
+                accounts.TryGetValue(invoice.VatOutputAccountId.Value, out var vatAccount) &&
+                vatAccount.IsActive && vatAccount.IsPostable && vatAccount.Type == GlAccountType.Liability;
         }
 
         private static bool HasExactCreditNoteLines(ArCreditNote note, ArInvoice invoice, JournalEntry journal)
