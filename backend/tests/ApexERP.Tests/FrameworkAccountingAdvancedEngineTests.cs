@@ -1153,8 +1153,12 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Contains("Cash Basis IPSAS", result.DisclosureScheduleJson);
 
         var invalid = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
-            input with { CashBalancesReconciled = false });
+            input with { Lines = lines.Select(line => line.LineCode == "CASH_PAYMENTS"
+                ? line with { Amount = line.Amount + 1m } : line).ToArray() });
         Assert.False(invalid.Complete);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+                input with { CashBalancesReconciled = false }));
     }
 
 }
