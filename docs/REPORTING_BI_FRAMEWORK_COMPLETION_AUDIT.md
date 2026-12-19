@@ -780,3 +780,13 @@ A separate 2015-to-2025 edition-transition path now requires the transition open
 ## Project WIP reconciliation exception hardening — 19 December 2026
 
 Project reconciliation now records invalid/missing WIP asset configuration in its reconciliation explanation instead of reporting only a generic labour-allocation failure. Per-work-order WIP validation failures represented as `InvalidOperationException` are captured as work-order-specific blocking reconciliation exceptions; caller cancellation is still propagated. The project bridge continues to mark the run unreconciled and includes recorded configuration/WIP exceptions in the evidence basis. A PostgreSQL regression test removes the company WIP configuration and asserts that the project reconciliation remains a result-bearing, explicitly unreconciled run with the configuration exception visible. Exact-head CI is pending; this is not yet accepted as passed.
+
+
+## Reporting and BI verification — 19 December 2026
+
+Exact source head `210894d41e9fcc0a56e120b123643b53a230a243` passed [workflow 50464336417](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50464336417): backend build and all 948 unit/PostgreSQL integration tests passed (0 failed, 0 skipped); frontend typecheck, tests, build and browser acceptance passed; migration drift, clean install, production SQL, rollback/reapply, runtime-role/RLS and recovery verification passed. This documentation commit advances the branch and requires its own exact-head verification before merge.
+
+- Project labour reconciliation requires the exact original posted payroll-allocation journal, immutable allocation audit evidence, matching payroll period, employee, currency and balanced payroll source. Missing WIP configuration and work-order validation failures are recorded as blocking reconciliation exceptions.
+- Grant recovery reversals are validated against the exact original journal rather than the original posting direction. PostgreSQL acceptance covers the exact recovery reversal and missing reversal evidence.
+- Commitment-ledger sequence gaps and orphan AP realisation evidence are rejected. Framework acceptance covers statement control totals, comparative mapping, IFRS 18 expense analysis, IPSAS external assistance and SME transition elections.
+- Passing automated acceptance does not constitute independent accounting certification. Remaining specialised framework coverage, authoritative disclosure review and source-to-ledger lifecycle scenarios remain tracked separately. No merge or production deployment is implied.
