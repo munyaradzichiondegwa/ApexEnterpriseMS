@@ -21,6 +21,12 @@ public sealed class ReportingDimensionDrilldownIntegrationTests
         var otherBranchId = Guid.NewGuid();
         var costCentreId = Guid.NewGuid();
         var otherCostCentreId = Guid.NewGuid();
+        var donorId = Guid.NewGuid();
+        var otherDonorId = Guid.NewGuid();
+        var grantId = Guid.NewGuid();
+        var otherGrantId = Guid.NewGuid();
+        var fundCentreId = Guid.NewGuid();
+        var otherFundCentreId = Guid.NewGuid();
         var accountId = Guid.NewGuid();
         var otherAccountId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
@@ -42,6 +48,15 @@ public sealed class ReportingDimensionDrilldownIntegrationTests
             seed.CostCentres.AddRange(
                 new CostCentre { Id = costCentreId, CompanyId = companyId, Code = "CC-A", Name = "Cost Centre A", SegmentId = segmentId, BranchId = branchId },
                 new CostCentre { Id = otherCostCentreId, CompanyId = otherCompanyId, Code = "CC-B", Name = "Cost Centre B", SegmentId = otherSegmentId, BranchId = otherBranchId });
+            seed.Customers.AddRange(
+                new Customer { Id = donorId, CompanyId = companyId, Code = "DONOR-A", Name = "Donor A", Currency = "USD", IsActive = true },
+                new Customer { Id = otherDonorId, CompanyId = otherCompanyId, Code = "DONOR-B", Name = "Donor B", Currency = "USD", IsActive = true });
+            seed.Grants.AddRange(
+                new Grant { Id = grantId, CompanyId = companyId, GrantNo = "GR-A", Title = "Grant A", DonorCustomerId = donorId, AwardAmount = 1000m, Currency = "USD", StartDate = periodStart, EndDate = periodEnd, IndirectCostRatePct = 0m, RestrictionsJson = "{}", EnforceRestriction = true, Status = GrantStatus.Active },
+                new Grant { Id = otherGrantId, CompanyId = otherCompanyId, GrantNo = "GR-B", Title = "Grant B", DonorCustomerId = otherDonorId, AwardAmount = 1000m, Currency = "USD", StartDate = periodStart, EndDate = periodEnd, IndirectCostRatePct = 0m, RestrictionsJson = "{}", EnforceRestriction = true, Status = GrantStatus.Active });
+            seed.FundCentres.AddRange(
+                new FundCentre { Id = fundCentreId, CompanyId = companyId, Code = "VOTE-A", Name = "Vote A", Level = FundCentreLevel.Vote, FinancialYear = 2026, AppropriationAmount = 1000m },
+                new FundCentre { Id = otherFundCentreId, CompanyId = otherCompanyId, Code = "VOTE-B", Name = "Vote B", Level = FundCentreLevel.Vote, FinancialYear = 2026, AppropriationAmount = 1000m });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = accountId, CompanyId = companyId, Code = "4000", Name = "Sales", Type = GlAccountType.Income, Currency = "USD" },
                 new GlAccount { Id = otherAccountId, CompanyId = otherCompanyId, Code = "4000", Name = "Other Sales", Type = GlAccountType.Income, Currency = "USD" });
@@ -62,9 +77,9 @@ public sealed class ReportingDimensionDrilldownIntegrationTests
             };
             seed.JournalEntries.AddRange(ownJournal, otherJournal, yearEndJournal);
             seed.JournalLines.AddRange(
-                new JournalLine { JournalEntryId = ownJournal.Id, GlAccountId = accountId, CostCentreId = costCentreId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = ownJournal.Id, GlAccountId = accountId, CostCentreId = costCentreId, GrantId = grantId, FundCentreId = fundCentreId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m },
                 // A corrupted cross-company account reference must not enter the selected company's analytics.
-                new JournalLine { JournalEntryId = ownJournal.Id, GlAccountId = otherAccountId, CostCentreId = costCentreId, Credit = 700m, BaseCredit = 700m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = ownJournal.Id, GlAccountId = otherAccountId, CostCentreId = costCentreId, GrantId = grantId, FundCentreId = fundCentreId, Credit = 700m, BaseCredit = 700m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = otherJournal.Id, GlAccountId = otherAccountId, CostCentreId = otherCostCentreId, Credit = 900m, BaseCredit = 900m, Currency = "USD", ExchangeRate = 1m },
                 // Closing transfers are excluded from operating dimension analytics.
                 new JournalLine { JournalEntryId = yearEndJournal.Id, GlAccountId = accountId, CostCentreId = costCentreId, Credit = 300m, BaseCredit = 300m, Currency = "USD", ExchangeRate = 1m });
@@ -96,6 +111,16 @@ public sealed class ReportingDimensionDrilldownIntegrationTests
             service.GetAsync(companyId, "branch", otherBranchId, periodStart, periodEnd));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.GetAsync(companyId, "segment", otherSegmentId, periodStart, periodEnd));
+        var costCentreResult = await service.GetAsync(companyId, "cost-centre", costCentreId, periodStart, periodEnd);
+        Assert.Equal(100m, costCentreResult.TotalCredit);
+        var fundCentreResult = await service.GetAsync(companyId, "fund-centre", fundCentreId, periodStart, periodEnd);
+        Assert.Equal(100m, fundCentreResult.TotalCredit);
+        var grantResult = await service.GetAsync(companyId, "grant", grantId, periodStart, periodEnd);
+        Assert.Equal(100m, grantResult.TotalCredit);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetAsync(companyId, "fund-centre", otherFundCentreId, periodStart, periodEnd));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetAsync(companyId, "grant", otherGrantId, periodStart, periodEnd));
     }
 
     [PostgresFact]
