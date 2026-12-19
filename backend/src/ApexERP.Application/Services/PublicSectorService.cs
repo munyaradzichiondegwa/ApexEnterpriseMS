@@ -2785,7 +2785,7 @@ namespace ApexERP.Application.Services
                 // Do not silently omit posted actuals whose fund-centre/cost-centre dimensions
                 // cannot be matched to an approved budget line. Such rows would otherwise
                 // disappear from the IPSAS 24 comparison while the report appeared comparable.
-                var budgetScopeLines = final!.Lines;
+                var budgetScopeLines = original.Lines.Concat(final!.Lines).ToList();
                 // The statutory actual population is the whole company's posted income/expense
                 // ledger, not merely accounts already present in the budget. Otherwise an
                 // unbudgeted account or dimension disappears while the report still claims
