@@ -98,3 +98,15 @@ The branch now contains bounded executable slices beyond the original reference 
 - Statement-pack execution checks framework-specific required statements, approved policy-template disclosure codes, source mapping/reconciliation, comparative data, materiality, note cross-references and source schedule tie-outs. IPSAS public-sector packs add budget comparison, basis reconciliation, appropriation-to-GL and service-performance evidence.
 
 These implementations are **implemented but not independently validated**. The advanced statement-pack engine validates a supplied statement/disclosure payload; it does not yet derive every statement and note from the underlying subledgers. The actuarial valuation, comparative hyperinflation restatement, complete grant receipt/repayment lifecycle, rate/index governance, standard-specific policy-transition exceptions, all IFRS 18 disclosures and full IPSAS public-sector note suite remain open. Exact-head CI, independent accounting review, licensing/adoption confirmation and signed release evidence are mandatory before any topic can be promoted to independently validated.
+
+
+### 19 December 2026 — additional executable acceptance requirements
+
+The PR #141 advanced engine has been tightened so the following cannot be satisfied by a configuration flag alone:
+
+- Comparative statement presentation requires prior-period dates, comparative source fingerprint, mapped/reconciled comparative statement lines and exact line-code coverage against the current statement pack.
+- IAS 29 / IPSAS 10 comparative restatement requires its own dated comparative item schedule. Current-cost and monetary items are preserved at their measured amounts; indexed non-monetary, equity and income/expense items are separately calculated.
+- IPSAS 47/48 execution requires evidenced recipient obligations/performance and distinguishes recipient-side present obligations from provider-side transfer liabilities and recoverable advances.
+- Policy-transition impracticability requires an earliest-practicable date and evidence rather than silently dropping comparative effects.
+
+The above are executable engineering controls, not independent validation of every standard paragraph. Full source-ledger statement generation, complete transition exemptions and disclosure notes, grant repayment posting, actuarial valuation production, and jurisdiction/edition-specific independent review remain release gates.
