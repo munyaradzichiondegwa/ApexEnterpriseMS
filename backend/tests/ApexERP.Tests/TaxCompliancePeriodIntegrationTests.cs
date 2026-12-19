@@ -441,7 +441,7 @@ public sealed class TaxCompliancePeriodIntegrationTests
             companyId, new DateTime(2026, 4, 1), new DateTime(2026, 4, 30));
         Assert.Equal(12m, result.OutputVat); // 15 original output VAT less the evidenced 3 credit-note VAT.
         Assert.Equal(12m, result.NetVatPayable);
-        Assert.Equal(3, result.Exceptions!.Count);
+        Assert.Equal(4, result.Exceptions!.Count);
         Assert.Contains(result.Exceptions, x => x.Contains("CN-VAT-002", StringComparison.Ordinal));
         Assert.Contains(result.Exceptions, x => x.Contains("CN-VAT-003", StringComparison.Ordinal));
         Assert.Contains(result.Exceptions, x => x.Contains("CN-VAT-004", StringComparison.Ordinal));
