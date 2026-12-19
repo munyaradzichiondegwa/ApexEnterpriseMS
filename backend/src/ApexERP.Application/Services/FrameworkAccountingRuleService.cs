@@ -954,6 +954,12 @@ public sealed class FrameworkAccountingRuleService
         {
             await _db.AcquireTransactionLockAsync(
                 $"group-policy-difference-topic:{rootCompanyId:N}:{framework}:{jurisdiction}:{topic}:{request.AsOfDate:yyyyMMdd}", token);
+            var latestReport = await GetGroupPolicyConsistencyAsync(
+                rootCompanyId, jurisdiction, framework, request.AsOfDate, token);
+            var latestTopic = latestReport.Topics.SingleOrDefault(x => x.TopicCode == topic);
+            if (latestTopic == null || !latestTopic.Complete || latestTopic.Consistent ||
+                latestTopic.ComparisonBasis.StartsWith("Framework-specific topic;", StringComparison.Ordinal))
+                throw new InvalidOperationException("The underlying policy difference changed before the case was committed; refresh the group policy assessment.");
             var existingJson = await _db.CompanySettings.AsNoTracking()
                 .Where(x => x.CompanyId == rootCompanyId &&
                     x.Key.StartsWith(GroupPolicyDifferenceKeyPrefix(rootCompanyId)))
