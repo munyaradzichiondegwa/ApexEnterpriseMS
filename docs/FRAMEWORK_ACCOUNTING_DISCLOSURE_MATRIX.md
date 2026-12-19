@@ -130,3 +130,12 @@ A passing engine result only establishes that the submitted schedules satisfy th
 - IFRS 1 comparative adjustments require independent approval; IFRS 18 transition notes and main-business-activity category exceptions require explicit evidence.
 
 These controls improve execution coverage but do not establish completeness of all standard disclosures, source populations or independent compliance certification.
+
+
+### US GAAP government grant edition control — ASU 2025-10
+
+- Business entities receiving government grants use ASC 832-10 under ASU 2025-10; not-for-profit entities continue to use ASC 958-605 contribution guidance. The models are not interchangeable.
+- ASC 832 is effective for annual periods beginning after 15 December 2028 for public business entities and after 15 December 2029 for other business entities; early adoption is permitted only when financial statements have not yet been issued or made available for issuance.
+- The adoption record must retain the selected modified-prospective, modified-retrospective or retrospective transition method and supporting reconciliation evidence where comparative/opening balances are adjusted.
+- Exclude income-tax items, below-market interest-rate loan benefits, guarantees and exchange transactions from the ASC 832 grant model.
+- Business-entity grant accounting distinguishes asset-related and income-related grants, the deferred-income and cost-accumulation approaches, fair value disclosure for tangible nonmonetary grants, and repayment catch-up.
