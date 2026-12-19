@@ -110,6 +110,19 @@ namespace ApexERP.Application.Services
                 if (Math.Round(cashMovementRows.Sum(row => row.Movement), 2, MidpointRounding.AwayFromZero) !=
                     Math.Round(expectedCashMovement, 2, MidpointRounding.AwayFromZero))
                     throw new InvalidOperationException("The posted grant bank-account movement does not reconcile exactly to the declared receipt/disbursement amount and direction.");
+                var cashJournalId = cashMovementRows.Select(row => row.JournalEntryId).Single();
+                var cashGrantLines = await _db.JournalLines.AsNoTracking().Where(line =>
+                    line.JournalEntryId == cashJournalId && line.GrantId == grantId)
+                    .Select(line => new { line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
+                var cashGrantAccountIds = cashGrantLines.Select(line => line.GlAccountId).Distinct().ToList();
+                var cashGrantAccounts = await _db.GlAccounts.AsNoTracking().Where(account =>
+                    account.CompanyId == companyId && cashGrantAccountIds.Contains(account.Id))
+                    .ToDictionaryAsync(account => account.Id, ct);
+                if (cashGrantLines.Count < 2 ||
+                    cashGrantLines.Any(line => !cashGrantAccounts.ContainsKey(line.GlAccountId)) ||
+                    Math.Abs(cashGrantLines.Sum(line => line.BaseDebit - line.BaseCredit)) > 0.005m ||
+                    !cashGrantLines.Any(line => !cashGrantAccounts[line.GlAccountId].IsBankAccount))
+                    throw new InvalidOperationException("The grant cash source journal must contain balanced, same-grant bank and non-bank offset lines.");
             }
 
             if (input.RepaymentAmount > 0m)
@@ -141,8 +154,17 @@ namespace ApexERP.Application.Services
                         line.JournalEntry!.CompanyId == companyId &&
                         line.JournalEntry.Status == JournalStatus.Posted
                     select line.Id).AnyAsync(ct);
-                if (!hasGrantTaggedOffset)
-                    throw new InvalidOperationException("The posted grant repayment bank journal must include a grant-tagged non-bank offset to the related deferred-income, asset, receivable or repayment-liability account.");
+                var repaymentGrantLines = await _db.JournalLines.AsNoTracking().Where(line =>
+                    line.JournalEntryId == repaymentJournalId && line.GrantId == grantId)
+                    .Select(line => new { line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
+                var repaymentGrantAccountIds = repaymentGrantLines.Select(line => line.GlAccountId).Distinct().ToList();
+                var repaymentGrantAccounts = await _db.GlAccounts.AsNoTracking().Where(account =>
+                    account.CompanyId == companyId && repaymentGrantAccountIds.Contains(account.Id))
+                    .ToDictionaryAsync(account => account.Id, ct);
+                if (!hasGrantTaggedOffset || repaymentGrantLines.Count < 2 ||
+                    repaymentGrantLines.Any(line => !repaymentGrantAccounts.ContainsKey(line.GlAccountId)) ||
+                    Math.Abs(repaymentGrantLines.Sum(line => line.BaseDebit - line.BaseCredit)) > 0.005m)
+                    throw new InvalidOperationException("The posted grant repayment bank journal must contain balanced, same-grant bank and non-bank offset lines.");
             }
 
             if (input.GrantReceivableRecognisedThisPeriod > 0m)
