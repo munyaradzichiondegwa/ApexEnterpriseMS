@@ -553,7 +553,7 @@ public static class FrameworkAccountingTreatmentEngine
         else if (rule.TopicCode == "employee-benefits")
         {
             var category = input.EmployeeBenefitCategory.Trim().ToLowerInvariant();
-            if (input.EmployeeBenefitContribution < 0m || input.EmployeeBenefitDiscountRate < 0m ||
+            if (input.EmployeeBenefitContribution < 0m || input.EmployeeBenefitDiscountRate <= -1m ||
                 input.EmployeeBenefitDiscountRate >= 1m)
                 throw new InvalidOperationException("Employee-benefit contributions and discount rates must be non-negative and the discount rate must be below 100%.");
             if (category != "termination" && !input.EmployeeBenefitServiceRendered)
@@ -665,8 +665,7 @@ public static class FrameworkAccountingTreatmentEngine
                         !input.EmployeeBenefitExpectedReturnOnPlanAssets.HasValue ||
                         !input.EmployeeBenefitPriorServiceCostAmortisation.HasValue ||
                         !input.EmployeeBenefitActuarialGainLossAmortisation.HasValue ||
-                        new[] { input.EmployeeBenefitInterestCost.Value, input.EmployeeBenefitExpectedReturnOnPlanAssets.Value,
-                            }.Any(x => x < 0m))
+                        new[] { input.EmployeeBenefitInterestCost.Value, input.EmployeeBenefitExpectedReturnOnPlanAssets.Value }.Any(x => x < 0m))
                         throw new InvalidOperationException("US GAAP ASC 715 pension-cost calculation requires separately evidenced interest cost, expected return on plan assets, prior-service-cost amortisation and actuarial gain/loss amortisation.");
                     periodExpense = input.EmployeeBenefitCurrentServiceCost.Value +
                         input.EmployeeBenefitInterestCost.Value -
