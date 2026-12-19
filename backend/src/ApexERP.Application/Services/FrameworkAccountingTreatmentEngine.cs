@@ -118,7 +118,9 @@ public sealed record FrameworkAccountingEngineInput(
     decimal? EmployeeBenefitPlanAssetSettlementMovement = null,
     string? EmployeeBenefitObligationRollforwardEvidenceReference = null,
     string? EmployeeBenefitPlanAssetsRollforwardEvidenceReference = null,
-    string? EmployeeBenefitNetInterestEvidenceReference = null);
+    string? EmployeeBenefitNetInterestEvidenceReference = null,
+    string? EmployeeBenefitSensitivityEvidenceReference = null,
+    string? EmployeeBenefitAssetCeilingEvidenceReference = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -739,7 +741,8 @@ public static class FrameworkAccountingTreatmentEngine
                     !input.EmployeeBenefitInflationRate.HasValue || string.IsNullOrWhiteSpace(input.EmployeeBenefitInflationEvidenceReference) ||
                     !input.EmployeeBenefitCurrentPortion.HasValue || !input.EmployeeBenefitNonCurrentPortion.HasValue ||
                     !input.EmployeeBenefitSensitivityObligationIncrease1Pct.HasValue ||
-                    !input.EmployeeBenefitSensitivityObligationDecrease1Pct.HasValue)
+                    !input.EmployeeBenefitSensitivityObligationDecrease1Pct.HasValue ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitSensitivityEvidenceReference))
                     throw new InvalidOperationException("Defined-benefit accounting requires a dated actuarial valuation, named and credentialled actuary, method, mortality assumptions, obligation and plan assets, current/non-current settlement split, sensitivity analysis and current service cost.");
                 if (input.EmployeeBenefitDiscountRate <= -1m ||
                     (input.EmployeeBenefitAssetCeiling.HasValue && input.EmployeeBenefitAssetCeiling.Value < 0m) ||
@@ -838,7 +841,8 @@ public static class FrameworkAccountingTreatmentEngine
                     recognitionBasis = "Defined-benefit measurement uses the actuarially determined present value of the obligation less fair value of plan assets; service cost, net interest and remeasurement are separately identified under the selected framework policy.";
                 }
                 var assetCeiling = input.EmployeeBenefitAssetCeiling;
-                if (netPosition < 0m && (!assetCeiling.HasValue || assetCeiling.Value < 0m))
+                if (netPosition < 0m && (!assetCeiling.HasValue || assetCeiling.Value < 0m ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitAssetCeilingEvidenceReference)))
                     throw new InvalidOperationException("A defined-benefit surplus requires an evidenced asset-ceiling assessment; an unbounded net asset is not recognised.");
                 var recognisedPosition = netPosition < 0m ? -Math.Min(-netPosition, assetCeiling!.Value) : netPosition;
                 if (Math.Round(input.EmployeeBenefitCurrentPortion.Value + input.EmployeeBenefitNonCurrentPortion.Value, scale) != Math.Round(recognisedPosition, scale))
@@ -898,7 +902,9 @@ public static class FrameworkAccountingTreatmentEngine
                         presentation = category == "other-long-term" ? "profit-or-loss" : remeasurementPresentation,
                         recognisedInOtherComprehensiveIncome = otherComprehensiveIncome },
                     sensitivity = new { obligationIncreaseOnePercent = input.EmployeeBenefitSensitivityObligationIncrease1Pct,
-                        obligationDecreaseOnePercent = input.EmployeeBenefitSensitivityObligationDecrease1Pct },
+                        obligationDecreaseOnePercent = input.EmployeeBenefitSensitivityObligationDecrease1Pct,
+                        evidenceReference = input.EmployeeBenefitSensitivityEvidenceReference },
+                    assetCeilingEvidenceReference = input.EmployeeBenefitAssetCeilingEvidenceReference,
                     recognitionBasis, presentation,
                     policyReference = rule.StandardReference, policyEdition = rule.StandardEdition,
                     policyVersion = rule.Version
