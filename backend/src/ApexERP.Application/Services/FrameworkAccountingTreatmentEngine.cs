@@ -49,7 +49,25 @@ public sealed record FrameworkAccountingEngineInput(
     decimal? ImpairmentValueInUse = null,
     decimal? ImpairmentUndiscountedCashFlows = null,
     decimal? ImpairmentFairValue = null,
-    bool ImpairmentAssetIsCashGenerating = true);
+    bool ImpairmentAssetIsCashGenerating = true,
+    bool EmployeeBenefitServiceRendered = false,
+    string EmployeeBenefitCategory = "defined-contribution",
+    decimal EmployeeBenefitContribution = 0m,
+    decimal? EmployeeBenefitShortTermAmount = null,
+    decimal? EmployeeBenefitDefinedBenefitObligation = null,
+    decimal? EmployeeBenefitPlanAssets = null,
+    decimal? EmployeeBenefitCurrentServiceCost = null,
+    decimal? EmployeeBenefitPastServiceCost = null,
+    decimal? EmployeeBenefitNetInterest = null,
+    decimal? EmployeeBenefitRemeasurement = null,
+    decimal? EmployeeBenefitInterestCost = null,
+    decimal? EmployeeBenefitExpectedReturnOnPlanAssets = null,
+    decimal? EmployeeBenefitPriorServiceCostAmortisation = null,
+    decimal? EmployeeBenefitActuarialGainLossAmortisation = null,
+    decimal? EmployeeBenefitAssetCeiling = null,
+    decimal EmployeeBenefitDiscountRate = 0m,
+    string? EmployeeBenefitActuarialValuationReference = null,
+    DateTime? EmployeeBenefitActuarialValuationDate = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -124,6 +142,14 @@ public static class FrameworkAccountingTreatmentEngine
         "ipsas.provisions.best-estimate-present-value"
     };
 
+    private static readonly HashSet<string> EmployeeBenefitTreatments = new(StringComparer.Ordinal)
+    {
+        "ifrs.employee-benefits.ias19",
+        "ifrs-sme.employee-benefits.section28",
+        "us-gaap.employee-benefits.asc715",
+        "ipsas.employee-benefits.ipsas39"
+    };
+
     private static readonly HashSet<string> PpeTreatments = new(StringComparer.Ordinal)
     {
         "ifrs.ppe.cost-model.straight-line",
@@ -158,6 +184,11 @@ public static class FrameworkAccountingTreatmentEngine
              (framework == "IFRS_FOR_SME" && treatmentCode.StartsWith("ifrs-sme.", StringComparison.Ordinal)) ||
              (framework == "US_GAAP" && treatmentCode.StartsWith("us-gaap.", StringComparison.Ordinal)) ||
              (framework == "IPSAS_ACCRUAL" && treatmentCode.StartsWith("ipsas.", StringComparison.Ordinal))) ||
+        topic == "employee-benefits" && EmployeeBenefitTreatments.Contains(treatmentCode) &&
+            ((framework == "IFRS" && treatmentCode == "ifrs.employee-benefits.ias19") ||
+             (framework == "IFRS_FOR_SME" && treatmentCode == "ifrs-sme.employee-benefits.section28") ||
+             (framework == "US_GAAP" && treatmentCode == "us-gaap.employee-benefits.asc715") ||
+             (framework == "IPSAS_ACCRUAL" && treatmentCode == "ipsas.employee-benefits.ipsas39")) ||
         topic == "ppe" && PpeTreatments.Contains(treatmentCode) &&
             ((framework == "IFRS" && treatmentCode.StartsWith("ifrs.", StringComparison.Ordinal)) ||
              (framework == "IFRS_FOR_SME" && treatmentCode.StartsWith("ifrs-sme.", StringComparison.Ordinal)) ||
@@ -501,6 +532,135 @@ public static class FrameworkAccountingTreatmentEngine
                 policyEdition = rule.StandardEdition,
                 policyVersion = rule.Version
             };
+        }
+        else if (rule.TopicCode == "employee-benefits")
+        {
+            var category = input.EmployeeBenefitCategory.Trim().ToLowerInvariant();
+            if (!input.EmployeeBenefitServiceRendered)
+                throw new InvalidOperationException("Employee-benefit recognition requires evidence that the employee rendered the related service.");
+            if (input.EmployeeBenefitContribution < 0m || input.EmployeeBenefitDiscountRate < 0m ||
+                input.EmployeeBenefitDiscountRate >= 1m)
+                throw new InvalidOperationException("Employee-benefit contributions and discount rates must be non-negative and the discount rate must be below 100%.");
+
+            if (category == "defined-contribution")
+            {
+                recognised = true;
+                recognisedAmount = Math.Round(input.EmployeeBenefitContribution, scale, MidpointRounding.AwayFromZero);
+                carryingAmount = recognisedAmount;
+                recognitionBasis = "Recognise the contribution payable as an expense and liability as employees render service, unless another applicable standard requires or permits capitalisation.";
+                presentation = "Employee-benefit expense and current employee-benefit payable";
+                disclosure = new
+                {
+                    topic = "employee-benefits", category,
+                    currency = input.Currency.Trim().ToUpperInvariant(),
+                    serviceRendered = true, contributionPayable = recognisedAmount,
+                    expenseRecognised = recognisedAmount, recognitionBasis,
+                    policyReference = rule.StandardReference, policyEdition = rule.StandardEdition,
+                    policyVersion = rule.Version
+                };
+            }
+            else if (category == "short-term")
+            {
+                if (!input.EmployeeBenefitShortTermAmount.HasValue || input.EmployeeBenefitShortTermAmount.Value < 0m)
+                    throw new InvalidOperationException("Short-term benefits require a non-negative, evidenced undiscounted settlement estimate.");
+                recognised = true;
+                recognisedAmount = Math.Round(input.EmployeeBenefitShortTermAmount.Value, scale, MidpointRounding.AwayFromZero);
+                carryingAmount = recognisedAmount;
+                recognitionBasis = "Recognise short-term employee benefits when service is rendered and measure the expected settlement amount without discounting.";
+                presentation = "Current employee-benefit expense and payable";
+                disclosure = new
+                {
+                    topic = "employee-benefits", category,
+                    currency = input.Currency.Trim().ToUpperInvariant(),
+                    serviceRendered = true, undiscountedSettlementAmount = recognisedAmount,
+                    expenseRecognised = recognisedAmount, recognitionBasis,
+                    policyReference = rule.StandardReference, policyEdition = rule.StandardEdition,
+                    policyVersion = rule.Version
+                };
+            }
+            else if (category == "defined-benefit")
+            {
+                if (string.IsNullOrWhiteSpace(input.EmployeeBenefitActuarialValuationReference) ||
+                    !input.EmployeeBenefitActuarialValuationDate.HasValue ||
+                    input.EmployeeBenefitActuarialValuationDate.Value.Date > asOfDate.Date ||
+                    !input.EmployeeBenefitDefinedBenefitObligation.HasValue ||
+                    !input.EmployeeBenefitPlanAssets.HasValue ||
+                    input.EmployeeBenefitDefinedBenefitObligation.Value < 0m ||
+                    input.EmployeeBenefitPlanAssets.Value < 0m ||
+                    !input.EmployeeBenefitCurrentServiceCost.HasValue ||
+                    input.EmployeeBenefitCurrentServiceCost.Value < 0m)
+                    throw new InvalidOperationException("Defined-benefit accounting requires a dated actuarial valuation reference, non-negative present value of the obligation and fair value of plan assets, and current service cost.");
+                if (input.EmployeeBenefitDiscountRate <= 0m)
+                    throw new InvalidOperationException("Defined-benefit actuarial valuation requires a positive discount rate supported by the actuarial report.");
+
+                var netPosition = input.EmployeeBenefitDefinedBenefitObligation.Value - input.EmployeeBenefitPlanAssets.Value;
+                decimal periodExpense;
+                decimal remeasurement;
+                if (rule.FrameworkCode == "US_GAAP")
+                {
+                    if (!input.EmployeeBenefitInterestCost.HasValue ||
+                        !input.EmployeeBenefitExpectedReturnOnPlanAssets.HasValue ||
+                        !input.EmployeeBenefitPriorServiceCostAmortisation.HasValue ||
+                        !input.EmployeeBenefitActuarialGainLossAmortisation.HasValue ||
+                        new[] { input.EmployeeBenefitInterestCost.Value, input.EmployeeBenefitExpectedReturnOnPlanAssets.Value,
+                            input.EmployeeBenefitPriorServiceCostAmortisation.Value, input.EmployeeBenefitActuarialGainLossAmortisation.Value }.Any(x => x < 0m))
+                        throw new InvalidOperationException("US GAAP ASC 715 pension-cost calculation requires separately evidenced interest cost, expected return on plan assets, prior-service-cost amortisation and actuarial gain/loss amortisation.");
+                    periodExpense = input.EmployeeBenefitCurrentServiceCost.Value +
+                        input.EmployeeBenefitInterestCost.Value -
+                        input.EmployeeBenefitExpectedReturnOnPlanAssets.Value +
+                        input.EmployeeBenefitPriorServiceCostAmortisation.Value +
+                        input.EmployeeBenefitActuarialGainLossAmortisation.Value;
+                    remeasurement = input.EmployeeBenefitRemeasurement ?? 0m;
+                    recognitionBasis = "US GAAP ASC 715 defined-benefit pension cost is calculated from service cost, interest cost, expected return on plan assets and applicable amortisation components; funded-status recognition requires the applicable ASC 715 policy and valuation evidence.";
+                }
+                else
+                {
+                    if (!input.EmployeeBenefitNetInterest.HasValue ||
+                        input.EmployeeBenefitNetInterest.Value < 0m ||
+                        !input.EmployeeBenefitRemeasurement.HasValue)
+                        throw new InvalidOperationException("The selected defined-benefit treatment requires separately evidenced net interest and actuarial remeasurement from the valuation report.");
+                    periodExpense = input.EmployeeBenefitCurrentServiceCost.Value +
+                        (input.EmployeeBenefitPastServiceCost ?? 0m) + input.EmployeeBenefitNetInterest.Value;
+                    remeasurement = input.EmployeeBenefitRemeasurement.Value;
+                    if ((input.EmployeeBenefitPastServiceCost ?? 0m) < 0m)
+                        throw new InvalidOperationException("Past service cost must be supplied as a non-negative expense; credits require a separately approved adjustment.");
+                    recognitionBasis = "Defined-benefit measurement uses the actuarially determined present value of the obligation less fair value of plan assets; service cost, net interest and remeasurement are separately identified under the selected framework policy.";
+                }
+                var assetCeiling = input.EmployeeBenefitAssetCeiling;
+                if (netPosition < 0m && (!assetCeiling.HasValue || assetCeiling.Value < 0m))
+                    throw new InvalidOperationException("A defined-benefit surplus requires an evidenced asset-ceiling assessment; an unbounded net asset is not recognised.");
+                var recognisedPosition = netPosition < 0m ? -Math.Min(-netPosition, assetCeiling!.Value) : netPosition;
+                recognised = true;
+                recognisedAmount = Math.Round(periodExpense, scale, MidpointRounding.AwayFromZero);
+                carryingAmount = Math.Round(recognisedPosition, scale, MidpointRounding.AwayFromZero);
+                presentation = recognisedPosition >= 0m
+                    ? "Employee-benefit liability — current/non-current split requires settlement schedule"
+                    : "Net defined-benefit asset subject to the asset ceiling";
+                disclosure = new
+                {
+                    topic = "employee-benefits", category,
+                    currency = input.Currency.Trim().ToUpperInvariant(),
+                    actuarialValuation = new { reference = input.EmployeeBenefitActuarialValuationReference,
+                        valuationDate = input.EmployeeBenefitActuarialValuationDate, discountRate = input.EmployeeBenefitDiscountRate },
+                    fundedStatus = new { definedBenefitObligation = input.EmployeeBenefitDefinedBenefitObligation,
+                        fairValueOfPlanAssets = input.EmployeeBenefitPlanAssets, netPosition, assetCeiling,
+                        recognisedNetPosition = recognisedPosition },
+                    periodCost = new { serviceCost = input.EmployeeBenefitCurrentServiceCost,
+                        pastServiceCost = input.EmployeeBenefitPastServiceCost, netInterest = input.EmployeeBenefitNetInterest,
+                        interestCost = input.EmployeeBenefitInterestCost,
+                        expectedReturnOnPlanAssets = input.EmployeeBenefitExpectedReturnOnPlanAssets,
+                        priorServiceCostAmortisation = input.EmployeeBenefitPriorServiceCostAmortisation,
+                        actuarialGainLossAmortisation = input.EmployeeBenefitActuarialGainLossAmortisation,
+                        expenseRecognised = recognisedAmount },
+                    remeasurement = new { amount = remeasurement, framework = rule.FrameworkCode,
+                        classificationRequiresApprovedPolicyMapping = true },
+                    recognitionBasis, presentation,
+                    policyReference = rule.StandardReference, policyEdition = rule.StandardEdition,
+                    policyVersion = rule.Version
+                };
+            }
+            else
+                throw new InvalidOperationException("Employee-benefit category must be defined-contribution, short-term or defined-benefit; termination and other long-term benefit cases require a separately approved treatment.");
         }
         else if (rule.TopicCode == "provisions")
         {
