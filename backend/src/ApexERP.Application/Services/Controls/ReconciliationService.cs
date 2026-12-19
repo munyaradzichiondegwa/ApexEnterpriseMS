@@ -1683,9 +1683,20 @@ namespace ApexERP.Application.Services
                     var creditNotesWithoutTaxComponents = new List<string>();
                     foreach (var creditNote in postedArCreditNotes)
                     {
-                        if (!creditInvoices.TryGetValue(creditNote.ArInvoiceId, out var sourceInvoice) ||
-                            sourceInvoice.Total <= 0m || sourceInvoice.VatAmount <= 0m)
+                        if (!creditInvoices.TryGetValue(creditNote.ArInvoiceId, out var sourceInvoice))
+                        {
+                            creditNotesWithoutTaxComponents.Add(
+                                $"AR credit note {creditNote.CreditNoteNo} has no same-company source invoice and blocks Tax reconciliation.");
                             continue;
+                        }
+                        if (sourceInvoice.VatAmount < 0m || sourceInvoice.Total <= 0m ||
+                            creditNote.Amount <= 0m || creditNote.Amount > sourceInvoice.Total)
+                        {
+                            creditNotesWithoutTaxComponents.Add(
+                                $"AR credit note {creditNote.CreditNoteNo} has invalid source invoice or credit amounts and blocks Tax reconciliation.");
+                            continue;
+                        }
+                        if (sourceInvoice.VatAmount == 0m) continue;
                         var creditVat = Math.Round(creditNote.Amount * sourceInvoice.VatAmount /
                             sourceInvoice.Total, 2, MidpointRounding.ToEven);
                         if (creditVat <= 0m) continue;
