@@ -1028,18 +1028,18 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var budgetStatement = "statement-of-comparison-of-budget-and-actual-amounts";
         var lines = new[]
         {
-            new StatementLineInput(statement, "OPENING_CASH_BALANCE", 100m, true, true, "CASH-OPEN-2026"),
-            new StatementLineInput(statement, "CASH_RECEIPTS", 200m, true, true, "CASH-RECEIPTS-2026"),
-            new StatementLineInput(statement, "CASH_PAYMENTS", 120m, true, true, "CASH-PAYMENTS-2026"),
-            new StatementLineInput(statement, "NET_CASH_MOVEMENT", 80m, true, true, "CASH-NET-2026"),
-            new StatementLineInput(statement, "CLOSING_CASH_BALANCE", 180m, true, true, "CASH-CLOSE-2026"),
-            new StatementLineInput(statement, "THIRD_PARTY_PAYMENTS_RECEIPTS", 20m, true, true, "TP-RECEIPTS-2026"),
-            new StatementLineInput(statement, "THIRD_PARTY_PAYMENTS_PAYMENTS", 20m, true, true, "TP-PAYMENTS-2026"),
-            new StatementLineInput(statement, "EXTERNAL_ASSISTANCE_RECEIPTS", 50m, true, true, "ASSISTANCE-RECEIPTS-2026"),
-            new StatementLineInput(statement, "CONTROLLED_ENTITY_CASH_RECEIPTS", 80m, true, true, "SUB-RECEIPTS-2026"),
-            new StatementLineInput(statement, "CONTROLLED_ENTITY_CASH_PAYMENTS", 40m, true, true, "SUB-PAYMENTS-2026"),
-            new StatementLineInput(budgetStatement, "TOTAL_FINAL_BUDGET", 1200m, true, true, "BUDGET-FINAL-2026"),
-            new StatementLineInput(budgetStatement, "TOTAL_ACTUAL", 1150m, true, true, "BUDGET-ACTUAL-2026")
+            new StatementLineInput(statement, "OPENING_CASH_BALANCE", 100m, true, true, "IPSAS-CASH-SOURCE-SHA"),
+            new StatementLineInput(statement, "CASH_RECEIPTS", 200m, true, true, "IPSAS-CASH-SOURCE-SHA"),
+            new StatementLineInput(statement, "CASH_PAYMENTS", 120m, true, true, "IPSAS-CASH-SOURCE-SHA"),
+            new StatementLineInput(statement, "NET_CASH_MOVEMENT", 80m, true, true, "IPSAS-CASH-SOURCE-SHA"),
+            new StatementLineInput(statement, "CLOSING_CASH_BALANCE", 180m, true, true, "IPSAS-CASH-SOURCE-SHA"),
+            new StatementLineInput(statement, "THIRD_PARTY_PAYMENTS_RECEIPTS", 20m, true, true, "IPSAS-CASH-SOURCE-SHA"),
+            new StatementLineInput(statement, "THIRD_PARTY_PAYMENTS_PAYMENTS", 20m, true, true, "IPSAS-CASH-SOURCE-SHA"),
+            new StatementLineInput(statement, "EXTERNAL_ASSISTANCE_RECEIPTS", 50m, true, true, "IPSAS-CASH-SOURCE-SHA"),
+            new StatementLineInput(statement, "CONTROLLED_ENTITY_CASH_RECEIPTS", 80m, true, true, "IPSAS-CASH-SOURCE-SHA"),
+            new StatementLineInput(statement, "CONTROLLED_ENTITY_CASH_PAYMENTS", 40m, true, true, "IPSAS-CASH-SOURCE-SHA"),
+            new StatementLineInput(budgetStatement, "TOTAL_FINAL_BUDGET", 1200m, true, true, "IPSAS-CASH-SOURCE-SHA"),
+            new StatementLineInput(budgetStatement, "TOTAL_ACTUAL", 1150m, true, true, "IPSAS-CASH-SOURCE-SHA")
         };
         var budget = new[]
         {
@@ -1071,16 +1071,16 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         }, "IPSAS-CASH-SOURCE-SHA");
         var comparativeLines = new[]
         {
-            new ComparativeStatementLineInput(statement, "OPENING_CASH_BALANCE", 80m, true, true, "CASH-OPEN-2025"),
-            new ComparativeStatementLineInput(statement, "CASH_RECEIPTS", 180m, true, true, "CASH-RECEIPTS-2025"),
-            new ComparativeStatementLineInput(statement, "CASH_PAYMENTS", 110m, true, true, "CASH-PAYMENTS-2025"),
-            new ComparativeStatementLineInput(statement, "NET_CASH_MOVEMENT", 70m, true, true, "CASH-NET-2025"),
-            new ComparativeStatementLineInput(statement, "CLOSING_CASH_BALANCE", 150m, true, true, "CASH-CLOSE-2025"),
-            new ComparativeStatementLineInput(statement, "THIRD_PARTY_PAYMENTS_RECEIPTS", 10m, true, true, "TP-RECEIPTS-2025"),
-            new ComparativeStatementLineInput(statement, "THIRD_PARTY_PAYMENTS_PAYMENTS", 10m, true, true, "TP-PAYMENTS-2025"),
-            new ComparativeStatementLineInput(statement, "EXTERNAL_ASSISTANCE_RECEIPTS", 30m, true, true, "ASSISTANCE-RECEIPTS-2025"),
-            new ComparativeStatementLineInput(statement, "CONTROLLED_ENTITY_CASH_RECEIPTS", 60m, true, true, "SUB-RECEIPTS-2025"),
-            new ComparativeStatementLineInput(statement, "CONTROLLED_ENTITY_CASH_PAYMENTS", 30m, true, true, "SUB-PAYMENTS-2025")
+            new ComparativeStatementLineInput(statement, "OPENING_CASH_BALANCE", 80m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
+            new ComparativeStatementLineInput(statement, "CASH_RECEIPTS", 180m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
+            new ComparativeStatementLineInput(statement, "CASH_PAYMENTS", 110m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
+            new ComparativeStatementLineInput(statement, "NET_CASH_MOVEMENT", 70m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
+            new ComparativeStatementLineInput(statement, "CLOSING_CASH_BALANCE", 150m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
+            new ComparativeStatementLineInput(statement, "THIRD_PARTY_PAYMENTS_RECEIPTS", 10m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
+            new ComparativeStatementLineInput(statement, "THIRD_PARTY_PAYMENTS_PAYMENTS", 10m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
+            new ComparativeStatementLineInput(statement, "EXTERNAL_ASSISTANCE_RECEIPTS", 30m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
+            new ComparativeStatementLineInput(statement, "CONTROLLED_ENTITY_CASH_RECEIPTS", 60m, true, true, "IPSAS-CASH-COMPARATIVE-SHA),
+            new ComparativeStatementLineInput(statement, "CONTROLLED_ENTITY_CASH_PAYMENTS", 30m, true, true, "IPSAS-CASH-COMPARATIVE-SHA)
         };
         var input = new IpsasCashBasisStatementPackInput(new DateTime(2026, 1, 1),
             new DateTime(2026, 12, 31), "USD", lines, 100m, 200m, 120m, 180m,
