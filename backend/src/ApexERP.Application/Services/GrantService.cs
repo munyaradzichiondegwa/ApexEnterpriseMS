@@ -337,21 +337,19 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("Grant not found.");
             var budgetLines = await _db.GrantBudgetLines.AsNoTracking()
                 .Where(l => l.GrantId == grantId).ToListAsync(ct);
-            var glAccountIds = budgetLines.Select(l => l.GlAccountId).Distinct().ToList();
+            var budgetAccountIds = budgetLines.Select(l => l.GlAccountId).Distinct().ToList();
+            var actualAccountIds = await (
+                from line in _db.JournalLines.AsNoTracking()
+                join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                where line.GrantId == grantId && journal.CompanyId == companyId &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                select line.GlAccountId).Distinct().ToListAsync(ct);
+            var glAccountIds = budgetAccountIds.Concat(actualAccountIds).Distinct().ToList();
             var accounts = await _db.GlAccounts.AsNoTracking()
                 .Where(a => a.CompanyId == companyId && glAccountIds.Contains(a.Id))
                 .ToDictionaryAsync(a => a.Id, ct);
             if (accounts.Count != glAccountIds.Count)
-                throw new InvalidOperationException("Every grant budget account must belong to the selected company; cross-company budget dimensions are rejected.");
-            var invalidGrantAccountAttribution = await (
-                from line in _db.JournalLines.AsNoTracking()
-                join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
-                where line.GrantId == grantId && journal.CompanyId == companyId &&
-                    !_db.GlAccounts.Any(account => account.Id == line.GlAccountId &&
-                        account.CompanyId == companyId)
-                select line.Id).AnyAsync(ct);
-            if (invalidGrantAccountAttribution)
-                throw new InvalidOperationException("Grant-tagged posted journal activity contains a GL account outside the selected company.");
+                throw new InvalidOperationException("Every grant budget and posted-actual account must belong to the selected company; cross-company dimensions are rejected.");
 
             var result = new List<GrantBudgetVsActualLine>();
             foreach (var accountId in glAccountIds)
