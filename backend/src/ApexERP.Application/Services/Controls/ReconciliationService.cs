@@ -211,12 +211,82 @@ namespace ApexERP.Application.Services
                     !TryReadGuid(snapshot, "CompanyId", out var snapshotCompanyId) || snapshotCompanyId != companyId ||
                     !TryReadInt(snapshot, "Year", out var year) ||
                     !TryReadInt(snapshot, "Month", out var month) || month is < 1 or > 12 ||
+                    !TryReadString(snapshot, "Currency", out var currency) || currency.Length != 3 ||
                     !TryReadDecimal(snapshot, "Paye", out var paye) ||
                     !TryReadDecimal(snapshot, "NssaEmployee", out var nssaEmployee) ||
                     !TryReadDecimal(snapshot, "NssaEmployer", out var nssaEmployer) ||
                     !TryReadDecimal(snapshot, "AidsLevy", out var aidsLevy) ||
+                    !TryReadGuidArray(snapshot, "PayrollRunIds", out var payrollRunIds) ||
+                    payrollRunIds.Count == 0 || payrollRunIds.Distinct().Count() != payrollRunIds.Count ||
+                    !TryReadInt(snapshot, "EmployeeCount", out var employeeCount) ||
+                    !TryReadDecimal(snapshot, "GrossPayroll", out var grossPayroll) ||
+                    !TryReadDecimal(snapshot, "TotalLiability", out var totalLiability) ||
+                    !TryReadDecimal(snapshot, "YtdGrossPayroll", out var ytdGrossPayroll) ||
+                    !TryReadDecimal(snapshot, "YtdPaye", out var ytdPaye) ||
+                    !TryReadDecimal(snapshot, "YtdNssaEmployee", out var ytdNssaEmployee) ||
+                    !TryReadDecimal(snapshot, "YtdNssaEmployer", out var ytdNssaEmployer) ||
+                    !TryReadDecimal(snapshot, "YtdAidsLevy", out var ytdAidsLevy) ||
+                    !TryReadDecimal(snapshot, "YtdTotalLiability", out var ytdTotalLiability) ||
                     paye < 0m || nssaEmployee < 0m || nssaEmployer < 0m || aidsLevy < 0m ||
+                    employeeCount <= 0 || grossPayroll < 0m || totalLiability < 0m ||
                     year > asOf.Year || (year == asOf.Year && month > asOf.Month))
+                    return false;
+
+                // Rebuild the frozen filing figures from the exact same-company posted payroll
+                // runs. A valid hash alone proves immutability, not that the snapshot matches
+                // the payroll source population or that later runs have not made it stale.
+                var sourceRuns = await _db.PayrollRuns.AsNoTracking().Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && payrollRunIds.Contains(x.Id))
+                    .ToListAsync(ct);
+                if (sourceRuns.Count != payrollRunIds.Count ||
+                    sourceRuns.Any(x => x.Status != PayrollRunStatus.Posted ||
+                        x.PeriodYear != year || x.PeriodMonth != month ||
+                        !string.Equals(x.Currency, currency, StringComparison.OrdinalIgnoreCase) ||
+                        !x.JournalEntryId.HasValue))
+                    return false;
+                var currentPeriodRunIds = await _db.PayrollRuns.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && x.PeriodYear == year &&
+                        x.PeriodMonth == month && x.Currency == currency &&
+                        x.Status == PayrollRunStatus.Posted)
+                    .Select(x => x.Id).ToListAsync(ct);
+                if (!currentPeriodRunIds.ToHashSet().SetEquals(payrollRunIds))
+                    return false;
+                var currentLines = sourceRuns.SelectMany(x => x.Lines).ToList();
+                var sourceEmployeeCount = currentLines.Select(x => x.EmployeeId).Distinct().Count();
+                if (sourceEmployeeCount != employeeCount ||
+                    Math.Abs(currentLines.Sum(x => x.GrossPay) - grossPayroll) > Tolerance ||
+                    Math.Abs(currentLines.Sum(x => x.Paye) - paye) > Tolerance ||
+                    Math.Abs(currentLines.Sum(x => x.NssaEmployee) - nssaEmployee) > Tolerance ||
+                    Math.Abs(currentLines.Sum(x => x.NssaEmployer) - nssaEmployer) > Tolerance ||
+                    Math.Abs(currentLines.Sum(x => x.AidsLevy) - aidsLevy) > Tolerance ||
+                    Math.Abs(currentLines.Sum(x => x.Paye + x.NssaEmployee + x.NssaEmployer + x.AidsLevy) - totalLiability) > Tolerance)
+                    return false;
+
+                var ytdRuns = await _db.PayrollRuns.AsNoTracking().Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && x.PeriodYear == year &&
+                        x.PeriodMonth <= month && x.Currency == currency &&
+                        x.Status == PayrollRunStatus.Posted)
+                    .ToListAsync(ct);
+                if (ytdRuns.Any(x => !x.JournalEntryId.HasValue))
+                    return false;
+                var ytdLines = ytdRuns.SelectMany(x => x.Lines).ToList();
+                if (Math.Abs(ytdLines.Sum(x => x.GrossPay) - ytdGrossPayroll) > Tolerance ||
+                    Math.Abs(ytdLines.Sum(x => x.Paye) - ytdPaye) > Tolerance ||
+                    Math.Abs(ytdLines.Sum(x => x.NssaEmployee) - ytdNssaEmployee) > Tolerance ||
+                    Math.Abs(ytdLines.Sum(x => x.NssaEmployer) - ytdNssaEmployer) > Tolerance ||
+                    Math.Abs(ytdLines.Sum(x => x.AidsLevy) - ytdAidsLevy) > Tolerance ||
+                    Math.Abs(ytdLines.Sum(x => x.Paye + x.NssaEmployee + x.NssaEmployer + x.AidsLevy) - ytdTotalLiability) > Tolerance)
+                    return false;
+
+                var payrollJournalIds = sourceRuns.Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+                var payrollJournals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && payrollJournalIds.Contains(x.Id))
+                    .ToListAsync(ct);
+                if (payrollJournals.Count != payrollJournalIds.Count ||
+                    payrollJournals.Any(x => x.Source != JournalSource.Payroll ||
+                        x.Status != JournalStatus.Posted ||
+                        Math.Abs(x.Lines.Sum(line => line.BaseDebit) -
+                            x.Lines.Sum(line => line.BaseCredit)) > Tolerance))
                     return false;
 
                 var related = events.Where(x => x.EntityId == filingId && x.Id != filing.Id).ToList();
@@ -286,6 +356,20 @@ namespace ApexERP.Application.Services
             value = Guid.Empty;
             return root.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.String &&
                 property.TryGetGuid(out value);
+        }
+
+        private static bool TryReadGuidArray(JsonElement root, string name, out List<Guid> values)
+        {
+            values = new List<Guid>();
+            if (!root.TryGetProperty(name, out var property) || property.ValueKind != JsonValueKind.Array)
+                return false;
+            foreach (var item in property.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String || !item.TryGetGuid(out var value))
+                    return false;
+                values.Add(value);
+            }
+            return true;
         }
 
         private static bool TryReadInt(JsonElement root, string name, out int value)
