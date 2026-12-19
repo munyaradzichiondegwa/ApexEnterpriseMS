@@ -494,7 +494,7 @@ namespace ApexERP.API.Controllers
                     Drilldown = new
                     {
                         Endpoint = "/api/reports/dimensions/{dimensionType}/{dimensionId}?from={from}&to={to}",
-                        SupportedDimensions = new[] { "branch", "cost-centre", "segment", "fund-centre", "grant" }
+                        SupportedDimensions = new[] { "branch", "cost-centre", "segment", "project", "fund-centre", "grant" }
                     },
                     BudgetBasis = approvedBudget == null
                         ? "No approved public-sector budget was requested; no budget is inferred."
