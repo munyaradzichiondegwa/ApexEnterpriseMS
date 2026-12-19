@@ -589,9 +589,8 @@ public static class FrameworkAccountingTreatmentEngine
         else if (rule.TopicCode == "employee-benefits")
         {
             var category = input.EmployeeBenefitCategory.Trim().ToLowerInvariant();
-            if (input.EmployeeBenefitContribution < 0m || input.EmployeeBenefitDiscountRate < 0m ||
-                input.EmployeeBenefitDiscountRate >= 1m)
-                throw new InvalidOperationException("Employee-benefit contributions and discount rates must be non-negative and the discount rate must be below 100%.");
+            if (input.EmployeeBenefitContribution < 0m || input.EmployeeBenefitDiscountRate <= -1m)
+                throw new InvalidOperationException("Employee-benefit contributions must be non-negative and discount rates must be greater than -100% so the discount factor remains positive.");
             if (category != "termination" && (!input.EmployeeBenefitServiceRendered ||
                 string.IsNullOrWhiteSpace(input.EmployeeBenefitServiceEvidenceReference)))
                 throw new InvalidOperationException("Employee-benefit accrual requires employee-service evidence and confirmation that the related service was rendered.");
