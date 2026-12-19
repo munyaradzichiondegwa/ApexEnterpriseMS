@@ -824,6 +824,10 @@ public static class FrameworkAccountingAdvancedEngine
                 exceptions.Add($"Statement {statementCode} contains an unapproved, unreconciled or untraceable source line.");
         }
         var evidence = x.DisclosureEvidence ?? Array.Empty<FrameworkDisclosureEvidence>();
+        completedDisclosures.UnionWith(evidence.Where(item => item.Status is "prepared" or "not-applicable")
+            .Select(item => item.DisclosureCode));
+        if (evidence.Any(item => !requiredDisclosures.Contains(item.DisclosureCode, StringComparer.Ordinal)))
+            exceptions.Add("Disclosure evidence includes a code outside the approved framework-specific disclosure template.");
         foreach (var code in requiredDisclosures)
         {
             var entries = evidence.Where(item => item.DisclosureCode == code).ToArray();
