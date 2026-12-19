@@ -432,6 +432,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitCurrentPortion: 100m, EmployeeBenefitNonCurrentPortion: 200m,
             EmployeeBenefitSensitivityObligationIncrease1Pct: 75m,
             EmployeeBenefitSensitivityObligationDecrease1Pct: 68m,
+            EmployeeBenefitSensitivityEvidenceReference: "ACTUARIAL-SENSITIVITY-2026",
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), common);
         Assert.True(result.Recognised);
         Assert.Equal(300m, result.MeasuredCarryingAmount);
@@ -468,6 +469,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitObligationRollforwardEvidenceReference: "DBO-SURPLUS-ROLL",
             EmployeeBenefitPlanAssetsRollforwardEvidenceReference: "ASSET-SURPLUS-ROLL",
             EmployeeBenefitNetInterestEvidenceReference: "NET-INTEREST-SURPLUS",
+            EmployeeBenefitAssetCeilingEvidenceReference: "ASSET-CEILING-ECONOMIC-BENEFIT-REPORT",
             EmployeeBenefitActuarialValuationReference: "ACT-VAL-SURPLUS",
             EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 1), EmployeeBenefitActuarialRollForwardEvidenceReference: "ACTUARIAL-ROLL-FORWARD-2026-12",
             EmployeeBenefitActuarialValuationMethod: "projected-unit-credit",
@@ -524,6 +526,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitCurrentPortion: 100m, EmployeeBenefitNonCurrentPortion: 400m,
             EmployeeBenefitSensitivityObligationIncrease1Pct: 20m,
             EmployeeBenefitSensitivityObligationDecrease1Pct: 18m,
+            EmployeeBenefitSensitivityEvidenceReference: "ACTUARIAL-SENSITIVITY-OTHER-LONG-TERM",
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
         Assert.Equal(45m, result.RecognisedAmount);
         Assert.Equal(0m, result.OtherComprehensiveIncome);
