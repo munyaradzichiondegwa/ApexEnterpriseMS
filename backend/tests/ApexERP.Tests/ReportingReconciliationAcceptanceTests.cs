@@ -92,7 +92,8 @@ public sealed class ReportingReconciliationAcceptanceTests
             {
                 CompanyId = companyId, CommitmentId = commitmentId, Sequence = sequenceGap ? 3 : 2,
                 EventType = "Adjusted", AmountDelta = 20m, RealisedAmountDelta = 0m,
-                OutstandingAmount = 120m, Reason = "Approved purchase order value adjustment",
+                OutstandingAmount = 120m,
+                Reason = "Approved purchase order value adjustment | Authority evidence: APPROVED-CHANGE-ORDER-001",
                 SourceReference = "COMMITMENT-ADJUSTMENT:AUTH-RECON-001",
                 ActorId = actorId, OccurredAtUtc = occurredAt.AddMinutes(5)
             });
