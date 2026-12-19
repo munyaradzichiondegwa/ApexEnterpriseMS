@@ -435,7 +435,7 @@ namespace ApexERP.Application.Services
                     var approvedTimesheets = await _db.Timesheets.AsNoTracking()
                         .Where(x => x.CompanyId == companyId && x.IsApproved && x.Date < endExclusive &&
                             projects.Contains(x.ProjectId))
-                        .Select(x => new { x.Id, x.ProjectId, x.Date }).ToListAsync(ct);
+                        .ToListAsync(ct);
                     var allocationReferences = approvedTimesheets
                         .Select(x => $"PROJECT-LABOUR-{x.Id:N}").ToHashSet(StringComparer.Ordinal);
                     var allocationJournals = allocationReferences.Count == 0
