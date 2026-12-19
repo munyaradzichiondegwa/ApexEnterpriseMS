@@ -1,17 +1,33 @@
-using ApexERP.Application.Services;
+using ApexERP.Application.Services;\nusing System.Text.Json;
 using Xunit;
 
 namespace ApexERP.Tests;
 
 public sealed class FrameworkAccountingAdvancedEngineTests
 {
-    private static FrameworkAccountingPolicyRule Policy(string framework, string topic, string code) =>
-        new(Guid.NewGuid(), Guid.NewGuid(), framework, "GB", "2026", 1, topic, "Approved standard reference",
+    private static FrameworkAccountingPolicyRule Policy(string framework, string topic, string code)
+    {
+        var statements = framework switch
+        {
+            "IFRS" or "IFRS_FOR_SME" => new[] { "statement-of-financial-position", "statement-of-profit-or-loss-and-oci",
+                "statement-of-changes-in-equity", "statement-of-cash-flows" },
+            "US_GAAP" => new[] { "balance-sheet", "income-statement", "statement-of-cash-flows", "statement-of-stockholders-equity" },
+            "IPSAS_ACCRUAL" => new[] { "statement-of-financial-position", "statement-of-financial-performance",
+                "statement-of-changes-in-net-assets", "cash-flow-statement" },
+            _ => Array.Empty<string>()
+        };
+        var disclosures = new[] { "accounting-policies", "material-judgements", "estimation-uncertainty",
+            "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific" };
+        var template = topic is "presentation" or "notes-disclosures" or "public-sector-statements"
+            ? JsonSerializer.Serialize(new { requiredStatementCodes = statements, requiredDisclosureCodes = disclosures })
+            : "{}";
+        return new(Guid.NewGuid(), Guid.NewGuid(), framework, "GB", "2026", 1, topic, "Approved standard reference",
             new DateTime(2026, 1, 1), null, "Approved recognition policy with evidence.",
             "Approved measurement policy with evidence.", "Approved presentation policy with evidence.",
-            "{}", "Documented policy rationale and applicability.", "https://www.example.org/standard",
+            template, "Documented policy rationale and applicability.", "https://www.example.org/standard",
             false, null, null, null, "Published", Guid.NewGuid(), DateTime.UtcNow,
             Guid.NewGuid(), DateTime.UtcNow, Guid.NewGuid(), DateTime.UtcNow, DateTime.UtcNow, code, "{}");
+    }
 
     [Theory]
     [InlineData("IFRS", "ifrs.grants.ias20.recipient")]
@@ -174,12 +190,22 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     public void Statement_pack_requires_balanced_statements_and_complete_notes(string framework)
     {
         var rule = Policy(framework, "presentation", $"{framework.ToLowerInvariant()}.presentation.statement-pack");
+        var statementCodes = framework switch
+        {
+            "IFRS" or "IFRS_FOR_SME" => new[] { "statement-of-financial-position", "statement-of-profit-or-loss-and-oci",
+                "statement-of-changes-in-equity", "statement-of-cash-flows" },
+            "US_GAAP" => new[] { "balance-sheet", "income-statement", "statement-of-cash-flows", "statement-of-stockholders-equity" },
+            _ => Array.Empty<string>()
+        };
+        var disclosureCodes = new[] { "accounting-policies", "material-judgements", "estimation-uncertainty",
+            "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific" };
+        var lines = statementCodes.Select(code => new StatementLineInput(code, "TOTAL", 0m, true, true, $"SRC-{code}")).ToArray();
         var input = new FrameworkStatementPackInput(framework, new DateTime(2026, 1, 1),
-            new DateTime(2026, 12, 31), "USD",
-            new[] { new StatementLineInput("SFP", "Cash", 100m, true, true, "GL-SHA") },
+            new DateTime(2026, 12, 31), "USD", lines,
             1000m, 600m, 400m, 100m, 150m, 40m, 10m,
             400m, 450m, 60m, -10m, true, true, true, true, true, true, true,
-            true, true, true, false, true, "PACK-SHA");
+            true, true, true, false, true, "PACK-SHA",
+            statementCodes, disclosureCodes, true, true, true);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.True(result.Complete);
         var incomplete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
@@ -192,10 +218,16 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     public void IPSAS_statement_pack_requires_budget_and_public_sector_disclosures()
     {
         var rule = Policy("IPSAS_ACCRUAL", "presentation", "ipsas_accrual.presentation.statement-pack");
+        var statements = new[] { "statement-of-financial-position", "statement-of-financial-performance",
+            "statement-of-changes-in-net-assets", "cash-flow-statement" };
+        var disclosures = new[] { "accounting-policies", "material-judgements", "estimation-uncertainty",
+            "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific" };
+        var lines = statements.Select(code => new StatementLineInput(code, "TOTAL", 0m, true, true, $"SRC-{code}")).ToArray();
         var input = new FrameworkStatementPackInput("IPSAS_ACCRUAL", new DateTime(2026, 1, 1),
-            new DateTime(2026, 12, 31), "USD", Array.Empty<StatementLineInput>(),
+            new DateTime(2026, 12, 31), "USD", lines,
             1000m, 600m, 400m, 100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m,
-            true, true, true, true, true, true, true, true, true, true, true, false, "IPSAS-PACK");
+            true, true, true, true, true, true, true, true, true, true, true, false, "IPSAS-PACK",
+            statements, disclosures, true, true, true);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.False(result.Complete);
         Assert.Contains(result.Exceptions, x => x.Contains("budget comparison"));
