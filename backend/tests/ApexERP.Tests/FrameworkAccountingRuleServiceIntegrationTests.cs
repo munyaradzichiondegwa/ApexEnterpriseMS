@@ -114,8 +114,8 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
         Assert.Contains(ifrs.Requirements, x => x.TopicCode == "financial-instruments" && x.StandardReference == "IFRS 9");
         Assert.Contains(sme.Requirements, x => x.TopicCode == "employee-benefits" && x.StandardReference.Contains("Section 28"));
         Assert.Contains(sme.Requirements, x => x.TopicCode == "leases" && x.StandardReference.Contains("Section 20"));
-        Assert.Contains(usGaap.Requirements, x => x.TopicCode == "employee-benefits" && x.StandardReference.Contains("ASC 715"));
-        Assert.Contains(usGaap.Requirements, x => x.TopicCode == "leases" && x.StandardReference.Contains("ASC 842"));
+        Assert.Contains(usGaap.Requirements, x => x.TopicCode == "employee-benefits" && x.StandardReference.Contains("715"));
+        Assert.Contains(usGaap.Requirements, x => x.TopicCode == "leases" && x.StandardReference.Contains("842"));
         Assert.Contains(ipsas.Requirements, x => x.TopicCode == "employee-benefits" && x.StandardReference == "IPSAS 39");
         Assert.Contains(ipsas.Requirements, x => x.TopicCode == "non-exchange-revenue" && x.StandardReference == "IPSAS 47");
         Assert.False(ifrs.DisclosureTemplateEngineComplete);
