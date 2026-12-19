@@ -294,7 +294,7 @@ public static class FrameworkAccountingAdvancedEngine
             }
             else if (nature == "income")
             {
-                var availableDeferred = x.DeferredIncomeOpening + x.CashReceived;
+                var availableDeferred = x.DeferredIncomeOpening + x.CashReceived + x.GrantReceivableRecognisedThisPeriod;
                 recognised = Math.Min(availableDeferred, Math.Min(x.EligibleCostsIncurred, x.RelatedExpenseRecognised));
                 carrying = Math.Max(0, availableDeferred - recognised);
                 basis = "Income-related grant is recognised in the current period only to the extent that eligible related expenses are recognised; opening deferred income and current receipts reconcile to the closing deferred balance.";
