@@ -451,12 +451,15 @@ namespace ApexERP.Application.Services
                                 if (!exactReversal)
                                     hasBlockingExceptions = true;
                                 else if (reversal.EntryDate < endExclusive)
-                                    sub -= components.Sum(component => component.Expected == 0m
-                                        ? 0m
-                                        : Math.Round(component.Expected *
-                                            statutoryJournalLines.Single(line =>
+                                    sub -= components.Where(component => component.Expected > 0m)
+                                        .Sum(component =>
+                                        {
+                                            var sourceLine = statutoryJournalLines.SingleOrDefault(line =>
                                                 line.JournalEntryId == journalId &&
-                                                line.Narrative == component.Narrative).ExchangeRate, 6));
+                                                line.Narrative == component.Narrative);
+                                            return sourceLine == null ? 0m :
+                                                Math.Round(component.Expected * sourceLine.ExchangeRate, 6);
+                                        });
                             }
                         }
                     }
