@@ -578,6 +578,10 @@ public static class FrameworkAccountingTreatmentEngine
                  string.IsNullOrWhiteSpace(input.EmployeeBenefitMultiEmployerEvidenceReference)))
                 throw new InvalidOperationException("Multi-employer plan classification and plan evidence are required.");
             if (input.EmployeeBenefitMultiEmployerPlan &&
+                ((input.EmployeeBenefitMultiEmployerClassification == "defined-benefit" && category != "defined-benefit") ||
+                 (input.EmployeeBenefitMultiEmployerClassification == "defined-contribution" && category != "defined-contribution")))
+                throw new InvalidOperationException("The employee-benefit category must agree with the multi-employer plan's documented defined-benefit or defined-contribution classification.");
+            if (input.EmployeeBenefitMultiEmployerPlan &&
                 input.EmployeeBenefitMultiEmployerClassification == "defined-benefit" &&
                 !input.EmployeeBenefitMultiEmployerReliableAllocationAvailable)
             {
