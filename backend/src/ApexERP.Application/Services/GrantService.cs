@@ -77,6 +77,11 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("The accounting period must fall within the grant's approved award period.");
             if (!string.Equals(input.Currency ?? grant.Currency, grant.Currency, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Grant accounting currency must match the grant's award currency; translate through the approved FX workflow separately.");
+            var functionalCurrency = await _db.Companies.AsNoTracking()
+                .Where(company => company.Id == companyId)
+                .Select(company => company.FunctionalCurrency).SingleOrDefaultAsync(ct);
+            if (!string.Equals(functionalCurrency, grant.Currency, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Grant costs are measured in company functional currency. Cross-currency grant recognition requires the approved FX translation workflow and cannot compare functional-currency costs directly with a foreign-currency award.");
             if (input.CashReceived > 0m)
             {
                 if (string.IsNullOrWhiteSpace(input.GrantCashMovementEvidenceReference) ||
