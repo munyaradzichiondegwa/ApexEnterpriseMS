@@ -597,6 +597,12 @@ public sealed class GroupFinancialStatementPackService
             foreach (var invoice in receivables)
             {
                 var allApplied = arAllocations.GetValueOrDefault(invoice.Id);
+                if (arAllocationRows.Any(x => x.InvoiceId == invoice.Id && x.AmountApplied < 0m) ||
+                    allApplied > invoice.Total || invoice.Total < 0m)
+                {
+                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has negative or excessive allocations; historical closing-rate translation requires a classified credit-note or reversal lifecycle.");
+                    continue;
+                }
                 if (Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - allApplied)) > 0.01m)
                 {
                     exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has a current outstanding balance that does not reconcile to its dated receipt allocations; historical closing-rate translation is not accepted until the adjustment is classified.");
@@ -644,6 +650,12 @@ public sealed class GroupFinancialStatementPackService
             foreach (var invoice in payables)
             {
                 var allApplied = apAllocations.GetValueOrDefault(invoice.Id);
+                if (apAllocationRows.Any(x => x.InvoiceId == invoice.Id && x.AmountApplied < 0m) ||
+                    allApplied > invoice.Total || invoice.Total < 0m)
+                {
+                    exceptions.Add($"AP invoice {company.Name}/{invoice.InvoiceNo} has negative or excessive allocations; historical closing-rate translation requires a classified credit-note or reversal lifecycle.");
+                    continue;
+                }
                 if (Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - allApplied)) > 0.01m)
                 {
                     exceptions.Add($"AP invoice {company.Name}/{invoice.InvoiceNo} has a current outstanding balance that does not reconcile to its dated payment allocations; historical closing-rate translation is not accepted until the adjustment is classified.");
