@@ -93,7 +93,10 @@ public sealed record AccountingPolicyTransitionInput(
     decimal CurrentProfitOrLossUnderOldPolicy, decimal CurrentProfitOrLossUnderNewPolicy,
     string PreviousPolicyReference, string NewPolicyReference,
     DateTime EffectiveDate, string EvidenceReference, Guid PreparedBy, Guid ReviewedBy, Guid ApprovedBy,
-    IReadOnlyList<AccountingPolicyElection>? PolicyElections = null);
+    IReadOnlyList<AccountingPolicyElection>? PolicyElections = null,
+    DateTime? EarliestPracticableApplicationDate = null,
+    string? ImpracticabilityReason = null,
+    string? ImpracticabilityEvidenceReference = null);
 
 public sealed record Ifrs18TransitionLine(
     string AccountCode, string AccountName, string PreviousCategory, string Ifrs18Category,
@@ -708,7 +711,28 @@ public static class FrameworkAccountingAdvancedEngine
                 e.ApprovedAt == default || e.ApprovedAt.Date > date.Date || !e.ConsistentlyApplied))
             throw new InvalidOperationException("Accounting-policy elections require a unique code, permitted selected option, effective date, authoritative reference, evidence, independent approval and consistent application.");
         if (!x.RetrospectiveApplicationPracticable)
-            throw new InvalidOperationException("Retrospective application is impracticable; provide the earliest practicable application date and supporting evidence through the controlled transition workflow.");
+        {
+            if (!x.EarliestPracticableApplicationDate.HasValue ||
+                x.EarliestPracticableApplicationDate.Value.Date < x.EffectiveDate.Date ||
+                x.EarliestPracticableApplicationDate.Value.Date > date.Date ||
+                string.IsNullOrWhiteSpace(x.ImpracticabilityReason) ||
+                string.IsNullOrWhiteSpace(x.ImpracticabilityEvidenceReference))
+                throw new InvalidOperationException("Where full retrospective application is impracticable, the entity must document why, retain evidence and apply the new policy or error correction from the earliest practicable date.");
+            var prospectiveEffect = x.CurrentProfitOrLossUnderNewPolicy - x.CurrentProfitOrLossUnderOldPolicy;
+            return Result(rule, date, true, prospectiveEffect, prospectiveEffect, 0, 0, 0, true,
+                "Apply from the earliest practicable date; do not fabricate unavailable prior-period or opening-equity restatements",
+                new
+                {
+                    x.ChangeType, x.Reason, x.RequiredByNewStandard, x.MoreReliableAndRelevant,
+                    x.EffectiveDate, x.EarliestPracticableApplicationDate,
+                    x.ImpracticabilityReason, x.ImpracticabilityEvidenceReference,
+                    priorPeriodRestatement = "Not practicable; comparative and opening-equity effects are not asserted",
+                    currentPeriodEffectFromEarliestPracticableDate = prospectiveEffect,
+                    x.PreviousPolicyReference, x.NewPolicyReference,
+                    approval = new { x.PreparedBy, x.ReviewedBy, x.ApprovedBy },
+                    elections
+                }, []);
+        }
         var openingAdjustment = x.OpeningEquityAfter - x.OpeningEquityBefore;
         var comparativeAdjustment = x.ComparativeProfitOrLossRestated - x.ComparativeProfitOrLossAsReported;
         var disclosure = new
