@@ -235,7 +235,7 @@ public static class FrameworkAccountingAdvancedEngine
             throw new InvalidOperationException("IPSAS recipient revenue must use IPSAS 47 and transfer-provider expense must use IPSAS 48; these roles cannot share a treatment code.");
         if ((framework is "IFRS" or "IFRS_FOR_SME" or "US_GAAP") && role != "recipient")
             throw new InvalidOperationException("The selected grant treatment code is a recipient-side treatment; provider-side transfers require a separately applicable standard.");
-        decimal recognised = 0, carrying = 0, equity = 0;
+        decimal recognised = 0, carrying = 0;
         var exceptions = new List<string>();
         var presentation = "";
         string basis;
@@ -502,7 +502,7 @@ public static class FrameworkAccountingAdvancedEngine
                 i.ItemType == "income-statement" && i.TransactionRate <= 0m))
                 throw new InvalidOperationException("ASC 830 highly-inflationary remeasurement requires a complete item schedule, current rates for monetary items, historical rates for non-monetary items, transaction/average rates for income and expenses, and prior translated carrying amounts for monetary items.");
             var translated = new List<object>();
-            decimal totalTranslated = 0m, balanceSheetTotal = 0m, monetaryGainLoss = 0m;
+            decimal totalTranslated = 0m, balanceSheetTotal = 0m, usMonetaryGainLoss = 0m;
             foreach (var item in items)
             {
                 var rate = item.ItemType switch
@@ -514,13 +514,13 @@ public static class FrameworkAccountingAdvancedEngine
                 };
                 var amount = Math.Round(item.LocalCurrencyAmount * rate, 2, MidpointRounding.AwayFromZero);
                 if (item.ItemType == "monetary")
-                    monetaryGainLoss += amount - item.PriorReportingCurrencyCarryingAmount!.Value;
+                    usMonetaryGainLoss += amount - item.PriorReportingCurrencyCarryingAmount!.Value;
                 totalTranslated += amount;
                 if (item.ItemType != "income-statement") balanceSheetTotal += amount;
                 translated.Add(new { item.AccountCode, item.ItemType, item.LocalCurrencyAmount, rate,
                     item.RateDate, item.RateEvidenceReference, translatedAmount = amount, item.PriorReportingCurrencyCarryingAmount });
             }
-            monetaryGainLoss = Math.Round(monetaryGainLoss, 2, MidpointRounding.AwayFromZero);
+            usMonetaryGainLoss = Math.Round(usMonetaryGainLoss, 2, MidpointRounding.AwayFromZero);
             var usDisclosure = new
             {
                 standard = "ASC 830-10-45", x.ThreeYearCumulativeInflationRate,
@@ -528,10 +528,10 @@ public static class FrameworkAccountingAdvancedEngine
                 functionalCurrencyTreatment = "reporting-currency-as-functional-currency",
                 x.FunctionalCurrency, x.ReportingCurrency, remeasurement = translated,
                 totalTranslatedBalanceAndActivity = totalTranslated,
-                netMonetaryRemeasurementGainLoss = monetaryGainLoss,
+                netMonetaryRemeasurementGainLoss = usMonetaryGainLoss,
                 recognitionBasis = "For a foreign entity in a highly inflationary economy, the reporting currency is used as the functional currency. Monetary assets and liabilities use current exchange rates; non-monetary balances use historical rates; income and expenses use transaction-date rates or valid averages. Remeasurement gains and losses are recognised in income."
             };
-            return Result(rule, date, true, monetaryGainLoss, balanceSheetTotal, 0, 0, monetaryGainLoss,
+            return Result(rule, date, true, usMonetaryGainLoss, balanceSheetTotal, 0, 0, usMonetaryGainLoss,
                 true, "ASC 830 reporting-currency remeasurement; monetary remeasurement gain/loss in earnings",
                 usDisclosure, []);
         }
