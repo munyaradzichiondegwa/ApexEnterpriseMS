@@ -233,9 +233,11 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var companyId = Guid.NewGuid();
         var customerId = Guid.NewGuid();
         var invoiceId = Guid.NewGuid();
+        var unbackedInvoiceId = Guid.NewGuid();
         var invoiceJournalId = Guid.NewGuid();
         var validCreditJournalId = Guid.NewGuid();
         var invalidCreditJournalId = Guid.NewGuid();
+        var unbackedCreditJournalId = Guid.NewGuid();
         var revenueAccountId = Guid.NewGuid();
         var vatAccountId = Guid.NewGuid();
         var arControlAccountId = Guid.NewGuid();
@@ -256,14 +258,21 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 new GlAccount { Id = arControlAccountId, CompanyId = companyId, Code = "1200", Name = "AR control", Type = GlAccountType.Asset, Currency = "USD" },
                 new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6100", Name = "Unexpected expense", Type = GlAccountType.Expense, Currency = "USD" },
                 new GlAccount { Id = payableAccountId, CompanyId = companyId, Code = "2100", Name = "Unexpected payable", Type = GlAccountType.Liability, Currency = "USD" });
-            seed.ArInvoices.Add(new ArInvoice
+            seed.ArInvoices.AddRange(new[] { new ArInvoice
             {
                 Id = invoiceId, CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-VAT-001",
                 InvoiceDate = new DateTime(2026, 4, 10), DueDate = new DateTime(2026, 5, 10),
                 Currency = "USD", ExchangeRate = 1m, Subtotal = 100m, VatAmount = 15m,
                 Total = 115m, Outstanding = 115m, Status = InvoiceStatus.Posted,
                 JournalEntryId = invoiceJournalId, VatOutputAccountId = vatAccountId
-            });
+            }, new ArInvoice
+            {
+                Id = unbackedInvoiceId, CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-VAT-UNBACKED",
+                InvoiceDate = new DateTime(2026, 4, 11), DueDate = new DateTime(2026, 5, 11),
+                Currency = "USD", ExchangeRate = 1m, Subtotal = 100m, VatAmount = 15m,
+                Total = 115m, Outstanding = 115m, Status = InvoiceStatus.Posted,
+                VatOutputAccountId = vatAccountId
+            } });
             var invoiceJournal = new JournalEntry
             {
                 Id = invoiceJournalId, CompanyId = companyId, PeriodId = periodId,
@@ -282,7 +291,13 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 EntryNo = "AR-CN-002-JE", Reference = "CN-VAT-002",
                 EntryDate = date, Source = JournalSource.AR, Status = JournalStatus.Posted
             };
-            seed.JournalEntries.AddRange(invoiceJournal, validJournal, invalidJournal);
+            var unbackedCreditJournal = new JournalEntry
+            {
+                Id = unbackedCreditJournalId, CompanyId = companyId, PeriodId = periodId,
+                EntryNo = "AR-CN-003-JE", Reference = "CN-VAT-003",
+                EntryDate = date, Source = JournalSource.AR, Status = JournalStatus.Posted
+            };
+            seed.JournalEntries.AddRange(invoiceJournal, validJournal, invalidJournal, unbackedCreditJournal);
             seed.JournalLines.AddRange(
                 new JournalLine { JournalEntryId = invoiceJournalId, GlAccountId = arControlAccountId, Debit = 115m, BaseDebit = 115m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = invoiceJournalId, GlAccountId = revenueAccountId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m },
@@ -295,7 +310,10 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 new JournalLine { JournalEntryId = invalidCreditJournalId, GlAccountId = arControlAccountId, Credit = 11m, BaseCredit = 11m, Currency = "USD", ExchangeRate = 1m },
                 // Balanced but unauthorised extra legs must not be hidden in the tax source journal.
                 new JournalLine { JournalEntryId = invalidCreditJournalId, GlAccountId = expenseAccountId, Debit = 1m, BaseDebit = 1m, Currency = "USD", ExchangeRate = 1m },
-                new JournalLine { JournalEntryId = invalidCreditJournalId, GlAccountId = payableAccountId, Credit = 1m, BaseCredit = 1m, Currency = "USD", ExchangeRate = 1m });
+                new JournalLine { JournalEntryId = invalidCreditJournalId, GlAccountId = payableAccountId, Credit = 1m, BaseCredit = 1m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = unbackedCreditJournalId, GlAccountId = revenueAccountId, Debit = 20m, BaseDebit = 20m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = unbackedCreditJournalId, GlAccountId = vatAccountId, Debit = 3m, BaseDebit = 3m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = unbackedCreditJournalId, GlAccountId = arControlAccountId, Credit = 23m, BaseCredit = 23m, Currency = "USD", ExchangeRate = 1m });
             seed.ArCreditNotes.AddRange(
                 new ArCreditNote
                 {
@@ -304,6 +322,21 @@ public sealed class TaxCompliancePeriodIntegrationTests
                     Status = "Posted", RevenueReversalAccountId = revenueAccountId,
                     ArControlAccountId = arControlAccountId, VatOutputAccountId = vatAccountId,
                     JournalEntryId = validCreditJournalId
+                },
+                new ArCreditNote
+                {
+                    CompanyId = companyId, CreditNoteNo = "CN-VAT-003", ArInvoiceId = unbackedInvoiceId,
+                    CustomerId = customerId, Amount = 23m, Reason = "Credit note linked to invoice without original journal",
+                    Status = "Posted", RevenueReversalAccountId = revenueAccountId,
+                    ArControlAccountId = arControlAccountId, VatOutputAccountId = vatAccountId,
+                    JournalEntryId = unbackedCreditJournalId
+                },
+                new ArCreditNote
+                {
+                    CompanyId = companyId, CreditNoteNo = "CN-VAT-004", ArInvoiceId = invoiceId,
+                    CustomerId = customerId, Amount = 23m, Reason = "Posted credit note without journal link",
+                    Status = "Posted", RevenueReversalAccountId = revenueAccountId,
+                    ArControlAccountId = arControlAccountId, VatOutputAccountId = vatAccountId
                 },
                 new ArCreditNote
                 {
@@ -321,9 +354,11 @@ public sealed class TaxCompliancePeriodIntegrationTests
             companyId, new DateTime(2026, 4, 1), new DateTime(2026, 4, 30));
         Assert.Equal(12m, result.OutputVat); // 15 original output VAT less the evidenced 3 credit-note VAT.
         Assert.Equal(12m, result.NetVatPayable);
-        var exception = Assert.Single(result.Exceptions!);
-        Assert.Contains("CN-VAT-002", exception);
-        Assert.Contains("excluded from output VAT", exception);
+        Assert.Equal(3, result.Exceptions!.Count);
+        Assert.Contains(result.Exceptions, x => x.Contains("CN-VAT-002", StringComparison.Ordinal));
+        Assert.Contains(result.Exceptions, x => x.Contains("CN-VAT-003", StringComparison.Ordinal));
+        Assert.Contains(result.Exceptions, x => x.Contains("CN-VAT-004", StringComparison.Ordinal));
+        Assert.All(result.Exceptions, x => Assert.Contains("excluded from output VAT", x));
     }
 
 }
