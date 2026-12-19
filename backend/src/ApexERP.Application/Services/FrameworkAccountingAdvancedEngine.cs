@@ -39,7 +39,9 @@ public sealed record GrantAccountingInput(
     decimal? GrantRelatedAccumulatedDepreciation = null,
     string? GrantRepaymentAssetDepreciationEvidenceReference = null,
     decimal ProviderTransferCashDisbursedPriorPeriods = 0m,
-    string? ProviderTransferPriorDisbursementEvidenceReference = null);
+    string? ProviderTransferPriorDisbursementEvidenceReference = null,
+    string? GrantPreviouslyRecognisedEvidenceReference = null,
+    bool GrantPreviouslyRecognisedReconciledToGl = false);
 
 public sealed record FxAccountingInput(
     string Currency, string FunctionalCurrency, string PresentationCurrency,
@@ -347,6 +349,10 @@ public static class FrameworkAccountingAdvancedEngine
         if (x.RepaymentAmount > 0m &&
             (string.IsNullOrWhiteSpace(x.GrantRepaymentEvidenceReference) || !x.GrantRepaymentReconciledToGl))
             throw new InvalidOperationException("Grant repayment or recovery requires an evidenced repayment demand and reconciliation to the posted payable/cash reversal.");
+        if (x.GrantPreviouslyRecognisedAmount > 0m &&
+            (string.IsNullOrWhiteSpace(x.GrantPreviouslyRecognisedEvidenceReference) ||
+             !x.GrantPreviouslyRecognisedReconciledToGl))
+            throw new InvalidOperationException("Previously recognised grant revenue or transfer expense used in a repayment calculation must reconcile to posted GL history.");
         var role = x.Role.Trim().ToLowerInvariant();
         var nature = x.GrantNature.Trim().ToLowerInvariant();
         if (framework == "IPSAS_ACCRUAL" &&
@@ -611,7 +617,8 @@ public static class FrameworkAccountingAdvancedEngine
                 x.ProviderAdvanceRecoverable, x.ProviderAdvanceRecoveryEvidenceReference,
                 x.GrantPreviouslyRecognisedAmount, x.GrantRelatedAssetCarryingAmountBeforeRepayment,
                 x.GrantRelatedAccumulatedDepreciation, x.GrantRepaymentAssetDepreciationEvidenceReference,
-                x.ProviderTransferCashDisbursedPriorPeriods, x.ProviderTransferPriorDisbursementEvidenceReference },
+                x.ProviderTransferCashDisbursedPriorPeriods, x.ProviderTransferPriorDisbursementEvidenceReference,
+                x.GrantPreviouslyRecognisedEvidenceReference, x.GrantPreviouslyRecognisedReconciledToGl },
             recognitionBasis = basis, presentation, exceptions
         };
         return Result(rule, date, recognised != 0, recognised, carrying, 0, 0, 0, complete, presentation, disclosure, exceptions);
