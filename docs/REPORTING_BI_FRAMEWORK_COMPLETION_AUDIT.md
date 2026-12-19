@@ -790,3 +790,11 @@ Exact source head `210894d41e9fcc0a56e120b123643b53a230a243` passed [workflow 50
 - Grant recovery reversals are validated against the exact original journal rather than the original posting direction. PostgreSQL acceptance covers the exact recovery reversal and missing reversal evidence.
 - Commitment-ledger sequence gaps and orphan AP realisation evidence are rejected. Framework acceptance covers statement control totals, comparative mapping, IFRS 18 expense analysis, IPSAS external assistance and SME transition elections.
 - Passing automated acceptance does not constitute independent accounting certification. Remaining specialised framework coverage, authoritative disclosure review and source-to-ledger lifecycle scenarios remain tracked separately. No merge or production deployment is implied.
+
+## 19 December 2026 — additional BI acceptance hardening
+
+- Group AR/AP ageing translation now requires an eligible same-company posted invoice journal dated by the reporting cutoff; allocation journals must also belong to the same company. Missing or ineligible source evidence is a visible blocking translation exception. Negative or excessive allocations require an explicitly classified credit/reversal lifecycle rather than being silently capped.
+- Added PostgreSQL group-pack regression for a posted invoice without a source journal. Additional positive/negative source-to-control-account and reversal scenarios remain to be verified.
+- Framework statement-pack duplicate mappings and duplicate cash-basis disclosure evidence now produce incomplete results rather than throwing or selecting an arbitrary record; regression cases added.
+- Company and group snapshot retrieval verifies the requested hash against the verified payload, in addition to the existing list and database immutability guards.
+- Exact-head CI is required for these changes. The earlier 948-test pass applies only to its recorded earlier commit. Framework disclosure completeness, independent accounting review, group consolidation and source-to-ledger acceptance remain open; no merge or production release is asserted.
