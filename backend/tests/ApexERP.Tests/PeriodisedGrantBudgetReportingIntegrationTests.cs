@@ -313,6 +313,13 @@ public sealed class PeriodisedGrantBudgetReportingIntegrationTests
         Assert.Contains(report.Lines, line =>
             line.AccountCode == "6310" && line.Budget == 0m && line.Actual == 25m);
         Assert.DoesNotContain(report.Lines, line => line.AccountCode == "6320");
+
+        var lifetimeGrantService = new GrantService(context, null!, null!);
+        var lifetimeReport = await lifetimeGrantService.GetBudgetVsActualAsync(companyId, grantId);
+        var lifetimeActualOnly = Assert.Single(lifetimeReport, line => line.GlAccountId == actualOnlyAccountId);
+        Assert.Equal(0m, lifetimeActualOnly.Budget);
+        Assert.Equal(25m, lifetimeActualOnly.Actual);
+        Assert.True(lifetimeActualOnly.OverBudget);
     }
 
 
