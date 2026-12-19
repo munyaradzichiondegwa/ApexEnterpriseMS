@@ -1876,3 +1876,10 @@ Exact source head `210894d41e9fcc0a56e120b123643b53a230a243` passed [workflow 50
 ## Reporting & BI continuation — management analytics controls (19 December 2026)
 
 Management performance reporting now preserves every calendar month in the selected period, including zero-activity months; reports net margin and comparative percentage movement; and excludes year-end transfers. Journal and GL-account company scope is enforced in performance and dimension drill-down queries. Dimension analytics also rejects authenticated-company mismatches. PostgreSQL tests cover the new positive and negative cases, and the reporting UI surfaces the new KPIs. Exact-head CI remains the acceptance gate. The wider Reporting & BI workstream remains partial: framework disclosure completeness, full source-to-ledger lifecycle reconciliation, consolidated-note/presentation coverage, broader budget/forecast integration, and independent accounting and release evidence remain outstanding.
+
+
+## Reporting & BI management scenario isolation — 19 December 2026
+
+- Enforced authenticated legal-company scope inside `ManagementScenarioAnalysisService`, rather than relying only on controller-supplied company context.
+- Added PostgreSQL negative acceptance for requesting a different legal company in the same tenant.
+- Verification remains pending on the exact current PR #141 head. Do not mark this increment accepted until backend/PostgreSQL and the complete applicable pipeline pass.
