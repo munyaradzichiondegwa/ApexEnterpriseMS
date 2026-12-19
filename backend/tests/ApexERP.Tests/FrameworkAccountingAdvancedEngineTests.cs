@@ -1670,9 +1670,6 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                     "Investor presentation dated 15 February 2027.",
                     "MPM-TAX-EFFECT-WORKPAPER", "MPM-NCI-EFFECT-WORKPAPER")
             },
-            MainBusinessActivityAssessmentComplete: true,
-            MainBusinessActivityAssessmentEvidenceReference: "MAIN-BUSINESS-ACTIVITY-ASSESSMENT-2027",
-            MainBusinessActivityDeclarations: Array.Empty<Ifrs18MainBusinessActivityDeclaration>(),
             OperatingExpensePresentationMethod: "nature", TotalOperatingExpenses: 300m,
             OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) });
         var complete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
