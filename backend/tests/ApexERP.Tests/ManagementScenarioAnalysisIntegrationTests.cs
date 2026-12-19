@@ -26,7 +26,7 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = revenueId, CompanyId = companyId, Code = "4000", Name = "Revenue", Type = GlAccountType.Income, Currency = "USD" },
                 new GlAccount { Id = expenseId, CompanyId = companyId, Code = "5000", Name = "Operating Expense", Type = GlAccountType.Expense, Currency = "USD" });
-            var months = new[] { new DateTime(2026, 10, 15), new DateTime(2026, 11, 15), new DateTime(2026, 12, 15) };
+            var months = new[] { new DateTime(2026, 10, 15), new DateTime(2026, 12, 15) };
             foreach (var date in months)
             {
                 var journal = new JournalEntry
@@ -52,16 +52,21 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
                 new ManagementScenarioAssumption("Growth", 10m, 5m)
             }));
         Assert.Equal("USD", result.FunctionalCurrency);
-        Assert.Equal(3000m, result.ActualRevenue);
-        Assert.Equal(1800m, result.ActualOperatingExpense);
-        Assert.Equal(1000m, result.AverageMonthlyRevenue);
-        Assert.Equal(600m, result.AverageMonthlyOperatingExpense);
+        Assert.Equal(2000m, result.ActualRevenue);
+        Assert.Equal(1200m, result.ActualOperatingExpense);
+        Assert.Equal(2000m / 3m, result.AverageMonthlyRevenue);
+        Assert.Equal(400m, result.AverageMonthlyOperatingExpense);
         var growth = result.Scenarios.Single(x => x.Name == "Growth");
-        Assert.Equal(1100m, growth.Months[0].ProjectedRevenue);
-        Assert.Equal(630m, growth.Months[0].ProjectedOperatingExpense);
-        Assert.Equal(1210m, growth.Months[1].ProjectedRevenue);
-        Assert.Equal(661.5m, growth.Months[1].ProjectedOperatingExpense);
-        Assert.Equal(1018.5m, growth.TotalProjectedOperatingResult);
+        Assert.Equal(733.33m, growth.Months[0].ProjectedRevenue);
+        Assert.Equal(420m, growth.Months[0].ProjectedOperatingExpense);
+        Assert.Equal(806.67m, growth.Months[1].ProjectedRevenue);
+        Assert.Equal(441m, growth.Months[1].ProjectedOperatingExpense);
+        Assert.Equal(679m, growth.TotalProjectedOperatingResult);
+        Assert.Equal(3, result.MonthlyActuals.Count);
+        Assert.Equal(new DateTime(2026, 11, 1), result.MonthlyActuals[1].PeriodStart);
+        Assert.Equal(0m, result.MonthlyActuals[1].Revenue);
+        Assert.Equal(0m, result.MonthlyActuals[1].OperatingExpense);
+        Assert.Equal(0m, result.MonthlyActuals[1].OperatingResult);
         await using var otherContext = db.NewContext(otherCompanyId, tenantId: tenantId);
         var otherService = new ManagementScenarioAnalysisService(otherContext);
         await Assert.ThrowsAsync<InvalidOperationException>(() => otherService.RunAsync(otherCompanyId,
