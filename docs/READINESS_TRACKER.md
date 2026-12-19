@@ -1918,3 +1918,10 @@ PR #141 received a combined source-evidence and acceptance remediation batch:
 - Public-sector dimensional actuals validate company-owned dimensions, exclude incomplete cost-centre allocation from comparable lines and resolve fiscal-year settings explicitly. IPSAS 24 missing-dimension messages are explicit.
 
 Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c2 passed frontend and migration jobs but failed backend with 956/963 tests. All seven reported failure areas have been addressed in later branch commits; that historical run does not verify those corrections. The Reporting & BI branch has been added to the workflow push trigger. Exact-head workflow verification is still pending; no release status is upgraded by these code changes alone.
+
+
+## Reporting & BI continuation — 19 December 2026
+
+- Group consolidation: posted revenue/expense journal lines mapped to cost centres without a valid same-company operating segment now create an explicit note-translation exception rather than being omitted. A balanced-journal PostgreSQL regression was added.
+- Management analytics: the three-month monthly-actuals series now includes zero-activity months, preserving continuity for trend analysis. PostgreSQL acceptance checks the zero month and scenario outputs.
+- The final current-head workflow is queued. These changes remain pending exact-head backend/PostgreSQL, migration/hardening and frontend/browser verification; no readiness status is upgraded until all jobs pass.
