@@ -130,8 +130,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     }
 
     [Theory]
-    [InlineData("deferred-income", 50m, 450m)]
-    [InlineData("cost-accumulation", 0m, 400m)]
+    [InlineData("deferred-income", 50, 450)]
+    [InlineData("cost-accumulation", 0, 400)]
     public void ASC832_asset_grants_apply_deferred_income_or_cost_accumulation(
         string presentation, decimal expectedIncome, decimal expectedCarrying)
     {
