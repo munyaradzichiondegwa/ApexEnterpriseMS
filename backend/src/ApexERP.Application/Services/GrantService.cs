@@ -342,6 +342,7 @@ namespace ApexERP.Application.Services
                 from line in _db.JournalLines.AsNoTracking()
                 join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
                 where line.GrantId == grantId && journal.CompanyId == companyId &&
+                    journal.Source != JournalSource.YearEnd &&
                     (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
                 select line.GlAccountId).Distinct().ToListAsync(ct);
             var glAccountIds = budgetAccountIds.Concat(actualAccountIds).Distinct().ToList();
@@ -356,7 +357,10 @@ namespace ApexERP.Application.Services
             {
                 var budget = budgetLines.Where(l => l.GlAccountId == accountId).Sum(l => l.BudgetAmount);
                 var actual = await _db.JournalLines
-                    .Where(l => l.GrantId == grantId && l.GlAccountId == accountId && l.JournalEntry!.CompanyId == companyId && (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed))
+                    .Where(l => l.GrantId == grantId && l.GlAccountId == accountId &&
+                        l.JournalEntry!.CompanyId == companyId &&
+                        l.JournalEntry.Source != JournalSource.YearEnd &&
+                        (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed))
                     .SumAsync(l => l.BaseDebit - l.BaseCredit, ct);
                 var variance = budget - actual;
                 var pct = budget == 0 ? 0 : Math.Round(actual / budget * 100, 2);
