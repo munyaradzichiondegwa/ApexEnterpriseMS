@@ -150,8 +150,12 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var input = new HyperinflationAccountingInput("ARS", "CPI",
             new[] { new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
                     new HyperinflationIndexPoint(new DateTime(2026, 12, 31), 250m) },
-            new[] { new HyperinflationExposure(new DateTime(2025, 1, 1), 100m) },
-            1000m, new DateTime(2025, 1, 1), 100m, true, true, false, "CPI-2026", ThreeYearCumulativeInflationRate: 1.5m, EconomyAssessmentEvidenceReference: "ECONOMY-ASSESSMENT-2026");
+            new[] { new HyperinflationExposure(new DateTime(2025, 1, 1), 100m, "MONETARY-EXPOSURE-2025") },
+            1000m, new DateTime(2025, 1, 1), 100m, true, true, false, "CPI-2026",
+            ThreeYearCumulativeInflationRate: 1.5m, EconomyAssessmentEvidenceReference: "ECONOMY-ASSESSMENT-2026",
+            PeriodStart: new DateTime(2025, 1, 1), CompleteRemeasurementSchedule: true,
+            StatementTotalsReconciled: true, SourceFingerprint: "ASC830-NEGATIVE-SHA",
+            StatementReconciliationEvidenceReference: "ASC830-NEGATIVE-RECON");
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input));
     }
@@ -309,7 +313,10 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                 new HighInflationRemeasurementItem("CASH", "monetary", 100m, 0m, 3m, 0m, 250m, new DateTime(2026, 12, 31), "RATE-ARS-USD-CLOSE"),
                 new HighInflationRemeasurementItem("PPE", "non-monetary-historical-cost", 100m, 2m, 3m, 0m, null, new DateTime(2026, 12, 31), "RATE-ARS-USD-HIST"),
                 new HighInflationRemeasurementItem("REVENUE", "income-statement", 50m, 0m, 0m, 2.5m, null, new DateTime(2026, 12, 31), "RATE-ARS-USD-AVG")
-            }, ReportingCurrency: "USD", ThreeYearCumulativeInflationRate: 1.2m, EconomyAssessmentEvidenceReference: "ECONOMY-ASSESSMENT-ASC830");
+            }, ReportingCurrency: "USD", ThreeYearCumulativeInflationRate: 1.2m, EconomyAssessmentEvidenceReference: "ECONOMY-ASSESSMENT-ASC830",
+             PeriodStart: new DateTime(2026, 1, 1), CompleteRemeasurementSchedule: true,
+             StatementTotalsReconciled: true, SourceFingerprint: "ASC830-SOURCE-SHA",
+             StatementReconciliationEvidenceReference: "ASC830-STATEMENT-RECON");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(50m, result.RecognisedAmount);
         Assert.Equal(500m, result.CarryingAmount);
@@ -324,14 +331,17 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new[] { new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
                     new HyperinflationIndexPoint(new DateTime(2026, 1, 1), 200m),
                     new HyperinflationIndexPoint(new DateTime(2026, 12, 31), 250m) },
-            new[] { new HyperinflationExposure(new DateTime(2025, 1, 1), 100m) },
+            new[] { new HyperinflationExposure(new DateTime(2025, 1, 1), 100m, "MONETARY-EXPOSURE-2025") },
             0m, default, 100m, true, true, false, "ZIMSTAT-CPI-2026",
             RestatementItems: new[]
             {
                 new HyperinflationRestatementItem("PPE", "non-monetary", 1000m, new DateTime(2025, 1, 1), "PPE-REGISTER-2025"),
                 new HyperinflationRestatementItem("EQUITY", "equity", 500m, new DateTime(2026, 1, 1), "EQUITY-ROLLFORWARD-2026"),
                 new HyperinflationRestatementItem("CASH", "monetary", 200m, new DateTime(2026, 1, 1), "CASH-LEDGER-2026")
-            });
+            }, ThreeYearCumulativeInflationRate: 1.5m, EconomyAssessmentEvidenceReference: "ECONOMY-ASSESSMENT-2026",
+            PeriodStart: new DateTime(2025, 1, 1), CompleteRemeasurementSchedule: true,
+            ComparativeInformationRestated: true, StatementTotalsReconciled: true,
+            SourceFingerprint: "IAS29-MULTI-SHA", StatementReconciliationEvidenceReference: "IAS29-MULTI-RECON");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(3325m, result.CarryingAmount);
         Assert.Contains("restatedItems", result.DisclosureScheduleJson);
