@@ -317,6 +317,7 @@ public sealed class GroupFinancialStatementPackService
         groupTemplates = groupTemplates.Where(template => IsApplicableFrameworkTemplate(template.Code, normalizedFramework, normalizedJurisdiction)).ToArray();
         var entityIds = notes.EntitySchedules.Select(x => x.CompanyId).Distinct().ToArray();
         var entityProfiles = new Dictionary<Guid, (string Jurisdiction, string Framework)>();
+        var hasAnyProfileRows = false;
         using (_db.CrossTenantScope())
         {
             var rootTenantId = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
@@ -328,16 +329,25 @@ public sealed class GroupFinancialStatementPackService
                         entityIds.Contains(x.CompanyId.Value))
                     .OrderByDescending(x => x.IsPrimary).ThenBy(x => x.CountryCode)
                     .ToListAsync(ct);
-                foreach (var group in rows.GroupBy(x => x.CompanyId!.Value))
+                hasAnyProfileRows = rows.Count > 0;
+                var verifiedRows = rows.Where(x =>
+                    string.Equals(x.ConfigurationStatus, "Verified", StringComparison.OrdinalIgnoreCase));
+                foreach (var group in verifiedRows.GroupBy(x => x.CompanyId!.Value))
                 {
-                    var selected = group.First();
+                    var primaryProfiles = group.Where(x => x.IsPrimary).ToArray();
+                    var selected = primaryProfiles.Length == 1
+                        ? primaryProfiles[0]
+                        : primaryProfiles.Length == 0 && group.Count() == 1
+                            ? group.Single()
+                            : null;
+                    if (selected == null) continue;
                     entityProfiles[group.Key] = (
                         selected.CountryCode.Trim().ToUpperInvariant(),
                         selected.ReportingFramework.Trim().ToUpperInvariant().Replace('-', '_').Replace(' ', '_'));
                 }
             }
         }
-        var legacyProfileMode = entityProfiles.Count == 0;
+        var legacyProfileMode = entityProfiles.Count == 0 && !hasAnyProfileRows;
         var result = new List<GroupQualitativeDisclosureChecklistLine>();
         foreach (var entity in notes.EntitySchedules)
         {
