@@ -607,7 +607,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             1000m, 600m, 400m, 100m, 150m, 40m, 10m,
             400m, 450m, 60m, -10m, true, true, true, true, true, true, true,
             true, true, true, false, true, "PACK-SHA",
-            statementCodes, disclosureCodes, true, true, true, DisclosureEvidence: DisclosureEvidence(disclosureCodes), ComparativePeriodStart: new DateTime(2025, 1, 1),
+            statementCodes, disclosureCodes, true, true, true, DisclosureEvidence: DisclosureEvidence(disclosureCodes, "PACK-SHA"), ComparativePeriodStart: new DateTime(2025, 1, 1),
             ComparativePeriodEnd: new DateTime(2025, 12, 31),
             ComparativeLines: ComparativeStatementLines(lines),
             ComparativeSourceFingerprint: "COMPARATIVE-SOURCE-SHA");
@@ -664,7 +664,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new DateTime(2026, 12, 31), "USD", lines,
             1000m, 600m, 400m, 100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m,
             true, true, true, true, true, true, true, true, true, true, true, false, "IPSAS-PACK",
-            statements, disclosures, true, true, true, DisclosureEvidence: DisclosureEvidence(disclosures), ComparativePeriodStart: new DateTime(2025, 1, 1),
+            statements, disclosures, true, true, true, DisclosureEvidence: DisclosureEvidence(disclosures, "IPSAS-PACK"), ComparativePeriodStart: new DateTime(2025, 1, 1),
             ComparativePeriodEnd: new DateTime(2025, 12, 31),
             ComparativeLines: ComparativeStatementLines(lines),
             ComparativeSourceFingerprint: "COMPARATIVE-SOURCE-SHA");
@@ -873,7 +873,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new DateTime(2026, 12, 31), "USD", lines, 1000m, 600m, 400m,
             100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m,
             true, true, true, true, true, true, true, true, true, true, true, true, "IPSAS-PUBLIC-SECTOR",
-            statements, disclosures, true, true, true, budget, service, true, true, DisclosureEvidence: DisclosureEvidence(disclosures), ComparativePeriodStart: new DateTime(2025, 1, 1),
+            statements, disclosures, true, true, true, budget, service, true, true, DisclosureEvidence: DisclosureEvidence(disclosures, "IPSAS-PUBLIC-SECTOR"), ComparativePeriodStart: new DateTime(2025, 1, 1),
             ComparativePeriodEnd: new DateTime(2025, 12, 31),
             ComparativeLines: ComparativeStatementLines(lines),
             ComparativeSourceFingerprint: "COMPARATIVE-SOURCE-SHA");
@@ -1068,7 +1068,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             "cash-basis-controlled-entities", "cash-basis-third-party-payments",
             "cash-basis-external-assistance", "cash-basis-budget-comparison",
             "cash-basis-restrictions-and-commitments"
-        });
+        }, "IPSAS-CASH-SOURCE-SHA");
         var comparativeLines = new[]
         {
             new ComparativeStatementLineInput(statement, "OPENING_CASH_BALANCE", 80m, true, true, "CASH-OPEN-2025"),
@@ -1272,12 +1272,12 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         return existing.Concat(additional).Distinct(StringComparer.Ordinal).ToArray();
     }
 
-    private static IReadOnlyList<FrameworkDisclosureEvidence> DisclosureEvidence(IEnumerable<string> codes) =>
+    private static IReadOnlyList<FrameworkDisclosureEvidence> DisclosureEvidence(IEnumerable<string> codes, string sourceFingerprint) =>
         codes.Select(code => new FrameworkDisclosureEvidence(code, "prepared", $"DISCLOSURE-{code}",
             "Prepared from reconciled source schedules and applicable framework requirements.",
             Guid.NewGuid(), Guid.NewGuid(), new DateTime(2026, 12, 30), new DateTime(2026, 12, 31),
             new DateTime(2026, 1, 1), new DateTime(2026, 12, 31),
-            "{\"schedule\":\"prepared\",\"amount\":100}", $"SHA256-{code}",
+            "{\"schedule\":\"prepared\",\"amount\":100}", $"{sourceFingerprint}",
             true, true, false, true, true)).ToArray();
 
     [Fact]
@@ -1352,7 +1352,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             "cash-and-cash-flows", "framework-specific" });
         var lines = StatementLines("IFRS", statements, 1000m, 600m, 400m,
             100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m);
-        var evidence = DisclosureEvidence(disclosures).Select(item => item with
+        var evidence = DisclosureEvidence(disclosures, "IFRS-DISCLOSURE-FAIL").Select(item => item with
         {
             SourceReconciledToGl = false,
             ComparativeInformationIncluded = false,
@@ -1394,7 +1394,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             true, true, true, true, true, true, true, true, true, true, true, true,
             "IPSAS-EMPTY-EVIDENCE", statements, disclosures, true, true, true,
             Array.Empty<PublicSectorBudgetComparisonLine>(), Array.Empty<PublicSectorServicePerformanceLine>(),
-            true, true, DisclosureEvidence: DisclosureEvidence(disclosures), ComparativePeriodStart: new DateTime(2025, 1, 1),
+            true, true, DisclosureEvidence: DisclosureEvidence(disclosures, "IPSAS-EMPTY-EVIDENCE"), ComparativePeriodStart: new DateTime(2025, 1, 1),
             ComparativePeriodEnd: new DateTime(2025, 12, 31),
             ComparativeLines: ComparativeStatementLines(lines),
             ComparativeSourceFingerprint: "COMPARATIVE-SOURCE-SHA");
