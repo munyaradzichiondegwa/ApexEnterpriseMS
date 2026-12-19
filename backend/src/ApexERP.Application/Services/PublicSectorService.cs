@@ -2786,17 +2786,21 @@ namespace ApexERP.Application.Services
                 // cannot be matched to an approved budget line. Such rows would otherwise
                 // disappear from the IPSAS 24 comparison while the report appeared comparable.
                 var budgetScopeLines = final!.Lines;
-                var budgetAccountIds = budgetScopeLines.Select(x => x.GlAccountId).Distinct().ToArray();
-                var postedBudgetScopeActuals = await _db.JournalLines.Where(line =>
-                    budgetAccountIds.Contains(line.GlAccountId) &&
-                    line.JournalEntry!.CompanyId == companyId &&
-                    line.JournalEntry.EntryDate >= original.PeriodStart &&
-                    line.JournalEntry.EntryDate < original.PeriodEnd &&
-                    line.JournalEntry.Source != JournalSource.YearEnd &&
-                    (line.JournalEntry.Status == JournalStatus.Posted ||
-                     line.JournalEntry.Status == JournalStatus.Reversed))
-                    .Select(line => new { line.GlAccountId, line.FundCentreId, line.CostCentreId })
-                    .ToListAsync(ct);
+                // The statutory actual population is the whole company's posted income/expense
+                // ledger, not merely accounts already present in the budget. Otherwise an
+                // unbudgeted account or dimension disappears while the report still claims
+                // comparable actuals.
+                var postedBudgetScopeActuals = await (
+                    from line in _db.JournalLines.AsNoTracking()
+                    join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                    join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+                    where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                        (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense) &&
+                        journal.EntryDate >= original.PeriodStart && journal.EntryDate < original.PeriodEnd &&
+                        journal.Source != JournalSource.YearEnd &&
+                        (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                    select new { line.GlAccountId, line.FundCentreId, line.CostCentreId }
+                ).ToListAsync(ct);
                 var unmappedBudgetScopeActuals = postedBudgetScopeActuals.Count(actual =>
                     !actual.FundCentreId.HasValue ||
                     !budgetScopeLines.Any(budgetLine =>
@@ -2804,7 +2808,7 @@ namespace ApexERP.Application.Services
                         budgetLine.FundCentreId == actual.FundCentreId.Value &&
                         budgetLine.CostCentreId == actual.CostCentreId));
                 if (unmappedBudgetScopeActuals > 0)
-                    comparabilityIssues.Add($"Accrual actual coverage is incomplete: {unmappedBudgetScopeActuals} posted GL lines on budgeted accounts have missing or unmatched Fund Centre/cost-centre dimensions.");
+                    comparabilityIssues.Add($"Accrual actual coverage is incomplete: {unmappedBudgetScopeActuals} posted income/expense GL lines are outside the approved budget dimensions or have missing Fund Centre/cost-centre mappings.");
             }
             if (original.AccountingBasis == AccountingBasis.Cash && final != null)
             {
