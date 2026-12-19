@@ -1782,3 +1782,12 @@ These items are implementation increments. PR #141 remains open/unmerged until t
 - [x] Implement asset/income grant recognition, asset deferred-income/cost-accumulation options, nonmonetary fair-value disclosure and repayment catch-up.
 - [ ] Complete ASC 832 source-ledger posting, full annual disclosure reconciliation and independent technical review.
 - [ ] Pass exact-head backend/PostgreSQL, migration/security/recovery, frontend and browser verification.
+
+
+### 19 December 2026 — IFRS for SMEs third-edition transition
+- [x] Separate the 2015-to-2025 edition transition from Section 35 first-time adoption.
+- [x] Implement retrospective/prospective Section 23 transition election and in-progress contract disclosure controls.
+- [x] Implement the November 2026 investment-entity-parent consolidation exception assessment and disclosures.
+- [ ] Complete Appendix A relief coverage for every amended section and reconcile the full entity-specific transition matrix to posted opening and comparative balances.
+- [ ] Complete statutory/local adoption applicability review and independent technical review.
+- [ ] Pass exact-head backend/PostgreSQL, frontend and browser acceptance.
