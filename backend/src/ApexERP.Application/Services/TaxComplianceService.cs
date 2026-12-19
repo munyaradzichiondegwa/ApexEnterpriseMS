@@ -131,6 +131,7 @@ namespace ApexERP.Application.Services
                 var matches = remaining.Where(candidate =>
                     candidate.GlAccountId == source.GlAccountId &&
                     candidate.Debit == source.Credit && candidate.Credit == source.Debit &&
+                    candidate.BaseDebit == source.BaseCredit && candidate.BaseCredit == source.BaseDebit &&
                     string.Equals(candidate.Currency, source.Currency, StringComparison.OrdinalIgnoreCase) &&
                     candidate.ExchangeRate == source.ExchangeRate &&
                     candidate.CostCentreId == source.CostCentreId &&
