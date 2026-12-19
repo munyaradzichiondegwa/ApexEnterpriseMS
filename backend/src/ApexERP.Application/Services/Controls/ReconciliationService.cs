@@ -1321,12 +1321,34 @@ namespace ApexERP.Application.Services
                             journal.EntryDate < endExclusive
                         select new
                         {
-                            component.InvoiceKind, component.InvoiceId, component.TaxAccountMappingId,
+                            ComponentId = component.Id, component.InvoiceKind, component.InvoiceId, component.TaxAccountMappingId,
                             component.MappingVersionNumber, component.TaxCodeId, component.TaxType,
                             component.GlAccountId, component.JournalEntryId, component.JournalLineId,
                             JournalDate = journal.EntryDate
                         }).ToListAsync(ct);
-                    var invalidTaxSourceEvidence = componentEvidence.Any(component =>
+                    // An inner join alone would silently drop an immutable component whose
+                    // journal or exact journal-line link is missing. Compare every component
+                    // due by the reporting date with the independently resolved evidence set.
+                    var allTaxComponents = await _db.InvoiceTaxComponents.AsNoTracking()
+                        .Where(component => component.CompanyId == companyId &&
+                            mappingIds.Contains(component.TaxAccountMappingId))
+                        .ToListAsync(ct);
+                    var componentJournalIds = allTaxComponents.Select(component => component.JournalEntryId)
+                        .Distinct().ToList();
+                    var componentJournalDates = componentJournalIds.Count == 0
+                        ? new Dictionary<Guid, DateTime>()
+                        : await _db.JournalEntries.AsNoTracking()
+                            .Where(journal => journal.CompanyId == companyId &&
+                                componentJournalIds.Contains(journal.Id))
+                            .Select(journal => new { journal.Id, journal.EntryDate })
+                            .ToDictionaryAsync(journal => journal.Id, journal => journal.EntryDate, ct);
+                    var componentsDue = allTaxComponents.Where(component =>
+                        !componentJournalDates.TryGetValue(component.JournalEntryId, out var journalDate) ||
+                        journalDate < endExclusive).ToList();
+                    var evidencedComponentIds = componentEvidence.Select(component => component.ComponentId).ToHashSet();
+                    var invalidTaxSourceEvidence = componentsDue.Count != evidencedComponentIds.Count ||
+                        componentsDue.Any(component => !evidencedComponentIds.Contains(component.Id)) ||
+                        componentEvidence.Any(component =>
                     {
                         var mapping = mappings.SingleOrDefault(x => x.Id == component.TaxAccountMappingId);
                         return mapping == null || mapping.VersionNumber != component.MappingVersionNumber ||
