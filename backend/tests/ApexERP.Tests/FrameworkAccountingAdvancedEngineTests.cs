@@ -527,7 +527,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             input with { ComparativeLines = restatedLines, TotalOperatingExpenses = 290m,
                 OperatingExpenseLines = new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 290m, "EXPENSE-NOTE-2026", true) } });
         Assert.True(lineRestatement.Complete, string.Join("; ", lineRestatement.Exceptions));
-        Assert.Contains("AmountDifference", lineRestatement.DisclosureScheduleJson);
+        Assert.Contains("amountDifference", lineRestatement.DisclosureScheduleJson);
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31),
                 input with { ComparativeLines = lines.Select(line => line.AccountCode == "4000"
@@ -632,7 +632,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var incompleteComparativeMapping = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
             input with { ComparativeLines = ComparativeStatementLines(lines).Skip(1).ToArray() });
         Assert.False(incompleteComparativeMapping.Complete);
-        Assert.Contains(incompleteComparativeMapping.Exceptions, issue => issue.Contains("comparative statement-line coverage"));
+        Assert.Contains(incompleteComparativeMapping.Exceptions, issue => issue.Contains("Comparative statement-line coverage"));
         var unbalancedComparative = ComparativeStatementLines(lines)
             .Select(line => line.LineCode == "TOTAL_EQUITY" &&
                 line.StatementCode == (framework == "US_GAAP" ? "balance-sheet" : "statement-of-financial-position")
@@ -1588,7 +1588,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             : new[]
             {
                 new FirstTimeAdoptionComparativeAdjustment("BENEFITS", -1500m, -1450m, "IFRS for SMEs Section 28",
-                    "SME-BENEFITS-RESTATEMENT", true, "sme-third-edition-section-28-employee-benefits")
+                    "SME-BENEFITS-RESTATEMENT", true, "comparative-benefits")
             };
         return new FirstTimeAdoptionInput("IFRS_FOR_SME_2015", "IFRS_FOR_SME",
             new DateTime(2026, 1, 1), new DateTime(2026, 1, 1), new DateTime(2026, 12, 31),
