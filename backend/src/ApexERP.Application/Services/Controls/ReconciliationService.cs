@@ -3,6 +3,7 @@ using ApexERP.Domain.Controls;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 
 namespace ApexERP.Application.Services
 {
@@ -24,6 +25,94 @@ namespace ApexERP.Application.Services
         { _db = db; _gl = gl; _gov = gov; _settings = settings; _audit = audit; _manufacturing = manufacturing; }
 
         public static readonly string[] Areas = { "AP", "AR", "Inventory", "FixedAssets", "Payroll", "PayrollStatutory", "Project", "Grant", "PublicSector", "Bank", "Tax" };
+
+
+        private async Task<string?> ValidateExactProjectPayrollSourceAsync(
+            Guid companyId, Timesheet timesheet, JournalEntry allocation, CancellationToken ct)
+        {
+            var evidence = await _db.AuditLogs.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.Module == "Projects" &&
+                    x.EntityType == nameof(Timesheet) && x.EntityId == timesheet.Id &&
+                    x.Action == "Project.TimesheetLabourAllocated")
+                .Select(x => x.AfterValueJson)
+                .ToListAsync(ct);
+            if (evidence.Count != 1 || string.IsNullOrWhiteSpace(evidence[0]))
+                return "the allocation has no unique immutable timesheet-to-payroll source evidence.";
+
+            Guid payrollRunId;
+            Guid journalId;
+            Guid projectId;
+            decimal allocatedAmount;
+            string currency;
+            try
+            {
+                using var document = JsonDocument.Parse(evidence[0]!);
+                var root = document.RootElement;
+                payrollRunId = root.GetProperty("payrollRunId").GetGuid();
+                journalId = root.GetProperty("journalId").GetGuid();
+                projectId = root.GetProperty("projectId").GetGuid();
+                allocatedAmount = root.GetProperty("amount").GetDecimal();
+                currency = root.GetProperty("currency").GetString() ?? string.Empty;
+            }
+            catch (Exception exception) when (exception is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+            {
+                return "the immutable timesheet allocation evidence is malformed or incomplete.";
+            }
+
+            if (journalId != allocation.Id || projectId != timesheet.ProjectId ||
+                allocatedAmount <= 0m || string.IsNullOrWhiteSpace(currency))
+                return "the immutable timesheet allocation evidence does not identify this exact journal, project and positive amount.";
+
+            var payrollRun = await _db.PayrollRuns.AsNoTracking().Include(x => x.Lines)
+                .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == payrollRunId, ct);
+            if (payrollRun == null || payrollRun.Status != PayrollRunStatus.Posted ||
+                !payrollRun.JournalEntryId.HasValue ||
+                payrollRun.PeriodYear != timesheet.Date.Year ||
+                payrollRun.PeriodMonth != timesheet.Date.Month ||
+                !string.Equals(payrollRun.Currency, currency, StringComparison.OrdinalIgnoreCase))
+                return "the referenced payroll run is missing, unposted, outside the timesheet period, or has a different currency.";
+
+            var payrollLines = payrollRun.Lines.Where(x => x.EmployeeId == timesheet.EmployeeId).ToList();
+            if (payrollLines.Count != 1)
+                return "the referenced payroll run does not contain exactly one line for the timesheet employee.";
+            var payrollLine = payrollLines[0];
+            var payrollJournal = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                .FirstOrDefaultAsync(x => x.CompanyId == companyId &&
+                    x.Id == payrollRun.JournalEntryId.Value, ct);
+            if (payrollJournal == null || payrollJournal.Source != JournalSource.Payroll ||
+                payrollJournal.Status != JournalStatus.Posted ||
+                Math.Abs(payrollJournal.Lines.Sum(x => x.Debit) -
+                    payrollJournal.Lines.Sum(x => x.Credit)) > Tolerance)
+                return "the payroll run does not resolve to its exact same-company balanced posted payroll source journal.";
+
+            var salaryLines = payrollJournal.Lines.Where(x =>
+                x.Narrative == "Gross salaries expense" && x.Debit > 0m && x.Credit == 0m).ToList();
+            var employerLines = payrollJournal.Lines.Where(x =>
+                x.Narrative == "NSSA employer contribution expense" && x.Debit > 0m && x.Credit == 0m).ToList();
+            if (salaryLines.Count == 0 ||
+                Math.Abs(salaryLines.Sum(x => x.Debit) - payrollRun.Lines.Sum(x => x.GrossPay)) > Tolerance ||
+                Math.Abs(employerLines.Sum(x => x.Debit) - payrollRun.Lines.Sum(x => x.NssaEmployer)) > Tolerance ||
+                salaryLines.Concat(employerLines).Any(x =>
+                    !string.Equals(x.Currency, payrollRun.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    x.ExchangeRate <= 0m) ||
+                salaryLines.Select(x => x.ExchangeRate).Distinct().Count() != 1 ||
+                employerLines.Any(x => x.ExchangeRate != salaryLines[0].ExchangeRate))
+                return "the posted payroll source journal does not reconcile to the immutable payroll run gross salary, employer NSSA and currency/rate evidence.";
+
+            var wipDebit = allocation.Lines.Where(x =>
+                x.Narrative == "Capitalise approved project timesheet labour into WIP" &&
+                x.Debit > 0m && x.Credit == 0m).Sum(x => x.Debit);
+            var reclassification = allocation.Lines.Where(x =>
+                x.Narrative == "Project labour allocation - salary reclassification" ||
+                x.Narrative == "Project labour allocation - employer contribution reclassification")
+                .Sum(x => x.Credit);
+            if (Math.Abs(wipDebit - allocatedAmount) > Tolerance ||
+                Math.Abs(reclassification - allocatedAmount) > Tolerance ||
+                allocatedAmount > payrollLine.GrossPay + payrollLine.NssaEmployer + Tolerance)
+                return "the allocation amount does not tie to its exact WIP debit, salary/NSSA reclassification and employee payroll-line ceiling.";
+
+            return null;
+        }
 
         // ---------------------------------------------------------------------------------------------
         // GL balance helper
@@ -369,6 +458,7 @@ namespace ApexERP.Application.Services
                             x.Type == GlAccountType.Asset, ct);
                     var unallocatedTimesheets = 0;
                     var invalidAllocationJournals = 0;
+                    var projectAllocationSourceExceptions = new List<string>();
                     foreach (var timesheet in approvedTimesheets)
                     {
                         var reference = $"PROJECT-LABOUR-{timesheet.Id:N}";
@@ -408,7 +498,21 @@ namespace ApexERP.Application.Services
                                 employerCredits.Sum(line => line.Credit)) <= Tolerance &&
                             lines.All(line => line.Debit >= 0m && line.Credit >= 0m &&
                                 !(line.Debit > 0m && line.Credit > 0m));
-                        if (!structurallyValid) invalidAllocationJournals++;
+                        if (!structurallyValid)
+                        {
+                            invalidAllocationJournals++;
+                            projectAllocationSourceExceptions.Add(
+                                $"{timesheet.Id:D}: allocation journal is not a valid posted payroll allocation.");
+                            continue;
+                        }
+
+                        var sourceException = await ValidateExactProjectPayrollSourceAsync(
+                            companyId, timesheet, allocation, ct);
+                        if (sourceException != null)
+                        {
+                            invalidAllocationJournals++;
+                            projectAllocationSourceExceptions.Add($"{timesheet.Id:D}: {sourceException}");
+                        }
                     }
                     var unpostedProjectActivity = await (from line in _db.JournalLines.AsNoTracking()
                         join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
@@ -477,7 +581,12 @@ namespace ApexERP.Application.Services
                     if (unallocatedTimesheets > 0)
                         basis += $" {unallocatedTimesheets} approved timesheet(s) do not resolve to exactly one original allocation journal.";
                     if (invalidAllocationJournals > 0)
+                    {
                         basis += $" {invalidAllocationJournals} project labour allocation journal(s) fail the original posted payroll journal, WIP debit, project attribution, currency/rate, or balanced salary/NSSA reclassification checks.";
+                        if (projectAllocationSourceExceptions.Count > 0)
+                            basis += " Recorded project labour source exceptions: " +
+                                string.Join(" | ", projectAllocationSourceExceptions.Take(12));
+                    }
                     if (unpostedProjectActivity)
                         basis += " Unposted project-attributed journal activity exists.";
                     if (invalidProjectAttribution)
