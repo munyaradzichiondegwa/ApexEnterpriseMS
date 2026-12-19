@@ -545,11 +545,11 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Equal(3450m, result.CarryingAmount);
         using var disclosure = JsonDocument.Parse(result.DisclosureScheduleJson);
         var currentCost = disclosure.RootElement.GetProperty("restatedItems").EnumerateArray()
-            .Single(item => item.GetProperty("AccountCode").GetString() == "CURRENT-COST-ASSET");
+            .Single(item => item.GetProperty("accountCode").GetString() == "CURRENT-COST-ASSET");
         Assert.Equal(1.25m, currentCost.GetProperty("factor").GetDecimal());
         Assert.Equal(125m, currentCost.GetProperty("restatedAmount").GetDecimal());
         var comparativeCash = disclosure.RootElement.GetProperty("comparativeRestatedItems").EnumerateArray()
-            .Single(item => item.GetProperty("AccountCode").GetString() == "CASH-COMP");
+            .Single(item => item.GetProperty("accountCode").GetString() == "CASH-COMP");
         Assert.Equal(250m / 90m, comparativeCash.GetProperty("factor").GetDecimal());
         Assert.Equal(555.56m, comparativeCash.GetProperty("restatedAmount").GetDecimal());
         Assert.Equal(3888.89m, disclosure.RootElement.GetProperty("comparativeRestatedTotal").GetDecimal());
