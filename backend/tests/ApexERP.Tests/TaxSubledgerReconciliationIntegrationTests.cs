@@ -130,6 +130,7 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
         var creditNoteJournalId = Guid.NewGuid();
         var offsetJournalId = Guid.NewGuid();
         var originalVatLineId = Guid.NewGuid();
+        var invoiceLineId = Guid.NewGuid();
         var revenue = new GlAccount { CompanyId = companyId, Code = "4000", Name = "Revenue", Type = GlAccountType.Income, Currency = "USD" };
         var arControl = new GlAccount { CompanyId = companyId, Code = "1100", Name = "AR control", Type = GlAccountType.Asset, Currency = "USD" };
         var vatOutput = new GlAccount { CompanyId = companyId, Code = "2100", Name = "VAT output", Type = GlAccountType.Liability, Currency = "USD" };
@@ -171,6 +172,12 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
             VatOutputAccountId = vatOutput.Id
         };
         context.ArInvoices.Add(invoice);
+        context.ArInvoiceLines.Add(new ArInvoiceLine
+        {
+            Id = invoiceLineId, ArInvoiceId = invoiceId, Description = "Taxable consulting service",
+            Quantity = 1m, UnitPrice = 100m, TaxCodeId = taxCodeId, LineSubtotal = 100m,
+            LineVat = 15m, LineTotal = 115m, GlAccountId = revenue.Id
+        });
         context.JournalEntries.AddRange(
             new JournalEntry
             {
@@ -202,7 +209,7 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
             new JournalLine { Id = Guid.NewGuid(), JournalEntryId = offsetJournalId, GlAccountId = vatOutput.Id, Credit = 3m, BaseCredit = 3m, Currency = "USD", ExchangeRate = 1m });
         context.InvoiceTaxComponents.Add(new InvoiceTaxComponent
         {
-            CompanyId = companyId, InvoiceKind = "AR", InvoiceId = invoiceId,
+            CompanyId = companyId, InvoiceKind = "AR", InvoiceId = invoiceId, InvoiceLineId = invoiceLineId,
             TaxCodeId = taxCodeId, TaxType = TaxType.VAT, TaxableBase = 100m, Rate = 0.15m, Amount = 15m,
             GlAccountId = vatOutput.Id, TaxAccountMappingId = mapping.Id, MappingVersionNumber = 1,
             JournalEntryId = originalJournalId, JournalLineId = originalVatLineId
