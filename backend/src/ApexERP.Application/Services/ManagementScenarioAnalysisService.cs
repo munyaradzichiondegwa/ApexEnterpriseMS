@@ -8,7 +8,8 @@ public sealed record ManagementScenarioAssumption(
     string Name, decimal MonthlyRevenueGrowthPercent, decimal MonthlyExpenseGrowthPercent);
 
 public sealed record ManagementScenarioAnalysisRequest(
-    DateTime AsOfDate, int HorizonMonths, IReadOnlyList<ManagementScenarioAssumption> Scenarios);
+    DateTime AsOfDate, int HorizonMonths, IReadOnlyList<ManagementScenarioAssumption> Scenarios,
+    Guid? GrantId = null, Guid? ProjectId = null, Guid? FundCentreId = null, Guid? CostCentreId = null);
 
 public sealed record ManagementScenarioMonth(
     int MonthNumber, DateTime PeriodStart, decimal ProjectedRevenue,
@@ -35,10 +36,18 @@ public sealed record ManagementActualAccountMonth(
     public IReadOnlyList<ManagementActualSource> Sources { get; init; } = Array.Empty<ManagementActualSource>();
 }
 
+public sealed record ManagementScenarioAccountProjection(
+    Guid AccountId, string AccountCode, string AccountName, string AccountType,
+    DateTime PeriodStart, decimal ProjectedAmount);
+
 public sealed record ManagementScenarioResult(
     string Name, decimal MonthlyRevenueGrowthPercent, decimal MonthlyExpenseGrowthPercent,
     IReadOnlyList<ManagementScenarioMonth> Months, decimal TotalProjectedRevenue,
-    decimal TotalProjectedOperatingExpense, decimal TotalProjectedOperatingResult);
+    decimal TotalProjectedOperatingExpense, decimal TotalProjectedOperatingResult)
+{
+    public IReadOnlyList<ManagementScenarioAccountProjection> AccountProjections { get; init; } =
+        Array.Empty<ManagementScenarioAccountProjection>();
+}
 
 public sealed record ManagementScenarioAnalysis(
     Guid CompanyId, string FunctionalCurrency, DateTime ActualsPeriodStart, DateTime ActualsPeriodEnd,
@@ -53,6 +62,7 @@ public sealed record ManagementScenarioAnalysis(
         Array.Empty<ManagementActualAccount>();
     public IReadOnlyList<ManagementActualAccountMonth> MonthlyAccountBreakdown { get; init; } =
         Array.Empty<ManagementActualAccountMonth>();
+    public string ActualsScope { get; init; } = "company-wide";
 }
 
 /// <summary>
@@ -76,6 +86,18 @@ public sealed class ManagementScenarioAnalysisService
         if (_db.CurrentCompanyId.HasValue && _db.CurrentCompanyId.Value != companyId)
             throw new InvalidOperationException("Management scenario analysis is restricted to the authenticated legal company.");
 
+        if ((request.GrantId.HasValue ? 1 : 0) + (request.ProjectId.HasValue ? 1 : 0) +
+            (request.FundCentreId.HasValue ? 1 : 0) > 1)
+            throw new ArgumentException("Select only one primary grant, project or fund-centre scenario scope; a cost centre may further narrow that scope.");
+        if (request.GrantId.HasValue && !await _db.Grants.AnyAsync(x => x.Id == request.GrantId && x.CompanyId == companyId, ct))
+            throw new InvalidOperationException("The selected grant is not in the authenticated company.");
+        if (request.ProjectId.HasValue && !await _db.Projects.AnyAsync(x => x.Id == request.ProjectId && x.CompanyId == companyId, ct))
+            throw new InvalidOperationException("The selected project is not in the authenticated company.");
+        if (request.FundCentreId.HasValue && !await _db.FundCentres.AnyAsync(x => x.Id == request.FundCentreId && x.CompanyId == companyId, ct))
+            throw new InvalidOperationException("The selected fund centre is not in the authenticated company.");
+        if (request.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x => x.Id == request.CostCentreId && x.CompanyId == companyId, ct))
+            throw new InvalidOperationException("The selected cost centre is not in the authenticated company.");
+
         if (request.Scenarios.Any(x => string.IsNullOrWhiteSpace(x.Name) || x.Name.Trim().Length > 80 ||
             x.MonthlyRevenueGrowthPercent is < -100m or > 100m ||
             x.MonthlyExpenseGrowthPercent is < -100m or > 100m) ||
@@ -89,6 +111,10 @@ public sealed class ManagementScenarioAnalysisService
             join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
             join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
             where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                (!request.GrantId.HasValue || line.GrantId == request.GrantId.Value) &&
+                (!request.ProjectId.HasValue || line.ProjectId == request.ProjectId.Value) &&
+                (!request.FundCentreId.HasValue || line.FundCentreId == request.FundCentreId.Value) &&
+                (!request.CostCentreId.HasValue || line.CostCentreId == request.CostCentreId.Value) &&
                 (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                 journal.Source != JournalSource.YearEnd &&
                 journal.EntryDate >= actualsStart && journal.EntryDate < endExclusive &&
@@ -106,6 +132,10 @@ public sealed class ManagementScenarioAnalysisService
             join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
             join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
             where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                (!request.GrantId.HasValue || line.GrantId == request.GrantId.Value) &&
+                (!request.ProjectId.HasValue || line.ProjectId == request.ProjectId.Value) &&
+                (!request.FundCentreId.HasValue || line.FundCentreId == request.FundCentreId.Value) &&
+                (!request.CostCentreId.HasValue || line.CostCentreId == request.CostCentreId.Value) &&
                 (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                 journal.Source != JournalSource.YearEnd &&
                 journal.EntryDate >= actualsStart && journal.EntryDate < endExclusive &&
@@ -133,6 +163,10 @@ public sealed class ManagementScenarioAnalysisService
             join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
             join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
             where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                (!request.GrantId.HasValue || line.GrantId == request.GrantId.Value) &&
+                (!request.ProjectId.HasValue || line.ProjectId == request.ProjectId.Value) &&
+                (!request.FundCentreId.HasValue || line.FundCentreId == request.FundCentreId.Value) &&
+                (!request.CostCentreId.HasValue || line.CostCentreId == request.CostCentreId.Value) &&
                 (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                 journal.Source != JournalSource.YearEnd &&
                 journal.EntryDate >= actualsStart && journal.EntryDate < endExclusive &&
@@ -156,6 +190,10 @@ public sealed class ManagementScenarioAnalysisService
             join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
             join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
             where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                (!request.GrantId.HasValue || line.GrantId == request.GrantId.Value) &&
+                (!request.ProjectId.HasValue || line.ProjectId == request.ProjectId.Value) &&
+                (!request.FundCentreId.HasValue || line.FundCentreId == request.FundCentreId.Value) &&
+                (!request.CostCentreId.HasValue || line.CostCentreId == request.CostCentreId.Value) &&
                 (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                 journal.Source != JournalSource.YearEnd &&
                 journal.EntryDate >= actualsStart && journal.EntryDate < endExclusive &&
@@ -172,6 +210,10 @@ public sealed class ManagementScenarioAnalysisService
             join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
             join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
             where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                (!request.GrantId.HasValue || line.GrantId == request.GrantId.Value) &&
+                (!request.ProjectId.HasValue || line.ProjectId == request.ProjectId.Value) &&
+                (!request.FundCentreId.HasValue || line.FundCentreId == request.FundCentreId.Value) &&
+                (!request.CostCentreId.HasValue || line.CostCentreId == request.CostCentreId.Value) &&
                 (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                 journal.Source != JournalSource.YearEnd &&
                 journal.EntryDate >= actualsStart && journal.EntryDate < endExclusive &&
@@ -214,6 +256,10 @@ public sealed class ManagementScenarioAnalysisService
             join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
             join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
             where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                (!request.GrantId.HasValue || line.GrantId == request.GrantId.Value) &&
+                (!request.ProjectId.HasValue || line.ProjectId == request.ProjectId.Value) &&
+                (!request.FundCentreId.HasValue || line.FundCentreId == request.FundCentreId.Value) &&
+                (!request.CostCentreId.HasValue || line.CostCentreId == request.CostCentreId.Value) &&
                 (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                 journal.Source != JournalSource.YearEnd &&
                 journal.EntryDate >= actualsStart && journal.EntryDate < endExclusive &&
@@ -255,24 +301,37 @@ public sealed class ManagementScenarioAnalysisService
         var forecastStart = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(1);
         var scenarios = request.Scenarios.Select(assumption =>
         {
-            var revenue = averageRevenue;
-            var expense = averageExpense;
+            var accountBalances = actualAccountBreakdown.ToDictionary(x => x.AccountId, x => x.Amount / 3m);
             var months = new List<ManagementScenarioMonth>(request.HorizonMonths);
+            var accountProjections = new List<ManagementScenarioAccountProjection>(
+                request.HorizonMonths * actualAccountBreakdown.Count);
             for (var month = 1; month <= request.HorizonMonths; month++)
             {
-                revenue *= 1m + assumption.MonthlyRevenueGrowthPercent / 100m;
-                expense *= 1m + assumption.MonthlyExpenseGrowthPercent / 100m;
-                // Derive the displayed result from the displayed components so that
-                // every month and the summed scenario reconcile to the cent.
-                var displayedRevenue = Math.Round(revenue, 2);
-                var displayedExpense = Math.Round(expense, 2);
-                months.Add(new ManagementScenarioMonth(month, forecastStart.AddMonths(month - 1),
+                var periodStart = forecastStart.AddMonths(month - 1);
+                foreach (var account in actualAccountBreakdown)
+                {
+                    var growth = account.AccountType == GlAccountType.Income.ToString()
+                        ? assumption.MonthlyRevenueGrowthPercent : assumption.MonthlyExpenseGrowthPercent;
+                    var projected = Math.Round(accountBalances[account.AccountId] * (1m + growth / 100m), 2);
+                    accountBalances[account.AccountId] = projected;
+                    accountProjections.Add(new ManagementScenarioAccountProjection(
+                        account.AccountId, account.AccountCode, account.AccountName, account.AccountType,
+                        periodStart, projected));
+                }
+                var displayedRevenue = accountProjections.Where(x => x.PeriodStart == periodStart &&
+                    x.AccountType == GlAccountType.Income.ToString()).Sum(x => x.ProjectedAmount);
+                var displayedExpense = accountProjections.Where(x => x.PeriodStart == periodStart &&
+                    x.AccountType == GlAccountType.Expense.ToString()).Sum(x => x.ProjectedAmount);
+                months.Add(new ManagementScenarioMonth(month, periodStart,
                     displayedRevenue, displayedExpense, displayedRevenue - displayedExpense));
             }
             return new ManagementScenarioResult(assumption.Name.Trim(),
                 assumption.MonthlyRevenueGrowthPercent, assumption.MonthlyExpenseGrowthPercent, months,
                 months.Sum(x => x.ProjectedRevenue), months.Sum(x => x.ProjectedOperatingExpense),
-                months.Sum(x => x.ProjectedOperatingResult));
+                months.Sum(x => x.ProjectedOperatingResult))
+            {
+                AccountProjections = accountProjections
+            };
         }).ToList();
 
         return new ManagementScenarioAnalysis(companyId, company.FunctionalCurrency,
@@ -283,7 +342,9 @@ public sealed class ManagementScenarioAnalysisService
         {
             MonthlyActuals = monthlyActuals,
             ActualAccountBreakdown = actualAccountBreakdown,
-            MonthlyAccountBreakdown = monthlyAccountBreakdown
+            MonthlyAccountBreakdown = monthlyAccountBreakdown,
+            ActualsScope = request.GrantId.HasValue ? "grant" : request.ProjectId.HasValue ? "project" :
+                request.FundCentreId.HasValue ? "fund-centre" : "company-wide"
         };
     }
 }
