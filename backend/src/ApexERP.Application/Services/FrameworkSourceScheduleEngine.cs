@@ -94,7 +94,8 @@ public static class FrameworkSourceScheduleEngine
             var bands = scenario.Bands.OrderBy(x => x.FromDays).ToArray();
             if (bands.Any(x => x.FromDays < 0 || x.ToDays < x.FromDays ||
                 x.LossRatePercent < 0m || x.LossRatePercent > 100m) ||
-                bands.Zip(bands.Skip(1), (a, b) => b.FromDays <= a.ToDays || b.FromDays != a.ToDays + 1).Any(x => x))
+                bands.Zip(bands.Skip(1), (a, b) => b.FromDays <= a.ToDays ||
+                    (a.ToDays != int.MaxValue && b.FromDays != a.ToDays + 1)).Any(x => x))
                 throw new InvalidOperationException($"ECL scenario '{scenario.Name}' contains invalid, overlapping or discontinuous ageing bands.");
             decimal loss = 0m;
             foreach (var receivable in receivables)
@@ -126,6 +127,8 @@ public static class FrameworkSourceScheduleEngine
         var liability = l.Opening + l.Additions + l.InterestAccretion + l.Remeasurements +
             l.ForeignExchangeMovement - l.Payments - l.Derecognitions;
         var rou = r.Opening + r.Additions + r.Remeasurements - r.Depreciation - r.Impairment - r.Disposals;
+        if (liability < 0m || rou < 0m)
+            throw new InvalidOperationException("Lease liability and right-of-use carrying amounts cannot be negative.");
         var liabilityDifference = Math.Round(liability - l.ClosingReported, 2, MidpointRounding.ToEven);
         var rouDifference = Math.Round(rou - r.ClosingReported, 2, MidpointRounding.ToEven);
         return new LeaseScheduleResult(liability, liabilityDifference, rou, rouDifference,
@@ -206,6 +209,8 @@ public static class FrameworkSourceScheduleEngine
             o.ActuarialLoss - o.ActuarialGain - o.BenefitsPaid + o.ForeignExchangeMovement;
         var assets = p.OpeningFairValue + p.EmployerContributions + p.EmployeeContributions + p.InterestIncome +
             p.RemeasurementGain - p.RemeasurementLoss - p.BenefitsPaid + p.ForeignExchangeMovement;
+        if (obligation < 0m || assets < 0m)
+            throw new InvalidOperationException("Actuarial obligation and plan-asset closing balances cannot be negative.");
         var obligationDifference = Math.Round(obligation - o.ClosingObligationReported, 2, MidpointRounding.ToEven);
         var assetDifference = Math.Round(assets - p.ClosingFairValueReported, 2, MidpointRounding.ToEven);
         return new ActuarialScheduleResult(obligation, obligationDifference, assets, assetDifference,
