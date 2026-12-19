@@ -1532,7 +1532,7 @@ namespace ApexERP.Application.Services
                                 originalJournal.Lines.All(line => validCommitmentJournalAccountIds.Contains(line.GlAccountId)) &&
                                 HasExactFundCentreInvoiceMovement(originalJournal, commitment.FundCentreId,
                                     invoice, originalAmount);
-                            var reversalValid = invoice.ReversalJournalEntryId.HasValue &&
+                            var reversalValid = originalValid && invoice.ReversalJournalEntryId.HasValue &&
                                 commitmentInvoiceJournals.TryGetValue(invoice.ReversalJournalEntryId.Value, out var reversalJournal) &&
                                 reversalJournal.CompanyId == companyId &&
                                 reversalJournal.Source == JournalSource.AP &&
