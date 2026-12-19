@@ -217,13 +217,18 @@ public sealed class GroupFinancialStatementPackService
         bool IsApplicableFrameworkTemplate(string code)
         {
             if (normalizedFramework == null) return true;
-            if (code.StartsWith("IFRS-SME", StringComparison.Ordinal)) return normalizedFramework == "IFRS_FOR_SME";
-            if (code.StartsWith("IFRS-", StringComparison.Ordinal) || code.StartsWith("IAS-", StringComparison.Ordinal))
+            if (code.StartsWith("GROUP-IFRS-SME", StringComparison.Ordinal) ||
+                code.StartsWith("IFRS-SME", StringComparison.Ordinal))
+                return normalizedFramework == "IFRS_FOR_SME";
+            if (code.StartsWith("GROUP-IFRS", StringComparison.Ordinal) ||
+                code.StartsWith("IFRS-", StringComparison.Ordinal) || code.StartsWith("IAS-", StringComparison.Ordinal))
                 return normalizedFramework == "IFRS";
             if (code.StartsWith("US-GAAP-", StringComparison.Ordinal) || code.StartsWith("GROUP-US-GAAP-", StringComparison.Ordinal))
                 return normalizedFramework == "US_GAAP";
+            if (code is "IPSAS-CASH-BASIS-PACK" or "GROUP-IPSAS-CASH-BASIS")
+                return normalizedFramework == "IPSAS_CASH";
             if (code.StartsWith("IPSAS-", StringComparison.Ordinal) || code.StartsWith("GROUP-IPSAS-", StringComparison.Ordinal))
-                return normalizedFramework is "IPSAS_ACCRUAL" or "IPSAS_CASH";
+                return normalizedFramework == "IPSAS_ACCRUAL";
             return true;
         }
         var entityTemplates = new (string Code, string Title, bool Required, string Applicability)[]
