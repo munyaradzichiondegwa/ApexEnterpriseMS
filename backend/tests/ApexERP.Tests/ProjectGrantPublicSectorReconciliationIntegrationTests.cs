@@ -326,6 +326,8 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         var tenantId = Guid.NewGuid(); var companyId = Guid.NewGuid(); var actorId = Guid.NewGuid();
         var donorId = Guid.NewGuid(); var grantId = Guid.NewGuid(); var supplierId = Guid.NewGuid();
         var apInvoiceId = Guid.NewGuid(); var apExpenseJournalId = Guid.NewGuid();
+        var reversalInvoiceId = Guid.NewGuid(); var originalReversalJournalId = Guid.NewGuid();
+        var reversalJournalId = Guid.NewGuid();
         var bankId = Guid.NewGuid(); var expenseId = Guid.NewGuid();
         var payableId = Guid.NewGuid(); var incomeId = Guid.NewGuid();
         var originalId = Guid.NewGuid(); var reversalId = Guid.NewGuid();
@@ -368,15 +370,24 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         };
         seed.JournalEntries.AddRange(
             MakeJournal("GRANT-RECEIPT", "GRANT-RECEIPT-001", JournalStatus.Posted, bankId, payableId, 100m),
-            MakeJournal("GRANT-RECOVERY", $"GRANT-RECOVERY-{grantId:N}-202601", JournalStatus.Posted, expenseId, incomeId, 5m),
-            MakeJournal("GRANT-ORIGINAL-REVERSAL", "GRANT-EXPENDITURE-REVERSAL", JournalStatus.Reversed,
-                expenseId, payableId, 10m));
+            MakeJournal("GRANT-RECOVERY", $"GRANT-RECOVERY-{grantId:N}-202601", JournalStatus.Posted, expenseId, incomeId, 5m));
         var apExpense = MakeJournal("GRANT-EXPENDITURE", $"AP:INV-GRANT-001:{apInvoiceId:D}",
             JournalStatus.Posted, expenseId, payableId, 50m);
         apExpense.Id = apExpenseJournalId;
         apExpense.Source = JournalSource.AP;
         seed.JournalEntries.Add(apExpense);
+        var original = MakeJournal("GRANT-ORIGINAL-REVERSAL",
+            $"AP:INV-GRANT-REV-001:{reversalInvoiceId:D}", JournalStatus.Reversed,
+            expenseId, payableId, 10m);
+        original.Id = originalReversalJournalId;
+        original.Source = JournalSource.AP;
+        seed.JournalEntries.Add(original);
+        var reversal = MakeJournal("GRANT-REVERSAL", "REVERSAL:AP:INV-GRANT-REV-001",
+            JournalStatus.Posted, payableId, expenseId, corruptReversal ? 9m : 10m, original.Id);
+        reversal.Id = reversalJournalId;
+        seed.JournalEntries.Add(reversal);
         if (!missingApInvoice)
+        {
             seed.ApInvoices.Add(new ApInvoice
             {
                 Id = apInvoiceId, CompanyId = companyId, SupplierId = supplierId,
@@ -385,9 +396,16 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
                 Subtotal = 50m, VatAmount = 0m, WhtAmount = 0m, Total = 50m, Outstanding = 50m,
                 Status = InvoiceStatus.Posted, JournalEntryId = apExpenseJournalId, GrantId = grantId
             });
-        var original = await seed.JournalEntries.SingleAsync(x => x.EntryNo == "GRANT-ORIGINAL-REVERSAL");
-        seed.JournalEntries.Add(MakeJournal("GRANT-REVERSAL", "GRANT-EXPENDITURE-REVERSAL",
-            JournalStatus.Posted, payableId, expenseId, corruptReversal ? 9m : 10m, original.Id));
+            seed.ApInvoices.Add(new ApInvoice
+            {
+                Id = reversalInvoiceId, CompanyId = companyId, SupplierId = supplierId,
+                InvoiceNo = "INV-GRANT-REV-001", InvoiceDate = new DateTime(2026, 1, 15),
+                DueDate = new DateTime(2026, 2, 14), Currency = "USD", ExchangeRate = 1m,
+                Subtotal = 10m, VatAmount = 0m, WhtAmount = 0m, Total = 10m, Outstanding = 0m,
+                Status = InvoiceStatus.Cancelled, JournalEntryId = originalReversalJournalId,
+                ReversalJournalEntryId = reversalJournalId, GrantId = grantId
+            });
+        }
         await seed.SaveChangesAsync();
         return (tenantId, companyId, actorId);
     }
