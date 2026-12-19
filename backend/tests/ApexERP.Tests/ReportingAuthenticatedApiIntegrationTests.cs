@@ -1067,7 +1067,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal("grant", multiBudgetDashboard.GetProperty("approvedGrantBudget").GetProperty("scope").GetString());
         Assert.Equal(100m, multiBudgetDashboard.GetProperty("approvedGrantBudget").GetProperty("totalBudget").GetDecimal());
         Assert.Equal(500m, multiBudgetDashboard.GetProperty("projectGlBridge").GetProperty("projectBudget").GetDecimal());
-        Assert.Equal(50m, multiBudgetDashboard.GetProperty("projectGlBridge").GetProperty("postedExpense").GetDecimal());
+        Assert.Equal(50m, multiBudgetDashboard.GetProperty("projectGlBridge").GetProperty("postedGlExpense").GetDecimal());
         Assert.True(multiBudgetDashboard.GetProperty("scenarioGrantBudgetComparison").GetProperty("isComparable").GetBoolean());
         Assert.Equal("grant", multiBudgetDashboard.GetProperty("scenarioGrantBudgetComparison").GetProperty("scope").GetString());
 
