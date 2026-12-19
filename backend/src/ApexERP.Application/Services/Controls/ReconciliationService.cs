@@ -324,14 +324,20 @@ namespace ApexERP.Application.Services
                         .Where(x => x.CompanyId == companyId && x.IsApproved && x.Date < endExclusive &&
                             projects.Contains(x.ProjectId))
                         .Select(x => new { x.Id, x.ProjectId, x.Date }).ToListAsync(ct);
-                    var allocatedReferences = await _db.JournalEntries.AsNoTracking()
-                        .Where(x => x.CompanyId == companyId && x.EntryDate < endExclusive &&
-                            (x.Status == JournalStatus.Posted || x.Status == JournalStatus.Reversed) &&
-                            x.Reference != null && x.Reference.StartsWith("PROJECT-LABOUR-"))
-                        .Select(x => x.Reference!).ToListAsync(ct);
-                    var allocatedSet = allocatedReferences.ToHashSet(StringComparer.Ordinal);
+                    var allocatedRows = await (from journal in _db.JournalEntries.AsNoTracking()
+                        join line in _db.JournalLines.AsNoTracking() on journal.Id equals line.JournalEntryId
+                        where journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            journal.Reference != null && journal.Reference.StartsWith("PROJECT-LABOUR-") &&
+                            line.ProjectId.HasValue
+                        select new { journal.Id, journal.Reference, line.ProjectId }).ToListAsync(ct);
+                    var allocationJournalCounts = allocatedRows
+                        .GroupBy(x => $"{x.ProjectId!.Value:N}|{x.Reference}", StringComparer.Ordinal)
+                        .ToDictionary(group => group.Key, group => group.Select(x => x.Id).Distinct().Count(),
+                            StringComparer.Ordinal);
                     var unallocatedTimesheets = approvedTimesheets.Count(x =>
-                        !allocatedSet.Contains($"PROJECT-LABOUR-{x.Id:N}"));
+                        !allocationJournalCounts.TryGetValue($"{x.ProjectId:N}|PROJECT-LABOUR-{x.Id:N}", out var count) ||
+                        count != 1);
                     var unpostedProjectActivity = await (from line in _db.JournalLines.AsNoTracking()
                         join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
                         where line.ProjectId.HasValue && projects.Contains(line.ProjectId.Value) &&
