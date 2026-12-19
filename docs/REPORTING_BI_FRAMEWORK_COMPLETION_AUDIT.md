@@ -960,3 +960,11 @@ These are bounded improvements, not completion of all tax/payroll/project/grant/
 - Group note presentation totals continue to preserve source-company translated detail and rate evidence.
 
 The new tests and query changes require exact-head backend/PostgreSQL, frontend and migration/hardening verification. These changes do not close remaining source-to-ledger bridge, framework disclosure, consolidation elimination or management analytics scope.
+
+
+## Cross-entity presentation and source-to-ledger acceptance — 19 December 2026
+
+- Consolidated PPE additions are now explicitly tested across two legal entities sharing the same disclosure caption: the group row must sum both translated amounts and report two contributing entities, while company-level movement rows remain distinct by source asset ID.
+- Payroll statutory exact reversal and project labour exact reversal both have negative acceptance for a source-currency mismatch despite matching nominal amounts.
+- Management analytics adds monthly GL account drilldown, including journal and line counts, and reconciles each month back to the revenue/expense series.
+- Latest test additions are pending exact-head verification. Remaining tax/payroll, project/WIP, grant and public-sector bridge coverage, full framework disclosure, elimination exceptions and BI drilldowns remain in scope.
