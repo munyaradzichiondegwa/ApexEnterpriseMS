@@ -100,7 +100,10 @@ public sealed class GroupFinancialStatementSnapshotService
         var row = await _db.CompanySettings.AsNoTracking().FirstOrDefaultAsync(
             x => x.CompanyId == rootCompanyId && x.Key == SnapshotSettingsPrefix + normalizedHash, ct);
         if (row == null) return null;
-        return DeserializeAndVerify(row.Value, rootCompanyId);
+        var snapshot = DeserializeAndVerify(row.Value, rootCompanyId);
+        if (!string.Equals(snapshot.SnapshotHash, normalizedHash, StringComparison.Ordinal))
+            throw new InvalidOperationException("A stored group statement snapshot failed its key-integrity check.");
+        return snapshot;
     }
 
     private static GroupFinancialStatementReportSnapshot DeserializeAndVerify(string json, Guid rootCompanyId)
