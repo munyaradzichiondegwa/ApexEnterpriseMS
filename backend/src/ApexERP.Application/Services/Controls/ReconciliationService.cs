@@ -429,6 +429,9 @@ namespace ApexERP.Application.Services
                         .Select(x => x.Id).ToListAsync(ct);
                     var unreconciledWipWorkOrders = 0;
                     var wipReconciliationExceptions = new List<string>();
+                    if (!configuredWipAccountValid)
+                        wipReconciliationExceptions.Add(
+                            "Project labour/WIP configuration exception: configure an active, postable, same-company WIP asset account.");
                     if (projectWorkOrderIds.Count > 0)
                     {
                         if (_manufacturing == null)
@@ -440,12 +443,27 @@ namespace ApexERP.Application.Services
                         {
                             foreach (var workOrderId in projectWorkOrderIds)
                             {
-                                var wip = await _manufacturing.GetWipReconciliationAsync(companyId, workOrderId, ct);
-                                if (!wip.Reconciled)
+                                try
                                 {
+                                    var wip = await _manufacturing.GetWipReconciliationAsync(companyId, workOrderId, ct);
+                                    if (!wip.Reconciled)
+                                    {
+                                        unreconciledWipWorkOrders++;
+                                        wipReconciliationExceptions.AddRange(wip.Exceptions.Select(issue =>
+                                            $"{wip.WorkOrderNumber}: {issue}"));
+                                    }
+                                }
+                                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                                {
+                                    throw;
+                                }
+                                catch (InvalidOperationException exception)
+                                {
+                                    // A malformed work order or missing operational configuration is
+                                    // reconciliation evidence, not a reason to abort the entire report.
                                     unreconciledWipWorkOrders++;
-                                    wipReconciliationExceptions.AddRange(wip.Exceptions.Select(issue =>
-                                        $"{wip.WorkOrderNumber}: {issue}"));
+                                    wipReconciliationExceptions.Add(
+                                        $"Work order {workOrderId:D}: WIP validation could not complete: {exception.Message}");
                                 }
                             }
                         }
@@ -465,12 +483,10 @@ namespace ApexERP.Application.Services
                     if (invalidProjectAttribution)
                         basis += " Project journal attribution does not resolve to a project owned by this company.";
                     if (unreconciledWipWorkOrders > 0)
-                    {
                         basis += $" {unreconciledWipWorkOrders} project work order(s) have unverified or unreconciled material, labour, overhead and finished-goods WIP roll-forwards.";
-                        if (wipReconciliationExceptions.Count > 0)
-                            basis += " Recorded WIP exceptions: " +
-                                string.Join(" | ", wipReconciliationExceptions.Take(12));
-                    }
+                    if (wipReconciliationExceptions.Count > 0)
+                        basis += " Recorded WIP/configuration exceptions: " +
+                            string.Join(" | ", wipReconciliationExceptions.Take(12));
                     break;
                 }
                 case "Grant":
