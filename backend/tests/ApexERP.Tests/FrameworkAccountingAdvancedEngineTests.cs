@@ -525,7 +525,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         }).ToArray();
         var lineRestatement = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31),
             input with { ComparativeLines = restatedLines });
-        Assert.True(lineRestatement.Complete);
+        Assert.True(lineRestatement.Complete, string.Join("; ", lineRestatement.Exceptions));
         Assert.Contains("AmountDifference", lineRestatement.DisclosureScheduleJson);
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31),
@@ -969,7 +969,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(150m, result.EquityAdjustment);
         Assert.Equal(50m, result.RecognisedAmount);
-        Assert.True(result.Complete);
+        Assert.True(result.Complete, string.Join("; ", result.Exceptions));
         Assert.Contains("openingEquityReconciliation", result.DisclosureScheduleJson);
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
@@ -1319,7 +1319,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                 new Ifrs18OperatingExpenseLine("EMPLOYEE-BENEFITS", "nature", 200m, "NATURE-EMPLOYEE-2026", true),
                 new Ifrs18OperatingExpenseLine("DEPRECIATION", "nature", 100m, "NATURE-DEPRECIATION-2026", true)
             } });
-        Assert.True(complete.Complete);
+        Assert.True(complete.Complete, string.Join("; ", complete.Exceptions));
     }
 
     [Fact]
