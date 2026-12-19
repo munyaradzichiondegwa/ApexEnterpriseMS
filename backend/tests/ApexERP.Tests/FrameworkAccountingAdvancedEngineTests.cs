@@ -755,6 +755,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Contains("openingEquityReconciliation", result.DisclosureScheduleJson);
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+                input with { RequirementAssessments = input.RequirementAssessments!.Take(3).ToArray() }));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
                 input with { NewFrameworkOpeningEquity = 1200m }));
     }
 
