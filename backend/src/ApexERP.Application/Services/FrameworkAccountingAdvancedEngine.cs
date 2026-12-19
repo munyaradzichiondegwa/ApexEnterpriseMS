@@ -191,7 +191,8 @@ public sealed record AccountingPolicyTransitionInput(
     IReadOnlyList<AccountingPolicyElection>? PolicyElections = null,
     DateTime? EarliestPracticableApplicationDate = null,
     string? ImpracticabilityReason = null,
-    string? ImpracticabilityEvidenceReference = null);
+    string? ImpracticabilityEvidenceReference = null,
+    bool AccountingPoliciesDisclosureComplete = false);
 
 public sealed record Ifrs18MainBusinessActivityDeclaration(
     string ActivityType, bool IsMainBusinessActivity, DateTime EffectiveFrom, DateTime? EffectiveTo,
@@ -1357,7 +1358,7 @@ public static class FrameworkAccountingAdvancedEngine
             string.IsNullOrWhiteSpace(x.RevenueTransitionDisclosureEvidenceReference))
             throw new InvalidOperationException("Section 23 requires an approved retrospective or prospective transition election and complete contract-level transition disclosure evidence.");
         var revenueContracts = x.RevenueContractsInProgress ?? Array.Empty<SmeRevenueContractTransition>();
-        using var smeTransitionParameters = JsonDocument.Parse(rule.TreatmentParametersJson);
+        using var smeTransitionParameters = JsonDocument.Parse(rule.TreatmentParametersJson ?? "{}");
         if (!smeTransitionParameters.RootElement.TryGetProperty("requiredTransitionRequirementCodes", out var smeRequiredCodesElement) ||
             smeRequiredCodesElement.ValueKind != JsonValueKind.Array)
             throw new InvalidOperationException("The approved SME third-edition transition policy must contain a versioned requiredTransitionRequirementCodes matrix.");
