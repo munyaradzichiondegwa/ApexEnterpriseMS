@@ -145,6 +145,7 @@ public sealed class BudgetPerformanceReportingService
         var actuals = await _db.JournalEntries.AsNoTracking()
             .Where(j => j.CompanyId == companyId &&
                 (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed) &&
+                j.Source != JournalSource.YearEnd &&
                 j.EntryDate >= start && j.EntryDate < endExclusive)
             .SelectMany(j => j.Lines)
             .Where(line => line.GrantId == grantId)
