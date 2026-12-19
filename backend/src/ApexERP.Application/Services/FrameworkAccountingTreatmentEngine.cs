@@ -14,6 +14,9 @@ public sealed record EmployeeBenefitPlanAssetClass(
     string AssetClass, decimal FairValue, string ValuationBasis, string EvidenceReference);
 public sealed record EmployeeBenefitProjectedBenefitCashFlow(
     DateTime PaymentDate, decimal ExpectedBenefitPayment, decimal DiscountRate, string EvidenceReference);
+public sealed record EmployeeBenefitNetPositionMovement(
+    DateTime MovementDate, decimal EmployerContribution, decimal ObligationBenefitsPaid,
+    decimal PlanAssetBenefitsPaid, string EvidenceReference);
 
 public sealed record FrameworkAccountingEngineInput(
     decimal Cost,
@@ -162,7 +165,9 @@ public sealed record FrameworkAccountingEngineInput(
     string? EmployeeBenefitCapitalisationEvidenceReference = null,
     decimal? EmployeeBenefitOpeningAssetCeiling = null,
     decimal? EmployeeBenefitAssetCeilingRemeasurement = null,
-    string? EmployeeBenefitAssetCeilingEvidenceReference = null);
+    string? EmployeeBenefitAssetCeilingEvidenceReference = null,
+    DateTime EmployeeBenefitReportingPeriodStart = default,
+    IReadOnlyList<EmployeeBenefitNetPositionMovement>? EmployeeBenefitNetPositionMovements = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -908,8 +913,38 @@ public static class FrameworkAccountingTreatmentEngine
                     Math.Round(planAssetRollforward, scale, MidpointRounding.AwayFromZero) !=
                     Math.Round(input.EmployeeBenefitPlanAssets.Value, scale, MidpointRounding.AwayFromZero))
                     throw new InvalidOperationException("The actuarial defined-benefit obligation and plan-asset roll-forwards do not reconcile to their independently valued closing balances.");
-                var expectedInterestCost = Math.Round(input.EmployeeBenefitOpeningObligation.Value *
-                    input.EmployeeBenefitDiscountRate, scale, MidpointRounding.AwayFromZero);
+                if (input.EmployeeBenefitReportingPeriodStart == default ||
+                    input.EmployeeBenefitReportingPeriodStart.Date >= date.Date)
+                    throw new InvalidOperationException("Defined-benefit interest calculations require an explicit reporting-period start date before the reporting date.");
+                var reportingPeriodDays = (date.Date - input.EmployeeBenefitReportingPeriodStart.Date).TotalDays;
+                var netPositionMovements = input.EmployeeBenefitNetPositionMovements ??
+                    Array.Empty<EmployeeBenefitNetPositionMovement>();
+                if (netPositionMovements.Any(movement => movement.MovementDate.Date < input.EmployeeBenefitReportingPeriodStart.Date ||
+                    movement.MovementDate.Date > date.Date || movement.EmployerContribution < 0m ||
+                    movement.ObligationBenefitsPaid < 0m || movement.PlanAssetBenefitsPaid < 0m ||
+                    string.IsNullOrWhiteSpace(movement.EvidenceReference)) ||
+                    netPositionMovements.GroupBy(movement => movement.EvidenceReference, StringComparer.Ordinal)
+                        .Any(group => group.Count() > 1) ||
+                    Math.Round(netPositionMovements.Sum(movement => movement.EmployerContribution), scale,
+                        MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitEmployerContributions.Value, scale,
+                        MidpointRounding.AwayFromZero) ||
+                    Math.Round(netPositionMovements.Sum(movement => movement.ObligationBenefitsPaid), scale,
+                        MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitObligationBenefitsPaid.Value, scale,
+                        MidpointRounding.AwayFromZero) ||
+                    Math.Round(netPositionMovements.Sum(movement => movement.PlanAssetBenefitsPaid), scale,
+                        MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitPlanAssetBenefitsPaid.Value, scale,
+                        MidpointRounding.AwayFromZero))
+                    throw new InvalidOperationException("Dated employee-benefit contributions and benefit payments must reconcile exactly to the obligation and plan-asset roll-forward totals.");
+                decimal RemainingPeriodFraction(DateTime movementDate) =>
+                    (date.Date - movementDate.Date).TotalDays / reportingPeriodDays;
+                var weightedObligationBenefitsPaid = netPositionMovements.Sum(movement =>
+                    movement.ObligationBenefitsPaid * (decimal)RemainingPeriodFraction(movement.MovementDate));
+                var weightedPlanAssetMovements = netPositionMovements.Sum(movement =>
+                    (movement.EmployerContribution - movement.PlanAssetBenefitsPaid) *
+                    (decimal)RemainingPeriodFraction(movement.MovementDate));
+                var expectedInterestCost = Math.Round((input.EmployeeBenefitOpeningObligation.Value -
+                    weightedObligationBenefitsPaid) * input.EmployeeBenefitDiscountRate,
+                    scale, MidpointRounding.AwayFromZero);
                 if (Math.Round(input.EmployeeBenefitInterestCost.Value, scale, MidpointRounding.AwayFromZero) != expectedInterestCost)
                     throw new InvalidOperationException("Defined-benefit interest cost must reconcile to the opening obligation and the approved discount rate for the reporting period.");
                 decimal? expectedPlanAssetInterest;
@@ -919,13 +954,15 @@ public static class FrameworkAccountingTreatmentEngine
                         input.EmployeeBenefitExpectedReturnRate.Value < 0m ||
                         string.IsNullOrWhiteSpace(input.EmployeeBenefitExpectedReturnRateEvidenceReference))
                         throw new InvalidOperationException("US GAAP expected return on plan assets requires a supported, evidenced expected-return assumption.");
-                    expectedPlanAssetInterest = Math.Round(input.EmployeeBenefitOpeningPlanAssets.Value *
-                        input.EmployeeBenefitExpectedReturnRate.Value, scale, MidpointRounding.AwayFromZero);
+                    expectedPlanAssetInterest = Math.Round((input.EmployeeBenefitOpeningPlanAssets.Value +
+                        weightedPlanAssetMovements) * input.EmployeeBenefitExpectedReturnRate.Value,
+                        scale, MidpointRounding.AwayFromZero);
                 }
                 else
                 {
-                    expectedPlanAssetInterest = Math.Round(input.EmployeeBenefitOpeningPlanAssets.Value *
-                        input.EmployeeBenefitDiscountRate, scale, MidpointRounding.AwayFromZero);
+                    expectedPlanAssetInterest = Math.Round((input.EmployeeBenefitOpeningPlanAssets.Value +
+                        weightedPlanAssetMovements) * input.EmployeeBenefitDiscountRate,
+                        scale, MidpointRounding.AwayFromZero);
                 }
                 var expectedPlanAssetInterestAmount = rule.FrameworkCode == "US_GAAP"
                     ? input.EmployeeBenefitExpectedReturnOnPlanAssets
@@ -949,24 +986,35 @@ public static class FrameworkAccountingTreatmentEngine
                         throw new InvalidOperationException("IFRS/SME/IPSAS net interest requires separately evidenced opening obligation, plan-asset and asset-ceiling interest components.");
                     var openingNetPosition = input.EmployeeBenefitOpeningObligation.Value -
                         input.EmployeeBenefitOpeningPlanAssets.Value;
-                    var openingRecognisedNetPosition = openingNetPosition;
-                    if (openingNetPosition < 0m)
+                    decimal ApplyOpeningAssetCeiling(decimal netPosition)
                     {
+                        if (netPosition >= 0m) return netPosition;
                         if (!input.EmployeeBenefitOpeningAssetCeiling.HasValue ||
                             input.EmployeeBenefitOpeningAssetCeiling.Value < 0m ||
                             string.IsNullOrWhiteSpace(input.EmployeeBenefitAssetCeilingEvidenceReference))
-                            throw new InvalidOperationException("An opening defined-benefit surplus requires an evidenced opening asset ceiling to calculate net interest.");
-                        openingRecognisedNetPosition = -Math.Min(-openingNetPosition,
-                            input.EmployeeBenefitOpeningAssetCeiling.Value);
+                            throw new InvalidOperationException("An opening or movement-created defined-benefit surplus requires an evidenced opening asset ceiling to calculate net interest.");
+                        return -Math.Min(-netPosition, input.EmployeeBenefitOpeningAssetCeiling.Value);
                     }
+                    var expectedNetInterest = ApplyOpeningAssetCeiling(openingNetPosition) *
+                        input.EmployeeBenefitDiscountRate;
+                    var runningNetPosition = openingNetPosition;
+                    foreach (var movement in netPositionMovements.OrderBy(movement => movement.MovementDate))
+                    {
+                        var beforeMovement = ApplyOpeningAssetCeiling(runningNetPosition);
+                        runningNetPosition += -movement.EmployerContribution -
+                            movement.ObligationBenefitsPaid + movement.PlanAssetBenefitsPaid;
+                        var afterMovement = ApplyOpeningAssetCeiling(runningNetPosition);
+                        expectedNetInterest += (afterMovement - beforeMovement) *
+                            input.EmployeeBenefitDiscountRate * (decimal)RemainingPeriodFraction(movement.MovementDate);
+                    }
+                    expectedNetInterest = Math.Round(expectedNetInterest, scale, MidpointRounding.AwayFromZero);
                     if (input.EmployeeBenefitAssetCeiling.HasValue &&
                         (!input.EmployeeBenefitAssetCeilingRemeasurement.HasValue ||
                          string.IsNullOrWhiteSpace(input.EmployeeBenefitAssetCeilingEvidenceReference)))
                         throw new InvalidOperationException("A closing asset-ceiling restriction requires a separately evidenced asset-ceiling remeasurement.");
-                    assetCeilingInterest = Math.Round((openingRecognisedNetPosition - openingNetPosition) *
-                        input.EmployeeBenefitDiscountRate, scale, MidpointRounding.AwayFromZero);
-                    var expectedNetInterest = Math.Round(openingRecognisedNetPosition *
-                        input.EmployeeBenefitDiscountRate, scale, MidpointRounding.AwayFromZero);
+                    assetCeilingInterest = Math.Round(expectedNetInterest -
+                        (input.EmployeeBenefitInterestCost.Value - input.EmployeeBenefitPlanAssetInterestIncome!.Value),
+                        scale, MidpointRounding.AwayFromZero);
                     if (Math.Round(input.EmployeeBenefitInterestCost.Value -
                         input.EmployeeBenefitPlanAssetInterestIncome.Value + assetCeilingInterest,
                         scale, MidpointRounding.AwayFromZero) != expectedNetInterest ||
@@ -1101,6 +1149,8 @@ public static class FrameworkAccountingTreatmentEngine
                         assetCeilingInterest, input.EmployeeBenefitOpeningAssetCeiling,
                         input.EmployeeBenefitAssetCeilingRemeasurement,
                         input.EmployeeBenefitAssetCeilingEvidenceReference,
+                        reportingPeriodStart = input.EmployeeBenefitReportingPeriodStart,
+                        netPositionMovements, weightedObligationBenefitsPaid, weightedPlanAssetMovements,
                         capitalisedAmount = input.EmployeeBenefitCapitalisedAmount,
                         capitalisationTarget = input.EmployeeBenefitCapitalisationTarget,
                         capitalisationEvidenceReference = input.EmployeeBenefitCapitalisationEvidenceReference,
