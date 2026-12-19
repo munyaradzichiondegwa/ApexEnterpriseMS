@@ -1086,4 +1086,75 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Equal(-500m, result.CarryingAmount);
     }
 
+    [Fact]
+    public void IPSAS_cash_basis_pack_reconciles_cash_comparatives_budget_and_required_notes()
+    {
+        var rule = Policy("IPSAS_CASH", "cash-flows", "ipsas_cash.cash-basis.cash-flow-statement");
+        var statement = "statement-of-cash-receipts-and-payments";
+        var budgetStatement = "statement-of-comparison-of-budget-and-actual-amounts";
+        var lines = new[]
+        {
+            new StatementLineInput(statement, "OPENING_CASH_BALANCE", 100m, true, true, "IPSAS-CASH-SOURCE"),
+            new StatementLineInput(statement, "CASH_RECEIPTS", 100m, true, true, "IPSAS-CASH-SOURCE"),
+            new StatementLineInput(statement, "CASH_PAYMENTS", 50m, true, true, "IPSAS-CASH-SOURCE"),
+            new StatementLineInput(statement, "NET_CASH_MOVEMENT", 50m, true, true, "IPSAS-CASH-SOURCE"),
+            new StatementLineInput(statement, "CLOSING_CASH_BALANCE", 150m, true, true, "IPSAS-CASH-SOURCE"),
+            new StatementLineInput(statement, "THIRD_PARTY_PAYMENTS_RECEIPTS", 20m, true, true, "IPSAS-CASH-SOURCE"),
+            new StatementLineInput(statement, "THIRD_PARTY_PAYMENTS_PAYMENTS", 20m, true, true, "IPSAS-CASH-SOURCE"),
+            new StatementLineInput(statement, "EXTERNAL_ASSISTANCE_RECEIPTS", 50m, true, true, "IPSAS-CASH-SOURCE"),
+            new StatementLineInput(statement, "CONTROLLED_ENTITY_CASH_RECEIPTS", 40m, true, true, "IPSAS-CASH-SOURCE"),
+            new StatementLineInput(statement, "CONTROLLED_ENTITY_CASH_PAYMENTS", 30m, true, true, "IPSAS-CASH-SOURCE"),
+            new StatementLineInput(budgetStatement, "TOTAL_FINAL_BUDGET", 120m, true, true, "IPSAS-CASH-SOURCE"),
+            new StatementLineInput(budgetStatement, "TOTAL_ACTUAL", 100m, true, true, "IPSAS-CASH-SOURCE")
+        };
+        var comparative = new[]
+        {
+            new ComparativeStatementLineInput(statement, "OPENING_CASH_BALANCE", 80m, true, true, "IPSAS-CASH-COMP"),
+            new ComparativeStatementLineInput(statement, "CASH_RECEIPTS", 70m, true, true, "IPSAS-CASH-COMP"),
+            new ComparativeStatementLineInput(statement, "CASH_PAYMENTS", 50m, true, true, "IPSAS-CASH-COMP"),
+            new ComparativeStatementLineInput(statement, "NET_CASH_MOVEMENT", 20m, true, true, "IPSAS-CASH-COMP"),
+            new ComparativeStatementLineInput(statement, "CLOSING_CASH_BALANCE", 100m, true, true, "IPSAS-CASH-COMP"),
+            new ComparativeStatementLineInput(statement, "THIRD_PARTY_PAYMENTS_RECEIPTS", 10m, true, true, "IPSAS-CASH-COMP"),
+            new ComparativeStatementLineInput(statement, "THIRD_PARTY_PAYMENTS_PAYMENTS", 10m, true, true, "IPSAS-CASH-COMP"),
+            new ComparativeStatementLineInput(statement, "EXTERNAL_ASSISTANCE_RECEIPTS", 20m, true, true, "IPSAS-CASH-COMP"),
+            new ComparativeStatementLineInput(statement, "CONTROLLED_ENTITY_CASH_RECEIPTS", 30m, true, true, "IPSAS-CASH-COMP"),
+            new ComparativeStatementLineInput(statement, "CONTROLLED_ENTITY_CASH_PAYMENTS", 25m, true, true, "IPSAS-CASH-COMP")
+        };
+        var budget = new[] { new PublicSectorBudgetComparisonLine("VOTE-01", 100m, 120m, 100m,
+            false, "", "APPROVED-CASH-BUDGET-2026", "cash-basis", "ENTITY-01", "FY-2026") };
+        var preparer = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        var disclosureCodes = new[]
+        {
+            "cash-basis-accounting-policies", "cash-basis-cash-balances",
+            "cash-basis-controlled-entities", "cash-basis-third-party-payments",
+            "cash-basis-external-assistance", "cash-basis-budget-comparison",
+            "cash-basis-restrictions-and-commitments"
+        };
+        var disclosureEvidence = disclosureCodes.Select(code => new FrameworkDisclosureEvidence(
+            code, "prepared", $"EVIDENCE-{code}", "Reviewed cash-basis disclosure schedule.",
+            preparer, reviewer, new DateTime(2026, 12, 30), new DateTime(2026, 12, 31),
+            new DateTime(2026, 1, 1), new DateTime(2026, 12, 31),
+            "{\"schedule\":\"complete\"}", $"SOURCE-{code}", true, true, false, true, true)).ToArray();
+        var input = new IpsasCashBasisStatementPackInput(
+            new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), "USD", lines,
+            100m, 100m, 50m, 150m, true, "CASH-RECON-2026",
+            true, true, budget,
+            new[] { new IpsasCashBasisThirdPartyPaymentLine("TP-001", "Treasury", "Hospital", "Supplier payment on behalf", 20m, "TP-EVIDENCE-001", true) },
+            new[] { new IpsasCashBasisExternalAssistanceLine("Donor A", "Grant", 50m, new DateTime(2026, 6, 30), "ASSISTANCE-EVIDENCE-001", true) },
+            new[] { new IpsasCashBasisControlledEntityLine("ENTITY-01", "Controlled Entity", "Control through governing board", true, 40m, 30m, "CONTROL-EVIDENCE-001") },
+            true, true, true, true, "IPSAS-CASH-SOURCE", "IPSAS-CASH-APPROVAL",
+            preparer, reviewer, approver, disclosureEvidence,
+            new DateTime(2025, 1, 1), new DateTime(2025, 12, 31), comparative, "IPSAS-CASH-COMP");
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.True(result.Complete);
+        Assert.Equal(50m, result.RecognisedAmount);
+        Assert.Contains("Cash Basis IPSAS", result.DisclosureScheduleJson);
+
+        var invalid = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+            input with { CashBalancesReconciled = false });
+        Assert.False(invalid.Complete);
+    }
+
 }
