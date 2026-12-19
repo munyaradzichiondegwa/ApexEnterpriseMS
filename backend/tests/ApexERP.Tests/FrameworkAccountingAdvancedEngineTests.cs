@@ -361,7 +361,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var input = new AccountingPolicyTransitionInput("change-policy", "New standard requires retrospective application.",
             true, false, true, false, 1000m, 1150m, 200m, 225m, 250m, 260m,
             "IAS8-PREVIOUS", "IFRS-NEW", new DateTime(2026, 1, 1), "POLICY-MEMO-1",
-            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            AccountingPoliciesDisclosureComplete: true);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(150m, result.EquityAdjustment);
         Assert.Equal(25m, result.RecognisedAmount);
@@ -445,7 +446,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
             EarliestPracticableApplicationDate: new DateTime(2026, 7, 1),
             ImpracticabilityReason: "Source records for the comparative period are irretrievable after documented recovery attempts.",
-            ImpracticabilityEvidenceReference: "ARCHIVE-RECOVERY-REPORT-2026");
+            ImpracticabilityEvidenceReference: "ARCHIVE-RECOVERY-REPORT-2026",
+            AccountingPoliciesDisclosureComplete: true);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.True(result.Complete);
         Assert.Equal(20m, result.RecognisedAmount);
@@ -958,7 +960,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             false, true, true, false, 1000m, 1020m, 200m, 205m, 250m, 255m,
             "IAS16-COST", "IAS16-REVALUATION", new DateTime(2026, 1, 1),
             "POLICY-ELECTION-MEMO", preparer, reviewer, approver,
-            new[] { election });
+            PolicyElections: new[] { election }, AccountingPoliciesDisclosureComplete: true);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.True(result.Complete);
         Assert.Contains("PPE-MEASUREMENT", result.DisclosureScheduleJson);
