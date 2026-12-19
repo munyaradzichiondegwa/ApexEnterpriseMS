@@ -496,6 +496,14 @@ namespace ApexERP.Application.Services
                             journal.Lines.Any(line => line.GrantId.HasValue &&
                                 grants.Contains(line.GrantId.Value)))
                         .ToListAsync(ct);
+                    var grantApJournalIds = grantJournals.Where(journal => journal.Source == JournalSource.AP)
+                        .Select(journal => journal.Id).ToList();
+                    var grantApInvoices = grantApJournalIds.Count == 0
+                        ? new List<ApInvoice>()
+                        : await _db.ApInvoices.AsNoTracking().Where(invoice =>
+                            invoice.CompanyId == companyId && invoice.JournalEntryId.HasValue &&
+                            grantApJournalIds.Contains(invoice.JournalEntryId.Value))
+                            .ToListAsync(ct);
                     var grantAccountIds = grantJournals.SelectMany(journal => journal.Lines)
                         .Where(line => line.GrantId.HasValue).Select(line => line.GlAccountId)
                         .Distinct().ToList();
@@ -518,6 +526,38 @@ namespace ApexERP.Application.Services
                         {
                             invalidGrantSourceJournals = true;
                             continue;
+                        }
+
+                        if (journal.Source == JournalSource.AP)
+                        {
+                            var linkedInvoices = grantApInvoices.Where(invoice =>
+                                invoice.JournalEntryId == journal.Id && invoice.GrantId.HasValue &&
+                                grantJournalLines.Any(line => line.GrantId == invoice.GrantId.Value)).ToList();
+                            if (linkedInvoices.Count != 1)
+                                invalidGrantSourceJournals = true;
+                            else
+                            {
+                                var invoice = linkedInvoices[0];
+                                var expectedInvoiceStatus = journal.Status == JournalStatus.Reversed
+                                    ? invoice.Status == InvoiceStatus.Cancelled
+                                    : invoice.Status is InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid;
+                                var taggedExpense = grantJournalLines.Where(line =>
+                                    line.GrantId == invoice.GrantId &&
+                                    grantAccounts.TryGetValue(line.GlAccountId, out var account) &&
+                                    account.Type == GlAccountType.Expense)
+                                    .Sum(line => line.BaseDebit - line.BaseCredit);
+                                if (!expectedInvoiceStatus ||
+                                    Math.Abs(taggedExpense - invoice.Subtotal * invoice.ExchangeRate) > Tolerance)
+                                    invalidGrantSourceJournals = true;
+                                if (journal.Status == JournalStatus.Reversed)
+                                {
+                                    var reversal = grantJournals.SingleOrDefault(candidate =>
+                                        candidate.ReversalOfId == journal.Id &&
+                                        candidate.Status == JournalStatus.Posted);
+                                    if (reversal == null || invoice.ReversalJournalEntryId != reversal.Id)
+                                        invalidGrantSourceJournals = true;
+                                }
+                            }
                         }
 
                         foreach (var grantGroup in grantJournalLines.GroupBy(line => line.GrantId!.Value))
