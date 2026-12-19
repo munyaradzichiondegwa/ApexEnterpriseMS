@@ -1734,7 +1734,7 @@ namespace ApexERP.Application.Services
                             ComponentId = component.Id, component.InvoiceKind, component.InvoiceId, component.TaxAccountMappingId,
                             component.MappingVersionNumber, component.TaxCodeId, component.TaxType,
                             component.GlAccountId, component.JournalEntryId, component.JournalLineId,
-                            JournalDate = journal.EntryDate
+                            component.Amount, JournalDate = journal.EntryDate
                         }).ToListAsync(ct);
                     // An inner join alone would silently drop an immutable component whose
                     // journal or exact journal-line link is missing. Compare every component
