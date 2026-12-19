@@ -1060,3 +1060,6 @@ The following implementation and acceptance changes were added to the Reporting 
 - Tax source-to-ledger reconciliation now includes evidenced AR credit-note VAT and effective-date-aware exact reversals; the integration test covers manual control-account offsets and historical balances before/after reversal.
 
 **Verification boundary:** these changes are implementation and acceptance additions, not yet accepted as passed. Exact-head backend/PostgreSQL, frontend/browser and migration/hardening CI must pass. Cross-jurisdiction group policy harmonisation, group policy exception approval, complete source-derived framework disclosure schedules, approved-budget-constrained multi-dimensional scenarios and independent accounting validation remain open. No compliance certification, merge or deployment is claimed.
+
+
+- Group qualitative disclosure checklist now scopes IFRS, IFRS for SMEs, US GAAP, IPSAS accrual and IPSAS cash-basis templates to the selected framework instead of treating every other framework's disclosures as pending applicability work. Generic entity and group disclosures remain in scope; framework-specific applicability is not inferred from company names or charts of accounts. Integration acceptance asserts IFRS inclusion and excludes unrelated IPSAS, US GAAP and SME templates.
