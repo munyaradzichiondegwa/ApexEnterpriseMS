@@ -40,6 +40,11 @@ namespace ApexERP.API.Controllers
     public sealed record CreateIfrs18ExpenseDisclosureSnapshotRequest(DateTime CompareFrom, DateTime CompareTo, DateTime CurrentFrom, DateTime CurrentTo);
     public sealed record CreateFinancialStatementSnapshotRequest(DateTime From, DateTime To);
     public sealed record ReportIssuanceDecisionRequest(string Note);
+    public sealed record ReturnGroupPolicyDifferenceRequest(string Reason);
+    public sealed record ResubmitGroupPolicyDifferenceRequest(
+        string RevisedAssessment, string RevisedAction, IReadOnlyList<string> RemediationEvidence,
+        DateTime RevisedDueDate);
+    public sealed record ResolveGroupPolicyDifferenceRequest(IReadOnlyList<string> ResolutionEvidence);
 
 
     public sealed record ApproveManagementPerformanceMeasureRequest(
@@ -814,6 +819,67 @@ namespace ApexERP.API.Controllers
             {
                 return BadRequest(new { error = ex.Message });
             }
+        }
+
+        [HttpGet("group/accounting-policy-differences")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> ListGroupAccountingPolicyDifferences(CancellationToken ct) =>
+            Ok(await _frameworkAccountingRules.ListGroupPolicyDifferenceCasesAsync(CompanyId, ct));
+
+        [HttpPost("group/accounting-policy-differences")]
+        [HasPermission(Permissions.ReportsAccountingPoliciesManage)]
+        public async Task<IActionResult> CreateGroupAccountingPolicyDifference(
+            [FromBody] GroupPolicyDifferenceDraftRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _frameworkAccountingRules.CreateGroupPolicyDifferenceCaseAsync(CompanyId, UserId, request, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("group/accounting-policy-differences/{caseId:guid}/review")]
+        [HasPermission(Permissions.ReportsAccountingPoliciesReview)]
+        public async Task<IActionResult> ReviewGroupAccountingPolicyDifference(Guid caseId, CancellationToken ct)
+        {
+            try { return Ok(await _frameworkAccountingRules.ReviewGroupPolicyDifferenceCaseAsync(CompanyId, caseId, UserId, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("group/accounting-policy-differences/{caseId:guid}/return-for-remediation")]
+        [HasPermission(Permissions.ReportsAccountingPoliciesReview)]
+        public async Task<IActionResult> ReturnGroupAccountingPolicyDifference(
+            Guid caseId, [FromBody] ReturnGroupPolicyDifferenceRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _frameworkAccountingRules.ReturnGroupPolicyDifferenceCaseForRemediationAsync(
+                CompanyId, caseId, UserId, request.Reason, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("group/accounting-policy-differences/{caseId:guid}/resubmit")]
+        [HasPermission(Permissions.ReportsAccountingPoliciesManage)]
+        public async Task<IActionResult> ResubmitGroupAccountingPolicyDifference(
+            Guid caseId, [FromBody] ResubmitGroupPolicyDifferenceRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _frameworkAccountingRules.ResubmitGroupPolicyDifferenceCaseAsync(
+                CompanyId, caseId, UserId, request.RevisedAssessment, request.RevisedAction,
+                request.RemediationEvidence, request.RevisedDueDate, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("group/accounting-policy-differences/{caseId:guid}/approve")]
+        [HasPermission(Permissions.ReportsAccountingPoliciesApprove)]
+        public async Task<IActionResult> ApproveGroupAccountingPolicyDifference(Guid caseId, CancellationToken ct)
+        {
+            try { return Ok(await _frameworkAccountingRules.ApproveGroupPolicyDifferenceCaseAsync(CompanyId, caseId, UserId, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("group/accounting-policy-differences/{caseId:guid}/resolve")]
+        [HasPermission(Permissions.ReportsAccountingPoliciesApprove)]
+        public async Task<IActionResult> ResolveGroupAccountingPolicyDifference(
+            Guid caseId, [FromBody] ResolveGroupPolicyDifferenceRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _frameworkAccountingRules.ResolveGroupPolicyDifferenceCaseAsync(
+                CompanyId, caseId, UserId, request.ResolutionEvidence, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpPost("framework-accounting-policies/execute")]
