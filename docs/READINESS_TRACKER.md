@@ -2004,3 +2004,11 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Group policy consistency is exposed in the Group workspace, using the authenticated API to compare parent/subsidiary effective policies. Missing policies and semantic divergence remain explicit.
 - Browser acceptance covers the policy workspace; API acceptance covers group permission denial and missing subsidiary policy configuration.
 - Still open: cross-jurisdiction group policy comparison, governed approval of accepted group policy differences, complete topic-specific disclosure derivation from source systems, all framework-specific schedules, independent accounting review and exact-head CI.
+
+
+### Group statement-pack framework-policy integration and broader acceptance — implementation added; exact-head CI pending — 20 December 2026
+- Group statement-pack GET, seal, PDF and XLSX paths now accept framework/jurisdiction context and embed the effective policy-consistency report across the root and subsidiaries. Missing/divergent policy configuration remains a pack completion limitation. The Group workspace passes available context and displays topic-level attention status.
+- Framework statement/disclosure template code arrays now fail closed for empty, blank or non-string entries. Added positive/negative unit acceptance.
+- Corrected the consolidated comparative net-profit movement fixture to use signed current-minus-comparative movement. Expanded management scenario PostgreSQL fixture to verify draft, year-end, out-of-period and cross-company journals are excluded.
+- Tax reconciliation credit-note VAT lifecycle acceptance covers exact source journals, manual-offset exceptions, exact reversal evidence and historical as-of behavior.
+- Exact-head backend/PostgreSQL, frontend/browser and migration/hardening CI is pending. Remaining: cross-jurisdiction policy harmonisation and exception approval, source-derived framework disclosure schedules, approved-budget-integrated dimensional scenario projections, and independent accounting review.
