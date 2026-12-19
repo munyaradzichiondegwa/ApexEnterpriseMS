@@ -268,7 +268,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var rule = Policy("IFRS", "foreign-currency", "ifrs.foreign-currency.ias21");
         var input = new FxAccountingInput("USD", "ZWL", "USD", "foreign-operation",
             0m, 0m, 2.4m, 2.5m, 2.0m, 2.0m, 0m, 2.5m, true,
-            1000m, 1500m, 1000m, 200m, 100m, true, true, "FOREIGN-OP-TRANSLATION");
+            1000m, 1500m, 1000m, 200m, 100m, true, true, "FOREIGN-OP-TRANSLATION",
+            PresentationOpeningRate: 2.0m, PresentationClosingRate: 2.5m,
+            PresentationRateEvidenceReference: "FOREIGN-OP-USD-RATES");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(650m, result.EquityAdjustment);
         Assert.Equal(550m, result.OtherComprehensiveIncome);
