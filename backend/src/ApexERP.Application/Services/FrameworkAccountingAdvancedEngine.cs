@@ -19,7 +19,19 @@ public sealed record GrantAccountingInput(
     bool CashMovementReconciledToGl = false,
     decimal GrantReceivableRecognisedThisPeriod = 0m,
     string? GrantReceivableEvidenceReference = null,
-    bool GrantReceivableReconciledToArGl = false);
+    bool GrantReceivableReconciledToArGl = false,
+    string? RecipientObligationProgressEvidenceReference = null,
+    decimal? RecipientPresentObligationAmount = null,
+    string? RecipientPresentObligationEvidenceReference = null,
+    decimal ProviderTransferExpenseRecognisedPriorPeriods = 0m,
+    decimal ProviderTransferOpeningPrepayment = 0m,
+    decimal ProviderTransferOpeningPayable = 0m,
+    string? ProviderTransferOpeningBalanceEvidenceReference = null,
+    bool ProviderHasPresentObligation = false,
+    string? ProviderPresentObligationEvidenceReference = null,
+    decimal ProviderTransferObligationAmount = 0m,
+    bool ProviderAdvanceRecoverable = false,
+    string? ProviderAdvanceRecoveryEvidenceReference = null);
 
 public sealed record FxAccountingInput(
     string Currency, string FunctionalCurrency, string PresentationCurrency,
@@ -238,6 +250,12 @@ public static class FrameworkAccountingAdvancedEngine
             x.RelatedExpenseRecognised < 0 || x.RepaymentAmount < 0 || x.DeferredIncomeOpening < 0 ||
             x.GrantReceivableRecognisedThisPeriod < 0 ||
             x.AssetDepreciationThisPeriod < 0 || x.AssetMonthsThisPeriod < 0 ||
+            x.ProviderTransferExpenseRecognisedPriorPeriods < 0m ||
+            x.ProviderTransferOpeningPrepayment < 0m || x.ProviderTransferOpeningPayable < 0m ||
+            x.ProviderTransferObligationAmount < 0m ||
+            (x.ProviderTransferOpeningPrepayment > 0m && x.ProviderTransferOpeningPayable > 0m) ||
+            (x.RepaymentAmount > 0m && (!x.GrantRepayable || !x.RepaymentConditionBreach)) ||
+            (x.RepaymentConditionBreach && x.GrantRepayable && x.RepaymentAmount <= 0m) ||
             x.RecipientObligationProgressPercent is < 0 or > 100)
             throw new InvalidOperationException("Grant values and obligation progress are invalid.");
         var framework = rule.FrameworkCode;
@@ -247,6 +265,9 @@ public static class FrameworkAccountingAdvancedEngine
         if (x.GrantReceivableRecognisedThisPeriod > 0m &&
             (string.IsNullOrWhiteSpace(x.GrantReceivableEvidenceReference) || !x.GrantReceivableReconciledToArGl))
             throw new InvalidOperationException("Accrued grant receivables require source evidence and reconciliation to posted AR/GL entries.");
+        if (x.RepaymentAmount > 0m &&
+            (string.IsNullOrWhiteSpace(x.GrantRepaymentEvidenceReference) || !x.GrantRepaymentReconciledToGl))
+            throw new InvalidOperationException("Grant repayment or recovery requires an evidenced repayment demand and reconciliation to the posted payable/cash reversal.");
         var role = x.Role.Trim().ToLowerInvariant();
         var nature = x.GrantNature.Trim().ToLowerInvariant();
         if (framework == "IPSAS_ACCRUAL" &&
@@ -346,9 +367,19 @@ public static class FrameworkAccountingAdvancedEngine
                     throw new InvalidOperationException("IPSAS 47 non-exchange resource recognition requires control of a measurable resource.");
                 if (x.IsBindingArrangement && !x.RecipientHasEnforceableObligations)
                     throw new InvalidOperationException("A binding arrangement must identify enforceable recipient obligations before applying the binding-arrangement revenue model.");
+                if (x.IsBindingArrangement &&
+                    string.IsNullOrWhiteSpace(x.RecipientObligationProgressEvidenceReference))
+                    throw new InvalidOperationException("IPSAS 47 binding-arrangement revenue requires evidence of recipient performance against enforceable obligations.");
+                if (!x.IsBindingArrangement &&
+                    (!x.RecipientPresentObligationAmount.HasValue ||
+                     x.RecipientPresentObligationAmount.Value < 0m ||
+                     x.RecipientPresentObligationAmount.Value > x.AwardAmount ||
+                     (x.RecipientPresentObligationAmount.Value > 0m &&
+                      string.IsNullOrWhiteSpace(x.RecipientPresentObligationEvidenceReference))))
+                    throw new InvalidOperationException("IPSAS 47 non-binding resource recognition requires the amount and evidence of any present obligation arising from the transferred resource.");
                 recognised = x.IsBindingArrangement
                     ? x.AwardAmount * x.RecipientObligationProgressPercent / 100m
-                    : x.AwardAmount;
+                    : x.AwardAmount - (x.RecipientPresentObligationAmount ?? 0m);
                 carrying = Math.Max(0, x.AwardAmount - recognised);
                 basis = x.IsBindingArrangement
                     ? "IPSAS 47 binding-arrangement revenue is recognised as enforceable recipient obligations are satisfied; unsatisfied obligations remain a liability."
@@ -359,21 +390,38 @@ public static class FrameworkAccountingAdvancedEngine
             {
                 if (!x.IsBindingArrangement && x.RecipientHasEnforceableObligations)
                     throw new InvalidOperationException("Provider-side enforceable recipient obligations require a binding-arrangement assessment.");
-                if (x.IsBindingArrangement)
-                {
-                    if (!x.RecipientHasEnforceableObligations)
-                        throw new InvalidOperationException("IPSAS 48 binding-arrangement transfer requires enforceable recipient obligations.");
-                    recognised = x.AwardAmount * x.RecipientObligationProgressPercent / 100m;
-                    carrying = Math.Max(0, x.AwardAmount - recognised);
-                    basis = "IPSAS 48 transfer expense under a binding arrangement is recognised as the recipient satisfies enforceable obligations; unsatisfied consideration remains a prepayment/asset where the provider has an enforceable right.";
-                }
-                else
-                {
-                    recognised = x.CashReceived > 0 ? x.CashReceived : x.AwardAmount;
-                    carrying = 0;
-                    basis = "IPSAS 48 transfer expense without an enforceable binding arrangement is recognised when the provider has no enforceable right to require recipient performance and the transfer obligation is present.";
-                }
-                presentation = "Transfer expense; any enforceable prepayment is presented as an asset";
+                if (x.IsBindingArrangement && !x.RecipientHasEnforceableObligations)
+                    throw new InvalidOperationException("IPSAS 48 binding-arrangement transfer requires enforceable recipient obligations.");
+                if (x.IsBindingArrangement && string.IsNullOrWhiteSpace(x.RecipientObligationProgressEvidenceReference))
+                    throw new InvalidOperationException("IPSAS 48 transfer expense requires independently evidenced recipient performance against enforceable obligations.");
+                if (!x.IsBindingArrangement &&
+                    (!x.ProviderHasPresentObligation ||
+                     string.IsNullOrWhiteSpace(x.ProviderPresentObligationEvidenceReference) ||
+                     x.ProviderTransferObligationAmount <= 0m))
+                    throw new InvalidOperationException("IPSAS 48 non-binding transfers require evidence of the provider's present obligation and the amount of the transfer obligation.");
+                if ((x.ProviderTransferOpeningPrepayment > 0m || x.ProviderTransferOpeningPayable > 0m) &&
+                    string.IsNullOrWhiteSpace(x.ProviderTransferOpeningBalanceEvidenceReference))
+                    throw new InvalidOperationException("Opening transfer prepayments/payables require a reconciled prior-period GL balance and evidence.");
+                var cumulativeExpense = x.IsBindingArrangement
+                    ? x.AwardAmount * x.RecipientObligationProgressPercent / 100m
+                    : x.ProviderTransferObligationAmount;
+                if (x.ProviderTransferExpenseRecognisedPriorPeriods > cumulativeExpense)
+                    throw new InvalidOperationException("Prior-period transfer expense cannot exceed the cumulative enforceable obligation/performance earned to date.");
+                recognised = cumulativeExpense - x.ProviderTransferExpenseRecognisedPriorPeriods;
+                var closingProviderNetPosition = x.ProviderTransferOpeningPrepayment -
+                    x.ProviderTransferOpeningPayable + x.CashReceived - recognised;
+                if (closingProviderNetPosition > 0m &&
+                    (!x.ProviderAdvanceRecoverable || string.IsNullOrWhiteSpace(x.ProviderAdvanceRecoveryEvidenceReference)))
+                    throw new InvalidOperationException("A provider transfer advance can be recognised as an asset only where the provider has an evidenced enforceable right to recover or apply the advance against future recipient performance.");
+                carrying = closingProviderNetPosition;
+                presentation = closingProviderNetPosition > 0m
+                    ? "Transfer prepayment/advance asset supported by an enforceable recovery right"
+                    : closingProviderNetPosition < 0m
+                        ? "Accrued transfer expense payable to the recipient"
+                        : "No closing transfer prepayment or payable";
+                basis = x.IsBindingArrangement
+                    ? "IPSAS 48 binding-arrangement transfer expense is recognised as enforceable recipient obligations are satisfied; opening payable/prepayment, current disbursements and current-period expense reconcile to the closing transfer balance."
+                    : "IPSAS 48 non-binding transfer expense is recognised when the provider has a present obligation; opening payable/prepayment, current disbursements and current-period expense reconcile to the closing transfer balance.";
             }
             else throw new InvalidOperationException("IPSAS transfer role must be recipient or provider.");
         }
@@ -388,11 +436,17 @@ public static class FrameworkAccountingAdvancedEngine
             x.GrantReceivableRecognisedThisPeriod, x.GrantReceivableEvidenceReference, x.GrantReceivableReconciledToArGl,
             conditions = new { x.ReasonableAssuranceOfReceipt, x.ConditionsSatisfied, x.HasSubstantiveBarrier,
                 x.HasRightOfReturnOrRelease, x.IsBindingArrangement, x.RecipientHasEnforceableObligations,
-                x.RecipientObligationProgressPercent, x.DonorRestrictionOnly },
+                x.RecipientObligationProgressPercent, x.RecipientObligationProgressEvidenceReference,
+                x.RecipientPresentObligationAmount, x.RecipientPresentObligationEvidenceReference,
+                x.ProviderHasPresentObligation, x.ProviderPresentObligationEvidenceReference,
+                x.ProviderTransferObligationAmount, x.DonorRestrictionOnly },
             measurement = new { recognised, deferredOrPrepaidBalance = carrying, x.EligibleCostsIncurred,
                 x.RelatedExpenseRecognised, x.AssetCost, x.AssetUsefulLifeMonths, x.AssetElapsedMonths, x.AssetMonthsThisPeriod,
                 x.AssetGrantPresentation, x.AssetDepreciationThisPeriod, x.DeferredIncomeOpening,
-                x.GrantRepayable, x.RepaymentConditionBreach, x.RepaymentAmount },
+                x.GrantRepayable, x.RepaymentConditionBreach, x.RepaymentAmount, x.GrantRepaymentEvidenceReference,
+                x.ProviderTransferExpenseRecognisedPriorPeriods, x.ProviderTransferOpeningPrepayment,
+                x.ProviderTransferOpeningPayable, x.ProviderTransferOpeningBalanceEvidenceReference,
+                x.ProviderAdvanceRecoverable, x.ProviderAdvanceRecoveryEvidenceReference },
             recognitionBasis = basis, presentation, exceptions
         };
         return Result(rule, date, recognised != 0, recognised, carrying, 0, 0, 0, complete, presentation, disclosure, exceptions);
