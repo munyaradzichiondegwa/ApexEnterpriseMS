@@ -663,23 +663,34 @@ public sealed class FrameworkAccountingRuleService
                     .ToListAsync(ct)
                 : new List<TenantJurisdiction>();
 
-            var configured = jurisdictionRows
+            var verifiedRows = jurisdictionRows
+                .Where(x => string.Equals(x.ConfigurationStatus, "Verified", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            var configured = verifiedRows
                 .GroupBy(x => x.CompanyId!.Value)
                 .ToDictionary(group => group.Key, group =>
                 {
-                    var selected = group.First();
+                    var primaryProfiles = group.Where(x => x.IsPrimary).ToArray();
+                    var selected = primaryProfiles.Length == 1
+                        ? primaryProfiles[0]
+                        : primaryProfiles.Length == 0 && group.Count() == 1
+                            ? group.Single()
+                            : null;
+                    if (selected == null)
+                        return (Jurisdiction: string.Empty, Framework: string.Empty);
+
                     var companyJurisdiction = NormalizeJurisdiction(selected.CountryCode);
                     var companyFramework = NormalizeFramework(selected.ReportingFramework);
                     if (!Requirements.ContainsKey(companyFramework))
                         throw new InvalidOperationException(
                             $"Company {selected.CompanyId} has an unsupported configured reporting framework.");
-                    return (companyJurisdiction, companyFramework);
+                    return (Jurisdiction: companyJurisdiction, Framework: companyFramework);
                 });
 
-            // Preserve compatibility with legacy groups that predate jurisdiction profiles.
-            // Once any entity has an authoritative profile, missing profiles are treated as
-            // incomplete governance rather than silently inheriting the parent's jurisdiction.
-            var hasAnyJurisdictionProfile = configured.Count > 0;
+            // Legacy inheritance is permitted only when the tenant has no jurisdiction
+            // profiles at all. Unverified or ambiguous profiles must never fall back to
+            // the parent's framework or jurisdiction.
+            var hasAnyJurisdictionProfile = jurisdictionRows.Count > 0;
             companyConfigurations = companyIds.ToDictionary(id => id, id =>
                 configured.TryGetValue(id, out var selected)
                     ? selected
