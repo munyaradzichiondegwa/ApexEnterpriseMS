@@ -242,11 +242,15 @@ namespace ApexERP.Application.Services
                 reversal.ReversalOfId != original.Id ||
                 reversal.Status != JournalStatus.Posted ||
                 original.Status != JournalStatus.Reversed ||
-                string.IsNullOrWhiteSpace(reversal.Reference))
+                reversal.Source != original.Source ||
+                string.IsNullOrWhiteSpace(original.Reference) ||
+                !string.Equals(reversal.Reference, original.Reference, StringComparison.Ordinal))
                 return false;
 
-            if (original.Lines.Count == 0 || original.Lines.Count != reversal.Lines.Count ||
-                !original.Lines.Any(line => line.GrantId.HasValue))
+            if (original.Lines.Count < 2 || original.Lines.Count != reversal.Lines.Count ||
+                !original.Lines.Any(line => line.GrantId.HasValue) ||
+                !IsBalancedPostedSourceJournal(original) ||
+                !IsBalancedPostedSourceJournal(reversal))
                 return false;
 
             // A grant reversal must reverse the complete source journal, not merely its

@@ -455,6 +455,23 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         Assert.Contains("reversal source journals", result.Explanation, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Grant_bridge_rejects_a_reversal_with_a_different_source_or_reference(
+        bool corruptReference, bool corruptSource)
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedGrantJournalChainAsync(db, corruptReversal: false,
+            corruptReversalReference: corruptReference, corruptReversalSource: corruptSource);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "Grant", new DateTime(2026, 1, 31), scenario.ActorId);
+
+        Assert.Equal("Unreconciled", result.Status);
+        Assert.Contains("reversal source journals", result.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+
     [PostgresFact]
     public async Task Public_sector_bridge_accepts_a_contiguous_commitment_ledger_with_purchase_order_evidence()
     {
@@ -652,7 +669,8 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
 
     private static async Task<(Guid TenantId, Guid CompanyId, Guid ActorId)> SeedGrantJournalChainAsync(
         TestDb db, bool corruptReversal, bool missingApInvoice = false, bool addUntaggedReversalLines = false,
-        bool addCrossCompanyUntaggedSourceLines = false)
+        bool addCrossCompanyUntaggedSourceLines = false, bool corruptReversalReference = false,
+        bool corruptReversalSource = false)
     {
         var tenantId = Guid.NewGuid(); var companyId = Guid.NewGuid(); var actorId = Guid.NewGuid();
         var otherCompanyId = Guid.NewGuid(); var foreignExpenseId = Guid.NewGuid();
@@ -739,10 +757,11 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         original.Id = originalReversalJournalId;
         original.Source = JournalSource.AP;
         seed.JournalEntries.Add(original);
-        var reversal = MakeJournal("GRANT-REVERSAL", "INV-GRANT-REV-001",
+        var reversal = MakeJournal("GRANT-REVERSAL",
+            corruptReversalReference ? "INV-GRANT-REV-OTHER" : "INV-GRANT-REV-001",
             JournalStatus.Posted, payableId, expenseId, corruptReversal ? 9m : 10m, original.Id);
         reversal.Id = reversalJournalId;
-        reversal.Source = JournalSource.AP;
+        reversal.Source = corruptReversalSource ? JournalSource.Manual : JournalSource.AP;
         if (addUntaggedReversalLines)
         {
             reversal.Lines.Add(new JournalLine
