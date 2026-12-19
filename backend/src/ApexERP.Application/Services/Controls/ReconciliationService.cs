@@ -347,13 +347,6 @@ namespace ApexERP.Application.Services
                         .Where(x => x.CompanyId == companyId && x.IsApproved && x.Date < endExclusive &&
                             projects.Contains(x.ProjectId))
                         .Select(x => new { x.Id, x.ProjectId, x.Date }).ToListAsync(ct);
-                    var allocatedRows = await (from journal in _db.JournalEntries.AsNoTracking()
-                        join line in _db.JournalLines.AsNoTracking() on journal.Id equals line.JournalEntryId
-                        where journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
-                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
-                            journal.Reference != null && journal.Reference.StartsWith("PROJECT-LABOUR-") &&
-                            line.ProjectId.HasValue
-                        select new { journal.Id, journal.Reference, line.ProjectId }).ToListAsync(ct);
                     var allocationReferences = approvedTimesheets
                         .Select(x => $"PROJECT-LABOUR-{x.Id:N}").ToHashSet(StringComparer.Ordinal);
                     var allocationJournals = allocationReferences.Count == 0
