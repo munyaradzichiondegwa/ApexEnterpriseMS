@@ -26,12 +26,16 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var template = topic is "presentation" or "notes-disclosures" or "public-sector-statements"
             ? JsonSerializer.Serialize(new { requiredStatementCodes = statements, requiredDisclosureCodes = disclosures })
             : "{}";
+        var treatmentParameters = topic == "first-time-adoption"
+            ? JsonSerializer.Serialize(new { requiredTransitionRequirementCodes = new[]
+                { "opening-ppe", "opening-provision", "comparative-revenue", "comparative-benefits" } })
+            : "{}";
         return new(Guid.NewGuid(), Guid.NewGuid(), framework, "GB", "2026", 1, topic, "Approved standard reference",
             new DateTime(2026, 1, 1), null, "Approved recognition policy with evidence.",
             "Approved measurement policy with evidence.", "Approved presentation policy with evidence.",
             template, "Documented policy rationale and applicability.", "https://www.example.org/standard",
             false, null, null, null, "Published", Guid.NewGuid(), DateTime.UtcNow,
-            Guid.NewGuid(), DateTime.UtcNow, Guid.NewGuid(), DateTime.UtcNow, DateTime.UtcNow, code, "{}");
+            Guid.NewGuid(), DateTime.UtcNow, Guid.NewGuid(), DateTime.UtcNow, DateTime.UtcNow, code, treatmentParameters);
     }
 
     [Theory]
@@ -724,23 +728,26 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     public void IFRS_first_time_adoption_reconciles_opening_equity_and_comparative_profit_or_loss()
     {
         var rule = Policy("IFRS", "first-time-adoption", "ifrs.first-time-adoption.controlled");
+        var preparer = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
         var input = new FirstTimeAdoptionInput("LOCAL_GAAP", "IFRS",
             new DateTime(2026, 1, 1), new DateTime(2026, 1, 1), new DateTime(2026, 12, 31),
             1000m, 1150m, 500m, 550m,
             new[]
             {
                 new FirstTimeAdoptionAdjustment("PPE", "remeasure", "asset", 1000m, 1200m, 200m,
-                    "IFRS1.10", "Fair value deemed-cost election approved.", "PPE-VALUATION-2026", true),
+                    "opening-ppe", "Fair value deemed-cost election approved.", "PPE-VALUATION-2026", true),
                 new FirstTimeAdoptionAdjustment("PROVISION", "remeasure", "liability", 200m, 250m, -50m,
-                    "IFRS1.10", "Provision measurement aligned to IFRS recognition and measurement.", "PROVISION-ACTUARY-2026", true)
+                    "opening-provision", "Provision measurement aligned to IFRS recognition and measurement.", "PROVISION-ACTUARY-2026", true)
             },
             new[]
             {
-                new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "IFRS15", "REVENUE-RECON-2026", true),
-                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 1500m, 1550m, "IAS19", "EXPENSE-RECON-2026", true)
+                new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "IFRS15", "REVENUE-RECON-2026", true, "comparative-revenue"),
+                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 1500m, 1550m, "IAS19", "EXPENSE-RECON-2026", true, "comparative-benefits")
             },
-            true, true, "IFRS1-SOURCE-SHA", "IFRS1-APPROVAL",
-            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+            true, true, "IFRS1-SOURCE-SHA", "IFRS1-APPROVAL", preparer, reviewer, approver,
+            RequirementAssessments: FirstTimeAdoptionAssessments("IFRS", preparer, reviewer, new DateTime(2026, 12, 31)));
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(150m, result.EquityAdjustment);
         Assert.Equal(50m, result.RecognisedAmount);
@@ -914,6 +921,33 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         currentLines.Select(line => new ComparativeStatementLineInput(
             line.StatementCode, line.LineCode, Math.Round(line.Amount * 0.9m, 2),
             true, true, "COMPARATIVE-SOURCE-SHA")).ToArray();
+
+    private static FirstTimeAdoptionRequirementAssessment[] FirstTimeAdoptionAssessments(
+        string framework, Guid preparer, Guid reviewer, DateTime approvedAt)
+    {
+        var standard = framework switch
+        {
+            "IFRS" => "IFRS 1",
+            "IFRS_FOR_SME" => "Section 35",
+            "IPSAS_ACCRUAL" => "IPSAS 33",
+            _ => throw new InvalidOperationException("No first-time-adoption matrix for this framework.")
+        };
+        return new[]
+        {
+            new FirstTimeAdoptionRequirementAssessment("opening-ppe", $"{standard}.10", true, "applied",
+                true, false, "PPE deemed-cost and measurement elections assessed and applied where eligible.",
+                "PPE-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
+            new FirstTimeAdoptionRequirementAssessment("opening-provision", $"{standard}.11", true, "applied",
+                true, false, "Opening obligation recognition and measurement assessed against the transition standard.",
+                "PROVISION-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
+            new FirstTimeAdoptionRequirementAssessment("comparative-revenue", $"{standard}.21", true, "applied",
+                false, true, "Comparative revenue recognition and measurement reconciled under the target framework.",
+                "REVENUE-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
+            new FirstTimeAdoptionRequirementAssessment("comparative-benefits", $"{standard}.22", true, "applied",
+                false, true, "Comparative employee-benefit amounts reconciled under the target framework.",
+                "BENEFITS-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt)
+        };
+    }
 
     private static Ifrs18TransitionLine[] Ifrs18TransitionLines() => new[]
     {
@@ -1175,23 +1209,27 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         string framework, string treatmentCode)
     {
         var rule = Policy(framework, "first-time-adoption", treatmentCode);
+        var preparer = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
         var input = new FirstTimeAdoptionInput("LOCAL_GAAP", framework,
             new DateTime(2026, 1, 1), new DateTime(2026, 1, 1), new DateTime(2026, 12, 31),
             1000m, 1150m, 500m, 550m,
             new[]
             {
                 new FirstTimeAdoptionAdjustment("PPE", "remeasure", "asset", 1000m, 1200m, 200m,
-                    "TRANSITION-REQUIREMENT-1", "Approved deemed-cost or measurement adjustment.", "PPE-VALUATION-2026", true),
+                    "opening-ppe", "Approved deemed-cost or measurement adjustment.", "PPE-VALUATION-2026", true),
                 new FirstTimeAdoptionAdjustment("PROVISION", "remeasure", "liability", 200m, 250m, -50m,
-                    "TRANSITION-REQUIREMENT-2", "Approved obligation measurement adjustment.", "PROVISION-VALUATION-2026", true)
+                    "opening-provision", "Approved obligation measurement adjustment.", "PROVISION-VALUATION-2026", true)
             },
             new[]
             {
-                new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "REVENUE-STANDARD", "REVENUE-RECON-2026", true),
-                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 1500m, 1550m, "BENEFITS-STANDARD", "EXPENSE-RECON-2026", true)
+                new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "REVENUE-STANDARD", "REVENUE-RECON-2026", true, "comparative-revenue"),
+                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 1500m, 1550m, "BENEFITS-STANDARD", "EXPENSE-RECON-2026", true, "comparative-benefits")
             },
             true, true, "FRAMEWORK-TRANSITION-SOURCE-SHA", "FRAMEWORK-TRANSITION-APPROVAL",
-            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+            preparer, reviewer, approver,
+            RequirementAssessments: FirstTimeAdoptionAssessments(framework, preparer, reviewer, new DateTime(2026, 12, 31)));
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(150m, result.EquityAdjustment);
         Assert.Equal(50m, result.RecognisedAmount);
@@ -1374,25 +1412,29 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     public void IFRS_first_time_adoption_reconciles_opening_equity_and_comparative_profit()
     {
         var rule = Policy("IFRS", "first-time-adoption", "ifrs.first-time-adoption.controlled");
+        var preparer = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
         var input = new FirstTimeAdoptionInput("LOCAL_GAAP", "IFRS",
             new DateTime(2025, 1, 1), new DateTime(2025, 1, 1), new DateTime(2025, 12, 31),
             5000m, 5200m, 800m, 850m,
             new[]
             {
                 new FirstTimeAdoptionAdjustment("PPE", "remeasure", "asset", 1000m, 1100m, 100m,
-                    "IFRS1-DEEMED-COST", "Eligible PPE deemed-cost exemption applied consistently.",
+                    "opening-ppe", "Eligible PPE deemed-cost exemption applied consistently.",
                     "PPE-VALUATION-2025", true),
                 new FirstTimeAdoptionAdjustment("PROVISION", "remeasure", "liability", 300m, 200m, 100m,
-                    "IAS37-RECOGNITION", "Provision recognised under IFRS recognition criteria.",
+                    "opening-provision", "Provision recognised under IFRS recognition criteria.",
                     "PROVISION-MEASUREMENT-2025", true)
             },
             new[]
             {
-                new FirstTimeAdoptionComparativeAdjustment("REVENUE", 1000m, 1030m, "IFRS15", "REVENUE-TRANSITION-2025", true),
-                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 500m, 520m, "IAS19", "BENEFIT-TRANSITION-2025", true)
+                new FirstTimeAdoptionComparativeAdjustment("REVENUE", 1000m, 1030m, "IFRS15", "REVENUE-TRANSITION-2025", true, "comparative-revenue"),
+                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 500m, 520m, "IAS19", "BENEFIT-TRANSITION-2025", true, "comparative-benefits")
             },
             true, true, "IFRS1-SOURCE-SHA", "IFRS1-TRANSITION-APPROVAL",
-            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+            preparer, reviewer, approver,
+            RequirementAssessments: FirstTimeAdoptionAssessments("IFRS", preparer, reviewer, new DateTime(2025, 12, 31)));
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.True(result.Complete);
         Assert.Equal(50m, result.RecognisedAmount);
