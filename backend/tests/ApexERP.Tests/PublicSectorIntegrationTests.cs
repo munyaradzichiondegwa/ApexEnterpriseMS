@@ -6518,7 +6518,6 @@ namespace ApexERP.Tests
             Assert.Equal(1, version.VersionNumber);
             Assert.Equal(PublicSectorBudgetVersionStatus.Draft, version.Status);
         }
-    }
 
         [PostgresFact]
         public async Task IPSAS24_accrual_comparison_blocks_actual_only_GL_dimensions_outside_the_approved_budget()
