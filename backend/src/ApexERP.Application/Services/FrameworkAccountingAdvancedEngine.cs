@@ -876,6 +876,8 @@ public static class FrameworkAccountingAdvancedEngine
                 "ipsas-social-benefits", "ipsas-service-concessions", "ipsas-heritage-assets",
                 "ipsas-control-and-consolidation", "ipsas-public-sector-related-parties"
             }).Distinct(StringComparer.Ordinal).ToArray();
+        if (rule.FrameworkCode == "IPSAS_ACCRUAL" && x.BudgetComparisonRequired)
+            requiredStatements = requiredStatements.Append("statement-of-comparison-of-budget-and-actual-amounts").ToArray();
         if (requiredStatements.Length == 0 || requiredDisclosures.Length == 0)
             exceptions.Add("Approved statement and disclosure requirements cannot be empty.");
         var presentedStatements = (x.PresentedStatementCodes ?? x.Lines.Select(l => l.StatementCode).Distinct(StringComparer.Ordinal).ToArray())
