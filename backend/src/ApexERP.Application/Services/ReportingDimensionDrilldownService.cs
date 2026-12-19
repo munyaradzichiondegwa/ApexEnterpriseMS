@@ -15,7 +15,7 @@ public sealed record ReportingDimensionDrilldownResult(
     IReadOnlyList<ReportingDimensionDrilldownRow> Rows);
 
 /// <summary>
-/// Company-scoped, posted-ledger drill-down for branch, cost centre, segment, fund-centre and grant
+/// Company-scoped, posted-ledger drill-down for branch, cost centre, segment, project, fund-centre and grant
 /// dimensions. It returns the journal/account evidence behind a reporting dimension; it does
 /// not substitute for a source-subledger reconciliation or infer missing dimension allocations.
 /// </summary>
