@@ -1861,3 +1861,13 @@ These items are implementation increments. PR #141 remains open/unmerged until t
 - Project reconciliation now preserves missing/invalid WIP configuration and per-work-order validation failures as explicit blocking exceptions rather than losing the reconciliation result to a validation exception. Cancellation is not swallowed.
 - Added PostgreSQL negative acceptance for missing company WIP configuration in the project labour bridge.
 - Exact-head CI is running for the latest commit. Backend/PostgreSQL, migration lifecycle/hardening and frontend/browser results must all complete successfully before this increment is accepted.
+
+
+## Reporting and BI verification — 19 December 2026
+
+Exact source head `210894d41e9fcc0a56e120b123643b53a230a243` passed [workflow 50464336417](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50464336417): backend build and all 948 unit/PostgreSQL integration tests passed (0 failed, 0 skipped); frontend typecheck, tests, build and browser acceptance passed; migration drift, clean install, production SQL, rollback/reapply, runtime-role/RLS and recovery verification passed. This documentation commit advances the branch and requires its own exact-head verification before merge.
+
+- Project labour reconciliation requires the exact original posted payroll-allocation journal, immutable allocation audit evidence, matching payroll period, employee, currency and balanced payroll source. Missing WIP configuration and work-order validation failures are recorded as blocking reconciliation exceptions.
+- Grant recovery reversals are validated against the exact original journal rather than the original posting direction. PostgreSQL acceptance covers the exact recovery reversal and missing reversal evidence.
+- Commitment-ledger sequence gaps and orphan AP realisation evidence are rejected. Framework acceptance covers statement control totals, comparative mapping, IFRS 18 expense analysis, IPSAS external assistance and SME transition elections.
+- Passing automated acceptance does not constitute independent accounting certification. Remaining specialised framework coverage, authoritative disclosure review and source-to-ledger lifecycle scenarios remain tracked separately. No merge or production deployment is implied.
