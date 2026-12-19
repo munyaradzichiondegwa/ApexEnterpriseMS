@@ -459,11 +459,15 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var scenario = await SeedProjectLabourReconciliationAsync(db, JournalSource.Payroll);
 
         await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
-        var reconciliation = new ReconciliationService(ctx, null!, null!, null!, new AuditService(ctx));
+        var audit = new AuditService(ctx);
+        var settings = new SettingsService(ctx);
+        var governance = new GovernanceService(ctx, audit, settings);
+        var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+        var reconciliation = new ReconciliationService(ctx, gl, governance, settings, audit);
         var run = await reconciliation.RunAsync(scenario.CompanyId, "Project",
             new DateTime(2026, 12, 31), Guid.NewGuid());
 
-        Assert.Equal("Reconciled", run.Status);
+        Assert.True(run.Status == "Reconciled", run.Explanation);
         Assert.DoesNotContain("fail the original posted payroll journal", run.Explanation,
             StringComparison.OrdinalIgnoreCase);
     }
