@@ -107,7 +107,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     {
         var rule = Policy("IFRS", "foreign-currency", "ifrs.foreign-currency.ias21");
         var input = new FxAccountingInput("USD", "ZWL", "ZWL", "non-monetary-historical-cost",
-            100m, 25000m, 250m, 300m, 250m, 0m, 300m, false, 0m, 0m, 0m, 0m,
+            100m, 25000m, 250m, 300m, 250m, 250m, 0m, 300m, false, 0m, 0m, 0m, 0m, 0m,
             true, true, "RATE-HISTORICAL");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(25000m, result.CarryingAmount);
@@ -233,4 +233,42 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Contains(result.Exceptions, x => x.Contains("budget comparison"));
         Assert.Contains(result.Exceptions, x => x.Contains("service-performance"));
     }
+    [Fact]
+    public void Foreign_operation_translation_reserve_reconciles_opening_rate_income_and_owner_transactions()
+    {
+        var rule = Policy("IFRS", "foreign-currency", "ifrs.foreign-currency.ias21");
+        var input = new FxAccountingInput("USD", "ZWL", "USD", "foreign-operation",
+            0m, 0m, 2.4m, 2.5m, 2.0m, 2.0m, 0m, 2.5m, true,
+            1000m, 1500m, 1000m, 200m, 100m, true, true, "FOREIGN-OP-TRANSLATION");
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(650m, result.EquityAdjustment);
+        Assert.Equal(550m, result.OtherComprehensiveIncome);
+        Assert.Equal(550m, result.ExchangeDifference);
+    }
+
+    [Fact]
+    public void Grant_income_release_reconciles_opening_deferred_income_and_current_receipts()
+    {
+        var rule = Policy("IFRS", "government-grants-transfers", "ifrs.grants.ias20.recipient");
+        var input = new GrantAccountingInput("recipient", "income", 1000m, 100m, 250m, 200m,
+            true, false, false, false, false, false, false, 0m,
+            true, true, 400m, 0m, 0, 0, false, 0m, false, false);
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(200m, result.RecognisedAmount);
+        Assert.Equal(300m, result.CarryingAmount);
+    }
+
+    [Fact]
+    public void Asset_grant_deferred_income_release_is_periodised_and_rolls_forward()
+    {
+        var rule = Policy("IFRS", "government-grants-transfers", "ifrs.grants.ias20.recipient");
+        var input = new GrantAccountingInput("recipient", "asset", 1200m, 0m, 0m, 0m,
+            true, false, false, false, false, false, false, 0m,
+            true, true, 1200m, 2000m, 120, 24, false, 0m, false, false,
+            AssetMonthsThisPeriod: 12);
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(120m, result.RecognisedAmount);
+        Assert.Equal(1080m, result.CarryingAmount);
+    }
+
 }
