@@ -957,7 +957,7 @@ public static class FrameworkAccountingAdvancedEngine
         if (!x.MainBusinessActivityAssessmentComplete ||
             string.IsNullOrWhiteSpace(x.MainBusinessActivityAssessmentEvidenceReference) ||
             mainBusinessActivities.Any(activity => !allowedMainActivities.Contains(activity.ActivityType) ||
-                activity.EffectiveFrom.Date > x.FirstApplicationPeriodStart.Date ||
+                activity.EffectiveFrom == default || activity.EffectiveFrom.Date > x.FirstApplicationPeriodStart.Date ||
                 activity.EffectiveTo.HasValue && (activity.EffectiveTo.Value.Date < x.FirstApplicationPeriodEnd.Date ||
                     activity.EffectiveTo.Value.Date < activity.EffectiveFrom.Date) ||
                 string.IsNullOrWhiteSpace(activity.JudgementReference) ||
