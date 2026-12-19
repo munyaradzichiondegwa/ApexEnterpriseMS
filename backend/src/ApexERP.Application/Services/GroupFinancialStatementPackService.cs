@@ -1000,12 +1000,13 @@ public sealed class GroupFinancialStatementPackService
                 from line in _db.JournalLines.IgnoreQueryFilters()
                 join journal in _db.JournalEntries.IgnoreQueryFilters() on line.JournalEntryId equals journal.Id
                 join account in _db.GlAccounts.IgnoreQueryFilters() on line.GlAccountId equals account.Id
-                join costCentre in _db.CostCentres.IgnoreQueryFilters() on line.CostCentreId equals costCentre.Id
+                join costCentre in _db.CostCentres.IgnoreQueryFilters()
+                    on line.CostCentreId equals (Guid?)costCentre.Id into centreMatches
+                from costCentre in centreMatches.DefaultIfEmpty()
                 join mappedSegment in _db.Segments.IgnoreQueryFilters()
-                    on costCentre.SegmentId equals (Guid?)mappedSegment.Id into segmentMatches
+                    on (costCentre == null ? (Guid?)null : costCentre.SegmentId) equals (Guid?)mappedSegment.Id into segmentMatches
                 from segment in segmentMatches.DefaultIfEmpty()
                 where journal.CompanyId == company.Id && account.CompanyId == company.Id &&
-                    costCentre.CompanyId == company.Id &&
                     (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                     journal.Source != JournalSource.YearEnd &&
                     journal.EntryDate >= ReportingDates.StartInclusive(periodStart) &&
@@ -1013,7 +1014,7 @@ public sealed class GroupFinancialStatementPackService
                     (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
                 select new
                 {
-                    SegmentId = costCentre.SegmentId,
+                    SegmentId = costCentre == null || costCentre.CompanyId != company.Id ? null : costCentre.SegmentId,
                     SegmentName = segment == null ? null : segment.Name,
                     SegmentCompanyId = segment == null ? (Guid?)null : segment.CompanyId,
                     journal.EntryDate, account.Type, line.BaseDebit, line.BaseCredit
