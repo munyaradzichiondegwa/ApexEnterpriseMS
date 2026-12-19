@@ -451,6 +451,61 @@ namespace ApexERP.API.Controllers
         }
 
         /// <summary>
+        /// Composes management KPIs, posted-ledger actuals, comparative performance,
+        /// assumption-driven scenarios and (when requested) the approved public-sector
+        /// budget into one company-scoped reporting response. Budget figures are never
+        /// inferred from actuals; the public-sector schedule is included only for an
+        /// explicitly selected fiscal year.
+        /// </summary>
+        [HttpPost("management-dashboard")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetManagementDashboard(
+            [FromQuery] DateTime from, [FromQuery] DateTime to,
+            [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo,
+            [FromQuery] int? publicSectorFinancialYear,
+            [FromBody] ManagementScenarioAnalysisRequest scenarioRequest,
+            CancellationToken ct)
+        {
+            if (!IsValidPeriod(from, to) || !IsValidPeriod(compareFrom, compareTo))
+                return BadRequest(new { error = "Current and comparative periods must both be valid." });
+            if (publicSectorFinancialYear.HasValue &&
+                (publicSectorFinancialYear.Value < 1900 || publicSectorFinancialYear.Value > 2200))
+                return BadRequest(new { error = "The public-sector financial year is outside the supported range." });
+
+            try
+            {
+                var performance = await _operational.GetManagementPerformanceAsync(
+                    CompanyId, from, to, compareFrom, compareTo, ct);
+                var operationalKpis = await _operational.GetSummaryAsync(CompanyId, ct);
+                var dataCoverage = await _operational.GetDataCoverageAsync(CompanyId, ct);
+                var scenarios = await _scenarioAnalysis.RunAsync(CompanyId, scenarioRequest, ct);
+                var approvedBudget = publicSectorFinancialYear.HasValue
+                    ? await _budgetPerformance.GetPublicSectorAsync(
+                        CompanyId, publicSectorFinancialYear.Value, null, ct)
+                    : null;
+                return Ok(new
+                {
+                    CompanyId,
+                    Performance = performance,
+                    OperationalKpis = operationalKpis,
+                    DataCoverage = dataCoverage,
+                    ScenarioAnalysis = scenarios,
+                    ApprovedPublicSectorBudget = approvedBudget,
+                    Drilldown = new
+                    {
+                        Endpoint = "/api/reports/dimensions/{dimensionType}/{dimensionId}?from={from}&to={to}",
+                        SupportedDimensions = new[] { "branch", "cost-centre", "segment", "fund-centre", "grant" }
+                    },
+                    BudgetBasis = approvedBudget == null
+                        ? "No approved public-sector budget was requested; no budget is inferred."
+                        : approvedBudget.BasisNote
+                });
+            }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        /// <summary>
         /// Company-scoped short-term cash forecast sourced from outstanding AR/AP due dates and
         /// current bank balances. It is deliberately labelled as a limited operational forecast:
         /// payroll, tax and other unscheduled cash flows are not included by the underlying model.
