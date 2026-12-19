@@ -315,7 +315,7 @@ namespace ApexERP.Application.Services
                         .Select(x => x.Id).ToListAsync(ct);
                     var projectLines = await (from line in _db.JournalLines.AsNoTracking()
                         join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
-                        where line.ProjectId.HasValue && projects.Contains(line.ProjectId.Value) &&
+                        where line.ProjectId.HasValue &&
                             journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
                             (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
                         select new { line.ProjectId, line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
@@ -369,7 +369,7 @@ namespace ApexERP.Application.Services
                         .Select(x => x.GlAccountId).Distinct().ToListAsync(ct);
                     var taggedLines = await (from line in _db.JournalLines.AsNoTracking()
                         join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
-                        where line.GrantId.HasValue && grants.Contains(line.GrantId.Value) &&
+                        where line.GrantId.HasValue &&
                             journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
                             (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
                         select new { line.GrantId, line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
@@ -410,7 +410,7 @@ namespace ApexERP.Application.Services
                         .Select(x => x.GlAccountId).Distinct().ToListAsync(ct);
                     var taggedLines = await (from line in _db.JournalLines.AsNoTracking()
                         join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
-                        where line.FundCentreId.HasValue && fundCentreIds.Contains(line.FundCentreId.Value) &&
+                        where line.FundCentreId.HasValue &&
                             journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
                             (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
                         select new { line.FundCentreId, line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
