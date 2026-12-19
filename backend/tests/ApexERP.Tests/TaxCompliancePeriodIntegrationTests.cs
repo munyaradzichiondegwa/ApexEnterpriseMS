@@ -278,7 +278,9 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var februaryWht = await tax.GenerateWhtReportAsync(companyId,
             new DateTime(2026, 2, 1), new DateTime(2026, 2, 28));
         var reversalWht = Assert.Single(februaryWht.Lines);
-        Assert.Single(februaryWht.Exceptions);
+        Assert.Equal(2, februaryWht.Exceptions.Count);
+        Assert.Contains(februaryWht.Exceptions, x => x.Contains("AP-NEXT-DAY", StringComparison.Ordinal));
+        Assert.Contains(februaryWht.Exceptions, x => x.Contains("AP-INVALID-REVERSAL", StringComparison.Ordinal));
         Assert.Equal("AP-REVERSED", reversalWht.InvoiceNo);
         Assert.Equal(-3m, reversalWht.WhtAmount);
         Assert.True(reversalWht.IsReversal);
@@ -298,7 +300,7 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var preservedWhtReport = await tax.GenerateWhtReportAsync(companyId,
             new DateTime(2026, 2, 1), new DateTime(2026, 2, 28));
         var preservedReversalWht = Assert.Single(preservedWhtReport.Lines);
-        Assert.Single(preservedWhtReport.Exceptions);
+        Assert.Equal(2, preservedWhtReport.Exceptions.Count);
         Assert.Equal(-3m, preservedReversalWht.WhtAmount);
         Assert.True(preservedReversalWht.IsReversal);
     }
