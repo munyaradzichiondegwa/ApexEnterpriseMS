@@ -17,6 +17,10 @@ public sealed record ManagementScenarioMonth(
 public sealed record ManagementActualMonth(
     DateTime PeriodStart, decimal Revenue, decimal OperatingExpense, decimal OperatingResult);
 
+public sealed record ManagementActualAccount(
+    Guid AccountId, string AccountCode, string AccountName, string AccountType,
+    decimal Amount, int JournalCount, int LineCount);
+
 public sealed record ManagementScenarioResult(
     string Name, decimal MonthlyRevenueGrowthPercent, decimal MonthlyExpenseGrowthPercent,
     IReadOnlyList<ManagementScenarioMonth> Months, decimal TotalProjectedRevenue,
@@ -31,6 +35,8 @@ public sealed record ManagementScenarioAnalysis(
 {
     public IReadOnlyList<ManagementActualMonth> MonthlyActuals { get; init; } =
         Array.Empty<ManagementActualMonth>();
+    public IReadOnlyList<ManagementActualAccount> ActualAccountBreakdown { get; init; } =
+        Array.Empty<ManagementActualAccount>();
 }
 
 /// <summary>
@@ -107,6 +113,33 @@ public sealed class ManagementScenarioAnalysisService
             return new ManagementActualMonth(period, revenue, expense, revenue - expense);
         }).ToList();
 
+        var actualAccountRows = await (from line in _db.JournalLines.AsNoTracking()
+            join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+            join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+            where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                journal.Source != JournalSource.YearEnd &&
+                journal.EntryDate >= actualsStart && journal.EntryDate < endExclusive &&
+                (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
+            group new { line, journal } by new
+            {
+                account.Id, account.Code, account.Name, account.Type
+            } into group
+            select new
+            {
+                group.Key.Id, group.Key.Code, group.Key.Name, Type = group.Key.Type,
+                Amount = group.Key.Type == GlAccountType.Income
+                    ? group.Sum(x => x.line.BaseCredit - x.line.BaseDebit)
+                    : group.Sum(x => x.line.BaseDebit - x.line.BaseCredit),
+                JournalCount = group.Select(x => x.journal.Id).Distinct().Count(),
+                LineCount = group.Count()
+            }).ToListAsync(ct);
+        var actualAccountBreakdown = actualAccountRows
+            .Select(x => new ManagementActualAccount(x.Id, x.Code, x.Name, x.Type.ToString(),
+                x.Amount, x.JournalCount, x.LineCount))
+            .OrderBy(x => x.AccountType, StringComparer.Ordinal)
+            .ThenBy(x => x.AccountCode, StringComparer.Ordinal).ToList();
+
         var actualRevenue = actuals.Where(x => x.Type == GlAccountType.Income).Sum(x => x.Amount);
         var actualExpense = actuals.Where(x => x.Type == GlAccountType.Expense).Sum(x => x.Amount);
         if (actualRevenue <= 0m && actualExpense <= 0m)
@@ -144,7 +177,8 @@ public sealed class ManagementScenarioAnalysisService
             "Baseline uses posted GL income and expense account balances for the trailing three calendar months, averaged evenly. Scenarios compound the user-entered monthly revenue and expense growth assumptions. Excludes seasonality, approved budgets, backlog, sales pipeline, payroll commitments, tax, working capital, FX remeasurement, capacity constraints, grant restrictions, public-sector appropriations and cash timing. This is a management what-if analysis, not an approved forecast or cash-flow statement.",
             scenarios)
         {
-            MonthlyActuals = monthlyActuals
+            MonthlyActuals = monthlyActuals,
+            ActualAccountBreakdown = actualAccountBreakdown
         };
     }
 }
