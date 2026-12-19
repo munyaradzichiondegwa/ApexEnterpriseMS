@@ -119,7 +119,7 @@ public static class FrameworkSourceScheduleEngine
         ValidateBasis(input.Basis);
         var l = input.Liability;
         var r = input.RightOfUseAsset;
-        if (new[] { l.Opening, l.Additions, l.InterestAccretion, l.Remeasurements, l.ForeignExchangeMovement,
+        if (new[] { l.Opening, l.Additions, l.InterestAccretion, l.Remeasurements,
             l.Payments, l.Derecognitions, l.ClosingReported, r.Opening, r.Additions, r.Remeasurements,
             r.Depreciation, r.Impairment, r.Disposals, r.ClosingReported }.Any(x => x < 0m) ||
             input.Maturities == null || input.Maturities.Any(x => string.IsNullOrWhiteSpace(x.Period) || x.UndiscountedPayments < 0m))
