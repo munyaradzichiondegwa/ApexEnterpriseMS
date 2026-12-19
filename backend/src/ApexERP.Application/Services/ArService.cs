@@ -312,6 +312,8 @@ namespace ApexERP.Application.Services
             var fxRates = await _db.ExchangeRates.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.CompanyId == companyId && x.RateDate < endExclusive && x.Rate > 0m)
                 .ToListAsync(ct);
+            var companyCurrency = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.Id == companyId).Select(x => x.FunctionalCurrency).SingleAsync(ct);
             var customerTotals = new Dictionary<Guid, (string Name, decimal Current, decimal Days30, decimal Days60, decimal Days90)>();
             foreach (var invoice in invoices)
             {
@@ -326,10 +328,7 @@ namespace ApexERP.Application.Services
                         .Sum(x => x.AmountApplied));
                 if (outstandingAtDate <= 0m) continue;
                 var from = invoice.Currency.Trim().ToUpperInvariant();
-                var to = "USD";
-                var companyCurrency = await _db.Companies.AsNoTracking()
-                    .Where(x => x.Id == companyId).Select(x => x.FunctionalCurrency).SingleAsync(ct);
-                to = companyCurrency.Trim().ToUpperInvariant();
+                var to = companyCurrency.Trim().ToUpperInvariant();
                 decimal rate;
                 if (from == to) rate = 1m;
                 else
