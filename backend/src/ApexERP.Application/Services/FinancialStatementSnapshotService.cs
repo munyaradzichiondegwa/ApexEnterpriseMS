@@ -103,7 +103,10 @@ public sealed class FinancialStatementSnapshotService
         var setting = await _db.CompanySettings.AsNoTracking().FirstOrDefaultAsync(
             x => x.CompanyId == companyId && x.Key == SnapshotSettingsPrefix + normalizedHash, ct);
         if (setting == null) return null;
-        return DeserializeAndVerify(setting.Value, companyId);
+        var snapshot = DeserializeAndVerify(setting.Value, companyId);
+        if (!string.Equals(snapshot.SnapshotHash, normalizedHash, StringComparison.Ordinal))
+            throw new InvalidOperationException("A stored financial statement snapshot failed its key-integrity check.");
+        return snapshot;
     }
 
     private static FinancialStatementReportSnapshot DeserializeAndVerify(string json, Guid companyId)
