@@ -869,3 +869,12 @@ The current Reporting & BI branch received a combined acceptance-remediation bat
 - IPSAS 24 budget comparison now states the missing/unmatched Fund Centre/cost-centre dimension reason directly in the comparability message.
 
 The previous exact-head run #50479984443 remains historical evidence only: 956/963 backend tests passed, with seven failures. The remediation commits are newer than that run. The GitHub Actions push trigger now includes this Reporting & BI branch so a new branch push can request a complete verification run. No current-head backend/PostgreSQL, migration, frontend or browser pass is claimed. PR #141 remains open and unmerged; do not merge or deploy until exact-head CI passes and all broader framework-engine, source-to-ledger, consolidated-note, management-analytics and production-release requirements are evidenced.
+
+
+## Reporting & BI continuation — 19 December 2026
+
+- Group note translation no longer silently drops posted income/expense lines whose cost centre lacks a valid same-company segment mapping. The group pack records a blocking segment-note translation exception and therefore cannot present that note as complete.
+- Added authenticated PostgreSQL group-pack acceptance with a balanced posted journal assigned to an unmapped cost centre; the test asserts the exception is retained.
+- Management scenario analytics now emits a continuous three-calendar-month actuals series. A month with no posted activity is returned with zero revenue, expense and result instead of disappearing from trend output. PostgreSQL acceptance covers this zero-activity month while preserving the actuals baseline and scenario calculations.
+- Exact-head verification for the current branch head is queued; neither new acceptance test is marked passed until backend/PostgreSQL, migration/hardening and frontend/browser jobs complete successfully.
+- Framework-specific executable recognition/measurement and disclosure schedules, full source-to-ledger lifecycle coverage, consolidated framework-specific presentation and independent accounting review remain open. PR #141 remains unmerged; no deployment is claimed.
