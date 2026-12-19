@@ -174,12 +174,16 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var rule = Policy("IFRS", "ifrs18-transition", "ifrs.presentation.ifrs18-transition");
         var lines = new[]
         {
-            new Ifrs18TransitionLine("4000", "Sales", "Revenue", "Operating", 1000m, true, "GL-4000"),
-            new Ifrs18TransitionLine("5000", "Interest", "Finance", "Financing", -100m, true, "GL-5000")
+            new Ifrs18TransitionLine("4000", "Sales", "Revenue", "Operating", 1300m, true, "GL-4000"),
+            new Ifrs18TransitionLine("5000", "Operating expenses", "Expenses", "Operating", -300m, true, "GL-5000"),
+            new Ifrs18TransitionLine("6000", "Interest", "Finance", "Financing", -100m, true, "GL-6000")
         };
         var input = new Ifrs18TransitionInput(new DateTime(2027, 1, 1), new DateTime(2027, 12, 31),
             new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), lines,
-            900m, 900m, true, true, true, true, "SHA256-REPORT", "IFRS18-TRANSITION-APPROVAL", Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+            900m, 900m, true, true, true, true, "SHA256-REPORT", "IFRS18-TRANSITION-APPROVAL", Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            ComparativeSubtotals: new Ifrs18ComparativeSubtotals(1000m, 1000m, -100m, 0m, 0m),
+            OperatingExpensePresentationMethod: "nature", TotalOperatingExpenses: 300m,
+            OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) });
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
         Assert.True(result.Complete);
         Assert.Equal(0m, result.RecognisedAmount);
