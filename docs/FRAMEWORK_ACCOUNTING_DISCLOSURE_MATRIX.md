@@ -139,3 +139,12 @@ These controls improve execution coverage but do not establish completeness of a
 - The adoption record must retain the selected modified-prospective, modified-retrospective or retrospective transition method and supporting reconciliation evidence where comparative/opening balances are adjusted.
 - Exclude income-tax items, below-market interest-rate loan benefits, guarantees and exchange transactions from the ASC 832 grant model.
 - Business-entity grant accounting distinguishes asset-related and income-related grants, the deferred-income and cost-accumulation approaches, fair value disclosure for tangible nonmonetary grants, and repayment catch-up.
+
+
+### IFRS for SMEs — transition from the 2015 second edition to the 2025 third edition
+
+- The third edition is effective for annual periods beginning on or after 1 January 2027; earlier application is permitted and must be disclosed.
+- New and amended sections are applied retrospectively except where Appendix A provides transition relief. Section 23 includes a retrospective/prospective election; under the prospective option, contracts already in progress at the date of initial application continue under the previous Section 23 and current-period revenue from those contracts is disclosed.
+- The November 2026 Consolidation Exception amendment is effective from 1 January 2027, or earlier when the SME applies the third edition early. An eligible subsidiary may elect not to present consolidated financial statements when its ultimate or an intermediate parent is an investment entity producing full-IFRS financial statements and measuring subsidiaries at fair value through profit or loss.
+- The SME applying the exception discloses that it has applied the exception and the investment-entity parent’s name and principal place of business (and country of incorporation if different).
+- Keep this edition transition distinct from Section 35 first-time adoption, which applies to entities that have not previously made an explicit and unreserved statement of compliance with the IFRS for SMEs Standard.
