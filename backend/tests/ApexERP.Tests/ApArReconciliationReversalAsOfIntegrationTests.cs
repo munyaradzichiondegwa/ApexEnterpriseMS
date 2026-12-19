@@ -23,13 +23,19 @@ public sealed class ApArReconciliationReversalAsOfIntegrationTests
         var supplierId = Guid.NewGuid();
         var customerId = Guid.NewGuid();
         var apInvoiceId = Guid.NewGuid();
+        var apReversedInvoiceId = Guid.NewGuid();
         var apPaymentId = Guid.NewGuid();
         var arInvoiceId = Guid.NewGuid();
+        var arReversedInvoiceId = Guid.NewGuid();
         var arReceiptId = Guid.NewGuid();
         var apInvoiceJournalId = Guid.NewGuid();
+        var apReversedInvoiceJournalId = Guid.NewGuid();
+        var apInvoiceReversalId = Guid.NewGuid();
         var apPaymentJournalId = Guid.NewGuid();
         var apPaymentReversalId = Guid.NewGuid();
         var arInvoiceJournalId = Guid.NewGuid();
+        var arReversedInvoiceJournalId = Guid.NewGuid();
+        var arInvoiceReversalId = Guid.NewGuid();
         var arReceiptJournalId = Guid.NewGuid();
         var arReceiptReversalId = Guid.NewGuid();
         var beforeReversal = new DateTime(2026, 12, 15);
@@ -74,31 +80,53 @@ public sealed class ApArReconciliationReversalAsOfIntegrationTests
 
             seed.JournalEntries.AddRange(
                 Journal(apInvoiceJournalId, "AP-INV-1", JournalSource.AP, new DateTime(2026, 12, 1)),
+                Journal(apReversedInvoiceJournalId, "AP-INV-2", JournalSource.AP, new DateTime(2026, 12, 2)),
+                Journal(apInvoiceReversalId, "AP-INV-2-REV", JournalSource.AP, new DateTime(2026, 12, 20), apReversedInvoiceJournalId),
                 Journal(apPaymentJournalId, "AP-PAY-1", JournalSource.AP, new DateTime(2026, 12, 5)),
                 Journal(apPaymentReversalId, "AP-PAY-1-REV", JournalSource.AP, new DateTime(2026, 12, 20), apPaymentJournalId),
                 Journal(arInvoiceJournalId, "AR-INV-1", JournalSource.AR, new DateTime(2026, 12, 1)),
+                Journal(arReversedInvoiceJournalId, "AR-INV-2", JournalSource.AR, new DateTime(2026, 12, 2)),
+                Journal(arInvoiceReversalId, "AR-INV-2-REV", JournalSource.AR, new DateTime(2026, 12, 20), arReversedInvoiceJournalId),
                 Journal(arReceiptJournalId, "AR-REC-1", JournalSource.AR, new DateTime(2026, 12, 5)),
                 Journal(arReceiptReversalId, "AR-REC-1-REV", JournalSource.AR, new DateTime(2026, 12, 20), arReceiptJournalId));
+            seed.JournalEntries.Single(x => x.Id == apReversedInvoiceJournalId).Status = JournalStatus.Reversed;
+            seed.JournalEntries.Single(x => x.Id == arReversedInvoiceJournalId).Status = JournalStatus.Reversed;
             seed.JournalEntries.Single(x => x.Id == apPaymentJournalId).Status = JournalStatus.Reversed;
+            seed.JournalEntries.Single(x => x.Id == apInvoiceReversalId).Reference = "AP-INV-2";
+            seed.JournalEntries.Single(x => x.Id == arInvoiceReversalId).Reference = "AR-INV-2";
             seed.JournalEntries.Single(x => x.Id == apPaymentReversalId).Reference = "AP-PAY-1";
             seed.JournalEntries.Single(x => x.Id == arReceiptJournalId).Status = JournalStatus.Reversed;
             seed.JournalEntries.Single(x => x.Id == arReceiptReversalId).Reference = "AR-REC-1";
             seed.JournalLines.AddRange(
                 Line(apInvoiceJournalId, expenseId, 100m, 0m), Line(apInvoiceJournalId, apControlId, 0m, 100m),
+                Line(apReversedInvoiceJournalId, expenseId, 50m, 0m), Line(apReversedInvoiceJournalId, apControlId, 0m, 50m),
+                Line(apInvoiceReversalId, apControlId, 50m, 0m), Line(apInvoiceReversalId, expenseId, 0m, 50m),
                 Line(apPaymentJournalId, apControlId, 40m, 0m), Line(apPaymentJournalId, bankId, 0m, 40m),
                 Line(apPaymentReversalId, bankId, 40m, 0m), Line(apPaymentReversalId, apControlId, 0m, 40m),
                 Line(arInvoiceJournalId, arControlId, 100m, 0m), Line(arInvoiceJournalId, revenueId, 0m, 100m),
+                Line(arReversedInvoiceJournalId, arControlId, 30m, 0m), Line(arReversedInvoiceJournalId, revenueId, 0m, 30m),
+                Line(arInvoiceReversalId, revenueId, 30m, 0m), Line(arInvoiceReversalId, arControlId, 0m, 30m),
                 Line(arReceiptJournalId, bankId, 40m, 0m), Line(arReceiptJournalId, arControlId, 0m, 40m),
                 Line(arReceiptReversalId, arControlId, 40m, 0m), Line(arReceiptReversalId, bankId, 0m, 40m));
 
-            seed.ApInvoices.Add(new ApInvoice
+            seed.ApInvoices.AddRange(new[]
+            {
+                new ApInvoice
             {
                 Id = apInvoiceId, CompanyId = companyId, SupplierId = supplierId,
                 InvoiceNo = "AP-INV-1", InvoiceDate = new DateTime(2026, 12, 1),
                 DueDate = new DateTime(2026, 12, 31), Currency = "USD", ExchangeRate = 1m,
                 Subtotal = 100m, Total = 100m, Outstanding = 60m, Status = InvoiceStatus.Posted,
                 JournalEntryId = apInvoiceJournalId
-            });
+            },
+                new ApInvoice
+            {
+                Id = apReversedInvoiceId, CompanyId = companyId, SupplierId = supplierId,
+                InvoiceNo = "AP-INV-2", InvoiceDate = new DateTime(2026, 12, 2),
+                DueDate = new DateTime(2026, 12, 31), Currency = "USD", ExchangeRate = 1m,
+                Subtotal = 50m, Total = 50m, Outstanding = 50m, Status = InvoiceStatus.Posted,
+                JournalEntryId = apReversedInvoiceJournalId
+            }});
             seed.ApPayments.Add(new ApPayment
             {
                 Id = apPaymentId, CompanyId = companyId, SupplierId = supplierId,
@@ -110,14 +138,24 @@ public sealed class ApArReconciliationReversalAsOfIntegrationTests
             {
                 ApPaymentId = apPaymentId, ApInvoiceId = apInvoiceId, AmountApplied = 40m
             });
-            seed.ArInvoices.Add(new ArInvoice
+            seed.ArInvoices.AddRange(new[]
+            {
+                new ArInvoice
             {
                 Id = arInvoiceId, CompanyId = companyId, CustomerId = customerId,
                 InvoiceNo = "AR-INV-1", InvoiceDate = new DateTime(2026, 12, 1),
                 DueDate = new DateTime(2026, 12, 31), Currency = "USD", ExchangeRate = 1m,
                 Subtotal = 100m, Total = 100m, Outstanding = 60m, Status = InvoiceStatus.Posted,
                 JournalEntryId = arInvoiceJournalId
-            });
+            },
+                new ArInvoice
+            {
+                Id = arReversedInvoiceId, CompanyId = companyId, CustomerId = customerId,
+                InvoiceNo = "AR-INV-2", InvoiceDate = new DateTime(2026, 12, 2),
+                DueDate = new DateTime(2026, 12, 31), Currency = "USD", ExchangeRate = 1m,
+                Subtotal = 30m, Total = 30m, Outstanding = 30m, Status = InvoiceStatus.Posted,
+                JournalEntryId = arReversedInvoiceJournalId
+            }});
             seed.ArReceipts.Add(new ArReceipt
             {
                 Id = arReceiptId, CompanyId = companyId, CustomerId = customerId,
@@ -143,11 +181,11 @@ public sealed class ApArReconciliationReversalAsOfIntegrationTests
 
         var apBefore = await service.RunAsync(companyId, "AP", beforeReversal, Guid.NewGuid());
         var arBefore = await service.RunAsync(companyId, "AR", beforeReversal, Guid.NewGuid());
-        Assert.Equal(60m, apBefore.SubledgerTotal);
-        Assert.Equal(60m, apBefore.GlTotal);
+        Assert.Equal(110m, apBefore.SubledgerTotal);
+        Assert.Equal(110m, apBefore.GlTotal);
         Assert.Equal("Reconciled", apBefore.Status);
-        Assert.Equal(60m, arBefore.SubledgerTotal);
-        Assert.Equal(60m, arBefore.GlTotal);
+        Assert.Equal(90m, arBefore.SubledgerTotal);
+        Assert.Equal(90m, arBefore.GlTotal);
         Assert.Equal("Reconciled", arBefore.Status);
 
         var apAfter = await service.RunAsync(companyId, "AP", afterReversal, Guid.NewGuid());
