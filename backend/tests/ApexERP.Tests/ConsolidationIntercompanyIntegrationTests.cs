@@ -375,6 +375,11 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         var group = await SeedGroupAsync(db, 100m);
         await using (var seed = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
         {
+            seed.GlAccounts.Add(new GlAccount
+            {
+                CompanyId = group.CompanyAId, Code = "BANK-AGEING", Name = "Bank",
+                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true
+            });
             var customer = new Customer { CompanyId = group.CompanyAId, Code = "AGEING-CUST", Name = "Ageing customer", Currency = "USD", IsActive = true };
             seed.Customers.Add(customer);
             seed.ArInvoices.Add(new ArInvoice
