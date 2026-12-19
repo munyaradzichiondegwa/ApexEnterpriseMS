@@ -1708,3 +1708,12 @@ The preceding exact-head run passed frontend/browser and all migration/RLS/recov
 
 ### 18 December 2026 — final framework coverage assertion correction (pending exact-head CI)
 The previous full run passed frontend/browser and all 36 migration/RLS/recovery checks, with 794/795 backend tests passing. The remaining failure was an outdated assertion string for the framework policy coverage response. The executable coverage service returns “Policy configured — executable accounting treatment not yet linked”; the test expected an older status label. The test now matches the service's current status while retaining assertions that framework coverage, policy configuration completeness, recognition/measurement, presentation and disclosure engines remain incomplete. This is a test expectation correction only; no engine-completeness flag was changed. Re-run all jobs on the final SHA before merge.
+
+
+### 19 December 2026 — AP reversal procurement evidence gate (pending exact-head verification)
+- [x] Add a pre-reversal check for certified procurement payment milestones linked to the AP invoice and purchase order.
+- [x] Fail closed while append-only certification evidence remains in force; do not silently mutate or delete procurement events.
+- [ ] Add/complete executable regression coverage for the certified-invoice reversal rejection path and its tenant boundary.
+- [ ] Pass backend/PostgreSQL, migration, frontend and browser verification on the exact final PR #142 head.
+- [ ] Independently assess whether a separate authorised certification-withdrawal workflow is required for the full procurement lifecycle; this PR does not implement that workflow.
+Do not merge PR #142 until the executable regression and exact-head verification gates are satisfied.
