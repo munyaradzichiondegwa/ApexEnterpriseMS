@@ -386,12 +386,19 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 Source = JournalSource.Manual, Status = JournalStatus.Posted
             };
             seed.JournalEntries.Add(unmappedSegmentJournal);
-            seed.JournalLines.Add(new JournalLine
-            {
-                JournalEntryId = unmappedSegmentJournal.Id, GlAccountId = subsidiaryRevenueId,
-                Debit = 0m, Credit = 0m, Currency = "EUR", ExchangeRate = 1m,
-                BaseDebit = 0m, BaseCredit = 0m, CostCentreId = unmappedSegmentCostCentreId
-            });
+            seed.JournalLines.AddRange(
+                new JournalLine
+                {
+                    JournalEntryId = unmappedSegmentJournal.Id, GlAccountId = subsidiaryCashId,
+                    Debit = 1m, Credit = 0m, Currency = "EUR", ExchangeRate = 1m,
+                    BaseDebit = 1m, BaseCredit = 0m
+                },
+                new JournalLine
+                {
+                    JournalEntryId = unmappedSegmentJournal.Id, GlAccountId = subsidiaryRevenueId,
+                    Debit = 0m, Credit = 1m, Currency = "EUR", ExchangeRate = 1m,
+                    BaseDebit = 0m, BaseCredit = 1m, CostCentreId = unmappedSegmentCostCentreId
+                });
             await seed.SaveChangesAsync();
         }
 
