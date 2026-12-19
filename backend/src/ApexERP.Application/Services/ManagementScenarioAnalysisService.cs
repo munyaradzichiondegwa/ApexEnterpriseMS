@@ -44,6 +44,9 @@ public sealed class ManagementScenarioAnalysisService
             request.HorizonMonths is < 1 or > 24 ||
             request.Scenarios == null || request.Scenarios.Count is < 1 or > 5)
             throw new ArgumentException("A company, completed as-of date, 1–24 month horizon and 1–5 scenarios are required.");
+        if (_db.CurrentCompanyId.HasValue && _db.CurrentCompanyId.Value != companyId)
+            throw new InvalidOperationException("Management scenario analysis is restricted to the authenticated legal company.");
+
         if (request.Scenarios.Any(x => string.IsNullOrWhiteSpace(x.Name) || x.Name.Trim().Length > 80 ||
             x.MonthlyRevenueGrowthPercent is < -100m or > 100m ||
             x.MonthlyExpenseGrowthPercent is < -100m or > 100m) ||
