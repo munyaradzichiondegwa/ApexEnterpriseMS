@@ -139,7 +139,8 @@ public sealed record FrameworkAccountingEngineInput(
     decimal? EmployeeBenefitExpectedEmployerContributionsNextYear = null,
     string? EmployeeBenefitRiskNarrative = null,
     string? EmployeeBenefitAssetLiabilityMatchingStrategy = null,
-    string? EmployeeBenefitFutureCashFlowEvidenceReference = null);
+    string? EmployeeBenefitFutureCashFlowEvidenceReference = null,
+    string? EmployeeBenefitTerminationDiscountRateEvidenceReference = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -714,8 +715,11 @@ public static class FrameworkAccountingTreatmentEngine
                 if ((!input.EmployeeBenefitTerminationOfferIrrevocable && !input.EmployeeBenefitTerminationRestructuringRecognised) ||
                     !input.EmployeeBenefitTerminationAmount.HasValue || input.EmployeeBenefitTerminationAmount.Value < 0m ||
                     !input.EmployeeBenefitTerminationSettlementMonths.HasValue || input.EmployeeBenefitTerminationSettlementMonths.Value < 0 ||
-                    string.IsNullOrWhiteSpace(input.EmployeeBenefitTerminationEvidenceReference))
-                    throw new InvalidOperationException("Termination benefits require an irrevocable offer or recognised restructuring, a supported settlement estimate and settlement timing.");
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitTerminationEvidenceReference) ||
+                    input.EmployeeBenefitTerminationSettlementMonths.Value > 12 &&
+                    (input.EmployeeBenefitDiscountRate <= 0m ||
+                     string.IsNullOrWhiteSpace(input.EmployeeBenefitTerminationDiscountRateEvidenceReference)))
+                    throw new InvalidOperationException("Termination benefits require an irrevocable offer or recognised restructuring, a supported settlement estimate and timing; benefits settled beyond 12 months require a positive, evidenced discount rate.");
                 recognised = true;
                 var terminationMonths = input.EmployeeBenefitTerminationSettlementMonths.Value;
                 var terminationDiscountFactor = terminationMonths > 12 && input.EmployeeBenefitDiscountRate > 0m
