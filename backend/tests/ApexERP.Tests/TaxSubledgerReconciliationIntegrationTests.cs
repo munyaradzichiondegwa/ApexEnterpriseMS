@@ -72,6 +72,17 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
         Assert.Equal(15m, matched.GlTotal);
         Assert.Equal(0m, matched.Difference);
 
+        // A reversed invoice's immutable source components must be neutralised with its
+        // original posted journal. The compensating journal has no duplicate component rows.
+        var reversal = await gl.ReverseAsync(companyId, invoice.JournalEntryId!.Value,
+            invoiceDate.AddDays(2), "Tax subledger reversal acceptance.");
+        Assert.Equal(invoice.JournalEntryId.Value, reversal.ReversalOfId);
+        var afterReversal = await reconciliation.RunAsync(
+            companyId, "Tax", invoiceDate.AddDays(2), Guid.NewGuid());
+        Assert.Equal("Reconciled", afterReversal.Status);
+        Assert.Equal(0m, afterReversal.SubledgerTotal);
+        Assert.Equal(0m, afterReversal.GlTotal);
+        Assert.Equal(0m, afterReversal.Difference);
         await gl.PostAsync(companyId, invoiceDate.AddDays(1), JournalSource.Manual,
             "Unlinked VAT control-account adjustment", "TAX-BRIDGE-ADJUSTMENT",
             new[]
@@ -88,16 +99,5 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
         Assert.Equal(-2m, withUnlinkedMovement.Difference);
         Assert.Contains("Unlinked or manual control-account movements", withUnlinkedMovement.Explanation);
 
-        // A reversed invoice's immutable source components must be neutralised with its
-        // original posted journal. The compensating journal has no duplicate component rows.
-        var reversal = await gl.ReverseAsync(companyId, invoice.JournalEntryId!.Value,
-            invoiceDate.AddDays(2), "Tax subledger reversal acceptance.");
-        Assert.Equal(invoice.JournalEntryId.Value, reversal.ReversalOfId);
-        var afterReversal = await reconciliation.RunAsync(
-            companyId, "Tax", invoiceDate.AddDays(2), Guid.NewGuid());
-        Assert.Equal("Reconciled", afterReversal.Status);
-        Assert.Equal(0m, afterReversal.SubledgerTotal);
-        Assert.Equal(0m, afterReversal.GlTotal);
-        Assert.Equal(0m, afterReversal.Difference);
     }
 }
