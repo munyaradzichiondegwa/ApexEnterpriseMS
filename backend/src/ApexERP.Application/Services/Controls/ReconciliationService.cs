@@ -537,13 +537,89 @@ namespace ApexERP.Application.Services
                     foreach (var commitment in commitments)
                     {
                         var events = commitmentEvents.Where(x => x.CommitmentId == commitment.Id).ToList();
-                        var purchaseOrderValid = await _db.PurchaseOrders.AsNoTracking().AnyAsync(x =>
+                        var purchaseOrder = await _db.PurchaseOrders.AsNoTracking().FirstOrDefaultAsync(x =>
                             x.Id == commitment.PurchaseOrderId && x.CompanyId == companyId &&
                             x.FundCentreId == commitment.FundCentreId, ct);
                         var expectedOutstanding = commitment.Status == CommitmentStatus.Active
                             ? Math.Max(0m, commitment.Amount - commitment.RealisedAmount) : 0m;
                         var latest = events.LastOrDefault();
-                        if (!purchaseOrderValid || latest == null ||
+                        var ledgerSequenceValid = events.Count > 0 &&
+                            events.Select((entry, index) => entry.Sequence == index + 1L).All(valid => valid);
+                        var ledgerEvidenceValid = purchaseOrder != null && events.Count > 0;
+                        decimal ledgerAmount = 0m;
+                        decimal ledgerRealised = 0m;
+                        decimal ledgerOutstanding = 0m;
+                        DateTime? previousEventAt = null;
+                        for (var index = 0; index < events.Count; index++)
+                        {
+                            var entry = events[index];
+                            if (entry.ActorId == Guid.Empty || string.IsNullOrWhiteSpace(entry.Reason) ||
+                                string.IsNullOrWhiteSpace(entry.SourceReference) ||
+                                previousEventAt.HasValue && entry.OccurredAtUtc < previousEventAt.Value)
+                                ledgerEvidenceValid = false;
+                            previousEventAt = entry.OccurredAtUtc;
+
+                            switch (entry.EventType)
+                            {
+                                case "OpeningBalance" when index == 0:
+                                    ledgerAmount = entry.AmountDelta;
+                                    ledgerRealised = entry.RealisedAmountDelta;
+                                    ledgerOutstanding = entry.OutstandingAmount;
+                                    ledgerEvidenceValid &= entry.SourceReference ==
+                                        $"LEGACY-COMMITMENT:{commitment.Id:D}";
+                                    break;
+                                case "Created" when index == 0:
+                                    ledgerAmount = entry.AmountDelta;
+                                    ledgerRealised = entry.RealisedAmountDelta;
+                                    ledgerOutstanding = entry.AmountDelta - entry.RealisedAmountDelta;
+                                    ledgerEvidenceValid &= entry.AmountDelta > 0m &&
+                                        entry.RealisedAmountDelta == 0m &&
+                                        purchaseOrder != null && entry.SourceReference == purchaseOrder.PoNo;
+                                    break;
+                                case "Adjusted":
+                                    ledgerAmount += entry.AmountDelta;
+                                    ledgerOutstanding += entry.AmountDelta;
+                                    ledgerEvidenceValid &= entry.AmountDelta != 0m &&
+                                        entry.SourceReference.StartsWith("COMMITMENT-ADJUSTMENT:", StringComparison.Ordinal);
+                                    break;
+                                case "Realised":
+                                    ledgerRealised += entry.RealisedAmountDelta;
+                                    ledgerOutstanding -= entry.RealisedAmountDelta;
+                                    ledgerEvidenceValid &= entry.AmountDelta == 0m &&
+                                        entry.RealisedAmountDelta > 0m &&
+                                        entry.SourceReference.StartsWith("AP:", StringComparison.Ordinal);
+                                    break;
+                                case "RealisationReversed":
+                                    ledgerRealised += entry.RealisedAmountDelta;
+                                    ledgerOutstanding -= entry.RealisedAmountDelta;
+                                    ledgerEvidenceValid &= entry.AmountDelta == 0m &&
+                                        entry.RealisedAmountDelta < 0m &&
+                                        entry.SourceReference.StartsWith("AP:", StringComparison.Ordinal);
+                                    break;
+                                case "Released":
+                                case "Cancelled":
+                                    ledgerOutstanding = 0m;
+                                    ledgerEvidenceValid &= entry.AmountDelta == 0m &&
+                                        entry.RealisedAmountDelta == 0m &&
+                                        purchaseOrder != null &&
+                                        entry.SourceReference == purchaseOrder.Id.ToString("D");
+                                    break;
+                                default:
+                                    ledgerEvidenceValid = false;
+                                    break;
+                            }
+
+                            if (Math.Abs(entry.OutstandingAmount - ledgerOutstanding) > Tolerance ||
+                                ledgerAmount < -Tolerance || ledgerRealised < -Tolerance ||
+                                ledgerRealised - ledgerAmount > Tolerance ||
+                                ledgerOutstanding < -Tolerance)
+                                ledgerEvidenceValid = false;
+                        }
+                        if (!ledgerSequenceValid || !ledgerEvidenceValid ||
+                            Math.Abs(ledgerAmount - commitment.Amount) > Tolerance ||
+                            Math.Abs(ledgerRealised - commitment.RealisedAmount) > Tolerance ||
+                            Math.Abs(ledgerOutstanding - expectedOutstanding) > Tolerance ||
+                            latest == null ||
                             Math.Abs(latest.OutstandingAmount - expectedOutstanding) > Tolerance ||
                             Math.Abs(events.Sum(x => x.RealisedAmountDelta) - commitment.RealisedAmount) > Tolerance)
                             hasBlockingExceptions = true;
