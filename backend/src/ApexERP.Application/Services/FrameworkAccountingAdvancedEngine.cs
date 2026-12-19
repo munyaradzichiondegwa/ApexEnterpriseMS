@@ -61,7 +61,9 @@ public sealed record Ifrs18TransitionInput(
     decimal ComparativeProfitOrLossBefore, decimal ComparativeProfitOrLossAfter,
     bool MpmReconciliationComplete, bool RequiredNoteDisclosuresComplete,
     bool OperatingExpenseNatureFunctionComplete, bool AccountMappingsApproved,
-    string SourceFingerprint, string ApprovalReference);
+    string SourceFingerprint, string ApprovalReference,
+    Guid PreparedBy = default, Guid ReviewedBy = default, Guid ApprovedBy = default,
+    bool EarlyApplicationApproved = false);
 
 public sealed record StatementLineInput(string StatementCode, string LineCode, decimal Amount,
     bool MappingApproved, bool SourceReconciled, string SourceFingerprint);
@@ -527,16 +529,25 @@ public static class FrameworkAccountingAdvancedEngine
     private static FrameworkAdvancedAccountingResult ExecuteIfrs18Transition(
         FrameworkAccountingPolicyRule rule, DateTime date, Ifrs18TransitionInput x)
     {
-        if (x.FirstApplicationPeriodStart < new DateTime(2027, 1, 1) ||
-            x.ComparativePeriodEnd >= x.FirstApplicationPeriodStart ||
+        if ((x.FirstApplicationPeriodStart < new DateTime(2027, 1, 1) && !x.EarlyApplicationApproved) ||
+            x.ComparativePeriodEnd.Date != x.FirstApplicationPeriodStart.Date.AddDays(-1) ||
             x.ComparativePeriodStart > x.ComparativePeriodEnd ||
             x.FirstApplicationPeriodEnd < x.FirstApplicationPeriodStart ||
+            Math.Abs((x.FirstApplicationPeriodEnd - x.FirstApplicationPeriodStart).Days -
+                (x.ComparativePeriodEnd - x.ComparativePeriodStart).Days) > 1 ||
             x.ComparativeLines.Count == 0 || string.IsNullOrWhiteSpace(x.SourceFingerprint) ||
-            string.IsNullOrWhiteSpace(x.ApprovalReference))
-            throw new InvalidOperationException("IFRS 18 transition requires the first applicable annual period, its preceding comparative period, source fingerprint and approved transition reference.");
+            string.IsNullOrWhiteSpace(x.ApprovalReference) ||
+            x.PreparedBy == Guid.Empty || x.ReviewedBy == Guid.Empty || x.ApprovedBy == Guid.Empty ||
+            x.PreparedBy == x.ReviewedBy || x.PreparedBy == x.ApprovedBy || x.ReviewedBy == x.ApprovedBy)
+            throw new InvalidOperationException("IFRS 18 transition requires the effective first-application annual period, immediately preceding comparative period, approved early application where relevant, source fingerprint, approval reference and three distinct preparer/reviewer/approver identities.");
+        var allowedCategories = new HashSet<string>(StringComparer.Ordinal)
+            { "Operating", "Investing", "Financing", "IncomeTax", "DiscontinuedOperations" };
         if (x.ComparativeLines.Any(l => !l.MappingApproved || string.IsNullOrWhiteSpace(l.EvidenceReference) ||
-            string.IsNullOrWhiteSpace(l.AccountCode) || string.IsNullOrWhiteSpace(l.Ifrs18Category)))
-            throw new InvalidOperationException("Every comparative account line requires an approved IFRS 18 category and evidence.");
+            string.IsNullOrWhiteSpace(l.AccountCode) || string.IsNullOrWhiteSpace(l.PreviousCategory) ||
+            !allowedCategories.Contains(l.Ifrs18Category)))
+            throw new InvalidOperationException("Every comparative account line requires an approved IFRS 18 category, prior-period category and evidence.");
+        if (x.ComparativeLines.GroupBy(l => l.AccountCode, StringComparer.Ordinal).Any(g => g.Count() > 1))
+            throw new InvalidOperationException("The IFRS 18 comparative mapping contains duplicate account codes.");
         var before = x.ComparativeLines.Sum(l => l.ComparativeAmount);
         var after = x.ComparativeProfitOrLossAfter;
         var beforeProfit = x.ComparativeProfitOrLossBefore;
@@ -561,7 +572,8 @@ public static class FrameworkAccountingAdvancedEngine
             x.MpmReconciliationComplete, x.RequiredNoteDisclosuresComplete,
             x.OperatingExpenseNatureFunctionComplete, x.AccountMappingsApproved,
             x.SourceFingerprint, x.ApprovalReference,
-            retrospectiveApplication = true,
+            approval = new { x.PreparedBy, x.ReviewedBy, x.ApprovedBy },
+            x.EarlyApplicationApproved, retrospectiveApplication = true,
             exceptions
         };
         return Result(rule, date, true, after - beforeProfit, 0, 0, 0, 0, exceptions.Count == 0,
