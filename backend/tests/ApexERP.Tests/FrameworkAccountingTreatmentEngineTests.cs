@@ -1041,12 +1041,12 @@ public sealed class FrameworkAccountingTreatmentEngineTests
     }
 
     [Theory]
-    [InlineData("IFRS", "ifrs.borrowing-costs.ias23.qualifying-asset", 100m)]
-    [InlineData("IFRS_FOR_SME", "ifrs-sme.borrowing-costs.section25.expense", 0m)]
-    [InlineData("US_GAAP", "us-gaap.borrowing-costs.asc835-20.qualifying-asset", 100m)]
-    [InlineData("IPSAS_ACCRUAL", "ipsas.borrowing-costs.ipsas5.qualifying-asset", 100m)]
+    [InlineData("IFRS", "ifrs.borrowing-costs.ias23.qualifying-asset", 100)]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.borrowing-costs.section25.expense", 0)]
+    [InlineData("US_GAAP", "us-gaap.borrowing-costs.asc835-20.qualifying-asset", 100)]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.borrowing-costs.ipsas5.qualifying-asset", 100)]
     public void Borrowing_costs_follow_framework_specific_qualifying_asset_capitalisation(
-        string framework, string treatmentCode, decimal expectedCapitalised)
+        string framework, string treatmentCode, int expectedCapitalised)
     {
         var result = FrameworkAccountingTreatmentEngine.Execute(
             Policy(framework, "borrowing-costs", treatmentCode), new DateTime(2026, 12, 31),
@@ -1063,7 +1063,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
                 BorrowingCostsEvidenceReference: "BORROWING-COSTS-001"));
 
         Assert.Equal(expectedCapitalised > 0m, result.Recognised);
-        Assert.Equal(expectedCapitalised, result.MeasuredCarryingAmount);
+        Assert.Equal((decimal)expectedCapitalised, result.MeasuredCarryingAmount);
         Assert.Contains("borrowing-costs", result.DisclosureScheduleJson);
         Assert.Contains("BORROWING-COSTS-001", result.DisclosureScheduleJson);
     }
