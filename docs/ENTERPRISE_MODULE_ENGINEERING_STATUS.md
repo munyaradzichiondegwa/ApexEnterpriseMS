@@ -382,3 +382,7 @@ The 794/795 backend run isolated one remaining issue to test identity fixtures f
 
 ### 18 December 2026 — framework coverage acceptance follow-up
 The latest backend run passed 794/795 tests; the sole remaining failure was an obsolete expected label for a configured-but-not-linked revenue accounting treatment. The test now matches the service's current “Policy configured — executable accounting treatment not yet linked” status and continues to assert incomplete framework and engine coverage. Final exact-head CI is pending.
+
+
+### 19 December 2026 — AP invoice reversal cross-module safeguard
+PR #142 now prevents reversal of an unpaid posted AP invoice when its purchase order has an append-only certified procurement payment milestone for that invoice. The guard reads procurement lifecycle certification evidence and fails closed rather than leaving a valid certification attached to a reversed invoice. An independently authorised certification-withdrawal workflow is not implemented by this change and remains a separately tracked procurement capability. Regression coverage and exact-head full CI are still pending; the PR is not merge-ready on this evidence alone.
