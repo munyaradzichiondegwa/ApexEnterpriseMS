@@ -1907,3 +1907,14 @@ Management performance reporting now preserves every calendar month in the selec
 - Project/WIP, grant and public-sector bridges already contain source-link, exact payroll allocation, WIP exception, grant reversal and commitment-ledger sequence controls; these remain subject to exact-head regression verification.
 - Consolidation retains translation and intercompany elimination exception controls; group qualitative disclosure completeness now surfaces framework-specific applicability rather than hiding it under generic notes.
 - Final acceptance remains pending: exact-head CI, migration drift/clean install/hardening, browser acceptance, tenant/permission isolation, recovery evidence and independent accounting review.
+## Reporting & BI cross-workstream remediation — 19 December 2026
+
+PR #141 received a combined source-evidence and acceptance remediation batch:
+
+- AP VAT/WHT period fixture now carries the exact posted AP journal reference and balanced journal lines.
+- Tax orphan-component acceptance now verifies the database rejects a source component that does not reference a same-company posted invoice journal.
+- Payroll statutory tests now seed and validate the frozen payroll-run population, period/currency, statutory totals, YTD totals and separate ZIMRA/NSSA submission/acknowledgement evidence; zero-liability filing is included.
+- Project GL comparison fixture now represents a completed project with a defined end date.
+- Public-sector dimensional actuals validate company-owned dimensions, exclude incomplete cost-centre allocation from comparable lines and resolve fiscal-year settings explicitly. IPSAS 24 missing-dimension messages are explicit.
+
+Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c2 passed frontend and migration jobs but failed backend with 956/963 tests. All seven reported failure areas have been addressed in later branch commits; that historical run does not verify those corrections. The Reporting & BI branch has been added to the workflow push trigger. Exact-head workflow verification is still pending; no release status is upgraded by these code changes alone.
