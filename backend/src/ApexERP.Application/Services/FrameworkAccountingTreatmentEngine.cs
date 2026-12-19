@@ -643,8 +643,9 @@ public static class FrameworkAccountingTreatmentEngine
                     string.IsNullOrWhiteSpace(input.EmployeeBenefitMultiEmployerWindUpWithdrawalTerms))
                     throw new InvalidOperationException("A multi-employer defined-benefit plan accounted for as defined contribution requires the entity's contribution payable and any contractual deficit-funding obligation.");
                 recognised = true;
-                recognisedAmount = Math.Round(input.EmployeeBenefitMultiEmployerContributionPayable.Value, scale, MidpointRounding.AwayFromZero);
-                carryingAmount = recognisedAmount + Math.Round(input.EmployeeBenefitMultiEmployerDeficitFundingObligation.Value, scale, MidpointRounding.AwayFromZero);
+                recognisedAmount = Math.Round(input.EmployeeBenefitMultiEmployerContributionPayable.Value +
+                    input.EmployeeBenefitMultiEmployerDeficitFundingObligation.Value, scale, MidpointRounding.AwayFromZero);
+                carryingAmount = recognisedAmount;
                 presentation = "Multi-employer plan contribution expense and payable; separately recognised contractual deficit-funding obligation";
                 recognitionBasis = "The multi-employer defined-benefit plan is accounted for as a defined-contribution plan because sufficient information is not available to allocate the defined-benefit obligation and plan assets reliably. Disclose the plan's defined-benefit nature and available deficit/surplus information.";
                 disclosure = new
@@ -654,6 +655,7 @@ public static class FrameworkAccountingTreatmentEngine
                     reliableAllocationAvailable = false,
                     contributionPayable = input.EmployeeBenefitMultiEmployerContributionPayable,
                     deficitFundingObligation = input.EmployeeBenefitMultiEmployerDeficitFundingObligation,
+                    totalRecognisedExpenseAndLiability = recognisedAmount,
                     insufficientInformationReason = input.EmployeeBenefitMultiEmployerInsufficientInformationReason,
                     fundingArrangement = input.EmployeeBenefitMultiEmployerFundingArrangement,
                     contributionRateMethod = input.EmployeeBenefitMultiEmployerContributionRateMethod,
