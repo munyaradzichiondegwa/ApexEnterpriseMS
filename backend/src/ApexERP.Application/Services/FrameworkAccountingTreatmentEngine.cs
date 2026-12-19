@@ -741,13 +741,13 @@ public static class FrameworkAccountingTreatmentEngine
                     !input.EmployeeBenefitSensitivityObligationIncrease1Pct.HasValue ||
                     !input.EmployeeBenefitSensitivityObligationDecrease1Pct.HasValue)
                     throw new InvalidOperationException("Defined-benefit accounting requires a dated actuarial valuation, named and credentialled actuary, method, mortality assumptions, obligation and plan assets, current/non-current settlement split, sensitivity analysis and current service cost.");
-                if (input.EmployeeBenefitDiscountRate <= 0m ||
+                if (input.EmployeeBenefitDiscountRate <= -1m ||
                     (input.EmployeeBenefitAssetCeiling.HasValue && input.EmployeeBenefitAssetCeiling.Value < 0m) ||
-                    (input.EmployeeBenefitSalaryGrowthRate.HasValue && input.EmployeeBenefitSalaryGrowthRate.Value < 0m) ||
-                    (input.EmployeeBenefitInflationRate.HasValue && input.EmployeeBenefitInflationRate.Value < 0m) ||
+                    (input.EmployeeBenefitSalaryGrowthRate.HasValue && input.EmployeeBenefitSalaryGrowthRate.Value <= -1m) ||
+                    (input.EmployeeBenefitInflationRate.HasValue && input.EmployeeBenefitInflationRate.Value <= -1m) ||
                     (input.EmployeeBenefitMultiEmployerPlan && input.EmployeeBenefitMultiEmployerClassification != "defined-benefit") ||
                     (input.EmployeeBenefitMultiEmployerPlan && !input.EmployeeBenefitMultiEmployerReliableAllocationAvailable && category == "defined-benefit"))
-                    throw new InvalidOperationException("Defined-benefit discount rate, asset-ceiling amount and demographic/financial assumptions must be valid non-negative actuarial inputs.");
+                    throw new InvalidOperationException("Defined-benefit discount, salary-growth and inflation assumptions must preserve positive discount/index factors; any asset-ceiling amount must be non-negative.");
                 var expectedMethod = rule.FrameworkCode == "US_GAAP" ? "projected-benefit-obligation" : "projected-unit-credit";
                 if (!string.Equals(input.EmployeeBenefitActuarialValuationMethod, expectedMethod, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"The selected framework requires the approved actuarial method {expectedMethod}.");
