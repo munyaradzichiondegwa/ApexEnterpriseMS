@@ -540,9 +540,9 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         var input = new FrameworkAccountingEngineInput(0m, "USD",
             EmployeeBenefitServiceRendered: true, EmployeeBenefitServiceEvidenceReference: "PAYROLL-SERVICE-2026-12", EmployeeBenefitCategory: "other-long-term",
             EmployeeBenefitDefinedBenefitObligation: 500m, EmployeeBenefitPlanAssets: 0m,
-            EmployeeBenefitCurrentServiceCost: 40m, EmployeeBenefitNetInterest: 10m,
+            EmployeeBenefitCurrentServiceCost: 40m, EmployeeBenefitNetInterest: 30.42056075m,
             EmployeeBenefitRemeasurement: -5m, EmployeeBenefitDiscountRate: 0.07m,
-            EmployeeBenefitInterestCost: 10m, EmployeeBenefitOpeningObligation: 455m,
+            EmployeeBenefitInterestCost: 30.42056075m, EmployeeBenefitOpeningObligation: 434.57943925m,
             EmployeeBenefitOpeningPlanAssets: 0m, EmployeeBenefitObligationBenefitsPaid: 0m,
             EmployeeBenefitPlanAssetBenefitsPaid: 0m, EmployeeBenefitEmployerContributions: 0m,
             EmployeeBenefitActualReturnOnPlanAssets: 0m, EmployeeBenefitPlanAssetInterestIncome: 0m,
@@ -574,7 +574,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitFutureCashFlowEvidenceReference: "ACTUARIAL-CASH-FLOW-OTHER-LONG-TERM",
             EmployeeBenefitProjectedBenefitCashFlows: ProjectedBenefitCashFlows(500m, 0.07m, new DateTime(2026, 12, 1)));
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
-        Assert.Equal(45m, result.RecognisedAmount);
+        Assert.Equal(65.42056075m, result.RecognisedAmount);
         Assert.Equal(0m, result.OtherComprehensiveIncome);
     }
 
