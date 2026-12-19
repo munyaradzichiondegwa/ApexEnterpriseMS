@@ -2177,6 +2177,7 @@ namespace ApexERP.Tests
             var fundCentreId = Guid.NewGuid();
             var expenseAccountId = Guid.NewGuid();
             var secondExpenseAccountId = Guid.NewGuid();
+            var actualOnlyExpenseAccountId = Guid.NewGuid();
             var costCentreId = Guid.NewGuid();
             var periodId = Guid.NewGuid();
             var actorId = Guid.NewGuid();
@@ -2200,7 +2201,8 @@ namespace ApexERP.Tests
                 });
                 seed.GlAccounts.AddRange(
                     new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "5100", Name = "Travel", SubType = "EC-TRAVEL", Type = GlAccountType.Expense, Currency = "USD" },
-                    new GlAccount { Id = secondExpenseAccountId, CompanyId = companyId, Code = "5200", Name = "Training", SubType = "EC-TRAINING", Type = GlAccountType.Expense, Currency = "USD" });
+                    new GlAccount { Id = secondExpenseAccountId, CompanyId = companyId, Code = "5200", Name = "Training", SubType = "EC-TRAINING", Type = GlAccountType.Expense, Currency = "USD" },
+                    new GlAccount { Id = actualOnlyExpenseAccountId, CompanyId = companyId, Code = "5300", Name = "Unbudgeted repairs", SubType = "EC-REPAIRS", Type = GlAccountType.Expense, Currency = "USD" });
                 seed.CostCentres.Add(new CostCentre
                 {
                     Id = costCentreId, CompanyId = companyId, Code = "CC-OPS", Name = "Operations", IsActive = true
@@ -2284,10 +2286,28 @@ namespace ApexERP.Tests
                 service.FinaliseBudgetAllocationApprovalAsync(companyId, pendingAllocationId, Guid.NewGuid()));
             var finalised = await service.FinaliseBudgetAllocationApprovalAsync(companyId, pendingAllocationId, approverId);
             Assert.Equal(PublicSectorBudgetAllocationStatus.Approved, finalised.Status);
+            var unbudgetedJournal = new JournalEntry
+            {
+                CompanyId = companyId, EntryNo = "JE-UNBUDGETED-REPAIRS",
+                Description = "Unbudgeted repairs", EntryDate = new DateTime(2026, 3, 20),
+                PeriodId = periodId, Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            ctx.JournalEntries.Add(unbudgetedJournal);
+            ctx.JournalLines.Add(new JournalLine
+            {
+                JournalEntryId = unbudgetedJournal.Id, GlAccountId = actualOnlyExpenseAccountId,
+                Debit = 40m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 40m,
+                FundCentreId = fundCentreId
+            });
+            await ctx.SaveChangesAsync();
             var finalReport = await service.GetBudgetVarianceReportAsync(companyId, 2026, fundCentreId);
-            Assert.Equal(2, finalReport.Count);
+            Assert.Equal(3, finalReport.Count);
             Assert.Equal(120m, finalReport.Single(x => x.AccountCode == "5200").ApprovedBudget);
             Assert.Equal(0m, finalReport.Single(x => x.AccountCode == "5200").PostedActuals);
+            var actualOnly = Assert.Single(finalReport, x => x.AccountCode == "5300");
+            Assert.Equal(0m, actualOnly.ApprovedBudget);
+            Assert.Equal(40m, actualOnly.PostedActuals);
+            Assert.Equal(-40m, actualOnly.Variance);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CreateBudgetAllocationAsync(companyId, fundCentreId, Guid.NewGuid(),
                     null, 2026, 10m, actorId));
