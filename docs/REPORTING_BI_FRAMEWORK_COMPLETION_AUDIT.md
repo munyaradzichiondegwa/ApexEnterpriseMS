@@ -806,3 +806,12 @@ Exact source head `210894d41e9fcc0a56e120b123643b53a230a243` passed [workflow 50
 - Framework statement-pack disclosure evidence must match the pack's source fingerprint; empty JSON objects are not accepted as schedules. Negative tests cover mismatched source fingerprints and empty schedules.
 - Group AR/AP ageing rejects allocations whose receipt/payment and posted journal cannot be authenticated within the same company, rather than silently omitting them. A PostgreSQL regression covers an unposted receipt allocation.
 - Remaining: independent framework-by-framework disclosure review and schedule-level content validation; positive and negative control-account and reversal acceptance; consolidated and management analytics acceptance; exact-head full pipeline and release evidence. No merge or production release is certified by this entry.
+
+
+## Management analytics acceptance hardening — 19 December 2026
+
+- Period-based management performance now returns a complete calendar-month trend, including zero-activity months; a month with no posted activity is no longer omitted from the timeline.
+- Management performance now includes net margin and current-versus-comparative percentage movements for revenue, expenses and net result. Percentage movement is left undefined when the comparative base is zero; it is not represented as an infinite or fabricated percentage.
+- Management performance and dimension drill-down explicitly scope both journal and account to the selected company. Dimension drill-down excludes year-end transfer journals, consistent with the operating-performance view, and rejects a requested company that differs from the authenticated legal-company context.
+- PostgreSQL acceptance now covers zero-activity months, margin and percentage movement calculations, cross-company account-link contamination, and exclusion of year-end transfer entries. Frontend reporting exposes the added margin and movement measures.
+- The changes are committed, but remain pending exact-head backend/PostgreSQL, frontend and migration pipeline verification. Management analytics still needs broader approved-budget/forecast integration, KPI definitions and drill-through acceptance before it can be considered complete.
