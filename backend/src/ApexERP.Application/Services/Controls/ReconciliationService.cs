@@ -80,7 +80,10 @@ namespace ApexERP.Application.Services
                 .FirstOrDefaultAsync(x => x.CompanyId == companyId &&
                     x.Id == payrollRun.JournalEntryId.Value, ct);
             if (payrollJournal == null || payrollJournal.Source != JournalSource.Payroll ||
-                payrollJournal.Status != JournalStatus.Posted ||
+                payrollJournal.Status != JournalStatus.Posted || payrollJournal.ReversalOfId.HasValue ||
+                payrollJournal.EntryDate.Year != payrollRun.PeriodYear ||
+                payrollJournal.EntryDate.Month != payrollRun.PeriodMonth ||
+                string.IsNullOrWhiteSpace(payrollJournal.Reference) ||
                 Math.Abs(payrollJournal.Lines.Sum(x => x.Debit) -
                     payrollJournal.Lines.Sum(x => x.Credit)) > Tolerance)
                 return "the payroll run does not resolve to its exact same-company balanced posted payroll source journal.";
