@@ -114,4 +114,75 @@ public sealed class GroupCrossFrameworkPolicyGovernanceIntegrationTests
         Assert.Contains("spans 2 jurisdiction(s) and 2 reporting framework(s)", report.ComplianceBoundary,
             StringComparison.Ordinal);
     }
+
+    [PostgresFact]
+    public async Task Group_policy_governance_rejects_unverified_or_ambiguous_entity_profiles()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var parentId = Guid.NewGuid();
+        var unverifiedSubsidiaryId = Guid.NewGuid();
+        var ambiguousSubsidiaryId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+                { Id = tenantId, Name = "Profile verification tenant" });
+            seed.Companies.AddRange(
+                new Company { Id = parentId, TenantId = tenantId, Name = "Verified parent",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = unverifiedSubsidiaryId, TenantId = tenantId,
+                    ParentCompanyId = parentId, Name = "Unverified subsidiary",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = ambiguousSubsidiaryId, TenantId = tenantId,
+                    ParentCompanyId = parentId, Name = "Ambiguous subsidiary",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.TenantJurisdictions.AddRange(
+                new TenantJurisdiction
+                {
+                    TenantId = tenantId, CompanyId = parentId, CountryCode = "ZW",
+                    ReportingFramework = "IFRS", IsPrimary = true,
+                    FunctionalCurrency = "USD", ConfigurationStatus = "Verified"
+                },
+                new TenantJurisdiction
+                {
+                    TenantId = tenantId, CompanyId = unverifiedSubsidiaryId, CountryCode = "US",
+                    ReportingFramework = "US_GAAP", IsPrimary = true,
+                    FunctionalCurrency = "USD", ConfigurationStatus = "Draft"
+                },
+                new TenantJurisdiction
+                {
+                    TenantId = tenantId, CompanyId = ambiguousSubsidiaryId, CountryCode = "US",
+                    ReportingFramework = "US_GAAP", IsPrimary = true,
+                    FunctionalCurrency = "USD", ConfigurationStatus = "Verified"
+                },
+                new TenantJurisdiction
+                {
+                    TenantId = tenantId, CompanyId = ambiguousSubsidiaryId, CountryCode = "GB",
+                    ReportingFramework = "IFRS", IsPrimary = true,
+                    FunctionalCurrency = "GBP", ConfigurationStatus = "Verified"
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var groupContext = db.NewContext(parentId, tenantId: tenantId);
+        var service = new FrameworkAccountingRuleService(groupContext, new AuditService(groupContext));
+        var report = await service.GetGroupPolicyConsistencyAsync(
+            parentId, "ZW", "IFRS", new DateTime(2026, 12, 31));
+
+        Assert.Equal(3, report.CompanyCount);
+        Assert.False(report.PolicyConfigurationComplete);
+        var revenue = Assert.Single(report.Topics, topic => topic.TopicCode == "revenue");
+        Assert.Contains(revenue.Companies, company =>
+            company.CompanyId == unverifiedSubsidiaryId &&
+            company.Status == "Company jurisdiction/framework configuration required" &&
+            company.JurisdictionCode == null && company.FrameworkCode == null);
+        Assert.Contains(revenue.Companies, company =>
+            company.CompanyId == ambiguousSubsidiaryId &&
+            company.Status == "Company jurisdiction/framework configuration required" &&
+            company.JurisdictionCode == null && company.FrameworkCode == null);
+        Assert.Contains("lack an authoritative jurisdiction/framework profile", report.ComplianceBoundary,
+            StringComparison.Ordinal);
+    }
+
 }
