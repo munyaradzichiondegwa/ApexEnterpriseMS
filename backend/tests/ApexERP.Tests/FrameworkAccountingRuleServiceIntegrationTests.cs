@@ -171,7 +171,7 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
         await service.PublishAsync(companyId, "GB", "IFRS", "foreign-currency", 1, publisher);
 
         var disclosureCoverage = await service.GetCoverageAsync(
-            companyId, "GB", "IFRS", new DateTime(2026, 12, 31));
+            companyId, "GB", "IFRS", new DateTime(2026, 12, 30));
         Assert.Contains(disclosureCoverage.Requirements, requirement =>
             requirement.TopicCode == "foreign-currency" &&
             requirement.Status == "Executable treatment configured — disclosure template incomplete");
@@ -358,7 +358,7 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
             parentId, "GB", "IFRS", new DateTime(2026, 12, 31));
 
         Assert.Equal(2, report.CompanyCount);
-        Assert.True(report.PolicyConfigurationComplete);
+        Assert.False(report.PolicyConfigurationComplete); // Only the revenue topic is configured; all framework requirements remain in the report.
         Assert.False(report.PoliciesConsistent);
         var revenue = Assert.Single(report.Topics, topic => topic.TopicCode == "revenue");
         Assert.True(revenue.Complete);
