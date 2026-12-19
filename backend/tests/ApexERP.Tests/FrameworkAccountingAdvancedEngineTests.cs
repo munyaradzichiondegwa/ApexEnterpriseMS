@@ -1012,6 +1012,15 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
                 input with { PolicyElections = new[] { election with { ApprovedAt = new DateTime(2026, 1, 2) } } }));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+                input with { PolicyElections = new[] { election, election } }));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+                input with { PolicyElections = new[] { election with { EvidenceReference = string.Empty } } }));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+                input with { PolicyElections = new[] { election with { AuthorityReference = string.Empty } } }));
     }
 
     [Fact]
