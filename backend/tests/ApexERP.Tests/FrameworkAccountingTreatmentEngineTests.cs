@@ -459,7 +459,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitRiskNarrative: "The plan is exposed to longevity, salary growth, inflation, discount-rate and investment-return risks.",
             EmployeeBenefitAssetLiabilityMatchingStrategy: "Duration-matched government bonds and diversified growth assets are reviewed annually.",
             EmployeeBenefitFutureCashFlowEvidenceReference: "ACTUARIAL-CASH-FLOW-2026",
-            EmployeeBenefitProjectedBenefitCashFlows: ProjectedBenefitCashFlows(1211.2m, 0.08m, new DateTime(2026, 12, 1)),
+            EmployeeBenefitProjectedBenefitCashFlows: ProjectedBenefitCashFlows(1211.2m, 0.08m, new DateTime(2026, 12, 31)),
             EmployeeBenefitExpectedReturnRate: 0.08m,
             EmployeeBenefitExpectedReturnRateEvidenceReference: "EXPECTED-RETURN-CURVE-2026");
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), common);
