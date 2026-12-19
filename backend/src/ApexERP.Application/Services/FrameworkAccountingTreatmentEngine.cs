@@ -16,7 +16,8 @@ public sealed record EmployeeBenefitProjectedBenefitCashFlow(
     DateTime PaymentDate, decimal ExpectedBenefitPayment, decimal DiscountRate, string EvidenceReference);
 public sealed record EmployeeBenefitNetPositionMovement(
     DateTime MovementDate, decimal EmployerContribution, decimal ObligationBenefitsPaid,
-    decimal PlanAssetBenefitsPaid, string EvidenceReference);
+    decimal PlanAssetBenefitsPaid, string EvidenceReference,
+    decimal ObligationSettlementMovement = 0m, decimal PlanAssetSettlementMovement = 0m);
 
 public sealed record FrameworkAccountingEngineInput(
     decimal Cost,
@@ -933,17 +934,25 @@ public static class FrameworkAccountingTreatmentEngine
                         MidpointRounding.AwayFromZero) ||
                     Math.Round(netPositionMovements.Sum(movement => movement.PlanAssetBenefitsPaid), scale,
                         MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitPlanAssetBenefitsPaid.Value, scale,
+                        MidpointRounding.AwayFromZero) ||
+                    Math.Round(netPositionMovements.Sum(movement => movement.ObligationSettlementMovement), scale,
+                        MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitObligationSettlementMovement.Value, scale,
+                        MidpointRounding.AwayFromZero) ||
+                    Math.Round(netPositionMovements.Sum(movement => movement.PlanAssetSettlementMovement), scale,
+                        MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitPlanAssetSettlementMovement.Value, scale,
                         MidpointRounding.AwayFromZero))
                     throw new InvalidOperationException("Dated employee-benefit contributions and benefit payments must reconcile exactly to the obligation and plan-asset roll-forward totals.");
                 decimal RemainingPeriodFraction(DateTime movementDate) =>
                     (date.Date - movementDate.Date).TotalDays / reportingPeriodDays;
                 var weightedObligationBenefitsPaid = netPositionMovements.Sum(movement =>
                     movement.ObligationBenefitsPaid * (decimal)RemainingPeriodFraction(movement.MovementDate));
+                var weightedObligationSettlementMovements = netPositionMovements.Sum(movement =>
+                    movement.ObligationSettlementMovement * (decimal)RemainingPeriodFraction(movement.MovementDate));
                 var weightedPlanAssetMovements = netPositionMovements.Sum(movement =>
-                    (movement.EmployerContribution - movement.PlanAssetBenefitsPaid) *
-                    (decimal)RemainingPeriodFraction(movement.MovementDate));
+                    (movement.EmployerContribution - movement.PlanAssetBenefitsPaid +
+                     movement.PlanAssetSettlementMovement) * (decimal)RemainingPeriodFraction(movement.MovementDate));
                 var expectedInterestCost = Math.Round((input.EmployeeBenefitOpeningObligation.Value -
-                    weightedObligationBenefitsPaid) * input.EmployeeBenefitDiscountRate,
+                    weightedObligationBenefitsPaid + weightedObligationSettlementMovements) * input.EmployeeBenefitDiscountRate,
                     scale, MidpointRounding.AwayFromZero);
                 if (Math.Round(input.EmployeeBenefitInterestCost.Value, scale, MidpointRounding.AwayFromZero) != expectedInterestCost)
                     throw new InvalidOperationException("Defined-benefit interest cost must reconcile to the opening obligation and the approved discount rate for the reporting period.");
@@ -1002,7 +1011,8 @@ public static class FrameworkAccountingTreatmentEngine
                     {
                         var beforeMovement = ApplyOpeningAssetCeiling(runningNetPosition);
                         runningNetPosition += -movement.EmployerContribution -
-                            movement.ObligationBenefitsPaid + movement.PlanAssetBenefitsPaid;
+                            movement.ObligationBenefitsPaid + movement.PlanAssetBenefitsPaid +
+                            movement.ObligationSettlementMovement - movement.PlanAssetSettlementMovement;
                         var afterMovement = ApplyOpeningAssetCeiling(runningNetPosition);
                         expectedNetInterest += (afterMovement - beforeMovement) *
                             input.EmployeeBenefitDiscountRate * (decimal)RemainingPeriodFraction(movement.MovementDate);
