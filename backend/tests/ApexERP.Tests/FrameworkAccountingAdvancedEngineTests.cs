@@ -276,12 +276,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     public void IFRS18_transition_requires_approved_comparative_mappings_and_complete_disclosures()
     {
         var rule = Policy("IFRS", "ifrs18-transition", "ifrs.presentation.ifrs18-transition");
-        var lines = new[]
-        {
-            new Ifrs18TransitionLine("4000", "Sales", "Revenue", "Operating", 1300m, true, "GL-4000"),
-            new Ifrs18TransitionLine("5000", "Operating expenses", "Expenses", "Operating", -300m, true, "GL-5000"),
-            new Ifrs18TransitionLine("6000", "Interest", "Financing", "Financing", -100m, true, "GL-6000")
-        };
+        var lines = Ifrs18TransitionLines();
         var notePreparer = Guid.NewGuid();
         var noteReviewer = Guid.NewGuid();
         var transitionDisclosureCodes = new[]
@@ -314,6 +309,21 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.True(result.Complete);
         Assert.Equal(0m, result.RecognisedAmount);
         Assert.Contains("totalProfitOrLossPreserved", result.DisclosureScheduleJson);
+        Assert.Contains("lineLevelReconciliation", result.DisclosureScheduleJson);
+        var restatedLines = lines.Select(line => line.AccountCode switch
+        {
+            "4000" => line with { ComparativeAmount = 1290m, RestatedAmount = 1290m },
+            "5000" => line with { ComparativeAmount = -290m, RestatedAmount = -290m },
+            _ => line
+        }).ToArray();
+        var lineRestatement = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31),
+            input with { ComparativeLines = restatedLines });
+        Assert.True(lineRestatement.Complete);
+        Assert.Contains("AmountDifference", lineRestatement.DisclosureScheduleJson);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31),
+                input with { ComparativeLines = lines.Select(line => line.AccountCode == "4000"
+                    ? line with { RestatementEvidenceReference = null } : line).ToArray() }));
         var incomplete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31),
             input with { RequiredNoteDisclosuresComplete = false });
         Assert.False(incomplete.Complete);
@@ -905,6 +915,22 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             line.StatementCode, line.LineCode, Math.Round(line.Amount * 0.9m, 2),
             true, true, "COMPARATIVE-SOURCE-SHA")).ToArray();
 
+    private static Ifrs18TransitionLine[] Ifrs18TransitionLines() => new[]
+    {
+        new Ifrs18TransitionLine("4000", "Sales", "Revenue", "Operating", 1300m, true, "GL-4000",
+            PreviouslyPresentedAmount: 1300m, RestatedAmount: 1300m,
+            RestatementExplanation: "No recognition or measurement change; line mapped to the IFRS 18 operating category.",
+            RestatementEvidenceReference: "IFRS18-RESTATEMENT-4000"),
+        new Ifrs18TransitionLine("5000", "Operating expenses", "Operating expenses", "Operating", -300m, true, "GL-5000",
+            PreviouslyPresentedAmount: -300m, RestatedAmount: -300m,
+            RestatementExplanation: "No recognition or measurement change; line retained in the IFRS 18 operating category.",
+            RestatementEvidenceReference: "IFRS18-RESTATEMENT-5000"),
+        new Ifrs18TransitionLine("6000", "Finance costs", "Financing", "Financing", -100m, true, "GL-6000",
+            PreviouslyPresentedAmount: -100m, RestatedAmount: -100m,
+            RestatementExplanation: "No recognition or measurement change; line retained in the IFRS 18 financing category.",
+            RestatementEvidenceReference: "IFRS18-RESTATEMENT-6000")
+    };
+
     private static string[] FrameworkDisclosures(string framework, IEnumerable<string> existing)
     {
         var additional = framework switch
@@ -998,12 +1024,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     public void IFRS18_function_expense_presentation_requires_reconciled_nature_analysis()
     {
         var rule = Policy("IFRS", "ifrs18-transition", "ifrs.presentation.ifrs18-transition");
-        var lines = new[]
-        {
-            new Ifrs18TransitionLine("4000", "Sales", "Revenue", "Operating", 1300m, true, "GL-4000"),
-            new Ifrs18TransitionLine("5000", "Operating expenses", "Expenses", "Operating", -300m, true, "GL-5000"),
-            new Ifrs18TransitionLine("6000", "Interest", "Finance", "Financing", -100m, true, "GL-6000")
-        };
+        var lines = Ifrs18TransitionLines();
         var input = new Ifrs18TransitionInput(new DateTime(2027, 1, 1), new DateTime(2027, 12, 31),
             new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), lines,
             900m, 900m, true, true, true, true, "SHA256-REPORT", "IFRS18-TRANSITION-APPROVAL",
@@ -1027,12 +1048,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     public void IFRS18_entities_without_management_defined_performance_measures_do_not_need_an_MPM_reconciliation()
     {
         var rule = Policy("IFRS", "ifrs18-transition", "ifrs.presentation.ifrs18-transition");
-        var lines = new[]
-        {
-            new Ifrs18TransitionLine("4000", "Sales", "Revenue", "Operating", 1300m, true, "GL-4000"),
-            new Ifrs18TransitionLine("5000", "Operating expenses", "Expenses", "Operating", -300m, true, "GL-5000"),
-            new Ifrs18TransitionLine("6000", "Interest", "Finance", "Financing", -100m, true, "GL-6000")
-        };
+        var lines = Ifrs18TransitionLines();
         var input = new Ifrs18TransitionInput(new DateTime(2027, 1, 1), new DateTime(2027, 12, 31),
             new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), lines,
             900m, 900m, false, true, true, true, "SHA256-REPORT", "IFRS18-TRANSITION-APPROVAL",
@@ -1186,12 +1202,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     public void IFRS18_MPM_requires_measure_purpose_methodology_public_communication_and_tax_NCI_evidence()
     {
         var rule = Policy("IFRS", "ifrs18-transition", "ifrs.presentation.ifrs18-transition");
-        var lines = new[]
-        {
-            new Ifrs18TransitionLine("4000", "Sales", "Revenue", "Operating", 1300m, true, "GL-4000"),
-            new Ifrs18TransitionLine("5000", "Operating expenses", "Expenses", "Operating", -300m, true, "GL-5000"),
-            new Ifrs18TransitionLine("6000", "Interest", "Finance", "Financing", -100m, true, "GL-6000")
-        };
+        var lines = Ifrs18TransitionLines();
         var input = new Ifrs18TransitionInput(new DateTime(2027, 1, 1), new DateTime(2027, 12, 31),
             new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), lines,
             900m, 900m, true, true, true, true, "SHA256-MPM", "IFRS18-MPM-APPROVAL",
