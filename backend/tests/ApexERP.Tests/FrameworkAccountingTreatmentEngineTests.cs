@@ -888,4 +888,155 @@ public sealed class FrameworkAccountingTreatmentEngineTests
                 new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: true,
                     CostReliablyMeasurable: true, NetRealisableValue: 80m)));
     }
+
+    [Theory]
+    [InlineData("IFRS", "ifrs.intangible.ias38.cost-model")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.intangible.section18.cost-model")]
+    [InlineData("US_GAAP", "us-gaap.intangible.asc350.acquired-and-software")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.intangible.ipsas31.cost-model")]
+    public void Acquired_intangible_assets_are_recognised_amortised_and_disclosed_by_each_framework(
+        string framework, string treatmentCode)
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy(framework, "intangible-assets", treatmentCode), new DateTime(2026, 12, 31),
+            new FrameworkAccountingEngineInput(1200m, "USD",
+                IntangibleAcquisitionType: "separately-acquired",
+                IntangibleIdentifiable: true, IntangibleControl: true,
+                IntangibleFutureBenefitsOrServicePotentialProbable: true,
+                IntangibleCostReliablyMeasurable: true, IntangibleUsefulLifeMonths: 120,
+                IntangibleElapsedMonths: 12, IntangibleAccumulatedAmortisation: 100m,
+                IntangibleImpairmentLoss: 50m, IntangibleAmortisationMethod: "straight-line",
+                IntangibleEvidenceReference: "INTANGIBLE-ACQUISITION-001"));
+
+        Assert.True(result.Recognised);
+        Assert.Equal(120m, result.PeriodDepreciation);
+        Assert.Equal(50m, result.ImpairmentLoss);
+        Assert.Equal(930m, result.MeasuredCarryingAmount);
+        Assert.Equal("Non-current assets — identifiable intangible assets", result.PresentationClassification);
+        Assert.Contains("INTANGIBLE-ACQUISITION-001", result.DisclosureScheduleJson);
+    }
+
+    [Theory]
+    [InlineData("IFRS", "ifrs.intangible.ias38.cost-model")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.intangible.section18.cost-model")]
+    [InlineData("US_GAAP", "us-gaap.intangible.asc350.acquired-and-software")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.intangible.ipsas31.cost-model")]
+    public void Internally_generated_research_is_expensed_under_each_framework(
+        string framework, string treatmentCode)
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy(framework, "intangible-assets", treatmentCode), new DateTime(2026, 12, 31),
+            new FrameworkAccountingEngineInput(500m, "USD",
+                IntangibleAcquisitionType: "internally-generated-research",
+                IntangibleIdentifiable: true, IntangibleControl: true,
+                IntangibleFutureBenefitsOrServicePotentialProbable: true,
+                IntangibleCostReliablyMeasurable: true, IntangibleUsefulLifeMonths: 60,
+                IntangibleEvidenceReference: "RESEARCH-COST-001"));
+
+        Assert.False(result.Recognised);
+        Assert.Equal(0m, result.MeasuredCarryingAmount);
+        Assert.Contains("internally-generated-research", result.DisclosureScheduleJson);
+    }
+
+    [Theory]
+    [InlineData("IFRS", "ifrs.intangible.ias38.cost-model", true)]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.intangible.section18.cost-model", false)]
+    [InlineData("US_GAAP", "us-gaap.intangible.asc350.acquired-and-software", false)]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.intangible.ipsas31.cost-model", true)]
+    public void Development_expenditure_follows_framework_specific_capitalisation_gates(
+        string framework, string treatmentCode, bool expectedRecognition)
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy(framework, "intangible-assets", treatmentCode), new DateTime(2026, 12, 31),
+            new FrameworkAccountingEngineInput(800m, "USD",
+                IntangibleAcquisitionType: "internally-generated-development",
+                IntangibleIdentifiable: true, IntangibleControl: true,
+                IntangibleFutureBenefitsOrServicePotentialProbable: true,
+                IntangibleCostReliablyMeasurable: true, IntangibleDevelopmentCriteriaMet: true,
+                IntangibleDevelopmentEvidenceReference: "DEVELOPMENT-GATE-001",
+                IntangibleUsefulLifeMonths: 80, IntangibleElapsedMonths: 8,
+                IntangibleAmortisationMethod: "straight-line",
+                IntangibleEvidenceReference: "DEVELOPMENT-COST-001"));
+
+        Assert.Equal(expectedRecognition, result.Recognised);
+        Assert.Equal(expectedRecognition ? 720m : 0m, result.MeasuredCarryingAmount);
+        Assert.Contains("DEVELOPMENT-COST-001", result.DisclosureScheduleJson);
+    }
+
+    [Theory]
+    [InlineData("IFRS", "ifrs.investment-property.ias40.model")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.investment-property.section16.model")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.investment-property.ipsas16.model")]
+    public void Fair_value_investment_property_uses_independently_reviewed_reporting_date_valuation(
+        string framework, string treatmentCode)
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy(framework, "investment-property", treatmentCode), new DateTime(2026, 12, 31),
+            new FrameworkAccountingEngineInput(1000m, "USD",
+                InvestmentPropertyModel: "fair-value",
+                InvestmentPropertyHeldForRentalOrCapitalAppreciation: true,
+                InvestmentPropertyControlObtained: true,
+                InvestmentPropertyCostReliablyMeasurable: true,
+                InvestmentPropertyFairValue: 1125m,
+                InvestmentPropertyValuationIndependentlyReviewed: true,
+                InvestmentPropertyValuationEvidenceReference: "IP-VALUATION-001"));
+
+        Assert.True(result.Recognised);
+        Assert.Equal(1125m, result.MeasuredCarryingAmount);
+        Assert.Equal(125m, result.RecognisedAmount);
+        Assert.Contains("IP-VALUATION-001", result.DisclosureScheduleJson);
+        Assert.Contains("investment property", result.PresentationClassification);
+    }
+
+    [Fact]
+    public void US_GAAP_investment_property_uses_ASC970_cost_model_only_for_eligible_real_estate_entities()
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy("US_GAAP", "investment-property", "us-gaap.investment-property.asc970.real-estate-entity"),
+            new DateTime(2026, 12, 31),
+            new FrameworkAccountingEngineInput(1000m, "USD",
+                InvestmentPropertyModel: "cost",
+                InvestmentPropertyHeldForRentalOrCapitalAppreciation: true,
+                InvestmentPropertyControlObtained: true,
+                InvestmentPropertyCostReliablyMeasurable: true,
+                InvestmentPropertyAccumulatedDepreciation: 50m,
+                InvestmentPropertyUsefulLifeMonths: 120,
+                InvestmentPropertyElapsedMonths: 12,
+                InvestmentPropertyUsGaapRealEstateEntityEligible: true,
+                InvestmentPropertyValuationEvidenceReference: "ASC970-REGISTER-001"));
+
+        Assert.True(result.Recognised);
+        Assert.Equal(850m, result.MeasuredCarryingAmount);
+        Assert.Equal(100m, result.PeriodDepreciation);
+    }
+
+    [Theory]
+    [InlineData("IFRS", "ifrs.investment-property.ias40.model")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.investment-property.section16.model")]
+    [InlineData("US_GAAP", "us-gaap.investment-property.asc970.real-estate-entity")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.investment-property.ipsas16.model")]
+    public void Investment_property_fails_closed_without_control_or_valid_framework_valuation(
+        string framework, string treatmentCode)
+    {
+        var input = new FrameworkAccountingEngineInput(1000m, "USD",
+            InvestmentPropertyModel: "fair-value",
+            InvestmentPropertyHeldForRentalOrCapitalAppreciation: true,
+            InvestmentPropertyControlObtained: false,
+            InvestmentPropertyCostReliablyMeasurable: true,
+            InvestmentPropertyFairValue: 1100m,
+            InvestmentPropertyValuationIndependentlyReviewed: true,
+            InvestmentPropertyValuationEvidenceReference: "IP-VALUATION-NEGATIVE");
+        if (framework == "US_GAAP")
+            input = input with { InvestmentPropertyUsGaapRealEstateEntityEligible = true };
+        if (framework == "US_GAAP")
+            Assert.Throws<InvalidOperationException>(() => FrameworkAccountingTreatmentEngine.Execute(
+                Policy(framework, "investment-property", treatmentCode), new DateTime(2026, 12, 31), input));
+        else
+        {
+            var result = FrameworkAccountingTreatmentEngine.Execute(
+                Policy(framework, "investment-property", treatmentCode), new DateTime(2026, 12, 31), input);
+            Assert.False(result.Recognised);
+            Assert.Equal(0m, result.MeasuredCarryingAmount);
+        }
+    }
 }
