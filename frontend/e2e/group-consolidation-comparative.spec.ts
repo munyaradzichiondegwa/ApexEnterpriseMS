@@ -106,6 +106,13 @@ async function prepareGroupReviewer(page: Page, permissions = ["group.consolidat
           ],
           intraGroupTransactions: [{ transactionId: "transaction-1" }]
         },
+        accountingPolicyConsistency: {
+          rootCompanyId: companyId, frameworkCode: "IFRS", jurisdictionCode: "ZW",
+          asOfDate: "2026-01-31", companyCount: 2,
+          policyConfigurationComplete: false, policiesConsistent: false,
+          topics: [{ topicCode: "revenue", topicName: "Revenue", complete: false, consistent: false, companies: [] }],
+          complianceBoundary: "Group policy comparison only; no subsidiary policy is overwritten."
+        },
         reconciliation: {
           isComplete: false, statementOfFinancialPositionBalanced: true,
           cashFlowReconciled: true, cashFlowTiesToPosition: true,
@@ -308,6 +315,11 @@ test("authenticated group reviewer can inspect the five-statement pack and downl
   await expect(page.getByText("group-pack-sha256-e2e")).toBeVisible();
   await expect.poll(api.getGroupPackUrl).toContain("from=2026-01-01");
   await expect.poll(api.getGroupPackUrl).toContain("to=2026-01-31");
+  await expect.poll(api.getGroupPackUrl).toContain("jurisdictionCode=ZW");
+  await expect.poll(api.getGroupPackUrl).toContain("frameworkCode=IFRS");
+  await expect(page.getByRole("heading", { name: "Group accounting-policy alignment" })).toBeVisible();
+  await expect(page.getByText("Policy configuration gaps remain")).toBeVisible();
+  await expect(page.getByText("1 topics require attention.")).toBeVisible();
 
   const pdfDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export group PDF" }).click();
