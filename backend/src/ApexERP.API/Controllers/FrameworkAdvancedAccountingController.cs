@@ -37,7 +37,7 @@ public sealed class FrameworkAdvancedAccountingController : ApiControllerBase
                 "hyperinflation" => request.Input.Deserialize<HyperinflationAccountingInput>()!,
                 "accounting-policies-estimates-errors" => request.Input.Deserialize<AccountingPolicyTransitionInput>()!,
                 "ifrs18-transition" => request.Input.Deserialize<Ifrs18TransitionInput>()!,
-                "presentation" => request.Input.Deserialize<FrameworkStatementPackInput>()!,
+                "presentation" or "notes-disclosures" or "public-sector-statements" => request.Input.Deserialize<FrameworkStatementPackInput>()!,
                 _ => throw new InvalidOperationException("No advanced input contract is registered for this topic.")
             };
         }
