@@ -35,7 +35,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         var policy = Policy(framework, "inventory", treatmentCode);
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31),
             new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: true,
-                CostReliablyMeasurable: true, NetRealisableValue: 85m));
+                CostReliablyMeasurable: true, NetRealisableValue: 85m, InventoryValuationEvidenceReference: "INV-VALUATION-001"));
 
         Assert.True(result.Recognised);
         Assert.Equal(85m, result.MeasuredCarryingAmount);
@@ -51,7 +51,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             Policy("IFRS", "inventory", "ifrs.inventory.lower-cost-nrv"),
             new DateTime(2025, 12, 31),
             new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: false,
-                CostReliablyMeasurable: true, NetRealisableValue: 85m));
+                CostReliablyMeasurable: true, NetRealisableValue: 85m, InventoryValuationEvidenceReference: "INV-VALUATION-001"));
 
         Assert.False(result.Recognised);
         Assert.Equal(0m, result.MeasuredCarryingAmount);
@@ -64,7 +64,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31),
                 new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: true,
-                    CostReliablyMeasurable: true, NetRealisableValue: 85m,
+                    CostReliablyMeasurable: true, NetRealisableValue: 85m, InventoryValuationEvidenceReference: "INV-VALUATION-001",
                     InventoryCostingMethod: "LIFO")));
     }
 
@@ -82,7 +82,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
                 FrameworkAccountingTreatmentEngine.Execute(
                     Policy(framework, "inventory", treatmentCode), new DateTime(2025, 12, 31),
                     new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: true,
-                        CostReliablyMeasurable: true, NetRealisableValue: 85m,
+                        CostReliablyMeasurable: true, NetRealisableValue: 85m, InventoryValuationEvidenceReference: "INV-VALUATION-001",
                         InventoryCostingMethod: unsupported)));
         }
     }
@@ -96,7 +96,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         var result = FrameworkAccountingTreatmentEngine.Execute(
             Policy("IFRS", "inventory", "ifrs.inventory.lower-cost-nrv"), new DateTime(2025, 12, 31),
             new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: true,
-                CostReliablyMeasurable: true, NetRealisableValue: 85m,
+                CostReliablyMeasurable: true, NetRealisableValue: 85m, InventoryValuationEvidenceReference: "INV-VALUATION-001",
                 InventoryCostingMethod: costingMethod,
                 InventorySpecificIdentificationJustified: costingMethod == "Specific Identification",
                 InventorySpecificIdentificationEvidenceReference:
@@ -109,7 +109,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
     {
         var policy = Policy("IFRS", "inventory", "ifrs.inventory.lower-cost-nrv");
         var input = new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: true,
-            CostReliablyMeasurable: true, NetRealisableValue: 85m,
+            CostReliablyMeasurable: true, NetRealisableValue: 85m, InventoryValuationEvidenceReference: "INV-VALUATION-001",
             InventoryCostingMethod: "Specific Identification");
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31), input));
@@ -131,7 +131,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             Policy("IPSAS_ACCRUAL", "inventory", "ipsas.inventory.nonexchange.lower-cost-current-replacement-cost"),
             new DateTime(2025, 12, 31),
             new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: true,
-                CostReliablyMeasurable: true, CurrentReplacementCost: 70m));
+                CostReliablyMeasurable: true, CurrentReplacementCost: 70m, InventoryValuationEvidenceReference: "IPSAS-REPLACEMENT-COST-001"));
 
         Assert.Equal(70m, result.MeasuredCarryingAmount);
         Assert.Equal(30m, result.ImpairmentLoss);
@@ -930,7 +930,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             FrameworkAccountingTreatmentEngine.Execute(
                 Policy(framework, "inventory", treatmentCode), new DateTime(2026, 12, 31),
                 new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: true,
-                    CostReliablyMeasurable: true)));
+                    CostReliablyMeasurable: true, NetRealisableValue: 80m)));
     }
 
     [Theory]
