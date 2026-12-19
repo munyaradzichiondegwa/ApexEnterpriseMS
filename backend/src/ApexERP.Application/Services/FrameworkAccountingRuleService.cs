@@ -640,7 +640,11 @@ public sealed class FrameworkAccountingRuleService
         List<FrameworkAccountingPolicyRule> rules;
         using (_db.CrossTenantScope())
         {
-            var rows = await _db.CompanySettings.AsNoTracking()
+            // The caller's tenant-scoped group graph above is the authorization boundary.
+            // CompanySettings also has a current-company filter, which would silently omit
+            // subsidiary policies here. Bypass entity filters only for this explicit,
+            // already-validated company-id set; never broaden the query beyond the group.
+            var rows = await _db.CompanySettings.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => companyIds.Contains(x.CompanyId) && x.Key.StartsWith(prefix))
                 .ToListAsync(ct);
             rules = rows.Select(x => Deserialize(x.Value)).ToList();
