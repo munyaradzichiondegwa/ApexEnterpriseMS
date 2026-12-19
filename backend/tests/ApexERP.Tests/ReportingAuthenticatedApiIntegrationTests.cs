@@ -621,6 +621,28 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.DoesNotContain(frameworkDisclosureCodes, code => code.StartsWith("IFRS-SME-", StringComparison.Ordinal));
         Assert.Contains("GROUP-IFRS10-CONTROL-NCI", frameworkDisclosureCodes);
 
+        foreach (var (framework, expectedCode, excludedPrefix) in new[]
+        {
+            ("IFRS_FOR_SME", "IFRS-SME-GROUP-AND-NOTES", "US-GAAP-"),
+            ("US_GAAP", "US-GAAP-ASC-810-CONSOLIDATION", "IFRS-"),
+            ("IPSAS_ACCRUAL", "IPSAS-BUDGET-COMPARISON", "IFRS-"),
+            ("IPSAS_CASH", "IPSAS-CASH-BASIS-PACK", "IFRS-")
+        })
+        {
+            var frameworkPackResponse = await client.GetAsync(
+                groupPackUrl + "&jurisdictionCode=ZW&frameworkCode=" + framework);
+            Assert.Equal(HttpStatusCode.OK, frameworkPackResponse.StatusCode);
+            var frameworkPack = await frameworkPackResponse.Content.ReadFromJsonAsync<JsonElement>();
+            var codes = frameworkPack.GetProperty("report").GetProperty("qualitativeDisclosureChecklist")
+                .EnumerateArray().Select(item => item.GetProperty("code").GetString()!).ToArray();
+            Assert.Contains(expectedCode, codes);
+            Assert.DoesNotContain(codes, code => code.StartsWith(excludedPrefix, StringComparison.Ordinal));
+            if (framework == "IPSAS_ACCRUAL")
+                Assert.DoesNotContain("IPSAS-CASH-BASIS-PACK", codes);
+            if (framework == "IPSAS_CASH")
+                Assert.DoesNotContain("IPSAS-BUDGET-COMPARISON", codes);
+        }
+
         var incompleteFrameworkContext = await client.GetAsync(
             groupPackUrl + "&jurisdictionCode=ZW");
         Assert.Equal(HttpStatusCode.BadRequest, incompleteFrameworkContext.StatusCode);
