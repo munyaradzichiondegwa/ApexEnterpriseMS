@@ -186,6 +186,20 @@ namespace ApexERP.Application.Services
                     Math.Round(receivableRows.Sum(row => row.Movement), 2, MidpointRounding.AwayFromZero) !=
                     Math.Round(input.GrantReceivableRecognisedThisPeriod, 2, MidpointRounding.AwayFromZero))
                     throw new InvalidOperationException("The grant receivable evidence must resolve to exactly one posted same-company grant-tagged AR control-account journal and reconcile to the accrued grant receivable amount.");
+                var receivableJournalId = receivableRows.Select(row => row.JournalEntryId).Distinct().Single();
+                var receivableGrantLines = await _db.JournalLines.AsNoTracking().Where(line =>
+                    line.JournalEntryId == receivableJournalId && line.GrantId == grantId)
+                    .Select(line => new { line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
+                var receivableGrantAccountIds = receivableGrantLines.Select(line => line.GlAccountId).Distinct().ToList();
+                var receivableGrantAccounts = await _db.GlAccounts.AsNoTracking().Where(account =>
+                    account.CompanyId == companyId && receivableGrantAccountIds.Contains(account.Id))
+                    .ToDictionaryAsync(account => account.Id, ct);
+                if (receivableGrantLines.Count < 2 ||
+                    receivableGrantLines.Any(line => !receivableGrantAccounts.ContainsKey(line.GlAccountId)) ||
+                    Math.Abs(receivableGrantLines.Sum(line => line.BaseDebit - line.BaseCredit)) > 0.005m ||
+                    !receivableGrantLines.Any(line => receivableGrantAccounts.TryGetValue(line.GlAccountId,
+                        out var account) && account.Type != GlAccountType.Asset))
+                    throw new InvalidOperationException("The grant receivable source journal must contain balanced, same-grant AR and non-AR offset lines.");
             }
 
             var grantBudgetLines = await _db.GrantBudgetLines.AsNoTracking()
