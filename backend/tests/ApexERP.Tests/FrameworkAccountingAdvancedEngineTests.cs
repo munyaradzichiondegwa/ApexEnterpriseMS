@@ -1162,7 +1162,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             true, false, false, false, false, false, false, 0m,
             true, true, 100m, 0m, 0, 0, true, 150m, true, false,
             GrantRepaymentEvidenceReference: "IAS20-REPAYMENT-150", GrantRepaymentReconciledToGl: true,
-            GrantPreviouslyRecognisedAmount: 50m);
+            GrantPreviouslyRecognisedAmount: 50m,
+            GrantPreviouslyRecognisedEvidenceReference: "IAS20-PRIOR-GRANT-RECOGNITION",
+            GrantPreviouslyRecognisedReconciledToGl: true);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(-50m, result.RecognisedAmount);
         Assert.Equal(0m, result.CarryingAmount);
@@ -1212,6 +1214,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             CashMovementReconciledToGl: true,
             RecipientObligationProgressEvidenceReference: "IPSAS48-PERFORMANCE-40PCT",
             ProviderTransferExpenseRecognisedPriorPeriods: 300m,
+            ProviderTransferPriorExpenseEvidenceReference: "IPSAS48-PRIOR-EXPENSE-GL",
             GrantRepaymentEvidenceReference: "IPSAS48-RECOVERY-50", GrantRepaymentReconciledToGl: true,
             ProviderTransferCashDisbursedPriorPeriods: 300m,
             ProviderTransferPriorDisbursementEvidenceReference: "IPSAS48-PRIOR-DISBURSEMENTS-2025");
@@ -1262,6 +1265,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             Currency: "USD", GrantCashMovementEvidenceReference: "IPSAS48-DISBURSEMENT-300",
             CashMovementReconciledToGl: true, RecipientObligationProgressEvidenceReference: "RECIPIENT-PERFORMANCE-60PCT",
             ProviderTransferExpenseRecognisedPriorPeriods: 200m,
+            ProviderTransferPriorExpenseEvidenceReference: "IPSAS48-PRIOR-EXPENSE-GL",
             ProviderTransferOpeningPayable: 100m,
             ProviderTransferOpeningBalanceEvidenceReference: "OPENING-TRANSFER-PAYABLE-2026");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
