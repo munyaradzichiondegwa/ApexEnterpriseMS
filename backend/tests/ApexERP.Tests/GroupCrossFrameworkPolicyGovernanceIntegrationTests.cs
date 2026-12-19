@@ -113,6 +113,14 @@ public sealed class GroupCrossFrameworkPolicyGovernanceIntegrationTests
             company.Status == "Topic is not applicable in the company's configured framework catalogue");
         Assert.Contains("spans 2 jurisdiction(s) and 2 reporting framework(s)", report.ComplianceBoundary,
             StringComparison.Ordinal);
+        var policyService = new FrameworkAccountingRuleService(context, new AuditService(context));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            policyService.CreateGroupPolicyDifferenceCaseAsync(parentId, Guid.NewGuid(),
+                new GroupPolicyDifferenceDraftRequest("IFRS", "ZW", new DateTime(2026, 12, 31),
+                    "revenue", "Revenue policies differ across group companies and require an assessment.",
+                    "A group accountant must determine the required adjustment and document the framework differences.",
+                    "Prepare a contract-level policy bridge and reconcile the resulting group adjustments.",
+                    Guid.NewGuid(), new DateTime(2027, 3, 31), new[] { "WP-REV-UNRESOLVED" })));
     }
 
     [PostgresFact]
