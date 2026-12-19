@@ -3355,7 +3355,9 @@ namespace ApexERP.Application.Services
                     (!_db.FundCentres.Any(fund => fund.Id == line.FundCentreId.Value &&
                         fund.CompanyId == companyId) ||
                      !_db.GlAccounts.Any(account => account.Id == line.GlAccountId &&
-                        account.CompanyId == companyId))
+                        account.CompanyId == companyId) ||
+                     (line.CostCentreId.HasValue && !_db.CostCentres.Any(cost =>
+                        cost.Id == line.CostCentreId.Value && cost.CompanyId == companyId)))
                 select line.Id).AnyAsync(ct);
             if (invalidActualAttribution)
                 throw new InvalidOperationException("Posted fund-centre actuals contain a fund-centre or GL account reference outside the selected company.");
