@@ -904,8 +904,8 @@ public static class FrameworkAccountingAdvancedEngine
         var restatedItems = itemsToRestate.Select(item => new
         {
             item.AccountCode, item.ItemType, originalAmount = item.Amount, item.MeasurementDate,
-            factor = item.ItemType is "monetary" or "current-cost" ? 1m : RestatementIndex(item.MeasurementDate),
-            restatedAmount = Math.Round(item.ItemType is "monetary" or "current-cost" ? item.Amount :
+            factor = item.ItemType == "monetary" ? 1m : RestatementIndex(item.MeasurementDate),
+            restatedAmount = Math.Round(item.ItemType == "monetary" ? item.Amount :
                 item.Amount * RestatementIndex(item.MeasurementDate), 2, MidpointRounding.AwayFromZero)
         }).ToArray();
         var comparativeItems = x.ComparativeRestatementItems ?? Array.Empty<HyperinflationRestatementItem>();
@@ -923,7 +923,7 @@ public static class FrameworkAccountingAdvancedEngine
                 throw new InvalidOperationException("Comparative IAS 29/IPSAS 10 schedules require unique, evidenced prior-period statement lines with valid measurement dates and supported monetary, current-cost, non-monetary, equity or income/expense classifications.");
             comparativeRestatedItems = comparativeItems.Select(item =>
             {
-                var factor = item.ItemType is "monetary" or "current-cost" ? 1m : RestatementIndex(item.MeasurementDate);
+                var factor = RestatementIndex(item.MeasurementDate);
                 var restatedAmount = Math.Round(item.Amount * factor, 2, MidpointRounding.AwayFromZero);
                 comparativeRestatedTotal += restatedAmount;
                 return (object)new

@@ -513,6 +513,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var rule = Policy("IFRS", "hyperinflation", "ifrs.hyperinflation.ias29");
         var input = new HyperinflationAccountingInput("ZWL", "CPI",
             new[] { new HyperinflationIndexPoint(new DateTime(2024, 1, 1), 80m),
+                    new HyperinflationIndexPoint(new DateTime(2024, 12, 31), 90m),
                     new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
                     new HyperinflationIndexPoint(new DateTime(2026, 1, 1), 200m),
                     new HyperinflationIndexPoint(new DateTime(2026, 12, 31), 250m) },
@@ -528,13 +529,30 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             PeriodStart: new DateTime(2025, 1, 1), CompleteRemeasurementSchedule: true,
             ComparativeInformationRestated: true, ComparativePeriodStart: new DateTime(2024, 1, 1),
             ComparativePeriodEnd: new DateTime(2024, 12, 31),
-            ComparativeRestatementItems: new[] { new HyperinflationRestatementItem("PPE-COMP", "non-monetary", 900m,
-                new DateTime(2024, 1, 1), "PPE-COMP-2024") },
+            ComparativeRestatementItems: new[]
+            {
+                new HyperinflationRestatementItem("PPE-COMP", "non-monetary", 900m,
+                    new DateTime(2024, 12, 31), "PPE-COMP-2024"),
+                new HyperinflationRestatementItem("CASH-COMP", "monetary", 200m,
+                    new DateTime(2024, 12, 31), "CASH-COMP-2024"),
+                new HyperinflationRestatementItem("CURRENT-COST-COMP", "current-cost", 300m,
+                    new DateTime(2024, 12, 31), "CURRENT-COST-COMP-2024")
+            },
             ComparativeSourceFingerprint: "IAS29-MULTI-COMPARATIVE-SOURCE-SHA",
             OpeningNetMonetaryPositionEvidenceReference: "OPENING-NET-MONETARY-POSITION-MULTI",
             StatementTotalsReconciled: true, SourceFingerprint: "IAS29-MULTI-SHA", StatementReconciliationEvidenceReference: "IAS29-MULTI-RECON");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
-        Assert.Equal(3425m, result.CarryingAmount);
+        Assert.Equal(3450m, result.CarryingAmount);
+        using var disclosure = JsonDocument.Parse(result.DisclosureScheduleJson);
+        var currentCost = disclosure.RootElement.GetProperty("restatedItems").EnumerateArray()
+            .Single(item => item.GetProperty("AccountCode").GetString() == "CURRENT-COST-ASSET");
+        Assert.Equal(1.25m, currentCost.GetProperty("factor").GetDecimal());
+        Assert.Equal(125m, currentCost.GetProperty("restatedAmount").GetDecimal());
+        var comparativeCash = disclosure.RootElement.GetProperty("comparativeRestatedItems").EnumerateArray()
+            .Single(item => item.GetProperty("AccountCode").GetString() == "CASH-COMP");
+        Assert.Equal(250m / 90m, comparativeCash.GetProperty("factor").GetDecimal());
+        Assert.Equal(555.56m, comparativeCash.GetProperty("restatedAmount").GetDecimal());
+        Assert.Equal(3888.89m, disclosure.RootElement.GetProperty("comparativeRestatedTotal").GetDecimal());
         Assert.Contains("restatedItems", result.DisclosureScheduleJson);
         Assert.Contains("comparativeRestatedItems", result.DisclosureScheduleJson);
         Assert.Contains("CURRENT-COST-ASSET", result.DisclosureScheduleJson);
