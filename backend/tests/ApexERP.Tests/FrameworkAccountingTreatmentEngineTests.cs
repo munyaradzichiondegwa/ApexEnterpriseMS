@@ -432,7 +432,24 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitCurrentPortion: 100m, EmployeeBenefitNonCurrentPortion: 200m,
             EmployeeBenefitSensitivityObligationIncrease1Pct: 75m,
             EmployeeBenefitSensitivityObligationDecrease1Pct: 68m,
+            EmployeeBenefitSensitivityEvidenceReference: "SENSITIVITY-SURPLUS-2026",
+            EmployeeBenefitSensitivityScenarios: SensitivityScenarios(75m, 68m),
+            EmployeeBenefitMaturityAnalysis: MaturityAnalysis(800m),
+            EmployeeBenefitPlanAssetComposition: PlanAssetComposition(1000m),
+            EmployeeBenefitWeightedAverageDurationYears: 15m,
+            EmployeeBenefitExpectedEmployerContributionsNextYear: 60m,
+            EmployeeBenefitRiskNarrative: "The surplus remains exposed to longevity, salary, inflation and asset volatility risks.",
+            EmployeeBenefitAssetLiabilityMatchingStrategy: "Plan assets are invested in a duration-aware diversified portfolio.",
+            EmployeeBenefitFutureCashFlowEvidenceReference: "ACTUARIAL-CASH-FLOW-SURPLUS");
             EmployeeBenefitSensitivityEvidenceReference: "ACTUARIAL-SENSITIVITY-2026",
+            EmployeeBenefitSensitivityScenarios: SensitivityScenarios(75m, 68m),
+            EmployeeBenefitMaturityAnalysis: MaturityAnalysis(1200m),
+            EmployeeBenefitPlanAssetComposition: PlanAssetComposition(900m),
+            EmployeeBenefitWeightedAverageDurationYears: 12.4m,
+            EmployeeBenefitExpectedEmployerContributionsNextYear: 75m,
+            EmployeeBenefitRiskNarrative: "The plan is exposed to longevity, salary growth, inflation, discount-rate and investment-return risks.",
+            EmployeeBenefitAssetLiabilityMatchingStrategy: "Duration-matched government bonds and diversified growth assets are reviewed annually.",
+            EmployeeBenefitFutureCashFlowEvidenceReference: "ACTUARIAL-CASH-FLOW-2026");
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), common);
         Assert.True(result.Recognised);
         Assert.Equal(300m, result.MeasuredCarryingAmount);
@@ -533,6 +550,14 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitSensitivityObligationIncrease1Pct: 20m,
             EmployeeBenefitSensitivityObligationDecrease1Pct: 18m,
             EmployeeBenefitSensitivityEvidenceReference: "ACTUARIAL-SENSITIVITY-OTHER-LONG-TERM",
+            EmployeeBenefitSensitivityScenarios: SensitivityScenarios(20m, 18m),
+            EmployeeBenefitMaturityAnalysis: MaturityAnalysis(500m),
+            EmployeeBenefitPlanAssetComposition: PlanAssetComposition(0m),
+            EmployeeBenefitWeightedAverageDurationYears: 3.2m,
+            EmployeeBenefitExpectedEmployerContributionsNextYear: 0m,
+            EmployeeBenefitRiskNarrative: "The unfunded long-term benefit is exposed to salary, inflation, discount-rate and employee-retention assumptions.",
+            EmployeeBenefitAssetLiabilityMatchingStrategy: "The entity funds expected payments directly from operating cash flows.",
+            EmployeeBenefitFutureCashFlowEvidenceReference: "ACTUARIAL-CASH-FLOW-OTHER-LONG-TERM");
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
         Assert.Equal(45m, result.RecognisedAmount);
         Assert.Equal(0m, result.OtherComprehensiveIncome);
@@ -608,5 +633,45 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
                 input with { EmployeeBenefitMultiEmployerDeficitFundingObligation = null }));
     }
+
+    private static IReadOnlyList<EmployeeBenefitActuarialSensitivity> SensitivityScenarios(decimal discountIncrease, decimal discountDecrease) =>
+        new[]
+        {
+            new EmployeeBenefitActuarialSensitivity("discount-rate", "discount rate +1.0 percentage point",
+                "discount rate -1.0 percentage point", discountIncrease, discountDecrease,
+                "Projected unit credit sensitivity rerun", "Isolated shock; correlated assumptions held constant.",
+                "ACTUARIAL-SENSITIVITY-DISCOUNT", "Methodology and assumptions consistent with prior period."),
+            new EmployeeBenefitActuarialSensitivity("salary-growth", "salary growth +1.0 percentage point",
+                "salary growth -1.0 percentage point", discountIncrease + 15m, Math.Max(0m, discountDecrease - 10m),
+                "Projected salary scale sensitivity", "Does not model correlated inflation or promotion changes.",
+                "ACTUARIAL-SENSITIVITY-SALARY", "No material method change; salary scale refreshed for current experience."),
+            new EmployeeBenefitActuarialSensitivity("inflation", "inflation +1.0 percentage point",
+                "inflation -1.0 percentage point", discountIncrease + 10m, Math.Max(0m, discountDecrease - 8m),
+                "Inflation assumption sensitivity", "Independent shock; discount curve held constant.",
+                "ACTUARIAL-SENSITIVITY-INFLATION", "No material method change; assumption updated to current market data."),
+            new EmployeeBenefitActuarialSensitivity("mortality-longevity", "life expectancy increases by one year",
+                "life expectancy decreases by one year", discountIncrease + 20m, Math.Max(0m, discountDecrease - 12m),
+                "Mortality table and longevity sensitivity", "Scenario is not a forecast of actual mortality experience.",
+                "ACTUARIAL-SENSITIVITY-MORTALITY", "Mortality basis reviewed against current actuarial experience.")
+        };
+
+    private static IReadOnlyList<EmployeeBenefitMaturityBand> MaturityAnalysis(decimal obligation) =>
+        new[]
+        {
+            new EmployeeBenefitMaturityBand("less-than-one-year", Math.Round(obligation * 0.20m, 2),
+                Math.Round(obligation * 0.22m, 2), "MATURITY-LESS-ONE-YEAR"),
+            new EmployeeBenefitMaturityBand("one-to-five-years", Math.Round(obligation * 0.35m, 2),
+                Math.Round(obligation * 0.42m, 2), "MATURITY-ONE-TO-FIVE-YEARS"),
+            new EmployeeBenefitMaturityBand("over-five-years", Math.Round(obligation * 0.45m, 2),
+                Math.Round(obligation * 0.70m, 2), "MATURITY-OVER-FIVE-YEARS")
+        };
+
+    private static IReadOnlyList<EmployeeBenefitPlanAssetClass> PlanAssetComposition(decimal assets) =>
+        assets == 0m ? Array.Empty<EmployeeBenefitPlanAssetClass>() : new[]
+        {
+            new EmployeeBenefitPlanAssetClass("government-bonds", assets * 0.55m, "Fair value using observable market prices", "PLAN-ASSET-BONDS"),
+            new EmployeeBenefitPlanAssetClass("equities", assets * 0.35m, "Fair value using quoted market prices", "PLAN-ASSET-EQUITIES"),
+            new EmployeeBenefitPlanAssetClass("cash-and-deposits", assets * 0.10m, "Amortised cost approximates fair value", "PLAN-ASSET-CASH")
+        };
 
 }
