@@ -9,6 +9,7 @@ public sealed record EclScenario(string Name, decimal WeightPercent, IReadOnlyLi
 public sealed record EclScenarioResult(string Scenario, decimal WeightPercent, decimal ExpectedLoss);
 public sealed record EclScheduleResult(decimal GrossExposure, IReadOnlyList<EclScenarioResult> Scenarios,
     decimal WeightedExpectedCreditLoss, decimal CoveragePercent, string MeasurementBasis);
+public sealed record EclPolicyTreatmentParameters(IReadOnlyList<EclScenario> Scenarios);
 
 public sealed record LeaseLiabilityMovement(decimal Opening, decimal Additions, decimal InterestAccretion,
     decimal Remeasurements, decimal ForeignExchangeMovement, decimal Payments, decimal Derecognitions,
@@ -74,6 +75,15 @@ public sealed record FairValueScheduleResult(decimal LevelOneTotal, decimal Leve
 /// </summary>
 public static class FrameworkSourceScheduleEngine
 {
+    public static bool IsSupported(string framework, string topic, string treatmentCode) =>
+        framework == "IFRS" && topic == "financial-instruments" &&
+        treatmentCode == "ifrs.financial-instruments.ifrs9-ecl-provision-matrix";
+
+    public static void ValidateEclPolicyScenarios(IReadOnlyList<EclScenario> scenarios) =>
+        _ = CalculateExpectedCreditLoss(
+            new SourceScheduleBasis(Guid.NewGuid(), "USD", new[] { "POLICY-VALIDATION" }, "Approved IFRS 9 provision matrix"),
+            new[] { new EclReceivable("POLICY-VALIDATION", "POLICY", 0, 0m) }, scenarios);
+
     public static EclScheduleResult CalculateExpectedCreditLoss(SourceScheduleBasis basis,
         IReadOnlyList<EclReceivable> receivables, IReadOnlyList<EclScenario> scenarios)
     {
