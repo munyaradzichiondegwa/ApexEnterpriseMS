@@ -1093,6 +1093,7 @@ public static class FrameworkAccountingTreatmentEngine
                     restructuringRecognised = input.EmployeeBenefitTerminationRestructuringRecognised,
                     undiscountedTerminationBenefitAmount = input.EmployeeBenefitTerminationAmount,
                     discountRate = input.EmployeeBenefitDiscountRate,
+                    discountRateEvidenceReference = input.EmployeeBenefitTerminationDiscountRateEvidenceReference,
                     recognisedTerminationBenefitAmount = recognisedAmount,
                     settlementMonths = input.EmployeeBenefitTerminationSettlementMonths,
                     recognitionBasis, presentation, policyReference = rule.StandardReference,
@@ -1122,7 +1123,11 @@ public static class FrameworkAccountingTreatmentEngine
                     ((rule.FrameworkCode is "IFRS" or "IPSAS_ACCRUAL") &&
                      (!input.EmployeeBenefitSensitivityObligationIncrease1Pct.HasValue ||
                       !input.EmployeeBenefitSensitivityObligationDecrease1Pct.HasValue ||
-                      string.IsNullOrWhiteSpace(input.EmployeeBenefitSensitivityEvidenceReference))))
+                      string.IsNullOrWhiteSpace(input.EmployeeBenefitSensitivityEvidenceReference))) ||
+                    (rule.FrameworkCode == "US_GAAP" &&
+                     (!input.EmployeeBenefitExpectedReturnRate.HasValue ||
+                      input.EmployeeBenefitExpectedReturnRate.Value < 0m ||
+                      string.IsNullOrWhiteSpace(input.EmployeeBenefitExpectedReturnRateEvidenceReference))))
                     throw new InvalidOperationException("Defined-benefit accounting requires a dated actuarial valuation, named and credentialled actuary, method, mortality assumptions, obligation and plan assets, current/non-current settlement split, sensitivity analysis and current service cost.");
                 if (input.EmployeeBenefitDiscountRate <= -1m ||
                     (input.EmployeeBenefitAssetCeiling.HasValue && input.EmployeeBenefitAssetCeiling.Value < 0m) ||
@@ -1494,6 +1499,24 @@ public static class FrameworkAccountingTreatmentEngine
                     remeasurement = new { amount = remeasurement, framework = rule.FrameworkCode,
                         presentation = category == "other-long-term" ? "profit-or-loss" : remeasurementPresentation,
                         recognisedInOtherComprehensiveIncome = otherComprehensiveIncome },
+                    planEvents = new
+                    {
+                        input.EmployeeBenefitPlanAmendmentOccurred,
+                        input.EmployeeBenefitPlanAmendmentEvidenceReference,
+                        input.EmployeeBenefitPastServiceCost,
+                        input.EmployeeBenefitPastServiceCostEvidenceReference,
+                        input.EmployeeBenefitSettlementOccurred,
+                        input.EmployeeBenefitSettlementGainLoss,
+                        input.EmployeeBenefitSettlementEvidenceReference,
+                        input.EmployeeBenefitObligationSettlementMovement,
+                        input.EmployeeBenefitObligationSettlementEvidenceReference,
+                        input.EmployeeBenefitPlanAssetSettlementMovement,
+                        input.EmployeeBenefitPlanAssetSettlementEvidenceReference,
+                        input.EmployeeBenefitCurtailmentOccurred,
+                        input.EmployeeBenefitCurtailmentGainLoss,
+                        input.EmployeeBenefitCurtailmentEvidenceReference,
+                        movements = netPositionMovements
+                    },
                     sensitivity = new { obligationIncreaseOnePercent = input.EmployeeBenefitSensitivityObligationIncrease1Pct,
                         obligationDecreaseOnePercent = input.EmployeeBenefitSensitivityObligationDecrease1Pct,
                         evidenceReference = input.EmployeeBenefitSensitivityEvidenceReference },
