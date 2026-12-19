@@ -2101,7 +2101,11 @@ public static class FrameworkAccountingAdvancedEngine
                         foreach (var fieldDefinition in fieldMap.EnumerateObject())
                         {
                             var fields = fieldDefinition.Value.ValueKind == JsonValueKind.Array
-                                ? fieldDefinition.Value.EnumerateArray().Select(value => value.GetString() ?? "").ToArray()
+                                ? fieldDefinition.Value.EnumerateArray()
+                                    .Select(value => value.ValueKind == JsonValueKind.String
+                                        ? value.GetString() ?? string.Empty
+                                        : string.Empty)
+                                    .ToArray()
                                 : Array.Empty<string>();
                             if (string.IsNullOrWhiteSpace(fieldDefinition.Name) ||
                                 fields.Length == 0 || fields.Any(string.IsNullOrWhiteSpace) ||
