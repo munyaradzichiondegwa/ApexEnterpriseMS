@@ -468,4 +468,19 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             "Prepared from reconciled source schedules and applicable framework requirements.",
             Guid.NewGuid(), Guid.NewGuid(), new DateTime(2026, 12, 30), new DateTime(2026, 12, 31))).ToArray();
 
+    [Fact]
+    public void Accrued_grant_receivable_requires_AR_evidence_and_rolls_into_deferred_income()
+    {
+        var rule = Policy("IFRS", "government-grants-transfers", "ifrs.grants.ias20.recipient");
+        var input = new GrantAccountingInput("recipient", "income", 1000m, 0m, 250m, 200m,
+            true, false, false, false, false, false, false, 0m,
+            true, true, 0m, 0m, 0, 0, false, 0m, false, false,
+            Currency: "USD", GrantReceivableRecognisedThisPeriod: 300m,
+            GrantReceivableEvidenceReference: "AR-GRANT-RECEIVABLE-001", GrantReceivableReconciledToArGl: true);
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(200m, result.RecognisedAmount);
+        Assert.Equal(100m, result.CarryingAmount);
+        Assert.Contains("AR-GRANT-RECEIVABLE-001", result.DisclosureScheduleJson);
+    }
+
 }
