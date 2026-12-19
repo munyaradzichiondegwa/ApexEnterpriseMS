@@ -498,6 +498,9 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var salaryAccountId = Guid.NewGuid();
         var journalId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
+        var payrollRunId = Guid.NewGuid();
+        var payrollJournalId = Guid.NewGuid();
+        var payrollLiabilityAccountId = Guid.NewGuid();
 
         await using var seed = db.NewContext(null);
         seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Project labour reconciliation tenant" });
@@ -540,6 +543,11 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             {
                 Id = salaryAccountId, CompanyId = companyId, Code = "6100", Name = "Salary expense",
                 Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true
+            },
+            new GlAccount
+            {
+                Id = payrollLiabilityAccountId, CompanyId = companyId, Code = "2200", Name = "Net salaries payable",
+                Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true
             });
         seed.CompanySettings.Add(new CompanySetting
         {
@@ -550,6 +558,30 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
             StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
             Status = PeriodStatus.Open
+        });
+        seed.JournalEntries.Add(new JournalEntry
+        {
+            Id = payrollJournalId, CompanyId = companyId, EntryNo = "JE-PAYROLL-RECON",
+            Description = "Original posted payroll source", EntryDate = new DateTime(2026, 12, 31),
+            PeriodId = periodId, Source = JournalSource.Payroll, Status = JournalStatus.Posted,
+            Reference = "PAYROLL-202612-RECON",
+            Lines = new List<JournalLine>
+            {
+                new JournalLine { GlAccountId = salaryAccountId, Debit = 1000m, Currency = "USD",
+                    ExchangeRate = 1m, BaseDebit = 1000m, Narrative = "Gross salaries expense" },
+                new JournalLine { GlAccountId = payrollLiabilityAccountId, Credit = 1000m, Currency = "USD",
+                    ExchangeRate = 1m, BaseCredit = 1000m, Narrative = "Net salaries payable" }
+            }
+        });
+        seed.PayrollRuns.Add(new PayrollRun
+        {
+            Id = payrollRunId, CompanyId = companyId, PeriodMonth = 12, PeriodYear = 2026,
+            Currency = "USD", Status = PayrollRunStatus.Posted, JournalEntryId = payrollJournalId,
+            Lines = new List<PayrollLine>
+            {
+                new PayrollLine { PayrollRunId = payrollRunId, EmployeeId = employeeId,
+                    GrossPay = 1000m, NssaEmployer = 0m, NetPay = 1000m }
+            }
         });
         seed.JournalEntries.Add(new JournalEntry
         {
@@ -573,6 +605,16 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 BaseDebit = 0m, BaseCredit = 50m,
                 Narrative = "Project labour allocation - salary reclassification"
             });
+        seed.AuditLogs.Add(new AuditLogEntry
+        {
+            CompanyId = companyId, UserId = managerId, Module = "Projects",
+            Action = "Project.TimesheetLabourAllocated", EntityType = nameof(Timesheet),
+            EntityId = timesheetId, Timestamp = new DateTime(2026, 12, 15),
+            AfterValueJson = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                payrollRunId, projectId, amount = 50m, currency = "USD", journalId
+            })
+        });
         await seed.SaveChangesAsync();
         return new ProjectLabourScenario(tenantId, companyId);
     }
