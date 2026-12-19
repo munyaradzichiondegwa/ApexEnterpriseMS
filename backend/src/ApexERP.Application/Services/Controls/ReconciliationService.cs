@@ -728,7 +728,7 @@ namespace ApexERP.Application.Services
                                     invalidGrantSourceJournals = true;
                             }
 
-                            if (journal.Reference!.StartsWith("GRANT-RECOVERY-", StringComparison.Ordinal))
+                            if (!journal.ReversalOfId.HasValue && journal.Reference!.StartsWith("GRANT-RECOVERY-", StringComparison.Ordinal))
                             {
                                 var referenceParts = journal.Reference.Split('-', StringSplitOptions.None);
                                 var recoveryExpenseLines = grantGroup.Where(line =>
