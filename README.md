@@ -120,6 +120,7 @@ To explore the API, run the stack locally (see [Getting Started](#getting-starte
 - Withholding tax calculation on non-compliant suppliers
 - AR and AP ageing analysis (current / 30 / 60 / 90+)
 - Fund-centre and grant tagging with real-time budget enforcement
+- Controlled reversal of unpaid posted supplier invoices through an atomic compensating GL journal; supplier payments and settlement allocations block reversal, and PO-linked public-sector commitment realisation is compensated through the append-only commitment ledger. Original invoice and VAT/WHT source evidence are retained. Acceptance is pending exact-head CI.
 
 ### Cash and Bank
 - Bank account management
@@ -860,3 +861,40 @@ ApexERP now contains bounded executable accounting treatments for inventory, PPE
 
 
 The current follow-up also tightens subsidiary inventory note retrieval under the controlled group-reporting scope and serialises approved-timesheet payroll labour allocations by employee/payroll period to prevent concurrent over-allocation. A PostgreSQL concurrency regression is included. Exact-head workflow #50337928627 is pending on `8a8e0be69daabe95a1cbfa94f5bc7f6d932df799`; these changes are not yet verified or production-certified.
+
+
+### Exact-head verification corrections — 18 December 2026
+The latest review corrected two PostgreSQL acceptance defects before merge: group PPE note source schedules now read subsidiary asset categories, fixed assets, revaluations and depreciation under the explicit group-company scope, so the functional carrying amount can reconcile to the same entity's fixed-asset register; AP commitment realisation reversal now persists the compensated commitment aggregate inside the enclosing transaction before appending its trigger-validated negative ledger event. The reporting API regression asserts no PPE carrying-value reconciliation exception and retains the expected EUR 110 / USD 165 translated balance. These fixes are committed on the AP reversal branch; final backend, frontend, migration, RLS/recovery and browser checks are still pending. No merge or production release is claimed.
+
+
+Final verification baseline: documentation and the group PPE/AP commitment reversal corrections are included in the current branch head. Merge remains blocked until the exact-head GitHub Actions workflow completes successfully.
+
+
+### 18 December 2026 — group-note and reversal acceptance follow-up
+The first full pipeline after the PPE and commitment-ordering corrections passed frontend/browser and migration/security/recovery jobs. Backend tests then confirmed that the initial group-note pack now has all required amounts translated after PPE reconciles; the previous false expectation was stale because the PPE discrepancy was the only initial translation blocker. The later unposted AR/AP and missing-rate cases continue to require incomplete translation. The AP concurrency regression now clears its original EF tracking context after the two independent reversal attempts so the acceptance assertions read committed database state rather than previously tracked Posted/Released entities. Final exact-head backend verification remains pending.
+
+The latest acceptance-only corrections are included in the current branch head: group notes now assert successful initial translation when PPE reconciles, and the AP concurrency test clears stale EF tracking before verifying the committed reversal. The exact-head workflow remains the merge gate.
+
+
+### 18 December 2026 — authenticated issuance acceptance correction
+The latest exact-head backend run passed 794/795 tests. The remaining failure exposed a test-fixture identity problem: maker-checker tokens used role names and permission subsets that did not match the persisted role record, and several distinct preparer/reviewer/approver/publisher actor IDs were not seeded as active tenant users. The fixture now seeds each actor, uses the persisted role name and exact permission set for that role, and gives the group-reader and financial-reader scenarios their own exact-match roles/users. This preserves the production tenant-membership validator and makes the issuance/policy workflow acceptance test exercise authenticated actors rather than bypassing membership checks. Final exact-head CI remains pending.
+
+The current final verification candidate also corrects authenticated maker-checker fixtures to use active seeded users and exact persisted role/permission claims. The full backend, frontend, browser, migration, RLS and recovery pipeline must pass on the resulting exact branch head before merge.
+
+
+### 18 December 2026 — framework coverage acceptance correction
+The latest full-head run passed frontend/browser and all 36 migration, RLS and recovery checks; backend passed 794/795 tests. The remaining failure was a stale exact-string assertion in the authenticated framework-policy coverage test: the service correctly reports “Policy configured — executable accounting treatment not yet linked” for the configured revenue policy. The test now asserts that current status. This does not change framework coverage or certify the revenue engine; completeness flags remain false. A fresh exact-head full pipeline is required before merge.
+
+The latest final verification candidate includes the framework coverage assertion correction; it preserves all false framework/engine completeness flags. Full exact-head backend, frontend, migration, RLS, recovery and browser checks remain required before merge.
+
+
+### 19 December 2026 — AP reversal procurement-certification safeguard
+AP invoice reversal now checks the append-only procurement lifecycle before compensating the original GL journal. If the invoice has an active certified contract payment milestone, reversal is blocked until an independently authorised certification-withdrawal workflow exists. This prevents an invoice from being cancelled in AP/GL while its statutory procurement payment certification remains in force. The safeguard is included in the current PR #142 engineering candidate. PostgreSQL integration coverage now verifies the uncertified and certified paths. Exact-head backend, PostgreSQL, migration, frontend and browser verification is pending.
+
+
+### 19 December 2026 — exact-head reporting FX acceptance correction
+The full #142 pipeline reached 794/795 backend tests; frontend/browser and migration/security/recovery jobs passed. The sole failure was an obsolete assertion in the inherited Reporting & BI authenticated API test: the group-note translator identifies an intra-group disclosure by its stable schedule, source currency and effective date, while the test expected the human-readable transaction description (the service intentionally uses the transaction ID as the translated record description). The assertion now selects the CHF intra-group transaction disclosure by schedule, CHF currency and 10 January 2026 effective date, while retaining the expected translated amount and CHF rate-source evidence checks. This changes the test selector only, not accounting calculations or tenant controls. Correction commit: 6ddc69709bb772e363a1dbf04fd83730ae5d2526. A new exact-head full pipeline is required; PR #142 remains unmerged until it passes.
+
+
+### 19 December 2026 — statement snapshot retrieval response parity
+The exact-head backend run passed 794/795 tests and exposed a response-contract omission in the inherited full-statement snapshot retrieval endpoint: snapshot creation returned the stored `issueStatus` at the top level, while retrieval returned only the immutable report payload. The retrieval endpoint now returns the same stored issue status alongside the verified snapshot metadata and report. The stored report and hash are unchanged. Full exact-head backend, migration, frontend and browser verification is required before merge.

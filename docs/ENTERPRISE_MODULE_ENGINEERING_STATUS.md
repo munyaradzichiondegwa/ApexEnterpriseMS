@@ -1,3 +1,12 @@
+## AP invoice reversal engineering increment — 18 December 2026
+
+- Implemented a permission-protected reversal command for unpaid posted AP invoices. It serializes requests by company/invoice, also takes the AP settlement lock, and uses the existing atomic GL journal reversal. The original invoice and original journal reference are retained; separate compensating-journal, actor, timestamp and reason fields are persisted, and the source invoice is marked Cancelled.
+- Supplier payment allocations and AP settlement-component allocations block reversal. The command also checks the expected unpaid balance before posting the compensating journal. VAT/WHT invoice tax-component source records are not deleted or rewritten.
+- For PO-linked public-sector invoices, the same database transaction appends a RealisationReversed commitment-ledger event against the exact AP source reference and restores the commitment aggregate. The signed negative RealisedAmountDelta is permitted by the revised database check constraint; original events remain immutable. A fully realised commitment is reopened when a source invoice is reversed.
+- Added PostgreSQL race/duplicate and payment-allocation guard assertions, authenticated API endpoint acceptance, and Playwright AP-register interaction coverage. These are implementation tests only until exact-head CI passes.
+- Added migration 20261218210000_AddApInvoiceReversalEvidence; migration inventory records 75 IDs / 74 source files. Production migration history and production data have not been changed.
+- **Verification status: pending.** Exact-head backend/PostgreSQL, migration clean-install/rollback/reapply, frontend typecheck/build, authenticated API and Playwright runs must pass before this work is accepted. No merge or production release is claimed.
+
 # Enterprise module engineering — active branch
 
 **Branch:** `feature/enterprise-module-final-verified-fix-20261218`  
@@ -359,3 +368,29 @@ Added an authenticated purchase-order lifecycle reconciliation endpoint. It ties
 
 ### Exact-head accounting bridge regression corrections — 18 December 2026
 The failed backend run on head 6510e7a identified 11 failures. Corrective changes now include: payroll statutory reconciliation compares reconstructed payroll liabilities with full closing GL control-account balances so manual adjustments/reversals remain visible; impairment results return the asset's pre-test carrying amount as gross cost; the payroll dimensional test now uses an explicit tenant-owned active company; PO-linked inventory invoices are tested against their GRNI clearing line (rather than an expense line); project reversal acceptance verifies each reversed line preserves its own original dimensions; the historical tax migration fixture accounts for the later ProjectId schema addition; and framework coverage assertions match the service's explicit non-certification status. These corrections are committed on the PR branch. They are not accepted until a clean workflow completes on the exact final head. The prior 784/795 result remains failed and is not superseded by a pass.
+
+
+### 18 December 2026 — group PPE and AP reversal verification corrections
+- Group reporting: corrected the PPE note builder's subsidiary data access so its category, asset, revaluation and depreciation schedules use the controlled group scope with explicit legal-entity predicates. The authenticated API regression now checks that the derived PPE closing carrying value reconciles to the source note schedule and translates to EUR 110 / USD 165 for the seeded revalued asset.
+- Public-sector/AP reversal: corrected the database-trigger ordering by persisting the commitment aggregate compensation (including reopening a fully realised commitment) before appending the negative RealisationReversed ledger event, all within the same transaction. This preserves append-only evidence and lets the trigger compare the event to the persisted active commitment state.
+- Both changes are awaiting the complete exact-head CI pipeline. The branch remains unmerged and production certification is not implied.
+undefined
+
+### 18 December 2026 — final authenticated reporting acceptance correction
+The 794/795 backend run isolated one remaining issue to test identity fixtures for report issuance and accounting-policy maker-checker workflows. Signed tokens must match active database users, the exact persisted role name and the complete permission set; the fixture now seeds each independent actor and uses dedicated least-privilege group-reader and financial-reader roles for denial cases. The tenant membership validator and production authorization path are unchanged. A new full exact-head run is required.
+
+
+### 18 December 2026 — framework coverage acceptance follow-up
+The latest backend run passed 794/795 tests; the sole remaining failure was an obsolete expected label for a configured-but-not-linked revenue accounting treatment. The test now matches the service's current “Policy configured — executable accounting treatment not yet linked” status and continues to assert incomplete framework and engine coverage. Final exact-head CI is pending.
+
+
+### 19 December 2026 — AP invoice reversal cross-module safeguard
+PR #142 now prevents reversal of an unpaid posted AP invoice when its purchase order has an append-only certified procurement payment milestone for that invoice. The guard reads procurement lifecycle certification evidence and fails closed rather than leaving a valid certification attached to a reversed invoice. An independently authorised certification-withdrawal workflow is not implemented by this change and remains a separately tracked procurement capability. PostgreSQL integration regression coverage now verifies the pre-certification and certified rejection paths. Exact-head full CI is still pending; the PR is not merge-ready on this evidence alone.
+
+
+### 19 December 2026 — exact-head reporting FX acceptance correction
+The full #142 pipeline reached 794/795 backend tests; frontend/browser and migration/security/recovery jobs passed. The sole failure was an obsolete assertion in the inherited Reporting & BI authenticated API test: the group-note translator identifies an intra-group disclosure by its stable schedule, source currency and effective date, while the test expected the human-readable transaction description (the service intentionally uses the transaction ID as the translated record description). The assertion now selects the CHF intra-group transaction disclosure by schedule, CHF currency and 10 January 2026 effective date, while retaining the expected translated amount and CHF rate-source evidence checks. This changes the test selector only, not accounting calculations or tenant controls. Correction commit: 6ddc69709bb772e363a1dbf04fd83730ae5d2526. A new exact-head full pipeline is required; PR #142 remains unmerged until it passes.
+
+
+### 19 December 2026 — Reporting & BI snapshot retrieval response correction
+The full-statement snapshot GET endpoint now exposes the persisted issue status at the response root, matching the create endpoint and preserving the sealed report JSON/hash. This addresses the authenticated API regression found during PR #142 exact-head verification. Acceptance remains pending a complete green exact-head pipeline.

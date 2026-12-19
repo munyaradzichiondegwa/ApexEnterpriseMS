@@ -1360,7 +1360,6 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.Property<Guid?>("JournalEntryId")
                         .HasColumnType("uuid");
-
                     b.Property<Guid?>("MatchedApInvoiceId")
                         .HasColumnType("uuid");
 
@@ -1447,6 +1446,18 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         .HasColumnType("text")
                         .HasDefaultValue("NotRequired");
 
+                    b.Property<Guid?>("ReversalJournalEntryId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ReversedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ReversedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ReversalReason")
+                        .HasColumnType("text");
+
                     b.Property<decimal>("Outstanding")
                         .HasColumnType("numeric(20,6)");
 
@@ -1492,6 +1503,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         .HasDatabaseName("IX_ApInvoices_ProjectId");
 
                     b.HasIndex("SupplierId");
+                    b.HasIndex("ReversalJournalEntryId").IsUnique();
 
                     b.HasIndex("CompanyId", "InvoiceNo")
                         .IsUnique();
@@ -2917,7 +2929,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         .HasDatabaseName("UX_CommitmentLedgerEntry_Sequence");
                     b.ToTable("CommitmentLedgerEntries", t =>
                         {
-                            t.HasCheckConstraint("CK_CommitmentLedgerEntry_Amounts", "\"RealisedAmountDelta\" >= 0 AND \"OutstandingAmount\" >= 0");
+                            t.HasCheckConstraint("CK_CommitmentLedgerEntry_Amounts", "\"OutstandingAmount\" >= 0");
                         });
                 });
 

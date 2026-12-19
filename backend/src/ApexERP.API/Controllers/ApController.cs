@@ -16,6 +16,7 @@ namespace ApexERP.API.Controllers
     public record CreateSupplierRequest(string Code, string Name, string? Email, string? Phone, string? Currency, Guid? ApAccountId, string? VatNo,
         int PaymentTermsDays, bool WhtApplicable, decimal WhtRate, string? BankName = null, string? BankAccountNo = null, string? BankBranch = null);
     public record PostApInvoiceRequest(Guid ApControlAccountId, Guid VatInputAccountId, Guid WhtPayableAccountId);
+    public record ReverseApInvoiceRequest(DateTime ReversalDate, string Reason);
     public record ApPaymentRequest(Guid SupplierId, DateTime PaymentDate, string Currency, decimal Amount,
         PaymentMethod Method, Guid BankGlAccountId, Guid ApControlAccountId, Dictionary<Guid, decimal> Allocations,
         IReadOnlyCollection<SettlementComponentRequest>? ComponentAllocations = null,
@@ -143,6 +144,14 @@ namespace ApexERP.API.Controllers
                 // Commitment realisation is already performed atomically inside ApService.PostInvoiceAsync.
                 return Ok(invoice);
             }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("invoices/{id:guid}/reverse")]
+        [HasPermission(Permissions.ApInvoicesPost)]
+        public async Task<IActionResult> ReverseInvoice(Guid id, ReverseApInvoiceRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _ap.ReverseInvoiceAsync(CompanyId, id, request.ReversalDate, request.Reason, UserId, ct)); }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 

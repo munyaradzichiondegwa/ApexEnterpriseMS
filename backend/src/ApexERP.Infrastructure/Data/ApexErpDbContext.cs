@@ -645,6 +645,7 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<Employee>().HasIndex(e => new { e.CompanyId, e.EmployeeNo }).IsUnique();
             modelBuilder.Entity<ArInvoice>().HasIndex(i => new { i.CompanyId, i.InvoiceNo }).IsUnique();
             modelBuilder.Entity<ApInvoice>().HasIndex(i => new { i.CompanyId, i.InvoiceNo }).IsUnique();
+            modelBuilder.Entity<ApInvoice>().HasIndex(i => i.ReversalJournalEntryId).IsUnique();
             modelBuilder.Entity<JournalEntry>().HasIndex(j => new { j.CompanyId, j.EntryNo }).IsUnique();
 
             // ---- Integrity safeguards (repository audit findings 4, 5, 8; design doc "essential database safeguards") ----
@@ -734,7 +735,7 @@ namespace ApexERP.Infrastructure.Data
             });
             modelBuilder.Entity<CommitmentLedgerEntry>().ToTable(t =>
             {
-                t.HasCheckConstraint("CK_CommitmentLedgerEntry_Amounts", "\"RealisedAmountDelta\" >= 0 AND \"OutstandingAmount\" >= 0");
+                t.HasCheckConstraint("CK_CommitmentLedgerEntry_Amounts", "\"OutstandingAmount\" >= 0");
             });
             modelBuilder.Entity<CommitmentLedgerEntry>()
                 .HasIndex(x => new { x.CompanyId, x.CommitmentId, x.Sequence }).IsUnique()

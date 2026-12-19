@@ -597,6 +597,68 @@ public sealed class SupplyChainIntegrationTests
         Assert.Equal(0m, commitmentReconciliation.LedgerOutstandingAmount);
         Assert.Equal(100m, commitmentReconciliation.PostedApInvoiceAmount);
         Assert.Equal(0m, commitmentReconciliation.InvoiceVariance);
+
+        // Two independent authenticated service contexts race to reverse the final AP invoice.
+        // Exactly one may create a compensating journal or commitment-ledger event.
+        async Task<bool> TryReverseFinalInvoice()
+        {
+            await using var concurrentContext = db.NewContext(companyId, managerId);
+            var concurrentAudit = new AuditService(concurrentContext);
+            var concurrentGl = new GlPostingService(concurrentContext, concurrentAudit, new JournalControlOptions());
+            var concurrentPublicSector = new PublicSectorService(concurrentContext, concurrentAudit);
+            var concurrentAp = new ApService(concurrentContext, concurrentGl, publicSector: concurrentPublicSector);
+            try
+            {
+                await concurrentAp.ReverseInvoiceAsync(companyId, finalInvoice.Id,
+                    new DateTime(2026, 3, 12), "Supplier invoice cancelled before settlement.", managerId);
+                return true;
+            }
+            catch (InvalidOperationException) { return false; }
+        }
+
+        var concurrentResults = await Task.WhenAll(TryReverseFinalInvoice(), TryReverseFinalInvoice());
+        Assert.Single(concurrentResults.Where(x => x));
+        // The reversal is performed by independent contexts. Clear this context's earlier
+        // tracked invoice/journal/commitment snapshots before verifying the committed state.
+        ctx.ChangeTracker.Clear();
+        var reversedInvoice = await ctx.ApInvoices.SingleAsync(x => x.Id == finalInvoice.Id);
+        Assert.Equal(InvoiceStatus.Cancelled, reversedInvoice.Status);
+        Assert.Equal(finalInvoice.JournalEntryId, reversedInvoice.JournalEntryId);
+        Assert.NotNull(reversedInvoice.ReversalJournalEntryId);
+        Assert.NotNull(reversedInvoice.ReversedAtUtc);
+        Assert.Equal(managerId, reversedInvoice.ReversedBy);
+        var originalJournal = await ctx.JournalEntries.SingleAsync(x => x.Id == finalInvoice.JournalEntryId);
+        var compensatingJournal = await ctx.JournalEntries.SingleAsync(x => x.Id == reversedInvoice.ReversalJournalEntryId);
+        Assert.Equal(JournalStatus.Reversed, originalJournal.Status);
+        Assert.Equal(originalJournal.Id, compensatingJournal.ReversalOfId);
+        Assert.Equal(JournalStatus.Posted, compensatingJournal.Status);
+        var reopenedCommitment = await ctx.Commitments.SingleAsync(x => x.Id == commitmentId);
+        Assert.Equal(75m, reopenedCommitment.RealisedAmount);
+        Assert.Equal(CommitmentStatus.Active, reopenedCommitment.Status);
+        var reversalEvent = await ctx.CommitmentLedgerEntries.SingleAsync(x =>
+            x.CommitmentId == commitmentId && x.EventType == "RealisationReversed" &&
+            x.SourceReference == $"AP:{finalInvoice.InvoiceNo}:{finalInvoice.Id:D}");
+        Assert.Equal(-25m, reversalEvent.RealisedAmountDelta);
+        Assert.Equal(25m, reversalEvent.OutstandingAmount);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ap.ReverseInvoiceAsync(companyId,
+            finalInvoice.Id, new DateTime(2026, 3, 12), "Duplicate reversal attempt.", managerId));
+
+        // Existing supplier-payment allocations block reversal without changing the posted invoice.
+        var paymentId = Guid.NewGuid();
+        ctx.ApPayments.Add(new ApPayment
+        {
+            Id = paymentId, CompanyId = companyId, PaymentNo = "PAY-REVERSAL-GUARD",
+            SupplierId = supplierId, PaymentDate = new DateTime(2026, 3, 12),
+            Currency = "USD", Amount = 1m, PaymentMethod = PaymentMethod.BankTransfer
+        });
+        ctx.ApPaymentAllocations.Add(new ApPaymentAllocation
+        {
+            Id = Guid.NewGuid(), ApPaymentId = paymentId, ApInvoiceId = invoice.Id, AmountApplied = 1m
+        });
+        await ctx.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ap.ReverseInvoiceAsync(companyId,
+            invoice.Id, new DateTime(2026, 3, 12), "Must not reverse settled invoice.", managerId));
+        Assert.Equal(InvoiceStatus.Posted, (await ctx.ApInvoices.SingleAsync(x => x.Id == invoice.Id)).Status);
     }
 
     [PostgresFact]

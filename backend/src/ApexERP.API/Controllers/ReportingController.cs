@@ -760,10 +760,14 @@ namespace ApexERP.API.Controllers
             var snapshot = await _statementSnapshots.GetAsync(CompanyId, snapshotHash, ct);
             if (snapshot == null) return NotFound();
             using var document = JsonDocument.Parse(snapshot.ReportJson);
+            var issueStatus = document.RootElement.TryGetProperty("issueStatus", out var storedIssueStatus)
+                ? storedIssueStatus.GetString()
+                : null;
             return Ok(new
             {
                 snapshot.SnapshotId, snapshot.CompanyId, snapshot.CreatedBy, snapshot.CreatedAtUtc,
                 snapshot.PeriodStart, snapshot.PeriodEnd, snapshot.SnapshotHash,
+                issueStatus,
                 report = document.RootElement.Clone()
             });
         }

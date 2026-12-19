@@ -151,16 +151,18 @@ namespace ApexERP.Application.Services
         private async Task<List<PpeMovementLine>> BuildPpeMovementAsync(Guid companyId, DateTime periodStart,
             DateTime periodEnd, CancellationToken ct)
         {
-            var categories = await _db.AssetCategories.Where(c => c.CompanyId == companyId).ToListAsync(ct);
-            var assets = await _db.FixedAssets.Where(a => a.CompanyId == companyId &&
-                a.AcquisitionDate < ReportingDates.EndExclusive(periodEnd)).ToListAsync(ct);
+            var categories = await _db.AssetCategories.IgnoreQueryFilters()
+                .Where(c => c.CompanyId == companyId).ToListAsync(ct);
+            var assets = await _db.FixedAssets.IgnoreQueryFilters()
+                .Where(a => a.CompanyId == companyId &&
+                    a.AcquisitionDate < ReportingDates.EndExclusive(periodEnd)).ToListAsync(ct);
             var assetIds = assets.Select(x => x.Id).ToList();
             var revaluations = assetIds.Count == 0 ? new List<AssetRevaluation>() :
-                await _db.AssetRevaluations.Where(x => x.CompanyId == companyId &&
+                await _db.AssetRevaluations.IgnoreQueryFilters().Where(x => x.CompanyId == companyId &&
                     assetIds.Contains(x.FixedAssetId) && x.RevaluationDate < ReportingDates.EndExclusive(periodEnd))
                     .OrderBy(x => x.RevaluationDate).ToListAsync(ct);
             var depreciation = assetIds.Count == 0 ? new List<DepreciationEntry>() :
-                await _db.DepreciationEntries.Where(x => x.CompanyId == companyId &&
+                await _db.DepreciationEntries.IgnoreQueryFilters().Where(x => x.CompanyId == companyId &&
                     assetIds.Contains(x.FixedAssetId) && x.PeriodDate < ReportingDates.EndExclusive(periodEnd))
                     .ToListAsync(ct);
             var result = new List<PpeMovementLine>();
