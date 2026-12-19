@@ -815,3 +815,10 @@ Exact source head `210894d41e9fcc0a56e120b123643b53a230a243` passed [workflow 50
 - Management performance and dimension drill-down explicitly scope both journal and account to the selected company. Dimension drill-down excludes year-end transfer journals, consistent with the operating-performance view, and rejects a requested company that differs from the authenticated legal-company context.
 - PostgreSQL acceptance now covers zero-activity months, margin and percentage movement calculations, cross-company account-link contamination, and exclusion of year-end transfer entries. Frontend reporting exposes the added margin and movement measures.
 - The changes are committed, but remain pending exact-head backend/PostgreSQL, frontend and migration pipeline verification. Management analytics still needs broader approved-budget/forecast integration, KPI definitions and drill-through acceptance before it can be considered complete.
+
+
+## Management scenario tenant/company isolation — 19 December 2026
+
+- Management scenario execution now enforces the same authenticated legal-company boundary already applied to management performance reporting. A caller cannot supply another company ID within the same tenant to obtain scenario actuals.
+- Added PostgreSQL integration acceptance for a same-tenant, different-company request; the request must fail before reading or projecting GL activity.
+- This is a source-level hardening increment. Exact-head backend/PostgreSQL, frontend, migration/hardening and browser verification remain pending; no pass, merge or release is claimed.
