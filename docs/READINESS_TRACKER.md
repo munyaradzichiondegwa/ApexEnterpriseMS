@@ -1774,3 +1774,11 @@ These items are implementation increments. PR #141 remains open/unmerged until t
 - [x] Require independently approved IFRS 1 comparative adjustment lines and evidenced IFRS 18 transition disclosure schedules.
 - [ ] Complete full source-ledger extraction and journal generation for all framework treatments, all standard-specific disclosure paragraphs, actuarial data production, statutory/local adoption validation and independent accounting review.
 - [ ] Pass the exact final PR #141 backend/PostgreSQL, migration/security/recovery, frontend and browser verification pipeline.
+
+
+### 19 December 2026 — US GAAP business-entity government grants
+- [x] Register a separate ASC 832 business-entity treatment; retain ASC 958-605 for not-for-profit contributions.
+- [x] Enforce ASC 832 effective date/early-adoption and transition-method evidence.
+- [x] Implement asset/income grant recognition, asset deferred-income/cost-accumulation options, nonmonetary fair-value disclosure and repayment catch-up.
+- [ ] Complete ASC 832 source-ledger posting, full annual disclosure reconciliation and independent technical review.
+- [ ] Pass exact-head backend/PostgreSQL, migration/security/recovery, frontend and browser verification.
