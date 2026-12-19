@@ -141,6 +141,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             ComparativePeriodEnd: new DateTime(2024, 12, 31),
             ComparativeRestatementItems: new[] { new HyperinflationRestatementItem("PPE-COMP", "non-monetary", 800m,
                 new DateTime(2024, 1, 1), "PPE-COMP-2024") },
+            ComparativeSourceFingerprint: "IAS29-COMPARATIVE-SOURCE-SHA",
             StatementTotalsReconciled: true, SourceFingerprint: "IAS29-SOURCE-SHA", StatementReconciliationEvidenceReference: "IAS29-STATEMENT-RECON-2026");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(2500m, result.CarryingAmount);
@@ -411,6 +412,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             ComparativePeriodEnd: new DateTime(2024, 12, 31),
             ComparativeRestatementItems: new[] { new HyperinflationRestatementItem("PPE-COMP", "non-monetary", 900m,
                 new DateTime(2024, 1, 1), "PPE-COMP-2024") },
+            ComparativeSourceFingerprint: "IAS29-MULTI-COMPARATIVE-SOURCE-SHA",
             StatementTotalsReconciled: true, SourceFingerprint: "IAS29-MULTI-SHA", StatementReconciliationEvidenceReference: "IAS29-MULTI-RECON");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(3425m, result.CarryingAmount);
@@ -879,6 +881,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             ComparativePeriodEnd: new DateTime(2024, 12, 31),
             ComparativeRestatementItems: new[] { new HyperinflationRestatementItem("PPE-COMP", "non-monetary", 800m,
                 new DateTime(2024, 1, 1), $"PPE-COMP-{framework}") },
+            ComparativeSourceFingerprint: $"COMPARATIVE-SOURCE-{framework}",
             StatementTotalsReconciled: true, SourceFingerprint: $"SOURCE-{framework}", StatementReconciliationEvidenceReference: $"RECON-{framework}");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(2500m, result.CarryingAmount);
