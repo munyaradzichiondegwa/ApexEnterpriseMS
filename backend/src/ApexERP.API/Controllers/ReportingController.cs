@@ -474,6 +474,9 @@ namespace ApexERP.API.Controllers
                 return BadRequest(new { error = "The public-sector financial year is outside the supported range." });
             if (grantId == Guid.Empty || projectId == Guid.Empty)
                 return BadRequest(new { error = "Grant and project selectors must be valid non-empty identifiers." });
+            if ((grantId.HasValue && scenarioRequest.GrantId.HasValue && grantId != scenarioRequest.GrantId) ||
+                (projectId.HasValue && scenarioRequest.ProjectId.HasValue && projectId != scenarioRequest.ProjectId))
+                return BadRequest(new { error = "Dashboard scope selectors must match the scenario request scope." });
 
             try
             {
@@ -481,17 +484,61 @@ namespace ApexERP.API.Controllers
                     CompanyId, from, to, compareFrom, compareTo, ct);
                 var operationalKpis = await _operational.GetSummaryAsync(CompanyId, ct);
                 var dataCoverage = await _operational.GetDataCoverageAsync(CompanyId, ct);
-                var scenarios = await _scenarioAnalysis.RunAsync(CompanyId, scenarioRequest, ct);
+                var selectedGrantId = grantId ?? scenarioRequest.GrantId;
+                var selectedProjectId = projectId ?? scenarioRequest.ProjectId;
+                var scopedScenarioRequest = scenarioRequest with
+                {
+                    GrantId = selectedGrantId,
+                    ProjectId = selectedProjectId
+                };
+                var scenarios = await _scenarioAnalysis.RunAsync(CompanyId, scopedScenarioRequest, ct);
                 var approvedPublicSectorBudget = publicSectorFinancialYear.HasValue
                     ? await _budgetPerformance.GetPublicSectorAsync(
                         CompanyId, publicSectorFinancialYear.Value, null, ct)
                     : null;
-                var approvedGrantBudget = grantId.HasValue
-                    ? await _budgetPerformance.GetGrantPeriodAsync(CompanyId, grantId.Value, from, to, ct)
+                var approvedGrantBudget = selectedGrantId.HasValue
+                    ? await _budgetPerformance.GetGrantPeriodAsync(CompanyId, selectedGrantId.Value, from, to, ct)
                     : null;
-                var projectGlBridge = projectId.HasValue
-                    ? await _budgetPerformance.GetProjectGlBridgeAsync(CompanyId, projectId.Value, ct)
+                var approvedGrantForecastBudget = selectedGrantId.HasValue
+                    ? await _budgetPerformance.GetGrantPeriodAsync(CompanyId, selectedGrantId.Value,
+                        scenarios.ForecastStart, scenarios.ForecastStart.AddMonths(scenarios.HorizonMonths).AddDays(-1), ct)
                     : null;
+                var projectGlBridge = selectedProjectId.HasValue
+                    ? await _budgetPerformance.GetProjectGlBridgeAsync(CompanyId, selectedProjectId.Value, ct)
+                    : null;
+                var scenarioGrantBudgetComparison = approvedGrantForecastBudget == null ? null :
+                    new
+                    {
+                        Scope = "grant",
+                        PeriodStart = scenarios.ForecastStart,
+                        PeriodEnd = scenarios.ForecastStart.AddMonths(scenarios.HorizonMonths).AddDays(-1),
+                        BudgetScheduleComparable = approvedGrantForecastBudget.Comparable,
+                        ScenarioActualsAreGrantScoped = scenarios.ActualsScope == "grant",
+                        Basis = "Approved periodised grant budget is matched to grant-scoped scenario projections by GL account. Cost-centre budget lines are aggregated only within the selected grant; no project, public-sector or company-wide amounts are substituted.",
+                        Scenarios = scenarios.Scenarios.Select(scenario =>
+                        {
+                            var projectedByAccount = scenario.AccountProjections
+                                .GroupBy(x => x.AccountCode)
+                                .ToDictionary(x => x.Key, x => x.Sum(y => y.ProjectedAmount), StringComparer.OrdinalIgnoreCase);
+                            var budgetByAccount = approvedGrantForecastBudget.Lines
+                                .GroupBy(x => x.AccountCode)
+                                .ToDictionary(x => x.Key, x => x.Sum(y => y.Budget), StringComparer.OrdinalIgnoreCase);
+                            var accountCodes = budgetByAccount.Keys.Union(projectedByAccount.Keys, StringComparer.OrdinalIgnoreCase)
+                                .OrderBy(x => x, StringComparer.Ordinal).ToList();
+                            return new
+                            {
+                                scenario.Name,
+                                Accounts = accountCodes.Select(code => new
+                                {
+                                    AccountCode = code,
+                                    ApprovedBudget = budgetByAccount.GetValueOrDefault(code),
+                                    ProjectedForecast = projectedByAccount.GetValueOrDefault(code),
+                                    Variance = budgetByAccount.GetValueOrDefault(code) - projectedByAccount.GetValueOrDefault(code),
+                                    HasScenarioBaseline = projectedByAccount.ContainsKey(code)
+                                }).ToList()
+                            };
+                        }).ToList()
+                    };
                 // Keep each approved scope independent: a public-sector vote, grant award and
                 // project budget are separate control populations and must never be added
                 // together or substituted for one another in the management dashboard.
@@ -499,6 +546,7 @@ namespace ApexERP.API.Controllers
                 {
                     approvedPublicSectorBudget?.BasisNote,
                     approvedGrantBudget?.BasisNote,
+                    approvedGrantForecastBudget?.BasisNote,
                     projectGlBridge?.BasisNote
                 }.Where(x => !string.IsNullOrWhiteSpace(x)).Cast<string>().ToArray();
                 return Ok(new
@@ -510,6 +558,8 @@ namespace ApexERP.API.Controllers
                     ScenarioAnalysis = scenarios,
                     ApprovedPublicSectorBudget = approvedPublicSectorBudget,
                     ApprovedGrantBudget = approvedGrantBudget,
+                    ApprovedGrantForecastBudget = approvedGrantForecastBudget,
+                    ScenarioGrantBudgetComparison = scenarioGrantBudgetComparison,
                     ProjectGlBridge = projectGlBridge,
                     Drilldown = new
                     {
