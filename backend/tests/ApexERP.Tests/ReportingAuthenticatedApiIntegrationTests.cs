@@ -717,6 +717,13 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             item.GetProperty("companyId").GetGuid() == subsidiaryId &&
             item.GetProperty("jurisdictionCode").GetString() == "US" &&
             item.GetProperty("frameworkCode").GetString() == "US_GAAP");
+        Assert.True(revenuePolicyTopic.GetProperty("complete").GetBoolean());
+        Assert.False(revenuePolicyTopic.GetProperty("consistent").GetBoolean());
+        Assert.Contains("multiple reporting frameworks",
+            revenuePolicyTopic.GetProperty("comparisonBasis").GetString(), StringComparison.Ordinal);
+        Assert.False(crossJurisdictionPolicy.GetProperty("policiesConsistent").GetBoolean());
+        Assert.Contains("spans 2 jurisdiction(s) and 2 reporting framework(s)",
+            crossJurisdictionPolicy.GetProperty("complianceBoundary").GetString(), StringComparison.Ordinal);
 
 
 
