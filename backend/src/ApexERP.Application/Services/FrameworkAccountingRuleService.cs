@@ -736,7 +736,7 @@ public sealed class FrameworkAccountingRuleService
                 .Select(item => item.Rule!).ToArray();
             var signatures = configuredRules.Select(rule => JsonSerializer.Serialize(new
             {
-                rule.FrameworkCode, rule.JurisdictionCode, rule.StandardEdition, rule.StandardReference,
+                rule.FrameworkCode, rule.StandardEdition, rule.StandardReference,
                 rule.RecognitionPolicy, rule.MeasurementPolicy, rule.PresentationPolicy,
                 rule.DisclosureTemplateJson, rule.IsLocalOverride, rule.LocalAuthority,
                 rule.LocalInstrumentReference, rule.LocalPronouncementReference,
