@@ -214,7 +214,8 @@ public sealed record FrameworkAccountingEngineInput(
     bool BorrowingCostsSubstantiallyComplete = false,
     string? BorrowingCostsEvidenceReference = null,
     bool InventorySpecificIdentificationJustified = false,
-    string? InventorySpecificIdentificationEvidenceReference = null);
+    string? InventorySpecificIdentificationEvidenceReference = null,
+    string? InventoryValuationEvidenceReference = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -630,6 +631,8 @@ public static class FrameworkAccountingTreatmentEngine
             presentation = "Current assets — inventories";
             if (recognised)
             {
+                if (string.IsNullOrWhiteSpace(input.InventoryValuationEvidenceReference))
+                    throw new InvalidOperationException("Inventory measurement requires dated source evidence for the reporting-date NRV or current replacement cost.");
                 decimal comparisonCeiling;
                 if (rule.ExecutableTreatmentCode == "ipsas.inventory.nonexchange.lower-cost-current-replacement-cost")
                 {
@@ -679,6 +682,7 @@ public static class FrameworkAccountingTreatmentEngine
                         ? "current-replacement-cost" : "net-realisable-value",
                     netRealisableValue = input.NetRealisableValue,
                     currentReplacementCost = input.CurrentReplacementCost,
+                    valuationEvidenceReference = input.InventoryValuationEvidenceReference,
                     costingMethod = input.InventoryCostingMethod,
                     specificIdentificationJustified = input.InventorySpecificIdentificationJustified,
                     specificIdentificationEvidenceReference = input.InventorySpecificIdentificationEvidenceReference,
