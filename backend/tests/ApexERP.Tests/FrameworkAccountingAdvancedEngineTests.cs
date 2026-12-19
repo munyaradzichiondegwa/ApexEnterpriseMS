@@ -1,4 +1,5 @@
-using ApexERP.Application.Services;\nusing System.Text.Json;
+using ApexERP.Application.Services;
+using System.Text.Json;
 using Xunit;
 
 namespace ApexERP.Tests;
