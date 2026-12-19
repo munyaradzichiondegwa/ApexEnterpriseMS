@@ -1985,3 +1985,9 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Group segment note extraction now surfaces unassigned and cross-company cost-centre lines as exceptions instead of silently dropping them.
 - Management actuals now expose journal-source amounts and counts at account and monthly levels, with reconciliation assertions against the account totals.
 - Exact-head verification remains required. Previous backend run failed one new fixture test (986 passed); frontend and migration jobs passed on that earlier head. No merge or deployment authorized by this evidence. Framework disclosure completeness, remaining bridge evidence, consolidated policy and approved-budget integration remain open.
+
+
+### Exact-head verification — 19 December 2026
+- Head `5625bafeb84ccc16aa797d034c5d6466c7cbd9c5`: push run [#50529893611](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50529893611) completed successfully for backend/PostgreSQL, frontend and migrations/hardening. Backend: 989 passed, 0 failed, 0 skipped.
+- PR run [#50529897461](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50529897461): frontend and migrations passed; backend was still running at the time of this observation.
+- This verifies the specified commit only. This documentation update creates a new head requiring fresh exact-head verification. Remaining framework-specific accounting acceptance, source-to-ledger exceptions, budget/scenario dimensional integration and production gates remain open. No merge or deployment claimed.
