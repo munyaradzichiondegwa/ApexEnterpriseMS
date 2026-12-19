@@ -89,6 +89,15 @@ public sealed record AccountingPolicyTransitionInput(
 public sealed record Ifrs18TransitionLine(
     string AccountCode, string AccountName, string PreviousCategory, string Ifrs18Category,
     decimal ComparativeAmount, bool MappingApproved, string EvidenceReference);
+public sealed record Ifrs18ComparativeSubtotals(decimal OperatingProfit,
+    decimal ProfitBeforeFinancingAndIncomeTax, decimal FinancingNet,
+    decimal IncomeTax, decimal DiscontinuedOperations);
+public sealed record Ifrs18MpmReconciliationLine(string MeasureName, decimal MpmAmount,
+    string ClosestIfrsSubtotalCode, decimal ClosestIfrsSubtotalAmount,
+    decimal ReconcilingItemsTotal, decimal TaxEffect, decimal NciEffect,
+    string EvidenceReference, bool IndependentlyApproved);
+public sealed record Ifrs18OperatingExpenseLine(string ExpenseCode, string Classification,
+    decimal Amount, string EvidenceReference, bool MappingApproved);
 public sealed record Ifrs18TransitionInput(
     DateTime FirstApplicationPeriodStart, DateTime FirstApplicationPeriodEnd,
     DateTime ComparativePeriodStart, DateTime ComparativePeriodEnd,
@@ -98,7 +107,13 @@ public sealed record Ifrs18TransitionInput(
     bool OperatingExpenseNatureFunctionComplete, bool AccountMappingsApproved,
     string SourceFingerprint, string ApprovalReference,
     Guid PreparedBy = default, Guid ReviewedBy = default, Guid ApprovedBy = default,
-    bool EarlyApplicationApproved = false);
+    bool EarlyApplicationApproved = false,
+    Ifrs18ComparativeSubtotals? ComparativeSubtotals = null,
+    bool HasManagementDefinedPerformanceMeasures = false,
+    IReadOnlyList<Ifrs18MpmReconciliationLine>? MpmReconciliations = null,
+    string? OperatingExpensePresentationMethod = null,
+    decimal? TotalOperatingExpenses = null,
+    IReadOnlyList<Ifrs18OperatingExpenseLine>? OperatingExpenseLines = null);
 
 public sealed record StatementLineInput(string StatementCode, string LineCode, decimal Amount,
     bool MappingApproved, bool SourceReconciled, string SourceFingerprint);
@@ -735,6 +750,41 @@ public static class FrameworkAccountingAdvancedEngine
             .Select(g => new { g.Key.PreviousCategory, g.Key.Ifrs18Category,
                 Amount = g.Sum(l => l.ComparativeAmount), AccountCount = g.Count() }).ToArray();
         var exceptions = new List<string>();
+        var categoryAmounts = x.ComparativeLines.GroupBy(line => line.Ifrs18Category, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Sum(line => line.ComparativeAmount), StringComparer.Ordinal);
+        decimal CategoryAmount(string category) => categoryAmounts.TryGetValue(category, out var amount) ? amount : 0m;
+        var calculatedOperatingProfit = CategoryAmount("Operating");
+        var calculatedProfitBeforeFinancingAndTax = calculatedOperatingProfit + CategoryAmount("Investing");
+        var subtotals = x.ComparativeSubtotals;
+        if (subtotals is null)
+            exceptions.Add("IFRS 18 comparative operating profit and profit-before-financing-and-income-tax subtotals are not supplied.");
+        else if (Math.Round(subtotals.OperatingProfit, 2) != Math.Round(calculatedOperatingProfit, 2) ||
+            Math.Round(subtotals.ProfitBeforeFinancingAndIncomeTax, 2) != Math.Round(calculatedProfitBeforeFinancingAndTax, 2) ||
+            Math.Round(subtotals.FinancingNet, 2) != Math.Round(CategoryAmount("Financing"), 2) ||
+            Math.Round(subtotals.IncomeTax, 2) != Math.Round(CategoryAmount("IncomeTax"), 2) ||
+            Math.Round(subtotals.DiscontinuedOperations, 2) != Math.Round(CategoryAmount("DiscontinuedOperations"), 2))
+            exceptions.Add("IFRS 18 comparative operating, investing, financing, income-tax or discontinued-operation subtotals do not reconcile to the approved account-category mapping.");
+        var mpmLines = x.MpmReconciliations ?? Array.Empty<Ifrs18MpmReconciliationLine>();
+        if (x.HasManagementDefinedPerformanceMeasures &&
+            (!x.MpmReconciliationComplete || mpmLines.Count == 0 ||
+             mpmLines.Any(line => string.IsNullOrWhiteSpace(line.MeasureName) ||
+                 string.IsNullOrWhiteSpace(line.ClosestIfrsSubtotalCode) ||
+                 string.IsNullOrWhiteSpace(line.EvidenceReference) || !line.IndependentlyApproved ||
+                 Math.Round(line.MpmAmount - line.ClosestIfrsSubtotalAmount, 2) != Math.Round(line.ReconcilingItemsTotal, 2))))
+            exceptions.Add("Each management-defined performance measure requires an independently approved reconciliation to its closest IFRS subtotal, including reconciling items, tax and NCI effects.");
+        if (!x.HasManagementDefinedPerformanceMeasures && mpmLines.Count > 0)
+            exceptions.Add("MPM reconciliation lines were supplied although the reporting entity declared no management-defined performance measures.");
+        if (mpmLines.GroupBy(line => line.MeasureName, StringComparer.Ordinal).Any(group => group.Count() > 1))
+            exceptions.Add("IFRS 18 MPM names must be unique within the comparative reporting period.");
+        var expenseLines = x.OperatingExpenseLines ?? Array.Empty<Ifrs18OperatingExpenseLine>();
+        var expenseMethod = x.OperatingExpensePresentationMethod?.Trim().ToLowerInvariant();
+        if (expenseMethod is not ("nature" or "function") || !x.TotalOperatingExpenses.HasValue ||
+            x.TotalOperatingExpenses.Value < 0m || expenseLines.Count == 0 ||
+            expenseLines.Any(line => string.IsNullOrWhiteSpace(line.ExpenseCode) ||
+                line.Classification != expenseMethod || line.Amount < 0m ||
+                string.IsNullOrWhiteSpace(line.EvidenceReference) || !line.MappingApproved) ||
+            Math.Round(expenseLines.Sum(line => line.Amount), 2) != Math.Round(x.TotalOperatingExpenses.Value, 2))
+            exceptions.Add("IFRS 18 operating expenses require a complete approved analysis by nature or function, with source evidence and an exact reconciliation to the comparative operating expense total.");
         if (Math.Round(before, 2) != Math.Round(beforeProfit, 2))
             exceptions.Add("Comparative account-line total does not reconcile to the originally reported profit-or-loss amount.");
         if (Math.Round(after, 2) != Math.Round(beforeProfit, 2))
@@ -749,8 +799,12 @@ public static class FrameworkAccountingAdvancedEngine
             comparativePeriod = new { x.ComparativePeriodStart, x.ComparativePeriodEnd },
             comparativeReconciliation = new { originallyReportedProfitOrLoss = beforeProfit,
                 restatedProfitOrLoss = after, adjustments, totalProfitOrLossPreserved = Math.Round(before, 2) == Math.Round(after, 2) },
-            x.MpmReconciliationComplete, x.RequiredNoteDisclosuresComplete,
-            x.OperatingExpenseNatureFunctionComplete, x.AccountMappingsApproved,
+            x.MpmReconciliationComplete, x.HasManagementDefinedPerformanceMeasures, mpmLines,
+            comparativeSubtotals = new { supplied = subtotals, calculatedOperatingProfit,
+                calculatedProfitBeforeFinancingAndTax, financingNet = CategoryAmount("Financing"),
+                incomeTax = CategoryAmount("IncomeTax"), discontinuedOperations = CategoryAmount("DiscontinuedOperations") },
+            operatingExpenseAnalysis = new { method = expenseMethod, x.TotalOperatingExpenses, lines = expenseLines },
+            x.RequiredNoteDisclosuresComplete, x.OperatingExpenseNatureFunctionComplete, x.AccountMappingsApproved,
             x.SourceFingerprint, x.ApprovalReference,
             approval = new { x.PreparedBy, x.ReviewedBy, x.ApprovedBy },
             x.EarlyApplicationApproved, retrospectiveApplication = true,
