@@ -42,4 +42,7 @@ test("reconciliation workspace exposes payroll statutory and invoice tax bridges
   await expect(page.getByText("PayrollStatutory", { exact: true })).toBeVisible();
   await expect(page.getByText("Tax", { exact: true })).toBeVisible();
   await expect(page.getByText("Inventory", { exact: true })).toBeVisible();
+  await expect(page.getByText("Project", { exact: true })).toBeVisible();
+  await expect(page.getByText("Grant", { exact: true })).toBeVisible();
+  await expect(page.getByText("PublicSector", { exact: true })).toBeVisible();
 });
