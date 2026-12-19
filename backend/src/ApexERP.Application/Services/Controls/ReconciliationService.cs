@@ -183,6 +183,35 @@ namespace ApexERP.Application.Services
         // ---------------------------------------------------------------------------------------------
         // Runs
         // ---------------------------------------------------------------------------------------------
+        private static bool PayrollJournalMatchesRun(PayrollRun run, JournalEntry journal)
+        {
+            var expected = new Dictionary<string, (decimal Debit, decimal Credit)>(StringComparer.Ordinal)
+            {
+                ["Gross salaries expense"] = (run.Lines.Sum(x => x.GrossPay), 0m),
+                ["NSSA employer contribution expense"] = (run.Lines.Sum(x => x.NssaEmployer), 0m),
+                ["PAYE payable to ZIMRA"] = (0m, run.Lines.Sum(x => x.Paye)),
+                ["NSSA payable (employee + employer)"] = (0m, run.Lines.Sum(x => x.NssaEmployee + x.NssaEmployer)),
+                ["AIDS Levy payable"] = (0m, run.Lines.Sum(x => x.AidsLevy)),
+                ["Net salaries payable to employees"] = (0m, run.Lines.Sum(x => x.NetPay))
+            };
+            var actual = journal.Lines.GroupBy(x => x.Narrative ?? string.Empty, StringComparer.Ordinal)
+                .ToDictionary(x => x.Key, x => (Debit: x.Sum(y => y.Debit), Credit: x.Sum(y => y.Credit)), StringComparer.Ordinal);
+            if (actual.Keys.Any(x => !expected.ContainsKey(x))) return false;
+            foreach (var (narrative, amounts) in expected)
+            {
+                var observed = actual.GetValueOrDefault(narrative);
+                if (Math.Abs(observed.Debit - amounts.Debit) > Tolerance ||
+                    Math.Abs(observed.Credit - amounts.Credit) > Tolerance)
+                    return false;
+            }
+            return journal.Lines.All(line =>
+                string.Equals(line.Currency, run.Currency, StringComparison.OrdinalIgnoreCase) &&
+                line.ExchangeRate > 0m &&
+                Math.Abs(line.BaseDebit - line.Debit * line.ExchangeRate) <= Tolerance &&
+                Math.Abs(line.BaseCredit - line.Credit * line.ExchangeRate) <= Tolerance) &&
+                journal.Lines.Select(x => x.ExchangeRate).Distinct().Count() <= 1;
+        }
+
         private static bool IsBalancedPostedSourceJournal(JournalEntry journal) =>
             journal.Lines.Count >= 2 &&
             Math.Abs(journal.Lines.Sum(line => line.Debit) - journal.Lines.Sum(line => line.Credit)) <= Tolerance &&
@@ -397,8 +426,8 @@ namespace ApexERP.Application.Services
                         reversals[0].EntryDate.Date > filingPeriodEnd.Date;
                     return journal.Source != JournalSource.Payroll || !sourceStatusValid ||
                         journal.EntryDate.Year != year || journal.EntryDate.Month != month ||
-                        Math.Abs(journal.Lines.Sum(line => line.BaseDebit) -
-                            journal.Lines.Sum(line => line.BaseCredit)) > Tolerance;
+                        !IsBalancedPostedSourceJournal(journal) ||
+                        !PayrollJournalMatchesRun(run, journal);
                 }))
                     return "A statutory agency submission or accepted acknowledgement is missing or invalid.";
 
