@@ -784,7 +784,8 @@ public static class FrameworkAccountingAdvancedEngine
             string.IsNullOrWhiteSpace(x.Reason) || string.IsNullOrWhiteSpace(x.EvidenceReference) ||
             string.IsNullOrWhiteSpace(x.PreviousPolicyReference) || string.IsNullOrWhiteSpace(x.NewPolicyReference) ||
             x.PreparedBy == Guid.Empty || x.ReviewedBy == Guid.Empty || x.ApprovedBy == Guid.Empty ||
-            x.PreparedBy == x.ReviewedBy || x.PreparedBy == x.ApprovedBy || x.ReviewedBy == x.ApprovedBy)
+            x.PreparedBy == x.ReviewedBy || x.PreparedBy == x.ApprovedBy || x.ReviewedBy == x.ApprovedBy ||
+            !x.AccountingPoliciesDisclosureComplete)
             throw new InvalidOperationException("Policy transition requires an effective date, rationale, evidence, prior/new policy references and three distinct preparer, reviewer and approver identities.");
         if (type == "change-estimate")
         {
@@ -1062,6 +1063,7 @@ public static class FrameworkAccountingAdvancedEngine
             x.PreparedBy == Guid.Empty || x.ReviewedBy == Guid.Empty || x.ApprovedBy == Guid.Empty ||
             x.PreparedBy == x.ReviewedBy || x.PreparedBy == x.ApprovedBy || x.ReviewedBy == x.ApprovedBy)
             throw new InvalidOperationException("IPSAS cash-basis reporting requires a valid period, currency, reconciled cash balances, source fingerprint, approval evidence and independent maker-checker identities.");
+        ValidateCurrency(x.Currency);
         if (Math.Round(x.OpeningCash + x.CashReceipts - x.CashPayments, 2, MidpointRounding.AwayFromZero) !=
             Math.Round(x.ClosingCash, 2, MidpointRounding.AwayFromZero))
             exceptions.Add("Opening cash plus cash receipts less cash payments does not reconcile to closing cash.");
@@ -1090,7 +1092,6 @@ public static class FrameworkAccountingAdvancedEngine
         RequireLine(statementCode, "CASH_PAYMENTS", x.CashPayments);
         RequireLine(statementCode, "NET_CASH_MOVEMENT", x.CashReceipts - x.CashPayments);
         RequireLine(statementCode, "CLOSING_CASH_BALANCE", x.ClosingCash);
-        RequireLine(statementCode, "NET_CASH_MOVEMENT", x.CashReceipts - x.CashPayments);
         var comparativeLines = x.ComparativeLines ?? Array.Empty<ComparativeStatementLineInput>();
         if (x.ComparativePeriodStart.Date != x.PeriodStart.Date.AddYears(-1) ||
             x.ComparativePeriodEnd.Date != x.PeriodEnd.Date.AddYears(-1) ||
@@ -1140,7 +1141,11 @@ public static class FrameworkAccountingAdvancedEngine
                 string.IsNullOrWhiteSpace(item.AssistanceType) || string.IsNullOrWhiteSpace(item.EvidenceReference)))
             exceptions.Add("External assistance disclosures require donor, assistance type, reporting-period receipt amount, restrictions and source evidence.");
         if (assistance.Sum(item => item.CashReceived) > 0m)
+        {
             RequireLine(statementCode, "EXTERNAL_ASSISTANCE_RECEIPTS", assistance.Sum(item => item.CashReceived));
+            if (assistance.Sum(item => item.CashReceived) > x.CashReceipts)
+                exceptions.Add("External assistance cash receipts exceed the total cash receipts reported in the statement.");
+        }
 
         var controlled = x.ControlledEntities ?? Array.Empty<IpsasCashBasisControlledEntityLine>();
         if (!x.ControlledEntitiesDisclosureComplete ||
@@ -1153,6 +1158,9 @@ public static class FrameworkAccountingAdvancedEngine
         {
             RequireLine(statementCode, "CONTROLLED_ENTITY_CASH_RECEIPTS", controlled.Sum(entity => entity.CashReceipts));
             RequireLine(statementCode, "CONTROLLED_ENTITY_CASH_PAYMENTS", controlled.Sum(entity => entity.CashPayments));
+            if (controlled.Sum(entity => entity.CashReceipts) > x.CashReceipts ||
+                controlled.Sum(entity => entity.CashPayments) > x.CashPayments)
+                exceptions.Add("Controlled-entity cash receipts/payments exceed the consolidated reporting-entity totals.");
         }
 
         var budget = x.BudgetLines ?? Array.Empty<PublicSectorBudgetComparisonLine>();
