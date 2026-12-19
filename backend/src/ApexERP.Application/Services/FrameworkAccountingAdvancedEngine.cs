@@ -16,7 +16,10 @@ public sealed record GrantAccountingInput(
     int AssetMonthsThisPeriod = 0, string AssetGrantPresentation = "deferred-income",
     decimal AssetDepreciationThisPeriod = 0m,
     string? Currency = null, string? GrantCashMovementEvidenceReference = null,
-    bool CashMovementReconciledToGl = false);
+    bool CashMovementReconciledToGl = false,
+    decimal GrantReceivableRecognisedThisPeriod = 0m,
+    string? GrantReceivableEvidenceReference = null,
+    bool GrantReceivableReconciledToArGl = false);
 
 public sealed record FxAccountingInput(
     string Currency, string FunctionalCurrency, string PresentationCurrency,
@@ -195,6 +198,7 @@ public static class FrameworkAccountingAdvancedEngine
     {
         if (x.AwardAmount <= 0 || x.CashReceived < 0 || x.EligibleCostsIncurred < 0 ||
             x.RelatedExpenseRecognised < 0 || x.RepaymentAmount < 0 || x.DeferredIncomeOpening < 0 ||
+            x.GrantReceivableRecognisedThisPeriod < 0 ||
             x.AssetDepreciationThisPeriod < 0 || x.AssetMonthsThisPeriod < 0 ||
             x.RecipientObligationProgressPercent is < 0 or > 100)
             throw new InvalidOperationException("Grant values and obligation progress are invalid.");
@@ -202,6 +206,9 @@ public static class FrameworkAccountingAdvancedEngine
         if (x.Currency is not null) ValidateCurrency(x.Currency);
         if (x.CashReceived > 0m && (string.IsNullOrWhiteSpace(x.GrantCashMovementEvidenceReference) || !x.CashMovementReconciledToGl))
             throw new InvalidOperationException("Grant cash receipts/disbursements require source evidence and reconciliation to posted cash/receivable/payable GL entries.");
+        if (x.GrantReceivableRecognisedThisPeriod > 0m &&
+            (string.IsNullOrWhiteSpace(x.GrantReceivableEvidenceReference) || !x.GrantReceivableReconciledToArGl))
+            throw new InvalidOperationException("Accrued grant receivables require source evidence and reconciliation to posted AR/GL entries.");
         var role = x.Role.Trim().ToLowerInvariant();
         var nature = x.GrantNature.Trim().ToLowerInvariant();
         if (framework == "IPSAS_ACCRUAL" &&
@@ -265,7 +272,7 @@ public static class FrameworkAccountingAdvancedEngine
                 var assetPresentation = x.AssetGrantPresentation.Trim().ToLowerInvariant();
                 if (assetPresentation == "deferred-income")
                 {
-                    var availableDeferred = x.DeferredIncomeOpening + x.CashReceived;
+                    var availableDeferred = x.DeferredIncomeOpening + x.CashReceived + x.GrantReceivableRecognisedThisPeriod;
                     var currentRelease = x.AwardAmount * x.AssetMonthsThisPeriod / x.AssetUsefulLifeMonths;
                     recognised = Math.Round(Math.Min(availableDeferred, currentRelease), 2, MidpointRounding.AwayFromZero);
                     carrying = Math.Max(0, availableDeferred - recognised);
@@ -339,7 +346,8 @@ public static class FrameworkAccountingAdvancedEngine
         {
             standard = rule.StandardReference, edition = rule.StandardEdition, role, nature,
             award = x.AwardAmount, currency = x.Currency, cashReceived = x.CashReceived,
-            grantReceiptEvidenceReference = x.GrantCashMovementEvidenceReference, x.CashMovementReconciledToGl,
+            grantCashMovementEvidenceReference = x.GrantCashMovementEvidenceReference, x.CashMovementReconciledToGl,
+            x.GrantReceivableRecognisedThisPeriod, x.GrantReceivableEvidenceReference, x.GrantReceivableReconciledToArGl,
             conditions = new { x.ReasonableAssuranceOfReceipt, x.ConditionsSatisfied, x.HasSubstantiveBarrier,
                 x.HasRightOfReturnOrRelease, x.IsBindingArrangement, x.RecipientHasEnforceableObligations,
                 x.RecipientObligationProgressPercent, x.DonorRestrictionOnly },
