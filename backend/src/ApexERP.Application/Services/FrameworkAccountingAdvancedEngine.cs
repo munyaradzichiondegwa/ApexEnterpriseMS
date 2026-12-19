@@ -35,7 +35,7 @@ public sealed record FxAccountingInput(
 public sealed record HyperinflationIndexPoint(DateTime Date, decimal Index);
 public sealed record HyperinflationExposure(DateTime ExposureDate, decimal NetMonetaryPosition);
 public sealed record HyperinflationRestatementItem(string AccountCode, string ItemType, decimal Amount, DateTime MeasurementDate);
-public sealed record HighInflationRemeasurementItem(string AccountCode, string ItemType, decimal LocalCurrencyAmount, decimal HistoricalRate, decimal ClosingRate, decimal TransactionRate, decimal? PriorReportingCurrencyCarryingAmount = null);
+public sealed record HighInflationRemeasurementItem(string AccountCode, string ItemType, decimal LocalCurrencyAmount, decimal HistoricalRate, decimal ClosingRate, decimal TransactionRate, decimal? PriorReportingCurrencyCarryingAmount = null, DateTime RateDate = default, string? RateEvidenceReference = null);
 public sealed record HyperinflationAccountingInput(
     string FunctionalCurrency, string PriceIndexName, IReadOnlyList<HyperinflationIndexPoint> IndexPoints,
     IReadOnlyList<HyperinflationExposure> Exposures, decimal HistoricalCostAmount,
@@ -44,7 +44,11 @@ public sealed record HyperinflationAccountingInput(
     bool CurrentCostBasis, string IndexSourceReference,
     IReadOnlyList<HyperinflationRestatementItem>? RestatementItems = null,
     IReadOnlyList<HighInflationRemeasurementItem>? UsGaapRemeasurementItems = null,
-    string ReportingCurrency = "USD");
+    string ReportingCurrency = "USD",
+    decimal? ThreeYearCumulativeInflationRate = null,
+    bool PricesAndWagesIndexLinked = false,
+    bool PublicPreferenceForStableCurrency = false,
+    string? EconomyAssessmentEvidenceReference = null);
 
 public sealed record FirstTimeAdoptionAdjustment(
     string AccountCode, string AdjustmentType, string AccountNature, decimal PreviousFrameworkAmount,
@@ -442,15 +446,25 @@ public static class FrameworkAccountingAdvancedEngine
     private static FrameworkAdvancedAccountingResult ExecuteHyperinflation(
         FrameworkAccountingPolicyRule rule, DateTime date, HyperinflationAccountingInput x)
     {
-        if (!x.EconomyAssessmentApproved || !x.FunctionalCurrencyIsHyperinflationary)
-            throw new InvalidOperationException("Hyperinflation accounting requires an approved economy assessment establishing that the entity's functional currency is hyperinflationary.");
+        ValidateCurrency(x.FunctionalCurrency);
+        if (!x.EconomyAssessmentApproved || !x.FunctionalCurrencyIsHyperinflationary ||
+            string.IsNullOrWhiteSpace(x.EconomyAssessmentEvidenceReference) ||
+            !x.ThreeYearCumulativeInflationRate.HasValue || x.ThreeYearCumulativeInflationRate.Value < 0m ||
+            (!x.PricesAndWagesIndexLinked && !x.PublicPreferenceForStableCurrency &&
+             x.ThreeYearCumulativeInflationRate.Value < 1m))
+            throw new InvalidOperationException("Hyperinflation accounting requires an approved, evidenced economy assessment with cumulative three-year inflation and documented price/wage index-linkage or stable-currency preference indicators.");
+        if (rule.FrameworkCode == "US_GAAP" && x.ThreeYearCumulativeInflationRate.Value < 1m)
+            throw new InvalidOperationException("ASC 830 highly-inflationary classification requires cumulative three-year inflation of approximately 100 percent or more; the economy assessment must be supported by current authoritative data.");
 
         if (rule.FrameworkCode == "US_GAAP")
         {
             ValidateCurrency(x.ReportingCurrency);
+            if (string.Equals(x.FunctionalCurrency, x.ReportingCurrency, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("ASC 830 highly-inflationary remeasurement requires the local currency to be distinct from the reporting currency.");
             var items = x.UsGaapRemeasurementItems ?? Array.Empty<HighInflationRemeasurementItem>();
             if (items.Count == 0 || items.Any(i => string.IsNullOrWhiteSpace(i.AccountCode) ||
                 i.ItemType is not ("monetary" or "non-monetary-historical-cost" or "income-statement") ||
+                i.RateDate == default || i.RateDate.Date > date.Date || string.IsNullOrWhiteSpace(i.RateEvidenceReference) ||
                 i.ItemType == "monetary" && (!i.PriorReportingCurrencyCarryingAmount.HasValue || i.ClosingRate <= 0m) ||
                 i.ItemType == "non-monetary-historical-cost" && i.HistoricalRate <= 0m ||
                 i.ItemType == "income-statement" && i.TransactionRate <= 0m))
@@ -472,12 +486,13 @@ public static class FrameworkAccountingAdvancedEngine
                 totalTranslated += amount;
                 if (item.ItemType != "income-statement") balanceSheetTotal += amount;
                 translated.Add(new { item.AccountCode, item.ItemType, item.LocalCurrencyAmount, rate,
-                    translatedAmount = amount, item.PriorReportingCurrencyCarryingAmount });
+                    item.RateDate, item.RateEvidenceReference, translatedAmount = amount, item.PriorReportingCurrencyCarryingAmount });
             }
             monetaryGainLoss = Math.Round(monetaryGainLoss, 2, MidpointRounding.AwayFromZero);
             var usDisclosure = new
             {
-                standard = "ASC 830-10-45",
+                standard = "ASC 830-10-45", x.ThreeYearCumulativeInflationRate,
+                x.PricesAndWagesIndexLinked, x.PublicPreferenceForStableCurrency, x.EconomyAssessmentEvidenceReference,
                 functionalCurrencyTreatment = "reporting-currency-as-functional-currency",
                 x.FunctionalCurrency, x.ReportingCurrency, remeasurement = translated,
                 totalTranslatedBalanceAndActivity = totalTranslated,
@@ -539,7 +554,8 @@ public static class FrameworkAccountingAdvancedEngine
         var disclosure = new
         {
             standard = rule.StandardReference, edition = rule.StandardEdition, x.FunctionalCurrency,
-            x.PriceIndexName, indexSourceReference = x.IndexSourceReference, reportingDateIndex = endIndex.Index,
+            x.ThreeYearCumulativeInflationRate, x.PricesAndWagesIndexLinked, x.PublicPreferenceForStableCurrency,
+            x.EconomyAssessmentEvidenceReference, x.PriceIndexName, indexSourceReference = x.IndexSourceReference, reportingDateIndex = endIndex.Index,
             restatedItems, totalRestatedAmount = restatedTotal,
             netMonetaryPositionResult = monetaryGainLoss, x.CurrentCostBasis,
             comparativeInformationMustAlsoBeRestated = true, recognitionBasis = basis
