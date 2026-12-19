@@ -996,8 +996,21 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.True(dashboard.TryGetProperty("operationalKpis", out _));
         Assert.True(dashboard.TryGetProperty("dataCoverage", out _));
         Assert.True(dashboard.TryGetProperty("scenarioAnalysis", out _));
-        Assert.Contains("cost-centre", dashboard.GetProperty("drilldown").GetProperty("supportedDimensions")
-            .EnumerateArray().Select(x => x.GetString()));
+        var supportedDrilldowns = dashboard.GetProperty("drilldown").GetProperty("supportedDimensions")
+            .EnumerateArray().Select(x => x.GetString()).ToArray();
+        Assert.Contains("cost-centre", supportedDrilldowns);
+        Assert.Contains("project", supportedDrilldowns);
+        Assert.Contains("grant", supportedDrilldowns);
+
+        var dashboardConflictingBudgetScopes = await client.PostAsJsonAsync(
+            "/api/v1/reports/management-dashboard?from=2026-01-01&to=2026-01-31&compareFrom=2025-01-01&compareTo=2025-01-31&grantId=11111111-1111-1111-1111-111111111111&projectId=22222222-2222-2222-2222-222222222222",
+            new
+            {
+                asOfDate = new DateTime(2026, 1, 31),
+                horizonMonths = 2,
+                scenarios = new[] { new { name = "Base", monthlyRevenueGrowthPercent = 0m, monthlyExpenseGrowthPercent = 0m } }
+            });
+        Assert.Equal(HttpStatusCode.BadRequest, dashboardConflictingBudgetScopes.StatusCode);
 
         var dashboardInvalidBudgetYear = await client.PostAsJsonAsync(
             "/api/v1/reports/management-dashboard?from=2026-01-01&to=2026-01-31&compareFrom=2025-01-01&compareTo=2025-01-31&publicSectorFinancialYear=1800",
