@@ -442,6 +442,9 @@ public sealed class PeriodisedGrantBudgetReportingIntegrationTests
         Assert.Equal(100m, northOnly.TotalBudget);
         Assert.Equal(75m, northOnly.TotalActual);
         Assert.Equal(25m, northOnly.TotalVariance);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetGrantPeriodAsync(
+            companyId, grantId, new DateTime(2026, 2, 1), new DateTime(2026, 2, 28),
+            CancellationToken.None, Guid.NewGuid()));
     }
 
     [PostgresFact]
