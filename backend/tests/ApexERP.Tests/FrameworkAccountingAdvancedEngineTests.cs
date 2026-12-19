@@ -206,7 +206,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Equal(500m, result.CarryingAmount);
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2029, 12, 31),
-                input with { GrantReceivableRecognisedThisPeriod = 100m,
+                input with { CashReceived = 0m, GrantCashMovementEvidenceReference = null,
+                    CashMovementReconciledToGl = false, GrantReceivableRecognisedThisPeriod = 100m,
                     GrantReceivableEvidenceReference = "ASC832-AR-RECEIVABLE",
                     GrantReceivableReconciledToArGl = true }));
     }
