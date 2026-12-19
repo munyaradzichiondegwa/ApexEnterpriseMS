@@ -3371,8 +3371,8 @@ namespace ApexERP.Application.Services
                 join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
                 where journal.CompanyId == companyId && fund.CompanyId == companyId &&
                     account.CompanyId == companyId && line.FundCentreId.HasValue &&
-                    line.CostCentreId.HasValue &&
-                    (!_db.CostCentres.Any(cost => cost.Id == line.CostCentreId.Value && cost.CompanyId == companyId)) == false &&
+                    (!line.CostCentreId.HasValue ||
+                     _db.CostCentres.Any(cost => cost.Id == line.CostCentreId.Value && cost.CompanyId == companyId)) &&
                     (!fundCentreId.HasValue || line.FundCentreId == fundCentreId.Value) &&
                     journal.EntryDate >= periodStart && journal.EntryDate < periodEnd &&
                     journal.Source != JournalSource.YearEnd &&
