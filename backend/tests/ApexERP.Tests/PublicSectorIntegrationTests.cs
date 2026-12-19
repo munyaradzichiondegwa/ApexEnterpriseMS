@@ -2274,7 +2274,10 @@ namespace ApexERP.Tests
             Assert.Equal(68.75m, line.VariancePercent);
 
             var classification = await service.GetClassificationScheduleAsync(companyId, 2026, fundCentreId);
-            var classifiedTravel = Assert.Single(classification);
+            var classifiedTravel = Assert.Single(classification, x => x.ObjectiveCode == "CC-OPS");
+            var unallocatedTravel = Assert.Single(classification, x => x.ObjectiveCode == null);
+            Assert.Equal(0m, unallocatedTravel.ApprovedBudget);
+            Assert.Equal(10m, unallocatedTravel.PostedActuals);
             Assert.Equal("VOTE-DIM", classifiedTravel.ProgrammeCode);
             Assert.Equal("EC-TRAVEL", classifiedTravel.EconomicClassificationCode);
             Assert.Equal("CC-OPS", classifiedTravel.ObjectiveCode);
