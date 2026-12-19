@@ -36,8 +36,8 @@ public sealed record FxAccountingInput(
     decimal? PresentationFairValueRate = null, string? PresentationRateEvidenceReference = null);
 
 public sealed record HyperinflationIndexPoint(DateTime Date, decimal Index);
-public sealed record HyperinflationExposure(DateTime ExposureDate, decimal NetMonetaryPosition);
-public sealed record HyperinflationRestatementItem(string AccountCode, string ItemType, decimal Amount, DateTime MeasurementDate);
+public sealed record HyperinflationExposure(DateTime ExposureDate, decimal NetMonetaryPosition, string EvidenceReference);
+public sealed record HyperinflationRestatementItem(string AccountCode, string ItemType, decimal Amount, DateTime MeasurementDate, string EvidenceReference);
 public sealed record HighInflationRemeasurementItem(string AccountCode, string ItemType, decimal LocalCurrencyAmount, decimal HistoricalRate, decimal ClosingRate, decimal TransactionRate, decimal? PriorReportingCurrencyCarryingAmount = null, DateTime RateDate = default, string? RateEvidenceReference = null);
 public sealed record HyperinflationAccountingInput(
     string FunctionalCurrency, string PriceIndexName, IReadOnlyList<HyperinflationIndexPoint> IndexPoints,
@@ -51,7 +51,13 @@ public sealed record HyperinflationAccountingInput(
     decimal? ThreeYearCumulativeInflationRate = null,
     bool PricesAndWagesIndexLinked = false,
     bool PublicPreferenceForStableCurrency = false,
-    string? EconomyAssessmentEvidenceReference = null);
+    string? EconomyAssessmentEvidenceReference = null,
+    DateTime PeriodStart = default,
+    bool CompleteRemeasurementSchedule = false,
+    bool ComparativeInformationRestated = false,
+    bool StatementTotalsReconciled = false,
+    string? SourceFingerprint = null,
+    string? StatementReconciliationEvidenceReference = null);
 
 public sealed record FirstTimeAdoptionAdjustment(
     string AccountCode, string AdjustmentType, string AccountNature, decimal PreviousFrameworkAmount,
@@ -480,6 +486,12 @@ public static class FrameworkAccountingAdvancedEngine
         FrameworkAccountingPolicyRule rule, DateTime date, HyperinflationAccountingInput x)
     {
         ValidateCurrency(x.FunctionalCurrency);
+        if (x.PeriodStart == default || x.PeriodStart.Date > date.Date ||
+            !x.CompleteRemeasurementSchedule || string.IsNullOrWhiteSpace(x.SourceFingerprint) ||
+            !x.StatementTotalsReconciled || string.IsNullOrWhiteSpace(x.StatementReconciliationEvidenceReference))
+            throw new InvalidOperationException("Hyperinflation accounting requires a complete period-specific remeasurement schedule, source fingerprint and independently evidenced statement-total reconciliation.");
+        if (rule.FrameworkCode != "US_GAAP" && !x.ComparativeInformationRestated)
+            throw new InvalidOperationException("IAS 29/IPSAS 10 comparative financial information must also be restated into the reporting-date measuring unit.");
         if (!x.EconomyAssessmentApproved || !x.FunctionalCurrencyIsHyperinflationary ||
             string.IsNullOrWhiteSpace(x.EconomyAssessmentEvidenceReference) ||
             !x.ThreeYearCumulativeInflationRate.HasValue || x.ThreeYearCumulativeInflationRate.Value < 0m ||
@@ -496,12 +508,17 @@ public static class FrameworkAccountingAdvancedEngine
                 throw new InvalidOperationException("ASC 830 highly-inflationary remeasurement requires the local currency to be distinct from the reporting currency.");
             var items = x.UsGaapRemeasurementItems ?? Array.Empty<HighInflationRemeasurementItem>();
             if (items.Count == 0 || items.Any(i => string.IsNullOrWhiteSpace(i.AccountCode) ||
+                string.IsNullOrWhiteSpace(i.RateEvidenceReference) ||
                 i.ItemType is not ("monetary" or "non-monetary-historical-cost" or "income-statement") ||
-                i.RateDate == default || i.RateDate.Date > date.Date || string.IsNullOrWhiteSpace(i.RateEvidenceReference) ||
+                i.RateDate == default || i.RateDate.Date > date.Date ||
+                i.ItemType == "monetary" && i.RateDate.Date != date.Date ||
+                i.ItemType == "income-statement" && (i.RateDate.Date < x.PeriodStart.Date || i.RateDate.Date > date.Date) ||
                 i.ItemType == "monetary" && (!i.PriorReportingCurrencyCarryingAmount.HasValue || i.ClosingRate <= 0m) ||
                 i.ItemType == "non-monetary-historical-cost" && i.HistoricalRate <= 0m ||
                 i.ItemType == "income-statement" && i.TransactionRate <= 0m))
                 throw new InvalidOperationException("ASC 830 highly-inflationary remeasurement requires a complete item schedule, current rates for monetary items, historical rates for non-monetary items, transaction/average rates for income and expenses, and prior translated carrying amounts for monetary items.");
+            if (items.GroupBy(i => i.AccountCode, StringComparer.Ordinal).Any(group => group.Count() > 1))
+                throw new InvalidOperationException("ASC 830 remeasurement schedule contains duplicate account codes.");
             var translated = new List<object>();
             decimal totalTranslated = 0m, balanceSheetTotal = 0m, usMonetaryGainLoss = 0m;
             foreach (var item in items)
@@ -526,6 +543,8 @@ public static class FrameworkAccountingAdvancedEngine
             {
                 standard = "ASC 830-10-45", x.ThreeYearCumulativeInflationRate,
                 x.PricesAndWagesIndexLinked, x.PublicPreferenceForStableCurrency, x.EconomyAssessmentEvidenceReference,
+                x.PeriodStart, x.CompleteRemeasurementSchedule, x.StatementTotalsReconciled,
+                x.StatementReconciliationEvidenceReference, x.SourceFingerprint,
                 functionalCurrencyTreatment = "reporting-currency-as-functional-currency",
                 x.FunctionalCurrency, x.ReportingCurrency, remeasurement = translated,
                 totalTranslatedBalanceAndActivity = totalTranslated,
@@ -538,11 +557,16 @@ public static class FrameworkAccountingAdvancedEngine
         }
 
         if (x.IndexPoints.Count < 2 || x.Exposures.Count == 0 ||
-            string.IsNullOrWhiteSpace(x.IndexSourceReference))
+            string.IsNullOrWhiteSpace(x.IndexSourceReference) ||
+            x.Exposures.Any(exposure => exposure.ExposureDate.Date < x.PeriodStart.Date ||
+                exposure.ExposureDate.Date > date.Date || string.IsNullOrWhiteSpace(exposure.EvidenceReference)) ||
+            x.Exposures.GroupBy(exposure => exposure.ExposureDate.Date).Any(group => group.Count() > 1))
             throw new InvalidOperationException("IAS 29/IPSAS 10 restatement requires dated general price-index history, net monetary-position exposure movements and an authoritative index source.");
         var endIndex = x.IndexPoints.Where(p => p.Date.Date <= date.Date).OrderByDescending(p => p.Date).FirstOrDefault()
             ?? throw new InvalidOperationException("No general price index exists on or before the reporting date.");
-        if (endIndex.Index <= 0) throw new InvalidOperationException("General price index must be positive.");
+        if (endIndex.Index <= 0 || x.IndexPoints.Any(point => point.Index <= 0 || point.Date.Date > date.Date) ||
+            x.IndexPoints.GroupBy(point => point.Date.Date).Any(group => group.Count() > 1))
+            throw new InvalidOperationException("General price-index points must be positive, unique by date and no later than the reporting date.");
         decimal RestatementIndex(DateTime sourceDate)
         {
             var point = x.IndexPoints.Where(p => p.Date.Date <= sourceDate.Date).OrderByDescending(p => p.Date).FirstOrDefault()
@@ -556,7 +580,8 @@ public static class FrameworkAccountingAdvancedEngine
             new HyperinflationRestatementItem("SOURCE-HISTORICAL-COST", "non-monetary", x.HistoricalCostAmount, x.HistoricalCostDate)
         };
         if (itemsToRestate.Count == 0 || itemsToRestate.Any(i => string.IsNullOrWhiteSpace(i.AccountCode) ||
-            i.MeasurementDate == default ||
+            i.MeasurementDate == default || i.MeasurementDate.Date < x.PeriodStart.Date ||
+            i.MeasurementDate.Date > date.Date || string.IsNullOrWhiteSpace(i.EvidenceReference) ||
             i.ItemType is not ("non-monetary" or "equity" or "income-expense" or "monetary")))
             throw new InvalidOperationException("IAS 29/IPSAS 10 restatement items require account codes, valid dates, non-negative amounts and supported monetary, non-monetary, equity or income-expense classifications.");
         if (itemsToRestate.GroupBy(i => i.AccountCode, StringComparer.Ordinal).Any(g => g.Count() > 1))
@@ -588,7 +613,9 @@ public static class FrameworkAccountingAdvancedEngine
         {
             standard = rule.StandardReference, edition = rule.StandardEdition, x.FunctionalCurrency,
             x.ThreeYearCumulativeInflationRate, x.PricesAndWagesIndexLinked, x.PublicPreferenceForStableCurrency,
-            x.EconomyAssessmentEvidenceReference, x.PriceIndexName, indexSourceReference = x.IndexSourceReference, reportingDateIndex = endIndex.Index,
+            x.EconomyAssessmentEvidenceReference, x.PeriodStart, x.CompleteRemeasurementSchedule,
+            x.ComparativeInformationRestated, x.StatementTotalsReconciled, x.StatementReconciliationEvidenceReference,
+            x.SourceFingerprint, x.PriceIndexName, indexSourceReference = x.IndexSourceReference, reportingDateIndex = endIndex.Index,
             restatedItems, totalRestatedAmount = restatedTotal,
             netMonetaryPositionResult = monetaryGainLoss, x.CurrentCostBasis,
             comparativeInformationMustAlsoBeRestated = true, recognitionBasis = basis
