@@ -358,14 +358,15 @@ namespace ApexERP.API.Controllers
         [HttpGet("financial-statement-pack")]
         [HasPermission(Permissions.GroupConsolidationRead)]
         public async Task<IActionResult> GetGroupFinancialStatementPack(
-            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct,
+            [FromQuery] string? jurisdictionCode = null, [FromQuery] string? frameworkCode = null)
         {
             if (from == default || to == default || from.Date > to.Date ||
                 (to.Date - from.Date).TotalDays > 3660)
                 return BadRequest(new { error = "A valid group financial statement-pack period of no more than ten years is required." });
             try
             {
-                var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, ct);
+                var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, ct, jurisdictionCode, frameworkCode);
                 var serialized = SerializeGroupStatementPack(pack);
                 return Ok(new { report = serialized.Report, reportHash = serialized.Hash });
             }
@@ -378,7 +379,8 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.GroupConsolidationRead)]
         [HasPermission(Permissions.ReportsExport)]
         public async Task<IActionResult> SealGroupFinancialStatementPack(
-            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct,
+            [FromQuery] string? jurisdictionCode = null, [FromQuery] string? frameworkCode = null)
         {
             if (from == default || to == default || from.Date > to.Date ||
                 (to.Date - from.Date).TotalDays > 3660)
@@ -395,7 +397,7 @@ namespace ApexERP.API.Controllers
                 return await _db.InTransactionAsync<IActionResult>(async token =>
                 {
                     await _db.AcquireTransactionLockAsync($"group-structure:{tenantId.Value:N}", token);
-                    var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, token);
+                    var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, token, jurisdictionCode, frameworkCode);
                     var reportJson = JsonSerializer.Serialize(pack, GroupStatementPackJsonOptions);
                     var groupCompanyIds = await _scope.GetVisibleCompanyIdsAsync(CompanyId);
                     var snapshot = await _groupSnapshots.CreateAsync(
@@ -571,14 +573,15 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.GroupConsolidationRead)]
         [HasPermission(Permissions.ReportsExport)]
         public async Task<IActionResult> ExportGroupFinancialStatementPackPdf(
-            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct,
+            [FromQuery] string? jurisdictionCode = null, [FromQuery] string? frameworkCode = null)
         {
             if (from == default || to == default || from.Date > to.Date ||
                 (to.Date - from.Date).TotalDays > 3660)
                 return BadRequest(new { error = "A valid group financial statement-pack period is required." });
             try
             {
-                var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, ct);
+                var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, ct, jurisdictionCode, frameworkCode);
                 var serialized = SerializeGroupStatementPack(pack);
                 var rows = ReportingDocumentExportService.Flatten(serialized.Report)
                     .Select(x => (x.Field, x.Value)).ToList();
@@ -597,14 +600,15 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.GroupConsolidationRead)]
         [HasPermission(Permissions.ReportsExport)]
         public async Task<IActionResult> ExportGroupFinancialStatementPackXlsx(
-            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct,
+            [FromQuery] string? jurisdictionCode = null, [FromQuery] string? frameworkCode = null)
         {
             if (from == default || to == default || from.Date > to.Date ||
                 (to.Date - from.Date).TotalDays > 3660)
                 return BadRequest(new { error = "A valid group financial statement-pack period is required." });
             try
             {
-                var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, ct);
+                var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, ct, jurisdictionCode, frameworkCode);
                 var serialized = SerializeGroupStatementPack(pack);
                 static IReadOnlyList<(string Field, string Value, bool IsNumber)> AddHash(
                     JsonElement section, string hash, string issueStatus)
