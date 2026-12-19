@@ -1357,8 +1357,26 @@ public static class FrameworkAccountingAdvancedEngine
             string.IsNullOrWhiteSpace(x.RevenueTransitionDisclosureEvidenceReference))
             throw new InvalidOperationException("Section 23 requires an approved retrospective or prospective transition election and complete contract-level transition disclosure evidence.");
         var revenueContracts = x.RevenueContractsInProgress ?? Array.Empty<SmeRevenueContractTransition>();
+        using var smeTransitionParameters = JsonDocument.Parse(rule.TreatmentParametersJson);
+        if (!smeTransitionParameters.RootElement.TryGetProperty("requiredTransitionRequirementCodes", out var smeRequiredCodesElement) ||
+            smeRequiredCodesElement.ValueKind != JsonValueKind.Array)
+            throw new InvalidOperationException("The approved SME third-edition transition policy must contain a versioned requiredTransitionRequirementCodes matrix.");
+        var smeRequiredCodes = smeRequiredCodesElement.EnumerateArray().Select(value => value.GetString() ?? "")
+            .Where(value => value.Length > 0).ToHashSet(StringComparer.Ordinal);
+        var mandatorySmeTransitionCodes = new[]
+        {
+            "opening-ppe", "opening-provision", "comparative-benefits",
+            "sme-third-edition-section-9-control", "sme-third-edition-section-11-financial-instruments",
+            "sme-third-edition-section-12-fair-value", "sme-third-edition-section-19-business-combinations",
+            "sme-third-edition-section-23-revenue", "sme-third-edition-section-24-government-grants",
+            "sme-third-edition-section-28-employee-benefits", "sme-third-edition-section-30-foreign-currency",
+            "sme-third-edition-section-35-transition", "sme-third-edition-2026-consolidation-exception",
+            "sme-third-edition-disclosure-completeness"
+        };
+        if (mandatorySmeTransitionCodes.Any(code => !smeRequiredCodes.Contains(code)))
+            throw new InvalidOperationException("The SME third-edition transition matrix must assess the amended control, financial-instrument, fair-value, business-combination, revenue, grants, employee-benefit, foreign-currency, Section 35, consolidation-exception and disclosure requirements.");
         var revenueAssessment = (x.RequirementAssessments ?? Array.Empty<FirstTimeAdoptionRequirementAssessment>())
-            .SingleOrDefault(assessment => assessment.RequirementCode == "comparative-revenue");
+            .SingleOrDefault(assessment => assessment.RequirementCode == "sme-third-edition-section-23-revenue");
         if (revenueAssessment is null)
             throw new InvalidOperationException("The Section 23 transition election must reconcile to an independently approved comparative-revenue requirement assessment.");
         if (x.RevenueTransitionMethod == "prospective")
