@@ -77,6 +77,19 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("The accounting period must fall within the grant's approved award period.");
             if (!string.Equals(input.Currency ?? grant.Currency, grant.Currency, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Grant accounting currency must match the grant's award currency; translate through the approved FX workflow separately.");
+            if (input.CashReceived > 0m)
+            {
+                if (string.IsNullOrWhiteSpace(input.GrantCashMovementEvidenceReference) ||
+                    !input.CashMovementReconciledToGl)
+                    throw new InvalidOperationException("A grant cash movement reference and explicit GL reconciliation are required.");
+                var cashEvidenceExists = await _db.JournalLines.AsNoTracking().AnyAsync(line =>
+                    line.GrantId == grantId && line.JournalEntry!.CompanyId == companyId &&
+                    line.JournalEntry.Reference == input.GrantCashMovementEvidenceReference &&
+                    line.JournalEntry.Status == JournalStatus.Posted &&
+                    line.JournalEntry.EntryDate >= periodStart.Date && line.JournalEntry.EntryDate <= periodEnd.Date, ct);
+                if (!cashEvidenceExists)
+                    throw new InvalidOperationException("The grant cash movement evidence reference does not resolve to a posted, same-company, grant-tagged journal in the selected accounting period.");
+            }
 
             var grantBudgetLines = await _db.GrantBudgetLines.AsNoTracking()
                 .Where(line => line.GrantId == grantId && line.PeriodYear >= periodStart.Year &&
