@@ -773,7 +773,7 @@ namespace ApexERP.Application.Services
                     hasBlockingExceptions = grants.Count == 0 || unpostedGrantActivity ||
                         invalidGrantAttribution || invalidGrantSourceJournals ||
                         (taggedLines.Count == 0 && budgetAccountIds.Count > 0);
-                    basis = "Grant receipts, receivables, expenditure, recoveries and reversals are sourced from grant-tagged posted/reversed journal lines; approved grant-budget accounts are included in the GL comparison even where no grant-tagged activity exists. Untagged/manual movements on those shared accounts remain visible as differences. Draft journals, missing grant attribution and absent source activity against configured grant budgets block sign-off. Cash/receivable evidence and framework grant-recognition controls remain separately enforced by GrantService.";
+                    basis = "Grant receipts, receivables, expenditure, recoveries and reversals are sourced from same-company grant-tagged posted/reversed journal lines and exact source links; approved grant-budget accounts are included in the GL comparison even where no grant-tagged activity exists. Untagged/manual movements on those shared accounts remain visible as differences. Draft journals, missing grant attribution and absent source activity against configured grant budgets block sign-off. Cash/receivable evidence and framework grant-recognition controls remain separately enforced by GrantService.";
                     if (unpostedGrantActivity)
                         basis += " Unposted grant-tagged journal activity exists.";
                     if (invalidGrantAttribution)
