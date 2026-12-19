@@ -27,6 +27,8 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         var taggedJournalId = Guid.NewGuid();
         var adjustmentJournalId = Guid.NewGuid();
         var foreignJournalId = Guid.NewGuid();
+        var reversalJournalId = Guid.NewGuid();
+        var draftJournalId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
@@ -82,6 +84,18 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
                 },
                 new JournalEntry
                 {
+                    Id = reversalJournalId, CompanyId = companyOne, PeriodId = periodOne,
+                    EntryNo = "REVERSAL-001", EntryDate = new DateTime(2026, 1, 25),
+                    Source = JournalSource.Manual, Status = JournalStatus.Reversed
+                },
+                new JournalEntry
+                {
+                    Id = draftJournalId, CompanyId = companyOne, PeriodId = periodOne,
+                    EntryNo = "DRAFT-001", EntryDate = new DateTime(2026, 1, 26),
+                    Source = JournalSource.Manual, Status = JournalStatus.Draft
+                },
+                new JournalEntry
+                {
                     Id = foreignJournalId, CompanyId = companyTwo, PeriodId = periodTwo,
                     EntryNo = "FOREIGN-001", EntryDate = new DateTime(2026, 1, 15),
                     Source = JournalSource.Manual, Status = JournalStatus.Posted
@@ -99,6 +113,20 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
                     JournalEntryId = adjustmentJournalId, GlAccountId = accountOne,
                     Debit = 10m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 10m,
                     Narrative = "Unattributed manual adjustment"
+                },
+                new JournalLine
+                {
+                    JournalEntryId = reversalJournalId, GlAccountId = accountOne,
+                    Credit = 20m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 20m,
+                    Narrative = "Posted reversal movement", ProjectId = projectId,
+                    GrantId = grantId, FundCentreId = fundCentreId
+                },
+                new JournalLine
+                {
+                    JournalEntryId = draftJournalId, GlAccountId = accountOne,
+                    Debit = 50m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 50m,
+                    Narrative = "Draft source movement", ProjectId = projectId,
+                    GrantId = grantId, FundCentreId = fundCentreId
                 },
                 new JournalLine
                 {
@@ -121,10 +149,11 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         {
             var result = await service.RunAsync(companyOne, area, new DateTime(2026, 1, 31), Guid.NewGuid());
             Assert.Equal("Unreconciled", result.Status);
-            Assert.Equal(100m, result.SubledgerTotal);
-            Assert.Equal(110m, result.GlTotal);
+            Assert.Equal(80m, result.SubledgerTotal);
+            Assert.Equal(90m, result.GlTotal);
             Assert.Equal(-10m, result.Difference);
             Assert.Contains("same-company", result.Explanation, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("Unposted", result.Explanation, StringComparison.OrdinalIgnoreCase);
         }
     }
 }
