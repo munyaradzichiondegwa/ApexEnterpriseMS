@@ -367,4 +367,32 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         Assert.Equal(2, result.IntercompanyExceptions.Count(x => x.AccountCode.StartsWith("IC-ORPHAN-")));
     }
 
+
+    [PostgresFact]
+    public async Task Group_notes_reject_posted_invoice_without_same_company_source_journal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m);
+        await using (var seed = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
+        {
+            var customer = new Customer { CompanyId = group.CompanyAId, Code = "AGEING-CUST", Name = "Ageing customer", Currency = "USD", IsActive = true };
+            seed.Customers.Add(customer);
+            seed.ArInvoices.Add(new ArInvoice
+            {
+                CompanyId = group.CompanyAId, CustomerId = customer.Id, InvoiceNo = "AGEING-NO-JOURNAL",
+                InvoiceDate = new DateTime(2026, 1, 10), DueDate = new DateTime(2026, 1, 31),
+                Currency = "USD", Status = InvoiceStatus.Posted, Total = 100m, Outstanding = 100m
+            });
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var consolidation = new ConsolidationService(ctx, new ReportingService(ctx), new GroupScopeService(ctx));
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        var notes = new NotesToFinancialStatementsService(ctx, new ArService(ctx, gl), new ApService(ctx, gl));
+        var service = new GroupFinancialStatementPackService(ctx, consolidation, new GroupCashFlowStatementService(ctx, consolidation), notes);
+        var pack = await service.GetStatementPackAsync(group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+        Assert.Contains(pack.Notes.TranslationExceptions, x => x.Contains("AGEING-NO-JOURNAL") && x.Contains("posted source journal"));
+        Assert.DoesNotContain(pack.Notes.TranslatedAmounts, x => x.Description == "AGEING-NO-JOURNAL");
+        Assert.False(pack.Reconciliation.IsComplete);
+    }
 }
