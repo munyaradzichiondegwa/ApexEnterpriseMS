@@ -1271,6 +1271,44 @@ public static class FrameworkAccountingAdvancedEngine
             .ToHashSet(StringComparer.Ordinal);
         if (!currentLineKeys.SetEquals(comparativeLineKeys))
             exceptions.Add("Comparative statement-line coverage does not match the current framework presentation mapping; missing and additional comparative lines must be explicitly represented.");
+        decimal? ComparativeAmount(string statementCode, string lineCode)
+        {
+            var match = comparativeLines.SingleOrDefault(line =>
+                line.StatementCode == statementCode && line.LineCode == lineCode);
+            return match?.Amount;
+        }
+        var comparativePositionCode = rule.FrameworkCode == "US_GAAP" ? "balance-sheet" : "statement-of-financial-position";
+        var comparativeCashCode = rule.FrameworkCode == "IPSAS_ACCRUAL" ? "cash-flow-statement" : "statement-of-cash-flows";
+        var comparativeEquityCode = rule.FrameworkCode switch
+        {
+            "US_GAAP" => "statement-of-stockholders-equity",
+            "IPSAS_ACCRUAL" => "statement-of-changes-in-net-assets",
+            _ => "statement-of-changes-in-equity"
+        };
+        var comparativeAssets = ComparativeAmount(comparativePositionCode, "TOTAL_ASSETS");
+        var comparativeLiabilities = ComparativeAmount(comparativePositionCode, "TOTAL_LIABILITIES");
+        var comparativeEquity = ComparativeAmount(comparativePositionCode, "TOTAL_EQUITY");
+        if (!comparativeAssets.HasValue || !comparativeLiabilities.HasValue || !comparativeEquity.HasValue ||
+            Math.Round(comparativeAssets.Value, 2) != Math.Round(comparativeLiabilities.Value + comparativeEquity.Value, 2))
+            exceptions.Add("Comparative statement of financial position is incomplete or does not balance.");
+        var comparativeOpeningCash = ComparativeAmount(comparativeCashCode, "OPENING_CASH");
+        var comparativeNetCash = ComparativeAmount(comparativeCashCode, "NET_CASH_MOVEMENT");
+        var comparativeFxCash = ComparativeAmount(comparativeCashCode, "FX_EFFECT_ON_CASH");
+        var comparativeClosingCash = ComparativeAmount(comparativeCashCode, "CLOSING_CASH");
+        if (!comparativeOpeningCash.HasValue || !comparativeNetCash.HasValue ||
+            !comparativeFxCash.HasValue || !comparativeClosingCash.HasValue ||
+            Math.Round(comparativeClosingCash.Value, 2) != Math.Round(
+                comparativeOpeningCash.Value + comparativeNetCash.Value + comparativeFxCash.Value, 2))
+            exceptions.Add("Comparative cash flow does not reconcile opening to closing cash including FX effects.");
+        var comparativeOpeningEquity = ComparativeAmount(comparativeEquityCode, "OPENING_EQUITY");
+        var comparativeComprehensiveIncome = ComparativeAmount(comparativeEquityCode, "TOTAL_COMPREHENSIVE_INCOME");
+        var comparativeOwnerTransactions = ComparativeAmount(comparativeEquityCode, "OWNER_TRANSACTIONS");
+        var comparativeClosingEquity = ComparativeAmount(comparativeEquityCode, "CLOSING_EQUITY");
+        if (!comparativeOpeningEquity.HasValue || !comparativeComprehensiveIncome.HasValue ||
+            !comparativeOwnerTransactions.HasValue || !comparativeClosingEquity.HasValue ||
+            Math.Round(comparativeClosingEquity.Value, 2) != Math.Round(
+                comparativeOpeningEquity.Value + comparativeComprehensiveIncome.Value + comparativeOwnerTransactions.Value, 2))
+            exceptions.Add("Comparative statement of changes in equity does not reconcile opening to closing equity.");
 
         if (!x.AccountingPoliciesNotePresent) exceptions.Add("Accounting policies note is missing.");
         if (!x.MaterialJudgementsNotePresent) exceptions.Add("Material judgements note is missing.");
@@ -1346,6 +1384,11 @@ public static class FrameworkAccountingAdvancedEngine
             comparativeLineCount = comparativeLines.Count,
             comparativeMappedLineCount = comparativeLines.Count(line => line.MappingApproved),
             comparativeSourceReconciledLineCount = comparativeLines.Count(line => line.SourceReconciled),
+            comparativeStatementTotals = new { assets = comparativeAssets, liabilities = comparativeLiabilities,
+                equity = comparativeEquity, openingCash = comparativeOpeningCash, netCashMovement = comparativeNetCash,
+                fxEffectOnCash = comparativeFxCash, closingCash = comparativeClosingCash,
+                openingEquity = comparativeOpeningEquity, comprehensiveIncome = comparativeComprehensiveIncome,
+                ownerTransactions = comparativeOwnerTransactions, closingEquity = comparativeClosingEquity },
             comparativeLines,
             notes = new { x.ComparativePeriodPresent, x.AccountingPoliciesNotePresent,
                 x.MaterialJudgementsNotePresent, x.EstimationUncertaintyNotePresent, x.RelatedPartyNotePresent,
