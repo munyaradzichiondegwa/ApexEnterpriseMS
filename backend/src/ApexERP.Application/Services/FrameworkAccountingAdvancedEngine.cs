@@ -1342,6 +1342,7 @@ public static class FrameworkAccountingAdvancedEngine
                 .Any(group => group.Count() > 1) ||
             lines.Any(line => !line.MappingApproved || !line.SourceReconciled ||
                 string.IsNullOrWhiteSpace(line.SourceFingerprint) ||
+                !string.Equals(line.SourceFingerprint, x.SourceFingerprint, StringComparison.Ordinal) ||
                 (line.Amount < 0m && line.LineCode != "NET_CASH_MOVEMENT") ||
                 line.StatementCode != statementCode && !(x.BudgetComparisonRequired && line.StatementCode == budgetStatement)))
             exceptions.Add("Cash-basis statement lines must be unique, restricted to approved cash/budget statements, source-reconciled and fingerprinted; negative cash flow line amounts must be classified separately.");
