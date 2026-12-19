@@ -341,6 +341,13 @@ public sealed class GroupFinancialStatementPackService
                     ExpectedCreditLossScheduleStatus = $"ECL schedule blocked: {ex.Message}"
                 }});
             }
+            catch (JsonException)
+            {
+                updated.Add(entity with { Notes = entity.Notes with
+                {
+                    ExpectedCreditLossScheduleStatus = "ECL schedule blocked: the published policy scenario matrix is malformed."
+                }});
+            }
         }
         var translatedAmounts = notes.TranslatedAmounts.ToList();
         var rateEvidence = notes.RateEvidence.ToList();
