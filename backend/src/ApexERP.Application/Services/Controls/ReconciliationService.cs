@@ -17,10 +17,11 @@ namespace ApexERP.Application.Services
         private readonly GovernanceService _gov;
         private readonly SettingsService _settings;
         private readonly AuditService _audit;
+        private readonly ManufacturingService? _manufacturing;
         private const decimal Tolerance = 0.005m;
 
-        public ReconciliationService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, SettingsService settings, AuditService audit)
-        { _db = db; _gl = gl; _gov = gov; _settings = settings; _audit = audit; }
+        public ReconciliationService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, SettingsService settings, AuditService audit, ManufacturingService? manufacturing = null)
+        { _db = db; _gl = gl; _gov = gov; _settings = settings; _audit = audit; _manufacturing = manufacturing; }
 
         public static readonly string[] Areas = { "AP", "AR", "Inventory", "FixedAssets", "Payroll", "PayrollStatutory", "Project", "Grant", "PublicSector", "Bank", "Tax" };
 
@@ -351,10 +352,29 @@ namespace ApexERP.Application.Services
                         .Select(x => x.Id).ToListAsync(ct);
                     var invalidProjectAttribution = projectLines.Any(x =>
                         !x.ProjectId.HasValue || !validProjectIds.Contains(x.ProjectId.Value));
+                    var projectWorkOrderIds = await _db.WorkOrders.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && x.ProjectId.HasValue &&
+                            projects.Contains(x.ProjectId.Value))
+                        .Select(x => x.Id).ToListAsync(ct);
+                    var unreconciledWipWorkOrders = 0;
+                    if (projectWorkOrderIds.Count > 0)
+                    {
+                        if (_manufacturing == null)
+                            unreconciledWipWorkOrders = projectWorkOrderIds.Count;
+                        else
+                        {
+                            foreach (var workOrderId in projectWorkOrderIds)
+                            {
+                                var wip = await _manufacturing.GetWipReconciliationAsync(companyId, workOrderId, ct);
+                                if (!wip.Reconciled) unreconciledWipWorkOrders++;
+                            }
+                        }
+                    }
                     sub = projectLines.Sum(x => x.BaseDebit - x.BaseCredit);
                     gl = await GlDebitBalanceAsync(companyId, projectAccountIds, asOf, ct);
                     hasBlockingExceptions = unallocatedTimesheets > 0 || unpostedProjectActivity ||
-                        invalidProjectAttribution || (projects.Count > 0 && projectLines.Count == 0 && approvedTimesheets.Count > 0);
+                        invalidProjectAttribution || unreconciledWipWorkOrders > 0 ||
+                        (projects.Count > 0 && projectLines.Count == 0 && approvedTimesheets.Count > 0);
                     basis = "Direct project-attributed posted/reversed journal movements are compared with the complete same-company GL balances of the affected accounts. Unattributed/manual movements on shared project accounts remain visible as differences. Approved timesheets require their unique PROJECT-LABOUR allocation journal; draft/unposted project journals and invalid project references block reconciliation. WIP manufacturing balances are separately validated by the work-order WIP reconciliation service.";
                     if (unallocatedTimesheets > 0)
                         basis += $" {unallocatedTimesheets} approved timesheet(s) have no posted project labour allocation journal.";
@@ -362,6 +382,8 @@ namespace ApexERP.Application.Services
                         basis += " Unposted project-attributed journal activity exists.";
                     if (invalidProjectAttribution)
                         basis += " Project journal attribution does not resolve to a project owned by this company.";
+                    if (unreconciledWipWorkOrders > 0)
+                        basis += $" {unreconciledWipWorkOrders} project work order(s) have unverified or unreconciled material, labour, overhead and finished-goods WIP roll-forwards.";
                     break;
                 }
                 case "Grant":
