@@ -936,3 +936,8 @@ The previous exact-head run #50479984443 remains historical evidence only: 956/9
 - Group note translation now limits PPE revaluation and depreciation movements to the requested reporting period, inclusive of the period end. Future-dated movements are no longer pulled into an earlier group reporting pack.
 - Added PostgreSQL group-pack acceptance with both in-period and subsequent-period revaluation/depreciation records; the pack must include only the in-period movements.
 - Exact-head backend/PostgreSQL, migration/hardening and frontend/browser verification remains the acceptance gate. The test is not considered passed until CI completes on the final branch head.
+
+
+## Consolidated note presentation aggregation — 19 December 2026
+
+Group note schedules now expose a separate presentation-level aggregation alongside the retained company-level translated rows. Aggregation is by schedule and disclosure caption, reports the presentation currency and contributing-entity count, and does not discard the source-company translation/rate evidence. The first PostgreSQL assertion covers PPE movement aggregation and source-detail retention. This is a presentation aggregation layer, not a substitute for framework-specific note rules, intercompany note eliminations, or independent accounting review. Exact-head backend/PostgreSQL, migration, frontend and browser verification remains required.
