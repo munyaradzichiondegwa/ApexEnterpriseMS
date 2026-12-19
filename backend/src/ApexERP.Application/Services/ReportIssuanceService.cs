@@ -259,8 +259,11 @@ public sealed class ReportIssuanceService
               groupPolicy.ValueKind == JsonValueKind.Object &&
               groupPolicy.TryGetProperty("policyConfigurationComplete", out var groupPolicyComplete) &&
               groupPolicyComplete.GetBoolean() &&
-              groupPolicy.TryGetProperty("policiesConsistent", out var groupPoliciesConsistent) &&
-              groupPoliciesConsistent.GetBoolean()
+              ((groupPolicy.TryGetProperty("policiesConsistent", out var groupPoliciesConsistent) &&
+                groupPoliciesConsistent.GetBoolean()) ||
+               (groupPolicy.TryGetProperty("ungovernedDifferenceTopics", out var ungovernedDifferences) &&
+                ungovernedDifferences.ValueKind == JsonValueKind.Array &&
+                ungovernedDifferences.GetArrayLength() == 0))
             : reportingContext.ValueKind == JsonValueKind.Object &&
               reportingContext.TryGetProperty("accountingPolicyCoverage", out var coverage) &&
               coverage.ValueKind == JsonValueKind.Object &&
