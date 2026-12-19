@@ -345,7 +345,7 @@ public sealed class ManagementScenarioAnalysisService
             ActualAccountBreakdown = actualAccountBreakdown,
             MonthlyAccountBreakdown = monthlyAccountBreakdown,
             ActualsScope = request.GrantId.HasValue ? "grant" : request.ProjectId.HasValue ? "project" :
-                request.FundCentreId.HasValue ? "fund-centre" : "company-wide"
+                request.FundCentreId.HasValue ? "fund-centre" : request.CostCentreId.HasValue ? "cost-centre" : "company-wide"
         };
     }
 }
