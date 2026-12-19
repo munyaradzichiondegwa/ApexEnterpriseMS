@@ -496,7 +496,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
     {
         var policy = Policy("IFRS", "employee-benefits", "ifrs.employee-benefits.ias19");
         var input = new FrameworkAccountingEngineInput(0m, "USD",
-            EmployeeBenefitServiceRendered: true, EmployeeBenefitCategory: "termination",
+            EmployeeBenefitServiceRendered: false, EmployeeBenefitCategory: "termination",
             EmployeeBenefitTerminationAmount: 750m, EmployeeBenefitTerminationSettlementMonths: 6);
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input));
