@@ -30,12 +30,17 @@ public sealed record FxAccountingInput(
 
 public sealed record HyperinflationIndexPoint(DateTime Date, decimal Index);
 public sealed record HyperinflationExposure(DateTime ExposureDate, decimal NetMonetaryPosition);
+public sealed record HyperinflationRestatementItem(string AccountCode, string ItemType, decimal Amount, DateTime MeasurementDate);
+public sealed record HighInflationRemeasurementItem(string AccountCode, string ItemType, decimal LocalCurrencyAmount, decimal HistoricalRate, decimal ClosingRate, decimal TransactionRate, decimal? PriorReportingCurrencyCarryingAmount = null);
 public sealed record HyperinflationAccountingInput(
     string FunctionalCurrency, string PriceIndexName, IReadOnlyList<HyperinflationIndexPoint> IndexPoints,
     IReadOnlyList<HyperinflationExposure> Exposures, decimal HistoricalCostAmount,
     DateTime HistoricalCostDate, decimal OpeningNetMonetaryPosition,
     bool EconomyAssessmentApproved, bool FunctionalCurrencyIsHyperinflationary,
-    bool CurrentCostBasis, string IndexSourceReference);
+    bool CurrentCostBasis, string IndexSourceReference,
+    IReadOnlyList<HyperinflationRestatementItem>? RestatementItems = null,
+    IReadOnlyList<HighInflationRemeasurementItem>? UsGaapRemeasurementItems = null,
+    string ReportingCurrency = "USD");
 
 public sealed record AccountingPolicyTransitionInput(
     string ChangeType, string Reason, bool RequiredByNewStandard, bool MoreReliableAndRelevant,
@@ -372,9 +377,53 @@ public static class FrameworkAccountingAdvancedEngine
     {
         if (!x.EconomyAssessmentApproved || !x.FunctionalCurrencyIsHyperinflationary)
             throw new InvalidOperationException("Hyperinflation accounting requires an approved economy assessment establishing that the entity's functional currency is hyperinflationary.");
-        if (x.IndexPoints.Count < 2 || x.Exposures.Count == 0 || x.HistoricalCostAmount < 0 ||
-            x.HistoricalCostDate == default || string.IsNullOrWhiteSpace(x.IndexSourceReference))
-            throw new InvalidOperationException("Hyperinflation restatement requires dated price-index history, monetary-position exposure movements, source register and historical-cost date.");
+
+        if (rule.FrameworkCode == "US_GAAP")
+        {
+            ValidateCurrency(x.ReportingCurrency);
+            var items = x.UsGaapRemeasurementItems ?? Array.Empty<HighInflationRemeasurementItem>();
+            if (items.Count == 0 || items.Any(i => string.IsNullOrWhiteSpace(i.AccountCode) ||
+                i.ItemType is not ("monetary" or "non-monetary-historical-cost" or "income-statement") ||
+                i.ItemType == "monetary" && (!i.PriorReportingCurrencyCarryingAmount.HasValue || i.ClosingRate <= 0m) ||
+                i.ItemType == "non-monetary-historical-cost" && i.HistoricalRate <= 0m ||
+                i.ItemType == "income-statement" && i.TransactionRate <= 0m))
+                throw new InvalidOperationException("ASC 830 highly-inflationary remeasurement requires a complete item schedule, current rates for monetary items, historical rates for non-monetary items, transaction/average rates for income and expenses, and prior translated carrying amounts for monetary items.");
+            var translated = new List<object>();
+            decimal totalTranslated = 0m, monetaryGainLoss = 0m;
+            foreach (var item in items)
+            {
+                var rate = item.ItemType switch
+                {
+                    "monetary" => item.ClosingRate,
+                    "non-monetary-historical-cost" => item.HistoricalRate,
+                    "income-statement" => item.TransactionRate,
+                    _ => throw new InvalidOperationException("Unsupported ASC 830 item type.")
+                };
+                var amount = Math.Round(item.LocalCurrencyAmount * rate, 2, MidpointRounding.AwayFromZero);
+                if (item.ItemType == "monetary")
+                    monetaryGainLoss += amount - item.PriorReportingCurrencyCarryingAmount!.Value;
+                totalTranslated += amount;
+                translated.Add(new { item.AccountCode, item.ItemType, item.LocalCurrencyAmount, rate,
+                    translatedAmount = amount, item.PriorReportingCurrencyCarryingAmount });
+            }
+            monetaryGainLoss = Math.Round(monetaryGainLoss, 2, MidpointRounding.AwayFromZero);
+            var usDisclosure = new
+            {
+                standard = "ASC 830-10-45",
+                functionalCurrencyTreatment = "reporting-currency-as-functional-currency",
+                x.FunctionalCurrency, x.ReportingCurrency, remeasurement = translated,
+                totalTranslatedBalanceAndActivity = totalTranslated,
+                netMonetaryRemeasurementGainLoss = monetaryGainLoss,
+                recognitionBasis = "For a foreign entity in a highly inflationary economy, the reporting currency is used as the functional currency. Monetary assets and liabilities use current exchange rates; non-monetary balances use historical rates; income and expenses use transaction-date rates or valid averages. Remeasurement gains and losses are recognised in income."
+            };
+            return Result(rule, date, true, monetaryGainLoss, totalTranslated, 0, 0, monetaryGainLoss,
+                true, "ASC 830 reporting-currency remeasurement; monetary remeasurement gain/loss in earnings",
+                usDisclosure, []);
+        }
+
+        if (x.IndexPoints.Count < 2 || x.Exposures.Count == 0 ||
+            string.IsNullOrWhiteSpace(x.IndexSourceReference))
+            throw new InvalidOperationException("IAS 29/IPSAS 10 restatement requires dated general price-index history, net monetary-position exposure movements and an authoritative index source.");
         var endIndex = x.IndexPoints.Where(p => p.Date.Date <= date.Date).OrderByDescending(p => p.Date).FirstOrDefault()
             ?? throw new InvalidOperationException("No general price index exists on or before the reporting date.");
         if (endIndex.Index <= 0) throw new InvalidOperationException("General price index must be positive.");
@@ -386,8 +435,24 @@ public static class FrameworkAccountingAdvancedEngine
                 throw new InvalidOperationException("Index point is invalid or post-dates the reporting period.");
             return endIndex.Index / point.Index;
         }
-        var restatedCost = Math.Round(x.HistoricalCostAmount * RestatementIndex(x.HistoricalCostDate), 2, MidpointRounding.AwayFromZero);
-        decimal monetaryGainLoss = 0;
+        var itemsToRestate = x.RestatementItems ?? new[]
+        {
+            new HyperinflationRestatementItem("SOURCE-HISTORICAL-COST", "non-monetary", x.HistoricalCostAmount, x.HistoricalCostDate)
+        };
+        if (itemsToRestate.Count == 0 || itemsToRestate.Any(i => string.IsNullOrWhiteSpace(i.AccountCode) ||
+            i.Amount < 0m || i.MeasurementDate == default ||
+            i.ItemType is not ("non-monetary" or "equity" or "income-expense" or "monetary")))
+            throw new InvalidOperationException("IAS 29/IPSAS 10 restatement items require account codes, valid dates, non-negative amounts and supported monetary, non-monetary, equity or income-expense classifications.");
+        if (itemsToRestate.GroupBy(i => i.AccountCode, StringComparer.Ordinal).Any(g => g.Count() > 1))
+            throw new InvalidOperationException("A hyperinflation restatement schedule cannot contain duplicate account codes.");
+        var restatedItems = itemsToRestate.Select(item => new
+        {
+            item.AccountCode, item.ItemType, originalAmount = item.Amount, item.MeasurementDate,
+            factor = item.ItemType == "monetary" ? 1m : RestatementIndex(item.MeasurementDate),
+            restatedAmount = Math.Round(item.ItemType == "monetary" ? item.Amount :
+                item.Amount * RestatementIndex(item.MeasurementDate), 2, MidpointRounding.AwayFromZero)
+        }).ToArray();
+        decimal monetaryGainLoss = 0m;
         foreach (var exposure in x.Exposures)
         {
             if (exposure.ExposureDate.Date > date.Date)
@@ -395,27 +460,24 @@ public static class FrameworkAccountingAdvancedEngine
             monetaryGainLoss += -exposure.NetMonetaryPosition * (RestatementIndex(exposure.ExposureDate) - 1m);
         }
         monetaryGainLoss = Math.Round(monetaryGainLoss, 2, MidpointRounding.AwayFromZero);
+        var restatedTotal = restatedItems.Sum(i => i.restatedAmount);
         var basis = rule.FrameworkCode switch
         {
             "IFRS" => "IAS 29 restates non-monetary items, equity and performance amounts using a general price index into end-of-period measuring units; net monetary gain/loss is recognised in profit or loss.",
             "IFRS_FOR_SME" => "The SME hyperinflation section requires restatement of financial statements into end-of-period measuring units using a general price index and disclosure of the net monetary result.",
-            "US_GAAP" => "ASC 830 highly inflationary economy accounting uses the reporting currency as the functional currency for the affected foreign entity; this is a translation model, not IAS 29 general-index restatement.",
             "IPSAS_ACCRUAL" => "IPSAS 10 restates financial statements into the measuring unit current at the reporting date using a general price index and separately recognises the net monetary gain or loss.",
-            _ => throw new InvalidOperationException("Hyperinflation treatment is not available for this framework.")
+            _ => throw new InvalidOperationException("General-price-index hyperinflation treatment is not available for this framework.")
         };
-        if (rule.FrameworkCode == "US_GAAP")
-            throw new InvalidOperationException("US GAAP ASC 830 highly inflationary accounting is a functional-currency remeasurement/translation workflow, not the IAS 29/IPSAS 10 general-index model. Use the separate US GAAP highly-inflationary translation profile.");
         var disclosure = new
         {
             standard = rule.StandardReference, edition = rule.StandardEdition, x.FunctionalCurrency,
             x.PriceIndexName, indexSourceReference = x.IndexSourceReference, reportingDateIndex = endIndex.Index,
-            historicalCost = x.HistoricalCostAmount, historicalCostDate = x.HistoricalCostDate,
-            restatementFactor = RestatementIndex(x.HistoricalCostDate), restatedHistoricalCost = restatedCost,
+            restatedItems, totalRestatedAmount = restatedTotal,
             netMonetaryPositionResult = monetaryGainLoss, x.CurrentCostBasis,
             comparativeInformationMustAlsoBeRestated = true, recognitionBasis = basis
         };
-        return Result(rule, date, true, monetaryGainLoss, restatedCost, 0, 0, monetaryGainLoss, true,
-            "Restated non-monetary balances and equity in end-of-period measuring units; net monetary result in profit or loss",
+        return Result(rule, date, true, monetaryGainLoss, restatedTotal, 0, 0, monetaryGainLoss, true,
+            "Restated non-monetary balances, equity and performance in end-of-period measuring units; net monetary result in profit or loss",
             disclosure, []);
     }
 
