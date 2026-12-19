@@ -1069,12 +1069,14 @@ public static class FrameworkAccountingAdvancedEngine
             var budgetLines = x.PublicSectorBudgetLines ?? Array.Empty<PublicSectorBudgetComparisonLine>();
             if (budgetLines.Count == 0 || budgetLines.Any(line =>
                 string.IsNullOrWhiteSpace(line.BudgetLineCode) ||
+                line.OriginalBudget < 0m || line.FinalBudget < 0m || line.Actual < 0m ||
                 string.IsNullOrWhiteSpace(line.ApprovedBudgetReference) ||
                 string.IsNullOrWhiteSpace(line.BudgetBasis) ||
                 string.IsNullOrWhiteSpace(line.EntityScopeReference) ||
                 string.IsNullOrWhiteSpace(line.TimingBasis) ||
-                line.IsMaterialVariance && string.IsNullOrWhiteSpace(line.VarianceExplanation)))
-                exceptions.Add("IPSAS 24 budget comparison requires approved original/final budget evidence, actuals, comparable basis, entity/timing scope and explanations for material variances.");
+                line.IsMaterialVariance && string.IsNullOrWhiteSpace(line.VarianceExplanation)) ||
+                budgetLines.GroupBy(line => line.BudgetLineCode, StringComparer.Ordinal).Any(group => group.Count() != 1))
+                exceptions.Add("IPSAS 24 budget comparison requires unique non-negative original/final budget and actual lines, approved evidence, comparable basis, entity/timing scope and explanations for material variances.");
             if (!x.BudgetAccountingBasisReconciliationComplete)
                 exceptions.Add("IPSAS 24 budget-to-financial-statement accounting-basis reconciliation is incomplete.");
             if (!x.AppropriationToGlReconciliationComplete)
@@ -1091,10 +1093,10 @@ public static class FrameworkAccountingAdvancedEngine
         if (rule.FrameworkCode == "IPSAS_ACCRUAL" && !x.PublicSectorServicePerformanceDisclosuresComplete)
             exceptions.Add("IPSAS public-sector service-performance and accountability disclosures are incomplete.");
         var servicePerformance = x.PublicSectorServicePerformanceLines ?? Array.Empty<PublicSectorServicePerformanceLine>();
-        if (rule.FrameworkCode == "IPSAS_ACCRUAL" && servicePerformance.Any(line =>
+        if (rule.FrameworkCode == "IPSAS_ACCRUAL" && (servicePerformance.Count == 0 || servicePerformance.Any(line =>
             string.IsNullOrWhiteSpace(line.ServiceCode) || string.IsNullOrWhiteSpace(line.OutputMeasure) ||
             string.IsNullOrWhiteSpace(line.Unit) || string.IsNullOrWhiteSpace(line.EvidenceReference) ||
-            line.Target < 0m || line.Actual < 0m || !line.IndependentlyReviewed))
+            line.Target < 0m || line.Actual < 0m || !line.IndependentlyReviewed)))
             exceptions.Add("Public-sector service-performance measures require non-negative targets/actuals, defined outputs, units, evidence and independent review.");
         if (rule.FrameworkCode == "IPSAS_ACCRUAL" && servicePerformance.GroupBy(line => line.ServiceCode, StringComparer.Ordinal).Any(group => group.Count() > 1))
             exceptions.Add("Public-sector service-performance schedule contains duplicate service codes.");
