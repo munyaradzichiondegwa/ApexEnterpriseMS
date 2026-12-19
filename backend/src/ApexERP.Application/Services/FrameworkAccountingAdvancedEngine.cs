@@ -869,13 +869,66 @@ public static class FrameworkAccountingAdvancedEngine
         {
             exceptions.Add("The approved disclosure template is not valid JSON.");
         }
-        if (rule.FrameworkCode == "IPSAS_ACCRUAL")
-            requiredDisclosures = requiredDisclosures.Concat(new[]
+        var mandatoryFrameworkDisclosures = rule.FrameworkCode switch
+        {
+            "IFRS" => new[]
+            {
+                "ifrs-financial-instruments-classification-measurement", "ifrs-credit-risk-ecl",
+                "ifrs-liquidity-risk-maturity", "ifrs-market-risk-sensitivity", "ifrs-fair-value-hierarchy",
+                "ifrs-revenue-disaggregation-contract-balances", "ifrs-lease-maturity-and-expense",
+                "ifrs-employee-benefit-plan-characteristics", "ifrs-employee-benefit-obligation-rollforward",
+                "ifrs-actuarial-assumptions-sensitivity", "ifrs-employee-benefit-maturity",
+                "ifrs-current-deferred-tax-reconciliation", "ifrs-ppe-class-movement",
+                "ifrs-impairment-cgu-goodwill", "ifrs-provisions-movement-uncertainty",
+                "ifrs-business-combinations-goodwill", "ifrs-consolidation-nci-restrictions",
+                "ifrs-operating-segments", "ifrs-agriculture-biological-assets",
+                "ifrs-government-grants-unfulfilled-conditions", "ifrs-investment-property-fair-value",
+                "ifrs-intangible-assets-useful-life", "ifrs-foreign-currency-exchange-restrictions",
+                "ifrs-hyperinflation-restatement-net-monetary-gain-loss",
+                "ifrs-share-based-payment-arrangements", "ifrs-subsequent-events-going-concern",
+                "ifrs-related-party-key-management"
+            },
+            "IFRS_FOR_SME" => new[]
+            {
+                "sme-financial-instruments-basic-and-complex", "sme-revenue-contracts",
+                "sme-lease-classification-and-commitments", "sme-employee-benefits-defined-benefit",
+                "sme-actuarial-assumptions-and-sensitivity", "sme-income-tax-current-deferred",
+                "sme-ppe-and-investment-property", "sme-impairment-goodwill",
+                "sme-provisions-contingencies", "sme-business-combinations-consolidation",
+                "sme-foreign-currency-hyperinflation", "sme-government-grants-conditions",
+                "sme-related-parties-key-management", "sme-share-based-payments",
+                "sme-agriculture-biological-assets", "sme-subsequent-events-going-concern",
+                "sme-accounting-estimates-errors-transitions"
+            },
+            "US_GAAP" => new[]
+            {
+                "usgaap-financial-instruments-credit-losses", "usgaap-fair-value-hierarchy",
+                "usgaap-revenue-disaggregation-contract-balances", "usgaap-lease-costs-maturity",
+                "usgaap-pension-obligation-plan-assets-assumptions", "usgaap-pension-cost-components",
+                "usgaap-pension-sensitivity-and-future-cashflows", "usgaap-income-tax-rate-reconciliation",
+                "usgaap-deferred-tax-valuation-allowance", "usgaap-ppe-depreciation-impairment",
+                "usgaap-loss-contingencies", "usgaap-business-combinations-goodwill",
+                "usgaap-consolidation-vie-nci", "usgaap-segment-reporting",
+                "usgaap-foreign-currency-highly-inflationary", "usgaap-share-based-compensation",
+                "usgaap-government-assistance-contributions", "usgaap-related-parties",
+                "usgaap-subsequent-events-going-concern", "usgaap-employee-benefit-plan-status"
+            },
+            "IPSAS_ACCRUAL" => new[]
             {
                 "ipsas-budget-comparison", "ipsas-service-performance", "ipsas-non-exchange-revenue",
-                "ipsas-social-benefits", "ipsas-service-concessions", "ipsas-heritage-assets",
-                "ipsas-control-and-consolidation", "ipsas-public-sector-related-parties"
-            }).Distinct(StringComparer.Ordinal).ToArray();
+                "ipsas-transfer-expenses-binding-arrangements", "ipsas-social-benefits",
+                "ipsas-service-concessions", "ipsas-heritage-assets", "ipsas-control-and-consolidation",
+                "ipsas-public-sector-related-parties", "ipsas-public-sector-employee-benefits",
+                "ipsas-public-sector-financial-instruments", "ipsas-public-sector-tax-and-transfers",
+                "ipsas-public-sector-foreign-currency-hyperinflation",
+                "ipsas-public-sector-provisions-contingencies", "ipsas-public-sector-inventory-ppe",
+                "ipsas-public-sector-borrowing-costs", "ipsas-public-sector-segment-information",
+                "ipsas-public-sector-events-after-reporting-date"
+            },
+            _ => Array.Empty<string>()
+        };
+        requiredDisclosures = requiredDisclosures.Concat(mandatoryFrameworkDisclosures)
+            .Distinct(StringComparer.Ordinal).ToArray();
         if (rule.FrameworkCode == "IPSAS_ACCRUAL" && x.BudgetComparisonRequired)
             requiredStatements = requiredStatements.Append("statement-of-comparison-of-budget-and-actual-amounts").ToArray();
         if (requiredStatements.Length == 0 || requiredDisclosures.Length == 0)
