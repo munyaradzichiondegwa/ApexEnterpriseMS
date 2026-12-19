@@ -362,6 +362,54 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Public_sector_bridge_accepts_a_fully_reconciled_same_company_AP_invoice_realisation()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedCommitmentLedgerAsync(db, sequence: 2, sourceReference: "unused",
+            includeLinkedInvoice: true);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "PublicSector", new DateTime(2026, 1, 31), scenario.ActorId);
+        Assert.Equal("Reconciled", result.Status);
+    }
+
+    [PostgresFact]
+    public async Task Public_sector_bridge_rejects_a_linked_AP_invoice_with_a_mismatched_fund_centre_journal_amount()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedCommitmentLedgerAsync(db, sequence: 2, sourceReference: "unused",
+            includeLinkedInvoice: true, corruptLinkedJournal: true);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "PublicSector", new DateTime(2026, 1, 31), scenario.ActorId);
+        Assert.Equal("Unreconciled", result.Status);
+    }
+
+    [PostgresFact]
+    public async Task Public_sector_bridge_accepts_an_exact_AP_invoice_reversal_and_commitment_realisation_reversal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedCommitmentLedgerAsync(db, sequence: 3, sourceReference: "unused",
+            includeLinkedInvoice: true, reverseLinkedInvoice: true);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "PublicSector", new DateTime(2026, 1, 31), scenario.ActorId);
+        Assert.Equal("Reconciled", result.Status);
+    }
+
+    [PostgresFact]
+    public async Task Public_sector_bridge_rejects_a_balanced_but_non_exact_AP_invoice_reversal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedCommitmentLedgerAsync(db, sequence: 3, sourceReference: "unused",
+            includeLinkedInvoice: true, reverseLinkedInvoice: true, corruptLinkedJournal: true);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "PublicSector", new DateTime(2026, 1, 31), scenario.ActorId);
+        Assert.Equal("Unreconciled", result.Status);
+    }
+
+    [PostgresFact]
     public async Task Public_sector_bridge_rejects_a_realisation_without_an_exact_linked_AP_invoice()
     {
         await using var db = await TestDb.CreateAsync();
@@ -590,11 +638,15 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     }
 
     private static async Task<(Guid TenantId, Guid CompanyId, Guid ActorId)> SeedCommitmentLedgerAsync(
-        TestDb db, long sequence, string sourceReference)
+        TestDb db, long sequence, string sourceReference, bool includeLinkedInvoice = false,
+        bool reverseLinkedInvoice = false, bool corruptLinkedJournal = false)
     {
         var tenantId = Guid.NewGuid(); var companyId = Guid.NewGuid(); var actorId = Guid.NewGuid();
         var vendorId = Guid.NewGuid(); var fundCentreId = Guid.NewGuid();
         var purchaseOrderId = Guid.NewGuid(); var commitmentId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid(); var periodId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid(); var payableAccountId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid(); var originalJournalId = Guid.NewGuid(); var reversalJournalId = Guid.NewGuid();
         await using var seed = db.NewContext(null);
         seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Commitment ledger tenant" });
         seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Commitment ledger company",
@@ -607,6 +659,21 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         seed.PurchaseOrders.Add(new PurchaseOrder { Id = purchaseOrderId, CompanyId = companyId,
             VendorId = vendorId, PoNo = "PO-COMMITMENT-001", IssueDate = new DateTime(2026, 1, 1),
             Status = PurchaseOrderStatus.Approved, Total = 100m, Currency = "USD", FundCentreId = fundCentreId });
+        if (includeLinkedInvoice)
+        {
+            seed.Suppliers.Add(new Supplier { Id = supplierId, CompanyId = companyId,
+                Code = "SUP-COMMITMENT", Name = "Commitment invoice supplier", Currency = "USD", IsActive = true });
+            seed.AccountingPeriods.Add(new AccountingPeriod { Id = periodId, CompanyId = companyId,
+                Year = 2026, PeriodNo = 1, StartDate = new DateTime(2026, 1, 1),
+                EndDate = new DateTime(2026, 1, 31), Status = PeriodStatus.Open });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6100",
+                    Name = "Commitment expense", Type = GlAccountType.Expense, Currency = "USD",
+                    IsActive = true, IsPostable = true },
+                new GlAccount { Id = payableAccountId, CompanyId = companyId, Code = "2100",
+                    Name = "Commitment payable", Type = GlAccountType.Liability, Currency = "USD",
+                    IsActive = true, IsPostable = true });
+        }
         var commitment = new Commitment { Id = commitmentId, CompanyId = companyId,
             FundCentreId = fundCentreId, PurchaseOrderId = purchaseOrderId, Amount = 100m,
             RealisedAmount = 0m, Status = CommitmentStatus.Active, CommittedDate = new DateTime(2026, 1, 1) };
@@ -622,16 +689,82 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         await seed.SaveChangesAsync();
         if (sequence > 1)
         {
-            commitment.RealisedAmount = 10m;
+            commitment.RealisedAmount = includeLinkedInvoice && reverseLinkedInvoice ? 0m : 10m;
             await seed.SaveChangesAsync();
+            var invoiceSourceReference = includeLinkedInvoice
+                ? $"AP:INV-COMMITMENT:{invoiceId:D}"
+                : sourceReference;
+            if (includeLinkedInvoice)
+            {
+                var originalAmount = 10m;
+                var postedAmount = corruptLinkedJournal && !reverseLinkedInvoice ? 9m : originalAmount;
+                var originalJournal = new JournalEntry
+                {
+                    Id = originalJournalId, CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "AP-COMMITMENT-001", Reference = "INV-COMMITMENT",
+                    EntryDate = new DateTime(2026, 1, 5), Source = JournalSource.AP,
+                    Status = reverseLinkedInvoice ? JournalStatus.Reversed : JournalStatus.Posted,
+                    Lines = new List<JournalLine>
+                    {
+                        new JournalLine { GlAccountId = expenseAccountId, FundCentreId = fundCentreId,
+                            Debit = originalAmount, BaseDebit = originalAmount, Currency = "USD", ExchangeRate = 1m },
+                        new JournalLine { GlAccountId = payableAccountId, Credit = originalAmount,
+                            BaseCredit = originalAmount, Currency = "USD", ExchangeRate = 1m }
+                    }
+                };
+                seed.JournalEntries.Add(originalJournal);
+                if (reverseLinkedInvoice)
+                {
+                    var reversalAmount = corruptLinkedJournal ? 9m : originalAmount;
+                    seed.JournalEntries.Add(new JournalEntry
+                    {
+                        Id = reversalJournalId, CompanyId = companyId, PeriodId = periodId,
+                        EntryNo = "AP-COMMITMENT-REVERSAL", Reference = "INV-COMMITMENT",
+                        EntryDate = new DateTime(2026, 1, 20), Source = JournalSource.AP,
+                        Status = JournalStatus.Posted, ReversalOfId = originalJournalId,
+                        Lines = new List<JournalLine>
+                        {
+                            new JournalLine { GlAccountId = expenseAccountId, FundCentreId = fundCentreId,
+                                Credit = reversalAmount, BaseCredit = reversalAmount, Currency = "USD", ExchangeRate = 1m },
+                            new JournalLine { GlAccountId = payableAccountId, Debit = reversalAmount,
+                                BaseDebit = reversalAmount, Currency = "USD", ExchangeRate = 1m }
+                        }
+                    });
+                }
+                seed.ApInvoices.Add(new ApInvoice
+                {
+                    Id = invoiceId, CompanyId = companyId, SupplierId = supplierId,
+                    InvoiceNo = "INV-COMMITMENT", InvoiceDate = new DateTime(2026, 1, 5),
+                    DueDate = new DateTime(2026, 2, 5), Currency = "USD", ExchangeRate = 1m,
+                    Subtotal = originalAmount, Total = originalAmount,
+                    Outstanding = reverseLinkedInvoice ? 0m : originalAmount,
+                    Status = reverseLinkedInvoice ? InvoiceStatus.Cancelled : InvoiceStatus.Posted,
+                    JournalEntryId = originalJournalId,
+                    ReversalJournalEntryId = reverseLinkedInvoice ? reversalJournalId : null,
+                    ReversedAtUtc = reverseLinkedInvoice ? new DateTime(2026, 1, 20, 12, 0, 0, DateTimeKind.Utc) : null,
+                    ReversedBy = reverseLinkedInvoice ? actorId : null,
+                    ReversalReason = reverseLinkedInvoice ? "Commitment invoice reversal" : null,
+                    FundCentreId = fundCentreId, CommitmentId = commitmentId,
+                    PurchaseOrderId = purchaseOrderId
+                });
+            }
             seed.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
             {
-                CompanyId = companyId, CommitmentId = commitmentId, Sequence = sequence,
+                CompanyId = companyId, CommitmentId = commitmentId, Sequence = 2,
                 EventType = "Realised", AmountDelta = 0m, RealisedAmountDelta = 10m,
                 OutstandingAmount = 90m, Reason = "Commitment realisation source validation",
-                SourceReference = sourceReference, ActorId = actorId,
+                SourceReference = invoiceSourceReference, ActorId = actorId,
                 OccurredAtUtc = new DateTime(2026, 1, 1, 0, 5, 0, DateTimeKind.Utc)
             });
+            if (includeLinkedInvoice && reverseLinkedInvoice)
+                seed.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
+                {
+                    CompanyId = companyId, CommitmentId = commitmentId, Sequence = 3,
+                    EventType = "RealisationReversed", AmountDelta = 0m, RealisedAmountDelta = -10m,
+                    OutstandingAmount = 100m, Reason = "Commitment realisation reversal",
+                    SourceReference = invoiceSourceReference, ActorId = actorId,
+                    OccurredAtUtc = new DateTime(2026, 1, 20, 12, 5, 0, DateTimeKind.Utc)
+                });
             await seed.SaveChangesAsync();
         }
         return (tenantId, companyId, actorId);
