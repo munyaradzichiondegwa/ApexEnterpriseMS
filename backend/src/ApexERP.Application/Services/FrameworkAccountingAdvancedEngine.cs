@@ -1047,6 +1047,149 @@ public static class FrameworkAccountingAdvancedEngine
         catch (JsonException) { return false; }
     }
 
+    private static FrameworkAdvancedAccountingResult ExecuteIpsasCashBasisStatementPack(
+        FrameworkAccountingPolicyRule rule, DateTime date, IpsasCashBasisStatementPackInput x)
+    {
+        var exceptions = new List<string>();
+        if (rule.FrameworkCode != "IPSAS_CASH" || x.PeriodStart.Date > x.PeriodEnd.Date ||
+            x.PeriodEnd.Date != date.Date || string.IsNullOrWhiteSpace(x.Currency) || x.Currency.Length != 3 ||
+            x.OpeningCash < 0m || x.CashReceipts < 0m || x.CashPayments < 0m || x.ClosingCash < 0m ||
+            string.IsNullOrWhiteSpace(x.SourceFingerprint) || string.IsNullOrWhiteSpace(x.ApprovalReference) ||
+            string.IsNullOrWhiteSpace(x.CashReconciliationEvidenceReference) || !x.CashBalancesReconciled ||
+            x.PreparedBy == Guid.Empty || x.ReviewedBy == Guid.Empty || x.ApprovedBy == Guid.Empty ||
+            x.PreparedBy == x.ReviewedBy || x.PreparedBy == x.ApprovedBy || x.ReviewedBy == x.ApprovedBy)
+            throw new InvalidOperationException("IPSAS cash-basis reporting requires a valid period, currency, reconciled cash balances, source fingerprint, approval evidence and independent maker-checker identities.");
+        if (Math.Round(x.OpeningCash + x.CashReceipts - x.CashPayments, 2, MidpointRounding.AwayFromZero) !=
+            Math.Round(x.ClosingCash, 2, MidpointRounding.AwayFromZero))
+            exceptions.Add("Opening cash plus cash receipts less cash payments does not reconcile to closing cash.");
+
+        var lines = x.Lines ?? Array.Empty<StatementLineInput>();
+        if (lines.Count == 0 || lines.GroupBy(line => new { line.StatementCode, line.LineCode })
+                .Any(group => group.Count() > 1) ||
+            lines.Any(line => !line.MappingApproved || !line.SourceReconciled ||
+                string.IsNullOrWhiteSpace(line.SourceFingerprint) || line.Amount < 0m))
+            exceptions.Add("Cash-basis statement lines must be unique, approved, source-reconciled and fingerprinted; negative cash flow line amounts must be classified separately.");
+        decimal? MappedAmount(string statementCode, string lineCode) =>
+            lines.SingleOrDefault(line => line.StatementCode == statementCode && line.LineCode == lineCode)?.Amount;
+        void RequireLine(string statementCode, string lineCode, decimal expected)
+        {
+            var actual = MappedAmount(statementCode, lineCode);
+            if (!actual.HasValue || Math.Round(actual.Value, 2, MidpointRounding.AwayFromZero) !=
+                Math.Round(expected, 2, MidpointRounding.AwayFromZero))
+                exceptions.Add($"IPSAS cash-basis statement line {statementCode}/{lineCode} does not reconcile to the approved cash source register.");
+        }
+        const string statementCode = "statement-of-cash-receipts-and-payments";
+        if (!lines.Any(line => line.StatementCode == statementCode))
+            exceptions.Add("The IPSAS cash-basis statement of cash receipts and payments is missing.");
+        RequireLine(statementCode, "OPENING_CASH_BALANCE", x.OpeningCash);
+        RequireLine(statementCode, "CASH_RECEIPTS", x.CashReceipts);
+        RequireLine(statementCode, "CASH_PAYMENTS", x.CashPayments);
+        RequireLine(statementCode, "NET_CASH_MOVEMENT", x.CashReceipts - x.CashPayments);
+        RequireLine(statementCode, "CLOSING_CASH_BALANCE", x.ClosingCash);
+
+        var thirdParty = x.ThirdPartyPayments ?? Array.Empty<IpsasCashBasisThirdPartyPaymentLine>();
+        if (!x.ThirdPartyPaymentDisclosureComplete ||
+            thirdParty.Any(payment => payment.Amount <= 0m ||
+                string.IsNullOrWhiteSpace(payment.PaymentReference) ||
+                string.IsNullOrWhiteSpace(payment.PayingEntity) ||
+                string.IsNullOrWhiteSpace(payment.Recipient) ||
+                string.IsNullOrWhiteSpace(payment.Purpose) ||
+                string.IsNullOrWhiteSpace(payment.EvidenceReference)))
+            exceptions.Add("Third-party payments made on behalf of the reporting entity require complete payor, recipient, purpose, amount and source evidence.");
+        var thirdPartyIncluded = thirdParty.Where(payment => payment.IncludedInStatement).Sum(payment => payment.Amount);
+        if (thirdPartyIncluded > 0m)
+        {
+            RequireLine(statementCode, "THIRD_PARTY_PAYMENTS_RECEIPTS", thirdPartyIncluded);
+            RequireLine(statementCode, "THIRD_PARTY_PAYMENTS_PAYMENTS", thirdPartyIncluded);
+            if (x.CashReceipts < thirdPartyIncluded || x.CashPayments < thirdPartyIncluded)
+                exceptions.Add("Third-party payments included in the cash-basis statement must be reflected symmetrically in receipts and payments.");
+        }
+
+        var assistance = x.ExternalAssistance ?? Array.Empty<IpsasCashBasisExternalAssistanceLine>();
+        if (!x.ExternalAssistanceDisclosureComplete ||
+            assistance.Any(item => item.CashReceived < 0m || item.ReceiptDate.Date < x.PeriodStart.Date ||
+                item.ReceiptDate.Date > x.PeriodEnd.Date || string.IsNullOrWhiteSpace(item.Donor) ||
+                string.IsNullOrWhiteSpace(item.AssistanceType) || string.IsNullOrWhiteSpace(item.EvidenceReference)))
+            exceptions.Add("External assistance disclosures require donor, assistance type, reporting-period receipt amount, restrictions and source evidence.");
+        if (assistance.Sum(item => item.CashReceived) > 0m)
+            RequireLine(statementCode, "EXTERNAL_ASSISTANCE_RECEIPTS", assistance.Sum(item => item.CashReceived));
+
+        var controlled = x.ControlledEntities ?? Array.Empty<IpsasCashBasisControlledEntityLine>();
+        if (!x.ControlledEntitiesDisclosureComplete ||
+            controlled.Any(entity => string.IsNullOrWhiteSpace(entity.EntityCode) ||
+                string.IsNullOrWhiteSpace(entity.EntityName) || string.IsNullOrWhiteSpace(entity.ControlBasis) ||
+                !entity.IncludedInReportingEntity || entity.CashReceipts < 0m || entity.CashPayments < 0m ||
+                string.IsNullOrWhiteSpace(entity.EvidenceReference)))
+            exceptions.Add("Controlled-entity cash-basis disclosures require a complete, evidenced reporting-entity population and consolidation scope.");
+        if (controlled.Count > 0)
+        {
+            RequireLine(statementCode, "CONTROLLED_ENTITY_CASH_RECEIPTS", controlled.Sum(entity => entity.CashReceipts));
+            RequireLine(statementCode, "CONTROLLED_ENTITY_CASH_PAYMENTS", controlled.Sum(entity => entity.CashPayments));
+        }
+
+        var budget = x.BudgetLines ?? Array.Empty<PublicSectorBudgetComparisonLine>();
+        if (x.BudgetComparisonRequired)
+        {
+            if (!x.BudgetComparisonComplete || budget.Count == 0)
+                exceptions.Add("An approved public budget requires a complete cash-basis budget-to-actual comparison schedule.");
+            if (budget.Any(line => line.OriginalBudget < 0m || line.FinalBudget < 0m || line.Actual < 0m ||
+                string.IsNullOrWhiteSpace(line.BudgetLineCode) || string.IsNullOrWhiteSpace(line.ApprovedBudgetReference) ||
+                string.IsNullOrWhiteSpace(line.BudgetBasis) || string.IsNullOrWhiteSpace(line.EntityScopeReference) ||
+                string.IsNullOrWhiteSpace(line.TimingBasis) ||
+                (line.IsMaterialVariance && string.IsNullOrWhiteSpace(line.VarianceExplanation))))
+                exceptions.Add("Cash-basis budget lines require approved original/final budgets, cash actuals, basis/entity/timing scope and explanations for material variances.");
+            const string budgetStatement = "statement-of-comparison-of-budget-and-actual-amounts";
+            RequireLine(budgetStatement, "TOTAL_FINAL_BUDGET", budget.Sum(line => line.FinalBudget));
+            RequireLine(budgetStatement, "TOTAL_ACTUAL", budget.Sum(line => line.Actual));
+        }
+
+        var requiredDisclosures = new[]
+        {
+            "cash-basis-accounting-policies", "cash-basis-cash-balances",
+            "cash-basis-controlled-entities", "cash-basis-third-party-payments",
+            "cash-basis-external-assistance", "cash-basis-budget-comparison",
+            "cash-basis-restrictions-and-commitments"
+        };
+        var evidence = x.DisclosureEvidence ?? Array.Empty<FrameworkDisclosureEvidence>();
+        if (evidence.Select(item => item.DisclosureCode).Distinct(StringComparer.Ordinal).Count() != evidence.Count ||
+            requiredDisclosures.Any(code => !evidence.Any(item => item.DisclosureCode == code)))
+            exceptions.Add("The cash-basis notes must include a distinct evidence record for each mandatory disclosure area.");
+        foreach (var code in requiredDisclosures)
+        {
+            var item = evidence.SingleOrDefault(value => value.DisclosureCode == code);
+            if (item == null) continue;
+            var notApplicable = item.Status == "not-applicable";
+            if ((!notApplicable && item.Status != "prepared") || string.IsNullOrWhiteSpace(item.EvidenceReference) ||
+                string.IsNullOrWhiteSpace(item.Rationale) || item.PreparedBy == Guid.Empty ||
+                item.ReviewedBy == Guid.Empty || item.PreparedBy == item.ReviewedBy ||
+                item.PreparedAt == default || item.ReviewedAt < item.PreparedAt ||
+                item.PeriodStart.Date != x.PeriodStart.Date || item.PeriodEnd.Date != x.PeriodEnd.Date ||
+                string.IsNullOrWhiteSpace(item.ScheduleJson) || string.IsNullOrWhiteSpace(item.SourceFingerprint) ||
+                !item.SourceReconciledToGl || (!item.ComparativeInformationIncluded &&
+                    (!item.ComparativeNotRequiredWithRationale || string.IsNullOrWhiteSpace(item.Rationale))) ||
+                !item.MaterialityAssessed || !item.CrossReferencesComplete)
+                exceptions.Add($"Cash-basis disclosure {code} lacks reviewed, period-specific, reconciled schedule evidence or comparative treatment.");
+            if (notApplicable && ((code == "cash-basis-third-party-payments" && thirdParty.Count > 0) ||
+                (code == "cash-basis-external-assistance" && assistance.Count > 0) ||
+                (code == "cash-basis-controlled-entities" && controlled.Count > 0) ||
+                (code == "cash-basis-budget-comparison" && x.BudgetComparisonRequired)))
+                exceptions.Add($"Cash-basis disclosure {code} cannot be marked not applicable when related source transactions or statutory requirements exist.");
+        }
+        var disclosure = JsonSerializer.Serialize(new
+        {
+            standard = "Cash Basis IPSAS",
+            periodStart = x.PeriodStart, periodEnd = x.PeriodEnd, x.Currency,
+            openingCash = x.OpeningCash, cashReceipts = x.CashReceipts, cashPayments = x.CashPayments,
+            closingCash = x.ClosingCash, cashReconciliationEvidenceReference = x.CashReconciliationEvidenceReference,
+            thirdPartyPayments = thirdParty, externalAssistance = assistance, controlledEntities = controlled,
+            budgetComparison = new { x.BudgetComparisonRequired, lines = budget },
+            disclosures = evidence
+        });
+        return Result(rule, date, true, x.CashReceipts - x.CashPayments, x.ClosingCash,
+            0m, 0m, 0m, true, "Cash-basis statement of cash receipts and payments with notes and budget comparison",
+            disclosure, exceptions);
+    }
+
     private static FrameworkAdvancedAccountingResult ExecuteStatementPack(
         FrameworkAccountingPolicyRule rule, DateTime date, FrameworkStatementPackInput x)
     {
