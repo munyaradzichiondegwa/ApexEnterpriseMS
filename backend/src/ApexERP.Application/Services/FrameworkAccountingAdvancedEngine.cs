@@ -47,7 +47,7 @@ public sealed record HyperinflationAccountingInput(
     string ReportingCurrency = "USD");
 
 public sealed record FirstTimeAdoptionAdjustment(
-    string AccountCode, string AdjustmentType, decimal PreviousFrameworkAmount,
+    string AccountCode, string AdjustmentType, string AccountNature, decimal PreviousFrameworkAmount,
     decimal FirstTimeAdoptionAmount, decimal EquityEffect, string ExemptionOrRequirementReference,
     string ExemptionRationale, string EvidenceReference, bool IndependentlyApproved);
 public sealed record FirstTimeAdoptionComparativeAdjustment(
@@ -151,7 +151,7 @@ public static class FrameworkAccountingAdvancedEngine
                 (framework == "IPSAS_ACCRUAL" && treatmentCode == "ipsas.hyperinflation.ipsas10"),
             "accounting-policies-estimates-errors" =>
                 treatmentCode == $"{framework.ToLowerInvariant()}.policy-transition.controlled",
-            "first-time-adoption" => framework is "IFRS" or "IFRS_FOR_SME" or "IPSAS_ACCRUAL" &&
+            "first-time-adoption" => (framework is "IFRS" or "IFRS_FOR_SME" or "IPSAS_ACCRUAL") &&
                 treatmentCode == $"{framework.ToLowerInvariant()}.first-time-adoption.controlled",
             "ifrs18-transition" => framework == "IFRS" && treatmentCode == "ifrs.presentation.ifrs18-transition",
             "presentation" or "notes-disclosures" => treatmentCode == $"{framework.ToLowerInvariant()}.presentation.statement-pack",
@@ -602,8 +602,8 @@ public static class FrameworkAccountingAdvancedEngine
             (expectedFramework == "IPSAS_ACCRUAL" && x.PreviousFramework == "IPSAS_ACCRUAL"))
             throw new InvalidOperationException("First-time adoption must identify a distinct previous reporting framework and the selected target framework.");
         if (x.TransitionDate == default || x.TransitionDate.Date > date.Date ||
-            x.ComparativePeriodStart == default || x.ComparativePeriodEnd < x.ComparativePeriodStart ||
-            x.ComparativePeriodEnd.Date >= x.TransitionDate.Date ||
+            x.ComparativePeriodStart.Date != x.TransitionDate.Date ||
+            x.ComparativePeriodEnd < x.ComparativePeriodStart ||
             x.OpeningAdjustments.Count == 0 || x.ComparativeAdjustments.Count == 0 ||
             !x.ExemptionScheduleComplete || !x.ReconciliationToPreviousFrameworkComplete ||
             string.IsNullOrWhiteSpace(x.SourceFingerprint) || string.IsNullOrWhiteSpace(x.ApprovalReference) ||
@@ -614,11 +614,18 @@ public static class FrameworkAccountingAdvancedEngine
             { "recognise", "derecognise", "reclassify", "remeasure" };
         if (x.OpeningAdjustments.Any(a => string.IsNullOrWhiteSpace(a.AccountCode) ||
             !allowedAdjustmentTypes.Contains(a.AdjustmentType) ||
+            a.AccountNature is not ("asset" or "liability" or "equity") ||
             string.IsNullOrWhiteSpace(a.ExemptionOrRequirementReference) ||
             string.IsNullOrWhiteSpace(a.ExemptionRationale) ||
-            string.IsNullOrWhiteSpace(a.EvidenceReference) || !a.IndependentlyApproved ||
-            Math.Round(a.FirstTimeAdoptionAmount - a.PreviousFrameworkAmount, 2) != Math.Round(a.EquityEffect, 2)))
-            throw new InvalidOperationException("Every opening adjustment requires a supported adjustment type, standard/exemption reference, rationale, evidence, independent approval and reconciled equity effect.");
+            string.IsNullOrWhiteSpace(a.EvidenceReference) || !a.IndependentlyApproved))
+            throw new InvalidOperationException("Every opening adjustment requires a supported adjustment type and account nature, standard/exemption reference, rationale, evidence and independent approval.");
+        foreach (var adjustment in x.OpeningAdjustments)
+        {
+            var difference = adjustment.FirstTimeAdoptionAmount - adjustment.PreviousFrameworkAmount;
+            var expectedEquityEffect = adjustment.AccountNature == "liability" ? -difference : difference;
+            if (Math.Round(expectedEquityEffect, 2) != Math.Round(adjustment.EquityEffect, 2))
+                throw new InvalidOperationException($"First-time adoption equity effect does not reconcile for account {adjustment.AccountCode}.");
+        }
         if (x.OpeningAdjustments.GroupBy(a => a.AccountCode, StringComparer.Ordinal).Any(g => g.Count() > 1))
             throw new InvalidOperationException("First-time adoption opening adjustments contain duplicate account codes.");
         if (x.ComparativeAdjustments.Any(a => string.IsNullOrWhiteSpace(a.AccountCode) ||
