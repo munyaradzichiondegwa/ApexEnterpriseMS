@@ -246,14 +246,17 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         {
             new Ifrs18TransitionLine("4000", "Sales", "Revenue", "Operating", 1300m, true, "GL-4000"),
             new Ifrs18TransitionLine("5000", "Operating expenses", "Expenses", "Operating", -300m, true, "GL-5000"),
-            new Ifrs18TransitionLine("6000", "Interest", "Finance", "Financing", -100m, true, "GL-6000")
+            new Ifrs18TransitionLine("6000", "Interest", "Financing", "Financing", -100m, true, "GL-6000")
         };
         var input = new Ifrs18TransitionInput(new DateTime(2027, 1, 1), new DateTime(2027, 12, 31),
             new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), lines,
             900m, 900m, true, true, true, true, "SHA256-REPORT", "IFRS18-TRANSITION-APPROVAL", Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
             ComparativeSubtotals: new Ifrs18ComparativeSubtotals(1000m, 1000m, -100m, 0m, 0m),
             OperatingExpensePresentationMethod: "nature", TotalOperatingExpenses: 300m,
-            OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) });
+            OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) },
+            MainBusinessActivityAssessmentComplete: true,
+            MainBusinessActivityAssessmentEvidenceReference: "MAIN-BUSINESS-ACTIVITY-ASSESSMENT-2027",
+            MainBusinessActivityDeclarations: Array.Empty<Ifrs18MainBusinessActivityDeclaration>());
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
         Assert.True(result.Complete);
         Assert.Equal(0m, result.RecognisedAmount);
@@ -262,6 +265,34 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             input with { RequiredNoteDisclosuresComplete = false });
         Assert.False(incomplete.Complete);
         Assert.NotEmpty(incomplete.Exceptions);
+        var financingAsOperating = input with
+        {
+            ComparativeLines = new[]
+            {
+                lines[0], lines[1],
+                lines[2] with
+                {
+                    Ifrs18Category = "Operating",
+                    MainBusinessActivityType = "providing-financing-to-customers",
+                    MainBusinessActivityJudgementReference = "MAIN-FINANCE-ACTIVITY-2027"
+                }
+            },
+            ComparativeSubtotals = new Ifrs18ComparativeSubtotals(900m, 900m, 0m, 0m, 0m),
+            MainBusinessActivityDeclarations = new[]
+            {
+                new Ifrs18MainBusinessActivityDeclaration("providing-financing-to-customers", true,
+                    new DateTime(2027, 1, 1), null, "MAIN-FINANCE-ACTIVITY-2027",
+                    "MAIN-FINANCE-ACTIVITY-APPROVAL", Guid.NewGuid(), new DateTime(2027, 1, 5))
+            }
+        };
+        var mainActivityResult = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), financingAsOperating);
+        Assert.True(mainActivityResult.Complete);
+        var missingMainActivityJudgement = financingAsOperating with
+        {
+            MainBusinessActivityDeclarations = Array.Empty<Ifrs18MainBusinessActivityDeclaration>()
+        };
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), missingMainActivityJudgement));
     }
 
     [Theory]
