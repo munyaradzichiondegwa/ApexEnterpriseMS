@@ -1931,3 +1931,10 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Implemented a presentation-level aggregation of translated group note amounts by schedule and disclosure caption, retaining company-level translated evidence and exposing contributing-entity count.
 - Added PostgreSQL assertions for group PPE movement totals and retained source detail.
 - Pending exact-head CI; not accepted until backend/PostgreSQL, migrations/hardening, frontend and browser checks pass on the final PR #141 head.
+
+
+### Reporting & BI engineering continuation — 19 December 2026
+- Source-to-ledger: added exact original project labour allocation reversal lifecycle validation and PostgreSQL acceptance. Exact reversals are accepted only when the complete journal is reversed line-for-line; partial, duplicate or mismatched reversals remain blocking.
+- Consolidation: added group presentation totals for translated note schedules/captions without discarding entity-level source/rate evidence; added PPE note assertions.
+- Management analytics: added posted-GL actual account breakdown with journal/line counts and assertions that the breakdown ties to scenario baseline totals and excludes balance-sheet accounts.
+- All new tests await a fresh exact-head PR #141 workflow. Do not mark these increments complete or mergeable until backend/PostgreSQL, migrations/hardening, frontend and browser jobs pass.
