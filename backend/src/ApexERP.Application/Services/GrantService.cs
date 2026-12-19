@@ -122,7 +122,6 @@ namespace ApexERP.Application.Services
                 .Where(accountId => !budgetAccountIds.Contains(accountId)).ToArray();
             if (unbudgetedAccounts.Length > 0)
                 throw new InvalidOperationException("Posted grant expenses exist in accounts without approved grant budget mappings; resolve the actual-only grant cost accounts before recognising or matching grant income.");
-            decimal approvedBudgetForPeriod = 0m;
             foreach (var accountId in budgetAccountIds)
             {
                 decimal approvedBudgetForAccount = 0m;
@@ -159,7 +158,6 @@ namespace ApexERP.Application.Services
                     .Sum(line => line.Amount);
                 if (grant.EnforceRestriction && actualForAccount > approvedBudgetForAccount)
                     throw new InvalidOperationException($"Posted grant costs for account {accountId} ({actualForAccount}) exceed its approved period budget ({approvedBudgetForAccount}); grant recognition is blocked until the account-level budget variance is approved.");
-                approvedBudgetForPeriod += approvedBudgetForAccount;
             }
             var eligibleCosts = postedGrantExpenses.Sum(line => line.Amount);
             if (eligibleCosts < 0m)
