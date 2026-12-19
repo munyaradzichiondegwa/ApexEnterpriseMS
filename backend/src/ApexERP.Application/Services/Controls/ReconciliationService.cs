@@ -343,19 +343,27 @@ namespace ApexERP.Application.Services
                         (r.PeriodYear < asOf.Year || (r.PeriodYear == asOf.Year && r.PeriodMonth <= asOf.Month)), ct);
                     var journalIds = payrollRuns.Where(r => r.JournalEntryId.HasValue)
                         .Select(r => r.JournalEntryId!.Value).Distinct().ToList();
-                    var payrollJournals = await _db.JournalEntries
+                    var payrollJournals = await _db.JournalEntries.Include(j => j.Lines)
                         .Where(j => j.CompanyId == companyId && journalIds.Contains(j.Id) &&
-                            j.Source == JournalSource.Payroll && j.Status == JournalStatus.Posted &&
+                            j.Source == JournalSource.Payroll &&
+                            (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed) &&
                             j.EntryDate < endExclusive)
-                        .Select(j => j.Id).ToListAsync(ct);
-                    var validJournalIds = payrollJournals.ToHashSet();
-                    var statutoryJournalLines = validJournalIds.Count == 0
-                        ? new List<JournalLine>()
-                        : await _db.JournalLines.Where(l => validJournalIds.Contains(l.JournalEntryId) &&
-                            (l.Narrative == "PAYE payable to ZIMRA" ||
-                             l.Narrative == "NSSA payable (employee + employer)" ||
-                             l.Narrative == "AIDS Levy payable"))
-                            .ToListAsync(ct);
+                        .ToListAsync(ct);
+                    var payrollJournalsById = payrollJournals.ToDictionary(j => j.Id);
+                    var validJournalIds = payrollJournalsById.Keys.ToHashSet();
+                    var statutoryJournalLines = payrollJournals.SelectMany(j => j.Lines)
+                        .Where(l => l.Narrative == "PAYE payable to ZIMRA" ||
+                            l.Narrative == "NSSA payable (employee + employer)" ||
+                            l.Narrative == "AIDS Levy payable")
+                        .ToList();
+                    var payrollReversals = await _db.JournalEntries.Include(j => j.Lines)
+                        .Where(j => j.CompanyId == companyId && j.Source == JournalSource.Payroll &&
+                            j.Status == JournalStatus.Posted && j.ReversalOfId.HasValue &&
+                            journalIds.Contains(j.ReversalOfId.Value))
+                        .ToListAsync(ct);
+                    var payrollReversalsByOriginal = payrollReversals
+                        .GroupBy(j => j.ReversalOfId!.Value)
+                        .ToDictionary(g => g.Key, g => g.ToList());
                     var accountIds = statutoryJournalLines.Select(l => l.GlAccountId).Distinct().ToList();
                     var liabilityAccounts = await _db.GlAccounts
                         .Where(a => a.CompanyId == companyId && accountIds.Contains(a.Id) &&
@@ -404,6 +412,52 @@ namespace ApexERP.Application.Services
                                 line.Debit != 0m || line.Credit != component.Expected ||
                                 line.BaseDebit != 0m || line.BaseCredit != expectedBase)
                                 hasBlockingExceptions = true;
+                        }
+
+                        // Reconstruct the statutory liability at the requested as-of date.
+                        // A currently reversed payroll source remains in historical balances
+                        // until its exact posted compensating journal's effective date.
+                        var sourceJournal = payrollJournalsById[journalId];
+                        if (sourceJournal.Status == JournalStatus.Reversed)
+                        {
+                            if (!payrollReversalsByOriginal.TryGetValue(journalId, out var reversals) ||
+                                reversals.Count != 1)
+                            {
+                                hasBlockingExceptions = true;
+                            }
+                            else
+                            {
+                                var reversal = reversals[0];
+                                var originalLines = sourceJournal.Lines.OrderBy(x => x.GlAccountId)
+                                    .ThenBy(x => x.Currency).ThenBy(x => x.Debit).ThenBy(x => x.Credit).ToList();
+                                var reversalLines = reversal.Lines.OrderBy(x => x.GlAccountId)
+                                    .ThenBy(x => x.Currency).ThenBy(x => x.Debit).ThenBy(x => x.Credit).ToList();
+                                var exactReversal = reversal.ReversalOfId == sourceJournal.Id &&
+                                    reversal.CompanyId == companyId && reversal.Source == JournalSource.Payroll &&
+                                    originalLines.Count == reversalLines.Count &&
+                                    originalLines.Zip(reversalLines).All(pair =>
+                                        pair.First.GlAccountId == pair.Second.GlAccountId &&
+                                        pair.First.Currency == pair.Second.Currency &&
+                                        pair.First.ExchangeRate == pair.Second.ExchangeRate &&
+                                        pair.First.Debit == pair.Second.Credit &&
+                                        pair.First.Credit == pair.Second.Debit &&
+                                        pair.First.BaseDebit == pair.Second.BaseCredit &&
+                                        pair.First.BaseCredit == pair.Second.BaseDebit &&
+                                        pair.First.CostCentreId == pair.Second.CostCentreId &&
+                                        pair.First.FundCentreId == pair.Second.FundCentreId &&
+                                        pair.First.GrantId == pair.Second.GrantId &&
+                                        pair.First.ProjectId == pair.Second.ProjectId &&
+                                        pair.First.TaxCodeId == pair.Second.TaxCodeId);
+                                if (!exactReversal)
+                                    hasBlockingExceptions = true;
+                                else if (reversal.EntryDate < endExclusive)
+                                    sub -= components.Sum(component => component.Expected == 0m
+                                        ? 0m
+                                        : Math.Round(component.Expected *
+                                            statutoryJournalLines.Single(line =>
+                                                line.JournalEntryId == journalId &&
+                                                line.Narrative == component.Narrative).ExchangeRate, 6));
+                            }
                         }
                     }
 
