@@ -59,6 +59,59 @@ namespace ApexERP.Application.Services
             return grant;
         }
 
+        public async Task<FrameworkAdvancedAccountingResult> ExecuteFrameworkGrantAccountingAsync(
+            Guid companyId, Guid grantId, string jurisdiction, string framework, DateTime asOfDate,
+            DateTime periodStart, DateTime periodEnd, GrantAccountingInput input, CancellationToken ct = default)
+        {
+            if (_frameworkRules == null)
+                throw new InvalidOperationException("Framework accounting policy service is not configured.");
+            if (companyId == Guid.Empty || grantId == Guid.Empty || periodStart == default ||
+                periodEnd < periodStart || asOfDate.Date < periodStart.Date || asOfDate.Date > periodEnd.Date)
+                throw new InvalidOperationException("Company, grant, reporting date and valid grant accounting period are required.");
+            var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == grantId && g.CompanyId == companyId, ct)
+                ?? throw new InvalidOperationException("Grant not found in the selected company.");
+            if (periodStart.Date < grant.StartDate.Date || periodEnd.Date > grant.EndDate.Date)
+                throw new InvalidOperationException("The accounting period must fall within the grant's approved award period.");
+            if (!string.Equals(input.Currency ?? grant.Currency, grant.Currency, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Grant accounting currency must match the grant's award currency; translate through the approved FX workflow separately.");
+
+            var budgetAccountIds = await _db.GrantBudgetLines.AsNoTracking()
+                .Where(line => line.GrantId == grantId && line.PeriodYear >= periodStart.Year &&
+                    line.PeriodYear <= periodEnd.Year)
+                .Select(line => line.GlAccountId).Distinct().ToListAsync(ct);
+            if (budgetAccountIds.Count == 0)
+                throw new InvalidOperationException("Grant recognition requires approved grant budget account mappings for the selected period.");
+
+            var expenseAccountIds = await _db.GlAccounts.AsNoTracking()
+                .Where(account => account.CompanyId == companyId && account.IsActive &&
+                    account.Type == GlAccountType.Expense)
+                .Select(account => account.Id).ToListAsync(ct);
+            var postedGrantExpenses = await _db.JournalLines.AsNoTracking()
+                .Where(line => line.GrantId == grantId && expenseAccountIds.Contains(line.GlAccountId) &&
+                    line.JournalEntry!.CompanyId == companyId &&
+                    (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
+                    line.JournalEntry.EntryDate >= periodStart.Date && line.JournalEntry.EntryDate <= periodEnd.Date)
+                .Select(line => new { line.GlAccountId, Amount = line.BaseDebit - line.BaseCredit })
+                .ToListAsync(ct);
+            var unbudgetedAccounts = postedGrantExpenses.Select(line => line.GlAccountId).Distinct()
+                .Where(accountId => !budgetAccountIds.Contains(accountId)).ToArray();
+            if (unbudgetedAccounts.Length > 0)
+                throw new InvalidOperationException("Posted grant expenses exist in accounts without approved grant budget mappings; resolve the actual-only grant cost accounts before recognising or matching grant income.");
+            var eligibleCosts = postedGrantExpenses.Sum(line => line.Amount);
+            if (eligibleCosts < 0m)
+                throw new InvalidOperationException("Grant eligible expense activity is net credit; investigate reversals and source-account classification before recognition.");
+
+            var measuredInput = input with
+            {
+                AwardAmount = grant.AwardAmount,
+                EligibleCostsIncurred = eligibleCosts,
+                RelatedExpenseRecognised = eligibleCosts,
+                Currency = grant.Currency
+            };
+            return await _frameworkRules.ExecuteAdvancedAsync(companyId, jurisdiction, framework,
+                "government-grants-transfers", asOfDate, measuredInput, ct);
+        }
+
         public Task<GrantBudgetLine> SetBudgetLineAsync(Guid companyId, Guid grantId, Guid glAccountId, int year, int? month, decimal amount, CancellationToken ct = default) =>
             SetBudgetLineAsync(companyId, grantId, glAccountId, year, month, amount, null, ct);
 
