@@ -507,7 +507,9 @@ public sealed class FrameworkAccountingRuleService
         var presentationEngineComplete = presentationRequirements.Length > 0 &&
             presentationRequirements.All(HasExecutableRule);
         var disclosureTemplateEngineComplete = disclosureRequirements.Length > 0 &&
-            disclosureRequirements.All(HasExecutableRule);
+            disclosureRequirements.All(requirement => HasExecutableRule(requirement) &&
+                requirement.EffectiveRule != null &&
+                HasCompleteDisclosureTemplate(requirement.EffectiveRule.DisclosureTemplateJson));
         const bool independentAccountingValidationComplete = false;
         var coverageComplete = policyConfigurationComplete && recognitionMeasurementEngineComplete &&
             presentationEngineComplete && disclosureTemplateEngineComplete && independentAccountingValidationComplete;
