@@ -2292,13 +2292,26 @@ namespace ApexERP.Tests
                 Description = "Unbudgeted repairs", EntryDate = new DateTime(2026, 3, 20),
                 PeriodId = periodId, Source = JournalSource.Manual, Status = JournalStatus.Posted
             };
-            ctx.JournalEntries.Add(unbudgetedJournal);
-            ctx.JournalLines.Add(new JournalLine
+            var yearEndTransfer = new JournalEntry
             {
-                JournalEntryId = unbudgetedJournal.Id, GlAccountId = actualOnlyExpenseAccountId,
-                Debit = 40m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 40m,
-                FundCentreId = fundCentreId
-            });
+                CompanyId = companyId, EntryNo = "JE-BUDGET-YEAR-END",
+                Description = "Year-end transfer", EntryDate = new DateTime(2026, 3, 25),
+                PeriodId = periodId, Source = JournalSource.YearEnd, Status = JournalStatus.Posted
+            };
+            ctx.JournalEntries.AddRange(unbudgetedJournal, yearEndTransfer);
+            ctx.JournalLines.AddRange(
+                new JournalLine
+                {
+                    JournalEntryId = unbudgetedJournal.Id, GlAccountId = actualOnlyExpenseAccountId,
+                    Debit = 40m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 40m,
+                    FundCentreId = fundCentreId
+                },
+                new JournalLine
+                {
+                    JournalEntryId = yearEndTransfer.Id, GlAccountId = actualOnlyExpenseAccountId,
+                    Debit = 500m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 500m,
+                    FundCentreId = fundCentreId
+                });
             await ctx.SaveChangesAsync();
             var finalReport = await service.GetBudgetVarianceReportAsync(companyId, 2026, fundCentreId);
             Assert.Equal(3, finalReport.Count);
