@@ -6520,4 +6520,97 @@ namespace ApexERP.Tests
         }
     }
 
+        [PostgresFact]
+        public async Task IPSAS24_accrual_comparison_blocks_actual_only_GL_dimensions_outside_the_approved_budget()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var periodId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var budgetAccountId = Guid.NewGuid();
+            var actualOnlyAccountId = Guid.NewGuid();
+            var budgetVersionId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(null))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "IPSAS 24 actual-only test entity",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+                });
+                seed.AccountingPeriods.Add(new AccountingPeriod
+                {
+                    Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 5,
+                    StartDate = new DateTime(2026, 5, 1), EndDate = new DateTime(2026, 5, 31)
+                });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "VOTE-IPSAS",
+                    Name = "IPSAS vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 100m
+                });
+                seed.GlAccounts.AddRange(
+                    new GlAccount
+                    {
+                        Id = budgetAccountId, CompanyId = companyId, Code = "6100",
+                        Name = "Budgeted expense", Type = GlAccountType.Expense,
+                        Currency = "USD", IsActive = true
+                    },
+                    new GlAccount
+                    {
+                        Id = actualOnlyAccountId, CompanyId = companyId, Code = "6199",
+                        Name = "Unbudgeted expense", Type = GlAccountType.Expense,
+                        Currency = "USD", IsActive = true
+                    });
+                seed.PublicSectorBudgetVersions.Add(new PublicSectorBudgetVersion
+                {
+                    Id = budgetVersionId, CompanyId = companyId, FinancialYear = 2026,
+                    VersionNumber = 1, Kind = PublicSectorBudgetVersionKind.Original,
+                    Status = PublicSectorBudgetVersionStatus.Approved, Currency = "USD",
+                    AccountingBasis = AccountingBasis.Accrual,
+                    ClassificationBasis = "IPSAS economic classification",
+                    EntityScope = "Registered entity", PeriodStart = new DateTime(2026, 1, 1),
+                    PeriodEnd = new DateTime(2027, 1, 1), AuthorityReference = "AUTH-IPSAS-001",
+                    Lines = new List<PublicSectorBudgetVersionLine>
+                    {
+                        new()
+                        {
+                            Id = Guid.NewGuid(), BudgetVersionId = budgetVersionId,
+                            FundCentreId = fundCentreId, GlAccountId = budgetAccountId,
+                            LineNumber = 1, Description = "Budgeted programme expense",
+                            ClassificationCode = "EXP-01", Amount = 100m
+                        }
+                    }
+                });
+                var journal = new JournalEntry
+                {
+                    CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "IPSAS-ACTUAL-ONLY", EntryDate = new DateTime(2026, 5, 20),
+                    Source = JournalSource.Manual, Status = JournalStatus.Posted
+                };
+                seed.JournalEntries.Add(journal);
+                seed.JournalLines.AddRange(
+                    new JournalLine
+                    {
+                        JournalEntryId = journal.Id, GlAccountId = budgetAccountId,
+                        Debit = 60m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 60m,
+                        FundCentreId = fundCentreId
+                    },
+                    new JournalLine
+                    {
+                        JournalEntryId = journal.Id, GlAccountId = actualOnlyAccountId,
+                        Debit = 25m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 25m,
+                        FundCentreId = fundCentreId
+                    });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var context = db.NewContext(companyId);
+            var service = new PublicSectorService(context, new AuditService(context));
+            var comparison = await service.GetBudgetComparisonAsync(companyId, 2026);
+            Assert.False(comparison.ComparableActualsAvailable);
+            Assert.Contains("outside the approved budget dimensions", comparison.ComparabilityMessage,
+                StringComparison.OrdinalIgnoreCase);
+        }
+
 }
