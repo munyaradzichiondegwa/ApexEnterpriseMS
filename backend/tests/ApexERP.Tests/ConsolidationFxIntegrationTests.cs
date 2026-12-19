@@ -146,6 +146,31 @@ public sealed class ConsolidationFxIntegrationTests
         Assert.True(subsidiaryPeriodEvidence.IsPeriodEndAligned);
         Assert.True(subsidiaryPeriodEvidence.IsGroupPeriodAligned);
         Assert.Equal("Period end aligned", subsidiaryPeriodEvidence.Status);
+
+        // The same code must not silently combine an expense with a subsidiary asset.
+        await using (var seed = db.NewContext(null))
+        {
+            var conflictingId = Guid.NewGuid();
+            var offsetId = Guid.NewGuid();
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = conflictingId, CompanyId = parentId, Code = "1000",
+                    Name = "Expense with conflicting code", Type = GlAccountType.Expense, Currency = "USD" },
+                new GlAccount { Id = offsetId, CompanyId = parentId, Code = "3999",
+                    Name = "Offset equity", Type = GlAccountType.Equity, Currency = "USD" });
+            var journal = new JournalEntry { CompanyId = parentId, PeriodId = parentPeriodId,
+                EntryNo = "GROUP-CODE-CONFLICT", EntryDate = new DateTime(2026, 1, 6),
+                Source = JournalSource.Manual, Status = JournalStatus.Posted };
+            seed.JournalEntries.Add(journal);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = conflictingId,
+                    Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = offsetId,
+                    Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m });
+            await seed.SaveChangesAsync();
+        }
+        var conflict = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ConsolidateAsync(parentId, new DateTime(2026, 1, 31)));
+        Assert.Contains("inconsistent account types", conflict.Message);
     }
     [PostgresFact]
     public async Task Consolidation_calculates_indirect_non_controlling_interest_across_the_full_ownership_chain()
