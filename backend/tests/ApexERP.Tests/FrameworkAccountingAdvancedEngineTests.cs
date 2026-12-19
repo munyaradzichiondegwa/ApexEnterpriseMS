@@ -347,4 +347,36 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Contains("Primary care visits", result.DisclosureScheduleJson);
     }
 
+    [Fact]
+    public void Foreign_currency_liability_preserves_signed_remeasurement_and_net_investment_oci()
+    {
+        var rule = Policy("IFRS", "foreign-currency", "ifrs.foreign-currency.ias21");
+        var liability = new FxAccountingInput("USD", "ZWL", "ZWL", "monetary",
+            -100m, -25000m, 250m, 300m, 250m, 250m, 0m, 300m, false,
+            0m, 0m, 0m, 0m, 0m, true, true, "FX-LIABILITY");
+        var pnl = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), liability);
+        Assert.Equal(-5000m, pnl.RecognisedAmount);
+        Assert.Equal(-30000m, pnl.CarryingAmount);
+
+        var netInvestment = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+            liability with { IsNetInvestmentInForeignOperation = true, ConsolidatedStatements = true });
+        Assert.Equal(0m, netInvestment.RecognisedAmount);
+        Assert.Equal(-5000m, netInvestment.OtherComprehensiveIncome);
+    }
+
+    [Fact]
+    public void Advanced_engine_rejects_framework_role_and_treatment_code_mismatch()
+    {
+        Assert.False(FrameworkAccountingAdvancedEngine.IsSupported("IPSAS_ACCRUAL",
+            "government-grants-transfers", "ipsas.grants.ipsas47-recipient") == false);
+        var wrongRolePolicy = Policy("IPSAS_ACCRUAL", "government-grants-transfers",
+            "ipsas.grants.ipsas47-recipient");
+        var input = new GrantAccountingInput("provider", "transfer", 100m, 100m, 0m, 0m,
+            true, false, false, false, false, true, true, 100m,
+            true, true, 0m, 0m, 0, 0, false, 0m, false, false,
+            Currency: "USD", GrantCashMovementEvidenceReference: "DISB-1", CashMovementReconciledToGl: true);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(wrongRolePolicy, new DateTime(2026, 12, 31), input));
+    }
+
 }
