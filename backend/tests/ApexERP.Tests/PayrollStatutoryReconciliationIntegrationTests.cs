@@ -174,6 +174,8 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         var gl = new GlPostingService(context, audit, new JournalControlOptions());
         var service = new ReconciliationService(context, gl, governance, settings, audit);
 
+        await AddAcceptedFilingEvidenceAsync(context, companyId, payrollRunId, 2026, 3,
+            1000m, 100m, 45m, 45m, 3m);
         var reconciled = await service.RunAsync(
             companyId, "PayrollStatutory", new DateTime(2026, 3, 31), Guid.NewGuid());
         Assert.Equal("Reconciled", reconciled.Status);
@@ -359,6 +361,8 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         var gl = new GlPostingService(context, audit, new JournalControlOptions());
         var service = new ReconciliationService(context, gl, governance, settings, audit);
 
+        await AddAcceptedFilingEvidenceAsync(context, companyId, payrollRunId, 2026, 4,
+            1000m, 0m, 0m, 0m, 0m);
         var result = await service.RunAsync(
             companyId, "PayrollStatutory", new DateTime(2026, 4, 30), Guid.NewGuid());
         Assert.Equal("Reconciled", result.Status);
@@ -366,4 +370,63 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         Assert.Equal(0m, result.GlTotal);
         Assert.Equal(0m, result.Difference);
     }
+    private static async Task AddAcceptedFilingEvidenceAsync(
+        ApexERP.Infrastructure.Data.ApexErpDbContext context, Guid companyId, Guid payrollRunId,
+        int year, int month, decimal gross, decimal paye, decimal nssaEmployee,
+        decimal nssaEmployer, decimal aidsLevy)
+    {
+        var filingId = Guid.NewGuid();
+        var preparedAt = new DateTime(year, month, DateTime.DaysInMonth(year, month), 9, 0, 0, DateTimeKind.Utc);
+        context.AuditLogs.Add(new AuditLogEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = companyId, Module = "Payroll",
+            EntityType = "PayrollStatutoryReturn", EntityId = filingId,
+            Action = "PayrollStatutoryReturn.Prepared", Timestamp = preparedAt,
+            AfterValueJson = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                FilingId = filingId, CompanyId = companyId, TaxpayerTin = "TIN-TEST",
+                Year = year, Month = month, Currency = "USD", EmployeeCount = 1,
+                GrossPayroll = gross, Paye = paye, NssaEmployee = nssaEmployee,
+                NssaEmployer = nssaEmployer, AidsLevy = aidsLevy,
+                TotalLiability = paye + nssaEmployee + nssaEmployer + aidsLevy,
+                YtdGrossPayroll = gross, YtdPaye = paye, YtdNssaEmployee = nssaEmployee,
+                YtdNssaEmployer = nssaEmployer, YtdAidsLevy = aidsLevy,
+                YtdTotalLiability = paye + nssaEmployee + nssaEmployer + aidsLevy,
+                PayrollRunIds = new[] { payrollRunId }, PreparedAtUtc = preparedAt,
+                SnapshotHash = "accepted-test-snapshot"
+            })
+        });
+        foreach (var agency in new[] { "ZIMRA", "NSSA" })
+        {
+            var submittedAt = preparedAt.AddHours(1);
+            var acknowledgedAt = preparedAt.AddHours(2);
+            context.AuditLogs.AddRange(
+                new AuditLogEntry
+                {
+                    Id = Guid.NewGuid(), CompanyId = companyId, Module = "Payroll",
+                    EntityType = "PayrollStatutoryReturn", EntityId = filingId,
+                    Action = "PayrollStatutoryReturn.Submitted", Timestamp = submittedAt,
+                    AfterValueJson = System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        Agency = agency, SubmittedAt = submittedAt,
+                        SubmissionReference = $"SUB-{agency}-{filingId:N}",
+                        EvidenceReference = $"evidence/submission/{agency}/{filingId:N}"
+                    })
+                },
+                new AuditLogEntry
+                {
+                    Id = Guid.NewGuid(), CompanyId = companyId, Module = "Payroll",
+                    EntityType = "PayrollStatutoryReturn", EntityId = filingId,
+                    Action = "PayrollStatutoryReturn.Acknowledged", Timestamp = acknowledgedAt,
+                    AfterValueJson = System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        Agency = agency, Accepted = true, AcknowledgedAt = acknowledgedAt,
+                        AcknowledgementReference = $"ACK-{agency}-{filingId:N}",
+                        EvidenceReference = $"evidence/acknowledgement/{agency}/{filingId:N}"
+                    })
+                });
+        }
+        await context.SaveChangesAsync();
+    }
+
 }
