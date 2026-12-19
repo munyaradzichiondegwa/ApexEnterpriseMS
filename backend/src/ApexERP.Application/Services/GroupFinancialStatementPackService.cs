@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
@@ -137,6 +138,9 @@ public sealed class GroupFinancialStatementPackService
             closing.GroupPresentationCurrency, ct);
         if (string.IsNullOrWhiteSpace(jurisdictionCode) != string.IsNullOrWhiteSpace(frameworkCode))
             throw new ArgumentException("Both jurisdictionCode and frameworkCode are required when group accounting-policy consistency is requested.");
+        if (!string.IsNullOrWhiteSpace(jurisdictionCode) && !string.IsNullOrWhiteSpace(frameworkCode))
+            notes = await AttachExpectedCreditLossSchedulesAsync(parentCompanyId, periodEnd,
+                jurisdictionCode, frameworkCode, notes, ct);
         var qualitativeDisclosureChecklist = await BuildQualitativeDisclosureChecklistAsync(
             parentCompanyId, notes, frameworkCode, jurisdictionCode, ct);
 
@@ -214,6 +218,126 @@ public sealed class GroupFinancialStatementPackService
             QualitativeDisclosureChecklist = qualitativeDisclosureChecklist,
             AccountingPolicyConsistency = accountingPolicyConsistency
         };
+    }
+
+    private async Task<GroupNotesDisclosureResult> AttachExpectedCreditLossSchedulesAsync(
+        Guid parentCompanyId, DateTime periodEnd, string jurisdictionCode, string frameworkCode,
+        GroupNotesDisclosureResult notes, CancellationToken ct)
+    {
+        if (_frameworkAccountingRules == null)
+            return notes with { EntitySchedules = notes.EntitySchedules.Select(x => x with
+            {
+                Notes = x.Notes with { ExpectedCreditLossScheduleStatus = "Framework accounting policy service is unavailable." }
+            }).ToArray() };
+        var normalizedFramework = frameworkCode.Trim().ToUpperInvariant().Replace('-', '_').Replace(' ', '_');
+        if (normalizedFramework != "IFRS")
+            return notes with { EntitySchedules = notes.EntitySchedules.Select(x => x with
+            {
+                Notes = x.Notes with { ExpectedCreditLossScheduleStatus =
+                    "IFRS 9 provision-matrix calculation is not applicable to this selected group framework; apply the entity's own approved credit-loss model." }
+            }).ToArray() };
+
+        var companyIds = notes.EntitySchedules.Select(x => x.CompanyId).ToArray();
+        Dictionary<Guid, (string Jurisdiction, string Framework)> profiles = new();
+        var hasAnyProfiles = false;
+        using (_db.CrossTenantScope())
+        {
+            var tenantId = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.Id == parentCompanyId).Select(x => x.TenantId).SingleOrDefaultAsync(ct);
+            if (tenantId.HasValue)
+            {
+                var rows = await _db.TenantJurisdictions.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.TenantId == tenantId.Value && x.CompanyId.HasValue &&
+                        companyIds.Contains(x.CompanyId.Value)).ToListAsync(ct);
+                hasAnyProfiles = rows.Count > 0;
+                foreach (var group in rows.Where(x =>
+                    string.Equals(x.ConfigurationStatus, "Verified", StringComparison.OrdinalIgnoreCase))
+                    .GroupBy(x => x.CompanyId!.Value))
+                {
+                    var primary = group.Where(x => x.IsPrimary).ToArray();
+                    var selected = primary.Length == 1 ? primary[0] :
+                        primary.Length == 0 && group.Count() == 1 ? group.Single() : null;
+                    if (selected != null)
+                        profiles[group.Key] = (selected.CountryCode.Trim().ToUpperInvariant(),
+                            selected.ReportingFramework.Trim().ToUpperInvariant().Replace('-', '_').Replace(' ', '_'));
+                }
+            }
+        }
+
+        var updated = new List<GroupEntityNotesDisclosure>();
+        foreach (var entity in notes.EntitySchedules)
+        {
+            var jurisdiction = jurisdictionCode.Trim().ToUpperInvariant();
+            var framework = normalizedFramework;
+            if (hasAnyProfiles)
+            {
+                if (!profiles.TryGetValue(entity.CompanyId, out var profile))
+                {
+                    updated.Add(entity with { Notes = entity.Notes with
+                    {
+                        ExpectedCreditLossScheduleStatus = "No verified, unambiguous entity jurisdiction/framework profile; ECL schedule not executed."
+                    }});
+                    continue;
+                }
+                jurisdiction = profile.Jurisdiction;
+                framework = profile.Framework;
+            }
+            if (framework != "IFRS")
+            {
+                updated.Add(entity with { Notes = entity.Notes with
+                {
+                    ExpectedCreditLossScheduleStatus = $"Entity framework {framework} requires its own approved credit-loss method; IFRS 9 ECL matrix was not applied."
+                }});
+                continue;
+            }
+
+            try
+            {
+                var policies = await _frameworkAccountingRules.ListGroupEntityPoliciesAsync(
+                    parentCompanyId, entity.CompanyId, jurisdiction, framework, "financial-instruments", ct);
+                var policy = policies.Where(x => x.Status == "Published" && x.ApprovedBy.HasValue &&
+                        x.ApprovedAt.HasValue && x.PublishedAt.HasValue &&
+                        x.EffectiveFrom.Date <= periodEnd.Date &&
+                        (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= periodEnd.Date) &&
+                        FrameworkSourceScheduleEngine.IsSupported(x.FrameworkCode, x.TopicCode,
+                            x.ExecutableTreatmentCode ?? string.Empty))
+                    .OrderByDescending(x => x.IsLocalOverride).ThenByDescending(x => x.EffectiveFrom)
+                    .ThenByDescending(x => x.Version).FirstOrDefault();
+                if (policy == null || string.IsNullOrWhiteSpace(policy.TreatmentParametersJson))
+                {
+                    updated.Add(entity with { Notes = entity.Notes with
+                    {
+                        ExpectedCreditLossScheduleStatus = "No published, approved and effective IFRS 9 ECL provision matrix exists for this entity and reporting date."
+                    }});
+                    continue;
+                }
+                var parameters = JsonSerializer.Deserialize<EclPolicyTreatmentParameters>(
+                    policy.TreatmentParametersJson, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                if (parameters?.Scenarios == null)
+                {
+                    updated.Add(entity with { Notes = entity.Notes with
+                    {
+                        ExpectedCreditLossScheduleStatus = "The published IFRS 9 ECL policy has no valid scenario matrix."
+                    }});
+                    continue;
+                }
+                var ecl = await _notes.CalculateReceivableExpectedCreditLossAsync(
+                    entity.CompanyId, policy.RuleId, periodEnd, parameters.Scenarios, ct);
+                updated.Add(entity with { Notes = entity.Notes with
+                {
+                    ExpectedCreditLossSchedule = ecl,
+                    ExpectedCreditLossScheduleStatus = $"Executed from posted AR subledger ageing under approved policy {policy.RuleId} version {policy.Version}; source exposures total {ecl.GrossExposure:N2} {entity.FunctionalCurrency} and weighted lifetime ECL is {ecl.WeightedExpectedCreditLoss:N2}."
+                }});
+            }
+            catch (InvalidOperationException ex)
+            {
+                updated.Add(entity with { Notes = entity.Notes with
+                {
+                    ExpectedCreditLossScheduleStatus = $"ECL schedule blocked: {ex.Message}"
+                }});
+            }
+        }
+        return notes with { EntitySchedules = updated };
     }
 
     private async Task<IReadOnlyList<GroupQualitativeDisclosureChecklistLine>> BuildQualitativeDisclosureChecklistAsync(
