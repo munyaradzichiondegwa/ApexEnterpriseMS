@@ -575,9 +575,12 @@ public sealed class GroupFinancialStatementPackService
                 var receivableAgeingRows = CountEvidenceRows(notes.TradeReceivablesAgeing);
                 var payableAgeingRows = CountEvidenceRows(notes.TradePayablesAgeing);
                 var ageingRows = receivableAgeingRows + payableAgeingRows;
-                return (ageingRows, ageingRows == 0
-                    ? "No trade receivables or payables ageing rows were available at the reporting date; classification, expected credit loss and liquidity/market-risk evidence remains outstanding."
-                    : $"Derived supporting evidence includes {receivableAgeingRows} receivables-ageing row(s) and {payableAgeingRows} payables-ageing row(s). Ageing is not an expected-credit-loss model and does not establish instrument classification, maturity analysis, concentration or market-risk completeness.");
+                var eclEvidenceRows = notes.ExpectedCreditLossSchedule == null ? 0 : 1;
+                var totalEvidenceRows = ageingRows + eclEvidenceRows;
+                var eclStatus = notes.ExpectedCreditLossScheduleStatus;
+                return (totalEvidenceRows, totalEvidenceRows == 0
+                    ? $"No trade receivables/payables ageing or executable ECL schedule was available. {eclStatus} Instrument classification, maturity, concentration and market-risk evidence remains outstanding."
+                    : $"Derived evidence includes {receivableAgeingRows} receivables-ageing row(s), {payableAgeingRows} payables-ageing row(s), and {eclEvidenceRows} approved ECL calculation(s). {eclStatus} Ageing/ECL does not establish instrument classification, contractual maturity analysis, concentration or market-risk sensitivity completeness.");
             case "IFRS-16-LEASES":
             case "IPSAS-43-LEASES":
                 return (0, "No period-end lease liability, right-of-use asset or lease maturity schedule is linked to this notes source model; do not infer lease completeness from GL balances.");
