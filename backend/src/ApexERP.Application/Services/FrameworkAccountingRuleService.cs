@@ -102,6 +102,7 @@ public sealed class FrameworkAccountingRuleService
                 ("notes-disclosures", "IFRS for SMEs presentation and disclosure schedules"),
                 ("accounting-policies-estimates-errors", "Accounting policies, estimates and errors"),
                 ("first-time-adoption", "First-time adoption of IFRS for SMEs"),
+                ("third-edition-transition", "Transition from the 2015 second edition to the 2025 third edition, including the 2026 consolidation exception"),
                 ("cash-flows", "Statement of cash flows"),
                 ("revenue", "Revenue"),
                 ("financial-instruments", "Financial instruments"),
@@ -262,7 +263,7 @@ public sealed class FrameworkAccountingRuleService
                 using var parameters = JsonDocument.Parse(request.TreatmentParametersJson);
                 if (parameters.RootElement.ValueKind != JsonValueKind.Object)
                     throw new InvalidOperationException("Treatment parameters must be a JSON object.");
-                if (topic == "first-time-adoption")
+                if (topic is "first-time-adoption" or "third-edition-transition")
                 {
                     if (!parameters.RootElement.TryGetProperty("requiredTransitionRequirementCodes", out var transitionCodes) ||
                         transitionCodes.ValueKind != JsonValueKind.Array)
@@ -420,7 +421,7 @@ public sealed class FrameworkAccountingRuleService
             disclosureTopics.UnionWith(new[] { "disclosures", "controlled-entities", "third-party-payments" });
         var nonRecognitionTopics = new HashSet<string>(presentationTopics, StringComparer.Ordinal);
         nonRecognitionTopics.UnionWith(disclosureTopics);
-        nonRecognitionTopics.UnionWith(new[] { "first-time-adoption", "accounting-policies-estimates-errors", "budget-comparison" });
+        nonRecognitionTopics.UnionWith(new[] { "first-time-adoption", "third-edition-transition", "accounting-policies-estimates-errors", "budget-comparison" });
         var recognitionRequirements = coverage.Where(item => !nonRecognitionTopics.Contains(item.TopicCode)).ToArray();
         var presentationRequirements = coverage.Where(item => presentationTopics.Contains(item.TopicCode)).ToArray();
         var disclosureRequirements = coverage.Where(item => disclosureTopics.Contains(item.TopicCode)).ToArray();
@@ -723,6 +724,7 @@ public sealed class FrameworkAccountingRuleService
         ("IFRS", "ifrs18-transition") => "IFRS 18, Appendix C transition requirements and related amendments",
         ("IFRS", "first-time-adoption") => "IFRS 1",
         ("IFRS_FOR_SME", "first-time-adoption") => "IFRS for SMEs 2025, Section 35",
+        ("IFRS_FOR_SME", "third-edition-transition") => "IFRS for SMEs 2025, Appendix A transition requirements and Section 23; November 2026 Consolidation Exception amendment",
         ("IPSAS_ACCRUAL", "first-time-adoption") => "IPSAS 33",
         ("IFRS", "notes-disclosures") => "IFRS Accounting Standards topic-specific presentation and disclosure requirements",
         ("IFRS_FOR_SME", "notes-disclosures") => "IFRS for SMEs 2025, Sections 3–8 and topic-specific disclosure requirements",
