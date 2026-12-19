@@ -26,10 +26,21 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var template = topic is "presentation" or "notes-disclosures" or "public-sector-statements"
             ? JsonSerializer.Serialize(new { requiredStatementCodes = statements, requiredDisclosureCodes = disclosures })
             : "{}";
-        var treatmentParameters = topic is "first-time-adoption" or "third-edition-transition"
+        var treatmentParameters = topic == "third-edition-transition"
             ? JsonSerializer.Serialize(new { requiredTransitionRequirementCodes = new[]
-                { "opening-ppe", "opening-provision", "comparative-revenue", "comparative-benefits" } })
-            : "{}";
+                {
+                    "opening-ppe", "opening-provision", "comparative-benefits",
+                    "sme-third-edition-section-9-control", "sme-third-edition-section-11-financial-instruments",
+                    "sme-third-edition-section-12-fair-value", "sme-third-edition-section-19-business-combinations",
+                    "sme-third-edition-section-23-revenue", "sme-third-edition-section-24-government-grants",
+                    "sme-third-edition-section-28-employee-benefits", "sme-third-edition-section-30-foreign-currency",
+                    "sme-third-edition-section-35-transition", "sme-third-edition-2026-consolidation-exception",
+                    "sme-third-edition-disclosure-completeness"
+                } })
+            : topic == "first-time-adoption"
+                ? JsonSerializer.Serialize(new { requiredTransitionRequirementCodes = new[]
+                    { "opening-ppe", "opening-provision", "comparative-revenue", "comparative-benefits" } })
+                : "{}";
         return new(Guid.NewGuid(), Guid.NewGuid(), framework, "GB", "2026", 1, topic, "Approved standard reference",
             new DateTime(2026, 1, 1), null, "Approved recognition policy with evidence.",
             "Approved measurement policy with evidence.", "Approved presentation policy with evidence.",
@@ -1417,14 +1428,44 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                 true, false, "PPE transition recognition and measurement reliefs assessed.", "SME-PPE-TRANSITION", true, Guid.NewGuid(), approvedAt),
             new FirstTimeAdoptionRequirementAssessment("opening-provision", "IFRS for SMEs 35.7", true, "applied",
                 true, false, "Opening obligations remeasured under the third edition.", "SME-PROVISION-TRANSITION", true, Guid.NewGuid(), approvedAt),
-            new FirstTimeAdoptionRequirementAssessment("comparative-revenue", "IFRS for SMEs Appendix A, A27–A36", true,
+            new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-23-revenue", "IFRS for SMEs Appendix A, A27–A36", true,
                 revenueRetrospective ? "applied" : "transition-relief", false, revenueRetrospective,
                 revenueRetrospective ? "Section 23 applied retrospectively with comparative adjustments." :
                     "Section 23 prospective election preserves the previous policy for contracts already in progress.",
                 "SME-REVENUE-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
             new FirstTimeAdoptionRequirementAssessment("comparative-benefits", "IFRS for SMEs Section 28", true, "applied",
                 false, true, "Comparative employee benefit amounts reconciled under the third edition.",
-                "SME-BENEFITS-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt)
+                "SME-BENEFITS-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
+            new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-9-control", "IFRS for SMEs Section 9", true, "no-adjustment",
+                false, false, "Control model and consolidation perimeter changes assessed; no opening adjustment arises for this entity.",
+                "SME-SECTION9-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
+            new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-11-financial-instruments", "IFRS for SMEs Section 11", true, "no-adjustment",
+                false, false, "Basic financial instrument transition assessment completed; no difference identified.",
+                "SME-SECTION11-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
+            new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-12-fair-value", "IFRS for SMEs Section 12", true, "transition-relief",
+                false, false, "New fair value measurement requirements applied prospectively under the transition provisions.",
+                "SME-SECTION12-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
+            new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-19-business-combinations", "IFRS for SMEs Section 19", true, "transition-relief",
+                false, false, "Pre-transition business combinations are not restated except for any specifically identified contingent-consideration adjustment.",
+                "SME-SECTION19-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
+            new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-24-government-grants", "IFRS for SMEs Section 24", true, "no-adjustment",
+                false, false, "Government-grant conditions and unfulfilled obligations assessed under the third edition.",
+                "SME-SECTION24-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
+            new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-28-employee-benefits", "IFRS for SMEs Section 28", true, "applied",
+                false, true, "Employee-benefit measurement and comparative disclosures reconciled.",
+                "SME-SECTION28-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
+            new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-30-foreign-currency", "IFRS for SMEs Section 30", true, "no-adjustment",
+                false, false, "Foreign-currency and hyperinflation transition impacts assessed; no additional opening adjustment identified.",
+                "SME-SECTION30-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
+            new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-35-transition", "IFRS for SMEs Section 35", true, "applied",
+                false, false, "Transition explanation and reconciliation disclosures are complete.",
+                "SME-SECTION35-TRANSITION-DISCLOSURE", true, Guid.NewGuid(), approvedAt),
+            new FirstTimeAdoptionRequirementAssessment("sme-third-edition-2026-consolidation-exception", "November 2026 Consolidation Exception amendment", true, "applied",
+                false, false, "The investment-entity-parent exception has been assessed and applied only where eligibility evidence is complete.",
+                "SME-CONSOLIDATION-EXCEPTION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
+            new FirstTimeAdoptionRequirementAssessment("sme-third-edition-disclosure-completeness", "IFRS for SMEs 2025 topic-specific disclosures", true, "applied",
+                false, false, "Topic-specific transition and comparative disclosure completeness has been reviewed.",
+                "SME-THIRD-EDITION-DISCLOSURE-COMPLETENESS", true, Guid.NewGuid(), approvedAt)
         };
     }
 
