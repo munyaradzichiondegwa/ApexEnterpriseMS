@@ -282,7 +282,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             {
                 new Ifrs18MainBusinessActivityDeclaration("providing-financing-to-customers", true,
                     new DateTime(2027, 1, 1), null, "MAIN-FINANCE-ACTIVITY-2027",
-                    "MAIN-FINANCE-ACTIVITY-APPROVAL", Guid.NewGuid(), new DateTime(2027, 1, 5))
+                    "MAIN-FINANCE-ACTIVITY-APPROVAL", Guid.NewGuid(), new DateTime(2027, 1, 1))
             }
         };
         var mainActivityResult = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), financingAsOperating);
