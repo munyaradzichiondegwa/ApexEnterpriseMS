@@ -892,10 +892,10 @@ namespace ApexERP.API.Controllers
                 return BadRequest(new { error = "The IFRS 9 simplified-approach provision matrix is available only for entities configured under IFRS; other frameworks require their own approved credit-loss method." });
             try
             {
-                var verifiedProfiles = await _db.TenantJurisdictions.AsNoTracking()
-                    .Where(x => x.CompanyId == CompanyId &&
-                        string.Equals(x.ConfigurationStatus, "Verified", StringComparison.OrdinalIgnoreCase))
-                    .ToListAsync(ct);
+                var entityProfiles = await _db.TenantJurisdictions.AsNoTracking()
+                    .Where(x => x.CompanyId == CompanyId).ToListAsync(ct);
+                var verifiedProfiles = entityProfiles.Where(x =>
+                    string.Equals(x.ConfigurationStatus, "Verified", StringComparison.OrdinalIgnoreCase)).ToArray();
                 var primaryProfiles = verifiedProfiles.Where(x => x.IsPrimary).ToArray();
                 if (primaryProfiles.Length != 1 ||
                     !string.Equals(primaryProfiles[0].CountryCode, request.JurisdictionCode, StringComparison.OrdinalIgnoreCase) ||
