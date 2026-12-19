@@ -858,3 +858,14 @@ Exact source head `210894d41e9fcc0a56e120b123643b53a230a243` passed [workflow 50
 
 ### Verification
 - These changes are committed on the PR #141 feature branch. Exact-head backend/PostgreSQL, frontend/browser and migration/hardening pipelines must pass before these increments are accepted. Independent accounting review and production release approval remain separate gates.
+## Cross-workstream engineering round — 19 December 2026
+
+The current Reporting & BI branch received a combined acceptance-remediation batch across tax, payroll, project and public-sector reporting:
+
+- Tax period acceptance now links the active AP return movement to its exact invoice journal reference and supplies a balanced posted journal fixture. The orphan AR tax-component regression now asserts the PostgreSQL same-company posted-invoice-journal guard rejects invalid source rows instead of attempting to persist an impossible orphan.
+- Payroll statutory bridge acceptance now seeds an immutable filing snapshot tied to the exact posted payroll run IDs, period, currency, employee count and component totals, with separate ZIMRA/NSSA submission and accepted acknowledgement evidence. The negative unfiled-snapshot case remains in the same test. Zero-liability periods are tested with a complete zero-value statutory return rather than bypassing filing evidence.
+- Project GL bridge acceptance now uses a completed project with an explicit end date before comparing lifetime budget and posted direct-project expenses.
+- Public-sector dimensional actuals now include only valid company-owned fund-centre, cost-centre and account attribution. Missing cost-centre dimensions are not silently counted as a comparable approved allocation; cross-company cost-centre references are rejected. Fiscal-year configuration is resolved against the authenticated company explicitly and missing configuration produces a controlled validation error.
+- IPSAS 24 budget comparison now states the missing/unmatched Fund Centre/cost-centre dimension reason directly in the comparability message.
+
+The previous exact-head run #50479984443 remains historical evidence only: 956/963 backend tests passed, with seven failures. The remediation commits are newer than that run. The GitHub Actions push trigger now includes this Reporting & BI branch so a new branch push can request a complete verification run. No current-head backend/PostgreSQL, migration, frontend or browser pass is claimed. PR #141 remains open and unmerged; do not merge or deploy until exact-head CI passes and all broader framework-engine, source-to-ledger, consolidated-note, management-analytics and production-release requirements are evidenced.
