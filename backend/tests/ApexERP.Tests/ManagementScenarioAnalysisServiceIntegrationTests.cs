@@ -125,6 +125,12 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
         Assert.Equal(750m, result.AverageMonthlyOperatingExpense);
         Assert.Equal(new DateTime(asOf.Year, asOf.Month, 1).AddMonths(1), result.ForecastStart);
         Assert.Equal(2, result.HorizonMonths);
+        Assert.Equal(3, result.MonthlyActuals.Count);
+        Assert.Equal(1000m, result.MonthlyActuals[0].Revenue);
+        Assert.Equal(600m, result.MonthlyActuals[0].OperatingExpense);
+        Assert.Equal(400m, result.MonthlyActuals[0].OperatingResult);
+        Assert.Equal(1200m, result.MonthlyActuals[2].Revenue);
+        Assert.Equal(700m, result.MonthlyActuals[2].OperatingExpense);
 
         var baseline = result.Scenarios.Single(x => x.Name == "Baseline");
         Assert.Equal(2533.34m, baseline.TotalProjectedRevenue);
