@@ -360,4 +360,64 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
         command.CommandText = sql;
         return Convert.ToInt64(await command.ExecuteScalarAsync());
     }
+
+    [PostgresFact]
+    public async Task Ifrs9_ecl_schedule_uses_only_posted_open_AR_subledger_exposures()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db);
+        await using (var seed = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            seed.ArInvoices.AddRange(
+                new ArInvoice
+                {
+                    CompanyId = f.CompanyA, InvoiceNo = "ECL-POSTED", CustomerId = f.CustomerA,
+                    InvoiceDate = new DateTime(2026, 10, 1), DueDate = new DateTime(2026, 11, 14),
+                    Currency = "USD", ExchangeRate = 1m, Subtotal = 200m, Total = 200m,
+                    Outstanding = 200m, Status = InvoiceStatus.Posted
+                },
+                new ArInvoice
+                {
+                    CompanyId = f.CompanyA, InvoiceNo = "ECL-DRAFT", CustomerId = f.CustomerA,
+                    InvoiceDate = new DateTime(2026, 10, 1), DueDate = new DateTime(2026, 11, 14),
+                    Currency = "USD", ExchangeRate = 1m, Subtotal = 500m, Total = 500m,
+                    Outstanding = 500m, Status = InvoiceStatus.Draft
+                },
+                new ArInvoice
+                {
+                    CompanyId = f.CompanyA, InvoiceNo = "ECL-CANCELLED", CustomerId = f.CustomerA,
+                    InvoiceDate = new DateTime(2026, 10, 1), DueDate = new DateTime(2026, 11, 14),
+                    Currency = "USD", ExchangeRate = 1m, Subtotal = 300m, Total = 300m,
+                    Outstanding = 300m, Status = InvoiceStatus.Cancelled
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(f.CompanyA, tenantId: f.TenantA);
+        var ar = new ArService(context, Gl(context));
+        var ap = new ApService(context, Gl(context));
+        var notes = new NotesToFinancialStatementsService(context, ar, ap);
+        var scenarios = new[]
+        {
+            new EclScenario("Base", 70m, new[]
+            {
+                new EclAgeingBand(0, 0, 1m), new EclAgeingBand(1, 30, 2m),
+                new EclAgeingBand(31, 60, 5m), new EclAgeingBand(61, int.MaxValue, 20m)
+            }),
+            new EclScenario("Downside", 30m, new[]
+            {
+                new EclAgeingBand(0, 0, 2m), new EclAgeingBand(1, 30, 4m),
+                new EclAgeingBand(31, 60, 10m), new EclAgeingBand(61, int.MaxValue, 30m)
+            })
+        };
+
+        var result = await notes.CalculateReceivableExpectedCreditLossAsync(
+            f.CompanyA, Guid.NewGuid(), new DateTime(2026, 12, 31), scenarios);
+
+        Assert.Equal(200m, result.GrossExposure);
+        Assert.Equal(10m, result.Scenarios[0].ExpectedLoss);
+        Assert.Equal(20m, result.Scenarios[1].ExpectedLoss);
+        Assert.Equal(13m, result.WeightedExpectedCreditLoss);
+    }
+
 }
