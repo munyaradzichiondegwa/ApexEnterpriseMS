@@ -604,14 +604,14 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             groupPackUrl + "&jurisdictionCode=ZW&frameworkCode=IFRS");
         Assert.Equal(HttpStatusCode.OK, frameworkAwarePackResponse.StatusCode);
         var frameworkAwareEnvelope = await frameworkAwarePackResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
-        var groupPolicyConsistency = frameworkAwareEnvelope.GetProperty("report")
+        var groupPackPolicyConsistency = frameworkAwareEnvelope.GetProperty("report")
             .GetProperty("accountingPolicyConsistency");
-        Assert.Equal(parentId, groupPolicyConsistency.GetProperty("rootCompanyId").GetGuid());
-        Assert.Equal("IFRS", groupPolicyConsistency.GetProperty("frameworkCode").GetString());
-        Assert.Equal("ZW", groupPolicyConsistency.GetProperty("jurisdictionCode").GetString());
-        Assert.Equal(2, groupPolicyConsistency.GetProperty("companyCount").GetInt32());
-        Assert.False(groupPolicyConsistency.GetProperty("policyConfigurationComplete").GetBoolean());
-        Assert.False(groupPolicyConsistency.GetProperty("policiesConsistent").GetBoolean());
+        Assert.Equal(parentId, groupPackPolicyConsistency.GetProperty("rootCompanyId").GetGuid());
+        Assert.Equal("IFRS", groupPackPolicyConsistency.GetProperty("frameworkCode").GetString());
+        Assert.Equal("ZW", groupPackPolicyConsistency.GetProperty("jurisdictionCode").GetString());
+        Assert.Equal(2, groupPackPolicyConsistency.GetProperty("companyCount").GetInt32());
+        Assert.False(groupPackPolicyConsistency.GetProperty("policyConfigurationComplete").GetBoolean());
+        Assert.False(groupPackPolicyConsistency.GetProperty("policiesConsistent").GetBoolean());
 
         var incompleteFrameworkContext = await client.GetAsync(
             groupPackUrl + "&jurisdictionCode=ZW");
