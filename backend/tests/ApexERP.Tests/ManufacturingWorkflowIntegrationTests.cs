@@ -144,8 +144,20 @@ public sealed class ManufacturingWorkflowIntegrationTests
         var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
         var actorId = Guid.NewGuid();
         var projectId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
 
         await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        ctx.Roles.Add(new Role
+        {
+            Id = roleId, CompanyId = scenario.CompanyId, Name = "Project Manager",
+            PermissionsJson = "[]"
+        });
+        ctx.Users.Add(new User
+        {
+            Id = actorId, CompanyId = scenario.CompanyId, RoleId = roleId,
+            Email = $"project-wip-{actorId:N}@example.test", PasswordHash = "test-hash",
+            FirstName = "Project", LastName = "Manager", IsActive = true
+        });
         ctx.Projects.Add(new Project
         {
             Id = projectId, CompanyId = scenario.CompanyId, ProjectNo = $"PRJ-WIP-{projectId:N}",
