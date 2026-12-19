@@ -288,7 +288,8 @@ public sealed class FrameworkAccountingRuleService
         if (request.ExecutableTreatmentCode != null)
         {
             if (!FrameworkAccountingTreatmentEngine.IsSupported(framework, topic, request.ExecutableTreatmentCode) &&
-                !FrameworkAccountingAdvancedEngine.IsSupported(framework, topic, request.ExecutableTreatmentCode))
+                !FrameworkAccountingAdvancedEngine.IsSupported(framework, topic, request.ExecutableTreatmentCode) &&
+                !FrameworkSourceScheduleEngine.IsSupported(framework, topic, request.ExecutableTreatmentCode))
                 throw new InvalidOperationException("The executable treatment code is not supported for this framework/topic. Select a registered framework-specific engine treatment.");
             if (string.IsNullOrWhiteSpace(request.TreatmentParametersJson))
                 throw new InvalidOperationException("Executable treatments require a valid treatment-parameter JSON object.");
@@ -297,6 +298,21 @@ public sealed class FrameworkAccountingRuleService
                 using var parameters = JsonDocument.Parse(request.TreatmentParametersJson);
                 if (parameters.RootElement.ValueKind != JsonValueKind.Object)
                     throw new InvalidOperationException("Treatment parameters must be a JSON object.");
+                if (FrameworkSourceScheduleEngine.IsSupported(framework, topic, request.ExecutableTreatmentCode))
+                {
+                    try
+                    {
+                        var eclParameters = JsonSerializer.Deserialize<EclPolicyTreatmentParameters>(
+                            request.TreatmentParametersJson, JsonOptions);
+                        if (eclParameters?.Scenarios == null)
+                            throw new InvalidOperationException("IFRS 9 ECL treatment parameters require a scenarios array.");
+                        FrameworkSourceScheduleEngine.ValidateEclPolicyScenarios(eclParameters.Scenarios);
+                    }
+                    catch (JsonException)
+                    {
+                        throw new InvalidOperationException("IFRS 9 ECL treatment parameters must contain a valid scenarios array.");
+                    }
+                }
                 if (topic is "first-time-adoption" or "third-edition-transition")
                 {
                     if (!parameters.RootElement.TryGetProperty("requiredTransitionRequirementCodes", out var transitionCodes) ||
@@ -453,7 +469,8 @@ public sealed class FrameworkAccountingRuleService
                 selected == null ? "Policy configuration required" :
                     selected.ExecutableTreatmentCode != null &&
                     (!FrameworkAccountingTreatmentEngine.IsSupported(normalizedFramework, requirement.Code, selected.ExecutableTreatmentCode) &&
-                     !FrameworkAccountingAdvancedEngine.IsSupported(normalizedFramework, requirement.Code, selected.ExecutableTreatmentCode))
+                     !FrameworkAccountingAdvancedEngine.IsSupported(normalizedFramework, requirement.Code, selected.ExecutableTreatmentCode) &&
+                     !FrameworkSourceScheduleEngine.IsSupported(normalizedFramework, requirement.Code, selected.ExecutableTreatmentCode))
                         ? "Policy configured — executable accounting treatment is not registered" :
                     selected.ExecutableTreatmentCode != null && !HasCompleteDisclosureTemplate(selected.DisclosureTemplateJson)
                         ? "Executable treatment configured — disclosure template incomplete"
@@ -466,7 +483,8 @@ public sealed class FrameworkAccountingRuleService
         bool HasExecutableRule(FrameworkRequirementCoverage requirement) =>
             requirement.EffectiveRule?.ExecutableTreatmentCode is { } code &&
             (FrameworkAccountingTreatmentEngine.IsSupported(normalizedFramework, requirement.TopicCode, code) ||
-             FrameworkAccountingAdvancedEngine.IsSupported(normalizedFramework, requirement.TopicCode, code));
+             FrameworkAccountingAdvancedEngine.IsSupported(normalizedFramework, requirement.TopicCode, code) ||
+             FrameworkSourceScheduleEngine.IsSupported(normalizedFramework, requirement.TopicCode, code));
         var presentationTopics = new HashSet<string>(StringComparer.Ordinal) { "presentation" };
         if (normalizedFramework == "IFRS") presentationTopics.Add("ifrs18-transition");
         if (normalizedFramework == "IPSAS_ACCRUAL") presentationTopics.Add("public-sector-statements");
