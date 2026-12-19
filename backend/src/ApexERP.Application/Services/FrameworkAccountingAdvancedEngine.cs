@@ -24,7 +24,9 @@ public sealed record FxAccountingInput(
     bool IsForeignOperation, decimal OpeningNetAssetsFunctional,
     decimal ClosingNetAssetsFunctional, decimal IncomeExpenseAtTransactionRates,
     decimal OwnerTransactionsAtTransactionRates, decimal OpeningCta, bool ExchangeabilityAssessmentComplete,
-    bool RateEstimationMethodApproved, string RateEvidenceReference);
+    bool RateEstimationMethodApproved, string RateEvidenceReference,
+    bool IsNetInvestmentInForeignOperation = false, bool ConsolidatedStatements = false,
+    bool UnderlyingFairValueGainRecognisedInOci = false);
 
 public sealed record HyperinflationIndexPoint(DateTime Date, decimal Index);
 public sealed record HyperinflationExposure(DateTime ExposureDate, decimal NetMonetaryPosition);
@@ -293,8 +295,9 @@ public static class FrameworkAccountingAdvancedEngine
         FrameworkAccountingPolicyRule rule, DateTime date, FxAccountingInput x)
     {
         ValidateCurrency(x.Currency); ValidateCurrency(x.FunctionalCurrency); ValidateCurrency(x.PresentationCurrency);
-        if (x.Currency == x.FunctionalCurrency || x.TransactionDateRate <= 0 || x.ClosingRate <= 0 || x.OpeningRate <= 0 ||
-            x.HistoricalRate <= 0 || x.FairValueDateRate <= 0 || x.ForeignCurrencyAmount < 0 ||
+        if (string.Equals(x.Currency, x.FunctionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+            x.TransactionDateRate <= 0 || x.ClosingRate <= 0 || x.OpeningRate <= 0 ||
+            x.HistoricalRate <= 0 || x.FairValueDateRate <= 0 ||
             string.IsNullOrWhiteSpace(x.RateEvidenceReference))
             throw new InvalidOperationException("Foreign-currency accounting requires distinct currencies, positive evidenced rates and non-negative source balances.");
         var item = x.ItemType.Trim().ToLowerInvariant();
@@ -305,14 +308,19 @@ public static class FrameworkAccountingAdvancedEngine
             throw new InvalidOperationException("IAS 21 requires an exchangeability assessment; where exchangeability is lacking, an approved estimated spot-rate method and disclosures are required.");
         if (!x.ExchangeabilityAssessmentComplete && !x.RateEstimationMethodApproved)
             throw new InvalidOperationException("A lack-of-exchangeability rate cannot be used without an approved estimation method.");
-        decimal amount, difference = 0, cta = 0;
+        decimal amount, difference = 0, cta = 0, oci = 0;
         string basis, presentation;
         if (item == "monetary")
         {
             amount = Math.Round(x.ForeignCurrencyAmount * x.ClosingRate, 2, MidpointRounding.AwayFromZero);
             difference = amount - x.FunctionalCarryingAmount;
-            basis = "Foreign-currency monetary item is retranslated at the closing rate; exchange difference is recognised in profit or loss except where a specific standard requires equity treatment.";
-            presentation = "Monetary asset or liability at closing rate; exchange gain/loss in profit or loss subject to applicable exception";
+            if (x.IsNetInvestmentInForeignOperation && x.ConsolidatedStatements)
+            {
+                oci = difference;
+                difference = 0m;
+            }
+            basis = "Foreign-currency monetary item is retranslated at the closing rate; exchange differences are recognised in profit or loss except for qualifying net-investment monetary items in consolidated financial statements, where the difference is recognised in OCI.";
+            presentation = oci != 0m ? "Exchange difference on qualifying net-investment monetary item in OCI/foreign currency translation reserve" : "Monetary asset or liability at closing rate; exchange gain/loss in profit or loss";
         }
         else if (item == "non-monetary-historical-cost")
         {
@@ -323,13 +331,15 @@ public static class FrameworkAccountingAdvancedEngine
         else if (item == "non-monetary-fair-value")
         {
             amount = Math.Round(x.FairValueAtMeasurementDate * x.FairValueDateRate, 2, MidpointRounding.AwayFromZero);
-            basis = "Non-monetary item measured at fair value uses the exchange rate at the date fair value was measured; related gain/loss follows the underlying fair-value recognition location.";
-            presentation = "Fair-value-measured non-monetary item at valuation-date exchange rate";
+            difference = amount - x.FunctionalCarryingAmount;
+            if (x.UnderlyingFairValueGainRecognisedInOci) { oci = difference; difference = 0m; }
+            basis = "Non-monetary item measured at fair value uses the exchange rate at the date fair value was measured; the exchange component follows the underlying fair-value gain or loss presentation.";
+            presentation = oci != 0m ? "Fair-value exchange component recognised in OCI with the underlying valuation" : "Fair-value-measured non-monetary item at valuation-date exchange rate";
         }
         else if (item == "foreign-operation")
         {
-            if (!x.IsForeignOperation || x.OpeningNetAssetsFunctional < 0 || x.ClosingNetAssetsFunctional < 0)
-                throw new InvalidOperationException("Foreign-operation translation requires a verified foreign-operation scope and non-negative net-asset source balances.");
+            if (!x.IsForeignOperation)
+                throw new InvalidOperationException("Foreign-operation translation requires a verified foreign-operation scope.");
             var closingTranslated = x.ClosingNetAssetsFunctional * x.ClosingRate;
             var openingTranslated = x.OpeningNetAssetsFunctional * x.OpeningRate;
             var ctaMovement = Math.Round(closingTranslated - openingTranslated -
@@ -353,7 +363,7 @@ public static class FrameworkAccountingAdvancedEngine
             recognitionBasis = basis, presentation
         };
         return Result(rule, date, true, item == "foreign-operation" ? 0m : difference, amount,
-            item == "foreign-operation" ? cta : 0m, item == "foreign-operation" ? difference : 0m,
+            item == "foreign-operation" ? cta : 0m, item == "foreign-operation" ? difference : oci,
             difference, true, presentation, disclosure, []);
     }
 
