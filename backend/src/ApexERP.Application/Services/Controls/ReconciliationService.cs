@@ -332,13 +332,70 @@ namespace ApexERP.Application.Services
                             journal.Reference != null && journal.Reference.StartsWith("PROJECT-LABOUR-") &&
                             line.ProjectId.HasValue
                         select new { journal.Id, journal.Reference, line.ProjectId }).ToListAsync(ct);
-                    var allocationJournalCounts = allocatedRows
-                        .GroupBy(x => $"{x.ProjectId!.Value:N}|{x.Reference}", StringComparer.Ordinal)
-                        .ToDictionary(group => group.Key, group => group.Select(x => x.Id).Distinct().Count(),
-                            StringComparer.Ordinal);
-                    var unallocatedTimesheets = approvedTimesheets.Count(x =>
-                        !allocationJournalCounts.TryGetValue($"{x.ProjectId:N}|PROJECT-LABOUR-{x.Id:N}", out var count) ||
-                        count != 1);
+                    var allocationReferences = approvedTimesheets
+                        .Select(x => $"PROJECT-LABOUR-{x.Id:N}").ToHashSet(StringComparer.Ordinal);
+                    var allocationJournals = allocationReferences.Count == 0
+                        ? new List<JournalEntry>()
+                        : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                            .Where(x => x.CompanyId == companyId && x.Reference != null &&
+                                allocationReferences.Contains(x.Reference))
+                            .ToListAsync(ct);
+                    var allocationJournalsByReference = allocationJournals
+                        .GroupBy(x => x.Reference!, StringComparer.Ordinal)
+                        .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
+                    var wipSetting = await _db.CompanySettings.AsNoTracking().FirstOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Key == "inventory.accounting.wipAccountId", ct);
+                    var configuredWipAccountId = wipSetting != null &&
+                        Guid.TryParse(wipSetting.Value, out var parsedWipAccountId)
+                        ? parsedWipAccountId : Guid.Empty;
+                    var configuredWipAccountValid = configuredWipAccountId != Guid.Empty &&
+                        await _db.GlAccounts.AsNoTracking().AnyAsync(x => x.CompanyId == companyId &&
+                            x.Id == configuredWipAccountId && x.IsActive && x.IsPostable &&
+                            x.Type == GlAccountType.Asset, ct);
+                    var unallocatedTimesheets = 0;
+                    var invalidAllocationJournals = 0;
+                    foreach (var timesheet in approvedTimesheets)
+                    {
+                        var reference = $"PROJECT-LABOUR-{timesheet.Id:N}";
+                        if (!allocationJournalsByReference.TryGetValue(reference, out var candidates) ||
+                            candidates.Count != 1)
+                        {
+                            unallocatedTimesheets++;
+                            continue;
+                        }
+
+                        var allocation = candidates[0];
+                        var lines = allocation.Lines.ToList();
+                        var wipDebits = lines.Where(line => line.GlAccountId == configuredWipAccountId &&
+                            line.Debit > 0m && line.Narrative ==
+                                "Capitalise approved project timesheet labour into WIP").ToList();
+                        var salaryCredits = lines.Where(line => line.Credit > 0m &&
+                            line.Narrative == "Project labour allocation - salary reclassification").ToList();
+                        var employerCredits = lines.Where(line => line.Credit > 0m &&
+                            line.Narrative == "Project labour allocation - employer contribution reclassification").ToList();
+                        var allocationDebit = lines.Sum(line => line.Debit);
+                        var allocationCredit = lines.Sum(line => line.Credit);
+                        var structurallyValid = configuredWipAccountValid &&
+                            allocation.Status == JournalStatus.Posted &&
+                            allocation.Source == JournalSource.Payroll &&
+                            allocation.EntryDate.Date == timesheet.Date.Date &&
+                            wipDebits.Count == 1 && wipDebits[0].ProjectId == timesheet.ProjectId &&
+                            wipDebits[0].Currency.Length > 0 && wipDebits[0].ExchangeRate > 0m &&
+                            salaryCredits.Count == 1 &&
+                            employerCredits.Count <= 1 &&
+                            salaryCredits.All(line => line.ProjectId == null) &&
+                            employerCredits.All(line => line.ProjectId == null) &&
+                            lines.All(line => string.Equals(line.Currency, wipDebits[0].Currency,
+                                StringComparison.OrdinalIgnoreCase) &&
+                                line.ExchangeRate == wipDebits[0].ExchangeRate) &&
+                            Math.Abs(allocationDebit - allocationCredit) <= Tolerance &&
+                            Math.Abs(wipDebits.Sum(line => line.Debit) -
+                                salaryCredits.Sum(line => line.Credit) -
+                                employerCredits.Sum(line => line.Credit)) <= Tolerance &&
+                            lines.All(line => line.Debit >= 0m && line.Credit >= 0m &&
+                                !(line.Debit > 0m && line.Credit > 0m));
+                        if (!structurallyValid) invalidAllocationJournals++;
+                    }
                     var unpostedProjectActivity = await (from line in _db.JournalLines.AsNoTracking()
                         join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
                         where line.ProjectId.HasValue && projects.Contains(line.ProjectId.Value) &&
@@ -372,12 +429,14 @@ namespace ApexERP.Application.Services
                     }
                     sub = projectLines.Sum(x => x.BaseDebit - x.BaseCredit);
                     gl = await GlDebitBalanceAsync(companyId, projectAccountIds, asOf, ct);
-                    hasBlockingExceptions = unallocatedTimesheets > 0 || unpostedProjectActivity ||
-                        invalidProjectAttribution || unreconciledWipWorkOrders > 0 ||
+                    hasBlockingExceptions = unallocatedTimesheets > 0 || invalidAllocationJournals > 0 ||
+                        unpostedProjectActivity || invalidProjectAttribution || unreconciledWipWorkOrders > 0 ||
                         (projects.Count > 0 && projectLines.Count == 0 && approvedTimesheets.Count > 0);
                     basis = "Direct project-attributed posted/reversed journal movements are compared with the complete same-company GL balances of the affected accounts. Unattributed/manual movements on shared project accounts remain visible as differences. Approved timesheets require their unique PROJECT-LABOUR allocation journal; draft/unposted project journals and invalid project references block reconciliation. WIP manufacturing balances are separately validated by the work-order WIP reconciliation service.";
                     if (unallocatedTimesheets > 0)
-                        basis += $" {unallocatedTimesheets} approved timesheet(s) have no posted project labour allocation journal.";
+                        basis += $" {unallocatedTimesheets} approved timesheet(s) do not resolve to exactly one original allocation journal.";
+                    if (invalidAllocationJournals > 0)
+                        basis += $" {invalidAllocationJournals} project labour allocation journal(s) fail the original posted payroll journal, WIP debit, project attribution, currency/rate, or balanced salary/NSSA reclassification checks.";
                     if (unpostedProjectActivity)
                         basis += " Unposted project-attributed journal activity exists.";
                     if (invalidProjectAttribution)
