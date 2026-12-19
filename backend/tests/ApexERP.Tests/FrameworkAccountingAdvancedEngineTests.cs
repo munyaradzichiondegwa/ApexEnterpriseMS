@@ -1521,7 +1521,12 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             TransitionDate = new DateTime(2025, 1, 1),
             ComparativePeriodStart = new DateTime(2025, 1, 1),
             ComparativePeriodEnd = new DateTime(2025, 12, 31),
-            DateOfInitialApplication = new DateTime(2026, 1, 1)
+            DateOfInitialApplication = new DateTime(2026, 1, 1),
+            RequirementAssessments = SmeThirdEditionTransitionAssessments(Guid.NewGuid(), Guid.NewGuid(),
+                new DateTime(2026, 12, 31), revenueRetrospective: false),
+            RevenueContractsInProgress = new[] { new SmeRevenueContractTransition("CUSTOMER-CONTRACT-2025-07",
+                new DateTime(2025, 7, 1), false, 300m, 300m, "IFRS-SME-2015-SECTION23",
+                "CONTRACT-REVENUE-ROLLFORWARD-2025", true) }
         };
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input));
