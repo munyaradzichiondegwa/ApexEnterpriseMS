@@ -457,6 +457,9 @@ namespace ApexERP.Application.Services
                 if (hasPayments || hasComponentSettlements || invoice.Outstanding != invoice.Total - invoice.WhtAmount)
                     throw new InvalidOperationException("An AP invoice cannot be reversed after any supplier payment or settlement-component allocation. Unwind the settlement through its own controlled workflow first.");
                 var actorId = userId ?? _db.CurrentUserId ?? throw new InvalidOperationException("An authenticated actor is required to reverse an AP invoice.");
+                if (invoice.PurchaseOrderId.HasValue)
+                    await ProcurementPaymentMilestoneGuard.EnsureInvoiceNotCertifiedForReversalAsync(
+                        _db, companyId, invoice.PurchaseOrderId.Value, invoice.Id, token);
                 var reversal = await _gl.ReverseAsync(companyId, invoice.JournalEntryId.Value, reversalDate,
                     $"AP invoice {invoice.InvoiceNo} reversal: {reason.Trim()}", token, actorId);
                 if (invoice.CommitmentId.HasValue)
