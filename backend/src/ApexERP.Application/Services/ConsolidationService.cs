@@ -760,8 +760,11 @@ namespace ApexERP.Application.Services
                 .Where(x => groupIds.Contains(x.FromCompanyId) && groupIds.Contains(x.ToCompanyId) &&
                     x.TransactionDate >= start && x.TransactionDate < endExclusive)
                 .OrderBy(x => x.TransactionDate).ThenBy(x => x.Id).ToListAsync(ct);
-            var journalIds = transactions.SelectMany(x => new[] { x.SourceJournalEntryId, x.MirrorJournalEntryId })
-                .Where(x => x.HasValue).Select(x => x.GetValueOrDefault()).Distinct().ToList();
+            var journalLinkCounts = transactions
+                .SelectMany(x => new[] { x.SourceJournalEntryId, x.MirrorJournalEntryId })
+                .Where(x => x.HasValue).Select(x => x.GetValueOrDefault())
+                .GroupBy(x => x).ToDictionary(grouping => grouping.Key, grouping => grouping.Count());
+            var journalIds = journalLinkCounts.Keys.ToList();
             var headers = journalIds.Count == 0
                 ? new Dictionary<Guid, (Guid CompanyId, JournalStatus Status)>()
                 : await _db.JournalEntries.IgnoreQueryFilters().Where(x => journalIds.Contains(x.Id))
@@ -781,6 +784,14 @@ namespace ApexERP.Application.Services
 
                 var sourceId = transaction.SourceJournalEntryId.Value;
                 var mirrorId = transaction.MirrorJournalEntryId.Value;
+                if (journalLinkCounts.GetValueOrDefault(sourceId) != 1 ||
+                    journalLinkCounts.GetValueOrDefault(mirrorId) != 1)
+                {
+                    exceptions.Add(new ConsolidatedProfitLossException(transaction.FromCompanyId,
+                        transaction.ToCompanyId, transaction.Id, transaction.Amount, 0m, transaction.Amount,
+                        "A source or mirror journal is linked by more than one intercompany transaction; duplicate journal ownership blocks P&L elimination."));
+                    continue;
+                }
                 var sourceValid = headers.TryGetValue(sourceId, out var sourceHeader) &&
                     sourceHeader.CompanyId == transaction.FromCompanyId &&
                     sourceHeader.Status is JournalStatus.Posted or JournalStatus.Reversed;
