@@ -67,7 +67,21 @@ public sealed record FrameworkAccountingEngineInput(
     decimal? EmployeeBenefitAssetCeiling = null,
     decimal EmployeeBenefitDiscountRate = 0m,
     string? EmployeeBenefitActuarialValuationReference = null,
-    DateTime? EmployeeBenefitActuarialValuationDate = null);
+    DateTime? EmployeeBenefitActuarialValuationDate = null,
+    string? EmployeeBenefitActuarialValuationMethod = null,
+    string? EmployeeBenefitActuaryName = null,
+    string? EmployeeBenefitActuaryCredential = null,
+    string? EmployeeBenefitMortalityAssumptionReference = null,
+    decimal? EmployeeBenefitSalaryGrowthRate = null,
+    decimal? EmployeeBenefitInflationRate = null,
+    decimal? EmployeeBenefitCurrentPortion = null,
+    decimal? EmployeeBenefitNonCurrentPortion = null,
+    decimal? EmployeeBenefitSensitivityObligationIncrease1Pct = null,
+    decimal? EmployeeBenefitSensitivityObligationDecrease1Pct = null,
+    bool EmployeeBenefitTerminationOfferIrrevocable = false,
+    bool EmployeeBenefitTerminationRestructuringRecognised = false,
+    decimal? EmployeeBenefitTerminationAmount = null,
+    int? EmployeeBenefitTerminationSettlementMonths = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -92,7 +106,8 @@ public sealed record FrameworkAccountingExecutionResult(
     decimal ContractLiability = 0m,
     decimal RightOfUseAsset = 0m,
     decimal LeaseLiability = 0m,
-    decimal LeaseInterestExpense = 0m);
+    decimal LeaseInterestExpense = 0m,
+    decimal OtherComprehensiveIncome = 0m);
 
 /// <summary>
 /// Deterministic first-slice framework engine. Only the explicit framework/topic treatment
@@ -222,6 +237,7 @@ public static class FrameworkAccountingTreatmentEngine
         var rightOfUseAsset = 0m;
         var leaseLiability = 0m;
         var leaseInterestExpense = 0m;
+        var otherComprehensiveIncome = 0m;
         var presentation = string.Empty;
         object disclosure;
 
@@ -578,7 +594,27 @@ public static class FrameworkAccountingTreatmentEngine
                     policyVersion = rule.Version
                 };
             }
-            else if (category == "defined-benefit")
+            else if (category == "termination")
+            {
+                if ((!input.EmployeeBenefitTerminationOfferIrrevocable && !input.EmployeeBenefitTerminationRestructuringRecognised) ||
+                    !input.EmployeeBenefitTerminationAmount.HasValue || input.EmployeeBenefitTerminationAmount.Value < 0m ||
+                    !input.EmployeeBenefitTerminationSettlementMonths.HasValue || input.EmployeeBenefitTerminationSettlementMonths.Value < 0)
+                    throw new InvalidOperationException("Termination benefits require an irrevocable offer or recognised restructuring, a supported settlement estimate and settlement timing.");
+                recognised = true;
+                recognisedAmount = Math.Round(input.EmployeeBenefitTerminationAmount.Value, scale, MidpointRounding.AwayFromZero);
+                carryingAmount = recognisedAmount;
+                presentation = input.EmployeeBenefitTerminationSettlementMonths.Value <= 12
+                    ? "Current termination-benefit expense and payable" : "Non-current termination-benefit expense and payable";
+                recognitionBasis = "Recognise termination benefits at the earlier of the date the entity can no longer withdraw the offer and the date it recognises a related restructuring cost."; 
+                disclosure = new { topic = "employee-benefits", category,
+                    terminationOfferIrrevocable = input.EmployeeBenefitTerminationOfferIrrevocable,
+                    restructuringRecognised = input.EmployeeBenefitTerminationRestructuringRecognised,
+                    terminationBenefitAmount = recognisedAmount,
+                    settlementMonths = input.EmployeeBenefitTerminationSettlementMonths,
+                    recognitionBasis, presentation, policyReference = rule.StandardReference,
+                    policyEdition = rule.StandardEdition, policyVersion = rule.Version };
+            }
+            else if (category is "defined-benefit" or "other-long-term")
             {
                 if (string.IsNullOrWhiteSpace(input.EmployeeBenefitActuarialValuationReference) ||
                     !input.EmployeeBenefitActuarialValuationDate.HasValue ||
@@ -588,12 +624,26 @@ public static class FrameworkAccountingTreatmentEngine
                     input.EmployeeBenefitDefinedBenefitObligation.Value < 0m ||
                     input.EmployeeBenefitPlanAssets.Value < 0m ||
                     !input.EmployeeBenefitCurrentServiceCost.HasValue ||
-                    input.EmployeeBenefitCurrentServiceCost.Value < 0m)
-                    throw new InvalidOperationException("Defined-benefit accounting requires a dated actuarial valuation reference, non-negative present value of the obligation and fair value of plan assets, and current service cost.");
+                    input.EmployeeBenefitCurrentServiceCost.Value < 0m ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitActuarialValuationMethod) ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitActuaryName) ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitActuaryCredential) ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitMortalityAssumptionReference) ||
+                    !input.EmployeeBenefitCurrentPortion.HasValue || !input.EmployeeBenefitNonCurrentPortion.HasValue ||
+                    !input.EmployeeBenefitSensitivityObligationIncrease1Pct.HasValue ||
+                    !input.EmployeeBenefitSensitivityObligationDecrease1Pct.HasValue)
+                    throw new InvalidOperationException("Defined-benefit accounting requires a dated actuarial valuation, named and credentialled actuary, method, mortality assumptions, obligation and plan assets, current/non-current settlement split, sensitivity analysis and current service cost.");
                 if (input.EmployeeBenefitDiscountRate <= 0m)
                     throw new InvalidOperationException("Defined-benefit actuarial valuation requires a positive discount rate supported by the actuarial report.");
+                var expectedMethod = rule.FrameworkCode == "US_GAAP" ? "projected-benefit-obligation" : "projected-unit-credit";
+                if (!string.Equals(input.EmployeeBenefitActuarialValuationMethod, expectedMethod, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"The selected framework requires the approved actuarial method {expectedMethod}.");
 
                 var netPosition = input.EmployeeBenefitDefinedBenefitObligation.Value - input.EmployeeBenefitPlanAssets.Value;
+                if (Math.Round(input.EmployeeBenefitCurrentPortion.Value + input.EmployeeBenefitNonCurrentPortion.Value, scale) != Math.Round(netPosition, scale))
+                    throw new InvalidOperationException("Current and non-current employee-benefit portions must reconcile exactly to the net defined-benefit position.");
+                if (input.EmployeeBenefitSensitivityObligationIncrease1Pct.Value < 0m || input.EmployeeBenefitSensitivityObligationDecrease1Pct.Value < 0m)
+                    throw new InvalidOperationException("Actuarial sensitivity amounts cannot be negative.");
                 decimal periodExpense;
                 decimal remeasurement;
                 if (rule.FrameworkCode == "US_GAAP")
@@ -630,21 +680,31 @@ public static class FrameworkAccountingTreatmentEngine
                 if (netPosition < 0m && (!assetCeiling.HasValue || assetCeiling.Value < 0m))
                     throw new InvalidOperationException("A defined-benefit surplus requires an evidenced asset-ceiling assessment; an unbounded net asset is not recognised.");
                 var recognisedPosition = netPosition < 0m ? -Math.Min(-netPosition, assetCeiling!.Value) : netPosition;
+                var remeasurementPresentation = ReadRemeasurementPresentation(rule.TreatmentParametersJson, rule.FrameworkCode);
+                if (category == "other-long-term" || remeasurementPresentation == "profit-or-loss")
+                    periodExpense += remeasurement;
+                else
+                    otherComprehensiveIncome = remeasurement;
                 recognised = true;
                 recognisedAmount = Math.Round(periodExpense, scale, MidpointRounding.AwayFromZero);
                 carryingAmount = Math.Round(recognisedPosition, scale, MidpointRounding.AwayFromZero);
                 presentation = recognisedPosition >= 0m
-                    ? "Employee-benefit liability — current/non-current split requires settlement schedule"
-                    : "Net defined-benefit asset subject to the asset ceiling";
+                    ? $"Employee-benefit liability — current {input.EmployeeBenefitCurrentPortion.Value}; non-current {input.EmployeeBenefitNonCurrentPortion.Value}"
+                    : $"Net defined-benefit asset subject to the asset ceiling — current {input.EmployeeBenefitCurrentPortion.Value}; non-current {input.EmployeeBenefitNonCurrentPortion.Value}";
                 disclosure = new
                 {
                     topic = "employee-benefits", category,
                     currency = input.Currency.Trim().ToUpperInvariant(),
                     actuarialValuation = new { reference = input.EmployeeBenefitActuarialValuationReference,
-                        valuationDate = input.EmployeeBenefitActuarialValuationDate, discountRate = input.EmployeeBenefitDiscountRate },
+                        valuationDate = input.EmployeeBenefitActuarialValuationDate, discountRate = input.EmployeeBenefitDiscountRate,
+                        method = input.EmployeeBenefitActuarialValuationMethod, actuary = input.EmployeeBenefitActuaryName,
+                        credential = input.EmployeeBenefitActuaryCredential, mortalityAssumptions = input.EmployeeBenefitMortalityAssumptionReference,
+                        salaryGrowthRate = input.EmployeeBenefitSalaryGrowthRate, inflationRate = input.EmployeeBenefitInflationRate },
                     fundedStatus = new { definedBenefitObligation = input.EmployeeBenefitDefinedBenefitObligation,
                         fairValueOfPlanAssets = input.EmployeeBenefitPlanAssets, netPosition, assetCeiling,
-                        recognisedNetPosition = recognisedPosition },
+                        recognisedNetPosition = recognisedPosition,
+                        currentPortion = input.EmployeeBenefitCurrentPortion,
+                        nonCurrentPortion = input.EmployeeBenefitNonCurrentPortion },
                     periodCost = new { serviceCost = input.EmployeeBenefitCurrentServiceCost,
                         pastServiceCost = input.EmployeeBenefitPastServiceCost, netInterest = input.EmployeeBenefitNetInterest,
                         interestCost = input.EmployeeBenefitInterestCost,
@@ -653,7 +713,10 @@ public static class FrameworkAccountingTreatmentEngine
                         actuarialGainLossAmortisation = input.EmployeeBenefitActuarialGainLossAmortisation,
                         expenseRecognised = recognisedAmount },
                     remeasurement = new { amount = remeasurement, framework = rule.FrameworkCode,
-                        classificationRequiresApprovedPolicyMapping = true },
+                        presentation = category == "other-long-term" ? "profit-or-loss" : remeasurementPresentation,
+                        recognisedInOtherComprehensiveIncome = otherComprehensiveIncome },
+                    sensitivity = new { obligationIncreaseOnePercent = input.EmployeeBenefitSensitivityObligationIncrease1Pct,
+                        obligationDecreaseOnePercent = input.EmployeeBenefitSensitivityObligationDecrease1Pct },
                     recognitionBasis, presentation,
                     policyReference = rule.StandardReference, policyEdition = rule.StandardEdition,
                     policyVersion = rule.Version
@@ -725,7 +788,19 @@ public static class FrameworkAccountingTreatmentEngine
             JsonSerializer.Serialize(disclosure, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
             "Executable calculation for this explicitly mapped topic only. It is not a complete framework engine, statutory compliance opinion or independent accounting certification.",
             recognisedAmount, contractAsset, contractLiability,
-            rightOfUseAsset, leaseLiability, leaseInterestExpense);
+            rightOfUseAsset, leaseLiability, leaseInterestExpense, otherComprehensiveIncome);
+    }
+
+    private static string ReadRemeasurementPresentation(string? parametersJson, string framework)
+    {
+        var defaultPresentation = framework is "IFRS" or "IPSAS_ACCRUAL" or "US_GAAP" ? "oci" : "profit-or-loss";
+        if (string.IsNullOrWhiteSpace(parametersJson)) return defaultPresentation;
+        using var document = JsonDocument.Parse(parametersJson);
+        if (!document.RootElement.TryGetProperty("remeasurementPresentation", out var value)) return defaultPresentation;
+        var selected = value.GetString()?.Trim().ToLowerInvariant();
+        return selected is "oci" or "profit-or-loss"
+            ? selected
+            : throw new InvalidOperationException("remeasurementPresentation must be oci or profit-or-loss.");
     }
 
     private static decimal LeaseLiabilityAfterMonths(decimal openingLiability, decimal monthlyPayment,
