@@ -1979,3 +1979,9 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 ### Unified management dashboard budget scopes — implementation; positive data acceptance pending — 19 December 2026
 - Removed the artificial one-scope-only restriction. Public-sector, grant and project approved budgets can be requested together but remain independent report objects and are never summed across unlike scopes.
 - Added authenticated API validation coverage proving multiple selectors are accepted; the current fixture deliberately exercises invalid IDs and confirms service-level conflict rather than request rejection. Add a positive multi-scope fixture with valid approved budgets before marking this complete.
+
+### Reporting engineering continuation — 19 December 2026
+- AP/AR reconciliation now applies effective reversal dates to invoice, settlement and AR credit-note populations; added PostgreSQL before/after settlement reversal acceptance. The fixture was corrected after a test failure caused by querying unsaved seed entities.
+- Group segment note extraction now surfaces unassigned and cross-company cost-centre lines as exceptions instead of silently dropping them.
+- Management actuals now expose journal-source amounts and counts at account and monthly levels, with reconciliation assertions against the account totals.
+- Exact-head verification remains required. Previous backend run failed one new fixture test (986 passed); frontend and migration jobs passed on that earlier head. No merge or deployment authorized by this evidence. Framework disclosure completeness, remaining bridge evidence, consolidated policy and approved-budget integration remain open.
