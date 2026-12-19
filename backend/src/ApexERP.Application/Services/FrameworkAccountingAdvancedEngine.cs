@@ -211,7 +211,10 @@ public sealed record IpsasCashBasisStatementPackInput(
     bool ThirdPartyPaymentDisclosureComplete, bool ExternalAssistanceDisclosureComplete,
     bool ControlledEntitiesDisclosureComplete, bool AccountingPoliciesDisclosureComplete,
     string SourceFingerprint, string ApprovalReference, Guid PreparedBy, Guid ReviewedBy, Guid ApprovedBy,
-    IReadOnlyList<FrameworkDisclosureEvidence>? DisclosureEvidence = null);
+    IReadOnlyList<FrameworkDisclosureEvidence>? DisclosureEvidence = null,
+    DateTime ComparativePeriodStart = default, DateTime ComparativePeriodEnd = default,
+    IReadOnlyList<ComparativeStatementLineInput>? ComparativeLines = null,
+    string? ComparativeSourceFingerprint = null);
 
 public sealed record FrameworkAdvancedAccountingResult(
     string FrameworkCode, string TopicCode, string TreatmentCode, DateTime AsOfDate,
@@ -1067,7 +1070,8 @@ public static class FrameworkAccountingAdvancedEngine
         if (lines.Count == 0 || lines.GroupBy(line => new { line.StatementCode, line.LineCode })
                 .Any(group => group.Count() > 1) ||
             lines.Any(line => !line.MappingApproved || !line.SourceReconciled ||
-                string.IsNullOrWhiteSpace(line.SourceFingerprint) || line.Amount < 0m))
+                string.IsNullOrWhiteSpace(line.SourceFingerprint) ||
+                (line.Amount < 0m && line.LineCode != "NET_CASH_MOVEMENT")))
             exceptions.Add("Cash-basis statement lines must be unique, approved, source-reconciled and fingerprinted; negative cash flow line amounts must be classified separately.");
         decimal? MappedAmount(string statementCode, string lineCode) =>
             lines.SingleOrDefault(line => line.StatementCode == statementCode && line.LineCode == lineCode)?.Amount;
@@ -1086,6 +1090,30 @@ public static class FrameworkAccountingAdvancedEngine
         RequireLine(statementCode, "CASH_PAYMENTS", x.CashPayments);
         RequireLine(statementCode, "NET_CASH_MOVEMENT", x.CashReceipts - x.CashPayments);
         RequireLine(statementCode, "CLOSING_CASH_BALANCE", x.ClosingCash);
+        RequireLine(statementCode, "NET_CASH_MOVEMENT", x.CashReceipts - x.CashPayments);
+        var comparativeLines = x.ComparativeLines ?? Array.Empty<ComparativeStatementLineInput>();
+        if (x.ComparativePeriodStart.Date != x.PeriodStart.Date.AddYears(-1) ||
+            x.ComparativePeriodEnd.Date != x.PeriodEnd.Date.AddYears(-1) ||
+            string.IsNullOrWhiteSpace(x.ComparativeSourceFingerprint) || comparativeLines.Count == 0 ||
+            comparativeLines.GroupBy(line => new { line.StatementCode, line.LineCode }).Any(group => group.Count() > 1) ||
+            comparativeLines.Any(line => !line.MappingApproved || !line.SourceReconciled ||
+                string.IsNullOrWhiteSpace(line.SourceFingerprint) ||
+                (line.Amount < 0m && line.LineCode != "NET_CASH_MOVEMENT")))
+            exceptions.Add("Cash-basis statements require the immediately preceding annual comparative period and a complete, reconciled comparative statement line population.");
+        decimal? ComparativeAmount(string lineCode) =>
+            comparativeLines.SingleOrDefault(line => line.StatementCode == statementCode && line.LineCode == lineCode)?.Amount;
+        var comparativeOpening = ComparativeAmount("OPENING_CASH_BALANCE");
+        var comparativeReceipts = ComparativeAmount("CASH_RECEIPTS");
+        var comparativePayments = ComparativeAmount("CASH_PAYMENTS");
+        var comparativeClosing = ComparativeAmount("CLOSING_CASH_BALANCE");
+        var comparativeMovement = ComparativeAmount("NET_CASH_MOVEMENT");
+        if (!comparativeOpening.HasValue || !comparativeReceipts.HasValue || !comparativePayments.HasValue ||
+            !comparativeClosing.HasValue || !comparativeMovement.HasValue ||
+            Math.Round(comparativeOpening.Value + comparativeReceipts.Value - comparativePayments.Value, 2,
+                MidpointRounding.AwayFromZero) != Math.Round(comparativeClosing.Value, 2, MidpointRounding.AwayFromZero) ||
+            Math.Round(comparativeReceipts.Value - comparativePayments.Value, 2, MidpointRounding.AwayFromZero) !=
+                Math.Round(comparativeMovement.Value, 2, MidpointRounding.AwayFromZero))
+            exceptions.Add("Comparative cash receipts and payments do not reconcile to the comparative opening and closing cash balances.");
 
         var thirdParty = x.ThirdPartyPayments ?? Array.Empty<IpsasCashBasisThirdPartyPaymentLine>();
         if (!x.ThirdPartyPaymentDisclosureComplete ||
@@ -1159,7 +1187,9 @@ public static class FrameworkAccountingAdvancedEngine
             var item = evidence.SingleOrDefault(value => value.DisclosureCode == code);
             if (item == null) continue;
             var notApplicable = item.Status == "not-applicable";
-            if ((!notApplicable && item.Status != "prepared") || string.IsNullOrWhiteSpace(item.EvidenceReference) ||
+            if ((!notApplicable && item.Status != "prepared") ||
+                (notApplicable && (code == "cash-basis-accounting-policies" || code == "cash-basis-cash-balances")) ||
+                string.IsNullOrWhiteSpace(item.EvidenceReference) ||
                 string.IsNullOrWhiteSpace(item.Rationale) || item.PreparedBy == Guid.Empty ||
                 item.ReviewedBy == Guid.Empty || item.PreparedBy == item.ReviewedBy ||
                 item.PreparedAt == default || item.ReviewedAt < item.PreparedAt ||
@@ -1183,6 +1213,8 @@ public static class FrameworkAccountingAdvancedEngine
             closingCash = x.ClosingCash, cashReconciliationEvidenceReference = x.CashReconciliationEvidenceReference,
             thirdPartyPayments = thirdParty, externalAssistance = assistance, controlledEntities = controlled,
             budgetComparison = new { x.BudgetComparisonRequired, lines = budget },
+            comparativePeriodStart = x.ComparativePeriodStart, comparativePeriodEnd = x.ComparativePeriodEnd,
+            comparativeLines, comparativeSourceFingerprint = x.ComparativeSourceFingerprint,
             disclosures = evidence
         });
         return Result(rule, date, true, x.CashReceipts - x.CashPayments, x.ClosingCash,
