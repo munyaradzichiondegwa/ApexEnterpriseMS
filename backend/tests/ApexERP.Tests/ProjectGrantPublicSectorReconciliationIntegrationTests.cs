@@ -24,6 +24,8 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         var grantId = Guid.NewGuid();
         var donorId = Guid.NewGuid();
         var fundCentreId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
         var taggedJournalId = Guid.NewGuid();
         var adjustmentJournalId = Guid.NewGuid();
         var foreignJournalId = Guid.NewGuid();
@@ -44,11 +46,13 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = accountOne, CompanyId = companyOne, Code = "5100", Name = "Project and grant expenditure", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
                 new GlAccount { Id = accountTwo, CompanyId = companyTwo, Code = "5100", Name = "Other tenant expenditure", Type = GlAccountType.Expense, Currency = "USD", IsActive = true });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyOne, Name = "Project Manager", PermissionsJson = "[]" });
+            seed.Users.Add(new User { Id = managerId, CompanyId = companyOne, RoleId = roleId, Email = "project.manager@example.test", PasswordHash = "test-hash", FirstName = "Project", LastName = "Manager", IsActive = true });
             seed.Customers.Add(new Customer { Id = donorId, CompanyId = companyOne, Code = "DONOR-01", Name = "Grant donor", Currency = "USD", IsActive = true });
             seed.Projects.Add(new Project
             {
                 Id = projectId, CompanyId = companyOne, ProjectNo = "PRJ-01", Name = "Project one",
-                ManagerId = Guid.NewGuid(), StartDate = new DateTime(2026, 1, 1), Budget = 1000m,
+                ManagerId = managerId, StartDate = new DateTime(2026, 1, 1), Budget = 1000m,
                 Status = ProjectStatus.Active
             });
             seed.Grants.Add(new Grant
