@@ -1010,7 +1010,13 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 horizonMonths = 2,
                 scenarios = new[] { new { name = "Base", monthlyRevenueGrowthPercent = 0m, monthlyExpenseGrowthPercent = 0m } }
             });
-        Assert.Equal(HttpStatusCode.BadRequest, dashboardConflictingBudgetScopes.StatusCode);
+        // Multiple independent approved scopes are accepted by the dashboard validator;
+        // this fixture intentionally uses unknown IDs, so the service returns a scoped conflict
+        // rather than the former "select at most one" request-validation error.
+        Assert.Equal(HttpStatusCode.Conflict, dashboardConflictingBudgetScopes.StatusCode);
+        var budgetScopeError = await dashboardConflictingBudgetScopes.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("Select at most one approved budget scope", budgetScopeError,
+            StringComparison.OrdinalIgnoreCase);
 
         var dashboardInvalidBudgetYear = await client.PostAsJsonAsync(
             "/api/v1/reports/management-dashboard?from=2026-01-01&to=2026-01-31&compareFrom=2025-01-01&compareTo=2025-01-31&publicSectorFinancialYear=1800",
