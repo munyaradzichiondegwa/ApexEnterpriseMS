@@ -2012,3 +2012,9 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Corrected the consolidated comparative net-profit movement fixture to use signed current-minus-comparative movement. Expanded management scenario PostgreSQL fixture to verify draft, year-end, out-of-period and cross-company journals are excluded.
 - Tax reconciliation credit-note VAT lifecycle acceptance covers exact source journals, manual-offset exceptions, exact reversal evidence and historical as-of behavior.
 - Exact-head backend/PostgreSQL, frontend/browser and migration/hardening CI is pending. Remaining: cross-jurisdiction policy harmonisation and exception approval, source-derived framework disclosure schedules, approved-budget-integrated dimensional scenario projections, and independent accounting review.
+
+
+### Reporting & BI follow-on engineering — 20 December 2026
+- Framework disclosure template validation now rejects non-string field definitions and duplicate required statement/disclosure codes as explicit acceptance exceptions; malformed JSON structures no longer escape as runtime parsing errors.
+- Group disclosure applicability is filtered by the selected framework (IFRS, IFRS for SMEs, US GAAP, IPSAS accrual or IPSAS cash basis), while generic entity/group disclosures remain. PostgreSQL API acceptance now exercises the framework-specific sets across all four framework families and both IPSAS bases.
+- Verification remains pending for the latest branch head. These additions do not close framework source-derived disclosure schedules, cross-jurisdiction accounting-policy governance, source-to-ledger lifecycle acceptance, or approved-budget-constrained scenario planning.
