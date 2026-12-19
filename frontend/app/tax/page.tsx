@@ -50,6 +50,7 @@ export default function TaxPage() {
             <div><div className="text-slate-400">Input VAT</div><div className="text-lg font-semibold">{vatReturn.inputVat.toFixed(2)}</div></div>
             <div><div className="text-slate-400">Net Payable</div><div className="text-lg font-semibold">{vatReturn.netVatPayable.toFixed(2)}</div></div>
           </div>
+          {vatReturn.exceptions?.length > 0 && <div className="mt-4 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"><strong>Source evidence exceptions</strong><ul className="mt-2 list-disc pl-5">{vatReturn.exceptions.map((item: string, idx: number) => <li key={idx}>{item}</li>)}</ul></div>}
         </div>
       )}
 
