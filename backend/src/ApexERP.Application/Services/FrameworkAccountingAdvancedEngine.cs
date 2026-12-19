@@ -68,6 +68,11 @@ public sealed record FirstTimeAdoptionInput(
     string SourceFingerprint, string ApprovalReference,
     Guid PreparedBy, Guid ReviewedBy, Guid ApprovedBy);
 
+public sealed record AccountingPolicyElection(
+    string ElectionCode, string SelectedOption, IReadOnlyList<string> PermittedOptions,
+    DateTime EffectiveFrom, string AuthorityReference, string EvidenceReference,
+    Guid ApprovedBy, DateTime ApprovedAt, bool ConsistentlyApplied);
+
 public sealed record AccountingPolicyTransitionInput(
     string ChangeType, string Reason, bool RequiredByNewStandard, bool MoreReliableAndRelevant,
     bool RetrospectiveApplicationPracticable, bool FirstTimeAdoption,
@@ -75,7 +80,8 @@ public sealed record AccountingPolicyTransitionInput(
     decimal ComparativeProfitOrLossAsReported, decimal ComparativeProfitOrLossRestated,
     decimal CurrentProfitOrLossUnderOldPolicy, decimal CurrentProfitOrLossUnderNewPolicy,
     string PreviousPolicyReference, string NewPolicyReference,
-    DateTime EffectiveDate, string EvidenceReference, Guid PreparedBy, Guid ReviewedBy, Guid ApprovedBy);
+    DateTime EffectiveDate, string EvidenceReference, Guid PreparedBy, Guid ReviewedBy, Guid ApprovedBy,
+    IReadOnlyList<AccountingPolicyElection>? PolicyElections = null);
 
 public sealed record Ifrs18TransitionLine(
     string AccountCode, string AccountName, string PreviousCategory, string Ifrs18Category,
@@ -588,6 +594,16 @@ public static class FrameworkAccountingAdvancedEngine
             throw new InvalidOperationException("Transition type must be change-policy, change-estimate, prior-period-error or first-time-adoption.");
         if (type == "change-policy" && !x.RequiredByNewStandard && !x.MoreReliableAndRelevant)
             throw new InvalidOperationException("A voluntary accounting-policy change must provide more reliable and relevant information.");
+        var elections = x.PolicyElections ?? Array.Empty<AccountingPolicyElection>();
+        if (elections.GroupBy(e => e.ElectionCode, StringComparer.Ordinal).Any(g => g.Count() > 1) ||
+            elections.Any(e => string.IsNullOrWhiteSpace(e.ElectionCode) ||
+                string.IsNullOrWhiteSpace(e.SelectedOption) || e.PermittedOptions.Count == 0 ||
+                !e.PermittedOptions.Contains(e.SelectedOption, StringComparer.Ordinal) ||
+                e.EffectiveFrom.Date > date.Date || string.IsNullOrWhiteSpace(e.AuthorityReference) ||
+                string.IsNullOrWhiteSpace(e.EvidenceReference) || e.ApprovedBy == Guid.Empty ||
+                e.ApprovedBy == x.PreparedBy || e.ApprovedBy == x.ReviewedBy ||
+                e.ApprovedAt == default || !e.ConsistentlyApplied))
+            throw new InvalidOperationException("Accounting-policy elections require a unique code, permitted selected option, effective date, authoritative reference, evidence, independent approval and consistent application.");
         if (!x.RetrospectiveApplicationPracticable && !x.FirstTimeAdoption)
             throw new InvalidOperationException("Retrospective application is impracticable; the engine requires the earliest practicable date and evidence rather than inventing an opening adjustment.");
         var openingAdjustment = x.OpeningEquityAfter - x.OpeningEquityBefore;
