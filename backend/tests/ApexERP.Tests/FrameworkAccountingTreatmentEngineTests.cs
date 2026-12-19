@@ -509,6 +509,11 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitSettlementEvidenceReference = "PLAN-SETTLEMENT-APPROVAL",
             EmployeeBenefitObligationSettlementMovement = -10m,
             EmployeeBenefitObligationSettlementEvidenceReference = "DBO-SETTLEMENT-ROLLFORWARD",
+            EmployeeBenefitNetPositionMovements = new[]
+            {
+                new EmployeeBenefitNetPositionMovement(new DateTime(2026, 12, 31), 0m, 0m, 0m,
+                    "SETTLEMENT-MOVEMENT-2026-12", -10m, 0m)
+            },
             EmployeeBenefitCurtailmentOccurred = true,
             EmployeeBenefitCurtailmentGainLoss = -5m,
             EmployeeBenefitCurtailmentEvidenceReference = "PLAN-CURTAILMENT-APPROVAL"
