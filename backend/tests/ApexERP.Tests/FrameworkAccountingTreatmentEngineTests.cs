@@ -412,11 +412,18 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitNetInterest: 20m, EmployeeBenefitRemeasurement: -15m,
             EmployeeBenefitInterestCost: 70m, EmployeeBenefitExpectedReturnOnPlanAssets: 50m,
             EmployeeBenefitPriorServiceCostAmortisation: 5m,
-            EmployeeBenefitActuarialGainLossAmortisation: 3m);
+            EmployeeBenefitActuarialGainLossAmortisation: 3m,
+            EmployeeBenefitActuarialValuationMethod: framework == "US_GAAP" ? "projected-benefit-obligation" : "projected-unit-credit",
+            EmployeeBenefitActuaryName: "Independent Actuary", EmployeeBenefitActuaryCredential: "ACT-REG-001",
+            EmployeeBenefitMortalityAssumptionReference: "MORTALITY-2026",
+            EmployeeBenefitCurrentPortion: 100m, EmployeeBenefitNonCurrentPortion: 200m,
+            EmployeeBenefitSensitivityObligationIncrease1Pct: 75m,
+            EmployeeBenefitSensitivityObligationDecrease1Pct: 68m);
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), common);
         Assert.True(result.Recognised);
         Assert.Equal(300m, result.MeasuredCarryingAmount);
         Assert.Equal(framework == "US_GAAP" ? 128m : 120m, result.RecognisedAmount);
+        Assert.Equal(-15m, result.OtherComprehensiveIncome);
         Assert.Contains("ACT-VAL-2026-001", result.DisclosureScheduleJson);
 
         Assert.Throws<InvalidOperationException>(() =>
@@ -434,7 +441,13 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitCurrentServiceCost: 50m, EmployeeBenefitNetInterest: 10m,
             EmployeeBenefitRemeasurement: 5m, EmployeeBenefitDiscountRate: 0.07m,
             EmployeeBenefitActuarialValuationReference: "ACT-VAL-SURPLUS",
-            EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 1));
+            EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 1),
+            EmployeeBenefitActuarialValuationMethod: "projected-unit-credit",
+            EmployeeBenefitActuaryName: "Independent Actuary", EmployeeBenefitActuaryCredential: "ACT-REG-001",
+            EmployeeBenefitMortalityAssumptionReference: "MORTALITY-2026",
+            EmployeeBenefitCurrentPortion: -50m, EmployeeBenefitNonCurrentPortion: -150m,
+            EmployeeBenefitSensitivityObligationIncrease1Pct: 75m,
+            EmployeeBenefitSensitivityObligationDecrease1Pct: 68m);
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input));
         var capped = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
