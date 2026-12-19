@@ -86,7 +86,16 @@ public sealed record FrameworkAccountingEngineInput(
     string? EmployeeBenefitServiceEvidenceReference = null,
     string? EmployeeBenefitEstimateEvidenceReference = null,
     string? EmployeeBenefitTerminationEvidenceReference = null,
-    string? EmployeeBenefitActuarialRollForwardEvidenceReference = null);
+    string? EmployeeBenefitActuarialRollForwardEvidenceReference = null,
+    bool EmployeeBenefitMultiEmployerPlan = false,
+    string? EmployeeBenefitMultiEmployerClassification = null,
+    bool EmployeeBenefitMultiEmployerReliableAllocationAvailable = false,
+    decimal? EmployeeBenefitMultiEmployerContributionPayable = null,
+    decimal? EmployeeBenefitMultiEmployerDeficitFundingObligation = null,
+    string? EmployeeBenefitMultiEmployerEvidenceReference = null,
+    string? EmployeeBenefitSalaryGrowthEvidenceReference = null,
+    string? EmployeeBenefitInflationEvidenceReference = null,
+    string? EmployeeBenefitDiscountRateEvidenceReference = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -564,7 +573,37 @@ public static class FrameworkAccountingTreatmentEngine
                 string.IsNullOrWhiteSpace(input.EmployeeBenefitServiceEvidenceReference)))
                 throw new InvalidOperationException("Employee-benefit accrual requires employee-service evidence and confirmation that the related service was rendered.");
 
-            if (category == "defined-contribution")
+            if (input.EmployeeBenefitMultiEmployerPlan &&
+                (input.EmployeeBenefitMultiEmployerClassification is not ("defined-contribution" or "defined-benefit") ||
+                 string.IsNullOrWhiteSpace(input.EmployeeBenefitMultiEmployerEvidenceReference)))
+                throw new InvalidOperationException("Multi-employer plan classification and plan evidence are required.");
+            if (input.EmployeeBenefitMultiEmployerPlan &&
+                input.EmployeeBenefitMultiEmployerClassification == "defined-benefit" &&
+                !input.EmployeeBenefitMultiEmployerReliableAllocationAvailable)
+            {
+                if (!input.EmployeeBenefitMultiEmployerContributionPayable.HasValue ||
+                    input.EmployeeBenefitMultiEmployerContributionPayable.Value < 0m ||
+                    !input.EmployeeBenefitMultiEmployerDeficitFundingObligation.HasValue ||
+                    input.EmployeeBenefitMultiEmployerDeficitFundingObligation.Value < 0m)
+                    throw new InvalidOperationException("A multi-employer defined-benefit plan accounted for as defined contribution requires the entity's contribution payable and any contractual deficit-funding obligation.");
+                recognised = true;
+                recognisedAmount = Math.Round(input.EmployeeBenefitMultiEmployerContributionPayable.Value, scale, MidpointRounding.AwayFromZero);
+                carryingAmount = recognisedAmount + Math.Round(input.EmployeeBenefitMultiEmployerDeficitFundingObligation.Value, scale, MidpointRounding.AwayFromZero);
+                presentation = "Multi-employer plan contribution expense and payable; separately recognised contractual deficit-funding obligation";
+                recognitionBasis = "The multi-employer defined-benefit plan is accounted for as a defined-contribution plan because sufficient information is not available to allocate the defined-benefit obligation and plan assets reliably. Disclose the plan's defined-benefit nature and available deficit/surplus information.";
+                disclosure = new
+                {
+                    topic = "employee-benefits", category, multiEmployerPlan = true,
+                    planClassification = input.EmployeeBenefitMultiEmployerClassification,
+                    reliableAllocationAvailable = false,
+                    contributionPayable = input.EmployeeBenefitMultiEmployerContributionPayable,
+                    deficitFundingObligation = input.EmployeeBenefitMultiEmployerDeficitFundingObligation,
+                    planEvidenceReference = input.EmployeeBenefitMultiEmployerEvidenceReference,
+                    policyReference = rule.StandardReference, policyEdition = rule.StandardEdition,
+                    policyVersion = rule.Version, recognitionBasis, presentation
+                };
+            }
+            else if (category == "defined-contribution")
             {
                 recognised = true;
                 recognisedAmount = Math.Round(input.EmployeeBenefitContribution, scale, MidpointRounding.AwayFromZero);
@@ -654,6 +693,9 @@ public static class FrameworkAccountingTreatmentEngine
                     string.IsNullOrWhiteSpace(input.EmployeeBenefitActuaryName) ||
                     string.IsNullOrWhiteSpace(input.EmployeeBenefitActuaryCredential) ||
                     string.IsNullOrWhiteSpace(input.EmployeeBenefitMortalityAssumptionReference) ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitDiscountRateEvidenceReference) ||
+                    !input.EmployeeBenefitSalaryGrowthRate.HasValue || string.IsNullOrWhiteSpace(input.EmployeeBenefitSalaryGrowthEvidenceReference) ||
+                    !input.EmployeeBenefitInflationRate.HasValue || string.IsNullOrWhiteSpace(input.EmployeeBenefitInflationEvidenceReference) ||
                     !input.EmployeeBenefitCurrentPortion.HasValue || !input.EmployeeBenefitNonCurrentPortion.HasValue ||
                     !input.EmployeeBenefitSensitivityObligationIncrease1Pct.HasValue ||
                     !input.EmployeeBenefitSensitivityObligationDecrease1Pct.HasValue)
@@ -661,7 +703,9 @@ public static class FrameworkAccountingTreatmentEngine
                 if (input.EmployeeBenefitDiscountRate <= 0m ||
                     (input.EmployeeBenefitAssetCeiling.HasValue && input.EmployeeBenefitAssetCeiling.Value < 0m) ||
                     (input.EmployeeBenefitSalaryGrowthRate.HasValue && input.EmployeeBenefitSalaryGrowthRate.Value < 0m) ||
-                    (input.EmployeeBenefitInflationRate.HasValue && input.EmployeeBenefitInflationRate.Value < 0m))
+                    (input.EmployeeBenefitInflationRate.HasValue && input.EmployeeBenefitInflationRate.Value < 0m) ||
+                    (input.EmployeeBenefitMultiEmployerPlan && input.EmployeeBenefitMultiEmployerClassification != "defined-benefit") ||
+                    (input.EmployeeBenefitMultiEmployerPlan && !input.EmployeeBenefitMultiEmployerReliableAllocationAvailable && category == "defined-benefit"))
                     throw new InvalidOperationException("Defined-benefit discount rate, asset-ceiling amount and demographic/financial assumptions must be valid non-negative actuarial inputs.");
                 var expectedMethod = rule.FrameworkCode == "US_GAAP" ? "projected-benefit-obligation" : "projected-unit-credit";
                 if (!string.Equals(input.EmployeeBenefitActuarialValuationMethod, expectedMethod, StringComparison.OrdinalIgnoreCase))
