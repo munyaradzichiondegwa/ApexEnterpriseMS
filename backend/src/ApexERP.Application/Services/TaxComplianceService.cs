@@ -27,11 +27,11 @@ namespace ApexERP.Application.Services
             var arInvoices = await LoadArOutputVatInvoicesAsync(companyId, start, endExclusive, ct);
             var arCredits = await LoadArCreditNoteVatCreditsAsync(companyId, start, endExclusive, ct);
             var outputVat = arInvoices.OutputVat - arCredits.CreditVat;
-            var apInvoices = await LoadApTaxInvoicesAsync(companyId, start, endExclusive, ct);
-            var inputVat = apInvoices.Sum(x =>
+            var apTax = await LoadApTaxInvoicesAsync(companyId, start, endExclusive, ct);
+            var inputVat = apTax.Movements.Sum(x =>
                 (x.IncludeOriginal ? x.Invoice.VatAmount : 0m) -
                 (x.IncludeReversal ? x.Invoice.VatAmount : 0m));
-            var exceptions = arInvoices.Exceptions.Concat(arCredits.Exceptions).ToList();
+            var exceptions = arInvoices.Exceptions.Concat(arCredits.Exceptions).Concat(apTax.Exceptions).ToList();
             return new VatReturnResult(outputVat, inputVat, outputVat - inputVat,
                 start, endExclusive.AddTicks(-1), exceptions);
         }
@@ -40,9 +40,9 @@ namespace ApexERP.Application.Services
             Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
         {
             var (start, endExclusive) = PeriodBounds(periodStart, periodEnd);
-            var apInvoices = await LoadApTaxInvoicesAsync(companyId, start, endExclusive, ct);
+            var apTax = await LoadApTaxInvoicesAsync(companyId, start, endExclusive, ct);
             var result = new List<WhtReportLine>();
-            foreach (var item in apInvoices)
+            foreach (var item in apTax.Movements)
             {
                 var invoice = item.Invoice;
                 var supplierName = invoice.Supplier?.Name ?? "Unknown";
@@ -272,8 +272,9 @@ namespace ApexERP.Application.Services
         }
 
         private sealed record ApTaxMovement(ApInvoice Invoice, bool IncludeOriginal, bool IncludeReversal);
+        private sealed record ApTaxLoadResult(List<ApTaxMovement> Movements, List<string> Exceptions);
 
-        private async Task<List<ApTaxMovement>> LoadApTaxInvoicesAsync(
+        private async Task<ApTaxLoadResult> LoadApTaxInvoicesAsync(
             Guid companyId, DateTime start, DateTime endExclusive, CancellationToken ct)
         {
             var invoices = await _db.ApInvoices.AsNoTracking().Include(x => x.Supplier)
@@ -290,42 +291,64 @@ namespace ApexERP.Application.Services
                     .ToDictionaryAsync(x => x.Id, ct);
 
             var result = new List<ApTaxMovement>();
+            var exceptions = new List<string>();
             foreach (var invoice in invoices)
             {
-                if (!invoice.JournalEntryId.HasValue ||
+                var invoiceInPeriod = invoice.InvoiceDate >= start && invoice.InvoiceDate < endExclusive;
+                if (invoice.Status == InvoiceStatus.Draft ||
+                    !invoice.JournalEntryId.HasValue ||
                     !journals.TryGetValue(invoice.JournalEntryId.Value, out var original) ||
                     original.Source != JournalSource.AP ||
                     original.Reference != invoice.InvoiceNo ||
                     original.EntryDate.Date != invoice.InvoiceDate.Date ||
+                    original.Status is not (JournalStatus.Posted or JournalStatus.Reversed) ||
                     !await HasExactApTaxComponentsAsync(companyId, invoice, original, ct))
+                {
+                    if (invoiceInPeriod)
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} has missing or non-matching same-company posted VAT/WHT source-journal evidence and was excluded from tax returns.");
                     continue;
+                }
 
-                var hasReversal = invoice.ReversalJournalEntryId.HasValue;
+                var hasReversalLink = invoice.ReversalJournalEntryId.HasValue;
                 JournalEntry? reversal = null;
-                if (hasReversal)
+                var validReversal = false;
+                if (hasReversalLink)
                 {
-                    if (!journals.TryGetValue(invoice.ReversalJournalEntryId!.Value, out reversal) ||
-                        original.Status != JournalStatus.Reversed ||
-                        reversal.Source != JournalSource.AP ||
-                        reversal.Status != JournalStatus.Posted ||
-                        reversal.ReversalOfId != original.Id ||
-                        reversal.Reference != original.Reference ||
-                        !HasExactOppositeLines(original, reversal))
-                        continue;
+                    validReversal =
+                        journals.TryGetValue(invoice.ReversalJournalEntryId!.Value, out reversal) &&
+                        original.Status == JournalStatus.Reversed &&
+                        reversal.Source == JournalSource.AP &&
+                        reversal.Status == JournalStatus.Posted &&
+                        reversal.ReversalOfId == original.Id &&
+                        reversal.Reference == original.Reference &&
+                        HasExactOppositeLines(original, reversal);
+                    if (!validReversal)
+                    {
+                        var reversalInPeriod = reversal != null &&
+                            reversal.EntryDate >= start && reversal.EntryDate < endExclusive;
+                        if (invoiceInPeriod || reversalInPeriod)
+                            exceptions.Add($"AP invoice {invoice.InvoiceNo} has missing or non-exact posted reversal evidence; only its original invoice-date movement is included.");
+                    }
                 }
-                else if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid) ||
-                         original.Status != JournalStatus.Posted)
+                else if (original.Status == JournalStatus.Reversed)
                 {
+                    if (invoiceInPeriod)
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is marked reversed but has no linked posted compensating journal; its original invoice-date movement is included.");
+                }
+                else if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid))
+                {
+                    if (invoiceInPeriod)
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} has an unsupported lifecycle status and its tax movement requires review.");
                     continue;
                 }
 
-                var includeOriginal = invoice.InvoiceDate >= start && invoice.InvoiceDate < endExclusive;
-                var includeReversal = reversal != null &&
+                var includeOriginal = invoiceInPeriod;
+                var includeReversal = validReversal && reversal != null &&
                     reversal.EntryDate >= start && reversal.EntryDate < endExclusive;
                 if (includeOriginal || includeReversal)
                     result.Add(new ApTaxMovement(invoice, includeOriginal, includeReversal));
             }
-            return result;
+            return new ApTaxLoadResult(result, exceptions);
         }
 
         private async Task<bool> HasExactApTaxComponentsAsync(
