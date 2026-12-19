@@ -70,11 +70,17 @@ public sealed class PeriodisedGrantBudgetReportingIntegrationTests
                 CompanyId = companyId, PeriodId = aprPeriodId, EntryNo = "GRANT-APR",
                 EntryDate = new DateTime(2026, 4, 1), Source = JournalSource.Manual, Status = JournalStatus.Posted
             };
-            seed.JournalEntries.AddRange(feb, mar, apr);
+            var yearEnd = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = marPeriodId, EntryNo = "GRANT-YEAR-END",
+                EntryDate = new DateTime(2026, 3, 31), Source = JournalSource.YearEnd, Status = JournalStatus.Posted
+            };
+            seed.JournalEntries.AddRange(feb, mar, apr, yearEnd);
             seed.JournalLines.AddRange(
                 new JournalLine { JournalEntryId = feb.Id, GlAccountId = expenseId, Debit = 80m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 80m, GrantId = grantId },
                 new JournalLine { JournalEntryId = mar.Id, GlAccountId = expenseId, Debit = 250m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 250m, GrantId = grantId },
-                new JournalLine { JournalEntryId = apr.Id, GlAccountId = expenseId, Debit = 400m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 400m, GrantId = grantId });
+                new JournalLine { JournalEntryId = apr.Id, GlAccountId = expenseId, Debit = 400m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 400m, GrantId = grantId },
+                new JournalLine { JournalEntryId = yearEnd.Id, GlAccountId = expenseId, Debit = 900m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 900m, GrantId = grantId });
             await seed.SaveChangesAsync();
         }
 
