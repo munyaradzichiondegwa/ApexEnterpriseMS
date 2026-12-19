@@ -961,12 +961,16 @@ public static class FrameworkAccountingAdvancedEngine
             {
                 if (template.RootElement.TryGetProperty("requiredStatementCodes", out var statementCodes) &&
                     statementCodes.ValueKind == JsonValueKind.Array)
-                    requiredStatements = statementCodes.EnumerateArray().Select(v => v.GetString() ?? "").Where(v => v.Length > 0).ToArray();
+                    requiredStatements = requiredStatements.Concat(statementCodes.EnumerateArray()
+                        .Select(v => v.GetString() ?? "").Where(v => v.Length > 0))
+                        .Distinct(StringComparer.Ordinal).ToArray();
                 else
                     exceptions.Add("The approved policy template does not define requiredStatementCodes.");
                 if (template.RootElement.TryGetProperty("requiredDisclosureCodes", out var disclosureCodes) &&
                     disclosureCodes.ValueKind == JsonValueKind.Array)
-                    requiredDisclosures = disclosureCodes.EnumerateArray().Select(v => v.GetString() ?? "").Where(v => v.Length > 0).ToArray();
+                    requiredDisclosures = requiredDisclosures.Concat(disclosureCodes.EnumerateArray()
+                        .Select(v => v.GetString() ?? "").Where(v => v.Length > 0))
+                        .Distinct(StringComparer.Ordinal).ToArray();
                 else
                     exceptions.Add("The approved policy template does not define requiredDisclosureCodes.");
             }
