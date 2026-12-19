@@ -342,7 +342,71 @@ public sealed class GroupFinancialStatementPackService
                 }});
             }
         }
-        return notes with { EntitySchedules = updated };
+        var translatedAmounts = notes.TranslatedAmounts.ToList();
+        var rateEvidence = notes.RateEvidence.ToList();
+        var translationExceptions = notes.TranslationExceptions.ToList();
+        var groupIds = updated.Select(x => x.CompanyId).ToArray();
+        var endExclusive = ReportingDates.EndExclusive(periodEnd);
+        List<ExchangeRate> rates;
+        using (_db.CrossTenantScope())
+        {
+            rates = await _db.ExchangeRates.IgnoreQueryFilters()
+                .Where(x => groupIds.Contains(x.CompanyId) && x.RateDate < endExclusive && x.Rate > 0m)
+                .ToListAsync(ct);
+        }
+        foreach (var entity in updated.Where(x => x.Notes.ExpectedCreditLossSchedule != null))
+        {
+            var ecl = entity.Notes.ExpectedCreditLossSchedule!;
+            var from = entity.FunctionalCurrency.Trim().ToUpperInvariant();
+            var to = notes.PresentationCurrency.Trim().ToUpperInvariant();
+            decimal appliedRate;
+            if (from == to) appliedRate = 1m;
+            else
+            {
+                var direct = rates.Where(x => x.CompanyId == entity.CompanyId &&
+                    x.FromCurrency.Equals(from, StringComparison.OrdinalIgnoreCase) &&
+                    x.ToCurrency.Equals(to, StringComparison.OrdinalIgnoreCase));
+                var inverse = rates.Where(x => x.CompanyId == entity.CompanyId &&
+                    x.FromCurrency.Equals(to, StringComparison.OrdinalIgnoreCase) &&
+                    x.ToCurrency.Equals(from, StringComparison.OrdinalIgnoreCase));
+                var selected = ExchangeRateResolver.SelectEffectiveRate(direct, inverse, periodEnd.Date);
+                if (selected == null)
+                {
+                    translationExceptions.Add($"Expected credit loss allowance for {entity.CompanyName} has no effective {from}/{to} closing rate on or before {periodEnd:yyyy-MM-dd}; its group note amount was not translated.");
+                    continue;
+                }
+                appliedRate = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
+                rateEvidence.Add(new GroupNoteRateEvidence(entity.CompanyId, entity.CompanyName,
+                    from, to, periodEnd.Date, selected.Rate.RateDate.Date, selected.Rate.Rate,
+                    appliedRate, selected.IsInverse, selected.Rate.IsManualOverride,
+                    selected.Rate.RateSource, selected.Rate.SourceReference));
+            }
+            translatedAmounts.Add(new GroupNoteTranslatedAmount(entity.CompanyId, entity.CompanyName,
+                "Expected credit loss allowance", "Weighted lifetime ECL provision matrix",
+                from, periodEnd.Date, "Reporting-date closing rate",
+                ecl.WeightedExpectedCreditLoss,
+                Math.Round(ecl.WeightedExpectedCreditLoss * appliedRate, 6), appliedRate));
+        }
+        var consolidatedAmounts = translatedAmounts
+            .GroupBy(x => new { x.Schedule, x.Description })
+            .Select(group => new GroupNoteConsolidatedAmount(group.Key.Schedule, group.Key.Description,
+                notes.PresentationCurrency, group.Sum(x => x.PresentationAmount),
+                group.Select(x => x.CompanyId).Distinct().Count()))
+            .OrderBy(x => x.Schedule).ThenBy(x => x.Description, StringComparer.Ordinal).ToArray();
+        var disclosures = notes.ConsolidationDisclosures.ToList();
+        if (translatedAmounts.Any(x => x.Schedule == "Expected credit loss allowance"))
+            disclosures.Add("Approved entity-level IFRS 9 weighted lifetime ECL schedules are translated at the reporting-date closing rate and aggregated separately; source functional-currency calculations and applied rate evidence remain available for review.");
+        return notes with
+        {
+            EntitySchedules = updated,
+            TranslatedAmounts = translatedAmounts,
+            RateEvidence = rateEvidence,
+            TranslationExceptions = translationExceptions,
+            ConsolidationDisclosures = disclosures,
+            AmountsTranslatedToPresentationCurrency = notes.AmountsTranslatedToPresentationCurrency &&
+                translationExceptions.Count == 0,
+            ConsolidatedAmounts = consolidatedAmounts
+        };
     }
 
     private async Task<IReadOnlyList<GroupQualitativeDisclosureChecklistLine>> BuildQualitativeDisclosureChecklistAsync(
