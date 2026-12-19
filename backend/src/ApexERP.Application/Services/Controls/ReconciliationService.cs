@@ -218,12 +218,12 @@ namespace ApexERP.Application.Services
                 return false;
             var tagged = journal.Lines.Where(line => line.FundCentreId == fundCentreId).ToList();
             return tagged.Count > 0 &&
-                tagged.All(line =>
+                tagged.All(line => line.Debit > 0m && line.Credit == 0m &&
+                    line.BaseDebit > 0m && line.BaseCredit == 0m &&
                     string.Equals(line.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) &&
                     line.ExchangeRate == invoice.ExchangeRate &&
-                    Math.Abs(line.BaseDebit - line.Debit * invoice.ExchangeRate) <= Tolerance &&
-                    Math.Abs(line.BaseCredit - line.Credit * invoice.ExchangeRate) <= Tolerance) &&
-                Math.Abs(tagged.Sum(line => line.BaseDebit - line.BaseCredit) - expectedBaseAmount) <= Tolerance;
+                    Math.Abs(line.BaseDebit - line.Debit * invoice.ExchangeRate) <= Tolerance) &&
+                Math.Abs(tagged.Sum(line => line.BaseDebit) - expectedBaseAmount) <= Tolerance;
         }
 
         private static bool GrantJournalReversesExactly(JournalEntry original, JournalEntry reversal)
