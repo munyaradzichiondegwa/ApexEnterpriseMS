@@ -58,7 +58,7 @@ public sealed class BudgetPerformanceReportingService
             x.FundCentreCode, x.FundCentreName, x.AccountCode, x.AccountName,
             x.ApprovedBudget, x.PostedActuals, x.Variance, x.VariancePercent,
             "Posted GL actuals on the same fiscal-year, fund-centre, cost-centre and GL-account dimensions",
-            x.PostedActuals > x.ApprovedBudget)).ToList();
+            x.PostedActuals > x.ApprovedBudget) { HasApprovedBudget = x.HasApprovedBudget }).ToList();
         var budgetAccountIds = lines.Select(x => x.GlAccountId).Distinct().ToList();
         var unattributedActual = budgetAccountIds.Count == 0 ? 0m :
             (await (from line in _db.JournalLines.AsNoTracking()

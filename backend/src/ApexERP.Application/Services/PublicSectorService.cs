@@ -21,7 +21,10 @@ namespace ApexERP.Application.Services
     public record PublicSectorBudgetVarianceLine(Guid FundCentreId, string FundCentreCode, string FundCentreName,
         int FinancialYear, Guid GlAccountId, string AccountCode, string AccountName,
         Guid? CostCentreId, string? CostCentreCode, string? CostCentreName,
-        decimal ApprovedBudget, decimal PostedActuals, decimal Variance, decimal VariancePercent);
+        decimal ApprovedBudget, decimal PostedActuals, decimal Variance, decimal VariancePercent)
+    {
+        public bool HasApprovedBudget { get; init; }
+    }
     public record PublicSectorCommitmentReconciliationLine(
         Guid CommitmentId, Guid PurchaseOrderId, string PurchaseOrderNumber, string Status,
         decimal CommitmentAmount, decimal AggregateRealisedAmount, decimal LedgerAmount,
@@ -3429,7 +3432,8 @@ namespace ApexERP.Application.Services
                     financialYear, account.Id, account.Code, account.Name,
                     key.CostCentreId, costCentre?.Code, costCentre?.Name,
                     budget, actual, variance,
-                    budget == 0m ? 0m : Math.Round(variance / budget * 100m, 2)));
+                    budget == 0m ? 0m : Math.Round(variance / budget * 100m, 2))
+                { HasApprovedBudget = budgetByKey.ContainsKey(key) });
             }
             return result.OrderBy(x => x.FundCentreCode).ThenBy(x => x.AccountCode)
                 .ThenBy(x => x.CostCentreCode).ToList();
