@@ -8,7 +8,10 @@ public sealed record EclReceivable(string SourceId, string CustomerReference, in
 public sealed record EclScenario(string Name, decimal WeightPercent, IReadOnlyList<EclAgeingBand> Bands);
 public sealed record EclScenarioResult(string Scenario, decimal WeightPercent, decimal ExpectedLoss);
 public sealed record EclScheduleResult(decimal GrossExposure, IReadOnlyList<EclScenarioResult> Scenarios,
-    decimal WeightedExpectedCreditLoss, decimal CoveragePercent, string MeasurementBasis);
+    decimal WeightedExpectedCreditLoss, decimal CoveragePercent, string MeasurementBasis)
+{
+    public IReadOnlyList<string> SourceEvidenceReferences { get; init; } = Array.Empty<string>();
+}
 public sealed record EclPolicyTreatmentParameters(IReadOnlyList<EclScenario> Scenarios);
 
 public sealed record LeaseLiabilityMovement(decimal Opening, decimal Additions, decimal InterestAccretion,
@@ -123,7 +126,10 @@ public static class FrameworkSourceScheduleEngine
         var weighted = Math.Round(results.Sum(x => x.ExpectedLoss * x.WeightPercent / 100m), 2, MidpointRounding.ToEven);
         return new EclScheduleResult(gross, results, weighted,
             gross == 0m ? 0m : Math.Round(weighted / gross * 100m, 4, MidpointRounding.ToEven),
-            basis.MeasurementBasis);
+            basis.MeasurementBasis)
+        {
+            SourceEvidenceReferences = basis.SourceEvidenceReferences
+        };
     }
 
     public static LeaseScheduleResult ReconcileLeaseSchedule(LeaseScheduleInput input)
