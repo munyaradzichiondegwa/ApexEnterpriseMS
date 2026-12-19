@@ -85,6 +85,7 @@ public sealed class ReportingDimensionDrilldownIntegrationTests
         Assert.Equal("4000", row.AccountCode);
         Assert.Equal(1, row.JournalCount);
         Assert.Equal(1, row.LineCount);
+        Assert.Single(row.SourceJournalIds);
         var branchResult = await service.GetAsync(companyId, "branch", branchId, periodStart, periodEnd);
         Assert.Equal("branch", branchResult.DimensionType);
         Assert.Equal(100m, branchResult.TotalCredit);
