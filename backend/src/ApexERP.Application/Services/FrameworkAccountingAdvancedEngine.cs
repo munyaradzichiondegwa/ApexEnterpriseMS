@@ -102,6 +102,8 @@ public sealed record Ifrs18TransitionInput(
 
 public sealed record StatementLineInput(string StatementCode, string LineCode, decimal Amount,
     bool MappingApproved, bool SourceReconciled, string SourceFingerprint);
+public sealed record FrameworkDisclosureEvidence(string DisclosureCode, string Status, string EvidenceReference,
+    string Rationale, Guid PreparedBy, Guid ReviewedBy, DateTime PreparedAt, DateTime ReviewedAt);
 public sealed record PublicSectorBudgetComparisonLine(string BudgetLineCode, decimal OriginalBudget,
     decimal FinalBudget, decimal Actual, bool IsMaterialVariance, string VarianceExplanation,
     string ApprovedBudgetReference, string BudgetBasis, string EntityScopeReference, string TimingBasis);
@@ -128,7 +130,8 @@ public sealed record FrameworkStatementPackInput(
     IReadOnlyList<PublicSectorBudgetComparisonLine>? PublicSectorBudgetLines = null,
     IReadOnlyList<PublicSectorServicePerformanceLine>? PublicSectorServicePerformanceLines = null,
     bool BudgetAccountingBasisReconciliationComplete = false,
-    bool AppropriationToGlReconciliationComplete = false);
+    bool AppropriationToGlReconciliationComplete = false,
+    IReadOnlyList<FrameworkDisclosureEvidence>? DisclosureEvidence = null);
 
 public sealed record FrameworkAdvancedAccountingResult(
     string FrameworkCode, string TopicCode, string TreatmentCode, DateTime AsOfDate,
@@ -820,9 +823,30 @@ public static class FrameworkAccountingAdvancedEngine
                 string.IsNullOrWhiteSpace(line.SourceFingerprint)))
                 exceptions.Add($"Statement {statementCode} contains an unapproved, unreconciled or untraceable source line.");
         }
+        var evidence = x.DisclosureEvidence ?? Array.Empty<FrameworkDisclosureEvidence>();
+        foreach (var code in requiredDisclosures)
+        {
+            var entries = evidence.Where(item => item.DisclosureCode == code).ToArray();
+            if (entries.Length != 1)
+            {
+                exceptions.Add($"Disclosure {code} requires exactly one prepared/not-applicable evidence record.");
+                continue;
+            }
+            var item = entries[0];
+            if (item.Status is not ("prepared" or "not-applicable") ||
+                string.IsNullOrWhiteSpace(item.EvidenceReference) ||
+                item.PreparedBy == Guid.Empty || item.ReviewedBy == Guid.Empty ||
+                item.PreparedBy == item.ReviewedBy || item.PreparedAt == default ||
+                item.ReviewedAt == default || item.PreparedAt > date || item.ReviewedAt > date ||
+                item.ReviewedAt < item.PreparedAt ||
+                item.Status == "not-applicable" && string.IsNullOrWhiteSpace(item.Rationale))
+                exceptions.Add($"Disclosure {code} has invalid evidence, unsupported status, missing rationale or incomplete independent review.");
+        }
+        if (evidence.GroupBy(item => item.DisclosureCode, StringComparer.Ordinal).Any(group => group.Count() > 1))
+            exceptions.Add("Disclosure evidence contains duplicate codes.");
         var missingDisclosures = requiredDisclosures.Where(code => !completedDisclosures.Contains(code)).ToArray();
         if (missingDisclosures.Length > 0)
-            exceptions.Add($"Required notes/disclosures are missing: {string.Join(", ", missingDisclosures)}.");
+            exceptions.Add($"Required notes/disclosures are missing from the completed disclosure register: {string.Join(", ", missingDisclosures)}.");
         if (!x.MaterialityAssessmentComplete)
             exceptions.Add("Disclosure materiality and aggregation/disaggregation assessment is incomplete.");
         if (!x.DisclosureCrossReferencesComplete)
@@ -891,7 +915,7 @@ public static class FrameworkAccountingAdvancedEngine
                 changesInEquity = new { x.OpeningEquity, x.ClosingEquity, x.TotalComprehensiveIncome, x.OwnerTransactions } },
             requiredStatements, presentedStatements = presentedStatements.OrderBy(v => v, StringComparer.Ordinal),
             missingStatements, requiredDisclosures, completedDisclosures = completedDisclosures.OrderBy(v => v, StringComparer.Ordinal),
-            missingDisclosures, x.MaterialityAssessmentComplete, x.DisclosureCrossReferencesComplete, x.SourceSchedulesReconciled,
+            missingDisclosures, disclosureEvidence = evidence, x.MaterialityAssessmentComplete, x.DisclosureCrossReferencesComplete, x.SourceSchedulesReconciled,
             lineCount = x.Lines.Count, mappedLineCount = x.Lines.Count(l => l.MappingApproved),
             sourceReconciledLineCount = x.Lines.Count(l => l.SourceReconciled),
             notes = new { x.ComparativePeriodPresent, x.AccountingPoliciesNotePresent,
