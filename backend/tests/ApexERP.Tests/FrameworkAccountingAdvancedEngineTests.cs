@@ -229,7 +229,10 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var statements = new[] { "statement-of-financial-position", "statement-of-financial-performance",
             "statement-of-changes-in-net-assets", "cash-flow-statement" };
         var disclosures = new[] { "accounting-policies", "material-judgements", "estimation-uncertainty",
-            "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific" };
+            "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific",
+            "ipsas-budget-comparison", "ipsas-service-performance", "ipsas-non-exchange-revenue",
+            "ipsas-social-benefits", "ipsas-service-concessions", "ipsas-heritage-assets",
+            "ipsas-control-and-consolidation", "ipsas-public-sector-related-parties" };
         var lines = statements.Select(code => new StatementLineInput(code, "TOTAL", 0m, true, true, $"SRC-{code}")).ToArray();
         var input = new FrameworkStatementPackInput("IPSAS_ACCRUAL", new DateTime(2026, 1, 1),
             new DateTime(2026, 12, 31), "USD", lines,
@@ -328,7 +331,10 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var statements = new[] { "statement-of-financial-position", "statement-of-financial-performance",
             "statement-of-changes-in-net-assets", "cash-flow-statement" };
         var disclosures = new[] { "accounting-policies", "material-judgements", "estimation-uncertainty",
-            "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific" };
+            "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific",
+            "ipsas-budget-comparison", "ipsas-service-performance", "ipsas-non-exchange-revenue",
+            "ipsas-social-benefits", "ipsas-service-concessions", "ipsas-heritage-assets",
+            "ipsas-control-and-consolidation", "ipsas-public-sector-related-parties" };
         var lines = statements.Select(code => new StatementLineInput(code, "TOTAL", 0m, true, true, $"SRC-{code}")).ToArray();
         var budget = new[]
         {
