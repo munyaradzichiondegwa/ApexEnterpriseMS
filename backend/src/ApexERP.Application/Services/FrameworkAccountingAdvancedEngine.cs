@@ -173,7 +173,8 @@ public sealed record Ifrs18TransitionInput(
     IReadOnlyList<Ifrs18OperatingExpenseLine>? OperatingExpenseNatureLines = null,
     bool MainBusinessActivityAssessmentComplete = false,
     string? MainBusinessActivityAssessmentEvidenceReference = null,
-    IReadOnlyList<Ifrs18MainBusinessActivityDeclaration>? MainBusinessActivityDeclarations = null);
+    IReadOnlyList<Ifrs18MainBusinessActivityDeclaration>? MainBusinessActivityDeclarations = null,
+    IReadOnlyList<FrameworkDisclosureEvidence>? TransitionDisclosureEvidence = null);
 
 public sealed record StatementLineInput(string StatementCode, string LineCode, decimal Amount,
     bool MappingApproved, bool SourceReconciled, string SourceFingerprint);
@@ -1245,6 +1246,38 @@ public static class FrameworkAccountingAdvancedEngine
             exceptions.Add("IFRS 18 category reclassification must preserve total comparative profit or loss.");
         if (x.HasManagementDefinedPerformanceMeasures && !x.MpmReconciliationComplete)
             exceptions.Add("Management-defined performance measure reconciliations are incomplete.");
+        var transitionDisclosureEvidence = x.TransitionDisclosureEvidence ?? Array.Empty<FrameworkDisclosureEvidence>();
+        var requiredTransitionDisclosureCodes = new[]
+        {
+            "ifrs18-comparative-category-reconciliation", "ifrs18-subtotal-reconciliation",
+            "ifrs18-mpm-reconciliation", "ifrs18-operating-expense-analysis",
+            "ifrs18-expense-by-nature", "ifrs18-main-business-activity",
+            "ifrs18-transition-disclosures"
+        };
+        if (transitionDisclosureEvidence.GroupBy(item => item.DisclosureCode, StringComparer.Ordinal)
+                .Any(group => group.Count() > 1) ||
+            requiredTransitionDisclosureCodes.Any(code => transitionDisclosureEvidence.Count(item => item.DisclosureCode == code) != 1))
+            exceptions.Add("IFRS 18 transition requires one separately evidenced schedule for each comparative, subtotal, MPM, operating-expense, main-business-activity and transition disclosure.");
+        foreach (var item in transitionDisclosureEvidence)
+        {
+            var expectedStatus = item.DisclosureCode == "ifrs18-mpm-reconciliation" && !x.HasManagementDefinedPerformanceMeasures ||
+                item.DisclosureCode == "ifrs18-expense-by-nature" && expenseMethod == "nature"
+                ? "not-applicable" : "prepared";
+            if (!requiredTransitionDisclosureCodes.Contains(item.DisclosureCode, StringComparer.Ordinal) ||
+                item.Status != expectedStatus || string.IsNullOrWhiteSpace(item.EvidenceReference) ||
+                string.IsNullOrWhiteSpace(item.Rationale) ||
+                item.PreparedBy == Guid.Empty || item.ReviewedBy == Guid.Empty || item.PreparedBy == item.ReviewedBy ||
+                item.PreparedAt == default || item.ReviewedAt == default ||
+                item.PreparedAt.Date > date.Date || item.ReviewedAt.Date > date.Date || item.ReviewedAt < item.PreparedAt ||
+                item.PeriodStart.Date != x.FirstApplicationPeriodStart.Date ||
+                item.PeriodEnd.Date != x.FirstApplicationPeriodEnd.Date ||
+                !ValidDisclosureSchedule(item.ScheduleJson) ||
+                !string.Equals(item.SourceFingerprint, x.SourceFingerprint, StringComparison.Ordinal) ||
+                !item.SourceReconciledToGl || !item.ComparativeInformationIncluded ||
+                !item.MaterialityAssessed || !item.CrossReferencesComplete ||
+                item.Status == "not-applicable" && !item.ComparativeNotRequiredWithRationale)
+                exceptions.Add($"IFRS 18 disclosure evidence is incomplete, unreconciled or incorrectly classified for {item.DisclosureCode}.");
+        }
         if (!x.RequiredNoteDisclosuresComplete) exceptions.Add("IFRS 18 required note disclosures are incomplete.");
         if (!x.OperatingExpenseNatureFunctionComplete) exceptions.Add("Operating expenses by nature/function and the required single-function presentation analysis are incomplete.");
         if (!x.AccountMappingsApproved) exceptions.Add("Not all account mappings have independent approval.");
@@ -1262,7 +1295,8 @@ public static class FrameworkAccountingAdvancedEngine
                 incomeTax = CategoryAmount("IncomeTax"), discontinuedOperations = CategoryAmount("DiscontinuedOperations") },
             operatingExpenseAnalysis = new { method = expenseMethod, x.TotalOperatingExpenses, lines = expenseLines,
                 expenseByNatureWhenPresentedByFunction = expenseNatureLines },
-            x.RequiredNoteDisclosuresComplete, x.OperatingExpenseNatureFunctionComplete, x.AccountMappingsApproved,
+            x.RequiredNoteDisclosuresComplete, transitionDisclosureEvidence,
+            x.OperatingExpenseNatureFunctionComplete, x.AccountMappingsApproved,
             x.SourceFingerprint, x.ApprovalReference,
             approval = new { x.PreparedBy, x.ReviewedBy, x.ApprovedBy },
             x.EarlyApplicationApproved, retrospectiveApplication = true,
