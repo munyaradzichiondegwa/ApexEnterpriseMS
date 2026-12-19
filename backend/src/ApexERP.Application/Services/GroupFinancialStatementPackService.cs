@@ -1055,7 +1055,7 @@ public sealed class GroupFinancialStatementPackService
                         creditNote.Status == "Posted" && creditNote.JournalEntryId.HasValue &&
                         journal.CompanyId == company.Id && journal.Status == JournalStatus.Posted
                     select new { creditNote.Id, creditNote.ArInvoiceId, creditNote.Amount, journal.EntryDate }
-                ).ToListAsync(ct)).Select(x => (x.Id, x.ArInvoiceId, x.Amount, x.EntryDate)).ToList();
+                ).ToListAsync(ct)).Select(x => (CreditNoteId: x.Id, InvoiceId: x.ArInvoiceId, Amount: x.Amount, JournalDate: x.EntryDate)).ToList();
             var arCreditNoteCounts = await _db.ArCreditNotes.IgnoreQueryFilters()
                 .Where(x => x.CompanyId == company.Id && receivableIds.Contains(x.ArInvoiceId) && x.Status == "Posted")
                 .GroupBy(x => x.ArInvoiceId).Select(g => new { InvoiceId = g.Key, Count = g.Count() })
