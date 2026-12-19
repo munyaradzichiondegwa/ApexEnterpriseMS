@@ -463,6 +463,7 @@ namespace ApexERP.API.Controllers
             [FromQuery] DateTime from, [FromQuery] DateTime to,
             [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo,
             [FromQuery] int? publicSectorFinancialYear,
+            [FromQuery] Guid? grantId, [FromQuery] Guid? projectId,
             [FromBody] ManagementScenarioAnalysisRequest scenarioRequest,
             CancellationToken ct)
         {
@@ -471,6 +472,9 @@ namespace ApexERP.API.Controllers
             if (publicSectorFinancialYear.HasValue &&
                 (publicSectorFinancialYear.Value < 1900 || publicSectorFinancialYear.Value > 2200))
                 return BadRequest(new { error = "The public-sector financial year is outside the supported range." });
+            if (grantId == Guid.Empty || projectId == Guid.Empty ||
+                new[] { publicSectorFinancialYear.HasValue, grantId.HasValue, projectId.HasValue }.Count(x => x) > 1)
+                return BadRequest(new { error = "Select at most one approved budget scope: public-sector financial year, grant, or project." });
 
             try
             {
@@ -479,9 +483,15 @@ namespace ApexERP.API.Controllers
                 var operationalKpis = await _operational.GetSummaryAsync(CompanyId, ct);
                 var dataCoverage = await _operational.GetDataCoverageAsync(CompanyId, ct);
                 var scenarios = await _scenarioAnalysis.RunAsync(CompanyId, scenarioRequest, ct);
-                var approvedBudget = publicSectorFinancialYear.HasValue
+                var approvedPublicSectorBudget = publicSectorFinancialYear.HasValue
                     ? await _budgetPerformance.GetPublicSectorAsync(
                         CompanyId, publicSectorFinancialYear.Value, null, ct)
+                    : null;
+                var approvedGrantBudget = grantId.HasValue
+                    ? await _budgetPerformance.GetGrantPeriodAsync(CompanyId, grantId.Value, from, to, ct)
+                    : null;
+                var projectGlBridge = projectId.HasValue
+                    ? await _budgetPerformance.GetProjectGlBridgeAsync(CompanyId, projectId.Value, ct)
                     : null;
                 return Ok(new
                 {
@@ -490,15 +500,18 @@ namespace ApexERP.API.Controllers
                     OperationalKpis = operationalKpis,
                     DataCoverage = dataCoverage,
                     ScenarioAnalysis = scenarios,
-                    ApprovedPublicSectorBudget = approvedBudget,
+                    ApprovedPublicSectorBudget = approvedPublicSectorBudget,
+                    ApprovedGrantBudget = approvedGrantBudget,
+                    ProjectGlBridge = projectGlBridge,
                     Drilldown = new
                     {
                         Endpoint = "/api/reports/dimensions/{dimensionType}/{dimensionId}?from={from}&to={to}",
                         SupportedDimensions = new[] { "branch", "cost-centre", "segment", "project", "fund-centre", "grant" }
                     },
-                    BudgetBasis = approvedBudget == null
-                        ? "No approved public-sector budget was requested; no budget is inferred."
-                        : approvedBudget.BasisNote
+                    BudgetBasis = approvedPublicSectorBudget?.BasisNote ??
+                        approvedGrantBudget?.BasisNote ??
+                        projectGlBridge?.Basis ??
+                        "No approved budget scope was requested; no budget is inferred. Project GL cost and billable value remain separate measures."
                 });
             }
             catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
