@@ -87,7 +87,7 @@ namespace ApexERP.Application.Services
                 if (string.IsNullOrWhiteSpace(input.GrantCashMovementEvidenceReference) ||
                     !input.CashMovementReconciledToGl)
                     throw new InvalidOperationException("A grant cash movement reference and explicit GL reconciliation are required.");
-                var cashMovement = await (
+                var cashMovementRows = await (
                     from line in _db.JournalLines.AsNoTracking()
                     join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
                     where line.GrantId == grantId && account.CompanyId == companyId && account.IsBankAccount &&
@@ -95,12 +95,12 @@ namespace ApexERP.Application.Services
                         line.JournalEntry.Reference == input.GrantCashMovementEvidenceReference &&
                         line.JournalEntry.Status == JournalStatus.Posted &&
                         line.JournalEntry.EntryDate >= periodStart.Date && line.JournalEntry.EntryDate <= periodEnd.Date
-                    select line.BaseDebit - line.BaseCredit).ToListAsync(ct);
-                if (cashMovement.Count == 0)
-                    throw new InvalidOperationException("The grant cash movement evidence reference must resolve to a posted, same-company, grant-tagged bank-account journal line in the selected accounting period.");
+                    select new { line.JournalEntryId, Movement = line.BaseDebit - line.BaseCredit }).ToListAsync(ct);
+                if (cashMovementRows.Count == 0 || cashMovementRows.Select(row => row.JournalEntryId).Distinct().Count() != 1)
+                    throw new InvalidOperationException("The grant cash movement evidence reference must resolve to exactly one posted, same-company, grant-tagged bank-account journal in the selected accounting period.");
                 var expectedCashMovement = string.Equals(input.Role, "provider", StringComparison.OrdinalIgnoreCase)
                     ? -input.CashReceived : input.CashReceived;
-                if (Math.Round(cashMovement.Sum(), 2, MidpointRounding.AwayFromZero) !=
+                if (Math.Round(cashMovementRows.Sum(row => row.Movement), 2, MidpointRounding.AwayFromZero) !=
                     Math.Round(expectedCashMovement, 2, MidpointRounding.AwayFromZero))
                     throw new InvalidOperationException("The posted grant bank-account movement does not reconcile exactly to the declared receipt/disbursement amount and direction.");
             }
@@ -110,13 +110,20 @@ namespace ApexERP.Application.Services
                 if (string.IsNullOrWhiteSpace(input.GrantReceivableEvidenceReference) ||
                     !input.GrantReceivableReconciledToArGl)
                     throw new InvalidOperationException("A grant receivable evidence reference and explicit AR/GL reconciliation are required.");
-                var receivableEvidenceExists = await _db.JournalLines.AsNoTracking().AnyAsync(line =>
-                    line.GrantId == grantId && line.JournalEntry!.CompanyId == companyId &&
-                    line.JournalEntry.Reference == input.GrantReceivableEvidenceReference &&
-                    line.JournalEntry.Status == JournalStatus.Posted &&
-                    line.JournalEntry.EntryDate >= periodStart.Date && line.JournalEntry.EntryDate <= periodEnd.Date, ct);
-                if (!receivableEvidenceExists)
-                    throw new InvalidOperationException("The grant receivable reference does not resolve to a posted, same-company, grant-tagged journal in the selected period.");
+                var receivableRows = await (
+                    from line in _db.JournalLines.AsNoTracking()
+                    join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+                    where line.GrantId == grantId && account.CompanyId == companyId &&
+                        account.Type == GlAccountType.Asset && account.IsControlAccount && !account.IsBankAccount &&
+                        line.JournalEntry!.CompanyId == companyId &&
+                        line.JournalEntry.Reference == input.GrantReceivableEvidenceReference &&
+                        line.JournalEntry.Status == JournalStatus.Posted &&
+                        line.JournalEntry.EntryDate >= periodStart.Date && line.JournalEntry.EntryDate <= periodEnd.Date
+                    select new { line.JournalEntryId, Movement = line.BaseDebit - line.BaseCredit }).ToListAsync(ct);
+                if (receivableRows.Count == 0 || receivableRows.Select(row => row.JournalEntryId).Distinct().Count() != 1 ||
+                    Math.Round(receivableRows.Sum(row => row.Movement), 2, MidpointRounding.AwayFromZero) !=
+                    Math.Round(input.GrantReceivableRecognisedThisPeriod, 2, MidpointRounding.AwayFromZero))
+                    throw new InvalidOperationException("The grant receivable evidence must resolve to exactly one posted same-company grant-tagged AR control-account journal and reconcile to the accrued grant receivable amount.");
             }
 
             var grantBudgetLines = await _db.GrantBudgetLines.AsNoTracking()
