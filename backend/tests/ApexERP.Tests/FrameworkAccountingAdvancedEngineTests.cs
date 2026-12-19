@@ -262,6 +262,11 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             statementCodes, disclosureCodes, true, true, true, DisclosureEvidence: DisclosureEvidence(disclosureCodes));
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.True(result.Complete);
+        var mismatchedLine = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+            input with { Lines = StatementLines(framework, statementCodes, 999m, 600m, 400m,
+                100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m) });
+        Assert.False(mismatchedLine.Complete);
+        Assert.Contains(mismatchedLine.Exceptions, issue => issue.Contains("TOTAL_ASSETS"));
         var incomplete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
             input with { FrameworkSpecificNotesComplete = false });
         Assert.False(incomplete.Complete);
