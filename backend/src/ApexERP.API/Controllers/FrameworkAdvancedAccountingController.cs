@@ -32,7 +32,7 @@ public sealed class FrameworkAdvancedAccountingController : ApiControllerBase
         {
             input = request.TopicCode.Trim().ToLowerInvariant() switch
             {
-                "government-grants-transfers" => request.Input.Deserialize<GrantAccountingInput>()!,
+                "government-grants-transfers" => throw new InvalidOperationException("Execute grant accounting through the grant subledger endpoint so award, period budget and posted GL evidence are reconciled."),
                 "foreign-currency" => request.Input.Deserialize<FxAccountingInput>()!,
                 "hyperinflation" => request.Input.Deserialize<HyperinflationAccountingInput>()!,
                 "accounting-policies-estimates-errors" => request.Input.Deserialize<AccountingPolicyTransitionInput>()!,
