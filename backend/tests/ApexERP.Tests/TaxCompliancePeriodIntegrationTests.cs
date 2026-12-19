@@ -258,6 +258,14 @@ public sealed class TaxCompliancePeriodIntegrationTests
         Assert.Equal(-1m, vat.NetVatPayable);
         Assert.Equal(2, wht.Lines.Count);
         Assert.Equal(4, wht.Exceptions.Count);
+        var activeWht = Assert.Single(wht.Lines.Where(x => x.InvoiceNo == "AP-END-DAY"));
+        Assert.Equal(100m, activeWht.GrossAmount);
+        Assert.Equal(0.1m, activeWht.WhtRate);
+        Assert.Equal(10m, activeWht.WhtAmount);
+        Assert.False(activeWht.IsReversal);
+        var reversedWht = Assert.Single(wht.Lines.Where(x => x.InvoiceNo == "AP-REVERSED"));
+        Assert.Equal(3m, reversedWht.WhtAmount);
+        Assert.False(reversedWht.IsReversal); // January keeps the original; the exact reversal is in February.
         Assert.Contains(wht.Exceptions, x => x.Contains("AP-INVALID-REVERSAL", StringComparison.Ordinal));
         var activeWht = Assert.Single(wht.Lines, x => x.InvoiceNo == "AP-END-DAY");
         Assert.Equal(10m, activeWht.WhtAmount);
