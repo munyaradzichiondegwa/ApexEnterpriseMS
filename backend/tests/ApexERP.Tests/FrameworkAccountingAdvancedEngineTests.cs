@@ -210,7 +210,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             1000m, 600m, 400m, 100m, 150m, 40m, 10m,
             400m, 450m, 60m, -10m, true, true, true, true, true, true, true,
             true, true, true, false, true, "PACK-SHA",
-            statementCodes, disclosureCodes, true, true, true);
+            statementCodes, disclosureCodes, true, true, true, DisclosureEvidence: DisclosureEvidence(disclosureCodes));
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.True(result.Complete);
         var incomplete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
@@ -232,7 +232,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new DateTime(2026, 12, 31), "USD", lines,
             1000m, 600m, 400m, 100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m,
             true, true, true, true, true, true, true, true, true, true, true, false, "IPSAS-PACK",
-            statements, disclosures, true, true, true);
+            statements, disclosures, true, true, true, DisclosureEvidence: DisclosureEvidence(disclosures));
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.False(result.Complete);
         Assert.Contains(result.Exceptions, x => x.Contains("budget comparison"));
@@ -341,7 +341,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new DateTime(2026, 12, 31), "USD", lines, 1000m, 600m, 400m,
             100m, 150m, 40m, 10m, 400m, 450m, 60m, -10m,
             true, true, true, true, true, true, true, true, true, true, true, true, "IPSAS-PUBLIC-SECTOR",
-            statements, disclosures, true, true, true, budget, service, true, true);
+            statements, disclosures, true, true, true, budget, service, true, true, DisclosureEvidence: DisclosureEvidence(disclosures));
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.True(result.Complete);
         Assert.Contains("totalVariance", result.DisclosureScheduleJson);
@@ -462,5 +462,10 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
                 input with { PolicyElections = new[] { election with { ConsistentlyApplied = false } } }));
     }
+
+    private static IReadOnlyList<FrameworkDisclosureEvidence> DisclosureEvidence(IEnumerable<string> codes) =>
+        codes.Select(code => new FrameworkDisclosureEvidence(code, "prepared", $"DISCLOSURE-{code}",
+            "Prepared from reconciled source schedules and applicable framework requirements.",
+            Guid.NewGuid(), Guid.NewGuid(), new DateTime(2026, 12, 30), new DateTime(2026, 12, 31))).ToArray();
 
 }
