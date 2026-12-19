@@ -992,3 +992,11 @@ The new tests and query changes require exact-head backend/PostgreSQL, frontend 
 - Monthly dimensional drill-down rows now include the distinct source journal IDs behind each account/source/currency aggregate. Segment and project PostgreSQL acceptance checks that the provenance is returned with the aggregate.
 - Management scenario account totals and monthly totals retain their own source journal ID lists, giving reviewers traceability at both the P&L account and dimension drill-through levels.
 - These additions improve lifecycle and evidence traceability; they do not close all procurement accrual/payment reversals, framework disclosure topics, approved commercial forecasts or independent accounting review. Exact-head CI remains required.
+
+
+## Consolidated intercompany disclosure source evidence — 19 December 2026
+
+- Group intercompany note rows now retain the exact source and mirror journal IDs and independently report each journal's evidence status against the expected sending/receiving legal company.
+- Missing links, missing journals, wrong-company journals and non-posted journals are recorded as group-note translation exceptions, keeping the note pack incomplete rather than presenting an unsupported intercompany disclosure as clean.
+- Added PostgreSQL group-pack acceptance for a matched intercompany transaction, verifying both source/mirror journal identities and posted evidence statuses.
+- This strengthens note provenance; it does not replace the consolidation engine's reciprocal balance and P&L elimination controls or close remaining framework-specific group disclosure requirements. Exact-head CI is required.
