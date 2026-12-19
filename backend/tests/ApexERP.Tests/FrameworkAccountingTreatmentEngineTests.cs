@@ -484,9 +484,12 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
                 common with { EmployeeBenefitInterestCost = 70m }));
+        var inconsistentPlanAssetInterest = framework == "US_GAAP"
+            ? common with { EmployeeBenefitExpectedReturnOnPlanAssets = 50m }
+            : common with { EmployeeBenefitPlanAssetInterestIncome = 50m };
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
-                common with { EmployeeBenefitPlanAssetInterestIncome = 50m }));
+                inconsistentPlanAssetInterest));
         if (framework == "US_GAAP")
             Assert.Throws<InvalidOperationException>(() =>
                 FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
