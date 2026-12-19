@@ -275,6 +275,13 @@ public sealed class ConsolidationIntercompanyIntegrationTests
 
         await using var reporting = db.NewContext(group.ParentId, tenantId: group.TenantId);
         var service = new ConsolidationService(reporting, new ReportingService(reporting), new GroupScopeService(reporting));
+        var position = await service.ConsolidateAsync(group.ParentId, new DateTime(2026, 1, 31));
+        Assert.Equal(0m, position.TotalEliminations);
+        Assert.Contains(position.IntercompanyExceptions, exception =>
+            exception.Reason.Contains("linked by more than one intercompany transaction", StringComparison.OrdinalIgnoreCase));
+        var intercompanyBalance = Assert.Single(position.Lines, line => line.Code == "IC-100");
+        Assert.Equal(0m, intercompanyBalance.EliminatedAmount);
+
         var result = await service.ConsolidateIncomeStatementAsync(
             group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
 
