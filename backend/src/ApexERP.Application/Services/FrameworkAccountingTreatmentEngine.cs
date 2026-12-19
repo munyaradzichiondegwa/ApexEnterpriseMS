@@ -102,7 +102,23 @@ public sealed record FrameworkAccountingEngineInput(
     decimal? EmployeeBenefitMultiEmployerMinimumFundingRequirement = null,
     string? EmployeeBenefitMultiEmployerOtherEntityLiabilityDescription = null,
     string? EmployeeBenefitMultiEmployerDeficitAllocationTerms = null,
-    string? EmployeeBenefitMultiEmployerWindUpWithdrawalTerms = null);
+    string? EmployeeBenefitMultiEmployerWindUpWithdrawalTerms = null,
+    decimal? EmployeeBenefitOpeningObligation = null,
+    decimal? EmployeeBenefitOpeningPlanAssets = null,
+    decimal? EmployeeBenefitObligationBenefitsPaid = null,
+    decimal? EmployeeBenefitPlanAssetBenefitsPaid = null,
+    decimal? EmployeeBenefitEmployerContributions = null,
+    decimal? EmployeeBenefitActualReturnOnPlanAssets = null,
+    decimal? EmployeeBenefitPlanAssetInterestIncome = null,
+    decimal? EmployeeBenefitObligationRemeasurement = null,
+    decimal? EmployeeBenefitPlanAssetRemeasurement = null,
+    decimal? EmployeeBenefitObligationFxMovement = null,
+    decimal? EmployeeBenefitPlanAssetFxMovement = null,
+    decimal? EmployeeBenefitObligationSettlementMovement = null,
+    decimal? EmployeeBenefitPlanAssetSettlementMovement = null,
+    string? EmployeeBenefitObligationRollforwardEvidenceReference = null,
+    string? EmployeeBenefitPlanAssetsRollforwardEvidenceReference = null,
+    string? EmployeeBenefitNetInterestEvidenceReference = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
