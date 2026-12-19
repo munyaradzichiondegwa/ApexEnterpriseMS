@@ -152,7 +152,8 @@ public static class FrameworkSourceScheduleEngine
         ValidateBasis(input.Basis);
         if (input.TaxRatePercent < 0m || input.TaxRatePercent > 100m || input.TaxCredits < 0m ||
             input.TaxLossUtilised < 0m || input.PermanentAdditions < 0m || input.PermanentDeductions < 0m ||
-            input.TemporaryDifferenceAdditions < 0m || input.TemporaryDifferenceDeductions < 0m)
+            input.TemporaryDifferenceAdditions < 0m || input.TemporaryDifferenceDeductions < 0m ||
+            input.TemporaryDifferences == null)
             throw new InvalidOperationException("Tax rates, credits, losses and permanent-difference inputs must be non-negative and rates cannot exceed 100 percent.");
         var taxable = input.AccountingProfitBeforeTax + input.PermanentAdditions -
             input.PermanentDeductions + input.TemporaryDifferenceAdditions -
@@ -190,7 +191,7 @@ public static class FrameworkSourceScheduleEngine
                     dtl += calculated;
                     if (item.RecognisedDeferredTaxLiability < 0m || item.RecognisedDeferredTaxAsset != 0m ||
                         item.UnrecognisedAmount != 0m)
-                        throw new InvalidOperationException("Taxable temporary differences must map to deferred tax liabilities; valuation allowances apply only to deferred tax assets.");
+                        throw new InvalidOperationException("Taxable temporary differences must map to deferred tax liabilities; unrecognised deferred tax asset amounts apply only to deductible differences.");
                 }
             }
             var reportedDta = group.Where(x => x.IsDeductible).Sum(x => x.RecognisedDeferredTaxAsset);
@@ -220,7 +221,8 @@ public static class FrameworkSourceScheduleEngine
             throw new InvalidOperationException("Actuarial roll-forward components must be non-negative; represent gains and losses in their dedicated fields.");
         if (input.Sensitivities.Any(x => string.IsNullOrWhiteSpace(x.Assumption) ||
             string.IsNullOrWhiteSpace(x.ActuaryReference) || x.BaseObligation < 0m ||
-            x.IncreaseScenarioObligation < 0m || x.DecreaseScenarioObligation < 0m))
+            x.IncreaseScenarioObligation < 0m || x.DecreaseScenarioObligation < 0m ||
+            Math.Abs(x.BaseObligation - input.Obligation.ClosingObligationReported) > 0.01m))
             throw new InvalidOperationException("Actuarial sensitivity outputs require named assumptions and actuary source references.");
         var obligation = o.OpeningObligation + o.CurrentServiceCost + o.PastServiceCost + o.InterestCost +
             o.ActuarialLoss - o.ActuarialGain - o.BenefitsPaid + o.ForeignExchangeMovement;
@@ -244,11 +246,15 @@ public static class FrameworkSourceScheduleEngine
             !string.IsNullOrWhiteSpace(x.Description) && !string.IsNullOrWhiteSpace(x.Currency) &&
             !string.IsNullOrWhiteSpace(x.ValuationTechnique) && !string.IsNullOrWhiteSpace(x.SignificantInputs) &&
             !string.IsNullOrWhiteSpace(x.ValuationSourceReference) && x.FairValue >= 0m &&
+            x.Currency.Equals(input.Basis.Currency, StringComparison.OrdinalIgnoreCase) &&
             x.HierarchyLevel is >= 1 and <= 3 &&
             (x.HierarchyLevel == 1 ? x.InputsObservable &&
                 x.ValuationTechnique.Contains("quoted", StringComparison.OrdinalIgnoreCase) :
              x.HierarchyLevel == 2 ? x.InputsObservable : !x.InputsObservable));
         var level3 = input.LevelThreeMovement;
+        if (new[] { level3.Opening, level3.Purchases, level3.Issues, level3.Settlements, level3.Sales,
+            level3.TransfersIntoLevelThree, level3.TransfersOutOfLevelThree, level3.ClosingReported }.Any(x => x < 0m))
+            throw new InvalidOperationException("Level 3 opening, closing and movement amounts must be non-negative; gains and losses must be signed in the gain/loss fields.");
         var calculatedLevel3 = level3.Opening + level3.GainsInProfitOrLoss + level3.GainsInOtherComprehensiveIncome +
             level3.Purchases + level3.Issues - level3.Settlements - level3.Sales +
             level3.TransfersIntoLevelThree - level3.TransfersOutOfLevelThree;
