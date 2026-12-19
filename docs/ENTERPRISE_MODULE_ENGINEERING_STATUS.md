@@ -400,3 +400,10 @@ The full-statement snapshot GET endpoint now exposes the persisted issue status 
 - Added group presentation totals for translated note schedules, while retaining entity-level translated rows as the audit trail.
 - Added PostgreSQL acceptance assertions for PPE movement aggregation and source detail.
 - Exact-head CI is pending; do not treat this increment as complete or mergeable until all PR #141 checks pass.
+
+
+### Reporting & BI continuation — 19 December 2026
+- Project source-to-ledger now validates exact full-journal reversals of timesheet labour allocations; PostgreSQL positive acceptance added.
+- Consolidated group note presentation now aggregates by schedule/caption while retaining entity-level translated evidence.
+- Management scenario reporting now exposes same-company posted-GL account-level actuals and source journal/line counts, with reconciliation assertions.
+- Exact-head verification is pending; no completion or mergeability claim until all PR #141 CI gates pass.
