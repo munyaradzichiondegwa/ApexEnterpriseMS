@@ -38,7 +38,7 @@ public sealed record FrameworkPolicyCoverage(
     bool PolicyConfigurationComplete, bool RecognitionMeasurementEngineComplete,
     bool PresentationEngineComplete, bool DisclosureTemplateEngineComplete,
     bool CoverageComplete, IReadOnlyList<FrameworkRequirementCoverage> Requirements,
-    string ComplianceBoundary);
+    string ComplianceBoundary, bool IndependentAccountingValidationComplete = false);
 
 /// <summary>
 /// Effective-dated, maker-checker accounting-policy configuration for framework-specific
@@ -397,14 +397,36 @@ public sealed class FrameworkAccountingRuleService
                 selected));
         }
         var policyConfigurationComplete = coverage.All(x => x.EffectiveRule != null);
-        // A published narrative policy is not proof that an executable recognition/measurement,
-        // presentation or disclosure engine has been implemented and independently validated.
-        // Keep the release gate closed until each topic is linked to verified engine behaviour.
+        bool HasExecutableRule(FrameworkRequirementCoverage requirement) =>
+            requirement.EffectiveRule?.ExecutableTreatmentCode is { } code &&
+            (FrameworkAccountingTreatmentEngine.IsSupported(normalizedFramework, requirement.TopicCode, code) ||
+             FrameworkAccountingAdvancedEngine.IsSupported(normalizedFramework, requirement.TopicCode, code));
+        var presentationTopics = new HashSet<string>(StringComparer.Ordinal) { "presentation" };
+        if (normalizedFramework == "IFRS") presentationTopics.Add("ifrs18-transition");
+        if (normalizedFramework == "IPSAS_ACCRUAL") presentationTopics.Add("public-sector-statements");
+        var disclosureTopics = new HashSet<string>(StringComparer.Ordinal) { "notes-disclosures" };
+        var nonRecognitionTopics = new HashSet<string>(presentationTopics, StringComparer.Ordinal);
+        nonRecognitionTopics.UnionWith(disclosureTopics);
+        nonRecognitionTopics.UnionWith(new[] { "first-time-adoption", "accounting-policies-estimates-errors", "budget-comparison" });
+        var recognitionRequirements = coverage.Where(item => !nonRecognitionTopics.Contains(item.TopicCode)).ToArray();
+        var presentationRequirements = coverage.Where(item => presentationTopics.Contains(item.TopicCode)).ToArray();
+        var disclosureRequirements = coverage.Where(item => disclosureTopics.Contains(item.TopicCode)).ToArray();
+        var recognitionMeasurementEngineComplete = recognitionRequirements.Length > 0 &&
+            recognitionRequirements.All(HasExecutableRule);
+        var presentationEngineComplete = presentationRequirements.Length > 0 &&
+            presentationRequirements.All(HasExecutableRule);
+        var disclosureTemplateEngineComplete = disclosureRequirements.Length > 0 &&
+            disclosureRequirements.All(HasExecutableRule);
+        const bool independentAccountingValidationComplete = false;
+        var coverageComplete = policyConfigurationComplete && recognitionMeasurementEngineComplete &&
+            presentationEngineComplete && disclosureTemplateEngineComplete && independentAccountingValidationComplete;
         return new FrameworkPolicyCoverage(normalizedFramework, normalizedJurisdiction, asOf,
-            policyConfigurationComplete, false, false, false, false, coverage,
+            policyConfigurationComplete, recognitionMeasurementEngineComplete, presentationEngineComplete,
+            disclosureTemplateEngineComplete, coverageComplete, coverage,
             normalizedJurisdiction == "ZW"
                 ? "The selected accounting framework is separate from Zimbabwe's PAAB adoption register. Under SI 137 of 2026, a local PAAB Gazette pronouncement takes precedence over an inconsistent international standard to the extent of the inconsistency. No local override is inferred without its own approved policy record."
-                : "Policy configuration is not an accounting engine. Recognition, measurement, presentation and disclosure implementations remain subject to exact-topic testing and independent accounting review; no compliance certification is implied.");
+                : "Policy configuration and registered engines are not independent accounting validation. No statutory or framework-compliance certification is implied.",
+            independentAccountingValidationComplete);
     }
 
     public async Task<FrameworkAccountingExecutionResult> ExecuteAsync(
