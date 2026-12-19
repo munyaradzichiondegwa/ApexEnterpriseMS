@@ -405,16 +405,16 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         var policy = Policy(framework, "employee-benefits", treatmentCode);
         var common = new FrameworkAccountingEngineInput(0m, "USD",
             EmployeeBenefitServiceRendered: true, EmployeeBenefitServiceEvidenceReference: "PAYROLL-SERVICE-2026-12", EmployeeBenefitCategory: "defined-benefit",
-            EmployeeBenefitDefinedBenefitObligation: 1200m, EmployeeBenefitPlanAssets: 900m,
+            EmployeeBenefitDefinedBenefitObligation: 1211.2m, EmployeeBenefitPlanAssets: 915.6m,
             EmployeeBenefitCurrentServiceCost: 100m, EmployeeBenefitDiscountRate: 0.08m,
             EmployeeBenefitActuarialValuationReference: "ACT-VAL-2026-001",
             EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 1), EmployeeBenefitActuarialRollForwardEvidenceReference: "ACTUARIAL-ROLL-FORWARD-2026-12",
-            EmployeeBenefitNetInterest: 20m, EmployeeBenefitRemeasurement: -15m,
-            EmployeeBenefitInterestCost: 70m, EmployeeBenefitExpectedReturnOnPlanAssets: 50m,
+            EmployeeBenefitNetInterest: 15.6m, EmployeeBenefitRemeasurement: -15m,
+            EmployeeBenefitInterestCost: 81.2m, EmployeeBenefitExpectedReturnOnPlanAssets: 65.6m,
             EmployeeBenefitOpeningObligation: 1015m, EmployeeBenefitOpeningPlanAssets: 820m,
             EmployeeBenefitObligationBenefitsPaid: 0m, EmployeeBenefitPlanAssetBenefitsPaid: 0m,
-            EmployeeBenefitEmployerContributions: 0m, EmployeeBenefitActualReturnOnPlanAssets: 80m,
-            EmployeeBenefitPlanAssetInterestIncome: 50m, EmployeeBenefitObligationRemeasurement: 15m,
+            EmployeeBenefitEmployerContributions: 0m, EmployeeBenefitActualReturnOnPlanAssets: 95.6m,
+            EmployeeBenefitPlanAssetInterestIncome: 65.6m, EmployeeBenefitObligationRemeasurement: 15m,
             EmployeeBenefitPlanAssetRemeasurement: 30m, EmployeeBenefitObligationFxMovement: 0m,
             EmployeeBenefitPlanAssetFxMovement: 0m, EmployeeBenefitObligationSettlementMovement: 0m,
             EmployeeBenefitPlanAssetSettlementMovement: 0m,
@@ -429,23 +429,25 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitSalaryGrowthRate: 0.04m, EmployeeBenefitSalaryGrowthEvidenceReference: "SALARY-GROWTH-2026",
             EmployeeBenefitInflationRate: 0.03m, EmployeeBenefitInflationEvidenceReference: "INFLATION-2026",
             EmployeeBenefitDiscountRateEvidenceReference: "DISCOUNT-CURVE-2026",
-            EmployeeBenefitCurrentPortion: 100m, EmployeeBenefitNonCurrentPortion: 200m,
+            EmployeeBenefitCurrentPortion: 95.6m, EmployeeBenefitNonCurrentPortion: 200m,
             EmployeeBenefitSensitivityObligationIncrease1Pct: 75m,
             EmployeeBenefitSensitivityObligationDecrease1Pct: 68m,
             EmployeeBenefitSensitivityEvidenceReference: "ACTUARIAL-SENSITIVITY-2026",
             EmployeeBenefitSensitivityScenarios: SensitivityScenarios(75m, 68m),
-            EmployeeBenefitMaturityAnalysis: MaturityAnalysis(1200m),
-            EmployeeBenefitPlanAssetComposition: PlanAssetComposition(900m),
+            EmployeeBenefitMaturityAnalysis: MaturityAnalysis(1211.2m),
+            EmployeeBenefitPlanAssetComposition: PlanAssetComposition(915.6m),
             EmployeeBenefitWeightedAverageDurationYears: 12.4m,
             EmployeeBenefitExpectedEmployerContributionsNextYear: 75m,
             EmployeeBenefitRiskNarrative: "The plan is exposed to longevity, salary growth, inflation, discount-rate and investment-return risks.",
             EmployeeBenefitAssetLiabilityMatchingStrategy: "Duration-matched government bonds and diversified growth assets are reviewed annually.",
             EmployeeBenefitFutureCashFlowEvidenceReference: "ACTUARIAL-CASH-FLOW-2026",
-            EmployeeBenefitProjectedBenefitCashFlows: ProjectedBenefitCashFlows(1200m, 0.08m, new DateTime(2026, 12, 1)));
+            EmployeeBenefitProjectedBenefitCashFlows: ProjectedBenefitCashFlows(1211.2m, 0.08m, new DateTime(2026, 12, 1)),
+            EmployeeBenefitExpectedReturnRate: 0.08m,
+            EmployeeBenefitExpectedReturnRateEvidenceReference: "EXPECTED-RETURN-CURVE-2026");
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), common);
         Assert.True(result.Recognised);
-        Assert.Equal(300m, result.MeasuredCarryingAmount);
-        Assert.Equal(framework == "US_GAAP" ? 128m : 120m, result.RecognisedAmount);
+        Assert.Equal(295.6m, result.MeasuredCarryingAmount);
+        Assert.Equal(framework == "US_GAAP" ? 123.6m : 115.6m, result.RecognisedAmount);
         Assert.Equal(-15m, result.OtherComprehensiveIncome);
         Assert.Contains("ACT-VAL-2026-001", result.DisclosureScheduleJson);
         Assert.Contains("obligationRollforward", result.DisclosureScheduleJson);
