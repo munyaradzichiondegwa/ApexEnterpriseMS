@@ -174,7 +174,7 @@ namespace ApexERP.Application.Services
                 where receipt.CompanyId == companyId && receipt.JournalEntryId.HasValue &&
                     journal.CompanyId == companyId && journal.Status == JournalStatus.Posted &&
                     invoiceIds.Contains(allocation.ArInvoiceId)
-                select new { allocation.ArInvoiceId, receipt.ReceiptDate, allocation.AmountApplied }
+                select new { allocation.ArInvoiceId, receipt.ReceiptDate, journal.EntryDate, allocation.AmountApplied }
             ).ToListAsync(ct);
             var allocationCounts = await _db.ArReceiptAllocations.IgnoreQueryFilters()
                 .Where(x => invoiceIds.Contains(x.ArInvoiceId))
@@ -203,7 +203,8 @@ namespace ApexERP.Application.Services
                 if (invoice.ExchangeRate <= 0m)
                     throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} has no valid transaction exchange rate.");
                 var outstandingAtDate = Math.Max(0m, invoice.Total -
-                    allocations.Where(x => x.ReceiptDate < endExclusive).Sum(x => x.AmountApplied));
+                    allocations.Where(x => x.ReceiptDate < endExclusive && x.EntryDate < endExclusive)
+                        .Sum(x => x.AmountApplied));
                 if (outstandingAtDate <= 0m) continue;
                 var from = invoice.Currency.Trim().ToUpperInvariant();
                 var to = company.FunctionalCurrency.Trim().ToUpperInvariant();
