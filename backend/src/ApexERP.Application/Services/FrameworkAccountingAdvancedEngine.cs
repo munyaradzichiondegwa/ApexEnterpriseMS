@@ -422,8 +422,15 @@ public static class FrameworkAccountingAdvancedEngine
                     if (!x.GrantRelatedAssetCarryingAmountBeforeRepayment.HasValue ||
                         !x.GrantRelatedAccumulatedDepreciation.HasValue ||
                         x.GrantRelatedAccumulatedDepreciation.Value > x.RepaymentAmount ||
+                        x.AssetUsefulLifeMonths <= 0 || x.AssetElapsedMonths < 0 ||
+                        x.AssetElapsedMonths > x.AssetUsefulLifeMonths ||
                         string.IsNullOrWhiteSpace(x.GrantRepaymentAssetDepreciationEvidenceReference))
-                        throw new InvalidOperationException("Repayment of an asset grant deducted from asset cost requires the asset carrying amount before repayment, cumulative grant-related depreciation and a reconciled depreciation schedule.");
+                        throw new InvalidOperationException("Repayment of an asset grant deducted from asset cost requires the asset carrying amount before repayment, cumulative grant-related depreciation, useful-life data and a reconciled depreciation schedule.");
+                    var expectedGrantRelatedDepreciation = Math.Round(x.RepaymentAmount *
+                        x.AssetElapsedMonths / x.AssetUsefulLifeMonths, 2, MidpointRounding.AwayFromZero);
+                    if (Math.Round(x.GrantRelatedAccumulatedDepreciation.Value, 2, MidpointRounding.AwayFromZero) !=
+                        expectedGrantRelatedDepreciation)
+                        throw new InvalidOperationException("Cumulative grant-related depreciation must reconcile to the straight-line depreciation basis and elapsed useful life.");
                     recognised = -x.GrantRelatedAccumulatedDepreciation.Value;
                     carrying = x.GrantRelatedAssetCarryingAmountBeforeRepayment.Value +
                         x.RepaymentAmount - x.GrantRelatedAccumulatedDepreciation.Value -
@@ -484,6 +491,14 @@ public static class FrameworkAccountingAdvancedEngine
             {
                 if (x.RepaymentConditionBreach && x.GrantRepayable)
                 {
+                    if (!x.ResourceControlled || !x.AmountReliablyMeasurable ||
+                        (x.IsBindingArrangement && (!x.RecipientHasEnforceableObligations ||
+                            string.IsNullOrWhiteSpace(x.RecipientObligationProgressEvidenceReference))) ||
+                        (!x.IsBindingArrangement && (!x.RecipientPresentObligationAmount.HasValue ||
+                            x.RecipientPresentObligationAmount.Value < 0m ||
+                            (x.RecipientPresentObligationAmount.Value > 0m &&
+                             string.IsNullOrWhiteSpace(x.RecipientPresentObligationEvidenceReference)))))
+                        throw new InvalidOperationException("IPSAS 47 repayment requires evidence of control, reliable measurement and the binding-arrangement or non-binding present-obligation basis.");
                     var unsatisfiedObligation = x.IsBindingArrangement
                         ? x.DeferredIncomeOpening + x.AwardAmount *
                             (100m - x.RecipientObligationProgressPercent) / 100m
