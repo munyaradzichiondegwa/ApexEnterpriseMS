@@ -650,6 +650,54 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var nonZimbabweCodes = nonZimbabwePack.GetProperty("report").GetProperty("qualitativeDisclosureChecklist")
             .EnumerateArray().Select(item => item.GetProperty("code").GetString()!).ToArray();
         Assert.DoesNotContain("PAAB-ADOPTION-REGISTER", nonZimbabweCodes);
+        // A consolidated group can contain entities governed by different local
+        // jurisdiction/framework profiles. Entity schedules must follow each entity's
+        // own effective profile while group-level templates follow the selected group basis.
+        await using (var jurisdictionSeed = db.NewContext(null))
+        {
+            jurisdictionSeed.TenantJurisdictions.AddRange(
+                new TenantJurisdiction
+                {
+                    TenantId = tenantId, CompanyId = parentId, CountryCode = "ZW",
+                    ReportingFramework = "IFRS", FunctionalCurrency = "USD",
+                    IsPrimary = true, ConfigurationStatus = "Verified"
+                },
+                new TenantJurisdiction
+                {
+                    TenantId = tenantId, CompanyId = subsidiaryId, CountryCode = "US",
+                    ReportingFramework = "US_GAAP", FunctionalCurrency = "EUR",
+                    IsPrimary = true, ConfigurationStatus = "Verified"
+                });
+            await jurisdictionSeed.SaveChangesAsync();
+        }
+
+        var crossJurisdictionPackResponse = await client.GetAsync(
+            groupPackUrl + "&jurisdictionCode=ZW&frameworkCode=IFRS");
+        Assert.Equal(HttpStatusCode.OK, crossJurisdictionPackResponse.StatusCode);
+        var crossJurisdictionPack = await crossJurisdictionPackResponse.Content.ReadFromJsonAsync<JsonElement>();
+        var crossJurisdictionChecklist = crossJurisdictionPack.GetProperty("report")
+            .GetProperty("qualitativeDisclosureChecklist").EnumerateArray().ToArray();
+        Assert.Contains(crossJurisdictionChecklist, item =>
+            item.GetProperty("companyId").GetGuid() == parentId &&
+            item.GetProperty("scope").GetString() == "Entity" &&
+            item.GetProperty("code").GetString() == "IFRS-18-PRESENTATION-MPM");
+        Assert.DoesNotContain(crossJurisdictionChecklist, item =>
+            item.GetProperty("companyId").GetGuid() == parentId &&
+            item.GetProperty("scope").GetString() == "Entity" &&
+            item.GetProperty("code").GetString()!.StartsWith("US-GAAP-", StringComparison.Ordinal));
+        Assert.Contains(crossJurisdictionChecklist, item =>
+            item.GetProperty("companyId").GetGuid() == subsidiaryId &&
+            item.GetProperty("scope").GetString() == "Entity" &&
+            item.GetProperty("code").GetString() == "US-GAAP-ASC-810-CONSOLIDATION");
+        Assert.DoesNotContain(crossJurisdictionChecklist, item =>
+            item.GetProperty("companyId").GetGuid() == subsidiaryId &&
+            item.GetProperty("scope").GetString() == "Entity" &&
+            item.GetProperty("code").GetString()!.StartsWith("IFRS-", StringComparison.Ordinal));
+        Assert.Contains(crossJurisdictionChecklist, item =>
+            item.GetProperty("companyId").GetGuid() == parentId &&
+            item.GetProperty("scope").GetString() == "Group" &&
+            item.GetProperty("code").GetString() == "GROUP-IFRS10-CONTROL-NCI");
+
 
         var incompleteFrameworkContext = await client.GetAsync(
             groupPackUrl + "&jurisdictionCode=ZW");
