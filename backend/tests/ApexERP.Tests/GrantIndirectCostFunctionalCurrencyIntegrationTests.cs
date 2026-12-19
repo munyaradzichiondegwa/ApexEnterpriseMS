@@ -191,7 +191,7 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
         var run = await service.RunAsync(scenario.CompanyId, "Grant",
             new DateTime(2026, 12, 31), Guid.NewGuid());
 
-        Assert.Equal("Reconciled", run.Status, run.Explanation);
+        Assert.True(run.Status == "Reconciled", run.Explanation);
     }
 
     [PostgresFact]
