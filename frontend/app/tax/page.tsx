@@ -7,7 +7,7 @@ import { api, extractErrorMessage } from "@/lib/api";
 export default function TaxPage() {
   const [taxCodes, setTaxCodes] = useState<any[]>([]);
   const [vatReturn, setVatReturn] = useState<any>(null);
-  const [whtReport, setWhtReport] = useState<any[]>([]);
+  const [whtReport, setWhtReport] = useState<{ lines: any[]; exceptions: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [range, setRange] = useState({ from: new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10), to: new Date().toISOString().slice(0, 10) });
 
@@ -53,13 +53,14 @@ export default function TaxPage() {
         </div>
       )}
 
-      {whtReport.length > 0 && (
+      {whtReport && (whtReport.lines.length > 0 || whtReport.exceptions.length > 0) && (
         <div className="card mb-6 overflow-x-auto">
           <h2 className="font-semibold mb-3">WHT Report</h2>
+          {whtReport.exceptions.length > 0 && <div className="mb-4 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"><strong>Source evidence exceptions</strong><ul className="mt-2 list-disc pl-5">{whtReport.exceptions.map((item, idx) => <li key={idx}>{item}</li>)}</ul></div>}
           <table className="table-base">
             <thead><tr><th>Supplier</th><th>Invoice</th><th>Gross</th><th>Rate</th><th>WHT</th></tr></thead>
             <tbody>
-              {whtReport.map((w, idx) => (
+              {whtReport.lines.map((w, idx) => (
                 <tr key={idx}><td>{w.supplierName}</td><td>{w.invoiceNo}</td><td className="text-right">{w.grossAmount.toFixed(2)}</td><td>{(w.whtRate * 100).toFixed(0)}%</td><td className="text-right">{w.whtAmount.toFixed(2)}</td></tr>
               ))}
             </tbody>
