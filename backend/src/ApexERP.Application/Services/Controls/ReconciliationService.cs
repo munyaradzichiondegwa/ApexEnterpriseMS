@@ -638,7 +638,9 @@ namespace ApexERP.Application.Services
                             account.CompanyId == companyId && grantAccountIds.Contains(account.Id))
                             .ToDictionaryAsync(account => account.Id, ct);
                     var invalidGrantSourceJournals = grantJournals
-                        .Where(journal => !string.IsNullOrWhiteSpace(journal.Reference))
+                        .Where(journal => journal.Reference != null &&
+                            (journal.Reference.StartsWith("GRANT-RECEIPT-", StringComparison.Ordinal) ||
+                             journal.Reference.StartsWith("GRANT-RECOVERY-", StringComparison.Ordinal)))
                         .GroupBy(journal => journal.Reference!, StringComparer.Ordinal)
                         .Any(group => group.Count() != 1);
                     foreach (var journal in grantJournals)
