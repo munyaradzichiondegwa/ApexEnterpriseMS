@@ -113,9 +113,13 @@ public sealed record AccountingPolicyTransitionInput(
     string? ImpracticabilityReason = null,
     string? ImpracticabilityEvidenceReference = null);
 
+public sealed record Ifrs18MainBusinessActivityDeclaration(
+    string ActivityType, bool IsMainBusinessActivity, DateTime EffectiveFrom, DateTime? EffectiveTo,
+    string JudgementReference, string EvidenceReference, Guid ApprovedBy, DateTime ApprovedAt);
 public sealed record Ifrs18TransitionLine(
     string AccountCode, string AccountName, string PreviousCategory, string Ifrs18Category,
-    decimal ComparativeAmount, bool MappingApproved, string EvidenceReference);
+    decimal ComparativeAmount, bool MappingApproved, string EvidenceReference,
+    string? MainBusinessActivityType = null, string? MainBusinessActivityJudgementReference = null);
 public sealed record Ifrs18ComparativeSubtotals(decimal OperatingProfit,
     decimal ProfitBeforeFinancingAndIncomeTax, decimal FinancingNet,
     decimal IncomeTax, decimal DiscontinuedOperations);
@@ -144,7 +148,10 @@ public sealed record Ifrs18TransitionInput(
     string? OperatingExpensePresentationMethod = null,
     decimal? TotalOperatingExpenses = null,
     IReadOnlyList<Ifrs18OperatingExpenseLine>? OperatingExpenseLines = null,
-    IReadOnlyList<Ifrs18OperatingExpenseLine>? OperatingExpenseNatureLines = null);
+    IReadOnlyList<Ifrs18OperatingExpenseLine>? OperatingExpenseNatureLines = null,
+    bool MainBusinessActivityAssessmentComplete = false,
+    string? MainBusinessActivityAssessmentEvidenceReference = null,
+    IReadOnlyList<Ifrs18MainBusinessActivityDeclaration>? MainBusinessActivityDeclarations = null);
 
 public sealed record StatementLineInput(string StatementCode, string LineCode, decimal Amount,
     bool MappingApproved, bool SourceReconciled, string SourceFingerprint);
@@ -944,10 +951,37 @@ public static class FrameworkAccountingAdvancedEngine
             throw new InvalidOperationException("IFRS 18 transition requires the effective first-application annual period, immediately preceding comparative period, approved early application where relevant, source fingerprint, approval reference and three distinct preparer/reviewer/approver identities.");
         var allowedCategories = new HashSet<string>(StringComparer.Ordinal)
             { "Operating", "Investing", "Financing", "IncomeTax", "DiscontinuedOperations" };
+        var allowedMainActivities = new HashSet<string>(StringComparer.Ordinal)
+            { "investing-in-assets", "providing-financing-to-customers" };
+        var mainBusinessActivities = x.MainBusinessActivityDeclarations ?? Array.Empty<Ifrs18MainBusinessActivityDeclaration>();
+        if (!x.MainBusinessActivityAssessmentComplete ||
+            string.IsNullOrWhiteSpace(x.MainBusinessActivityAssessmentEvidenceReference) ||
+            mainBusinessActivities.Any(activity => !allowedMainActivities.Contains(activity.ActivityType) ||
+                activity.EffectiveFrom.Date > x.FirstApplicationPeriodStart.Date ||
+                activity.EffectiveTo.HasValue && (activity.EffectiveTo.Value.Date < x.FirstApplicationPeriodStart.Date ||
+                    activity.EffectiveTo.Value.Date < activity.EffectiveFrom.Date) ||
+                string.IsNullOrWhiteSpace(activity.JudgementReference) ||
+                string.IsNullOrWhiteSpace(activity.EvidenceReference) ||
+                activity.ApprovedBy == Guid.Empty || activity.ApprovedBy == x.PreparedBy ||
+                activity.ApprovedBy == x.ReviewedBy || activity.ApprovedBy == x.ApprovedBy ||
+                activity.ApprovedAt == default || activity.ApprovedAt.Date > date.Date) ||
+            mainBusinessActivities.GroupBy(activity => activity.ActivityType, StringComparer.Ordinal)
+                .Any(group => group.Count() > 1))
+            throw new InvalidOperationException("IFRS 18 requires an evidenced assessment of whether investing in assets or providing financing to customers is a main business activity; any declaration must be effective-dated and independently approved.");
+        var mainActivityByType = mainBusinessActivities.Where(activity => activity.IsMainBusinessActivity)
+            .ToDictionary(activity => activity.ActivityType, StringComparer.Ordinal);
         if (x.ComparativeLines.Any(l => !l.MappingApproved || string.IsNullOrWhiteSpace(l.EvidenceReference) ||
             string.IsNullOrWhiteSpace(l.AccountCode) || string.IsNullOrWhiteSpace(l.PreviousCategory) ||
-            !allowedCategories.Contains(l.Ifrs18Category)))
-            throw new InvalidOperationException("Every comparative account line requires an approved IFRS 18 category, prior-period category and evidence.");
+            !allowedCategories.Contains(l.Ifrs18Category) ||
+            (l.MainBusinessActivityType is not null &&
+                (!allowedMainActivities.Contains(l.MainBusinessActivityType) ||
+                 l.Ifrs18Category != "Operating" ||
+                 string.IsNullOrWhiteSpace(l.MainBusinessActivityJudgementReference) ||
+                 !mainActivityByType.TryGetValue(l.MainBusinessActivityType, out var declaration) ||
+                 !string.Equals(declaration.JudgementReference, l.MainBusinessActivityJudgementReference, StringComparison.Ordinal))) ||
+            (l.Ifrs18Category == "Operating" && (l.PreviousCategory == "Investing" || l.PreviousCategory == "Financing") &&
+                (l.MainBusinessActivityType is null || !mainActivityByType.ContainsKey(l.MainBusinessActivityType)))))
+            throw new InvalidOperationException("Every comparative account line requires an approved IFRS 18 category and evidence; reclassifying investing/financing activity to operating requires a matching approved main-business-activity judgement.");
         if (x.ComparativeLines.GroupBy(l => l.AccountCode, StringComparer.Ordinal).Any(g => g.Count() > 1))
             throw new InvalidOperationException("The IFRS 18 comparative mapping contains duplicate account codes.");
         var before = x.ComparativeLines.Sum(l => l.ComparativeAmount);
@@ -1030,6 +1064,8 @@ public static class FrameworkAccountingAdvancedEngine
             comparativeReconciliation = new { originallyReportedProfitOrLoss = beforeProfit,
                 restatedProfitOrLoss = after, adjustments, totalProfitOrLossPreserved = Math.Round(before, 2) == Math.Round(after, 2) },
             x.MpmReconciliationComplete, x.HasManagementDefinedPerformanceMeasures, mpmLines,
+            x.MainBusinessActivityAssessmentComplete, x.MainBusinessActivityAssessmentEvidenceReference,
+            mainBusinessActivities,
             comparativeSubtotals = new { supplied = subtotals, calculatedOperatingProfit,
                 calculatedProfitBeforeFinancingAndTax, financingNet = CategoryAmount("Financing"),
                 incomeTax = CategoryAmount("IncomeTax"), discontinuedOperations = CategoryAmount("DiscontinuedOperations") },
