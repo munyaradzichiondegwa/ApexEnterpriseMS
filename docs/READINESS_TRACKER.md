@@ -2026,3 +2026,9 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Existing consolidation acceptance covers FX translation, reciprocal eliminations, duplicate journal ownership, unmatched/unlinked/orphan activity, cross-currency differences, reporting-window validation, NCI, CTA, equity and authenticated group statement-pack controls. Exceptions remain visible and block completion.
 - Exact-head run `50554006989` is pending on `23ede17380905a25158913c8de89f41c432d8f83`. Backend/PostgreSQL, migrations/hardening, frontend and browser results must all pass before these additions are marked verified.
 - Still open: maker-checker approval of accepted policy differences and remediation evidence; full source schedules and executable recognition/measurement/disclosure for leases, tax, actuarial benefits, ECL, fair value and other applicable topics; consolidated-note translation/aggregation and independent review; external statutory framework validation. No compliance certification or release claim is made.
+
+### Final review corrections before exact-head acceptance — 20 December 2026
+- Removed a duplicate US GAAP revenue/lease disclosure switch label found during source review; ASC 606/842 now uses its own explicit evidence status.
+- Added authenticated API assertions that cross-framework shared topics remain incomplete when entity policies are missing, cannot be reported consistent, and expose the non-equivalence comparison basis.
+- Added focused tests for actual AR/AP ageing row counts and explicit absence of linked lease, tax and actuarial schedules. These tests verify evidence boundaries, not statutory completeness.
+- The previous exact-head run references were superseded by subsequent test and source corrections. Final backend/PostgreSQL, migration/hardening, frontend and browser verification must run against the documentation-inclusive PR head; no pass is claimed before completion.
