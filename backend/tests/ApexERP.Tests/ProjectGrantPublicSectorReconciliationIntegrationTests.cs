@@ -240,8 +240,7 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         var settings = new SettingsService(context);
         var governance = new GovernanceService(context, audit, settings);
         var gl = new GlPostingService(context, audit, new JournalControlOptions());
-        var manufacturing = new ManufacturingService(context, gl, audit);
-        return new ReconciliationService(context, gl, governance, settings, audit, manufacturing);
+        return new ReconciliationService(context, gl, governance, settings, audit);
     }
 
     private static async Task<(Guid TenantId, Guid CompanyId, Guid ActorId)> SeedProjectPayrollAllocationAsync(
