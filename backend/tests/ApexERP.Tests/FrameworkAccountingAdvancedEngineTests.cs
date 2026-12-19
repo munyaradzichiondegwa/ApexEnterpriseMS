@@ -718,4 +718,34 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.True(result.Complete);
     }
 
+    [Theory]
+    [InlineData("IFRS_FOR_SME", "ifrs_for_sme.first-time-adoption.controlled")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas_accrual.first-time-adoption.controlled")]
+    public void First_time_adoption_reconciles_for_SME_and_accrual_IPSAS(
+        string framework, string treatmentCode)
+    {
+        var rule = Policy(framework, "first-time-adoption", treatmentCode);
+        var input = new FirstTimeAdoptionInput("LOCAL_GAAP", framework,
+            new DateTime(2026, 1, 1), new DateTime(2026, 1, 1), new DateTime(2026, 12, 31),
+            1000m, 1150m, 500m, 550m,
+            new[]
+            {
+                new FirstTimeAdoptionAdjustment("PPE", "remeasure", "asset", 1000m, 1200m, 200m,
+                    "TRANSITION-REQUIREMENT-1", "Approved deemed-cost or measurement adjustment.", "PPE-VALUATION-2026", true),
+                new FirstTimeAdoptionAdjustment("PROVISION", "remeasure", "liability", 200m, 250m, -50m,
+                    "TRANSITION-REQUIREMENT-2", "Approved obligation measurement adjustment.", "PROVISION-VALUATION-2026", true)
+            },
+            new[]
+            {
+                new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "REVENUE-STANDARD", "REVENUE-RECON-2026"),
+                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 1500m, 1550m, "BENEFITS-STANDARD", "EXPENSE-RECON-2026")
+            },
+            true, true, "FRAMEWORK-TRANSITION-SOURCE-SHA", "FRAMEWORK-TRANSITION-APPROVAL",
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(150m, result.EquityAdjustment);
+        Assert.Equal(50m, result.RecognisedAmount);
+        Assert.True(result.Complete);
+    }
+
 }
