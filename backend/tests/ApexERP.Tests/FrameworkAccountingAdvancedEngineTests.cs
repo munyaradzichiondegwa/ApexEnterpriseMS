@@ -651,6 +651,42 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.False(missingRequiredDisclosureField.Complete);
         Assert.Contains(missingRequiredDisclosureField.Exceptions,
             issue => issue.Contains("required schedule fields"));
+
+        var invalidFieldSchemaRule = fieldSchemaRule with
+        {
+            DisclosureTemplateJson = JsonSerializer.Serialize(new
+            {
+                requiredStatementCodes = statementCodes,
+                requiredDisclosureCodes = disclosureCodes,
+                requiredDisclosureFields = new Dictionary<string, string[]>
+                {
+                    ["not-a-required-disclosure"] = ["sourceReference"]
+                }
+            })
+        };
+        var invalidFieldSchema = FrameworkAccountingAdvancedEngine.Execute(invalidFieldSchemaRule,
+            new DateTime(2026, 12, 31), input with { DisclosureEvidence = fieldEvidence });
+        Assert.False(invalidFieldSchema.Complete);
+        Assert.Contains(invalidFieldSchema.Exceptions,
+            issue => issue.Contains("must reference a required disclosure code"));
+
+        var emptyFieldSchemaRule = fieldSchemaRule with
+        {
+            DisclosureTemplateJson = JsonSerializer.Serialize(new
+            {
+                requiredStatementCodes = statementCodes,
+                requiredDisclosureCodes = disclosureCodes,
+                requiredDisclosureFields = new Dictionary<string, string[]>
+                {
+                    ["framework-specific"] = Array.Empty<string>()
+                }
+            })
+        };
+        var emptyFieldSchema = FrameworkAccountingAdvancedEngine.Execute(emptyFieldSchemaRule,
+            new DateTime(2026, 12, 31), input with { DisclosureEvidence = fieldEvidence });
+        Assert.False(emptyFieldSchema.Complete);
+        Assert.Contains(emptyFieldSchema.Exceptions,
+            issue => issue.Contains("unique, non-empty field names"));
         var mismatchedLine = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
             input with { Lines = StatementLines(framework, statementCodes, 999m, 600m, 400m,
                 100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m) });
