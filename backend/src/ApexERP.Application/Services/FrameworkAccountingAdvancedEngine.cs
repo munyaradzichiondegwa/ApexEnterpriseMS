@@ -1329,7 +1329,8 @@ public static class FrameworkAccountingAdvancedEngine
             comparativeProfitOrLossAsReported = x.ComparativeProfitOrLossAsReported,
             comparativeProfitOrLossRestated = x.ComparativeProfitOrLossRestated,
             comparativeAdjustment, x.PreviousPolicyReference, x.NewPolicyReference, x.EvidenceReference,
-            approval = new { x.PreparedBy, x.ReviewedBy, x.ApprovedBy }
+            approval = new { x.PreparedBy, x.ReviewedBy, x.ApprovedBy },
+            policyElections = elections
         };
         return Result(rule, date, true, comparativeAdjustment, openingAdjustment, openingAdjustment, 0, 0, true,
             "Retrospective comparative restatement and opening equity adjustment, subject to standard-specific transition exceptions",
