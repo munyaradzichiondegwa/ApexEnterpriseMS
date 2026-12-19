@@ -98,8 +98,12 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
         Assert.Equal(0m, result.MonthlyActuals[1].OperatingResult);
         await using var otherContext = db.NewContext(otherCompanyId, tenantId: tenantId);
         var otherService = new ManagementScenarioAnalysisService(otherContext);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => otherService.RunAsync(otherCompanyId,
+        var otherResult = await otherService.RunAsync(otherCompanyId,
             new ManagementScenarioAnalysisRequest(new DateTime(2026, 12, 18), 2,
-                new[] { new ManagementScenarioAssumption("Base", 0m, 0m) })));
+                new[] { new ManagementScenarioAssumption("Base", 0m, 0m) }));
+        Assert.Equal(6000m, otherResult.ActualRevenue);
+        Assert.Contains(otherResult.ActualAccountBreakdown, account => account.AccountId == otherRevenue.Id);
+        Assert.DoesNotContain(otherResult.ActualAccountBreakdown, account => account.AccountId == revenueId);
+        Assert.DoesNotContain(otherResult.ActualAccountBreakdown, account => account.AccountId == expenseId);
     }
 }
