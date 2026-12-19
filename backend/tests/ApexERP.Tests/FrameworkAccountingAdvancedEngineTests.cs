@@ -131,8 +131,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var rule = Policy("IFRS", "hyperinflation", "ifrs.hyperinflation.ias29");
         var input = new HyperinflationAccountingInput("ZWL", "CPI",
             new[] { new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
+                    new HyperinflationIndexPoint(new DateTime(2026, 1, 1), 200m),
                     new HyperinflationIndexPoint(new DateTime(2026, 12, 31), 250m) },
-            new[] { new HyperinflationExposure(new DateTime(2025, 1, 1), 100m, "MONETARY-EXPOSURE-2025") },
+            new[] { new HyperinflationExposure(new DateTime(2026, 1, 1), 25m, "MONETARY-EXPOSURE-MOVEMENT-2026") },
             1000m, new DateTime(2025, 1, 1), 100m, true, true, false, "ZIMSTAT-CPI-2026-12",
             RestatementItems: new[] { new HyperinflationRestatementItem("PPE", "non-monetary", 1000m,
                 new DateTime(2025, 1, 1), "PPE-REGISTER-2025") },
@@ -143,10 +144,11 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             ComparativeRestatementItems: new[] { new HyperinflationRestatementItem("PPE-COMP", "non-monetary", 800m,
                 new DateTime(2024, 1, 1), "PPE-COMP-2024") },
             ComparativeSourceFingerprint: "IAS29-COMPARATIVE-SOURCE-SHA",
+            OpeningNetMonetaryPositionEvidenceReference: "OPENING-NET-MONETARY-POSITION-2025",
             StatementTotalsReconciled: true, SourceFingerprint: "IAS29-SOURCE-SHA", StatementReconciliationEvidenceReference: "IAS29-STATEMENT-RECON-2026");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(2500m, result.CarryingAmount);
-        Assert.Equal(-150m, result.RecognisedAmount);
+        Assert.Equal(-156.25m, result.RecognisedAmount);
         Assert.True(result.Complete);
     }
 
@@ -157,7 +159,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var input = new HyperinflationAccountingInput("ARS", "CPI",
             new[] { new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
                     new HyperinflationIndexPoint(new DateTime(2026, 12, 31), 250m) },
-            new[] { new HyperinflationExposure(new DateTime(2025, 1, 1), 100m, "MONETARY-EXPOSURE-2025") },
+            new[] { new HyperinflationExposure(new DateTime(2026, 1, 1), 25m, "MONETARY-EXPOSURE-MOVEMENT-2026") },
             1000m, new DateTime(2025, 1, 1), 100m, true, true, false, "CPI-2026",
             ThreeYearCumulativeInflationRate: 1.5m, EconomyAssessmentEvidenceReference: "ECONOMY-ASSESSMENT-2026",
             PeriodStart: new DateTime(2025, 1, 1), CompleteRemeasurementSchedule: true,
@@ -514,7 +516,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                     new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
                     new HyperinflationIndexPoint(new DateTime(2026, 1, 1), 200m),
                     new HyperinflationIndexPoint(new DateTime(2026, 12, 31), 250m) },
-            new[] { new HyperinflationExposure(new DateTime(2025, 1, 1), 100m, "MONETARY-EXPOSURE-2025") },
+            new[] { new HyperinflationExposure(new DateTime(2026, 1, 1), 25m, "MONETARY-EXPOSURE-MOVEMENT-2026") },
             0m, default, 100m, true, true, false, "ZIMSTAT-CPI-2026",
             RestatementItems: new[]
             {
@@ -529,6 +531,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             ComparativeRestatementItems: new[] { new HyperinflationRestatementItem("PPE-COMP", "non-monetary", 900m,
                 new DateTime(2024, 1, 1), "PPE-COMP-2024") },
             ComparativeSourceFingerprint: "IAS29-MULTI-COMPARATIVE-SOURCE-SHA",
+            OpeningNetMonetaryPositionEvidenceReference: "OPENING-NET-MONETARY-POSITION-MULTI",
             StatementTotalsReconciled: true, SourceFingerprint: "IAS29-MULTI-SHA", StatementReconciliationEvidenceReference: "IAS29-MULTI-RECON");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(3425m, result.CarryingAmount);
@@ -1062,7 +1065,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var input = new HyperinflationAccountingInput("ZWL", "CPI",
             new[] { new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
                     new HyperinflationIndexPoint(new DateTime(2026, 12, 31), 250m) },
-            new[] { new HyperinflationExposure(new DateTime(2025, 1, 1), 100m, $"MONETARY-EXPOSURE-{framework}") },
+            new[] { new HyperinflationExposure(new DateTime(2026, 1, 1), 25m, $"MONETARY-EXPOSURE-MOVEMENT-{framework}") },
             1000m, new DateTime(2025, 1, 1), 100m, true, true, false, $"INDEX-{framework}",
             RestatementItems: new[] { new HyperinflationRestatementItem("PPE", "non-monetary", 1000m,
                 new DateTime(2025, 1, 1), $"PPE-REGISTER-{framework}") },
@@ -1073,6 +1076,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             ComparativeRestatementItems: new[] { new HyperinflationRestatementItem("PPE-COMP", "non-monetary", 800m,
                 new DateTime(2024, 1, 1), $"PPE-COMP-{framework}") },
             ComparativeSourceFingerprint: $"COMPARATIVE-SOURCE-{framework}",
+            OpeningNetMonetaryPositionEvidenceReference: $"OPENING-NET-MONETARY-POSITION-{framework}",
             StatementTotalsReconciled: true, SourceFingerprint: $"SOURCE-{framework}", StatementReconciliationEvidenceReference: $"RECON-{framework}");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(2500m, result.CarryingAmount);
