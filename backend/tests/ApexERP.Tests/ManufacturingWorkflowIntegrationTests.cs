@@ -97,6 +97,46 @@ public sealed class ManufacturingWorkflowIntegrationTests
         Assert.Equal(3m, absorption.Lines.Where(x => x.Narrative == "Apply manufacturing overhead to WIP").Sum(x => x.BaseCredit));
     }
 
+    [PostgresFact]
+    public async Task Wip_reconciliation_records_missing_company_configuration_as_a_blocking_exception()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+
+        await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var setting = await ctx.CompanySettings.SingleAsync(x =>
+            x.CompanyId == scenario.CompanyId && x.Key == "inventory.accounting.wipAccountId");
+        ctx.CompanySettings.Remove(setting);
+        await ctx.SaveChangesAsync();
+
+        var reconciliation = await CreateService(ctx).GetWipReconciliationAsync(
+            scenario.CompanyId, scenario.WorkOrderId);
+
+        Assert.False(reconciliation.Reconciled);
+        Assert.Contains(reconciliation.Exceptions, issue =>
+            issue.Contains("WIP asset control account", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("USD", reconciliation.Currency);
+    }
+
+    [PostgresFact]
+    public async Task Wip_reconciliation_records_invalid_work_order_state_as_a_blocking_exception()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+
+        await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var workOrder = await ctx.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+        workOrder.QtyToProduce = 0m;
+        await ctx.SaveChangesAsync();
+
+        var reconciliation = await CreateService(ctx).GetWipReconciliationAsync(
+            scenario.CompanyId, scenario.WorkOrderId);
+
+        Assert.False(reconciliation.Reconciled);
+        Assert.Contains(reconciliation.Exceptions, issue =>
+            issue.Contains("Work-order validation failed", StringComparison.Ordinal));
+    }
+
     private static ManufacturingService CreateService(ApexErpDbContext db)
     {
         var audit = new AuditService(db);
