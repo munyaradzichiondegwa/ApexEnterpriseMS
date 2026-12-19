@@ -37,7 +37,9 @@ public sealed record GrantAccountingInput(
     decimal GrantPreviouslyRecognisedAmount = 0m,
     decimal? GrantRelatedAssetCarryingAmountBeforeRepayment = null,
     decimal? GrantRelatedAccumulatedDepreciation = null,
-    string? GrantRepaymentAssetDepreciationEvidenceReference = null);
+    string? GrantRepaymentAssetDepreciationEvidenceReference = null,
+    decimal ProviderTransferCashDisbursedPriorPeriods = 0m,
+    string? ProviderTransferPriorDisbursementEvidenceReference = null);
 
 public sealed record FxAccountingInput(
     string Currency, string FunctionalCurrency, string PresentationCurrency,
@@ -324,6 +326,7 @@ public static class FrameworkAccountingAdvancedEngine
             x.GrantReceivableRecognisedThisPeriod < 0 ||
             x.AssetDepreciationThisPeriod < 0 || x.AssetMonthsThisPeriod < 0 ||
             x.ProviderTransferExpenseRecognisedPriorPeriods < 0m ||
+            x.ProviderTransferCashDisbursedPriorPeriods < 0m ||
             x.GrantPreviouslyRecognisedAmount < 0m ||
             x.GrantRelatedAssetCarryingAmountBeforeRepayment < 0m ||
             x.GrantRelatedAccumulatedDepreciation < 0m ||
@@ -560,8 +563,11 @@ public static class FrameworkAccountingAdvancedEngine
                     ? x.AwardAmount * x.RecipientObligationProgressPercent / 100m
                     : x.ProviderTransferObligationAmount;
                 if (x.ProviderTransferExpenseRecognisedPriorPeriods > cumulativeExpense ||
-                    x.RepaymentAmount > cumulativeExpense)
-                    throw new InvalidOperationException("Prior-period transfer expense and recipient repayment cannot exceed the cumulative enforceable obligation/performance earned to date.");
+                    x.RepaymentAmount > cumulativeExpense ||
+                    x.RepaymentAmount > x.ProviderTransferCashDisbursedPriorPeriods + x.CashReceived ||
+                    x.ProviderTransferCashDisbursedPriorPeriods > 0m &&
+                    string.IsNullOrWhiteSpace(x.ProviderTransferPriorDisbursementEvidenceReference))
+                    throw new InvalidOperationException("Prior-period transfer expense and repayment must reconcile to cumulative earned obligations and evidenced current/prior cash disbursements.");
                 recognised = cumulativeExpense - x.RepaymentAmount -
                     x.ProviderTransferExpenseRecognisedPriorPeriods;
                 var closingProviderNetPosition = x.ProviderTransferOpeningPrepayment -
@@ -604,7 +610,8 @@ public static class FrameworkAccountingAdvancedEngine
                 x.ProviderTransferOpeningPayable, x.ProviderTransferOpeningBalanceEvidenceReference,
                 x.ProviderAdvanceRecoverable, x.ProviderAdvanceRecoveryEvidenceReference,
                 x.GrantPreviouslyRecognisedAmount, x.GrantRelatedAssetCarryingAmountBeforeRepayment,
-                x.GrantRelatedAccumulatedDepreciation, x.GrantRepaymentAssetDepreciationEvidenceReference },
+                x.GrantRelatedAccumulatedDepreciation, x.GrantRepaymentAssetDepreciationEvidenceReference,
+                x.ProviderTransferCashDisbursedPriorPeriods, x.ProviderTransferPriorDisbursementEvidenceReference },
             recognitionBasis = basis, presentation, exceptions
         };
         return Result(rule, date, recognised != 0, recognised, carrying, 0, 0, 0, complete, presentation, disclosure, exceptions);
