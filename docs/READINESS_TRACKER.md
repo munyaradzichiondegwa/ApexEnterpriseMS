@@ -1738,3 +1738,17 @@ Grant execution is routed through the grant service, which resolves the award fr
 Foreign-currency execution now covers monetary, non-monetary historical-cost, fair-value-date and foreign-operation cases, including CTA and qualifying net-investment OCI classification. Hyperinflation separates IAS 29/SME/IPSAS 10 general-price-index restatement from US GAAP ASC 830 reporting-currency remeasurement. IFRS 18 transition now validates comparative period sequence, approved categories, three distinct transition actors, total profit-or-loss preservation, MPM and required disclosure gates. Statement-pack completeness is driven by the approved policy's required statement/disclosure codes; IPSAS 24 budget schedules and public-sector service-performance evidence are explicitly checked.
 
 **Acceptance boundary:** these are new deterministic engine/API slices and grant-source controls, not yet complete standard-by-standard engines or statutory compliance. Direct ledger generation of every framework statement and note, full actuarial valuation and settlement/curtailment handling, grant cash amount/repayment/reversal reconciliation, complete rate/index source governance, comparative hyperinflation restatement, full IFRS 18 transition notes, IPSAS handbook disclosure coverage, independent accounting review and exact-head CI remain release gates. Do not mark the framework workstream complete or merge PR #141 on the basis of these additions alone.
+
+
+### 19 December 2026 — framework comparative and transfer controls
+
+- [x] Require actual comparative statement-line schedules, period dates, source fingerprint, mapping approval, source reconciliation and matching current/comparative line coverage in framework statement packs.
+- [x] Require dated comparative restatement items for IAS 29 / IPSAS 10; preserve monetary and current-cost items and index the applicable non-monetary, equity and income/expense items.
+- [x] Add IPSAS 47 recipient present-obligation evidence and IPSAS 48 provider performance/present-obligation evidence, with opening balance, prior expense, current disbursement and closing prepayment/payable reconciliation.
+- [x] Require evidenced discounting for termination benefits settled beyond 12 months and recognise multi-employer contractual deficit-funding obligations.
+- [x] Support documented earliest-practicable-date application where retrospective accounting-policy/error correction is impracticable.
+- [ ] Complete grant repayment/reversal journals and direct award/condition/cash/receivable-to-GL source reconciliation.
+- [ ] Complete source-ledger comparative statement generation, full IFRS 18 transition note set, IPSAS handbook disclosure coverage, full actuarial source/valuation integration and independent accounting review.
+- [ ] Pass all backend/PostgreSQL, migration/security/recovery, frontend and browser checks on the exact final PR #141 head.
+
+These items are implementation increments. PR #141 remains open/unmerged until the remaining accounting and verification gates are satisfied.
