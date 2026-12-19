@@ -915,6 +915,31 @@ public sealed class FrameworkAccountingRuleService
             "GroupPolicyDifference.ReturnedForRemediation", ct);
     }
 
+    public async Task<GroupPolicyDifferenceCase> ResubmitGroupPolicyDifferenceCaseAsync(
+        Guid rootCompanyId, Guid caseId, Guid remediationOwnerId, string revisedAssessment,
+        string revisedAction, IReadOnlyList<string> remediationEvidence, DateTime revisedDueDate,
+        CancellationToken ct = default)
+    {
+        var evidence = (remediationEvidence ?? Array.Empty<string>())
+            .Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct(StringComparer.Ordinal).ToArray();
+        if (string.IsNullOrWhiteSpace(revisedAssessment) || revisedAssessment.Trim().Length < 30 ||
+            string.IsNullOrWhiteSpace(revisedAction) || revisedAction.Trim().Length < 20 ||
+            evidence.Length == 0 || revisedDueDate.Date < DateTime.UtcNow.Date)
+            throw new InvalidOperationException("A revised assessment, remediation action, evidence and future due date are required.");
+        return await ChangeGroupPolicyDifferenceCaseAsync(rootCompanyId, caseId, remediationOwnerId,
+            "RemediationRequired", "Draft",
+            item =>
+            {
+                if (remediationOwnerId != item.RemediationOwnerId)
+                    throw new InvalidOperationException("Only the assigned remediation owner may resubmit this case.");
+                return item with { Status = "Draft", AccountingAssessment = revisedAssessment.Trim(),
+                    RemediationAction = revisedAction.Trim(), EvidenceReferences = evidence,
+                    RemediationDueDate = revisedDueDate.Date, ReviewedBy = null, ReviewedAt = null,
+                    ApprovedBy = null, ApprovedAt = null, ResolvedBy = null, ResolvedAt = null,
+                    ResolutionEvidence = Array.Empty<string>() };
+            }, "GroupPolicyDifference.RemediationResubmitted", ct);
+    }
+
     public async Task<GroupPolicyDifferenceCase> ResolveGroupPolicyDifferenceCaseAsync(
         Guid rootCompanyId, Guid caseId, Guid resolverId, IReadOnlyList<string> resolutionEvidence,
         CancellationToken ct = default)
@@ -923,6 +948,14 @@ public sealed class FrameworkAccountingRuleService
             .Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct(StringComparer.Ordinal).ToArray();
         if (evidence.Length == 0)
             throw new InvalidOperationException("Resolution requires at least one source-backed remediation evidence reference.");
+        var cases = await ListGroupPolicyDifferenceCasesAsync(rootCompanyId, ct);
+        var item = cases.SingleOrDefault(x => x.CaseId == caseId)
+            ?? throw new InvalidOperationException("Group policy-difference case not found.");
+        var report = await GetGroupPolicyConsistencyAsync(rootCompanyId, item.JurisdictionCode,
+            item.FrameworkCode, item.AsOfDate, ct);
+        var topic = report.Topics.SingleOrDefault(x => x.TopicCode == item.TopicCode);
+        if (topic == null || !topic.Consistent)
+            throw new InvalidOperationException("The underlying entity policies are still different or incomplete; attach remediation evidence and resolve the underlying policies before closing this case.");
         return await ChangeGroupPolicyDifferenceCaseAsync(rootCompanyId, caseId, resolverId, "Approved", "Resolved",
             item => item with { Status = "Resolved", ResolvedBy = resolverId,
                 ResolvedAt = DateTime.UtcNow, ResolutionEvidence = evidence },
