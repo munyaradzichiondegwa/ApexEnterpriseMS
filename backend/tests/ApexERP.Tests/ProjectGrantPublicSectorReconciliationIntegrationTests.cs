@@ -318,6 +318,43 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Grant_bridge_rejects_balanced_untagged_lines_added_to_an_otherwise_exact_reversal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedGrantJournalChainAsync(db, corruptReversal: false);
+        await using (var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var reversal = await context.JournalEntries
+                .Include(x => x.Lines)
+                .SingleAsync(x => x.CompanyId == scenario.CompanyId &&
+                    x.ReversalOfId.HasValue && x.Status == JournalStatus.Posted);
+            var bankId = await context.GlAccounts.Where(x =>
+                x.CompanyId == scenario.CompanyId && x.IsBankAccount)
+                .Select(x => x.Id).SingleAsync();
+            var payableId = await context.GlAccounts.Where(x =>
+                x.CompanyId == scenario.CompanyId && x.Code == "2100")
+                .Select(x => x.Id).SingleAsync();
+            reversal.Lines.Add(new JournalLine
+            {
+                GlAccountId = bankId, Debit = 2m, Currency = "USD",
+                ExchangeRate = 1m, BaseDebit = 2m, Narrative = "Unlinked extra debit"
+            });
+            reversal.Lines.Add(new JournalLine
+            {
+                GlAccountId = payableId, Credit = 2m, Currency = "USD",
+                ExchangeRate = 1m, BaseCredit = 2m, Narrative = "Unlinked extra credit"
+            });
+            await context.SaveChangesAsync();
+        }
+
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(verify).RunAsync(
+            scenario.CompanyId, "Grant", new DateTime(2026, 1, 31), scenario.ActorId);
+        Assert.Equal("Unreconciled", result.Status);
+        Assert.Contains("reversal", result.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
     public async Task Grant_bridge_rejects_a_reversal_that_does_not_exactly_offset_its_original_journal()
     {
         await using var db = await TestDb.CreateAsync();
