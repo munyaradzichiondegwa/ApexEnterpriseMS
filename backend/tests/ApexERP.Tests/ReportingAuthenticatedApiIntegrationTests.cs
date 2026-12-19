@@ -369,6 +369,29 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 SettlementJournalEntryIdPayer = sourceSettlement,
                 SettlementJournalEntryIdPayee = mirrorSettlement
             });
+
+            // A cost-centre assignment without an operating-segment mapping must be visible as
+            // an incomplete group note, not silently omitted by an inner join.
+            var unmappedSegmentCostCentreId = Guid.NewGuid();
+            seed.CostCentres.Add(new CostCentre
+            {
+                Id = unmappedSegmentCostCentreId, CompanyId = subsidiaryId,
+                Code = "CC-UNMAPPED-SEG", Name = "Unmapped segment cost centre", IsActive = true
+            });
+            var unmappedSegmentJournal = new JournalEntry
+            {
+                CompanyId = subsidiaryId, EntryNo = "S-2026-UNMAPPED-SEGMENT",
+                Description = "Unmapped segment acceptance fixture",
+                EntryDate = new DateTime(2026, 1, 26), PeriodId = subsidiaryPeriod2026,
+                Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            seed.JournalEntries.Add(unmappedSegmentJournal);
+            seed.JournalLines.Add(new JournalLine
+            {
+                JournalEntryId = unmappedSegmentJournal.Id, GlAccountId = subsidiaryRevenueId,
+                Debit = 0m, Credit = 0m, Currency = "EUR", ExchangeRate = 1m,
+                BaseDebit = 0m, BaseCredit = 0m, CostCentreId = unmappedSegmentCostCentreId
+            });
             await seed.SaveChangesAsync();
         }
 
@@ -535,6 +558,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.True(groupNotes.GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
         Assert.DoesNotContain(groupNotes.GetProperty("translationExceptions").EnumerateArray(),
             x => x.GetString()!.Contains("PPE translated carrying amount", StringComparison.Ordinal));
+        Assert.Contains(groupNotes.GetProperty("translationExceptions").EnumerateArray(),
+            x => x.GetString()!.Contains("without a valid same-company segment mapping", StringComparison.Ordinal));
         // GBP has no transaction-date fixture until the later negative-rate test below.
         // That later response separately asserts the future-only GBP/USD quote is rejected.
         Assert.Equal(2, groupNotes.GetProperty("entitySchedules").GetArrayLength());
