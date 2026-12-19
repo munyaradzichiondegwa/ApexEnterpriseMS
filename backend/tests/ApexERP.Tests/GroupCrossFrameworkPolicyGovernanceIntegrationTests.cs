@@ -1,0 +1,117 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class GroupCrossFrameworkPolicyGovernanceIntegrationTests
+{
+    [PostgresFact]
+    public async Task Group_policy_governance_keeps_cross_framework_topics_complete_but_never_assumes_equivalence()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var parentId = Guid.NewGuid();
+        var subsidiaryId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+                { Id = tenantId, Name = "Cross-framework policy tenant" });
+            seed.Companies.AddRange(
+                new Company
+                {
+                    Id = parentId, TenantId = tenantId, Name = "Zimbabwe IFRS parent",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                },
+                new Company
+                {
+                    Id = subsidiaryId, TenantId = tenantId, ParentCompanyId = parentId,
+                    Name = "United States GAAP subsidiary",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+            seed.TenantJurisdictions.AddRange(
+                new TenantJurisdiction
+                {
+                    TenantId = tenantId, CompanyId = parentId, CountryCode = "ZW",
+                    ReportingFramework = "IFRS", IsPrimary = true, FunctionalCurrency = "USD",
+                    ConfigurationStatus = "Verified"
+                },
+                new TenantJurisdiction
+                {
+                    TenantId = tenantId, CompanyId = subsidiaryId, CountryCode = "US",
+                    ReportingFramework = "US_GAAP", IsPrimary = true, FunctionalCurrency = "USD",
+                    ConfigurationStatus = "Verified"
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        async Task PublishPolicy(Guid companyId, string framework, string jurisdiction,
+            string topic, string reference, string recognition, string measurement, string presentation)
+        {
+            await using var context = db.NewContext(companyId, tenantId: tenantId);
+            var service = new FrameworkAccountingRuleService(context, new AuditService(context));
+            var request = new FrameworkAccountingPolicyDraftRequest(
+                framework, jurisdiction, framework == "IFRS" ? "IFRS Accounting Standards 2026" : "US GAAP 2026",
+                topic, reference, 1, new DateTime(2026, 1, 1), null,
+                recognition, measurement, presentation,
+                """{"requiredSchedules":["contract balances","disaggregation"],"comparatives":true}""",
+                "The entity documented the applicable requirements and approved its policy after review of the underlying contracts.",
+                framework == "IFRS"
+                    ? "https://www.ifrs.org/issued-standards/list-of-standards/ifrs-15-revenue-from-contracts-with-customers/"
+                    : "https://www.fasb.org/page/PageContent?pageId=/standards/accounting-standards-codification.html");
+            var preparer = Guid.NewGuid();
+            var reviewer = Guid.NewGuid();
+            var approver = Guid.NewGuid();
+            var publisher = Guid.NewGuid();
+            await service.CreateDraftAsync(companyId, preparer, request);
+            await service.ReviewAsync(companyId, jurisdiction, framework, topic, 1, reviewer);
+            await service.ApproveAsync(companyId, jurisdiction, framework, topic, 1, approver);
+            await service.PublishAsync(companyId, jurisdiction, framework, topic, 1, publisher);
+        }
+
+        await PublishPolicy(parentId, "IFRS", "ZW", "revenue", "IFRS 15",
+            "Recognise revenue when control of the promised good or service transfers to the customer.",
+            "Measure the transaction price using approved consideration and constrained variable consideration.",
+            "Present contract assets and contract liabilities separately with related note cross-references.");
+        await PublishPolicy(subsidiaryId, "US_GAAP", "US", "revenue", "ASC 606",
+            "Recognise revenue when control of the promised good or service transfers to the customer.",
+            "Measure the transaction price using the ASC 606 transaction-price model and variable-consideration constraint.",
+            "Present contract assets and contract liabilities separately with related note cross-references.");
+        await PublishPolicy(parentId, "IFRS", "ZW", "ifrs18-transition", "IFRS 18 Appendix C",
+            "Apply the IFRS 18 transition requirements to the first annual reporting period in which the standard is applied.",
+            "Measure and classify comparative information using the applicable transition provisions.",
+            "Present comparative information and reconciliations required by the effective transition provisions.");
+
+        await using var groupContext = db.NewContext(parentId, tenantId: tenantId);
+        var groupService = new FrameworkAccountingRuleService(groupContext, new AuditService(groupContext));
+        var report = await groupService.GetGroupPolicyConsistencyAsync(
+            parentId, "ZW", "IFRS", new DateTime(2026, 12, 31));
+
+        Assert.Equal(2, report.CompanyCount);
+        Assert.False(report.PolicyConfigurationComplete);
+        Assert.False(report.PoliciesConsistent);
+
+        var revenue = Assert.Single(report.Topics, topic => topic.TopicCode == "revenue");
+        Assert.True(revenue.Complete);
+        Assert.False(revenue.Consistent);
+        Assert.Contains("multiple reporting frameworks", revenue.ComparisonBasis, StringComparison.Ordinal);
+        Assert.Contains(revenue.Companies, company =>
+            company.CompanyId == parentId && company.JurisdictionCode == "ZW" &&
+            company.FrameworkCode == "IFRS" && company.Status == "Policy difference requires group accountant assessment");
+        Assert.Contains(revenue.Companies, company =>
+            company.CompanyId == subsidiaryId && company.JurisdictionCode == "US" &&
+            company.FrameworkCode == "US_GAAP" && company.Status == "Policy difference requires group accountant assessment");
+
+        var ifrsTransition = Assert.Single(report.Topics, topic => topic.TopicCode == "ifrs18-transition");
+        Assert.True(ifrsTransition.Complete);
+        Assert.False(ifrsTransition.Consistent);
+        Assert.Contains("Framework-specific topic", ifrsTransition.ComparisonBasis, StringComparison.Ordinal);
+        Assert.Contains(ifrsTransition.Companies, company =>
+            company.CompanyId == subsidiaryId &&
+            company.Status == "Topic is not applicable in the company's configured framework catalogue");
+        Assert.Contains("spans 2 jurisdiction(s) and 2 reporting framework(s)", report.ComplianceBoundary,
+            StringComparison.Ordinal);
+    }
+}
