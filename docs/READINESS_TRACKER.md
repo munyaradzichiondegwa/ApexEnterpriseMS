@@ -1890,3 +1890,10 @@ Management performance reporting now preserves every calendar month in the selec
 - Excluded year-end transfer journals from the selected-period grant actual calculation.
 - Added a PostgreSQL regression with an in-period, grant-tagged year-end transfer to prove it does not inflate grant programme expenditure.
 - Awaiting exact-head backend/PostgreSQL and full applicable pipeline verification.
+
+
+## Tax subledger reversal as-of treatment — 19 December 2026
+
+- Corrected tax bridge component eligibility to apply posted invoice reversals by their effective journal date, not merely by the source journal's current `Reversed` status.
+- Added PostgreSQL acceptance for a VAT-bearing AR invoice reversal, zero net tax subledger/GL balance at the reversal date, and preservation of the pre-reversal as-of balance.
+- Pending exact-head CI verification.
