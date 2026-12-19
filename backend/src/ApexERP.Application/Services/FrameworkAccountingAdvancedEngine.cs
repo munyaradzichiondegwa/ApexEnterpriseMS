@@ -197,7 +197,8 @@ public sealed record IpsasCashBasisExternalAssistanceLine(
     string EvidenceReference, bool Restricted);
 public sealed record IpsasCashBasisControlledEntityLine(
     string EntityCode, string EntityName, string ControlBasis, bool IncludedInReportingEntity,
-    decimal CashReceipts, decimal CashPayments, string EvidenceReference);
+    decimal CashReceipts, decimal CashPayments, string EvidenceReference,
+    string? InclusionExclusionReason = null);
 public sealed record IpsasCashBasisStatementPackInput(
     DateTime PeriodStart, DateTime PeriodEnd, string Currency,
     IReadOnlyList<StatementLineInput> Lines,
@@ -1069,12 +1070,15 @@ public static class FrameworkAccountingAdvancedEngine
             exceptions.Add("Opening cash plus cash receipts less cash payments does not reconcile to closing cash.");
 
         var lines = x.Lines ?? Array.Empty<StatementLineInput>();
+        const string statementCode = "statement-of-cash-receipts-and-payments";
+        const string budgetStatement = "statement-of-comparison-of-budget-and-actual-amounts";
         if (lines.Count == 0 || lines.GroupBy(line => new { line.StatementCode, line.LineCode })
                 .Any(group => group.Count() > 1) ||
             lines.Any(line => !line.MappingApproved || !line.SourceReconciled ||
                 string.IsNullOrWhiteSpace(line.SourceFingerprint) ||
-                (line.Amount < 0m && line.LineCode != "NET_CASH_MOVEMENT")))
-            exceptions.Add("Cash-basis statement lines must be unique, approved, source-reconciled and fingerprinted; negative cash flow line amounts must be classified separately.");
+                (line.Amount < 0m && line.LineCode != "NET_CASH_MOVEMENT") ||
+                line.StatementCode != statementCode && !(x.BudgetComparisonRequired && line.StatementCode == budgetStatement)))
+            exceptions.Add("Cash-basis statement lines must be unique, restricted to approved cash/budget statements, source-reconciled and fingerprinted; negative cash flow line amounts must be classified separately.");
         decimal? MappedAmount(string statementCode, string lineCode) =>
             lines.SingleOrDefault(line => line.StatementCode == statementCode && line.LineCode == lineCode)?.Amount;
         void RequireLine(string statementCode, string lineCode, decimal expected)
@@ -1084,7 +1088,6 @@ public static class FrameworkAccountingAdvancedEngine
                 Math.Round(expected, 2, MidpointRounding.AwayFromZero))
                 exceptions.Add($"IPSAS cash-basis statement line {statementCode}/{lineCode} does not reconcile to the approved cash source register.");
         }
-        const string statementCode = "statement-of-cash-receipts-and-payments";
         if (!lines.Any(line => line.StatementCode == statementCode))
             exceptions.Add("The IPSAS cash-basis statement of cash receipts and payments is missing.");
         RequireLine(statementCode, "OPENING_CASH_BALANCE", x.OpeningCash);
@@ -1097,10 +1100,18 @@ public static class FrameworkAccountingAdvancedEngine
             x.ComparativePeriodEnd.Date != x.PeriodEnd.Date.AddYears(-1) ||
             string.IsNullOrWhiteSpace(x.ComparativeSourceFingerprint) || comparativeLines.Count == 0 ||
             comparativeLines.GroupBy(line => new { line.StatementCode, line.LineCode }).Any(group => group.Count() > 1) ||
-            comparativeLines.Any(line => !line.MappingApproved || !line.SourceReconciled ||
+            comparativeLines.Any(line => line.StatementCode != statementCode ||
+                !line.MappingApproved || !line.SourceReconciled ||
                 string.IsNullOrWhiteSpace(line.SourceFingerprint) ||
+                !string.Equals(line.SourceFingerprint, x.ComparativeSourceFingerprint, StringComparison.Ordinal) ||
                 (line.Amount < 0m && line.LineCode != "NET_CASH_MOVEMENT")))
-            exceptions.Add("Cash-basis statements require the immediately preceding annual comparative period and a complete, reconciled comparative statement line population.");
+            exceptions.Add("Cash-basis statements require the immediately preceding annual comparative period and a complete, reconciled comparative statement line population with matching source fingerprints.");
+        var currentCashLineKeys = lines.Where(line => line.StatementCode == statementCode)
+            .Select(line => line.LineCode).ToHashSet(StringComparer.Ordinal);
+        var comparativeCashLineKeys = comparativeLines.Where(line => line.StatementCode == statementCode)
+            .Select(line => line.LineCode).ToHashSet(StringComparer.Ordinal);
+        if (!currentCashLineKeys.SetEquals(comparativeCashLineKeys))
+            exceptions.Add("Cash-basis comparative line coverage must match the current cash statement line population.");
         decimal? ComparativeAmount(string lineCode) =>
             comparativeLines.SingleOrDefault(line => line.StatementCode == statementCode && line.LineCode == lineCode)?.Amount;
         var comparativeOpening = ComparativeAmount("OPENING_CASH_BALANCE");
@@ -1123,7 +1134,8 @@ public static class FrameworkAccountingAdvancedEngine
                 string.IsNullOrWhiteSpace(payment.PayingEntity) ||
                 string.IsNullOrWhiteSpace(payment.Recipient) ||
                 string.IsNullOrWhiteSpace(payment.Purpose) ||
-                string.IsNullOrWhiteSpace(payment.EvidenceReference)))
+                string.IsNullOrWhiteSpace(payment.EvidenceReference)) ||
+            thirdParty.GroupBy(payment => payment.PaymentReference, StringComparer.Ordinal).Any(group => group.Count() > 1))
             exceptions.Add("Third-party payments made on behalf of the reporting entity require complete payor, recipient, purpose, amount and source evidence.");
         var thirdPartyIncluded = thirdParty.Where(payment => payment.IncludedInStatement).Sum(payment => payment.Amount);
         if (thirdPartyIncluded > 0m)
@@ -1151,16 +1163,19 @@ public static class FrameworkAccountingAdvancedEngine
         if (!x.ControlledEntitiesDisclosureComplete ||
             controlled.Any(entity => string.IsNullOrWhiteSpace(entity.EntityCode) ||
                 string.IsNullOrWhiteSpace(entity.EntityName) || string.IsNullOrWhiteSpace(entity.ControlBasis) ||
-                !entity.IncludedInReportingEntity || entity.CashReceipts < 0m || entity.CashPayments < 0m ||
-                string.IsNullOrWhiteSpace(entity.EvidenceReference)))
-            exceptions.Add("Controlled-entity cash-basis disclosures require a complete, evidenced reporting-entity population and consolidation scope.");
-        if (controlled.Count > 0)
+                entity.CashReceipts < 0m || entity.CashPayments < 0m ||
+                string.IsNullOrWhiteSpace(entity.EvidenceReference) ||
+                (!entity.IncludedInReportingEntity && string.IsNullOrWhiteSpace(entity.InclusionExclusionReason))) ||
+            controlled.GroupBy(entity => entity.EntityCode, StringComparer.Ordinal).Any(group => group.Count() > 1))
+            exceptions.Add("Controlled-entity cash-basis disclosures require a complete, evidenced population, explicit inclusion/exclusion decisions and consolidation scope.");
+        var includedControlledEntities = controlled.Where(entity => entity.IncludedInReportingEntity).ToArray();
+        if (includedControlledEntities.Length > 0)
         {
-            RequireLine(statementCode, "CONTROLLED_ENTITY_CASH_RECEIPTS", controlled.Sum(entity => entity.CashReceipts));
-            RequireLine(statementCode, "CONTROLLED_ENTITY_CASH_PAYMENTS", controlled.Sum(entity => entity.CashPayments));
-            if (controlled.Sum(entity => entity.CashReceipts) > x.CashReceipts ||
-                controlled.Sum(entity => entity.CashPayments) > x.CashPayments)
-                exceptions.Add("Controlled-entity cash receipts/payments exceed the consolidated reporting-entity totals.");
+            RequireLine(statementCode, "CONTROLLED_ENTITY_CASH_RECEIPTS", includedControlledEntities.Sum(entity => entity.CashReceipts));
+            RequireLine(statementCode, "CONTROLLED_ENTITY_CASH_PAYMENTS", includedControlledEntities.Sum(entity => entity.CashPayments));
+            if (includedControlledEntities.Sum(entity => entity.CashReceipts) > x.CashReceipts ||
+                includedControlledEntities.Sum(entity => entity.CashPayments) > x.CashPayments)
+                exceptions.Add("Included controlled-entity cash receipts/payments exceed the consolidated reporting-entity totals.");
         }
 
         var budget = x.BudgetLines ?? Array.Empty<PublicSectorBudgetComparisonLine>();
@@ -1172,8 +1187,9 @@ public static class FrameworkAccountingAdvancedEngine
                 string.IsNullOrWhiteSpace(line.BudgetLineCode) || string.IsNullOrWhiteSpace(line.ApprovedBudgetReference) ||
                 string.IsNullOrWhiteSpace(line.BudgetBasis) || string.IsNullOrWhiteSpace(line.EntityScopeReference) ||
                 string.IsNullOrWhiteSpace(line.TimingBasis) ||
-                (line.IsMaterialVariance && string.IsNullOrWhiteSpace(line.VarianceExplanation))))
-                exceptions.Add("Cash-basis budget lines require approved original/final budgets, cash actuals, basis/entity/timing scope and explanations for material variances.");
+                (line.IsMaterialVariance && string.IsNullOrWhiteSpace(line.VarianceExplanation))) ||
+                budget.GroupBy(line => line.BudgetLineCode, StringComparer.Ordinal).Any(group => group.Count() > 1))
+                exceptions.Add("Cash-basis budget lines require unique approved original/final budgets, cash actuals, basis/entity/timing scope and explanations for material variances.");
             const string budgetStatement = "statement-of-comparison-of-budget-and-actual-amounts";
             RequireLine(budgetStatement, "TOTAL_FINAL_BUDGET", budget.Sum(line => line.FinalBudget));
             RequireLine(budgetStatement, "TOTAL_ACTUAL", budget.Sum(line => line.Actual));
@@ -1200,9 +1216,11 @@ public static class FrameworkAccountingAdvancedEngine
                 string.IsNullOrWhiteSpace(item.EvidenceReference) ||
                 string.IsNullOrWhiteSpace(item.Rationale) || item.PreparedBy == Guid.Empty ||
                 item.ReviewedBy == Guid.Empty || item.PreparedBy == item.ReviewedBy ||
-                item.PreparedAt == default || item.ReviewedAt < item.PreparedAt ||
+                item.PreparedAt == default || item.ReviewedAt == default ||
+                item.PreparedAt.Date > date.Date || item.ReviewedAt.Date > date.Date ||
+                item.ReviewedAt < item.PreparedAt ||
                 item.PeriodStart.Date != x.PeriodStart.Date || item.PeriodEnd.Date != x.PeriodEnd.Date ||
-                string.IsNullOrWhiteSpace(item.ScheduleJson) || string.IsNullOrWhiteSpace(item.SourceFingerprint) ||
+                !ValidDisclosureSchedule(item.ScheduleJson) || string.IsNullOrWhiteSpace(item.SourceFingerprint) ||
                 !item.SourceReconciledToGl || (!item.ComparativeInformationIncluded &&
                     (!item.ComparativeNotRequiredWithRationale || string.IsNullOrWhiteSpace(item.Rationale))) ||
                 !item.MaterialityAssessed || !item.CrossReferencesComplete)
@@ -1226,7 +1244,7 @@ public static class FrameworkAccountingAdvancedEngine
             disclosures = evidence
         });
         return Result(rule, date, true, x.CashReceipts - x.CashPayments, x.ClosingCash,
-            0m, 0m, 0m, true, "Cash-basis statement of cash receipts and payments with notes and budget comparison",
+            0m, 0m, 0m, exceptions.Count == 0, "Cash-basis statement of cash receipts and payments with notes and budget comparison",
             disclosure, exceptions);
     }
 
