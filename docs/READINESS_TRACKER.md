@@ -1762,3 +1762,15 @@ These items are implementation increments. PR #141 remains open/unmerged until t
 - [x] Keep IPSAS cash-basis disclosure and presentation topics separate from accrual IPSAS coverage while retaining independent validation as a release gate.
 - [ ] Complete direct actuarial data and assumption generation, benefit settlement/curtailment accounting, grant repayment and reversal journal posting, full ledger-derived comparative statements, all IFRS 18/IPSAS note requirements and independent accounting review.
 - [ ] Pass exact-head backend/PostgreSQL, migration/security/recovery, frontend and browser verification before PR #141 can be considered for merge.
+
+
+### 19 December 2026 — further framework calculation controls
+
+- [x] Recalculate defined-benefit interest cost and plan-asset interest/expected return from opening balances and approved rates; reconcile projected benefit cash-flow present value to the actuarial obligation.
+- [x] Add evidenced plan amendment, past-service cost, settlement and curtailment treatment to employee-benefit roll-forwards and period expense.
+- [x] Implement framework-specific grant repayment treatment for IAS 20, ASC 958, IPSAS 47 and IPSAS 48; verify posted repayment bank journal and grant-tagged non-bank offset.
+- [x] Add foreign-operation CTA owner/NCI allocation, partial-disposal reattribution and loss-of-control recycling, plus net-investment OCI evidence.
+- [x] Separate IAS 29 opening net monetary position from dated period movements and reconcile historical-cost control amounts to restatement schedules.
+- [x] Require independently approved IFRS 1 comparative adjustment lines and evidenced IFRS 18 transition disclosure schedules.
+- [ ] Complete full source-ledger extraction and journal generation for all framework treatments, all standard-specific disclosure paragraphs, actuarial data production, statutory/local adoption validation and independent accounting review.
+- [ ] Pass the exact final PR #141 backend/PostgreSQL, migration/security/recovery, frontend and browser verification pipeline.
