@@ -549,6 +549,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                 }
             },
             ComparativeSubtotals = new Ifrs18ComparativeSubtotals(900m, 900m, 0m, 0m, 0m),
+            TotalOperatingExpenses = 400m,
+            OperatingExpenseLines = new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 400m, "EXPENSE-NOTE-2026", true) },
             MainBusinessActivityDeclarations = new[]
             {
                 new Ifrs18MainBusinessActivityDeclaration("providing-financing-to-customers", true,
@@ -557,7 +559,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             }
         };
         var mainActivityResult = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), financingAsOperating);
-        Assert.True(mainActivityResult.Complete);
+        Assert.True(mainActivityResult.Complete, string.Join("; ", mainActivityResult.Exceptions));
         var missingMainActivityJudgement = financingAsOperating with
         {
             MainBusinessActivityDeclarations = Array.Empty<Ifrs18MainBusinessActivityDeclaration>()
