@@ -141,7 +141,9 @@ public sealed record Ifrs18MainBusinessActivityDeclaration(
 public sealed record Ifrs18TransitionLine(
     string AccountCode, string AccountName, string PreviousCategory, string Ifrs18Category,
     decimal ComparativeAmount, bool MappingApproved, string EvidenceReference,
-    string? MainBusinessActivityType = null, string? MainBusinessActivityJudgementReference = null);
+    string? MainBusinessActivityType = null, string? MainBusinessActivityJudgementReference = null,
+    decimal? PreviouslyPresentedAmount = null, decimal? RestatedAmount = null,
+    string? RestatementExplanation = null, string? RestatementEvidenceReference = null);
 public sealed record Ifrs18ComparativeSubtotals(decimal OperatingProfit,
     decimal ProfitBeforeFinancingAndIncomeTax, decimal FinancingNet,
     decimal IncomeTax, decimal DiscontinuedOperations);
@@ -1164,6 +1166,10 @@ public static class FrameworkAccountingAdvancedEngine
             .ToDictionary(activity => activity.ActivityType, StringComparer.Ordinal);
         if (x.ComparativeLines.Any(l => !l.MappingApproved || string.IsNullOrWhiteSpace(l.EvidenceReference) ||
             string.IsNullOrWhiteSpace(l.AccountCode) || string.IsNullOrWhiteSpace(l.PreviousCategory) ||
+            !l.PreviouslyPresentedAmount.HasValue || !l.RestatedAmount.HasValue ||
+            l.ComparativeAmount != l.RestatedAmount.Value ||
+            string.IsNullOrWhiteSpace(l.RestatementExplanation) ||
+            string.IsNullOrWhiteSpace(l.RestatementEvidenceReference) ||
             !allowedCategories.Contains(l.Ifrs18Category) ||
             (l.MainBusinessActivityType is not null &&
                 (!allowedMainActivities.Contains(l.MainBusinessActivityType) ||
@@ -1176,15 +1182,33 @@ public static class FrameworkAccountingAdvancedEngine
             throw new InvalidOperationException("Every comparative account line requires an approved IFRS 18 category and evidence; reclassifying investing/financing activity to operating requires a matching approved main-business-activity judgement.");
         if (x.ComparativeLines.GroupBy(l => l.AccountCode, StringComparer.Ordinal).Any(g => g.Count() > 1))
             throw new InvalidOperationException("The IFRS 18 comparative mapping contains duplicate account codes.");
-        var before = x.ComparativeLines.Sum(l => l.ComparativeAmount);
-        var after = x.ComparativeProfitOrLossAfter;
+        var before = x.ComparativeLines.Sum(line => line.PreviouslyPresentedAmount!.Value);
+        var after = x.ComparativeLines.Sum(line => line.RestatedAmount!.Value);
         var beforeProfit = x.ComparativeProfitOrLossBefore;
-        var adjustments = x.ComparativeLines.GroupBy(l => new { l.PreviousCategory, l.Ifrs18Category })
-            .Select(g => new { g.Key.PreviousCategory, g.Key.Ifrs18Category,
-                Amount = g.Sum(l => l.ComparativeAmount), AccountCount = g.Count() }).ToArray();
+        var afterProfit = x.ComparativeProfitOrLossAfter;
+        var adjustments = x.ComparativeLines.GroupBy(line => new { line.PreviousCategory, line.Ifrs18Category })
+            .Select(group => new
+            {
+                group.Key.PreviousCategory,
+                group.Key.Ifrs18Category,
+                PreviouslyPresentedAmount = group.Sum(line => line.PreviouslyPresentedAmount!.Value),
+                RestatedAmount = group.Sum(line => line.RestatedAmount!.Value),
+                AmountDifference = group.Sum(line => line.RestatedAmount!.Value - line.PreviouslyPresentedAmount!.Value),
+                AccountCount = group.Count()
+            }).ToArray();
+        var lineLevelReconciliation = x.ComparativeLines.Select(line => new
+        {
+            line.AccountCode, line.AccountName, line.PreviousCategory, line.Ifrs18Category,
+            PreviouslyPresentedAmount = line.PreviouslyPresentedAmount!.Value,
+            RestatedAmount = line.RestatedAmount!.Value,
+            AmountDifference = line.RestatedAmount!.Value - line.PreviouslyPresentedAmount!.Value,
+            line.RestatementExplanation, line.RestatementEvidenceReference, line.EvidenceReference
+        }).ToArray();
         var exceptions = new List<string>();
         var categoryAmounts = x.ComparativeLines.GroupBy(line => line.Ifrs18Category, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.Sum(line => line.ComparativeAmount), StringComparer.Ordinal);
+            .ToDictionary(group => group.Key, group => group.Sum(line => line.RestatedAmount!.Value), StringComparer.Ordinal);
+        var priorCategoryAmounts = x.ComparativeLines.GroupBy(line => line.PreviousCategory, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Sum(line => line.PreviouslyPresentedAmount!.Value), StringComparer.Ordinal);
         decimal CategoryAmount(string category) => categoryAmounts.TryGetValue(category, out var amount) ? amount : 0m;
         var calculatedOperatingProfit = CategoryAmount("Operating");
         var calculatedProfitBeforeFinancingAndTax = calculatedOperatingProfit + CategoryAmount("Investing");
@@ -1218,8 +1242,8 @@ public static class FrameworkAccountingAdvancedEngine
         var expenseLines = x.OperatingExpenseLines ?? Array.Empty<Ifrs18OperatingExpenseLine>();
         var expenseMethod = x.OperatingExpensePresentationMethod?.Trim().ToLowerInvariant();
         var mappedOperatingExpense = Math.Abs(x.ComparativeLines
-            .Where(line => line.Ifrs18Category == "Operating" && line.ComparativeAmount < 0m)
-            .Sum(line => line.ComparativeAmount));
+            .Where(line => line.Ifrs18Category == "Operating" && line.RestatedAmount!.Value < 0m)
+            .Sum(line => line.RestatedAmount!.Value));
         if (expenseMethod is not ("nature" or "function") || !x.TotalOperatingExpenses.HasValue ||
             x.TotalOperatingExpenses.Value < 0m || expenseLines.Count == 0 ||
             expenseLines.Any(line => string.IsNullOrWhiteSpace(line.ExpenseCode) ||
@@ -1241,9 +1265,13 @@ public static class FrameworkAccountingAdvancedEngine
         if (expenseMethod == "nature" && expenseNatureLines.Count > 0)
             exceptions.Add("An additional expense-by-nature schedule is not expected when the primary operating expense presentation is already by nature.");
         if (Math.Round(before, 2) != Math.Round(beforeProfit, 2))
-            exceptions.Add("Comparative account-line total does not reconcile to the originally reported profit-or-loss amount.");
-        if (Math.Round(after, 2) != Math.Round(beforeProfit, 2))
-            exceptions.Add("IFRS 18 category reclassification must preserve total comparative profit or loss.");
+            exceptions.Add("Previously presented comparative account-line amounts do not reconcile to the originally reported profit-or-loss amount.");
+        if (Math.Round(after, 2) != Math.Round(afterProfit, 2))
+            exceptions.Add("Restated comparative account-line amounts do not reconcile to the approved IFRS 18 comparative profit-or-loss total.");
+        if (Math.Round(after, 2) != Math.Round(before, 2))
+            exceptions.Add("IFRS 18 presentation transition must preserve total comparative profit or loss; recognition and measurement changes cannot be hidden in category reclassification.");
+        if (Math.Round(categoryAmounts.Values.Sum(), 2) != Math.Round(after, 2))
+            exceptions.Add("Restated IFRS 18 category amounts do not reconcile to the restated comparative profit-or-loss total.");
         if (x.HasManagementDefinedPerformanceMeasures && !x.MpmReconciliationComplete)
             exceptions.Add("Management-defined performance measure reconciliations are incomplete.");
         var transitionDisclosureEvidence = x.TransitionDisclosureEvidence ?? Array.Empty<FrameworkDisclosureEvidence>();
@@ -1286,7 +1314,9 @@ public static class FrameworkAccountingAdvancedEngine
             standard = "IFRS 18", firstApplicationPeriod = new { x.FirstApplicationPeriodStart, x.FirstApplicationPeriodEnd },
             comparativePeriod = new { x.ComparativePeriodStart, x.ComparativePeriodEnd },
             comparativeReconciliation = new { originallyReportedProfitOrLoss = beforeProfit,
-                restatedProfitOrLoss = after, adjustments, totalProfitOrLossPreserved = Math.Round(before, 2) == Math.Round(after, 2) },
+                restatedProfitOrLoss = afterProfit, previouslyPresentedLineTotal = before,
+                restatedLineTotal = after, adjustments, lineLevelReconciliation, priorCategoryAmounts,
+                totalProfitOrLossPreserved = Math.Round(before, 2) == Math.Round(after, 2) },
             x.MpmReconciliationComplete, x.HasManagementDefinedPerformanceMeasures, mpmLines,
             x.MainBusinessActivityAssessmentComplete, x.MainBusinessActivityAssessmentEvidenceReference,
             mainBusinessActivities,
