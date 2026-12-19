@@ -262,6 +262,16 @@ public sealed class FrameworkAccountingRuleService
                 using var parameters = JsonDocument.Parse(request.TreatmentParametersJson);
                 if (parameters.RootElement.ValueKind != JsonValueKind.Object)
                     throw new InvalidOperationException("Treatment parameters must be a JSON object.");
+                if (topic == "first-time-adoption")
+                {
+                    if (!parameters.RootElement.TryGetProperty("requiredTransitionRequirementCodes", out var transitionCodes) ||
+                        transitionCodes.ValueKind != JsonValueKind.Array)
+                        throw new InvalidOperationException("First-time-adoption policies require a versioned requiredTransitionRequirementCodes matrix.");
+                    var codes = transitionCodes.EnumerateArray().Select(value => value.GetString() ?? "")
+                        .Where(value => value.Length > 0).ToArray();
+                    if (codes.Length == 0 || codes.Distinct(StringComparer.Ordinal).Count() != codes.Length)
+                        throw new InvalidOperationException("The first-time-adoption transition matrix must contain unique, non-empty requirement and exemption codes.");
+                }
             }
             catch (JsonException)
             {
