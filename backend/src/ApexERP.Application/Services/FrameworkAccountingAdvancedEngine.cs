@@ -538,6 +538,8 @@ public static class FrameworkAccountingAdvancedEngine
             throw new InvalidOperationException("A lack-of-exchangeability rate cannot be used without an approved estimation method.");
         decimal amount, difference = 0, cta = 0, oci = 0;
         decimal? presentationAmount = null;
+        decimal ownersCta = 0m, nciCta = 0m, reattributedToNci = 0m,
+            reclassifiedCta = 0m, closingCtaMovement = 0m;
         string basis, presentation;
         if (item == "monetary")
         {
@@ -619,10 +621,8 @@ public static class FrameworkAccountingAdvancedEngine
                 2, MidpointRounding.AwayFromZero);
             presentationAmount = closingTranslated;
             var closingCtaBeforeDisposal = x.OpeningCta + ctaMovement;
-            var nciCta = Math.Round(closingCtaBeforeDisposal * x.NciAttributionPercentage / 100m, 2, MidpointRounding.AwayFromZero);
-            var ownersCta = closingCtaBeforeDisposal - nciCta;
-            decimal reclassifiedCta = 0m;
-            decimal reattributedToNci = 0m;
+            nciCta = Math.Round(closingCtaBeforeDisposal * x.NciAttributionPercentage / 100m, 2, MidpointRounding.AwayFromZero);
+            ownersCta = closingCtaBeforeDisposal - nciCta;
             if (x.DisposalPercentage.HasValue)
             {
                 var disposalShare = Math.Round(ownersCta * x.DisposalPercentage.Value / 100m, 2, MidpointRounding.AwayFromZero);
@@ -639,7 +639,7 @@ public static class FrameworkAccountingAdvancedEngine
                 }
             }
             cta = x.ControlLostOnDisposal ? 0m : ownersCta + nciCta;
-            var closingCtaMovement = cta - x.OpeningCta;
+            closingCtaMovement = cta - x.OpeningCta;
             difference = ctaMovement;
             amount = Math.Round(closingTranslated, 2, MidpointRounding.AwayFromZero);
             basis = "Foreign-operation assets and liabilities are translated at closing rates and income/expenses at transaction-date rates; the resulting CTA is allocated to owners and NCI, reattributed on a subsidiary disposal without loss of control, or reclassified to profit or loss on disposal/loss of control.";
