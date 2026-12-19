@@ -231,6 +231,7 @@ namespace ApexERP.Application.Services
                 AwardAmount = grant.AwardAmount,
                 EligibleCostsIncurred = eligibleCosts,
                 RelatedExpenseRecognised = eligibleCosts,
+                GrantPeriodStart = periodStart,
                 Currency = grant.Currency
             };
             return await _frameworkRules.ExecuteAdvancedAsync(companyId, jurisdiction, framework,
