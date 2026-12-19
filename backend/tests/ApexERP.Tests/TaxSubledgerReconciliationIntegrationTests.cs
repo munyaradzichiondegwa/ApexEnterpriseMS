@@ -167,8 +167,8 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
             Id = invoiceId, CompanyId = companyId, CustomerId = customerId,
             InvoiceNo = "AR-CREDIT-TAX-001", InvoiceDate = invoiceDate,
             DueDate = invoiceDate.AddDays(30), Currency = "USD", ExchangeRate = 1m,
-            Subtotal = 100m, VatAmount = 15m, Total = 115m, Outstanding = 92m,
-            Status = InvoiceStatus.Partial, JournalEntryId = originalJournalId,
+            Subtotal = 100m, VatAmount = 15m, Total = 115m, Outstanding = 115m,
+            Status = InvoiceStatus.Posted, JournalEntryId = originalJournalId,
             VatOutputAccountId = vatOutput.Id
         };
         context.ArInvoices.Add(invoice);
