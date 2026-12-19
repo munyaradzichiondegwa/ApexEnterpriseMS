@@ -413,3 +413,9 @@ The full-statement snapshot GET endpoint now exposes the persisted issue status 
 - Strengthened payroll statutory and project labour source reversal acceptance to reject amount-matching but currency-mismatched journals.
 - Added monthly GL account breakdowns to management scenario actuals, with month-to-account reconciliation assertions.
 - Exact-head CI remains required; these increments do not close the remaining Reporting & BI workstream.
+
+### Reporting & BI continuation — group accounting-policy comparison and disclosure evidence (19 December 2026)
+- Added effective-dated group policy comparison across the parent and active subsidiaries, with topic-level missing-policy and semantic-divergence reporting.
+- Exposed the comparison through the authenticated reporting API with explicit group-consolidation read permission.
+- Tightened framework disclosure evidence validation to reject empty/blank schedule payloads and added negative acceptance cases.
+- Exact-head verification is pending. Cross-jurisdiction policy comparison, approved group-policy exception governance, full framework disclosure engines and independent accounting review remain outstanding.
