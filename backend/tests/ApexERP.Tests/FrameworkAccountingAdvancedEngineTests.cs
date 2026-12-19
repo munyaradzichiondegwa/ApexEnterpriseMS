@@ -541,7 +541,10 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     private static IReadOnlyList<FrameworkDisclosureEvidence> DisclosureEvidence(IEnumerable<string> codes) =>
         codes.Select(code => new FrameworkDisclosureEvidence(code, "prepared", $"DISCLOSURE-{code}",
             "Prepared from reconciled source schedules and applicable framework requirements.",
-            Guid.NewGuid(), Guid.NewGuid(), new DateTime(2026, 12, 30), new DateTime(2026, 12, 31))).ToArray();
+            Guid.NewGuid(), Guid.NewGuid(), new DateTime(2026, 12, 30), new DateTime(2026, 12, 31),
+            new DateTime(2026, 1, 1), new DateTime(2026, 12, 31),
+            "{\"schedule\":\"prepared\",\"amount\":100}", $"SHA256-{code}",
+            true, true, false, true, true)).ToArray();
 
     [Fact]
     public void Accrued_grant_receivable_requires_AR_evidence_and_rolls_into_deferred_income()
