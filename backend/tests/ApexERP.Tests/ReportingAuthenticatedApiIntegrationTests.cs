@@ -1065,9 +1065,16 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var multiBudgetDashboard = await dashboardMultiBudgetResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.Equal("grant", multiBudgetDashboard.GetProperty("scenarioAnalysis").GetProperty("actualsScope").GetString());
         Assert.Equal("grant", multiBudgetDashboard.GetProperty("approvedGrantBudget").GetProperty("scope").GetString());
-        Assert.Equal(100m, multiBudgetDashboard.GetProperty("approvedGrantBudget").GetProperty("totalBudget").GetDecimal());
-        Assert.Equal(500m, multiBudgetDashboard.GetProperty("projectGlBridge").GetProperty("projectBudget").GetDecimal());
-        Assert.Equal(50m, multiBudgetDashboard.GetProperty("projectGlBridge").GetProperty("postedGlExpense").GetDecimal());
+        var grantBudgetPopulation = multiBudgetDashboard.GetProperty("approvedGrantBudget");
+        Assert.Equal(100m, grantBudgetPopulation.GetProperty("totalBudget").GetDecimal());
+        Assert.Equal(50m, grantBudgetPopulation.GetProperty("totalActual").GetDecimal());
+        Assert.Equal(50m, grantBudgetPopulation.GetProperty("totalVariance").GetDecimal());
+        Assert.True(grantBudgetPopulation.GetProperty("comparable").GetBoolean());
+        var projectPopulation = multiBudgetDashboard.GetProperty("projectGlBridge");
+        Assert.Equal(500m, projectPopulation.GetProperty("projectBudget").GetDecimal());
+        Assert.Equal(50m, projectPopulation.GetProperty("postedGlExpense").GetDecimal());
+        Assert.Equal(450m, projectPopulation.GetProperty("budgetVariance").GetDecimal());
+        Assert.True(projectPopulation.GetProperty("comparable").GetBoolean());
         Assert.True(multiBudgetDashboard.GetProperty("scenarioGrantBudgetComparison").GetProperty("isComparable").GetBoolean());
         Assert.Equal("grant", multiBudgetDashboard.GetProperty("scenarioGrantBudgetComparison").GetProperty("scope").GetString());
 
