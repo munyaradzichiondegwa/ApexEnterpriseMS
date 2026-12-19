@@ -136,6 +136,13 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
         Assert.Equal(2533.34m, baseline.TotalProjectedRevenue);
         Assert.Equal(1500m, baseline.TotalProjectedOperatingExpense);
         Assert.Equal(1033.34m, baseline.TotalProjectedOperatingResult);
+        foreach (var scenario in result.Scenarios)
+        {
+            foreach (var month in scenario.Months)
+                Assert.Equal(month.ProjectedRevenue - month.ProjectedOperatingExpense, month.ProjectedOperatingResult);
+            Assert.Equal(scenario.TotalProjectedRevenue - scenario.TotalProjectedOperatingExpense,
+                scenario.TotalProjectedOperatingResult);
+        }
         Assert.Contains("not an approved forecast", result.BasisAndLimitations, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("payroll commitments", result.BasisAndLimitations, StringComparison.OrdinalIgnoreCase);
     }
