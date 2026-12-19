@@ -3360,6 +3360,7 @@ namespace ApexERP.Application.Services
                     account.CompanyId == companyId && line.FundCentreId.HasValue &&
                     (!fundCentreId.HasValue || line.FundCentreId == fundCentreId.Value) &&
                     journal.EntryDate >= periodStart && journal.EntryDate < periodEnd &&
+                    journal.Source != JournalSource.YearEnd &&
                     (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
                 group line by new { FundCentreId = line.FundCentreId!.Value,
                     line.GlAccountId, line.CostCentreId } into grouped
@@ -3477,6 +3478,7 @@ namespace ApexERP.Application.Services
                     account.CompanyId == companyId && line.FundCentreId.HasValue &&
                     (!fundCentreId.HasValue || line.FundCentreId == fundCentreId.Value) &&
                     journal.EntryDate >= periodStart && journal.EntryDate < periodEnd &&
+                    journal.Source != JournalSource.YearEnd &&
                     (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
                 group line by new { FundCentreId = line.FundCentreId!.Value,
                     line.GlAccountId, line.CostCentreId } into grouped
