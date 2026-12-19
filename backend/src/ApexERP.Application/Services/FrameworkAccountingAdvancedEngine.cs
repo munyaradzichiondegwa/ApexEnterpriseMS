@@ -57,7 +57,10 @@ public sealed record HyperinflationAccountingInput(
     bool ComparativeInformationRestated = false,
     bool StatementTotalsReconciled = false,
     string? SourceFingerprint = null,
-    string? StatementReconciliationEvidenceReference = null);
+    string? StatementReconciliationEvidenceReference = null,
+    DateTime ComparativePeriodStart = default,
+    DateTime ComparativePeriodEnd = default,
+    IReadOnlyList<HyperinflationRestatementItem>? ComparativeRestatementItems = null);
 
 public sealed record FirstTimeAdoptionAdjustment(
     string AccountCode, string AdjustmentType, string AccountNature, decimal PreviousFrameworkAmount,
@@ -507,8 +510,12 @@ public static class FrameworkAccountingAdvancedEngine
             !x.CompleteRemeasurementSchedule || string.IsNullOrWhiteSpace(x.SourceFingerprint) ||
             !x.StatementTotalsReconciled || string.IsNullOrWhiteSpace(x.StatementReconciliationEvidenceReference))
             throw new InvalidOperationException("Hyperinflation accounting requires a complete period-specific remeasurement schedule, source fingerprint and independently evidenced statement-total reconciliation.");
-        if (rule.FrameworkCode != "US_GAAP" && !x.ComparativeInformationRestated)
-            throw new InvalidOperationException("IAS 29/IPSAS 10 comparative financial information must also be restated into the reporting-date measuring unit.");
+        if (rule.FrameworkCode != "US_GAAP" &&
+            (!x.ComparativeInformationRestated || x.ComparativePeriodStart == default ||
+             x.ComparativePeriodEnd == default || x.ComparativePeriodStart.Date > x.ComparativePeriodEnd.Date ||
+             x.ComparativePeriodEnd.Date >= x.PeriodStart.Date ||
+             x.ComparativeRestatementItems is null || x.ComparativeRestatementItems.Count == 0))
+            throw new InvalidOperationException("IAS 29/IPSAS 10 comparative financial information requires its own prior-period dated item schedule and must be restated into the current reporting-date measuring unit.");
         if (!x.EconomyAssessmentApproved || !x.FunctionalCurrencyIsHyperinflationary ||
             string.IsNullOrWhiteSpace(x.EconomyAssessmentEvidenceReference) ||
             !x.ThreeYearCumulativeInflationRate.HasValue || x.ThreeYearCumulativeInflationRate.Value < 0m ||
@@ -596,17 +603,38 @@ public static class FrameworkAccountingAdvancedEngine
         if (itemsToRestate.Count == 0 || itemsToRestate.Any(i => string.IsNullOrWhiteSpace(i.AccountCode) ||
             i.MeasurementDate == default || i.MeasurementDate.Date > date.Date ||
             string.IsNullOrWhiteSpace(i.EvidenceReference) ||
-            i.ItemType is not ("non-monetary" or "equity" or "income-expense" or "monetary")))
+            i.ItemType is not ("non-monetary" or "current-cost" or "equity" or "income-expense" or "monetary")))
             throw new InvalidOperationException("IAS 29/IPSAS 10 restatement items require account codes, valid dates, non-negative amounts and supported monetary, non-monetary, equity or income-expense classifications.");
         if (itemsToRestate.GroupBy(i => i.AccountCode, StringComparer.Ordinal).Any(g => g.Count() > 1))
             throw new InvalidOperationException("A hyperinflation restatement schedule cannot contain duplicate account codes.");
         var restatedItems = itemsToRestate.Select(item => new
         {
             item.AccountCode, item.ItemType, originalAmount = item.Amount, item.MeasurementDate,
-            factor = item.ItemType == "monetary" ? 1m : RestatementIndex(item.MeasurementDate),
-            restatedAmount = Math.Round(item.ItemType == "monetary" ? item.Amount :
+            factor = item.ItemType is "monetary" or "current-cost" ? 1m : RestatementIndex(item.MeasurementDate),
+            restatedAmount = Math.Round(item.ItemType is "monetary" or "current-cost" ? item.Amount :
                 item.Amount * RestatementIndex(item.MeasurementDate), 2, MidpointRounding.AwayFromZero)
         }).ToArray();
+        var comparativeItems = x.ComparativeRestatementItems ?? Array.Empty<HyperinflationRestatementItem>();
+        object[] comparativeRestatedItems = Array.Empty<object>();
+        if (rule.FrameworkCode != "US_GAAP")
+        {
+            if (comparativeItems.Count == 0 ||
+                comparativeItems.Any(item => string.IsNullOrWhiteSpace(item.AccountCode) ||
+                    item.MeasurementDate == default || item.MeasurementDate.Date < x.ComparativePeriodStart.Date ||
+                    item.MeasurementDate.Date > x.ComparativePeriodEnd.Date ||
+                    string.IsNullOrWhiteSpace(item.EvidenceReference) ||
+                    item.ItemType is not ("non-monetary" or "current-cost" or "equity" or "income-expense" or "monetary")) ||
+                comparativeItems.GroupBy(item => item.AccountCode, StringComparer.Ordinal).Any(group => group.Count() > 1))
+                throw new InvalidOperationException("Comparative IAS 29/IPSAS 10 schedules require unique, evidenced prior-period statement lines with valid measurement dates and supported monetary, current-cost, non-monetary, equity or income/expense classifications.");
+            comparativeRestatedItems = comparativeItems.Select(item => (object)new
+            {
+                item.AccountCode, item.ItemType, originalAmount = item.Amount, item.MeasurementDate,
+                factor = item.ItemType is "monetary" or "current-cost" ? 1m : RestatementIndex(item.MeasurementDate),
+                restatedAmount = Math.Round(item.ItemType is "monetary" or "current-cost" ? item.Amount :
+                    item.Amount * RestatementIndex(item.MeasurementDate), 2, MidpointRounding.AwayFromZero),
+                item.EvidenceReference
+            }).ToArray();
+        }
         decimal monetaryGainLoss = 0m;
         foreach (var exposure in x.Exposures)
         {
@@ -631,6 +659,8 @@ public static class FrameworkAccountingAdvancedEngine
             x.ComparativeInformationRestated, x.StatementTotalsReconciled, x.StatementReconciliationEvidenceReference,
             x.SourceFingerprint, x.PriceIndexName, indexSourceReference = x.IndexSourceReference, reportingDateIndex = endIndex.Index,
             restatedItems, totalRestatedAmount = restatedTotal,
+            comparativePeriod = new { x.ComparativePeriodStart, x.ComparativePeriodEnd },
+            comparativeRestatedItems,
             netMonetaryPositionResult = monetaryGainLoss, x.CurrentCostBasis,
             comparativeInformationMustAlsoBeRestated = true, recognitionBasis = basis
         };
