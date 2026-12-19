@@ -390,7 +390,7 @@ namespace ApexERP.Application.Services
                         line.JournalEntry.EntryDate >= periodStart &&
                         line.JournalEntry.EntryDate < periodEndExclusive &&
                         (line.JournalEntry.Reference == null ||
-                         !line.JournalEntry.Reference.StartsWith("GRANT-RECOVERY-", StringComparison.Ordinal)))
+                         !line.JournalEntry.Reference.StartsWith("GRANT-RECOVERY-")))
                     .SumAsync(line => line.BaseDebit - line.BaseCredit, token);
                 var recoveryAmount = Math.Round(directCosts * (grant.IndirectCostRatePct / 100m),
                     6, MidpointRounding.AwayFromZero);
