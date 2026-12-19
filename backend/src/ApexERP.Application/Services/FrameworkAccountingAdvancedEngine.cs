@@ -2063,18 +2063,34 @@ public static class FrameworkAccountingAdvancedEngine
             {
                 if (template.RootElement.TryGetProperty("requiredStatementCodes", out var statementCodes) &&
                     statementCodes.ValueKind == JsonValueKind.Array)
-                    requiredStatements = requiredStatements.Concat(statementCodes.EnumerateArray()
-                        .Select(v => v.GetString() ?? "").Where(v => v.Length > 0))
-                        .Distinct(StringComparer.Ordinal).ToArray();
+                {
+                    var configuredCodes = statementCodes.EnumerateArray().ToArray();
+                    var parsedCodes = configuredCodes.Where(value => value.ValueKind == JsonValueKind.String)
+                        .Select(value => value.GetString() ?? string.Empty).ToArray();
+                    if (configuredCodes.Length == 0 || parsedCodes.Length != configuredCodes.Length ||
+                        parsedCodes.Any(string.IsNullOrWhiteSpace))
+                        exceptions.Add("requiredStatementCodes must be a non-empty array of non-blank strings; invalid entries cannot be silently ignored.");
+                    else
+                        requiredStatements = requiredStatements.Concat(parsedCodes)
+                            .Distinct(StringComparer.Ordinal).ToArray();
+                }
                 else
-                    exceptions.Add("The approved policy template does not define requiredStatementCodes.");
+                    exceptions.Add("The approved policy template does not define a valid requiredStatementCodes array.");
                 if (template.RootElement.TryGetProperty("requiredDisclosureCodes", out var disclosureCodes) &&
                     disclosureCodes.ValueKind == JsonValueKind.Array)
-                    requiredDisclosures = requiredDisclosures.Concat(disclosureCodes.EnumerateArray()
-                        .Select(v => v.GetString() ?? "").Where(v => v.Length > 0))
-                        .Distinct(StringComparer.Ordinal).ToArray();
+                {
+                    var configuredCodes = disclosureCodes.EnumerateArray().ToArray();
+                    var parsedCodes = configuredCodes.Where(value => value.ValueKind == JsonValueKind.String)
+                        .Select(value => value.GetString() ?? string.Empty).ToArray();
+                    if (configuredCodes.Length == 0 || parsedCodes.Length != configuredCodes.Length ||
+                        parsedCodes.Any(string.IsNullOrWhiteSpace))
+                        exceptions.Add("requiredDisclosureCodes must be a non-empty array of non-blank strings; invalid entries cannot be silently ignored.");
+                    else
+                        requiredDisclosures = requiredDisclosures.Concat(parsedCodes)
+                            .Distinct(StringComparer.Ordinal).ToArray();
+                }
                 else
-                    exceptions.Add("The approved policy template does not define requiredDisclosureCodes.");
+                    exceptions.Add("The approved policy template does not define a valid requiredDisclosureCodes array.");
 
                 if (template.RootElement.TryGetProperty("requiredDisclosureFields", out var fieldMap))
                 {
