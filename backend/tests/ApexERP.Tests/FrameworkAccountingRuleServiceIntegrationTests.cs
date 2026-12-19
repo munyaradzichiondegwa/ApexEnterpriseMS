@@ -209,4 +209,83 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
         Assert.True(result.Complete);
     }
 
+
+    [PostgresFact]
+    public async Task Zimbabwe_PAAB_local_policy_takes_precedence_without_overwriting_the_international_policy()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "PAAB precedence tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "PAAB precedence company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var service = new FrameworkAccountingRuleService(context, new AuditService(context));
+        var preparer = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        var publisher = Guid.NewGuid();
+
+        var internationalPolicy = new FrameworkAccountingPolicyDraftRequest(
+            "IFRS", "ZW", "IFRS Required 2026", "revenue", "IFRS 15", 1,
+            new DateTime(2026, 1, 1), null,
+            "Recognise revenue when the entity satisfies an identified performance obligation.",
+            "Measure the transaction price using the approved consideration and variable consideration assessment.",
+            "Present contract assets and contract liabilities separately when the recognition criteria are met.",
+            """{"requiredSchedules":["contract balances","disaggregation"],"comparatives":true}""",
+            "International baseline policy for the entity's customer contracts.",
+            "https://www.ifrs.org/issued-standards/list-of-standards/ifrs-15-revenue-from-contracts-with-customers/");
+        await service.CreateDraftAsync(companyId, preparer, internationalPolicy);
+        await service.ReviewAsync(companyId, "ZW", "IFRS", "revenue", 1, reviewer);
+        await service.ApproveAsync(companyId, "ZW", "IFRS", "revenue", 1, approver);
+        await service.PublishAsync(companyId, "ZW", "IFRS", "revenue", 1, publisher);
+
+        var localOverride = internationalPolicy with
+        {
+            Version = 2,
+            StandardReference = "PAAB local pronouncement overlay",
+            RecognitionPolicy = "Apply the published PAAB Gazette pronouncement where it conflicts with the prescribed international revenue requirement.",
+            MeasurementPolicy = "Measure the affected revenue balance using the locally prescribed measurement rule and retain the international calculation for reconciliation.",
+            PresentationPolicy = "Present the local adjustment separately with a reconciliation to the IFRS baseline.",
+            PolicyRationale = "The approved local pronouncement is applicable to this entity and overrides the international baseline only to the extent of the identified inconsistency.",
+            SourceUrl = "https://paab.org.zw/wp-content/uploads/2026/09/SI-137-OF-2026.pdf",
+            IsLocalOverride = true,
+            LocalAuthority = "PAAB",
+            LocalInstrumentReference = "SI 137 of 2026",
+            LocalPronouncementReference = "CI-PAAB-PRONOUNCEMENT-001"
+        };
+        await service.CreateDraftAsync(companyId, preparer, localOverride);
+        await service.ReviewAsync(companyId, "ZW", "IFRS", "revenue", 2, reviewer);
+        await service.ApproveAsync(companyId, "ZW", "IFRS", "revenue", 2, approver);
+        await service.PublishAsync(companyId, "ZW", "IFRS", "revenue", 2, publisher);
+
+        var zimbabweCoverage = await service.GetCoverageAsync(companyId, "ZW", "IFRS", new DateTime(2026, 12, 31));
+        var selected = Assert.Single(zimbabweCoverage.Requirements, x => x.TopicCode == "revenue").EffectiveRule;
+        Assert.NotNull(selected);
+        Assert.True(selected.IsLocalOverride);
+        Assert.Equal("PAAB", selected.LocalAuthority);
+        Assert.Equal("CI-PAAB-PRONOUNCEMENT-001", selected.LocalPronouncementReference);
+        Assert.Equal(2, selected.Version);
+
+        var otherJurisdictionCoverage = await service.GetCoverageAsync(companyId, "GB", "IFRS", new DateTime(2026, 12, 31));
+        Assert.Null(Assert.Single(otherJurisdictionCoverage.Requirements, x => x.TopicCode == "revenue").EffectiveRule);
+
+        var invalidUsOverride = localOverride with
+        {
+            FrameworkCode = "US_GAAP",
+            JurisdictionCode = "ZW",
+            Version = 1
+        };
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateDraftAsync(companyId, preparer, invalidUsOverride));
+    }
+
 }
