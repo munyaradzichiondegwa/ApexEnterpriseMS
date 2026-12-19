@@ -3312,39 +3312,94 @@ namespace ApexERP.Application.Services
         {
             if (financialYear < 2000 || financialYear > 2200)
                 throw new InvalidOperationException("A valid financial year is required.");
-            var allocations = await _db.PublicSectorBudgetAllocations
+
+            if (fundCentreId.HasValue && !await _db.FundCentres.AnyAsync(x =>
+                    x.Id == fundCentreId.Value && x.CompanyId == companyId, ct))
+                throw new InvalidOperationException("Fund centre not found in the authenticated company.");
+
+            var allocations = await _db.PublicSectorBudgetAllocations.AsNoTracking()
                 .Where(x => x.CompanyId == companyId && x.FinancialYear == financialYear &&
                     x.Status == PublicSectorBudgetAllocationStatus.Approved &&
                     (!fundCentreId.HasValue || x.FundCentreId == fundCentreId.Value))
-                .Join(_db.FundCentres, a => a.FundCentreId, f => f.Id, (a, f) => new { Allocation = a, FundCentre = f })
-                .Join(_db.GlAccounts, x => x.Allocation.GlAccountId, g => g.Id, (x, g) => new { x.Allocation, x.FundCentre, Account = g })
-                .GroupJoin(_db.CostCentres, x => x.Allocation.CostCentreId, cc => (Guid?)cc.Id,
-                    (x, costCentres) => new { x.Allocation, x.FundCentre, x.Account, CostCentre = costCentres.FirstOrDefault() })
-                .ToListAsync(ct);
+                .GroupBy(x => new { x.FundCentreId, x.GlAccountId, x.CostCentreId })
+                .Select(group => new
+                {
+                    group.Key.FundCentreId, group.Key.GlAccountId, group.Key.CostCentreId,
+                    Budget = group.Sum(x => x.Amount)
+                }).ToListAsync(ct);
 
             var fiscalStartMonth = await _db.Companies.Where(x => x.Id == companyId)
-                .Select(x => x.FiscalYearStartMonth).FirstOrDefaultAsync(ct);
+                .Select(x => x.FiscalYearStartMonth).FirstAsync(ct);
+            if (fiscalStartMonth is < 1 or > 12)
+                throw new InvalidOperationException("The company fiscal-year start month must be configured from 1 to 12.");
             var periodStart = FiscalCalendar.FiscalYearStart(new DateTime(financialYear, 12, 31), fiscalStartMonth);
             var periodEnd = periodStart.AddYears(1);
-            var result = new List<PublicSectorBudgetVarianceLine>(allocations.Count);
-            foreach (var item in allocations)
+
+            // Aggregate posted accrual actuals independently of approved budget rows. This keeps
+            // actual-only dimensions visible instead of silently dropping overspend with no budget.
+            var actuals = await (
+                from line in _db.JournalLines.AsNoTracking()
+                join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                join fund in _db.FundCentres.AsNoTracking() on line.FundCentreId equals fund.Id
+                join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+                where journal.CompanyId == companyId && fund.CompanyId == companyId &&
+                    account.CompanyId == companyId && line.FundCentreId.HasValue &&
+                    (!fundCentreId.HasValue || line.FundCentreId == fundCentreId.Value) &&
+                    journal.EntryDate >= periodStart && journal.EntryDate < periodEnd &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                group line by new { FundCentreId = line.FundCentreId!.Value,
+                    line.GlAccountId, line.CostCentreId } into grouped
+                select new
+                {
+                    grouped.Key.FundCentreId, grouped.Key.GlAccountId, grouped.Key.CostCentreId,
+                    Actual = grouped.Sum(x => x.BaseDebit - x.BaseCredit)
+                }).ToListAsync(ct);
+
+            var keys = allocations.Select(x => (x.FundCentreId, x.GlAccountId, x.CostCentreId))
+                .Union(actuals.Select(x => (x.FundCentreId, x.GlAccountId, x.CostCentreId)))
+                .Distinct().ToList();
+            if (keys.Count == 0) return new List<PublicSectorBudgetVarianceLine>();
+
+            var fundIds = keys.Select(x => x.FundCentreId).Distinct().ToList();
+            var accountIds = keys.Select(x => x.GlAccountId).Distinct().ToList();
+            var costCentreIds = keys.Where(x => x.CostCentreId.HasValue)
+                .Select(x => x.CostCentreId!.Value).Distinct().ToList();
+            var funds = await _db.FundCentres.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && fundIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+            var accounts = await _db.GlAccounts.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && accountIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+            var costCentres = costCentreIds.Count == 0
+                ? new Dictionary<Guid, CostCentre>()
+                : await _db.CostCentres.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && costCentreIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
+            var budgetByKey = allocations.ToDictionary(x =>
+                (x.FundCentreId, x.GlAccountId, x.CostCentreId), x => x.Budget);
+            var actualByKey = actuals.ToDictionary(x =>
+                (x.FundCentreId, x.GlAccountId, x.CostCentreId), x => x.Actual);
+
+            var result = new List<PublicSectorBudgetVarianceLine>(keys.Count);
+            foreach (var key in keys)
             {
-                var actuals = await _db.JournalLines
-                    .Where(l => l.GlAccountId == item.Allocation.GlAccountId &&
-                        l.FundCentreId == item.Allocation.FundCentreId &&
-                        l.CostCentreId == item.Allocation.CostCentreId &&
-                        l.JournalEntry!.CompanyId == companyId &&
-                        l.JournalEntry.EntryDate >= periodStart && l.JournalEntry.EntryDate < periodEnd &&
-                        (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed))
-                    .SumAsync(l => l.BaseDebit - l.BaseCredit, ct);
-                var variance = item.Allocation.Amount - actuals;
-                result.Add(new PublicSectorBudgetVarianceLine(item.FundCentre.Id, item.FundCentre.Code,
-                    item.FundCentre.Name, financialYear, item.Account.Id, item.Account.Code, item.Account.Name,
-                    item.Allocation.CostCentreId, item.CostCentre?.Code, item.CostCentre?.Name,
-                    item.Allocation.Amount, actuals, variance,
-                    item.Allocation.Amount == 0 ? 0m : Math.Round(variance / item.Allocation.Amount * 100m, 2)));
+                if (!funds.TryGetValue(key.FundCentreId, out var fund) ||
+                    !accounts.TryGetValue(key.GlAccountId, out var account))
+                    continue;
+                var costCentre = key.CostCentreId.HasValue &&
+                    costCentres.TryGetValue(key.CostCentreId.Value, out var resolvedCostCentre)
+                    ? resolvedCostCentre : null;
+                var budget = budgetByKey.GetValueOrDefault(key);
+                var actual = actualByKey.GetValueOrDefault(key);
+                var variance = budget - actual;
+                result.Add(new PublicSectorBudgetVarianceLine(fund.Id, fund.Code, fund.Name,
+                    financialYear, account.Id, account.Code, account.Name,
+                    key.CostCentreId, costCentre?.Code, costCentre?.Name,
+                    budget, actual, variance,
+                    budget == 0m ? 0m : Math.Round(variance / budget * 100m, 2)));
             }
-            return result.OrderBy(x => x.FundCentreCode).ThenBy(x => x.AccountCode).ThenBy(x => x.CostCentreCode).ToList();
+            return result.OrderBy(x => x.FundCentreCode).ThenBy(x => x.AccountCode)
+                .ThenBy(x => x.CostCentreCode).ToList();
         }
 
         public sealed record PublicSectorClassificationLine(
