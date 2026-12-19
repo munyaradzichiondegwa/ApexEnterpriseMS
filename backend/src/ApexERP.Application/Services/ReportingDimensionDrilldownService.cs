@@ -64,12 +64,16 @@ public sealed class ReportingDimensionDrilldownService
                 if (!await _db.FundCentres.AnyAsync(x => x.Id == dimensionId && x.CompanyId == companyId, ct))
                     throw new InvalidOperationException("The fund centre was not found in the authenticated company.");
                 break;
+            case "project":
+                if (!await _db.Projects.AnyAsync(x => x.Id == dimensionId && x.CompanyId == companyId, ct))
+                    throw new InvalidOperationException("The project was not found in the authenticated company.");
+                break;
             case "grant":
                 if (!await _db.Grants.AnyAsync(x => x.Id == dimensionId && x.CompanyId == companyId, ct))
                     throw new InvalidOperationException("The grant was not found in the authenticated company.");
                 break;
             default:
-                throw new ArgumentException("Dimension type must be branch, cost-centre, segment, fund-centre or grant.");
+                throw new ArgumentException("Dimension type must be branch, cost-centre, segment, project, fund-centre or grant.");
         }
 
         var endExclusive = ReportingDates.EndExclusive(periodEnd);
@@ -86,6 +90,7 @@ public sealed class ReportingDimensionDrilldownService
         {
             "cost-centre" or "segment" or "branch" => lines.Where(x => x.line.CostCentreId.HasValue && costCentreIds.Contains(x.line.CostCentreId.Value)),
             "fund-centre" => lines.Where(x => x.line.FundCentreId == dimensionId),
+            "project" => lines.Where(x => x.line.ProjectId == dimensionId),
             "grant" => lines.Where(x => x.line.GrantId == dimensionId),
             _ => lines
         };
