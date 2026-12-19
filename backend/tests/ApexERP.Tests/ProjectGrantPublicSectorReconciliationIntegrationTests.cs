@@ -287,7 +287,7 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             scenario.CompanyId, "Project", new DateTime(2026, 12, 31), scenario.ActorId);
 
         Assert.Equal("Unreconciled", result.Status);
-        Assert.Contains("exact posted-reversal lifecycle", result.Explanation,
+        Assert.Contains("project labour allocation journal(s) fail", result.Explanation,
             StringComparison.OrdinalIgnoreCase);
     }
 
