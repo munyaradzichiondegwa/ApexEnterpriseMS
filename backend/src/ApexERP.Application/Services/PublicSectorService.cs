@@ -3337,8 +3337,10 @@ namespace ApexERP.Application.Services
                     Budget = group.Sum(x => x.Amount)
                 }).ToListAsync(ct);
 
-            var fiscalStartMonth = await _db.Companies.Where(x => x.Id == companyId)
-                .Select(x => x.FiscalYearStartMonth).FirstAsync(ct);
+            var fiscalStartMonth = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
+                .Select(x => x.FiscalYearStartMonth).SingleOrDefaultAsync(ct);
+            if (fiscalStartMonth == 0)
+                throw new InvalidOperationException("The authenticated company was not found or its fiscal-year start month is not configured.");
             if (fiscalStartMonth is < 1 or > 12)
                 throw new InvalidOperationException("The company fiscal-year start month must be configured from 1 to 12.");
             var periodStart = FiscalCalendar.FiscalYearStart(new DateTime(financialYear, 12, 31), fiscalStartMonth);
