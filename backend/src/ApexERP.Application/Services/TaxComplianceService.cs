@@ -195,7 +195,8 @@ namespace ApexERP.Application.Services
                     !journals.TryGetValue(invoice.JournalEntryId.Value, out var original) ||
                     original.Source != JournalSource.AP ||
                     original.Reference != invoice.InvoiceNo ||
-                    original.EntryDate.Date != invoice.InvoiceDate.Date)
+                    original.EntryDate.Date != invoice.InvoiceDate.Date ||
+                    !await HasExactApTaxComponentsAsync(companyId, invoice, original, ct))
                     continue;
 
                 var hasReversal = invoice.ReversalJournalEntryId.HasValue;
@@ -224,6 +225,52 @@ namespace ApexERP.Application.Services
                     result.Add(new ApTaxMovement(invoice, includeOriginal, includeReversal));
             }
             return result;
+        }
+
+        private async Task<bool> HasExactApTaxComponentsAsync(
+            Guid companyId, ApInvoice invoice, JournalEntry original, CancellationToken ct)
+        {
+            if (invoice.VatAmount < 0m || invoice.WhtAmount < 0m ||
+                invoice.ExchangeRate <= 0m || string.IsNullOrWhiteSpace(invoice.Currency))
+                return false;
+
+            bool ValidCurrencyAndRate(JournalLine line) =>
+                string.Equals(line.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) &&
+                line.ExchangeRate == invoice.ExchangeRate;
+
+            if (invoice.VatAmount > 0m)
+            {
+                if (!invoice.VatInputAccountId.HasValue ||
+                    !await _db.GlAccounts.AnyAsync(x => x.Id == invoice.VatInputAccountId.Value &&
+                        x.CompanyId == companyId && x.Type == GlAccountType.Asset, ct))
+                    return false;
+
+                var vatLines = original.Lines.Where(x => x.GlAccountId == invoice.VatInputAccountId.Value).ToList();
+                if (vatLines.Count == 0 || vatLines.Any(x => x.Debit <= 0m || x.Credit != 0m ||
+                        !ValidCurrencyAndRate(x) ||
+                        Math.Abs(x.BaseDebit - x.Debit * invoice.ExchangeRate) > 0.005m ||
+                        x.BaseCredit != 0m) ||
+                    Math.Abs(vatLines.Sum(x => x.Debit) - invoice.VatAmount) > 0.005m)
+                    return false;
+            }
+
+            if (invoice.WhtAmount > 0m)
+            {
+                if (!invoice.WhtPayableAccountId.HasValue ||
+                    !await _db.GlAccounts.AnyAsync(x => x.Id == invoice.WhtPayableAccountId.Value &&
+                        x.CompanyId == companyId && x.Type == GlAccountType.Liability, ct))
+                    return false;
+
+                var whtLines = original.Lines.Where(x => x.GlAccountId == invoice.WhtPayableAccountId.Value).ToList();
+                if (whtLines.Count != 1 || whtLines[0].Debit != 0m ||
+                    Math.Abs(whtLines[0].Credit - invoice.WhtAmount) > 0.005m ||
+                    !ValidCurrencyAndRate(whtLines[0]) ||
+                    Math.Abs(whtLines[0].BaseCredit - invoice.WhtAmount * invoice.ExchangeRate) > 0.005m ||
+                    whtLines[0].BaseDebit != 0m)
+                    return false;
+            }
+
+            return true;
         }
 
         private static bool HasExactOppositeLines(JournalEntry original, JournalEntry reversal)
