@@ -1063,3 +1063,5 @@ The following implementation and acceptance changes were added to the Reporting 
 
 
 - Group qualitative disclosure checklist now scopes IFRS, IFRS for SMEs, US GAAP, IPSAS accrual and IPSAS cash-basis templates to the selected framework instead of treating every other framework's disclosures as pending applicability work. Generic entity and group disclosures remain in scope; framework-specific applicability is not inferred from company names or charts of accounts. Integration acceptance asserts IFRS inclusion and excludes unrelated IPSAS, US GAAP and SME templates.
+
+- The Zimbabwe PAAB adoption-register checklist is now shown only when the consolidated pack is requested for jurisdiction ZW; non-Zimbabwe IFRS packs do not inherit a Zimbabwe-only disclosure assessment. API acceptance covers this jurisdiction boundary.
