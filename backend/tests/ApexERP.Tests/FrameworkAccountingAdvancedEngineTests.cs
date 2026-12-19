@@ -1408,6 +1408,21 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.False(result.Complete);
         Assert.Contains(result.Exceptions, message => message.Contains("period/source reconciliation"));
+
+        var validEvidence = DisclosureEvidence(disclosures, "IFRS-DISCLOSURE-FAIL").ToArray();
+        foreach (var invalid in new[]
+        {
+            validEvidence[0] with { SourceFingerprint = "OTHER-LEDGER" },
+            validEvidence[0] with { ScheduleJson = "{}" }
+        })
+        {
+            var changed = validEvidence.ToArray();
+            changed[0] = invalid;
+            var rejected = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+                input with { DisclosureEvidence = changed });
+            Assert.False(rejected.Complete);
+            Assert.Contains(rejected.Exceptions, message => message.Contains("period/source reconciliation"));
+        }
     }
 
     [Fact]
