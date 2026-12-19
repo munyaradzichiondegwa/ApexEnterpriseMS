@@ -607,7 +607,11 @@ namespace ApexERP.Application.Services
                         where note.CompanyId == companyId && note.Status == "Posted" &&
                             note.CreatedAt < endExclusive && journal.CompanyId == companyId &&
                             (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
-                            journal.EntryDate < endExclusive
+                            journal.EntryDate < endExclusive &&
+                            !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                                reversal.ReversalOfId == journal.Id &&
+                                reversal.Status == JournalStatus.Posted &&
+                                reversal.EntryDate < endExclusive)
                         select note).ToListAsync(ct);
                     sub = invoices.Sum(i => i.Total * i.ExchangeRate) - allocs.Sum(a => a.AmountApplied * invoices.First(i => i.Id == a.ArInvoiceId).ExchangeRate)
                           - credited.Where(n => ids.Contains(n.ArInvoiceId)).Sum(n => n.Amount * invoices.First(i => i.Id == n.ArInvoiceId).ExchangeRate);
