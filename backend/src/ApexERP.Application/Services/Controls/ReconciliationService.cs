@@ -186,6 +186,152 @@ namespace ApexERP.Application.Services
                     Math.Abs(pair.Value + amount) <= Tolerance);
         }
 
+        private async Task<bool> ValidatePayrollStatutoryFilingEvidenceAsync(
+            Guid companyId, DateTime asOf, CancellationToken ct)
+        {
+            var endExclusive = ReportingDates.EndExclusive(asOf);
+            var events = await _db.AuditLogs.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.Module == "Payroll" &&
+                    x.EntityType == "PayrollStatutoryReturn" &&
+                    x.Timestamp < endExclusive &&
+                    (x.Action == "PayrollStatutoryReturn.Prepared" ||
+                     x.Action == "PayrollStatutoryReturn.Submitted" ||
+                     x.Action == "PayrollStatutoryReturn.Acknowledged" ||
+                     x.Action == "PayrollStatutoryReturn.Rejected" ||
+                     x.Action == "PayrollStatutoryReturn.PaymentConfirmed"))
+                .OrderBy(x => x.Timestamp).ToListAsync(ct);
+
+            var prepared = events.Where(x => x.Action == "PayrollStatutoryReturn.Prepared").ToList();
+            foreach (var filing in prepared)
+            {
+                if (!TryReadJson(filing.AfterValueJson, out var snapshot))
+                    return false;
+
+                if (!TryReadGuid(snapshot, "FilingId", out var filingId) || filingId != filing.EntityId ||
+                    !TryReadGuid(snapshot, "CompanyId", out var snapshotCompanyId) || snapshotCompanyId != companyId ||
+                    !TryReadInt(snapshot, "Year", out var year) ||
+                    !TryReadInt(snapshot, "Month", out var month) || month is < 1 or > 12 ||
+                    !TryReadDecimal(snapshot, "Paye", out var paye) ||
+                    !TryReadDecimal(snapshot, "NssaEmployee", out var nssaEmployee) ||
+                    !TryReadDecimal(snapshot, "NssaEmployer", out var nssaEmployer) ||
+                    !TryReadDecimal(snapshot, "AidsLevy", out var aidsLevy) ||
+                    paye < 0m || nssaEmployee < 0m || nssaEmployer < 0m || aidsLevy < 0m ||
+                    year > asOf.Year || (year == asOf.Year && month > asOf.Month))
+                    return false;
+
+                var related = events.Where(x => x.EntityId == filingId && x.Id != filing.Id).ToList();
+                foreach (var agency in new[] { "ZIMRA", "NSSA" })
+                {
+                    var submissions = related.Where(x => x.Action == "PayrollStatutoryReturn.Submitted" &&
+                        HasAgency(x.AfterValueJson, agency)).ToList();
+                    var acknowledgements = related.Where(x =>
+                        (x.Action == "PayrollStatutoryReturn.Acknowledged" || x.Action == "PayrollStatutoryReturn.Rejected") &&
+                        HasAgency(x.AfterValueJson, agency)).ToList();
+                    if (submissions.Count != 1 || acknowledgements.Count != 1 ||
+                        !TryReadJson(submissions[0].AfterValueJson, out var submission) ||
+                        !TryReadJson(acknowledgements[0].AfterValueJson, out var acknowledgement) ||
+                        !TryReadDate(submission, "SubmittedAt", out var submittedAt) ||
+                        !TryReadDate(acknowledgement, "AcknowledgedAt", out var acknowledgedAt) ||
+                        !TryReadBool(acknowledgement, "Accepted", out var accepted) || !accepted ||
+                        !HasNonBlankString(submission, "SubmissionReference") ||
+                        !HasNonBlankString(submission, "EvidenceReference") ||
+                        !HasNonBlankString(acknowledgement, "AcknowledgementReference") ||
+                        !HasNonBlankString(acknowledgement, "EvidenceReference") ||
+                        acknowledgedAt < submittedAt || submittedAt.Date > asOf.Date ||
+                        acknowledgedAt.Date > asOf.Date)
+                        return false;
+
+                    var payments = related.Where(x => x.Action == "PayrollStatutoryReturn.PaymentConfirmed" &&
+                        HasAgency(x.AfterValueJson, agency)).ToList();
+                    decimal paid = 0m;
+                    var paymentReferences = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var paymentEvent in payments)
+                    {
+                        if (!TryReadJson(paymentEvent.AfterValueJson, out var payment) ||
+                            !TryReadDate(payment, "PaidAt", out var paidAt) ||
+                            !TryReadDecimal(payment, "Amount", out var amount) || amount <= 0m ||
+                            paidAt < acknowledgedAt || paidAt.Date > asOf.Date ||
+                            !TryReadString(payment, "PaymentReference", out var paymentReference) ||
+                            string.IsNullOrWhiteSpace(paymentReference) ||
+                            !paymentReferences.Add(paymentReference.Trim()) ||
+                            !HasNonBlankString(payment, "EvidenceReference"))
+                            return false;
+                        paid += amount;
+                    }
+
+                    var liability = agency == "ZIMRA" ? paye + aidsLevy : nssaEmployee + nssaEmployer;
+                    if (paid > liability)
+                        return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool TryReadJson(string? json, out JsonElement root)
+        {
+            root = default;
+            if (string.IsNullOrWhiteSpace(json)) return false;
+            try
+            {
+                using var document = JsonDocument.Parse(json);
+                root = document.RootElement.Clone();
+                return root.ValueKind == JsonValueKind.Object;
+            }
+            catch (JsonException) { return false; }
+        }
+
+        private static bool TryReadGuid(JsonElement root, string name, out Guid value)
+        {
+            value = Guid.Empty;
+            return root.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.String &&
+                property.TryGetGuid(out value);
+        }
+
+        private static bool TryReadInt(JsonElement root, string name, out int value)
+        {
+            value = 0;
+            return root.TryGetProperty(name, out var property) && property.TryGetInt32(out value);
+        }
+
+        private static bool TryReadDecimal(JsonElement root, string name, out decimal value)
+        {
+            value = 0m;
+            return root.TryGetProperty(name, out var property) && property.TryGetDecimal(out value);
+        }
+
+        private static bool TryReadDate(JsonElement root, string name, out DateTime value)
+        {
+            value = default;
+            return root.TryGetProperty(name, out var property) && property.TryGetDateTime(out value);
+        }
+
+        private static bool TryReadBool(JsonElement root, string name, out bool value)
+        {
+            value = false;
+            if (!root.TryGetProperty(name, out var property) ||
+                (property.ValueKind != JsonValueKind.True && property.ValueKind != JsonValueKind.False))
+                return false;
+            value = property.GetBoolean();
+            return true;
+        }
+
+        private static bool TryReadString(JsonElement root, string name, out string value)
+        {
+            value = string.Empty;
+            if (!root.TryGetProperty(name, out var property) || property.ValueKind != JsonValueKind.String)
+                return false;
+            value = property.GetString() ?? string.Empty;
+            return true;
+        }
+
+        private static bool HasNonBlankString(JsonElement root, string name) =>
+            TryReadString(root, name, out var value) && !string.IsNullOrWhiteSpace(value);
+
+        private static bool HasAgency(string? json, string agency) =>
+            TryReadJson(json, out var root) && TryReadString(root, "Agency", out var value) &&
+            string.Equals(value, agency, StringComparison.OrdinalIgnoreCase);
+
         public async Task<ReconciliationRun> RunAsync(Guid companyId, string area, DateTime asOf, Guid? userId, CancellationToken ct = default)
         {
             asOf = asOf.Date;
@@ -470,12 +616,16 @@ namespace ApexERP.Application.Services
                         ? 0m
                         : -await GlDebitBalanceAsync(companyId, liabilityAccounts, asOf, ct);
 
+                    var filingEvidenceValid = await ValidatePayrollStatutoryFilingEvidenceAsync(companyId, asOf, ct);
+                    if (!filingEvidenceValid)
+                        hasBlockingExceptions = true;
+
                     if (payrollRuns.Count == 0)
                         basis = hasUnpostedRuns
                             ? "Draft or otherwise unposted payroll runs exist on or before the as-of month; statutory reconciliation is blocked until they are resolved."
                             : "No payroll runs exist on or before the as-of month; there is no payroll statutory liability to reconcile.";
                     else
-                        basis = "PAYE, combined employee/employer NSSA and AIDS Levy are reconstructed from immutable posted payroll lines and matched one-to-one to the same-company posted Payroll journal liability credits. Each matched control account must be active, same-company and Liability type; source currency, exchange rate and base-currency amounts must agree. Statutory filing and payment evidence are separate controls.";
+                        basis = "PAYE, combined employee/employer NSSA and AIDS Levy are reconstructed from immutable posted payroll lines and matched one-to-one to the same-company posted Payroll journal liability credits. Each matched control account must be active, same-company and Liability type; source currency, exchange rate and base-currency amounts must agree. Every prepared statutory return must have exactly one evidenced ZIMRA and NSSA submission and accepted acknowledgement by the as-of date; payment evidence is checked for valid references, chronology and overpayment.";
                     break;
                 }
 
