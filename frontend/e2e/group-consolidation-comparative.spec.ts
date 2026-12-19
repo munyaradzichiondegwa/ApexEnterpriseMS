@@ -36,6 +36,23 @@ async function prepareGroupReviewer(page: Page, permissions = ["group.consolidat
     if (path === "/group/companies") return route.fulfill({ json: [
       { id: companyId, name: "Group Parent", parentCompanyId: null, ownershipPercentage: null }
     ]});
+
+    if (path === "/reports/context") return route.fulfill({ json: {
+      jurisdictionCode: "ZW", reportingFramework: "IFRS"
+    }});
+    if (path === "/reports/group/accounting-policy-consistency") return route.fulfill({ json: {
+      rootCompanyId: companyId, frameworkCode: "IFRS", jurisdictionCode: "ZW",
+      asOfDate: "2026-12-31", companyCount: 2,
+      policyConfigurationComplete: false, policiesConsistent: false,
+      topics: [{
+        topicCode: "revenue", topicName: "Revenue", complete: false, consistent: false,
+        companies: [
+          { companyId, status: "Aligned", version: 1, standardEdition: "IFRS 2026", standardReference: "IFRS 15", isLocalOverride: false },
+          { companyId: "b0f3a7aa-4a1c-4c4d-9d4f-4d8e9f3f0002", status: "Policy configuration required", version: null, standardEdition: null, standardReference: null, isLocalOverride: false }
+        ]
+      }],
+      complianceBoundary: "Group comparison only; no policy is automatically imposed on subsidiaries."
+    }});
     if (path === "/group/consolidated-statements/comparative") {
       comparativeUrl = request.url();
       return route.fulfill({ json: {
@@ -322,4 +339,16 @@ test("authenticated group reviewer can inspect the five-statement pack and downl
   expect((await sealedXlsxDownload).suggestedFilename()).toContain(".xlsx");
   await expect.poll(api.getGroupPackExportUrls).toHaveLength(4);
   await expect.poll(api.getGroupPackExportUrls).toContainEqual(expect.stringContaining(`snapshots/${groupSnapshotHash}.xlsx`));
+});
+
+test("authenticated group reviewer can inspect framework accounting-policy consistency", async ({ page }) => {
+  await prepareGroupReviewer(page);
+  await page.goto("/group");
+  await page.getByRole("button", { name: "Accounting Policy Consistency", exact: true }).click();
+  await page.getByRole("button", { name: "Compare group policies", exact: true }).click();
+
+  await expect(page.getByRole("heading", { name: "Policy comparison · IFRS · ZW · 2026-12-31" })).toBeVisible();
+  await expect(page.getByText("Missing policy configuration")).toBeVisible();
+  await expect(page.getByText("Policy configuration required")).toBeVisible();
+  await expect(page.getByText("Group comparison only; no policy is automatically imposed on subsidiaries.")).toBeVisible();
 });
