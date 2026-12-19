@@ -118,7 +118,7 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
     }
 
     [PostgresFact]
-    public async Task Tax_bridge_blocks_unrepresented_AR_credit_note_VAT_even_when_a_manual_GL_offset_hides_the_difference()
+    public async Task Tax_bridge_reconciles_AR_credit_note_VAT_and_preserves_manual_offset_and_reversal_evidence()
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
@@ -230,11 +230,39 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
         var run = await reconciliation.RunAsync(companyId, "Tax", invoiceDate.AddDays(2), Guid.NewGuid());
 
         Assert.Equal("Unreconciled", run.Status);
-        Assert.Equal(15m, run.SubledgerTotal);
+        Assert.Equal(12m, run.SubledgerTotal);
         Assert.Equal(15m, run.GlTotal);
-        Assert.Equal(0m, run.Difference);
-        Assert.Contains("CN-CREDIT-TAX-001", run.Explanation);
-        Assert.Contains("manual GL offsets cannot make the Tax reconciliation complete", run.Explanation);
+        Assert.Equal(-3m, run.Difference);
+        Assert.Contains("Unlinked or manual control-account movements", run.Explanation);
+        Assert.DoesNotContain("CN-CREDIT-TAX-001", run.Explanation);
+
+        // A manually posted credit must not hide the VAT debit from the credit note.
+        // Once that unrelated offset is draft, the evidenced invoice/credit-note lifecycle ties.
+        var manualOffset = await context.JournalEntries.SingleAsync(x => x.Id == offsetJournalId);
+        manualOffset.Status = JournalStatus.Draft;
+        await context.SaveChangesAsync();
+        var matchedCreditNote = await reconciliation.RunAsync(
+            companyId, "Tax", invoiceDate.AddDays(2), Guid.NewGuid());
+        Assert.Equal("Reconciled", matchedCreditNote.Status);
+        Assert.Equal(12m, matchedCreditNote.SubledgerTotal);
+        Assert.Equal(12m, matchedCreditNote.GlTotal);
+        Assert.Equal(0m, matchedCreditNote.Difference);
+
+        // The credit-note effect remains in a historical balance before its exact reversal,
+        // then returns to the original invoice VAT liability from the reversal's effective date.
+        var creditNoteReversal = await gl.ReverseAsync(companyId, creditNoteJournalId,
+            invoiceDate.AddDays(3), "Reverse the posted credit note for lifecycle acceptance.");
+        Assert.Equal(creditNoteJournalId, creditNoteReversal.ReversalOfId);
+        var beforeCreditNoteReversal = await reconciliation.RunAsync(
+            companyId, "Tax", invoiceDate.AddDays(2), Guid.NewGuid());
+        Assert.Equal("Reconciled", beforeCreditNoteReversal.Status);
+        Assert.Equal(12m, beforeCreditNoteReversal.SubledgerTotal);
+        var afterCreditNoteReversal = await reconciliation.RunAsync(
+            companyId, "Tax", invoiceDate.AddDays(3), Guid.NewGuid());
+        Assert.Equal("Reconciled", afterCreditNoteReversal.Status);
+        Assert.Equal(15m, afterCreditNoteReversal.SubledgerTotal);
+        Assert.Equal(15m, afterCreditNoteReversal.GlTotal);
+        Assert.Equal(0m, afterCreditNoteReversal.Difference);
     }
 
 }
