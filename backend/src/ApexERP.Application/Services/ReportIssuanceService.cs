@@ -258,7 +258,15 @@ public sealed class ReportIssuanceService
             reportingContext.TryGetProperty("accountingPolicyCoverage", out var coverage) &&
             coverage.ValueKind == JsonValueKind.Object &&
             coverage.TryGetProperty("coverageComplete", out var coverageComplete) && coverageComplete.GetBoolean();
-        var complete = reconciliationComplete && policyCoverageComplete;
+        // Group snapshots carry an explicit pack-level disclosure/translation exception
+        // register. Do not trust the numerical-completion flag alone: a caller could seal a
+        // payload whose reconciliation booleans are true while statutory note limitations
+        // remain unresolved. Require the immutable snapshot to record an empty limitation list.
+        var groupLimitationsClear = true;
+        if (kind == "group")
+            groupLimitationsClear = root.TryGetProperty("completionLimitations", out var limitations) &&
+                limitations.ValueKind == JsonValueKind.Array && limitations.GetArrayLength() == 0;
+        var complete = reconciliationComplete && policyCoverageComplete && groupLimitationsClear;
         if (!complete)
             throw new InvalidOperationException("Approval and publication are blocked until all statement reconciliations, source exceptions, required disclosure limitations and effective-dated framework accounting policies are resolved for the reporting jurisdiction.");
     }
