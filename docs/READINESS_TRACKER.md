@@ -1925,3 +1925,9 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Group consolidation: posted revenue/expense journal lines mapped to cost centres without a valid same-company operating segment now create an explicit note-translation exception rather than being omitted. A balanced-journal PostgreSQL regression was added.
 - Management analytics: the three-month monthly-actuals series now includes zero-activity months, preserving continuity for trend analysis. PostgreSQL acceptance checks the zero month and scenario outputs.
 - The final current-head workflow is queued. These changes remain pending exact-head backend/PostgreSQL, migration/hardening and frontend/browser verification; no readiness status is upgraded until all jobs pass.
+
+
+### Reporting & BI — group note aggregation (19 December 2026)
+- Implemented a presentation-level aggregation of translated group note amounts by schedule and disclosure caption, retaining company-level translated evidence and exposing contributing-entity count.
+- Added PostgreSQL assertions for group PPE movement totals and retained source detail.
+- Pending exact-head CI; not accepted until backend/PostgreSQL, migrations/hardening, frontend and browser checks pass on the final PR #141 head.
