@@ -110,3 +110,12 @@ The PR #141 advanced engine has been tightened so the following cannot be satisf
 - Policy-transition impracticability requires an earliest-practicable date and evidence rather than silently dropping comparative effects.
 
 The above are executable engineering controls, not independent validation of every standard paragraph. Full source-ledger statement generation, complete transition exemptions and disclosure notes, grant repayment posting, actuarial valuation production, and jurisdiction/edition-specific independent review remain release gates.
+
+
+### Additional framework execution controls — 19 December 2026
+
+- Defined-benefit and other-long-term obligations require a discounted projected-benefit cash-flow schedule whose present value reconciles to the actuarial obligation, plus independently reconciled obligation and plan-asset roll-forwards.
+- IFRS 18 comparative lines reclassified from investing/financing to operating must reference an effective-dated and independently approved main-business-activity judgement.
+- Cash Basis IPSAS is handled separately from accrual IPSAS. Its cash statement, comparative cash balances/movements, budget comparison, third-party payments, external assistance, controlled entities, restrictions and commitments require structured source schedules and period-specific note evidence.
+
+A passing engine result only establishes that the submitted schedules satisfy these executable controls. It does not establish the completeness of source-system extraction, applicability of every disclosure paragraph, independent audit acceptance or local statutory adoption.
