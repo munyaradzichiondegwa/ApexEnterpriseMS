@@ -370,8 +370,19 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     public async Task Commitment_ledger_database_guard_rejects_a_sequence_gap()
     {
         await using var db = await TestDb.CreateAsync();
-        await Assert.ThrowsAsync<DbUpdateException>(() =>
-            SeedCommitmentLedgerAsync(db, sequence: 3, sourceReference: $"AP:ORPHAN:{Guid.NewGuid():D}"));
+        var scenario = await SeedCommitmentLedgerAsync(db, sequence: 2,
+            sourceReference: $"AP:VALID:{Guid.NewGuid():D}");
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        context.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
+        {
+            CompanyId = scenario.CompanyId, CommitmentId = scenario.CommitmentId,
+            Sequence = 4, EventType = "Realised", AmountDelta = 0m,
+            RealisedAmountDelta = 1m, OutstandingAmount = 89m,
+            Reason = "Deliberate sequence-gap acceptance fixture",
+            SourceReference = $"AP:GAP:{Guid.NewGuid():D}", ActorId = scenario.ActorId,
+            OccurredAtUtc = new DateTime(2026, 1, 2)
+        });
+        await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
     }
 
     [PostgresFact]
@@ -672,7 +683,7 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         return (tenantId, companyId, actorId);
     }
 
-    private static async Task<(Guid TenantId, Guid CompanyId, Guid ActorId)> SeedCommitmentLedgerAsync(
+    private static async Task<(Guid TenantId, Guid CompanyId, Guid ActorId, Guid CommitmentId)> SeedCommitmentLedgerAsync(
         TestDb db, long sequence, string sourceReference, bool includeLinkedInvoice = false,
         bool reverseLinkedInvoice = false, bool corruptLinkedJournal = false)
     {
@@ -808,6 +819,6 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
                 await seed.SaveChangesAsync();
             }
         }
-        return (tenantId, companyId, actorId);
+        return (tenantId, companyId, actorId, commitmentId);
     }
 }
