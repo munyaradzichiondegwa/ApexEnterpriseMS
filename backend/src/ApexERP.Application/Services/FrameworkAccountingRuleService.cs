@@ -761,7 +761,7 @@ public sealed class FrameworkAccountingRuleService
                 ? "Topic is present in multiple reporting frameworks; framework-specific policy differences require group accountant assessment and no equivalence is assumed"
                 : hasNonApplicableEntities
                     ? "Framework-specific topic; companies using other configured frameworks are not applicable and no cross-framework equivalence is assumed"
-                    : configuredJurisdictionCount(companyConfigurations) > 1
+                    : ConfiguredJurisdictionCount(companyConfigurations) > 1
                         ? "Same reporting framework across jurisdictions; effective local overlays and policy choices are compared"
                         : "Same reporting framework and jurisdiction policy comparison";
             var companyStatuses = companyRules.Select(item =>
@@ -809,7 +809,7 @@ public sealed class FrameworkAccountingRuleService
             topics, boundary);
     }
 
-    private static int configuredJurisdictionCount(
+    private static int ConfiguredJurisdictionCount(
         IReadOnlyDictionary<Guid, (string Jurisdiction, string Framework)> configurations) =>
         configurations.Values.Where(x => !string.IsNullOrWhiteSpace(x.Jurisdiction))
             .Select(x => x.Jurisdiction).Distinct(StringComparer.Ordinal).Count();
