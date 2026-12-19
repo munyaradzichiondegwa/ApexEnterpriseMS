@@ -62,7 +62,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(550m, result.RecognisedAmount);
         Assert.Equal(450m, result.CarryingAmount);
-        Assert.True(result.Complete);
+        Assert.True(result.Complete, string.Join("; ", result.Exceptions));
         Assert.Contains("systematically", result.DisclosureScheduleJson);
     }
 
@@ -505,6 +505,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), lines,
             900m, 900m, true, true, true, true, "SHA256-REPORT", "IFRS18-TRANSITION-APPROVAL", Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
             ComparativeSubtotals: new Ifrs18ComparativeSubtotals(1000m, 1000m, -100m, 0m, 0m),
+            MainBusinessActivityAssessmentComplete: true,
+            MainBusinessActivityAssessmentEvidenceReference: "MAIN-BUSINESS-ACTIVITY-ASSESSMENT-2027",
+            MainBusinessActivityDeclarations: Array.Empty<Ifrs18MainBusinessActivityDeclaration>(),
             OperatingExpensePresentationMethod: "nature", TotalOperatingExpenses: 300m,
             OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) },
             MainBusinessActivityAssessmentComplete: true,
@@ -1278,6 +1281,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             900m, 900m, true, true, true, true, "SHA256-REPORT", "IFRS18-TRANSITION-APPROVAL",
             Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
             ComparativeSubtotals: new Ifrs18ComparativeSubtotals(1000m, 1000m, -100m, 0m, 0m),
+            MainBusinessActivityAssessmentComplete: true,
+            MainBusinessActivityAssessmentEvidenceReference: "MAIN-BUSINESS-ACTIVITY-ASSESSMENT-2027",
+            MainBusinessActivityDeclarations: Array.Empty<Ifrs18MainBusinessActivityDeclaration>(),
             OperatingExpensePresentationMethod: "function", TotalOperatingExpenses: 300m,
             OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "function", 300m, "FUNCTION-EXPENSE-2026", true) });
         var incomplete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
@@ -1302,6 +1308,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             900m, 900m, false, true, true, true, "SHA256-REPORT", "IFRS18-TRANSITION-APPROVAL",
             Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
             ComparativeSubtotals: new Ifrs18ComparativeSubtotals(1000m, 1000m, -100m, 0m, 0m),
+            MainBusinessActivityAssessmentComplete: true,
+            MainBusinessActivityAssessmentEvidenceReference: "MAIN-BUSINESS-ACTIVITY-ASSESSMENT-2027",
+            MainBusinessActivityDeclarations: Array.Empty<Ifrs18MainBusinessActivityDeclaration>(),
             OperatingExpensePresentationMethod: "nature", TotalOperatingExpenses: 300m,
             OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) });
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
@@ -1439,7 +1448,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new[]
             {
                 new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "REVENUE-STANDARD", "REVENUE-RECON-2026", true, "comparative-revenue"),
-                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 1500m, 1550m, "BENEFITS-STANDARD", "EXPENSE-RECON-2026", true, "comparative-benefits")
+                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 1500m, 1450m, "BENEFITS-STANDARD", "EXPENSE-RECON-2026", true, "comparative-benefits")
             },
             true, true, "FRAMEWORK-TRANSITION-SOURCE-SHA", "FRAMEWORK-TRANSITION-APPROVAL",
             preparer, reviewer, approver,
@@ -1633,6 +1642,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                     "Investor presentation dated 15 February 2027.",
                     "MPM-TAX-EFFECT-WORKPAPER", "MPM-NCI-EFFECT-WORKPAPER")
             },
+            MainBusinessActivityAssessmentComplete: true,
+            MainBusinessActivityAssessmentEvidenceReference: "MAIN-BUSINESS-ACTIVITY-ASSESSMENT-2027",
+            MainBusinessActivityDeclarations: Array.Empty<Ifrs18MainBusinessActivityDeclaration>(),
             OperatingExpensePresentationMethod: "nature", TotalOperatingExpenses: 300m,
             OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) });
         var complete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
