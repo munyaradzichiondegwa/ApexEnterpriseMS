@@ -519,6 +519,38 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
                 planEventInput with { EmployeeBenefitSettlementEvidenceReference = null }));
+
+        var movementInput = common with
+        {
+            EmployeeBenefitDefinedBenefitObligation = 1160.2m,
+            EmployeeBenefitPlanAssets = 968.6m,
+            EmployeeBenefitCurrentPortion = 91.6m,
+            EmployeeBenefitNonCurrentPortion = 100m,
+            EmployeeBenefitNetInterest = 11.6m,
+            EmployeeBenefitInterestCost = 80.2m,
+            EmployeeBenefitExpectedReturnOnPlanAssets = 68.6m,
+            EmployeeBenefitPlanAssetInterestIncome = 68.6m,
+            EmployeeBenefitActualReturnOnPlanAssets = 98.6m,
+            EmployeeBenefitEmployerContributions = 100m,
+            EmployeeBenefitObligationBenefitsPaid = 50m,
+            EmployeeBenefitPlanAssetBenefitsPaid = 50m,
+            EmployeeBenefitMaturityAnalysis = MaturityAnalysis(1160.2m),
+            EmployeeBenefitPlanAssetComposition = PlanAssetComposition(968.6m),
+            EmployeeBenefitProjectedBenefitCashFlows = ProjectedBenefitCashFlows(1160.2m, 0.08m, new DateTime(2026, 12, 31)),
+            EmployeeBenefitNetPositionMovements = new[]
+            {
+                new EmployeeBenefitNetPositionMovement(new DateTime(2026, 7, 2), 100m, 0m, 0m, "EMPLOYER-CONTRIBUTION-2026-07"),
+                new EmployeeBenefitNetPositionMovement(new DateTime(2026, 10, 1), 0m, 50m, 50m, "BENEFIT-PAYMENTS-2026-10")
+            }
+        };
+        var movementResult = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), movementInput);
+        Assert.Equal(11.6m, movementInput.EmployeeBenefitNetInterest);
+        Assert.Equal(191.6m, movementResult.MeasuredCarryingAmount);
+        Assert.Equal(framework == "US_GAAP" ? 119.6m : 111.6m, movementResult.RecognisedAmount);
+        Assert.Contains("netPositionMovements", movementResult.DisclosureScheduleJson);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
+                movementInput with { EmployeeBenefitNetPositionMovements = Array.Empty<EmployeeBenefitNetPositionMovement>() }));
     }
 
     [Fact]
