@@ -1160,8 +1160,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var rule = Policy("IFRS", "government-grants-transfers", "ifrs.grants.ias20.recipient");
         var input = new GrantAccountingInput("recipient", "income", 1000m, 0m, 0m, 0m,
             true, false, false, false, false, false, false, 0m,
-            true, true, 100m, 0m, 0, 0, false, 0m, false, false,
-            GrantRepayable: true, RepaymentConditionBreach: true, RepaymentAmount: 150m,
+            true, true, 100m, 0m, 0, 0, true, 150m, true, false,
             GrantRepaymentEvidenceReference: "IAS20-REPAYMENT-150", GrantRepaymentReconciledToGl: true,
             GrantPreviouslyRecognisedAmount: 50m);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
@@ -1176,10 +1175,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var rule = Policy("IFRS", "government-grants-transfers", "ifrs.grants.ias20.recipient");
         var input = new GrantAccountingInput("recipient", "asset", 1000m, 0m, 0m, 0m,
             true, false, false, false, false, false, false, 0m,
-            true, true, 0m, 2000m, 120, 24, false, 0m, false, false,
+            true, true, 0m, 2000m, 120, 24, true, 1000m, true, false,
             AssetGrantPresentation: "deduct-asset", AssetMonthsThisPeriod: 12,
             AssetDepreciationThisPeriod: 300m,
-            GrantRepayable: true, RepaymentConditionBreach: true, RepaymentAmount: 1000m,
             GrantRepaymentEvidenceReference: "IAS20-ASSET-REPAYMENT-1000", GrantRepaymentReconciledToGl: true,
             GrantRelatedAssetCarryingAmountBeforeRepayment: 1500m,
             GrantRelatedAccumulatedDepreciation: 200m,
@@ -1195,8 +1193,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var rule = Policy("IPSAS_ACCRUAL", "government-grants-transfers", "ipsas.grants.ipsas47-recipient");
         var input = new GrantAccountingInput("recipient", "income", 1000m, 0m, 0m, 0m,
             true, false, false, false, false, true, true, 50m,
-            true, true, 0m, 0m, 0, 0, false, 0m, false, false,
-            GrantRepayable: true, RepaymentConditionBreach: true, RepaymentAmount: 300m,
+            true, true, 0m, 0m, 0, 0, true, 300m, true, false,
             GrantRepaymentEvidenceReference: "IPSAS47-REPAYMENT-300", GrantRepaymentReconciledToGl: true,
             RecipientObligationProgressEvidenceReference: "IPSAS47-PERFORMANCE-50PCT");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
@@ -1210,12 +1207,11 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var rule = Policy("IPSAS_ACCRUAL", "government-grants-transfers", "ipsas.transfers.ipsas48-provider");
         var input = new GrantAccountingInput("provider", "transfer", 1000m, 100m, 0m, 0m,
             true, false, false, false, false, true, true, 40m,
-            true, true, 0m, 0m, 0, 0, false, 0m, false, false,
+            true, true, 0m, 0m, 0, 0, true, 50m, true, false,
             Currency: "USD", GrantCashMovementEvidenceReference: "IPSAS48-DISBURSEMENT-100",
             CashMovementReconciledToGl: true,
             RecipientObligationProgressEvidenceReference: "IPSAS48-PERFORMANCE-40PCT",
             ProviderTransferExpenseRecognisedPriorPeriods: 300m,
-            GrantRepayable: true, RepaymentConditionBreach: true, RepaymentAmount: 50m,
             GrantRepaymentEvidenceReference: "IPSAS48-RECOVERY-50", GrantRepaymentReconciledToGl: true);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(50m, result.RecognisedAmount);
@@ -1228,8 +1224,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var rule = Policy("US_GAAP", "government-grants-transfers", "us-gaap.grants.asc958-605-recipient");
         var input = new GrantAccountingInput("recipient", "income", 1000m, 100m, 0m, 0m,
             true, false, false, false, false, false, false, 0m,
-            true, true, 0m, 0m, 0, 0, true, 0m, true, true,
-            GrantRepayable: true, RepaymentConditionBreach: true, RepaymentAmount: 100m,
+            true, true, 0m, 0m, 0, 0, true, 100m, true, true,
             GrantRepaymentEvidenceReference: "ASC958-REFUND-100", GrantRepaymentReconciledToGl: true);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(0m, result.RecognisedAmount);
