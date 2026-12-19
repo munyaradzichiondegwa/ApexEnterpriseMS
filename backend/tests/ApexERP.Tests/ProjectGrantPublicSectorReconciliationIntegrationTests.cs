@@ -192,6 +192,70 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Project_bridge_rejects_aggregate_timesheet_allocations_above_the_employee_payroll_cost()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedProjectPayrollAllocationAsync(db, JournalSource.Payroll, duplicate: false);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var originalTimesheet = await context.Timesheets.SingleAsync(x => x.CompanyId == scenario.CompanyId);
+        var payrollRun = await context.PayrollRuns.Include(x => x.Lines)
+            .SingleAsync(x => x.CompanyId == scenario.CompanyId);
+        var secondTimesheet = new Timesheet
+        {
+            CompanyId = scenario.CompanyId, EmployeeId = originalTimesheet.EmployeeId,
+            ProjectId = originalTimesheet.ProjectId, Date = originalTimesheet.Date,
+            Hours = 8m, IsApproved = true, ApprovedBy = scenario.ActorId,
+            CreatedBy = scenario.ActorId
+        };
+        var allocationJournal = new JournalEntry
+        {
+            CompanyId = scenario.CompanyId, PeriodId = payrollRun.Lines.Count > 0
+                ? (await context.AccountingPeriods.SingleAsync(x => x.CompanyId == scenario.CompanyId)).Id
+                : Guid.Empty,
+            EntryNo = "PROJECT-ALLOC-OVER-CAP", Reference = $"PROJECT-LABOUR-{secondTimesheet.Id:N}",
+            EntryDate = originalTimesheet.Date, Source = JournalSource.Payroll, Status = JournalStatus.Posted
+        };
+        var wipAccountId = await context.GlAccounts.Where(x => x.CompanyId == scenario.CompanyId && x.Code == "1450")
+            .Select(x => x.Id).SingleAsync();
+        var salaryAccountId = await context.GlAccounts.Where(x => x.CompanyId == scenario.CompanyId && x.Code == "6100")
+            .Select(x => x.Id).SingleAsync();
+        allocationJournal.Lines.AddRange(new[]
+        {
+            new JournalLine
+            {
+                GlAccountId = wipAccountId, Debit = 100m, Currency = "USD", ExchangeRate = 1m,
+                BaseDebit = 100m, ProjectId = originalTimesheet.ProjectId,
+                Narrative = "Capitalise approved project timesheet labour into WIP"
+            },
+            new JournalLine
+            {
+                GlAccountId = salaryAccountId, Credit = 100m, Currency = "USD", ExchangeRate = 1m,
+                BaseCredit = 100m, Narrative = "Project labour allocation - salary reclassification"
+            }
+        });
+        context.Timesheets.Add(secondTimesheet);
+        context.JournalEntries.Add(allocationJournal);
+        context.AuditLogs.Add(new AuditLogEntry
+        {
+            CompanyId = scenario.CompanyId, UserId = scenario.ActorId, Module = "Projects",
+            Action = "Project.TimesheetLabourAllocated", EntityType = nameof(Timesheet),
+            EntityId = secondTimesheet.Id, Timestamp = DateTime.UtcNow,
+            AfterValueJson = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                payrollRunId = payrollRun.Id, projectId = originalTimesheet.ProjectId,
+                amount = 100m, currency = "USD", journalId = allocationJournal.Id
+            })
+        });
+        await context.SaveChangesAsync();
+
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "Project", new DateTime(2026, 12, 31), scenario.ActorId);
+        Assert.Equal("Unreconciled", result.Status);
+        Assert.Contains("combined project timesheet allocations exceed",
+            result.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
     public async Task Project_bridge_rejects_a_reference_only_or_duplicated_payroll_allocation_journal()
     {
         await using var db = await TestDb.CreateAsync();
