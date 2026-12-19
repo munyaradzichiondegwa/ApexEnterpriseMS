@@ -405,8 +405,6 @@ namespace ApexERP.Application.Services
                             wipDebits[0].Currency.Length > 0 && wipDebits[0].ExchangeRate > 0m &&
                             salaryCredits.Count == 1 &&
                             employerCredits.Count <= 1 &&
-                            salaryCredits.All(line => line.ProjectId == null) &&
-                            employerCredits.All(line => line.ProjectId == null) &&
                             lines.All(line => string.Equals(line.Currency, wipDebits[0].Currency,
                                 StringComparison.OrdinalIgnoreCase) &&
                                 line.ExchangeRate == wipDebits[0].ExchangeRate) &&
@@ -502,7 +500,9 @@ namespace ApexERP.Application.Services
                     foreach (var journal in grantJournals)
                     {
                         var grantJournalLines = journal.Lines.Where(line => line.GrantId.HasValue).ToList();
-                        if (string.IsNullOrWhiteSpace(journal.Reference) ||
+                        if ((journal.Status != JournalStatus.Posted &&
+                                journal.Status != JournalStatus.Reversed) ||
+                            string.IsNullOrWhiteSpace(journal.Reference) ||
                             grantJournalLines.Count == 0 ||
                             Math.Abs(journal.Lines.Sum(line => line.BaseDebit) -
                                 journal.Lines.Sum(line => line.BaseCredit)) > Tolerance ||
