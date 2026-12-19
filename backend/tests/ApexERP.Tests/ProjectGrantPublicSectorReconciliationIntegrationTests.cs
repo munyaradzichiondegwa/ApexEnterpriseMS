@@ -207,32 +207,32 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             Hours = 8m, IsApproved = true, ApprovedBy = scenario.ActorId,
             CreatedBy = scenario.ActorId
         };
-        var allocationJournal = new JournalEntry
-        {
-            CompanyId = scenario.CompanyId, PeriodId = payrollRun.Lines.Count > 0
-                ? (await context.AccountingPeriods.SingleAsync(x => x.CompanyId == scenario.CompanyId)).Id
-                : Guid.Empty,
-            EntryNo = "PROJECT-ALLOC-OVER-CAP", Reference = $"PROJECT-LABOUR-{secondTimesheet.Id:N}",
-            EntryDate = originalTimesheet.Date, Source = JournalSource.Payroll, Status = JournalStatus.Posted
-        };
+        var periodId = await context.AccountingPeriods
+            .Where(x => x.CompanyId == scenario.CompanyId).Select(x => x.Id).SingleAsync();
         var wipAccountId = await context.GlAccounts.Where(x => x.CompanyId == scenario.CompanyId && x.Code == "1450")
             .Select(x => x.Id).SingleAsync();
         var salaryAccountId = await context.GlAccounts.Where(x => x.CompanyId == scenario.CompanyId && x.Code == "6100")
             .Select(x => x.Id).SingleAsync();
-        allocationJournal.Lines.AddRange(new[]
+        var allocationJournal = new JournalEntry
         {
-            new JournalLine
+            CompanyId = scenario.CompanyId, PeriodId = periodId,
+            EntryNo = "PROJECT-ALLOC-OVER-CAP", Reference = $"PROJECT-LABOUR-{secondTimesheet.Id:N}",
+            EntryDate = originalTimesheet.Date, Source = JournalSource.Payroll, Status = JournalStatus.Posted,
+            Lines = new List<JournalLine>
             {
-                GlAccountId = wipAccountId, Debit = 100m, Currency = "USD", ExchangeRate = 1m,
-                BaseDebit = 100m, ProjectId = originalTimesheet.ProjectId,
-                Narrative = "Capitalise approved project timesheet labour into WIP"
-            },
-            new JournalLine
-            {
-                GlAccountId = salaryAccountId, Credit = 100m, Currency = "USD", ExchangeRate = 1m,
-                BaseCredit = 100m, Narrative = "Project labour allocation - salary reclassification"
+                new()
+                {
+                    GlAccountId = wipAccountId, Debit = 100m, Currency = "USD", ExchangeRate = 1m,
+                    BaseDebit = 100m, ProjectId = originalTimesheet.ProjectId,
+                    Narrative = "Capitalise approved project timesheet labour into WIP"
+                },
+                new()
+                {
+                    GlAccountId = salaryAccountId, Credit = 100m, Currency = "USD", ExchangeRate = 1m,
+                    BaseCredit = 100m, Narrative = "Project labour allocation - salary reclassification"
+                }
             }
-        });
+        };
         context.Timesheets.Add(secondTimesheet);
         context.JournalEntries.Add(allocationJournal);
         context.AuditLogs.Add(new AuditLogEntry
