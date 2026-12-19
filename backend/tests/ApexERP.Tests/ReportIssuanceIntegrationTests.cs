@@ -177,9 +177,19 @@ public sealed class ReportIssuanceIntegrationTests
             new FinancialStatementSnapshotService(context, audit),
             new GroupFinancialStatementSnapshotService(context, audit));
         var snapshots = new GroupFinancialStatementSnapshotService(context, audit);
-        var snapshot = await snapshots.CreateAsync(rootId, preparer,
+        var missingPolicySnapshot = await snapshots.CreateAsync(rootId, preparer,
             new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), new[] { rootId },
             """{"reconciliation":{"isComplete":true,"isNumericallyReconciled":true},"completionLimitations":[],"reportingContext":{"accountingPolicyCoverage":{"coverageComplete":true}}}""");
+        await issuance.PrepareAsync(rootId, "group", missingPolicySnapshot.SnapshotHash, preparer);
+        await issuance.ReviewAsync(rootId, "group", missingPolicySnapshot.SnapshotHash, reviewer,
+            "Review the pack without group policy evidence.");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            issuance.ApproveAsync(rootId, "group", missingPolicySnapshot.SnapshotHash, approver,
+                "Group policy alignment evidence is missing."));
+
+        var snapshot = await snapshots.CreateAsync(rootId, preparer,
+            new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), new[] { rootId },
+            """{"reconciliation":{"isComplete":true,"isNumericallyReconciled":true},"completionLimitations":[],"accountingPolicyConsistency":{"policyConfigurationComplete":true,"policiesConsistent":true}}""");
 
         var prepared = await issuance.PrepareAsync(rootId, "group", snapshot.SnapshotHash, preparer);
         Assert.Equal("Prepared", prepared.Status);
