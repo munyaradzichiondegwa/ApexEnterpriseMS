@@ -273,10 +273,46 @@ namespace ApexERP.Application.Services
                     (workOrder.ActualEnd == null || workOrder.QtyProduced <= 0m)))
                 exceptions.Add("Work-order validation failed: production quantity, completed output, completion date and accumulated costs must be valid and non-negative.");
 
-            var bomValid = await _db.BomHeaders.AsNoTracking().AnyAsync(x =>
-                x.CompanyId == companyId && x.Id == workOrder.BomHeaderId, ct);
-            if (!bomValid)
+            var bom = await _db.BomHeaders.AsNoTracking().Include(x => x.Lines)
+                .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == workOrder.BomHeaderId, ct);
+            if (bom == null)
                 exceptions.Add("Work order references a missing or foreign-company bill of materials.");
+            else
+            {
+                if (bom.StandardBatchQty <= 0m || bom.Lines.Count == 0 ||
+                    bom.Lines.Any(line => line.QtyPerUnit <= 0m || line.ScrapFactor < 0m))
+                    exceptions.Add("Work-order validation failed: the linked bill of materials has an invalid batch quantity or component/scrap quantities.");
+                var componentIds = bom.Lines.Select(line => line.ComponentItemId).Distinct().ToList();
+                var activeComponents = componentIds.Count == 0 ? 0 :
+                    await _db.InventoryItems.AsNoTracking().CountAsync(item =>
+                        item.CompanyId == companyId && item.IsActive && componentIds.Contains(item.Id), ct);
+                if (activeComponents != componentIds.Count)
+                    exceptions.Add("Work-order validation failed: one or more bill-of-material components are inactive or belong to another company.");
+            }
+
+            if (!Enum.IsDefined(workOrder.Status))
+                exceptions.Add("Work-order validation failed: the lifecycle status is not recognised.");
+            if (workOrder.Status == WorkOrderStatus.InProgress && workOrder.ActualStart == null)
+                exceptions.Add("Work-order validation failed: an in-progress order has no actual release/start date.");
+            if (workOrder.ProjectId.HasValue)
+            {
+                var project = await _db.Projects.AsNoTracking().FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == workOrder.ProjectId.Value, ct);
+                if (project == null)
+                    exceptions.Add("Work-order validation failed: the linked project is missing or belongs to another company.");
+                else
+                {
+                    var releaseDate = workOrder.ActualStart ?? workOrder.CreatedAt;
+                    if (releaseDate.Date < project.StartDate.Date ||
+                        project.EndDate.HasValue && releaseDate.Date > project.EndDate.Value.Date ||
+                        project.CostCentreId.HasValue && project.CostCentreId != workOrder.CostCentreId)
+                        exceptions.Add("Work-order validation failed: project dates or cost-centre attribution do not match the work order.");
+                    if (project.GrantId.HasValue && !await _db.Grants.AsNoTracking().AnyAsync(x =>
+                        x.CompanyId == companyId && x.Id == project.GrantId.Value &&
+                        x.Status == GrantStatus.Active, ct))
+                        exceptions.Add("Work-order validation failed: the linked project grant is not active in this company.");
+                }
+            }
 
             var movements = await _db.InventoryMovements.Where(x =>
                 x.CompanyId == companyId && x.Reference == workOrder.WoNo &&
