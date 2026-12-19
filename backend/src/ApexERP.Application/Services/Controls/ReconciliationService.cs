@@ -690,7 +690,11 @@ namespace ApexERP.Application.Services
                                     ledgerAmount += entry.AmountDelta;
                                     ledgerOutstanding += entry.AmountDelta;
                                     ledgerEvidenceValid &= entry.AmountDelta != 0m &&
-                                        entry.SourceReference.StartsWith("COMMITMENT-ADJUSTMENT:", StringComparison.Ordinal);
+                                        entry.SourceReference.StartsWith("COMMITMENT-ADJUSTMENT:", StringComparison.Ordinal) &&
+                                        entry.SourceReference.Length > "COMMITMENT-ADJUSTMENT:".Length &&
+                                        entry.Reason.Contains("| Authority evidence:", StringComparison.Ordinal) &&
+                                        entry.Reason.Split("| Authority evidence:", 2,
+                                            StringSplitOptions.TrimEntries).LastOrDefault() is { Length: > 0 };
                                     break;
                                 case "Realised":
                                     ledgerRealised += entry.RealisedAmountDelta;
@@ -725,6 +729,11 @@ namespace ApexERP.Application.Services
                                 ledgerOutstanding < -Tolerance)
                                 ledgerEvidenceValid = false;
                         }
+                        if (commitment.Status == CommitmentStatus.Active &&
+                                latest?.EventType is "Released" or "Cancelled" ||
+                            commitment.Status != CommitmentStatus.Active &&
+                                latest?.EventType is not ("Released" or "Cancelled"))
+                            ledgerEvidenceValid = false;
                         if (!ledgerSequenceValid || !ledgerEvidenceValid ||
                             Math.Abs(ledgerAmount - commitment.Amount) > Tolerance ||
                             Math.Abs(ledgerRealised - commitment.RealisedAmount) > Tolerance ||
