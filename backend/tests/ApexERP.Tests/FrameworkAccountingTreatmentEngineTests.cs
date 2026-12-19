@@ -840,4 +840,52 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         Assert.Contains("deficitFundingObligation", result.DisclosureScheduleJson);
     }
 
+
+    [Theory]
+    [InlineData("IFRS", "ifrs.inventory.lower-cost-nrv")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.inventory.lower-cost-nrv")]
+    [InlineData("US_GAAP", "us-gaap.inventory.non-lifo.lower-cost-nrv")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.inventory.exchange.lower-cost-nrv")]
+    public void Inventory_recognition_is_withheld_without_control_under_each_framework(
+        string framework, string treatmentCode)
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy(framework, "inventory", treatmentCode), new DateTime(2026, 12, 31),
+            new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: false,
+                CostReliablyMeasurable: true, NetRealisableValue: 80m));
+
+        Assert.False(result.Recognised);
+        Assert.Equal(0m, result.MeasuredCarryingAmount);
+        Assert.Contains("\\"recognised\\":false", result.DisclosureScheduleJson);
+    }
+
+    [Theory]
+    [InlineData("IFRS", "ifrs.inventory.lower-cost-nrv")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.inventory.lower-cost-nrv")]
+    [InlineData("US_GAAP", "us-gaap.inventory.non-lifo.lower-cost-nrv")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.inventory.exchange.lower-cost-nrv")]
+    public void Inventory_measurement_fails_closed_without_framework_valuation_evidence(
+        string framework, string treatmentCode)
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(
+                Policy(framework, "inventory", treatmentCode), new DateTime(2026, 12, 31),
+                new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: true,
+                    CostReliablyMeasurable: true)));
+    }
+
+    [Theory]
+    [InlineData("IFRS", "us-gaap.inventory.non-lifo.lower-cost-nrv")]
+    [InlineData("IFRS_FOR_SME", "ifrs.inventory.lower-cost-nrv")]
+    [InlineData("US_GAAP", "ipsas.inventory.exchange.lower-cost-nrv")]
+    [InlineData("IPSAS_ACCRUAL", "ifrs-sme.inventory.lower-cost-nrv")]
+    public void Inventory_engine_rejects_a_treatment_code_from_another_framework(
+        string framework, string foreignTreatmentCode)
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(
+                Policy(framework, "inventory", foreignTreatmentCode), new DateTime(2026, 12, 31),
+                new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: true,
+                    CostReliablyMeasurable: true, NetRealisableValue: 80m)));
+    }
 }
