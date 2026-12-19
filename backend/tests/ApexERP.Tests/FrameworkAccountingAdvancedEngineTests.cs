@@ -583,6 +583,15 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var disclosureCodes = new[] { "accounting-policies", "material-judgements", "estimation-uncertainty",
             "related-parties", "commitments-contingencies", "tax", "cash-and-cash-flows", "framework-specific" };
         disclosureCodes = FrameworkDisclosures(framework, disclosureCodes);
+        using (var template = System.Text.Json.JsonDocument.Parse(rule.DisclosureTemplateJson))
+        {
+            if (template.RootElement.TryGetProperty("requiredDisclosureCodes", out var templateCodes) &&
+                templateCodes.ValueKind == System.Text.Json.JsonValueKind.Array)
+                disclosureCodes = disclosureCodes.Concat(templateCodes.EnumerateArray()
+                    .Select(value => value.GetString() ?? string.Empty)
+                    .Where(value => value.Length > 0).ToArray())
+                    .Distinct(StringComparer.Ordinal).ToArray();
+        }
         var lines = StatementLines(framework, statementCodes, 1000m, 600m, 400m,
             100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m);
         var input = new FrameworkStatementPackInput(framework, new DateTime(2026, 1, 1),
@@ -722,7 +731,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Equal(0m, result.EquityAdjustment);
         Assert.Equal(30m, result.OtherComprehensiveIncome);
         Assert.Equal(520m, result.RecognisedAmount);
-        Assert.Contains("ControlLostOnDisposal", result.DisclosureScheduleJson);
+        Assert.Contains("controlLostOnDisposal", result.DisclosureScheduleJson);
     }
 
     [Fact]
@@ -1611,6 +1620,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
             ComparativeSubtotals: new Ifrs18ComparativeSubtotals(1000m, 1000m, -100m, 0m, 0m),
             HasManagementDefinedPerformanceMeasures: true,
+            MainBusinessActivityAssessmentComplete: true,
+            MainBusinessActivityAssessmentEvidenceReference: "MAIN-BUSINESS-ACTIVITY-ASSESSMENT-2027",
+            MainBusinessActivityDeclarations: Array.Empty<Ifrs18MainBusinessActivityDeclaration>(),
             MpmReconciliations: new[]
             {
                 new Ifrs18MpmReconciliationLine("Adjusted operating profit", 1050m,
@@ -1731,7 +1743,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(750m, result.RecognisedAmount);
         Assert.Equal(250m, result.CarryingAmount);
-        Assert.Contains("RecipientPresentObligationAmount", result.DisclosureScheduleJson);
+        Assert.Contains("recipientPresentObligationAmount", result.DisclosureScheduleJson);
         Assert.True(result.Complete);
     }
 
