@@ -8,6 +8,7 @@ namespace ApexERP.Application.Services
     public record VatReturnResult(decimal OutputVat, decimal InputVat, decimal NetVatPayable, DateTime PeriodStart, DateTime PeriodEnd, IReadOnlyList<string>? Exceptions = null);
     public record WhtReportLine(string SupplierName, string InvoiceNo, decimal GrossAmount,
         decimal WhtRate, decimal WhtAmount, bool IsReversal = false);
+    public record WhtReportResult(IReadOnlyList<WhtReportLine> Lines, IReadOnlyList<string> Exceptions);
 
     /// <summary>
     /// Tax returns use immutable invoice amounts and exact same-company posted journal evidence.
@@ -36,7 +37,7 @@ namespace ApexERP.Application.Services
                 start, endExclusive.AddTicks(-1), exceptions);
         }
 
-        public async Task<List<WhtReportLine>> GenerateWhtReportAsync(
+        public async Task<WhtReportResult> GenerateWhtReportAsync(
             Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
         {
             var (start, endExclusive) = PeriodBounds(periodStart, periodEnd);
@@ -55,8 +56,8 @@ namespace ApexERP.Application.Services
                         invoice.Subtotal > 0m ? Math.Round(invoice.WhtAmount / invoice.Subtotal, 6) : 0m,
                         -invoice.WhtAmount, true));
             }
-            return result.OrderBy(x => x.InvoiceNo, StringComparer.Ordinal)
-                .ThenBy(x => x.IsReversal).ToList();
+            return new WhtReportResult(result.OrderBy(x => x.InvoiceNo, StringComparer.Ordinal)
+                .ThenBy(x => x.IsReversal).ToList(), apTax.Exceptions);
         }
 
 
