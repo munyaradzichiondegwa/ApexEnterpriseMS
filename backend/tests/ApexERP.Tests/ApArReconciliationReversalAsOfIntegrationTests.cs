@@ -92,11 +92,11 @@ public sealed class ApArReconciliationReversalAsOfIntegrationTests
             seed.JournalEntries.Local.Single(x => x.Id == apReversedInvoiceJournalId).Status = JournalStatus.Reversed;
             seed.JournalEntries.Local.Single(x => x.Id == arReversedInvoiceJournalId).Status = JournalStatus.Reversed;
             seed.JournalEntries.Local.Single(x => x.Id == apPaymentJournalId).Status = JournalStatus.Reversed;
-            seed.JournalEntries.Single(x => x.Id == apInvoiceReversalId).Reference = "AP-INV-2";
-            seed.JournalEntries.Single(x => x.Id == arInvoiceReversalId).Reference = "AR-INV-2";
-            seed.JournalEntries.Single(x => x.Id == apPaymentReversalId).Reference = "AP-PAY-1";
+            seed.JournalEntries.Local.Single(x => x.Id == apInvoiceReversalId).Reference = "AP-INV-2";
+            seed.JournalEntries.Local.Single(x => x.Id == arInvoiceReversalId).Reference = "AR-INV-2";
+            seed.JournalEntries.Local.Single(x => x.Id == apPaymentReversalId).Reference = "AP-PAY-1";
             seed.JournalEntries.Local.Single(x => x.Id == arReceiptJournalId).Status = JournalStatus.Reversed;
-            seed.JournalEntries.Single(x => x.Id == arReceiptReversalId).Reference = "AR-REC-1";
+            seed.JournalEntries.Local.Single(x => x.Id == arReceiptReversalId).Reference = "AR-REC-1";
             seed.JournalLines.AddRange(
                 Line(apInvoiceJournalId, expenseId, 100m, 0m), Line(apInvoiceJournalId, apControlId, 0m, 100m),
                 Line(apReversedInvoiceJournalId, expenseId, 50m, 0m), Line(apReversedInvoiceJournalId, apControlId, 0m, 50m),
