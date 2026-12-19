@@ -125,7 +125,11 @@ public sealed record Ifrs18TransitionInput(
 public sealed record StatementLineInput(string StatementCode, string LineCode, decimal Amount,
     bool MappingApproved, bool SourceReconciled, string SourceFingerprint);
 public sealed record FrameworkDisclosureEvidence(string DisclosureCode, string Status, string EvidenceReference,
-    string Rationale, Guid PreparedBy, Guid ReviewedBy, DateTime PreparedAt, DateTime ReviewedAt);
+    string Rationale, Guid PreparedBy, Guid ReviewedBy, DateTime PreparedAt, DateTime ReviewedAt,
+    DateTime PeriodStart = default, DateTime PeriodEnd = default, string? ScheduleJson = null,
+    string? SourceFingerprint = null, bool SourceReconciledToGl = false,
+    bool ComparativeInformationIncluded = false, bool ComparativeNotRequiredWithRationale = false,
+    bool MaterialityAssessed = false, bool CrossReferencesComplete = false);
 public sealed record PublicSectorBudgetComparisonLine(string BudgetLineCode, decimal OriginalBudget,
     decimal FinalBudget, decimal Actual, bool IsMaterialVariance, string VarianceExplanation,
     string ApprovedBudgetReference, string BudgetBasis, string EntityScopeReference, string TimingBasis);
@@ -862,6 +866,17 @@ public static class FrameworkAccountingAdvancedEngine
             disclosure, exceptions);
     }
 
+    private static bool ValidDisclosureSchedule(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            return document.RootElement.ValueKind == JsonValueKind.Object;
+        }
+        catch (JsonException) { return false; }
+    }
+
     private static FrameworkAdvancedAccountingResult ExecuteStatementPack(
         FrameworkAccountingPolicyRule rule, DateTime date, FrameworkStatementPackInput x)
     {
@@ -1014,8 +1029,13 @@ public static class FrameworkAccountingAdvancedEngine
                 item.PreparedBy == item.ReviewedBy || item.PreparedAt == default ||
                 item.ReviewedAt == default || item.PreparedAt > date || item.ReviewedAt > date ||
                 item.ReviewedAt < item.PreparedAt ||
-                item.Status == "not-applicable" && string.IsNullOrWhiteSpace(item.Rationale))
-                exceptions.Add($"Disclosure {code} has invalid evidence, unsupported status, missing rationale or incomplete independent review.");
+                item.Status == "not-applicable" && string.IsNullOrWhiteSpace(item.Rationale) ||
+                item.PeriodStart.Date != x.PeriodStart.Date || item.PeriodEnd.Date != x.PeriodEnd.Date ||
+                string.IsNullOrWhiteSpace(item.SourceFingerprint) || !item.SourceReconciledToGl ||
+                !item.MaterialityAssessed || !item.CrossReferencesComplete ||
+                (!item.ComparativeInformationIncluded && !item.ComparativeNotRequiredWithRationale) ||
+                !ValidDisclosureSchedule(item.ScheduleJson))
+                exceptions.Add($"Disclosure {code} has invalid evidence, unsupported status, missing rationale, period/source reconciliation, comparative information, materiality, cross-reference or independent review.");
         }
         if (evidence.GroupBy(item => item.DisclosureCode, StringComparer.Ordinal).Any(group => group.Count() > 1))
             exceptions.Add("Disclosure evidence contains duplicate codes.");
