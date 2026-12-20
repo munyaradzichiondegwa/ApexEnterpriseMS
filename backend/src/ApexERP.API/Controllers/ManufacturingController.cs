@@ -9,7 +9,7 @@ namespace ApexERP.API.Controllers
 {
     public record CreateBomLineRequest(Guid ComponentItemId, decimal QtyPerUnit, string UnitOfMeasure, decimal ScrapFactor);
     public record CreateBomRequest(Guid FinishedItemId, DateTime EffectiveDate, decimal StandardBatchQty, List<CreateBomLineRequest> Lines);
-    public record CreateWorkOrderRequest(Guid BomHeaderId, decimal QtyToProduce, DateTime? ScheduledStart, DateTime? ScheduledEnd, Guid? CostCentreId, Guid? ProjectId = null);
+    public record CreateWorkOrderRequest(Guid BomHeaderId, decimal QtyToProduce, DateTime? ScheduledStart, DateTime? ScheduledEnd, Guid? CostCentreId, Guid? ProjectId = null, Guid? WarehouseId = null);
     public record CompleteWorkOrderRequest(decimal QtyProduced, decimal LabourCost, decimal OverheadCost, DateTime Date);
 
     [Route("api/v1/manufacturing")]
@@ -149,6 +149,9 @@ namespace ApexERP.API.Controllers
                 if (project.CostCentreId.HasValue && project.CostCentreId != req.CostCentreId)
                     return BadRequest(new { error = "The work order cost centre must match the selected project's configured cost centre." });
             }
+            if (req.WarehouseId.HasValue && !await _db.Warehouses.AnyAsync(w =>
+                w.Id == req.WarehouseId.Value && w.CompanyId == CompanyId && w.IsActive, ct))
+                return BadRequest(new { error = "The selected production warehouse must be active and belong to this company." });
 
             var wo = await _db.InTransactionAsync(async token =>
             {
@@ -165,6 +168,7 @@ namespace ApexERP.API.Controllers
                     ScheduledStart = req.ScheduledStart,
                     ScheduledEnd = req.ScheduledEnd,
                     CostCentreId = req.CostCentreId,
+                    WarehouseId = req.WarehouseId,
                     ProjectId = req.ProjectId,
                     Status = WorkOrderStatus.Draft
                 };
