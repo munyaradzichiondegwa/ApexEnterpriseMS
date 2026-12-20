@@ -232,11 +232,11 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
-        /// <summary>IAS 16 revaluation model: restates an asset to fair value. An increase is
-        /// recognised in Other Comprehensive Income (Revaluation Surplus equity account); this
-        /// implementation does not yet handle the reversal-through-P&amp;L case for a decrease below
-        /// a prior surplus (a refinement for a future pass -- flagged here rather than silently
-        /// mishandled) and simply posts the OCI side for any surplus amount, positive or negative.</summary>
+        /// <summary>IAS 16 revaluation model. Decreases first consume the asset-specific
+        /// revaluation reserve and recognise any excess in profit or loss. Later increases reverse
+        /// un-reversed P&amp;L losses before recognising additional OCI surplus. Historical posted
+        /// journals are replayed to reconstruct the reserve and loss balances; legacy negative
+        /// reserves are reclassified to P&amp;L before the next revaluation movement.</summary>
         public Task<AssetRevaluation> RevalueAsync(Guid companyId, Guid assetId, DateTime revaluationDate,
             decimal fairValue, string? valuerName, CancellationToken ct = default)
         {
