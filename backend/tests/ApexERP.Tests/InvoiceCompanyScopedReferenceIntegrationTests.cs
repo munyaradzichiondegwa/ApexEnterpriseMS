@@ -452,7 +452,7 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
             {
                 Id = receiptId, CompanyId = f.CompanyA, ReceiptNo = "ECL-RCPT-001",
                 CustomerId = f.CustomerA, ReceiptDate = new DateTime(2026, 12, 15),
-                Currency = "USD", Amount = 50m, PaymentMethod = PaymentMethod.Cash,
+                Currency = "USD", Amount = 50m, PaymentMethod = PaymentMethod.BankTransfer,
                 JournalEntryId = receiptJournalId
             });
             seed.ArReceiptAllocations.Add(new ArReceiptAllocation
