@@ -126,7 +126,7 @@ namespace ApexERP.Application.Security
             PublicSectorProcurementFilesHighlyConfidentialRead, PublicSectorProcurementRetentionManage,
             PublicSectorProcurementLegalHoldManage, PublicSectorProcurementEvidenceVerify,
             PublicSectorProcurementMethodManage, PublicSectorProcurementMethodApprove,
-            FixedAssetsDepreciate, FixedAssetsDispose, FixedAssetsRevalue,
+            FixedAssetsDepreciate, FixedAssetsDispose, FixedAssetsRevalue, FixedAssetsVerify,
             GroupStructureManage, GroupConsolidationRead, GroupNettingExecute,
             ExceptionsRead, ExceptionsManage, WorkflowDecide,
             AdminCompanyManage, AdminUsersManage, AdminRolesManage, AdminAuditRead,
