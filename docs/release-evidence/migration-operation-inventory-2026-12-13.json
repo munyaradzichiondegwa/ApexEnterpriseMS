@@ -1,8 +1,8 @@
 {
-  "generatedFrom": "reporting-bi-framework-completion-audit-2026-12-19",
-  "branch": "feature/reporting-bi-full-pack-snapshots-20261218",
-  "sourceFileCount": 75,
-  "migrationIdCount": 76,
+  "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
+  "branch": "engineering/pr131-gap-closure-20261220",
+  "sourceFileCount": 77,
+  "migrationIdCount": 78,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1733,6 +1733,49 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261219100000"
+    },
+    {
+      "migrationId": "20261220120000_AddProjectTaskDependencies",
+      "className": "AddProjectTaskDependencies",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261220120000_AddProjectTaskDependencies.cs",
+      "sourceSha": "9fa85695570691a6b7410a1f2762eb82d6467352",
+      "operations": {
+        "AddColumn": 1,
+        "AddUniqueConstraint": 1,
+        "CreateIndex": 1,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "ProjectTasks",
+        "PredecessorTaskId",
+        "CompanyId",
+        "ProjectId",
+        "AK_ProjectTasks_Id_CompanyId_ProjectId",
+        "IX_ProjectTasks_PredecessorTaskId_CompanyId_ProjectId",
+        "FK_ProjectTasks_ProjectTasks_PredecessorTaskId_CompanyId_ProjectId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261220120000"
+    },
+    {
+      "migrationId": "20261220130000_AddWorkOrderWarehouse",
+      "className": "AddWorkOrderWarehouse",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261220130000_AddWorkOrderWarehouse.cs",
+      "sourceSha": "8cf935d6d163d89cf54ef1b7562a46b503782e20",
+      "operations": {
+        "AddColumn": 1,
+        "CreateIndex": 1,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "WorkOrders",
+        "WarehouseId",
+        "Warehouses",
+        "IX_WorkOrders_WarehouseId",
+        "FK_WorkOrders_Warehouses_WarehouseId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261220130000"
     }
   ],
   "verificationBaseline": {
