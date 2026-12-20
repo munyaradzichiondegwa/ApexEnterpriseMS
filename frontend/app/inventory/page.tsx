@@ -53,7 +53,13 @@ export default function InventoryPage() {
       setSelected(v => v || i.data[0]?.id || "");
       setSelectedWarehouseId(v => v || w.data.find((x: Warehouse) => x.isActive)?.id || "");
       setMoveForm(v => ({ ...v, itemId: v.itemId || i.data[0]?.id || "" }));
-      setTransferForm(v => ({ ...v, itemId: v.itemId || i.data[0]?.id || "", sourceWarehouseId: v.sourceWarehouseId || w.data[0]?.id || "", destinationWarehouseId: v.destinationWarehouseId || w.data.find((x: Warehouse) => x.id !== (v.sourceWarehouseId || w.data[0]?.id))?.id || "" }));
+      setTransferForm(v => {
+        const active = (w.data as Warehouse[]).filter(x => x.isActive);
+        const source = active.some(x => x.id === v.sourceWarehouseId) ? v.sourceWarehouseId : active[0]?.id || "";
+        const destination = active.some(x => x.id === v.destinationWarehouseId && x.id !== source)
+          ? v.destinationWarehouseId : active.find(x => x.id !== source)?.id || "";
+        return { ...v, itemId: v.itemId || i.data[0]?.id || "", sourceWarehouseId: source, destinationWarehouseId: destination };
+      });
     } catch (e) { setError(extractErrorMessage(e)); }
   }
   async function loadMovements(id: string) {
