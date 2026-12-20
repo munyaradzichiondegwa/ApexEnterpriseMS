@@ -2050,3 +2050,9 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - IFRS 9 ECL is not reused for IFRS for SMEs, US GAAP or IPSAS. Each entity must use its own approved credit-loss model. Framework policy coverage still reports independent accounting validation as incomplete until a separate qualified review is evidenced.
 
 **Verification:** code/test head `fb79b943c556e6f70d91f3c0cc61ed28d6e33218`; push run `50555639955` is queued. Exact documentation-inclusive PR head and all backend/PostgreSQL, migration/hardening, frontend and browser results must be checked before acceptance. No framework compliance certification, merge or deployment is claimed.
+
+## Controlled schedule ledger reconciliation — 20 December 2026
+
+- Controlled source registers now carry explicit closing-balance account mappings. Group-note execution checks same-company account ownership and reconciles each schedule caption against posted GL balances through the reporting date before accepting evidence. Missing, overlapping, unmatched or mismatched mappings block acceptance.
+- Added unit coverage for debit/credit balances, mismatches, missing and overlapping mappings. These changes require exact-head CI and PostgreSQL integration acceptance; no successful run is claimed.
+- Remaining: prove ledger mappings against live PostgreSQL and tenant isolation, validate movement and elimination treatment, complete framework-specific disclosure acceptance and independent accounting review. Existing registers without mappings require reapproval before group acceptance.
