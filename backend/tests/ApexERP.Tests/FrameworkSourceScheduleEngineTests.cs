@@ -176,7 +176,7 @@ public sealed class FrameworkSourceScheduleEngineTests
             "Quoted active-market price", "Closing price", true, "PRICE-1");
         var fairValue = new FairValueScheduleInput(basis,
             new[] { measurement, measurement with { InstrumentReference = " fv-1 " } },
-            new LevelThreeMovement(0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m));
+            new LevelThreeMovement(0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m));
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(fairValue));
 
