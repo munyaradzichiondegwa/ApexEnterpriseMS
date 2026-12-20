@@ -287,6 +287,8 @@ namespace ApexERP.Application.Services
                 if (warehouseIds.Count != 2)
                     throw new InvalidOperationException("Both transfer warehouses must be active and belong to this company.");
 
+                if (item.QuantityOnHand < quantity)
+                    throw new InvalidOperationException($"Insufficient company-wide stock: available {item.QuantityOnHand}, requested {quantity}.");
                 var sourceMovements = _db.InventoryMovements.Where(x =>
                     x.CompanyId == companyId && x.InventoryItemId == itemId &&
                     x.WarehouseId == sourceWarehouseId);
