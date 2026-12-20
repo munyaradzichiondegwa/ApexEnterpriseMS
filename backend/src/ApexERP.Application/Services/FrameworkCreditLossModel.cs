@@ -64,6 +64,14 @@ public static class FrameworkCreditLossModel
         _ => throw new InvalidOperationException("Unsupported framework credit-loss method.")
     };
 
+    public static string MethodFor(string framework, string treatmentCode) =>
+        (framework, treatmentCode) switch
+        {
+            ("IFRS", "ifrs9.credit-loss.general") => "ifrs9-general",
+            ("IFRS", "ifrs9.credit-loss.simplified-lifetime") => "ifrs9-simplified-lifetime",
+            _ => MethodFor(framework)
+        };
+
     public static string MethodFor(string framework) => framework switch
     {
         "IFRS" => "ifrs9-general",
