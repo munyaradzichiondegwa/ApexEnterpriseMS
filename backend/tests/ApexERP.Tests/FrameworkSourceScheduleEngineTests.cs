@@ -138,6 +138,18 @@ public sealed class FrameworkSourceScheduleEngineTests
         Assert.Equal(basis.SourceEvidenceReferences, result.SourceEvidenceReferences);
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkSourceScheduleEngine.ReconcileActuarialSchedule(input with { Sensitivities = Array.Empty<ActuarialSensitivity>() }));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.ReconcileActuarialSchedule(input with
+            {
+                Sensitivities = new[]
+                {
+                    input.Sensitivities[0],
+                    input.Sensitivities[0] with
+                    {
+                        ActuaryReference = "ACT-2026-001-SENS-DUPLICATE"
+                    }
+                }
+            }));
     }
 
     [Fact]
