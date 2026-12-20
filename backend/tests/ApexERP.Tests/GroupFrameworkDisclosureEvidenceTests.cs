@@ -233,6 +233,35 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
     public void Tax_actuarial_and_fair_value_source_movements_are_exposed_for_individual_FX_and_GL_reconciliation()
     {
         var basis = new SourceScheduleBasis(Guid.NewGuid(), "USD", new[] { "schedule-source" }, "Approved measurement");
+        var taxBasis = basis with
+        {
+            MovementRateEvidence = new[]
+            {
+                new ScheduleMovementRateEvidence("Opening current tax payable", new DateTime(2026, 9, 30), 40m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Current tax expense movement", new DateTime(2026, 10, 15), 207.5m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Current tax paid", new DateTime(2026, 11, 15), 100m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Current tax withholding credits", new DateTime(2026, 12, 15), 10m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Opening deferred tax asset ZW/ZIMRA", new DateTime(2026, 9, 30), 15m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Deferred tax asset originations ZW/ZIMRA", new DateTime(2026, 10, 15), 5m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Deferred tax asset foreign exchange movement ZW/ZIMRA", new DateTime(2026, 12, 15), 2m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Opening deferred tax liability ZW/ZIMRA", new DateTime(2026, 9, 30), 10m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Deferred tax liability originations ZW/ZIMRA", new DateTime(2026, 10, 15), 5m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Deferred tax liability foreign exchange movement ZW/ZIMRA", new DateTime(2026, 12, 15), 1m, "schedule-source")
+            },
+            MovementLedgerMappings = new[]
+            {
+                new ScheduleMovementLedgerMapping("Opening current tax payable", new[] { Guid.NewGuid() }, true, 1),
+                new ScheduleMovementLedgerMapping("Current tax expense movement", new[] { Guid.NewGuid() }, false, 1) { JournalLineIds = new[] { Guid.NewGuid() } },
+                new ScheduleMovementLedgerMapping("Current tax paid", new[] { Guid.NewGuid() }, true, -1) { JournalLineIds = new[] { Guid.NewGuid() } },
+                new ScheduleMovementLedgerMapping("Current tax withholding credits", new[] { Guid.NewGuid() }, true, -1) { JournalLineIds = new[] { Guid.NewGuid() } },
+                new ScheduleMovementLedgerMapping("Opening deferred tax asset ZW/ZIMRA", new[] { Guid.NewGuid() }, false, 1),
+                new ScheduleMovementLedgerMapping("Deferred tax asset originations ZW/ZIMRA", new[] { Guid.NewGuid() }, false, 1) { JournalLineIds = new[] { Guid.NewGuid() } },
+                new ScheduleMovementLedgerMapping("Deferred tax asset foreign exchange movement ZW/ZIMRA", new[] { Guid.NewGuid() }, false, 1) { JournalLineIds = new[] { Guid.NewGuid() } },
+                new ScheduleMovementLedgerMapping("Opening deferred tax liability ZW/ZIMRA", new[] { Guid.NewGuid() }, true, 1),
+                new ScheduleMovementLedgerMapping("Deferred tax liability originations ZW/ZIMRA", new[] { Guid.NewGuid() }, true, 1) { JournalLineIds = new[] { Guid.NewGuid() } },
+                new ScheduleMovementLedgerMapping("Deferred tax liability foreign exchange movement ZW/ZIMRA", new[] { Guid.NewGuid() }, true, 1) { JournalLineIds = new[] { Guid.NewGuid() } }
+            }
+        };
         var fairValueBasis = basis with
         {
             MovementRateEvidence = new[]
@@ -248,7 +277,7 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         };
         var schedules = new (string Kind, object Payload)[]
         {
-            ("income-tax", new TaxScheduleInput(basis, 1000m, 100m, 50m, 200m, 40m, 10m, 25m, 12.5m,
+            ("income-tax", new TaxScheduleInput(taxBasis, 1000m, 100m, 50m, 200m, 40m, 10m, 25m, 12.5m,
                 new CurrentTaxRollForward(40m, 207.5m, 0m, 100m, 10m, 137.5m),
                 Array.Empty<TaxTemporaryDifference>())
             {
@@ -293,6 +322,15 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         Assert.Contains(tax, x => x.Caption == "Deferred tax asset foreign exchange movement ZW/ZIMRA" && x.Amount == 2m);
         Assert.Contains(tax, x => x.Caption == "Opening deferred tax liability ZW/ZIMRA" && x.Amount == 10m);
         Assert.Contains(tax, x => x.Caption == "Deferred tax liability foreign exchange movement ZW/ZIMRA" && x.Amount == 1m);
+        var taxRateValidator = typeof(GroupFinancialStatementPackService).GetMethod(
+            "RequireScheduleMovementRateEvidence", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        var taxLedgerValidator = typeof(GroupFinancialStatementPackService).GetMethod(
+            "RequireScheduleMovementLedgerMappings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(taxRateValidator);
+        Assert.NotNull(taxLedgerValidator);
+        taxRateValidator!.Invoke(null, new object[] { "income-tax", taxPayload, taxBasis,
+            new DateTime(2026, 10, 1), new DateTime(2026, 12, 31) });
+        taxLedgerValidator!.Invoke(null, new object[] { "income-tax", taxPayload, taxBasis });
 
         var actuarialPayload = System.Text.Json.JsonSerializer.SerializeToElement(schedules[1].Payload,
             new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
