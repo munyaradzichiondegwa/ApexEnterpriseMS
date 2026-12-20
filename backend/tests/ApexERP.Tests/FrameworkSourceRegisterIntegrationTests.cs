@@ -89,12 +89,15 @@ public sealed class FrameworkSourceRegisterIntegrationTests
         var cashId = Guid.NewGuid();
         var depreciationId = Guid.NewGuid();
         var depreciationExpenseId = Guid.NewGuid();
+        var fxGainId = Guid.NewGuid();
         var otherLiabilityId = Guid.NewGuid();
         var openingJournalId = Guid.NewGuid();
         var paymentJournalId = Guid.NewGuid();
         var depreciationJournalId = Guid.NewGuid();
+        var fxJournalId = Guid.NewGuid();
         var paymentLineId = Guid.NewGuid();
         var depreciationLineId = Guid.NewGuid();
+        var fxMovementLineId = Guid.NewGuid();
         var start = new DateTime(2026, 10, 1);
         var end = new DateTime(2026, 12, 31);
 
@@ -112,18 +115,22 @@ public sealed class FrameworkSourceRegisterIntegrationTests
                 new GlAccount { Id = cashId, CompanyId = company, Code = "1000", Name = "Cash", Type = GlAccountType.Asset, Currency = "USD" },
                 new GlAccount { Id = depreciationId, CompanyId = company, Code = "1650", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD" },
                 new GlAccount { Id = depreciationExpenseId, CompanyId = company, Code = "6100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "USD" },
+                new GlAccount { Id = fxGainId, CompanyId = company, Code = "7100", Name = "Lease FX gain", Type = GlAccountType.Income, Currency = "USD" },
                 new GlAccount { Id = otherLiabilityId, CompanyId = otherCompany, Code = "2500", Name = "Foreign lease liability", Type = GlAccountType.Liability, Currency = "USD" });
             seed.JournalEntries.AddRange(
                 new JournalEntry { Id = openingJournalId, CompanyId = company, PeriodId = Guid.NewGuid(), EntryNo = "LEASE-OPEN", EntryDate = new DateTime(2026, 9, 30), Source = JournalSource.Manual, Status = JournalStatus.Posted },
                 new JournalEntry { Id = paymentJournalId, CompanyId = company, PeriodId = Guid.NewGuid(), EntryNo = "LEASE-PAY", EntryDate = new DateTime(2026, 10, 15), Source = JournalSource.Manual, Status = JournalStatus.Posted },
-                new JournalEntry { Id = depreciationJournalId, CompanyId = company, PeriodId = Guid.NewGuid(), EntryNo = "LEASE-DEP", EntryDate = new DateTime(2026, 11, 30), Source = JournalSource.Manual, Status = JournalStatus.Posted });
+                new JournalEntry { Id = depreciationJournalId, CompanyId = company, PeriodId = Guid.NewGuid(), EntryNo = "LEASE-DEP", EntryDate = new DateTime(2026, 11, 30), Source = JournalSource.Manual, Status = JournalStatus.Posted },
+                new JournalEntry { Id = fxJournalId, CompanyId = company, PeriodId = Guid.NewGuid(), EntryNo = "LEASE-FX", EntryDate = new DateTime(2026, 12, 15), Source = JournalSource.Manual, Status = JournalStatus.Posted });
             seed.JournalLines.AddRange(
                 new JournalLine { Id = Guid.NewGuid(), JournalEntryId = openingJournalId, GlAccountId = liabilityId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { Id = Guid.NewGuid(), JournalEntryId = openingJournalId, GlAccountId = rouAssetId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { Id = paymentLineId, JournalEntryId = paymentJournalId, GlAccountId = liabilityId, Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { Id = Guid.NewGuid(), JournalEntryId = paymentJournalId, GlAccountId = cashId, Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { Id = depreciationLineId, JournalEntryId = depreciationJournalId, GlAccountId = depreciationId, Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m },
-                new JournalLine { Id = Guid.NewGuid(), JournalEntryId = depreciationJournalId, GlAccountId = depreciationExpenseId, Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m });
+                new JournalLine { Id = Guid.NewGuid(), JournalEntryId = depreciationJournalId, GlAccountId = depreciationExpenseId, Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { Id = fxMovementLineId, JournalEntryId = fxJournalId, GlAccountId = rouAssetId, Debit = 5m, BaseDebit = 5m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { Id = Guid.NewGuid(), JournalEntryId = fxJournalId, GlAccountId = fxGainId, Credit = 5m, BaseCredit = 5m, Currency = "USD", ExchangeRate = 1m });
             await seed.SaveChangesAsync();
         }
 
@@ -137,12 +144,18 @@ public sealed class FrameworkSourceRegisterIntegrationTests
                     { JournalLineIds = new[] { paymentLineId } },
                 new ScheduleMovementLedgerMapping("Opening right-of-use asset", new[] { rouAssetId }, false, 1),
                 new ScheduleMovementLedgerMapping("Right-of-use asset depreciation", new[] { depreciationId }, true, 1)
-                    { JournalLineIds = new[] { depreciationLineId } }
+                    { JournalLineIds = new[] { depreciationLineId } },
+                new ScheduleMovementLedgerMapping("Right-of-use asset foreign exchange movement", new[] { rouAssetId }, false, 1)
+                    { JournalLineIds = new[] { fxMovementLineId } }
+            },
+            MovementRateEvidence = new[]
+            {
+                new ScheduleMovementRateEvidence("Right-of-use asset foreign exchange movement", new DateTime(2026, 12, 15), 5m, "LEASE-WP-001")
             }
         };
         var schedule = new LeaseScheduleInput(basis,
             new LeaseLiabilityMovement(100m, 0m, 0m, 0m, 0m, 10m, 0m, 90m),
-            new LeaseRightOfUseMovement(100m, 0m, 0m, 10m, 0m, 0m, 90m),
+            new LeaseRightOfUseMovement(100m, 0m, 0m, 10m, 0m, 0m, 95m) { ForeignExchangeMovement = 5m },
             new[] { new LeaseMaturityBucket("year 1", 10m) });
         var payload = System.Text.Json.JsonSerializer.SerializeToElement(schedule,
             new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
