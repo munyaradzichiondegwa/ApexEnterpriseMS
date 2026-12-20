@@ -13,6 +13,8 @@ public sealed class FrameworkSourceScheduleEngineTests
     public void Source_schedule_engine_advertises_each_supported_framework_credit_loss_treatment()
     {
         Assert.True(FrameworkSourceScheduleEngine.IsSupported(
+            "IFRS", "financial-instruments", "ifrs.financial-instruments.ifrs9-ecl-provision-matrix"));
+        Assert.True(FrameworkSourceScheduleEngine.IsSupported(
             "IFRS", "financial-instruments", "ifrs9.credit-loss.general"));
         Assert.True(FrameworkSourceScheduleEngine.IsSupported(
             "IFRS", "financial-instruments", "ifrs9.credit-loss.simplified-lifetime"));
