@@ -288,9 +288,12 @@ public sealed class GroupFinancialStatementPackService
                     }
                     else if (result is FairValueScheduleResult fv)
                     {
-                        amounts.Add(("Fair value hierarchy level 1", fv.LevelOneTotal));
-                        amounts.Add(("Fair value hierarchy level 2", fv.LevelTwoTotal));
-                        amounts.Add(("Fair value hierarchy level 3", fv.LevelThreeTotal));
+                        amounts.Add(("Fair value hierarchy level 1 assets", fv.LevelOneAssets));
+                        amounts.Add(("Fair value hierarchy level 1 liabilities", fv.LevelOneLiabilities));
+                        amounts.Add(("Fair value hierarchy level 2 assets", fv.LevelTwoAssets));
+                        amounts.Add(("Fair value hierarchy level 2 liabilities", fv.LevelTwoLiabilities));
+                        amounts.Add(("Fair value hierarchy level 3 assets", fv.LevelThreeAssets));
+                        amounts.Add(("Fair value hierarchy level 3 liabilities", fv.LevelThreeLiabilities));
                     }
                     else if (result is CreditLossModelResult credit)
                     {
