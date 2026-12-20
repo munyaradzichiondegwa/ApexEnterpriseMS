@@ -6939,6 +6939,9 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("PredecessorTaskId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -6946,6 +6949,8 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("PredecessorTaskId");
 
                     b.HasIndex("ProjectId");
 
@@ -8673,6 +8678,11 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
             modelBuilder.Entity("ApexERP.Domain.Entities.ProjectTask", b =>
                 {
+                    b.HasOne("ApexERP.Domain.Entities.ProjectTask", "PredecessorTask")
+                        .WithMany("DependentTasks")
+                        .HasForeignKey("PredecessorTaskId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ApexERP.Domain.Entities.Project", null)
                         .WithMany("Tasks")
                         .HasForeignKey("ProjectId")
