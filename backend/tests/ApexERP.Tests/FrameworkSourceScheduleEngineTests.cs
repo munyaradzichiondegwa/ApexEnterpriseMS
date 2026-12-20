@@ -150,6 +150,8 @@ public sealed class FrameworkSourceScheduleEngineTests
                     "Unadjusted quoted active-market price", "Quoted closing price", true, "PRICE-2026-12-31"),
                 new FairValueMeasurement("FV-2", "Observable bond", 30m, "USD", 2,
                     "Discounted cash flow", "Observable yield curve and credit spread", true, "CURVE-2026-12-31"),
+                new FairValueMeasurement("FV-2-L", "Observable derivative liability", 10m, "USD", 2,
+                    "Discounted cash flow", "Observable yield curve and credit spread", true, "CURVE-2026-12-31-L") { IsLiability = true },
                 new FairValueMeasurement("FV-3", "Unlisted investment", 20m, "USD", 3,
                     "Discounted cash flow", "Unobservable growth and discount assumptions", false, "VALUATION-2026-12-31")
             },
@@ -160,8 +162,14 @@ public sealed class FrameworkSourceScheduleEngineTests
         Assert.True(result.Reconciled);
         Assert.True(result.HierarchyEvidenceComplete);
         Assert.Equal(50m, result.LevelOneTotal);
-        Assert.Equal(30m, result.LevelTwoTotal);
+        Assert.Equal(40m, result.LevelTwoTotal);
+        Assert.Equal(30m, result.LevelTwoAssets);
+        Assert.Equal(10m, result.LevelTwoLiabilities);
+        Assert.Equal(50m, result.LevelOneAssets);
+        Assert.Equal(0m, result.LevelOneLiabilities);
         Assert.Equal(20m, result.LevelThreeTotal);
+        Assert.Equal(20m, result.LevelThreeAssets);
+        Assert.Equal(0m, result.LevelThreeLiabilities);
         Assert.Equal(20m, result.LevelThreeCalculatedClosing);
         Assert.Equal(basis.SourceEvidenceReferences, result.SourceEvidenceReferences);
         var incomplete = input with { Measurements = new[] { input.Measurements[0] with { InputsObservable = false } ,
