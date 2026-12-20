@@ -166,7 +166,7 @@ namespace ApexERP.API.Controllers
                 .Select(g => new { ItemId = g.Key, Quantity = g.Sum(m => m.Quantity) })
                 .ToDictionaryAsync(x => x.ItemId, x => x.Quantity, ct);
             var companyMovementBalances = await _db.InventoryMovements
-                .Where(m => m.CompanyId == CompanyId)
+                .Where(m => m.CompanyId == CompanyId && m.WarehouseId != null)
                 .GroupBy(m => m.InventoryItemId)
                 .Select(g => new { ItemId = g.Key, Quantity = g.Sum(m => m.Quantity) })
                 .ToDictionaryAsync(x => x.ItemId, x => x.Quantity, ct);
