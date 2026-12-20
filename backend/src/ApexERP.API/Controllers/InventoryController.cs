@@ -9,6 +9,7 @@ namespace ApexERP.API.Controllers
 {
     public record ReceiveStockRequest(Guid ItemId, Guid? WarehouseId, decimal Quantity, decimal UnitCost, DateTime Date, string? Reference, Guid? CostCentreId);
     public record IssueStockRequest(Guid ItemId, Guid? WarehouseId, decimal Quantity, DateTime Date, string? Reference, Guid? CostCentreId);
+    public record TransferStockRequest(Guid ItemId, Guid SourceWarehouseId, Guid DestinationWarehouseId, decimal Quantity, DateTime TransferDate);
     public record InventoryAccountingSettingsRequest(Guid GrniAccountId, Guid WipAccountId, Guid AdjustmentGainAccountId, Guid AdjustmentLossAccountId, Guid PurchasePriceVarianceAccountId);
 
     [Route("api/v1/inventory")]
@@ -154,6 +155,73 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetMovements(Guid itemId) =>
             Ok(await _db.InventoryMovements.Where(m => m.CompanyId == CompanyId && m.InventoryItemId == itemId)
                 .OrderByDescending(m => m.MovementDate).ToListAsync());
+
+        [HttpGet("items/{itemId}/warehouse-balances")]
+        public async Task<IActionResult> GetWarehouseBalances(Guid itemId, CancellationToken ct)
+        {
+            var item = await _db.InventoryItems.FirstOrDefaultAsync(x =>
+                x.Id == itemId && x.CompanyId == CompanyId, ct);
+            if (item == null) return NotFound();
+
+            var warehouses = await _db.Warehouses.Where(x => x.CompanyId == CompanyId && x.IsActive)
+                .OrderBy(x => x.Code).Select(x => new { x.Id, x.Code, x.Name }).ToListAsync(ct);
+            var quantities = await _db.InventoryMovements.Where(x => x.CompanyId == CompanyId &&
+                    x.InventoryItemId == itemId && x.WarehouseId != null)
+                .GroupBy(x => x.WarehouseId)
+                .Select(g => new { WarehouseId = g.Key!.Value, Quantity = g.Sum(x => x.Quantity) })
+                .ToDictionaryAsync(x => x.WarehouseId, x => x.Quantity, ct);
+
+            var fifoValues = item.ValuationMethod == ValuationMethod.FIFO
+                ? await _db.InventoryCostLayers.Where(x => x.CompanyId == CompanyId &&
+                        x.InventoryItemId == itemId && x.WarehouseId != null && x.RemainingQuantity > 0m)
+                    .GroupBy(x => x.WarehouseId)
+                    .Select(g => new { WarehouseId = g.Key!.Value,
+                        Value = g.Sum(x => x.RemainingQuantity * x.UnitCost) })
+                    .ToDictionaryAsync(x => x.WarehouseId, x => x.Value, ct)
+                : new Dictionary<Guid, decimal>();
+
+            var rows = warehouses.Select(w =>
+            {
+                var quantity = quantities.GetValueOrDefault(w.Id);
+                var value = item.ValuationMethod == ValuationMethod.FIFO
+                    ? fifoValues.GetValueOrDefault(w.Id)
+                    : Math.Round(quantity * item.AverageCost, 6);
+                return new { w.Id, w.Code, w.Name, QuantityOnHand = quantity,
+                    InventoryValue = value, AverageUnitCost = quantity == 0m ? 0m : Math.Round(value / quantity, 6) };
+            }).ToList();
+
+            var unassigned = await _db.InventoryMovements.Where(x => x.CompanyId == CompanyId &&
+                    x.InventoryItemId == itemId && x.WarehouseId == null)
+                .Select(x => (decimal?)x.Quantity).SumAsync(ct) ?? 0m;
+            var totalMovementQuantity = rows.Sum(x => x.QuantityOnHand) + unassigned;
+            return Ok(new
+            {
+                itemId, item.Sku, item.ValuationMethod, item.QuantityOnHand,
+                warehouseBalances = rows,
+                unassignedQuantity = unassigned,
+                warehouseLedgerQuantity = totalMovementQuantity,
+                quantityReconciled = totalMovementQuantity == item.QuantityOnHand
+            });
+        }
+
+        [HttpPost("movements/transfer")]
+        public async Task<IActionResult> Transfer(TransferStockRequest req, CancellationToken ct)
+        {
+            try
+            {
+                var result = await _inventory.TransferAsync(CompanyId, req.ItemId, req.SourceWarehouseId,
+                    req.DestinationWarehouseId, req.Quantity, req.TransferDate, ct);
+                return Ok(new
+                {
+                    reference = result.Outbound.Reference?.Replace("-OUT", ""),
+                    sourceMovement = result.Outbound,
+                    destinationMovement = result.Inbound,
+                    result.UnitCost,
+                    transferredValue = Math.Round(req.Quantity * result.UnitCost, 6)
+                });
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
 
         [HttpPost("movements/receive")]
         public async Task<IActionResult> Receive(ReceiveStockRequest req)
