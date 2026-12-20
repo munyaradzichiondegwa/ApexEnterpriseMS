@@ -218,6 +218,13 @@ namespace ApexERP.Application.Services
                 var ts = await _db.Timesheets.FirstOrDefaultAsync(
                     t => t.Id == timesheetId && t.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Timesheet not found.");
+                await _db.AcquireTransactionLockAsync($"project:closeout:{companyId:N}:{ts.ProjectId:N}", token);
+                var project = await _db.Projects.FirstOrDefaultAsync(p =>
+                    p.Id == ts.ProjectId && p.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The timesheet project no longer belongs to this company.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active) ||
+                    ts.Date.Date < project.StartDate.Date || (project.EndDate.HasValue && ts.Date.Date > project.EndDate.Value.Date))
+                    throw new InvalidOperationException("Timesheets cannot be approved after project closeout or outside the project dates.");
                 if (ts.IsApproved)
                     throw new InvalidOperationException("The timesheet has already been approved.");
                 if (ts.CreatedBy.HasValue && ts.CreatedBy.Value == approvedBy)
