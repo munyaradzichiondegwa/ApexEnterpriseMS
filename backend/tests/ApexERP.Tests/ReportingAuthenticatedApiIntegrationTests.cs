@@ -756,7 +756,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(baselineEquityDifference, groupReconciliation.GetProperty("equityDifference").GetDecimal());
         Assert.False(groupReconciliation.GetProperty("isComplete").GetBoolean());
         Assert.Contains(groupPack.GetProperty("completionLimitations").EnumerateArray(),
-            x => x.GetString()!.Contains("Framework-specific consolidated disclosure schedules", StringComparison.Ordinal));
+            x => x.GetString()!.Contains("Group note translation remains incomplete", StringComparison.Ordinal));
         Assert.True(groupReconciliation.GetProperty("cashFlowTiesToPosition").GetBoolean());
         Assert.Equal(0m, groupReconciliation.GetProperty("cashToPositionDifference").GetDecimal());
         var groupNotes = groupPack.GetProperty("notes");
