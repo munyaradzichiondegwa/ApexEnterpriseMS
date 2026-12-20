@@ -68,7 +68,7 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
             ("income-tax", new TaxScheduleInput(basis, 0, 0, 0, 0, 0, 0, 0, 0, currentTax, Array.Empty<TaxTemporaryDifference>())),
             ("employee-benefits", new ActuarialScheduleInput(basis, "Actuary", "VAL-1", new DateTime(2026, 12, 31),
                 obligation, planAssets, new[] { new ActuarialSensitivity("discount rate", 0, 0, 0, "ACT-1") })),
-            ("fair-value", new FairValueScheduleInput(basis, Array.Empty<FairValueMeasurement>(), levelThree))
+            ("fair-value", new FairValueScheduleInput(fairValueBasis, Array.Empty<FairValueMeasurement>(), levelThree))
         };
         var resolver = typeof(GroupFinancialStatementPackService).GetMethod(
             "ResolveSourceScheduleBasis", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
