@@ -98,6 +98,9 @@ public sealed partial class FrameworkAccountingRuleService
         if (!rules.Any(x => x.RuleId == draft.PolicyId && x.Status == "Published" &&
             x.EffectiveFrom.Date <= draft.Start.Date && (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= draft.End.Date)))
             throw new InvalidOperationException("A published company policy effective throughout the period is required.");
+        if (draft.Kind == "credit-loss" && !rules.Any(x => x.RuleId == draft.PolicyId &&
+            FrameworkCreditLossModel.IsSupported(draft.Framework, draft.Topic, x.ExecutableTreatmentCode ?? "")))
+            throw new InvalidOperationException("The published policy must select the registered framework credit-loss treatment.");
         if (draft.Topic != (draft.Kind == "credit-loss" ? "financial-instruments" : draft.Kind))
             throw new InvalidOperationException("Register kind must match its accounting policy topic.");
     }
@@ -176,6 +179,9 @@ public sealed partial class FrameworkAccountingRuleService
             new[] { register.CreatedBy, register.ReviewedBy.Value, register.ApprovedBy.Value, register.PublishedBy.Value }.Distinct().Count() != 4)
             throw new InvalidOperationException("Published company policy and independently approved source register required.");
         var d = register.Draft;
+        if (d.Kind == "credit-loss" && !FrameworkCreditLossModel.IsSupported(policy.FrameworkCode,
+            policy.TopicCode, policy.ExecutableTreatmentCode ?? ""))
+            throw new InvalidOperationException("The policy does not authorize this credit-loss treatment.");
         ValidateRegisterPayload(d);
         var basis = new ControlledScheduleRegister<SourceRegisterDraft>(company, d.PolicyId, d.Start, d.End,
             register.Status, register.CreatedBy, register.ApprovedBy.Value, d.SourceReference, d.LedgerReference, d);
