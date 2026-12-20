@@ -18,7 +18,11 @@ public sealed record SourceScheduleBasis(Guid ApprovedPolicyRuleId, string Curre
 }
 public sealed record ScheduleLedgerMapping(string Caption, IReadOnlyList<Guid> AccountIds, bool CreditBalance);
 public sealed record ScheduleMovementLedgerMapping(
-    string Caption, IReadOnlyList<Guid> AccountIds, bool CreditBalance, int LedgerSign);
+    string Caption, IReadOnlyList<Guid> AccountIds, bool CreditBalance, int LedgerSign)
+{
+    // Period movements identify their exact posted journal lines; opening balances are cumulative.
+    public IReadOnlyList<Guid> JournalLineIds { get; init; } = Array.Empty<Guid>();
+}
 
 public sealed record EclAgeingBand(int FromDays, int ToDays, decimal LossRatePercent);
 public sealed record EclReceivable(string SourceId, string CustomerReference, int DaysPastDue, decimal Exposure);
