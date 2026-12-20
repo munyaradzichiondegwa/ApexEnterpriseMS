@@ -453,7 +453,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             .SumAsync(x => x.Credit));
 
         var reversal = await posting.ReverseAsync(companyId, allocatedJournal.Id,
-            new DateTime(2026, 12, 10), "Correct approved labour allocation", userId: allocatorId);
+            allocatedJournal.EntryDate.Date, "Correct approved labour allocation", userId: allocatorId);
         Assert.Equal(allocatedJournal.Id, reversal.ReversalOfId);
         var correctedAllocation = await service.AllocateApprovedTimesheetLabourAsync(
             companyId, winningTimesheetId, payrollRunId, 600m, allocatorId);
