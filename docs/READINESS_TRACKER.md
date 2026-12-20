@@ -2100,3 +2100,5 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 ### Group policy-difference closure concurrency — 20 December 2026
 - Case resolution now rechecks the underlying group policy-consistency report after acquiring the case transaction lock and immediately before persisting closure. This closes the prior time-of-check/time-of-use window where entity policies could change after the preflight check but before the case was marked Resolved.
 - Exact-head backend/PostgreSQL and policy-governance acceptance remain pending.
+
+- Policy-difference closure now acquires the same per-company advisory locks used by policy transitions, in deterministic company order, before re-reading group consistency. It rejects closure if the compared entity population changed while the case was being resolved.
