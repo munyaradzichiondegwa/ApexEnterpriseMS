@@ -87,6 +87,51 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Fixed_asset_components_are_company_scoped_and_parent_disposal_waits_for_active_components()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Asset component test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Plant and machinery",
+                AssetAccountId = Guid.NewGuid(), DepreciationExpenseAccountId = Guid.NewGuid(),
+                AccumulatedDepreciationAccountId = Guid.NewGuid()
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var audit = new AuditService(ctx);
+        var service = new FixedAssetService(ctx,
+            new GlPostingService(ctx, audit, new JournalControlOptions()));
+        var parent = await service.RegisterAssetAsync(companyId, "PLANT-001", "Production line",
+            categoryId, new DateTime(2025, 1, 1), 100000m, DepreciationMethod.StraightLine,
+            120, 10000m, null);
+        var component = await service.RegisterAssetAsync(companyId, "PLANT-001-MOTOR",
+            "Production line motor", categoryId, new DateTime(2025, 3, 1), 12000m,
+            DepreciationMethod.StraightLine, 60, 0m, null, default,
+            parent.Id, "TAG-MOTOR-001");
+
+        Assert.Equal(parent.Id, component.ParentAssetId);
+        Assert.Equal("TAG-MOTOR-001", component.AssetTagValue);
+        Assert.Equal(60, component.UsefulLifeMonths);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.DisposeAsync(companyId, parent.Id, new DateTime(2026, 12, 1),
+                0m, Guid.NewGuid(), Guid.NewGuid()));
+        Assert.Contains("component assets", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(AssetStatus.Active, (await ctx.FixedAssets.SingleAsync(x => x.Id == parent.Id)).Status);
+    }
+
+    [PostgresFact]
     public async Task Timesheet_requires_employee_and_task_to_belong_to_the_same_company_and_project()
     {
         await using var db = await TestDb.CreateAsync();
