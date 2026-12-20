@@ -127,3 +127,43 @@ public sealed partial class FrameworkAccountingRuleService
         }, ct);
     }
 }
+
+public sealed partial class FrameworkAccountingRuleService
+{
+    public async Task<IReadOnlyList<FrameworkSourceRegister>> ListGroupSourceRegistersAsync(
+        Guid root, Guid entity, string jurisdiction, string framework, CancellationToken ct = default)
+    {
+        // Reuse the group policy reader's descendant and tenant-boundary validation.
+        await ListGroupEntityPoliciesAsync(root, entity, jurisdiction, framework, null, ct);
+        using (_db.CrossTenantScope())
+        {
+            var values = await _db.CompanySettings.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == entity && x.Key.StartsWith(RegisterPrefix(entity)))
+                .Select(x => x.Value).ToListAsync(ct);
+            return values.Select(x => JsonSerializer.Deserialize<FrameworkSourceRegister>(x, JsonOptions))
+                .Where(x => x != null && x.CompanyId == entity).Cast<FrameworkSourceRegister>().ToArray();
+        }
+    }
+
+    public static object ExecutePublishedRegister(FrameworkSourceRegister register, FrameworkAccountingPolicyRule policy,
+        Guid company, DateTime start, DateTime end)
+    {
+        if (register.CompanyId != company || register.Draft.PolicyId != policy.RuleId ||
+            policy.CompanyId != company || policy.Status != "Published" || !policy.ApprovedBy.HasValue ||
+            !policy.PublishedAt.HasValue || !register.PublishedBy.HasValue ||
+            !register.ReviewedBy.HasValue || !register.ApprovedBy.HasValue)
+            throw new InvalidOperationException("Published company policy and independently approved source register required.");
+        var d = register.Draft;
+        ValidateRegisterPayload(d);
+        var basis = new ControlledScheduleRegister<SourceRegisterDraft>(company, d.PolicyId, d.Start, d.End,
+            register.Status, register.CreatedBy, register.ApprovedBy.Value, d.SourceReference, d.LedgerReference, d);
+        return ControlledSourceSchedule.Execute(basis, company, policy.RuleId, start, end, x => x.Kind switch
+        {
+            "leases" => (object)FrameworkSourceScheduleEngine.ReconcileLeaseSchedule(x.Payload.Deserialize<LeaseScheduleInput>(JsonOptions)!),
+            "tax" => FrameworkSourceScheduleEngine.CalculateTaxSchedule(x.Payload.Deserialize<TaxScheduleInput>(JsonOptions)!),
+            "employee-benefits" => FrameworkSourceScheduleEngine.ReconcileActuarialSchedule(x.Payload.Deserialize<ActuarialScheduleInput>(JsonOptions)!),
+            "fair-value" => FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(x.Payload.Deserialize<FairValueScheduleInput>(JsonOptions)!),
+            _ => throw new InvalidOperationException("Unsupported source schedule.")
+        });
+    }
+}
