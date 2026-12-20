@@ -547,7 +547,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
 
         Assert.False(pack.Reconciliation.IsComplete);
         Assert.Contains(pack.CompletionLimitations, x =>
-            x.Contains("Framework-specific consolidated disclosure schedules", StringComparison.OrdinalIgnoreCase));
+            x.Contains("Group note translation remains incomplete", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "IPSAS-BUDGET-COMPARISON");
         Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "IFRS-18-PRESENTATION-MPM");
         Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "IFRS-SME-GROUP-AND-NOTES");
@@ -673,10 +673,9 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
         var notes = new NotesToFinancialStatementsService(ctx, new ArService(ctx, gl), new ApService(ctx, gl));
         var service = new GroupFinancialStatementPackService(ctx, consolidation, new GroupCashFlowStatementService(ctx, consolidation), notes);
-        var pack = await service.GetStatementPackAsync(group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
-        Assert.Contains(pack.Notes.TranslationExceptions, x => x.Contains("ALLOC-INVOICE") && x.Contains("posted receipt journal"));
-        Assert.DoesNotContain(pack.Notes.TranslatedAmounts, x => x.Description == "ALLOC-INVOICE");
-        Assert.False(pack.Reconciliation.IsComplete);
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetStatementPackAsync(group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31)));
+        Assert.Contains("AR ageing is blocked by receipt allocations", exception.Message, StringComparison.Ordinal);
     }
     [PostgresFact]
     public async Task Group_intercompany_note_retains_exact_source_and_mirror_journal_evidence()
