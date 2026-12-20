@@ -25,3 +25,9 @@ No production deployment or independent accounting sign-off is asserted by this 
 - Deferred-tax completeness requires each temporary-difference row to carry a reference from the controlled source-evidence set and a matching jurisdiction/tax-authority/currency roll-forward. Deferred tax assets and liabilities have separate opening, origination, reversal, FX and closing amounts; every non-zero movement is separately dated and GL-mapped before group translation.
 - Null schedule sections must fail closed with controlled validation errors. The supported IFRS ECL provision-matrix policy code remains backward-compatible alongside the expanded framework-specific treatment catalogue.
 - Matched netting-batch cash journals must belong to the declared payer and payee companies; same-company pairs are not valid intercompany eliminations.
+
+## ECL treatment separation — 20 December 2026
+- IFRS 9 provision-matrix execution is selected only by the explicit `ifrs.financial-instruments.ifrs9-ecl-provision-matrix` policy code. Group note assembly no longer routes general IFRS 9, CECL, IFRS for SMEs or IPSAS credit-loss policies through the receivables ageing matrix.
+- Scenario-matrix JSON validation is likewise limited to the provision-matrix treatment. Other framework credit-loss policies retain their own method parameter validation.
+- The generic controlled credit-loss source-register lifecycle rejects the provision-matrix policy code; that path accepts only the matching framework-specific credit-loss model method. This prevents a published provision-matrix policy from being silently executed as a generic lifetime-loss register.
+- Focused tests cover the separation and policy/method mismatch. These changes require a fresh exact-head backend/PostgreSQL and migration workflow before they can be marked verified.
