@@ -158,13 +158,38 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         Assert.IsType<InvalidOperationException>(error.InnerException);
     }
 
-    private static (int Count, string Status) Resolve(NotesToFinancialStatementsResult notes, string code)
+
+    [Fact]
+    public void Framework_disclosure_evidence_counts_published_controlled_source_registers_by_kind()
+    {
+        var notes = new NotesToFinancialStatementsResult(
+            "Accrual basis", [], [], new List<(Guid, string, decimal, decimal, decimal, decimal, decimal)>(),
+            new List<(Guid, string, decimal, decimal, decimal, decimal, decimal)>(), [], [], [], []);
+        var companyId = Guid.NewGuid();
+        var controlled = new[]
+        {
+            new GroupSourceScheduleEvidence(companyId, Guid.NewGuid(), Guid.NewGuid(), "leases", "USD", "LEASE-SOURCE", "LEASE-GL", new object()),
+            new GroupSourceScheduleEvidence(companyId, Guid.NewGuid(), Guid.NewGuid(), "income-tax", "USD", "TAX-SOURCE", "TAX-GL", new object()),
+            new GroupSourceScheduleEvidence(companyId, Guid.NewGuid(), Guid.NewGuid(), "employee-benefits", "USD", "ACTUARY-SOURCE", "BENEFIT-GL", new object()),
+            new GroupSourceScheduleEvidence(companyId, Guid.NewGuid(), Guid.NewGuid(), "fair-value", "USD", "VALUATION-SOURCE", "FV-GL", new object())
+        };
+
+        Assert.Equal(1, Resolve(notes, "IFRS-16-LEASES", controlled).Count);
+        Assert.Equal(1, Resolve(notes, "IAS-12-INCOME-TAX", controlled).Count);
+        Assert.Equal(1, Resolve(notes, "IAS-19-EMPLOYEE-BENEFITS", controlled).Count);
+        Assert.Equal(1, Resolve(notes, "IFRS-13-FAIR-VALUE", controlled).Count);
+        Assert.Equal(2, Resolve(notes, "US-GAAP-740-715-TAX-BENEFITS", controlled).Count);
+        Assert.Equal(1, Resolve(notes, "US-GAAP-820-850-FAIRVALUE-RELATEDPARTY", controlled).Count);
+    }
+
+    private static (int Count, string Status) Resolve(NotesToFinancialStatementsResult notes, string code,
+        IReadOnlyList<GroupSourceScheduleEvidence>? controlledSchedules = null)
     {
         var method = typeof(GroupFinancialStatementPackService).GetMethod(
             "ResolveEntityDisclosureEvidence",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
         Assert.NotNull(method);
-        var result = method!.Invoke(null, new object[] { notes, code, Array.Empty<GroupSourceScheduleEvidence>() });
+        var result = method!.Invoke(null, new object[] { notes, code, controlledSchedules ?? Array.Empty<GroupSourceScheduleEvidence>() });
         Assert.NotNull(result);
         var resultType = result!.GetType();
         return (
