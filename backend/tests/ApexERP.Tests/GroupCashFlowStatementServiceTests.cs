@@ -26,4 +26,17 @@ public sealed class GroupCashFlowStatementServiceTests
             new object[] { actualFirst, actualSecond, fromCompany, toCompany }));
         Assert.Equal(expected, result);
     }
+    [Fact]
+    public void Same_company_is_not_a_valid_intercompany_counterparty_pair()
+    {
+        var company = Guid.NewGuid();
+        var method = typeof(GroupCashFlowStatementService).GetMethod(
+            "JournalPairMatchesCounterparties",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(method);
+        var result = Assert.IsType<bool>(method!.Invoke(null,
+            new object[] { company, company, company, company }));
+        Assert.False(result);
+    }
+
 }
