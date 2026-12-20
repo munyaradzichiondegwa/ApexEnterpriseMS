@@ -10,7 +10,8 @@ using Microsoft.EntityFrameworkCore;
 namespace ApexERP.API.Controllers
 {
     public record RegisterAssetRequest(string AssetNo, string Name, Guid CategoryId, DateTime AcquisitionDate,
-        decimal AcquisitionCost, DepreciationMethod Method, int UsefulLifeMonths, decimal ResidualValue, Guid? CostCentreId);
+        decimal AcquisitionCost, DepreciationMethod Method, int UsefulLifeMonths, decimal ResidualValue, Guid? CostCentreId,
+        Guid? ParentAssetId = null, string? AssetTagValue = null);
     public record DisposeAssetRequest(DateTime DisposalDate, decimal Proceeds, Guid BankOrReceivableAccountId, Guid GainLossAccountId);
     public record RunDepreciationRequest(DateTime PeriodDate);
     public record FixedAssetAccountingSettingsRequest(Guid RevaluationLossExpenseAccountId);
@@ -110,7 +111,8 @@ namespace ApexERP.API.Controllers
             try
             {
                 var asset = await _assets.RegisterAssetAsync(CompanyId, req.AssetNo, req.Name, req.CategoryId, req.AcquisitionDate,
-                    req.AcquisitionCost, req.Method, req.UsefulLifeMonths, req.ResidualValue, req.CostCentreId, ct);
+                    req.AcquisitionCost, req.Method, req.UsefulLifeMonths, req.ResidualValue, req.CostCentreId, ct,
+                    req.ParentAssetId, req.AssetTagValue);
                 return Ok(asset);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
