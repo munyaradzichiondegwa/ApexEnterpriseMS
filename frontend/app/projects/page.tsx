@@ -8,6 +8,7 @@ type Project = { id:string; projectNo:string; name:string; managerId:string; sta
 type Task = { id:string; projectId:string; name:string; assignedTo?:string|null; dueDate?:string|null; isComplete:boolean; budgetedHours:number };
 type Timesheet = { id:string; employeeId:string; projectId:string; taskId?:string|null; date:string; hours:number; billRate?:number|null; description?:string|null; isApproved:boolean; approvedBy?:string|null };
 type Budget = { budget:number; actual:number; variancePct:number };
+type Closeout = { projectId:string; proposedCloseoutDate:string; readyToClose:boolean; openTaskCount:number; unapprovedTimesheetCount:number; openWorkOrderCount:number; openPurchaseOrderCount:number; outstandingApInvoiceCount:number; outstandingApAmount:number; outstandingCommitmentAmount:number; projectWipBalance:number; exceptions:string[] };
 const today=()=>new Date().toISOString().slice(0,10);
 const fmt=(n:number)=>Number(n??0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 
@@ -17,7 +18,11 @@ export default function ProjectsPage(){
   const [tasks,setTasks]=useState<Task[]>([]);
   const [timesheets,setTimesheets]=useState<Timesheet[]>([]);
   const [budget,setBudget]=useState<Budget|null>(null);
-  const [tab,setTab]=useState<"overview"|"tasks"|"timesheets">("overview");
+  const [tab,setTab]=useState<"overview"|"tasks"|"timesheets"|"closeout">("overview");
+  const [closeoutDate,setCloseoutDate]=useState(today());
+  const [closeoutReason,setCloseoutReason]=useState("");
+  const [closeout,setCloseout]=useState<Closeout|null>(null);
+  const [closeoutLoading,setCloseoutLoading]=useState(false);
   const [error,setError]=useState<string|null>(null);
   const [message,setMessage]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
@@ -42,6 +47,17 @@ export default function ProjectsPage(){
   useEffect(()=>{void loadProjects();},[]);
   useEffect(()=>{void loadDetail(selectedId);},[selectedId]);
 
+  async function loadCloseout(id=selectedId){
+    if(!id)return;
+    setCloseoutLoading(true);setError(null);
+    try{const response=await api.get("/projects/"+id+"/closeout-readiness",{params:{closeoutDate}});setCloseout(response.data);}
+    catch(e){setCloseout(null);setError(extractErrorMessage(e));}
+    finally{setCloseoutLoading(false);}
+  }
+  async function closeSelectedProject(){
+    if(!selectedId)return;
+    await run(async()=>{await api.post("/projects/"+selectedId+"/closeout",{closeoutDate,reason:closeoutReason});setCloseoutReason("");setCloseout(null);}, "Project closed after passing closeout checks.");
+  }
   async function run(action:()=>Promise<unknown>,success:string){
     setBusy(true);setError(null);setMessage(null);
     try{await action();await loadProjects();if(selectedId)await loadDetail(selectedId);setMessage(success);}
@@ -84,7 +100,7 @@ export default function ProjectsPage(){
     </div>
 
     {selected&&<section className="mt-5 space-y-4">
-      <div className="flex flex-wrap justify-between gap-3 items-center"><div><h2 className="text-lg font-semibold">{selected.projectNo} · {selected.name}</h2><p className="text-xs text-slate-500">Manager {selected.managerId}</p></div><div className="flex gap-2">{([["overview","Overview"],["tasks","Tasks"],["timesheets","Timesheets & costs"]] as const).map(([k,l])=><button key={k} className={tab===k?"btn-primary":"btn-secondary"} onClick={()=>setTab(k)}>{l}</button>)}</div></div>
+      <div className="flex flex-wrap justify-between gap-3 items-center"><div><h2 className="text-lg font-semibold">{selected.projectNo} · {selected.name}</h2><p className="text-xs text-slate-500">Manager {selected.managerId}</p></div><div className="flex gap-2">{([["overview","Overview"],["tasks","Tasks"],["timesheets","Timesheets & costs"],["closeout","Closeout"]] as const).map(([k,l])=><button key={k} className={tab===k?"btn-primary":"btn-secondary"} onClick={()=>{setTab(k);if(k==="closeout")void loadCloseout();}}>{l}</button>)}</div></div>
       {tab==="overview"&&<div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="card"><div className="text-xs text-slate-500">Approved budget</div><div className="text-2xl font-semibold">{fmt(budget?.budget||selected.budget)}</div></div>
         <div className="card"><div className="text-xs text-slate-500">Approved billable value</div><div className="text-2xl font-semibold">{fmt(budget?.actual||0)}</div></div>
@@ -92,6 +108,27 @@ export default function ProjectsPage(){
         <div className="card"><div className="text-xs text-slate-500">Variance %</div><div className="text-2xl font-semibold">{fmt(budget?.variancePct||0)}%</div></div>
         <div className="card col-span-2 lg:col-span-4"><div className="flex justify-between text-sm mb-2"><span>Approved timesheet hours</span><strong>{fmt(approvedHours)} hours</strong></div><div className="h-2 rounded bg-slate-100 overflow-hidden"><div className="h-full bg-brand-500" style={{width:Math.min(100,budget&&budget.budget>0?budget.actual/budget.budget*100:0)+"%"}}/></div><p className="text-xs text-slate-500 mt-2">Billable value is calculated from approved hours multiplied by the submitted billable hourly rate. Payroll/resource cost actuals are not yet posted.</p></div>
       </div>}
+      {tab==="closeout"&&<section className="card space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-3"><div><h3 className="font-semibold">Project closeout readiness</h3><p className="text-xs text-slate-500">Checks open tasks, timesheets, work orders, purchase orders, AP balances, commitments and posted project WIP. This is an operational control, not independent accounting certification.</p></div><button className="btn-secondary" onClick={()=>void loadCloseout()} disabled={closeoutLoading}>{closeoutLoading?"Checking…":"Refresh checks"}</button></div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <label className="text-sm">Proposed closeout date<input type="date" className="input mt-1" value={closeoutDate} onChange={e=>{setCloseoutDate(e.target.value);setCloseout(null);}} /></label>
+          <label className="text-sm md:col-span-2">Closeout reason<input className="input mt-1" maxLength={500} value={closeoutReason} onChange={e=>setCloseoutReason(e.target.value)} placeholder="Record the reason and approval reference" /></label>
+        </div>
+        {closeout&&<>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div><div className="text-xs text-slate-500">Open tasks</div><div className="text-xl font-semibold">{closeout.openTaskCount}</div></div>
+            <div><div className="text-xs text-slate-500">Unapproved timesheets</div><div className="text-xl font-semibold">{closeout.unapprovedTimesheetCount}</div></div>
+            <div><div className="text-xs text-slate-500">Open work orders / POs</div><div className="text-xl font-semibold">{closeout.openWorkOrderCount} / {closeout.openPurchaseOrderCount}</div></div>
+            <div><div className="text-xs text-slate-500">Outstanding AP</div><div className="text-xl font-semibold">{fmt(closeout.outstandingApAmount)}</div></div>
+            <div><div className="text-xs text-slate-500">Outstanding commitments</div><div className="text-xl font-semibold">{fmt(closeout.outstandingCommitmentAmount)}</div></div>
+            <div><div className="text-xs text-slate-500">Project WIP balance</div><div className="text-xl font-semibold">{fmt(closeout.projectWipBalance)}</div></div>
+            <div><div className="text-xs text-slate-500">Outstanding AP invoices</div><div className="text-xl font-semibold">{closeout.outstandingApInvoiceCount}</div></div>
+          </div>
+          {closeout.exceptions.length>0?<ul className="list-disc pl-5 text-sm text-amber-700 space-y-1">{closeout.exceptions.map((x,i)=><li key={i}>{x}</li>)}</ul>:<p className="text-sm text-emerald-700">All operational closeout checks passed.</p>}
+          <button className="btn-primary" disabled={busy||!closeout.readyToClose||!closeoutReason.trim()||selected.status==="Completed"} onClick={()=>void closeSelectedProject()}>Close project</button>
+        </>}
+        {!closeout&&!closeoutLoading&&<p className="text-sm text-slate-500">Run closeout checks before closing this project.</p>}
+      </section>}
       {tab==="tasks"&&<div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
         <section className="xl:col-span-2 card overflow-x-auto"><h3 className="font-semibold mb-3">Task register</h3><table className="table-base"><thead><tr><th>Task</th><th>Assigned to</th><th>Due</th><th>Budget hours</th><th>Status</th><th>Action</th></tr></thead><tbody>{tasks.map(t=><tr key={t.id}><td>{t.name}</td><td className="font-mono text-xs">{t.assignedTo||"Unassigned"}</td><td>{t.dueDate?new Date(t.dueDate).toLocaleDateString():"—"}</td><td className="text-right">{fmt(t.budgetedHours)}</td><td>{t.isComplete?"Complete":"Open"}</td><td><button className="btn-secondary text-xs" disabled={busy} onClick={()=>void setTaskComplete(t,!t.isComplete)}>{t.isComplete?"Reopen":"Complete"}</button></td></tr>)}</tbody></table>{!tasks.length&&<p className="text-sm text-slate-500 py-4">No tasks have been added.</p>}</section>
         <form onSubmit={createTask} className="card space-y-3 h-fit"><h3 className="font-semibold">Add task</h3><div><label className="label">Task name</label><input className="input" required value={taskForm.name} onChange={e=>setTaskForm({...taskForm,name:e.target.value})}/></div><div><label className="label">Assigned user ID (optional)</label><input className="input" value={taskForm.assignedTo} onChange={e=>setTaskForm({...taskForm,assignedTo:e.target.value})}/></div><div><label className="label">Due date</label><input className="input" type="date" value={taskForm.dueDate} onChange={e=>setTaskForm({...taskForm,dueDate:e.target.value})}/></div><div><label className="label">Budgeted hours</label><input className="input" type="number" min="0" step="0.25" value={taskForm.budgetedHours} onChange={e=>setTaskForm({...taskForm,budgetedHours:Number(e.target.value)})}/></div><button className="btn-primary w-full" disabled={busy}>Add task</button></form>
