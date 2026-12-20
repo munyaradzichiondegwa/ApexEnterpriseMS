@@ -175,9 +175,17 @@ public sealed partial class FrameworkAccountingRuleService
         if (!rules.Any(x => x.RuleId == draft.PolicyId && x.Status == "Published" &&
             x.EffectiveFrom.Date <= draft.Start.Date && (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= draft.End.Date)))
             throw new InvalidOperationException("A published company policy effective throughout the period is required.");
-        if (draft.Kind == "credit-loss" && !rules.Any(x => x.RuleId == draft.PolicyId &&
-            FrameworkCreditLossModel.IsSupported(draft.Framework, draft.Topic, x.ExecutableTreatmentCode ?? "")))
-            throw new InvalidOperationException("The published policy must select the registered framework credit-loss treatment.");
+        if (draft.Kind == "credit-loss")
+        {
+            var input = draft.Payload.Deserialize<CreditLossRegisterInput>(JsonOptions)
+                ?? throw new InvalidOperationException("Missing credit-loss schedule.");
+            var policy = rules.SingleOrDefault(x => x.RuleId == draft.PolicyId && x.Status == "Published");
+            var treatment = policy?.ExecutableTreatmentCode ?? "";
+            if (policy == null || !FrameworkCreditLossModel.IsSupported(draft.Framework, draft.Topic, treatment) ||
+                !string.Equals(input.Method, FrameworkCreditLossModel.MethodFor(draft.Framework, treatment),
+                    StringComparison.Ordinal))
+                throw new InvalidOperationException("The published policy treatment and source-register ECL method must match the registered framework-specific method.");
+        }
         if (draft.Topic != (draft.Kind == "credit-loss" ? "financial-instruments" : draft.Kind))
             throw new InvalidOperationException("Register kind must match its accounting policy topic.");
     }
