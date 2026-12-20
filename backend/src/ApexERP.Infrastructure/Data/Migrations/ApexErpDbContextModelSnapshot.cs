@@ -6950,7 +6950,9 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
                     b.HasKey("Id");
 
-                    b.HasIndex("PredecessorTaskId");
+                    b.HasAlternateKey("Id", "CompanyId", "ProjectId");
+
+                    b.HasIndex("PredecessorTaskId", "CompanyId", "ProjectId");
 
                     b.HasIndex("ProjectId");
 
@@ -8690,7 +8692,8 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                 {
                     b.HasOne("ApexERP.Domain.Entities.ProjectTask", "PredecessorTask")
                         .WithMany("DependentTasks")
-                        .HasForeignKey("PredecessorTaskId")
+                        .HasForeignKey("PredecessorTaskId", "CompanyId", "ProjectId")
+                        .HasPrincipalKey("Id", "CompanyId", "ProjectId")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("ApexERP.Domain.Entities.Project", null)
