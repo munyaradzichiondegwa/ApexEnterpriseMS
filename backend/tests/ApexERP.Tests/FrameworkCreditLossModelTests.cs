@@ -20,6 +20,32 @@ public sealed class FrameworkCreditLossModelTests
         Assert.Equal(12m, FrameworkCreditLossModel.Calculate(Policy("IPSAS_ACCRUAL", "ipsas41-general"), new[] { Exposure(false, true) }).Allowance);
     }
 
+
+    [Fact]
+    public void Allowance_rollforward_derives_impairment_charge_and_rejects_unreconciled_or_unsupported_evidence()
+    {
+        var measured = FrameworkCreditLossModel.Calculate(Policy("US_GAAP", "cecl-lifetime"),
+            new[] { Exposure() });
+        var rollForward = new CreditLossAllowanceRollForward(5m, 1m, 2m, 0.5m, 12m, "ECL-WP-2026");
+        var result = FrameworkCreditLossModel.ReconcileAllowanceRollForward(
+            rollForward, measured.Allowance, new[] { "ECL-WP-2026" });
+
+        Assert.Equal(5m, result.OpeningAllowance);
+        Assert.Equal(5.5m, result.ImpairmentCharge);
+        Assert.Equal(1m, result.WriteOffs);
+        Assert.Equal(2m, result.Recoveries);
+        Assert.Equal(0.5m, result.ForeignExchangeMovement);
+        Assert.Equal(12m, result.CalculatedClosingAllowance);
+        Assert.Equal(0m, result.ClosingAllowanceDifference);
+
+        Assert.Throws<InvalidOperationException>(() => FrameworkCreditLossModel.ReconcileAllowanceRollForward(
+            rollForward with { ClosingAllowanceReported = 11m }, measured.Allowance, new[] { "ECL-WP-2026" }));
+        Assert.Throws<InvalidOperationException>(() => FrameworkCreditLossModel.ReconcileAllowanceRollForward(
+            rollForward, measured.Allowance, new[] { "different-source" }));
+        Assert.Throws<InvalidOperationException>(() => FrameworkCreditLossModel.ReconcileAllowanceRollForward(
+            rollForward with { WriteOffs = -1m }, measured.Allowance, new[] { "ECL-WP-2026" }));
+    }
+
     [Fact]
     public void Rejects_cross_framework_and_duplicate_or_unbounded_sources()
     {
