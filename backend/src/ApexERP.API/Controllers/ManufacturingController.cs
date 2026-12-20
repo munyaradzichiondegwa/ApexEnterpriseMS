@@ -146,12 +146,25 @@ namespace ApexERP.API.Controllers
                     p => p.Id == req.ProjectId.Value && p.CompanyId == CompanyId, ct);
                 if (project == null)
                     return BadRequest(new { error = "The selected project does not belong to this company." });
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                    return Conflict(new { error = "A work order cannot be created for a completed or on-hold project." });
                 if (project.CostCentreId.HasValue && project.CostCentreId != req.CostCentreId)
                     return BadRequest(new { error = "The work order cost centre must match the selected project's configured cost centre." });
             }
 
             var wo = await _db.InTransactionAsync(async token =>
             {
+                if (req.ProjectId.HasValue)
+                {
+                    await _db.AcquireTransactionLockAsync($"project:closeout:{CompanyId:N}:{req.ProjectId.Value:N}", token);
+                    var lockedProject = await _db.Projects.FirstOrDefaultAsync(p =>
+                        p.Id == req.ProjectId.Value && p.CompanyId == CompanyId, token);
+                    if (lockedProject == null || lockedProject.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                        throw new InvalidOperationException("A work order cannot be created for a missing, completed or on-hold project.");
+                    if ((req.ScheduledStart.HasValue && req.ScheduledStart.Value.Date < lockedProject.StartDate.Date) ||
+                        (req.ScheduledEnd.HasValue && lockedProject.EndDate.HasValue && req.ScheduledEnd.Value.Date > lockedProject.EndDate.Value.Date))
+                        throw new InvalidOperationException("The work-order schedule must remain within the linked project dates.");
+                }
                 var prefix = $"WO-{DateTime.UtcNow:yyyy}-";
                 await _db.AcquireTransactionLockAsync($"docno:{CompanyId:N}:{prefix}", token);
                 var count = await _db.WorkOrders.IgnoreQueryFilters()
