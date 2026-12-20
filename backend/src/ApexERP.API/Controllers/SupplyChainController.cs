@@ -32,6 +32,17 @@ namespace ApexERP.API.Controllers
         [HttpGet("vendors")]
         public async Task<IActionResult> GetVendors() => Ok(await _db.Vendors.Where(v => v.CompanyId == CompanyId).ToListAsync());
 
+        [HttpGet("vendors/{id}/performance")]
+        [HasPermission("supply-chain.read")]
+        public async Task<IActionResult> GetVendorPerformance(Guid id, [FromQuery] DateTime? asOfDate, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _sc.GetVendorPerformanceAsync(CompanyId, id, asOfDate?.Date ?? DateTime.UtcNow.Date, ct));
+            }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
         [HttpPost("vendors")]
         [HasPermission("supply-chain.write")]
         public async Task<IActionResult> CreateVendor([FromBody] Vendor v)
