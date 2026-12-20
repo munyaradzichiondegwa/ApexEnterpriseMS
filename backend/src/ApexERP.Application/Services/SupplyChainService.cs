@@ -343,7 +343,8 @@ namespace ApexERP.Application.Services
                         var latestReceiptCreatedAt = itemMovements.Max(m => m.CreatedAt);
                         var laterMovementExists = await _db.InventoryMovements.AnyAsync(m =>
                             m.CompanyId == companyId && m.InventoryItemId == item.Id &&
-                            !movementIds.Contains(m.Id) && m.CreatedAt > latestReceiptCreatedAt, token);
+                            !movementIds.Contains(m.Id) &&
+                            (m.MovementDate.Date > grn.ReceiptDate.Date || m.CreatedAt > latestReceiptCreatedAt), token);
                         if (laterMovementExists)
                             throw new InvalidOperationException($"AVCO item {item.Sku} has subsequent movements; reverse those movements first so its historical average cost can be reconstructed safely.");
                         var receiptValue = itemMovements.Sum(m => m.Quantity * m.UnitCost);
