@@ -55,6 +55,13 @@ public sealed class FrameworkCreditLossRegisterTests
             register, policy with { ExecutableTreatmentCode = "wrong" }, company, start, end));
         Assert.Throws<InvalidOperationException>(() => FrameworkAccountingRuleService.ExecutePublishedRegister(
             register with { PublishedBy = register.CreatedBy }, policy, company, start, end));
+        var mismatchedMethod = input with { Method = method + "-wrong" };
+        var mismatchedRegister = register with
+        {
+            Draft = draft with { Payload = JsonSerializer.SerializeToElement(mismatchedMethod) }
+        };
+        Assert.Throws<InvalidOperationException>(() => FrameworkAccountingRuleService.ExecutePublishedRegister(
+            mismatchedRegister, policy, company, start, end));
         var unlinkedEvidence = input with
         {
             Exposures = new[] { input.Exposures[0] with { MeasurementEvidence = "UNLINKED-ASSESSMENT" } }
