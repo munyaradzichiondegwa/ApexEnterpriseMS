@@ -2165,15 +2165,27 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.FixedAssetsVerify)]
         public async Task<IActionResult> CompleteBatch(Guid id, CancellationToken ct)
         {
-            try { return Ok(await _assetVerification.CompleteBatchAsync(CompanyId, id, ct)); }
+            try { return Ok(await _assetVerification.CompleteBatchAsync(CompanyId, id, ct, UserId)); }
             catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
         }
 
         [HttpGet("asset-verification/batches")]
         [HasPermission(Permissions.FixedAssetsRead)]
-        public async Task<IActionResult> GetBatches(CancellationToken ct) =>
-            Ok(await _db.AssetVerificationBatches.Include(b => b.Scans).Where(b => b.CompanyId == CompanyId)
-                .OrderByDescending(b => b.VerificationDate).ToListAsync(ct));
+        public async Task<IActionResult> GetBatches(CancellationToken ct)
+        {
+            var batches = await _db.AssetVerificationBatches.Include(b => b.Scans)
+                .Where(b => b.CompanyId == CompanyId)
+                .OrderByDescending(b => b.VerificationDate).ToListAsync(ct);
+            var ids = batches.Select(b => b.Id).ToArray();
+            var completedIds = ids.Length == 0 ? new HashSet<Guid>() :
+                (await _db.AuditLogs.Where(a => a.CompanyId == CompanyId &&
+                    a.EntityType == nameof(AssetVerificationBatch) &&
+                    a.Action == "AssetVerificationBatch.Completed" && ids.Contains(a.EntityId))
+                    .Select(a => a.EntityId).ToListAsync(ct)).ToHashSet();
+            foreach (var batch in batches)
+                batch.IsComplete = batch.IsComplete || completedIds.Contains(batch.Id);
+            return Ok(batches);
+        }
 
         // ---- IPSAS 24: expected source population register ----
 
