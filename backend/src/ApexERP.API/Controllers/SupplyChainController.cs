@@ -40,7 +40,9 @@ namespace ApexERP.API.Controllers
 
             var orders = await _db.PurchaseOrders.AsNoTracking().Include(p => p.Lines)
                 .Where(p => p.CompanyId == CompanyId && p.VendorId == id &&
-                    p.IssueDate.Date <= asOf && p.Status != PurchaseOrderStatus.Cancelled)
+                    p.IssueDate.Date <= asOf &&
+                    (p.Status == PurchaseOrderStatus.Approved || p.Status == PurchaseOrderStatus.Partial ||
+                     p.Status == PurchaseOrderStatus.Fulfilled))
                 .OrderBy(p => p.IssueDate).ToListAsync(ct);
             var orderIds = orders.Select(p => p.Id).ToList();
             var receipts = orderIds.Count == 0
