@@ -2096,3 +2096,7 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 ### Controlled schedule evidence linkage — 20 December 2026
 - ECL, actuarial and fair-value schedule evidence references are now checked against the controlled source register's evidence allow-list, rather than accepting any non-empty reference string.
 - Added negative acceptance cases for unlinked evidence references. The new code is committed but still requires exact-head backend, PostgreSQL, migration and browser verification.
+
+### Group policy-difference closure concurrency — 20 December 2026
+- Case resolution now rechecks the underlying group policy-consistency report after acquiring the case transaction lock and immediately before persisting closure. This closes the prior time-of-check/time-of-use window where entity policies could change after the preflight check but before the case was marked Resolved.
+- Exact-head backend/PostgreSQL and policy-governance acceptance remain pending.
