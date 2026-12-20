@@ -40,7 +40,7 @@ Do not proceed where independence, competence, access to evidence or scope is un
 - [ ] Inspect the approved exchange-rate source, direction, effective date, quote and source reference for each rate.
 - [ ] Confirm transaction-date rates for income/expense and transaction-specific movements where required.
 - [ ] Confirm closing rates for assets and liabilities and historical rates for equity components where required by the selected framework.
-- [ ] Reperform the translation of material entity balances and note schedules.
+- [ ] Reperform the translation of material entity balances and note schedules, including opening balances at opening rates and each controlled schedule movement at its evidenced transaction-date rate.
 - [ ] Verify foreign-currency translation reserve movements and attribution between parent owners and NCI.
 - [ ] Confirm missing, future-dated, stale, inverse-only or otherwise unsupported rates remain exceptions and are not silently substituted.
 
@@ -65,7 +65,7 @@ Do not proceed where independence, competence, access to evidence or scope is un
 ## 7. Notes and framework-specific disclosures
 
 - [ ] Review each required note for the selected framework, edition, jurisdiction and reporting period.
-- [ ] Verify note schedules agree to the underlying ledger, subledger and source evidence.
+- [ ] Verify note schedules agree to the underlying ledger, subledger and source evidence, including explicit account mappings and movement-level reconciliations for controlled lease, tax, actuarial-benefit and fair-value schedules.
 - [ ] Assess related parties, segments, commitments, contingencies, subsequent events, financial instruments, tax, leases, employee benefits, impairment and other material disclosures as applicable.
 - [ ] Confirm applicability decisions are documented for conditional disclosures.
 - [ ] Confirm any missing note, unvalidated disclosure template or unsupported translation blocks approval/publication.
