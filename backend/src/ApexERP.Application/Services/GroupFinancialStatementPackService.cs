@@ -489,9 +489,27 @@ public sealed class GroupFinancialStatementPackService
             "income-tax" => TaxMovements(payload.Deserialize<TaxScheduleInput>(options)),
             "employee-benefits" => ActuarialMovements(payload.Deserialize<ActuarialScheduleInput>(options)),
             "fair-value" => FairValueMovements(payload.Deserialize<FairValueScheduleInput>(options)),
-            "credit-loss" => Array.Empty<(string Caption, decimal Amount)>(),
+            "credit-loss" => CreditLossMovements(payload.Deserialize<CreditLossRegisterInput>(options)),
             _ => throw new InvalidOperationException($"Unsupported source register kind '{kind}'.")
         };
+
+        static IReadOnlyList<(string Caption, decimal Amount)> CreditLossMovements(CreditLossRegisterInput? input)
+        {
+            if (input == null) throw new InvalidOperationException("Credit-loss schedule payload is invalid.");
+            var measured = FrameworkCreditLossModel.Calculate(new CreditLossModelPolicy(
+                input.Basis.ApprovedPolicyRuleId, "US_GAAP", input.Method, input.ApprovalEvidence),
+                input.Exposures);
+            var rollForward = FrameworkCreditLossModel.ReconcileAllowanceRollForward(
+                input.RollForward, measured.Allowance, input.Basis.SourceEvidenceReferences);
+            return new[]
+            {
+                ("Opening credit loss allowance", rollForward.OpeningAllowance),
+                ("Credit loss impairment charge", rollForward.ImpairmentCharge),
+                ("Credit loss write-offs", rollForward.WriteOffs),
+                ("Credit loss recoveries", rollForward.Recoveries),
+                ("Credit loss foreign exchange movement", rollForward.ForeignExchangeMovement)
+            };
+        }
 
         static IReadOnlyList<(string Caption, decimal Amount)> LeaseMovements(LeaseScheduleInput? input)
         {
