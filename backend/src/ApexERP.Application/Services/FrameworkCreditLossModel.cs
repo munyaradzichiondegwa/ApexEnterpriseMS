@@ -47,6 +47,8 @@ public static class FrameworkCreditLossModel
     public static bool IsSupported(string framework, string topic, string code) =>
         topic == "financial-instruments" && ((framework, code) switch
         {
+            ("IFRS", "ifrs9.credit-loss.general") => true,
+            ("IFRS", "ifrs9.credit-loss.simplified-lifetime") => true,
             ("US_GAAP", "us-gaap.credit-loss.cecl-lifetime") => true,
             ("IFRS_FOR_SME", "sme.credit-loss.objective-evidence-incurred") => true,
             ("IPSAS_ACCRUAL", "ipsas.credit-loss.general") => true,
@@ -55,6 +57,7 @@ public static class FrameworkCreditLossModel
 
     public static string FrameworkForMethod(string method) => method switch
     {
+        "ifrs9-general" or "ifrs9-simplified-lifetime" => "IFRS",
         "cecl-lifetime" => "US_GAAP",
         "objective-evidence-incurred" => "IFRS_FOR_SME",
         "ipsas41-general" => "IPSAS_ACCRUAL",
@@ -63,6 +66,7 @@ public static class FrameworkCreditLossModel
 
     public static string MethodFor(string framework) => framework switch
     {
+        "IFRS" => "ifrs9-general",
         "US_GAAP" => "cecl-lifetime",
         "IFRS_FOR_SME" => "objective-evidence-incurred",
         "IPSAS_ACCRUAL" => "ipsas41-general",
@@ -92,6 +96,8 @@ public static class FrameworkCreditLossModel
             throw new InvalidOperationException("Approved policy and source population are required.");
         bool supported = (policy.Framework, policy.Method) switch
         {
+            ("IFRS", "ifrs9-general") => true,
+            ("IFRS", "ifrs9-simplified-lifetime") => true,
             ("US_GAAP", "cecl-lifetime") => true,
             ("IFRS_FOR_SME", "objective-evidence-incurred") => true,
             ("IPSAS_ACCRUAL", "ipsas41-general") => true,
@@ -110,6 +116,9 @@ public static class FrameworkCreditLossModel
         {
             var (loss, basis) = policy.Method switch
             {
+                "ifrs9-general" => x.SignificantCreditRiskIncrease || x.ObjectiveImpairmentEvidence
+                    ? (x.LifetimeLoss, "lifetime") : (x.TwelveMonthLoss, "12-month"),
+                "ifrs9-simplified-lifetime" => (x.LifetimeLoss, "lifetime-simplified-approach"),
                 "cecl-lifetime" => (x.LifetimeLoss, "lifetime"),
                 "objective-evidence-incurred" => x.ObjectiveImpairmentEvidence
                     ? (x.IncurredLoss, "incurred") : (0m, "no-objective-evidence"),
