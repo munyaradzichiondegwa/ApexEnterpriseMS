@@ -72,9 +72,12 @@ namespace ApexERP.Application.Services
                 projectId = purchaseOrder.ProjectId;
                 if (projectId.HasValue)
                 {
+                    await _db.AcquireTransactionLockAsync($"project:closeout:{companyId:N}:{projectId.Value:N}", token);
                     var project = await _db.Projects.FirstOrDefaultAsync(p =>
                         p.Id == projectId.Value && p.CompanyId == companyId, token)
                         ?? throw new InvalidOperationException("The purchase-order project no longer belongs to this company.");
+                    if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                        throw new InvalidOperationException("A project AP invoice cannot be captured after project closeout.");
                     if (invoiceDate.Date < project.StartDate.Date ||
                         (project.EndDate.HasValue && invoiceDate.Date > project.EndDate.Value.Date))
                         throw new InvalidOperationException("The AP invoice date is outside the linked project's active period.");
