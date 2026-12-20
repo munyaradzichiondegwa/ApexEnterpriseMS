@@ -17,8 +17,10 @@ public sealed class SupplyChainIntegrationTests
         var seeded = await SeedCompanyAsync(db, companyId);
         var onTimePoId = Guid.NewGuid();
         var overduePoId = Guid.NewGuid();
+        var futureReceiptPoId = Guid.NewGuid();
         var onTimeLineId = Guid.NewGuid();
         var overdueLineId = Guid.NewGuid();
+        var futureReceiptLineId = Guid.NewGuid();
         var receiptId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(companyId, tenantId: seeded.TenantId))
@@ -47,17 +49,40 @@ public sealed class SupplyChainIntegrationTests
                         new() { Id = overdueLineId, InventoryItemId = seeded.OtherItemId,
                             QuantityOrdered = 5m, QuantityReceived = 0m, UnitCost = 5m, LineTotal = 25m }
                     }
-                });
-            seed.GoodsReceipts.Add(new GoodsReceipt
-            {
-                Id = receiptId, CompanyId = companyId, PurchaseOrderId = onTimePoId,
-                GrnNo = "GRN-PERF-ONTIME", ReceiptDate = new DateTime(2026, 12, 9),
-                Lines = new List<GoodsReceiptLine>
+                },
+                new PurchaseOrder
                 {
-                    new() { PurchaseOrderLineId = onTimeLineId, InventoryItemId = seeded.ItemId,
-                        QuantityReceived = 10m, UnitCost = 5m }
-                }
-            });
+                    Id = futureReceiptPoId, CompanyId = companyId, VendorId = seeded.VendorId,
+                    PoNo = "PO-PERF-FUTURE", IssueDate = new DateTime(2026, 12, 3),
+                    ExpectedDelivery = new DateTime(2026, 12, 15), Status = PurchaseOrderStatus.Fulfilled,
+                    Total = 20m, Currency = "USD",
+                    Lines = new List<PurchaseOrderLine>
+                    {
+                        new() { Id = futureReceiptLineId, InventoryItemId = seeded.OtherItemId,
+                            QuantityOrdered = 4m, QuantityReceived = 4m, UnitCost = 5m, LineTotal = 20m }
+                    }
+                });
+            seed.GoodsReceipts.AddRange(
+                new GoodsReceipt
+                {
+                    Id = receiptId, CompanyId = companyId, PurchaseOrderId = onTimePoId,
+                    GrnNo = "GRN-PERF-ONTIME", ReceiptDate = new DateTime(2026, 12, 9),
+                    Lines = new List<GoodsReceiptLine>
+                    {
+                        new() { GoodsReceiptId = receiptId, PurchaseOrderLineId = onTimeLineId,
+                            InventoryItemId = seeded.ItemId, QuantityReceived = 10m, UnitCost = 5m }
+                    }
+                },
+                new GoodsReceipt
+                {
+                    CompanyId = companyId, PurchaseOrderId = futureReceiptPoId,
+                    GrnNo = "GRN-PERF-FUTURE", ReceiptDate = new DateTime(2026, 12, 21),
+                    Lines = new List<GoodsReceiptLine>
+                    {
+                        new() { GoodsReceiptId = Guid.NewGuid(), PurchaseOrderLineId = futureReceiptLineId,
+                            InventoryItemId = seeded.OtherItemId, QuantityReceived = 4m, UnitCost = 5m }
+                    }
+                });
             await seed.SaveChangesAsync();
         }
 
@@ -68,14 +93,14 @@ public sealed class SupplyChainIntegrationTests
             new DateTime(2026, 12, 20));
 
         Assert.NotNull(result);
-        Assert.Equal(2, result!.PurchaseOrderCount);
+        Assert.Equal(3, result!.PurchaseOrderCount);
         Assert.Equal(1, result.CompletedPurchaseOrderCount);
-        Assert.Equal(1, result.OverduePurchaseOrderCount);
+        Assert.Equal(2, result.OverduePurchaseOrderCount);
         Assert.Equal(1, result.OnTimeCompletedPurchaseOrderCount);
-        Assert.Equal(50m, result.OnTimeDeliveryRatePct);
-        Assert.Equal(15m, result.OrderedQuantity);
+        Assert.Equal(33.33m, result.OnTimeDeliveryRatePct);
+        Assert.Equal(19m, result.OrderedQuantity);
         Assert.Equal(10m, result.ReceivedQuantity);
-        Assert.Equal(66.67m, result.FillRatePct);
+        Assert.Equal(52.63m, result.FillRatePct);
         Assert.Equal("Approved", result.QualificationStatus);
         Assert.Null(await service.GetVendorPerformanceAsync(companyId, Guid.NewGuid(),
             new DateTime(2026, 12, 20)));
