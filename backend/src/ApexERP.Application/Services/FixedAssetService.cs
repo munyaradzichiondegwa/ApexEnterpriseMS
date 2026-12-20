@@ -279,12 +279,17 @@ namespace ApexERP.Application.Services
                     var historicalJournals = await _db.JournalEntries.Include(x => x.Lines)
                         .Where(x => x.CompanyId == companyId && historicalJournalIds.Contains(x.Id))
                         .ToListAsync(token);
-                    var expenseAccountIds = (await _db.GlAccounts.Where(x => x.CompanyId == companyId &&
-                        x.Type == GlAccountType.Expense).Select(x => x.Id).ToListAsync(token)).ToHashSet();
+                    if (historicalJournals.Count != historicalJournalIds.Count)
+                        throw new InvalidOperationException("A historical asset revaluation references a missing or inaccessible journal.");
+                    var accountTypes = await _db.GlAccounts.Where(x => x.CompanyId == companyId &&
+                        (x.Type == GlAccountType.Expense || x.Type == GlAccountType.Equity))
+                        .Select(x => new { x.Id, x.Type }).ToListAsync(token);
+                    var expenseAccountIds = accountTypes.Where(x => x.Type == GlAccountType.Expense).Select(x => x.Id).ToHashSet();
+                    var equityAccountIds = accountTypes.Where(x => x.Type == GlAccountType.Equity).Select(x => x.Id).ToHashSet();
                     foreach (var historicalJournal in historicalJournals)
                     {
                         reserveBalance += historicalJournal.Lines
-                            .Where(x => x.GlAccountId == category.RevaluationSurplusEquityAccountId.Value)
+                            .Where(x => equityAccountIds.Contains(x.GlAccountId))
                             .Sum(x => x.BaseCredit - x.BaseDebit);
                         pnlLossBalance += historicalJournal.Lines
                             .Where(x => expenseAccountIds.Contains(x.GlAccountId))
