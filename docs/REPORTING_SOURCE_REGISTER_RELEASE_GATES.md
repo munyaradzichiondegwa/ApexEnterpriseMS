@@ -31,3 +31,9 @@ No production deployment or independent accounting sign-off is asserted by this 
 - Scenario-matrix JSON validation is likewise limited to the provision-matrix treatment. Other framework credit-loss policies retain their own method parameter validation.
 - The generic controlled credit-loss source-register lifecycle rejects the provision-matrix policy code; that path accepts only the matching framework-specific credit-loss model method. This prevents a published provision-matrix policy from being silently executed as a generic lifetime-loss register.
 - Focused tests cover the separation and policy/method mismatch. These changes require a fresh exact-head backend/PostgreSQL and migration workflow before they can be marked verified.
+
+### Controlled source-evidence linkage hardening — 20 December 2026
+- Controlled credit-loss register exposures now require each measurement-evidence reference to resolve to the register's declared source-evidence set; non-empty but unlinked assessment labels are rejected.
+- Actuarial valuation and each assumption-sensitivity reference must resolve to the same controlled evidence set.
+- Fair-value instrument measurements now count as hierarchy evidence only when each valuation-source reference resolves to the controlled register evidence set.
+- Focused negative tests cover unlinked ECL assessment evidence, actuarial valuation/sensitivity references and fair-value valuation sources. Exact-head CI and PostgreSQL acceptance remain pending; no completion or accounting-validation claim is made.
