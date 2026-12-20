@@ -113,7 +113,7 @@ namespace ApexERP.Application.Services
                 foreach (var line in bom.Lines)
                 {
                     var requiredQty = Math.Round(line.QtyPerUnit * (1m + line.ScrapFactor) * scaleFactor, 6);
-                    var movement = await _inventory.IssueAsync(companyId, line.ComponentItemId, null, requiredQty, date,
+                    var movement = await _inventory.IssueAsync(companyId, line.ComponentItemId, wo.WarehouseId, requiredQty, date,
                         MovementType.ProductionIssue, wo.WoNo, wo.CostCentreId, token, wo.ProjectId, grantId: projectGrantId);
                     totalMaterialCost += Math.Abs(movement.Quantity) * movement.UnitCost;
                 }
@@ -214,7 +214,7 @@ namespace ApexERP.Application.Services
                         $"MFG-ABSORB-{wo.WoNo}", lines, token);
                 }
 
-                await _inventory.ReceiveAsync(companyId, finishedItem.Id, null, qtyProduced, unitCost, date,
+                await _inventory.ReceiveAsync(companyId, finishedItem.Id, wo.WarehouseId, qtyProduced, unitCost, date,
                     MovementType.ProductionReceipt, wo.WoNo, wo.CostCentreId, token, wo.ProjectId, grantId: completionGrantId);
 
                 wo.TotalLabourCost = labourCost;
