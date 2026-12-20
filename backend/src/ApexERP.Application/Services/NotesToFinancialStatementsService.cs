@@ -147,6 +147,13 @@ namespace ApexERP.Application.Services
             Guid companyId, Guid approvedPolicyRuleId, DateTime asOfDate,
             IReadOnlyList<EclScenario> scenarios, CancellationToken ct = default)
         {
+            var population = await GetReceivableCreditLossPopulationAsync(companyId, approvedPolicyRuleId, asOfDate, ct);
+            return FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(population.Basis, population.Exposures, scenarios);
+        }
+
+        public async Task<(SourceScheduleBasis Basis, IReadOnlyList<EclReceivable> Exposures)> GetReceivableCreditLossPopulationAsync(
+            Guid companyId, Guid approvedPolicyRuleId, DateTime asOfDate, CancellationToken ct = default)
+        {
             if (companyId == Guid.Empty || approvedPolicyRuleId == Guid.Empty || asOfDate == default)
                 throw new InvalidOperationException("A company, approved policy rule and reporting date are required.");
             using var crossTenant = _db.CrossTenantScope();
@@ -256,7 +263,7 @@ namespace ApexERP.Application.Services
                     $"AR-CLOSING-FX-RATE-IDS:{string.Join(",", fxRates.Select(x => x.Id.ToString("N")))}"
                 },
                 "IFRS 9 simplified-approach lifetime ECL provision matrix; dated posted invoice and receipt-allocation history, reconciled to current outstanding balances, translated at reporting-date closing rates.");
-            return FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(basis, exposures, scenarios);
+            return (basis, exposures);
         }
 
         private static string BuildAccountingPoliciesNote(Company company)
