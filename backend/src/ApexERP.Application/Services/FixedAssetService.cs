@@ -33,6 +33,11 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireTransactionLockAsync($"fixed-assets:number:{companyId:N}:{assetNo.Trim().ToUpperInvariant()}", token);
+                if (parentAssetId.HasValue)
+                    await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{parentAssetId.Value:N}", token);
+                if (assetTagValue != null)
+                    await _db.AcquireTransactionLockAsync($"fixed-assets:tag:{companyId:N}:{assetTagValue.Trim().ToUpperInvariant()}", token);
                 if (!await _db.AssetCategories.AnyAsync(c => c.Id == categoryId && c.CompanyId == companyId, token))
                     throw new InvalidOperationException("The asset category does not belong to this company.");
                 if (costCentreId.HasValue && !await _db.CostCentres.AnyAsync(c =>
