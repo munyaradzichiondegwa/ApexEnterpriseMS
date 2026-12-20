@@ -241,8 +241,8 @@ public sealed class OperationalReportingService
                 join grant in _db.Grants on budget.GrantId equals grant.Id
                 where grant.CompanyId == companyId && grantIds.Contains(grant.Id)
                 group budget by grant.Currency into g
+                orderby g.Key
                 select new OperationalCurrencyTotal(g.Key, g.Sum(x => x.BudgetAmount)))
-                .OrderBy(x => x.Currency)
                 .ToListAsync(ct);
         var grantExpense = await (
             from line in _db.JournalLines
