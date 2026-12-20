@@ -291,7 +291,7 @@ public static class FrameworkSourceScheduleEngine
             complete = false;
         foreach (var closing in deferred)
         {
-            var matching = deferredRollForwards.Where(x =>
+            var matching = deferredRollForwards.Where(x => x != null &&
                 x.Jurisdiction == closing.Jurisdiction &&
                 x.TaxAuthority == closing.TaxAuthority &&
                 x.Currency.Equals(closing.Currency, StringComparison.OrdinalIgnoreCase)).ToArray();
