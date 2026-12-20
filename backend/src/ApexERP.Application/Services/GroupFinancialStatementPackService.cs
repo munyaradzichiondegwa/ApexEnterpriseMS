@@ -311,6 +311,8 @@ public sealed class GroupFinancialStatementPackService
                         }
                     }
                     await RequireScheduleLedgerBalancesAsync(entity.CompanyId, end, basis, amounts, ct);
+                    await RequireScheduleMovementLedgerBalancesAsync(entity.CompanyId, start, end,
+                        d.Kind, d.Payload, basis, ct);
                     evidence.Add(new(entity.CompanyId, register.Id, policy.RuleId, d.Kind, basis.Currency,
                         d.SourceReference, d.LedgerReference, result));
                     var from = entity.FunctionalCurrency.Trim().ToUpperInvariant();
@@ -379,6 +381,56 @@ public sealed class GroupFinancialStatementPackService
             ConsolidationDisclosures = notes.ConsolidationDisclosures.Concat(new[] {
                 "Controlled source schedules retain entity evidence. Closing balances are translated before consolidation eliminations; movement translation and independent note review remain required."
             }).ToArray() };
+    }
+
+    internal static void RequireScheduleMovementLedgerMappings(string kind, JsonElement payload,
+        SourceScheduleBasis basis)
+    {
+        var required = ResolveScheduleMovementAmounts(kind, payload).Where(x => x.Amount != 0m).ToArray();
+        var mappings = basis.MovementLedgerMappings ?? Array.Empty<ScheduleMovementLedgerMapping>();
+        if (required.Length != mappings.Count ||
+            required.Any(item => mappings.Count(mapping =>
+                mapping.Caption == item.Caption && mapping.AccountIds != null &&
+                mapping.AccountIds.Count > 0 && mapping.AccountIds.All(id => id != Guid.Empty) &&
+                mapping.AccountIds.Distinct().Count() == mapping.AccountIds.Count &&
+                mapping.LedgerSign is -1 or 1) != 1) ||
+            mappings.Select(x => x.Caption).Distinct(StringComparer.Ordinal).Count() != mappings.Count)
+            throw new InvalidOperationException("Every non-zero opening balance and period movement requires an explicit company GL account mapping and ledger sign.");
+    }
+
+    private async Task RequireScheduleMovementLedgerBalancesAsync(Guid companyId, DateTime periodStart,
+        DateTime periodEnd, string kind, JsonElement payload, SourceScheduleBasis basis, CancellationToken ct)
+    {
+        RequireScheduleMovementLedgerMappings(kind, payload, basis);
+        var amounts = ResolveScheduleMovementAmounts(kind, payload)
+            .Where(x => x.Amount != 0m).ToDictionary(x => x.Caption, x => x.Amount, StringComparer.Ordinal);
+        var mappings = basis.MovementLedgerMappings ?? Array.Empty<ScheduleMovementLedgerMapping>();
+        using var crossTenant = _db.CrossTenantScope();
+        foreach (var mapping in mappings)
+        {
+            var accountIds = mapping.AccountIds.Distinct().ToArray();
+            var ownedCount = await _db.GlAccounts.IgnoreQueryFilters().AsNoTracking()
+                .CountAsync(x => x.CompanyId == companyId && accountIds.Contains(x.Id), ct);
+            if (ownedCount != accountIds.Length)
+                throw new InvalidOperationException($"Movement mapping '{mapping.Caption}' contains a missing or foreign-company GL account.");
+            var opening = mapping.Caption.StartsWith("Opening ", StringComparison.Ordinal);
+            var start = ReportingDates.StartInclusive(periodStart);
+            var endExclusive = opening
+                ? ReportingDates.EndExclusive(periodStart.Date.AddDays(-1))
+                : ReportingDates.EndExclusive(periodEnd);
+            var lines = await _db.JournalLines.IgnoreQueryFilters().AsNoTracking()
+                .Where(line => accountIds.Contains(line.GlAccountId) &&
+                    line.JournalEntry!.CompanyId == companyId &&
+                    (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
+                    (opening ? line.JournalEntry.EntryDate < start :
+                        line.JournalEntry.EntryDate >= start && line.JournalEntry.EntryDate < endExclusive))
+                .Select(line => new { line.BaseDebit, line.BaseCredit })
+                .ToListAsync(ct);
+            var ledgerBalance = lines.Sum(line => mapping.CreditBalance
+                ? line.BaseCredit - line.BaseDebit : line.BaseDebit - line.BaseCredit) * mapping.LedgerSign;
+            if (Math.Abs(ledgerBalance - amounts[mapping.Caption]) > 0.01m)
+                throw new InvalidOperationException($"Source movement '{mapping.Caption}' does not reconcile to posted GL activity; source {amounts[mapping.Caption]:N2}, ledger {ledgerBalance:N2}.");
+        }
     }
 
     internal static void RequireScheduleMovementRateEvidence(string kind, JsonElement payload,
