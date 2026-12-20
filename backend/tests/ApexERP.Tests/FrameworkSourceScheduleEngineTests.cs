@@ -37,6 +37,21 @@ public sealed class FrameworkSourceScheduleEngineTests
     }
 
     [Fact]
+    public void Ecl_accepts_a_reconciled_zero_exposure_population_without_inventing_receivables()
+    {
+        var scenarios = new[]
+        {
+            new EclScenario("Base", 100m,
+                new[] { new EclAgeingBand(0, int.MaxValue, 2m) })
+        };
+        var result = FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(
+            Basis(), Array.Empty<EclReceivable>(), scenarios);
+        Assert.Equal(0m, result.GrossExposure);
+        Assert.Equal(0m, result.WeightedExpectedCreditLoss);
+        Assert.Equal(0m, result.CoveragePercent);
+    }
+
+    [Fact]
     public void Ecl_requires_approved_policy_source_evidence_and_scenario_weights_to_total_one_hundred()
     {
         var receivables = new[] { new EclReceivable("AR-1", "CUST-1", 0, 100m) };
