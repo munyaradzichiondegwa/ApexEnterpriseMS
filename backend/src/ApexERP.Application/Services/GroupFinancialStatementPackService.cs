@@ -559,7 +559,7 @@ public sealed class GroupFinancialStatementPackService
         {
             if (input == null) throw new InvalidOperationException("Fair-value schedule payload is invalid.");
             var x = input.LevelThreeMovement;
-            return new[]
+            var assetMovements = new[]
             {
                 ("Opening Level 3 fair value", x.Opening), ("Level 3 gains in profit or loss", x.GainsInProfitOrLoss),
                 ("Level 3 gains in other comprehensive income", x.GainsInOtherComprehensiveIncome),
@@ -567,6 +567,21 @@ public sealed class GroupFinancialStatementPackService
                 ("Level 3 settlements", x.Settlements), ("Level 3 sales", x.Sales),
                 ("Transfers into Level 3", x.TransfersIntoLevelThree), ("Transfers out of Level 3", x.TransfersOutOfLevelThree)
             };
+            if (input.LevelThreeLiabilityMovement == null) return assetMovements;
+            var liability = input.LevelThreeLiabilityMovement;
+            var liabilityMovements = new[]
+            {
+                ("Opening Level 3 fair value liabilities", liability.Opening),
+                ("Level 3 liability gains in profit or loss", liability.GainsInProfitOrLoss),
+                ("Level 3 liability gains in other comprehensive income", liability.GainsInOtherComprehensiveIncome),
+                ("Level 3 liability purchases", liability.Purchases),
+                ("Level 3 liability issues", liability.Issues),
+                ("Level 3 liability settlements", liability.Settlements),
+                ("Level 3 liability sales", liability.Sales),
+                ("Transfers into Level 3 liabilities", liability.TransfersIntoLevelThree),
+                ("Transfers out of Level 3 liabilities", liability.TransfersOutOfLevelThree)
+            };
+            return assetMovements.Concat(liabilityMovements).ToArray();
         }
     }
 
