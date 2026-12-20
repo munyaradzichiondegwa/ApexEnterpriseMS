@@ -2102,3 +2102,12 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Exact-head backend/PostgreSQL and policy-governance acceptance remain pending.
 
 - Policy-difference closure now acquires the same per-company advisory locks used by policy transitions, in deterministic company order, before re-reading group consistency. It rejects closure if the compared entity population changed while the case was being resolved.
+
+
+### PR #131 mainline audit and warehouse stock-control correction — 20 December 2026
+
+Historical PR #131 was closed without merge. A full changed-file comparison against current main found that its five frontend module pages, InventoryController, FixedAssetsController, FixedAssetService and tenant-session integration test were already identical to main. Current main also contains additional manufacturing WIP reconciliation, project payroll labour allocation and direct project journal attribution, procurement lifecycle reconciliation and AP reversal controls that are absent from the historical candidate. No candidate-only service/controller method was identified. The old branch is not to be merged or copied wholesale.
+
+The audit identified a live warehouse correctness defect in InventoryService: warehouse-directed issues used the company-wide denormalised quantity, and FIFO consumption could take cost layers from another warehouse. PR #143 implements warehouse-specific availability checks, warehouse-scoped FIFO consumption, warehouse balance/value and layer exception reporting, disclosure of unallocated opening stock, atomic FIFO-preserving warehouse transfers, and corresponding Inventory UI workflows. PostgreSQL regressions cover cross-warehouse over-issue rejection and FIFO transfer cost-layer preservation.
+
+**Acceptance status: pending.** PR #143 exact-head backend/PostgreSQL, migration, frontend and authenticated browser verification must pass before this correction is accepted. The broader remaining scope is still open: stock counts, reservations, returns and lot/serial/expiry controls; manufacturing work centres/routings/capacity/quality/scrap/variance; supplier qualification/performance, GRN reversal and PO change/return controls; fixed-asset components, impairment integration, physical verification and revaluation reversal; and project resources, dependencies, milestones, cost journals and closeout. Existing WIP, procurement, project payroll and reconciliation capabilities on main must be preserved and extended rather than replaced.
