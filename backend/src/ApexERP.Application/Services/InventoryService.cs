@@ -218,6 +218,8 @@ namespace ApexERP.Application.Services
                 // Existing unassigned receipts are transferred out of the null-warehouse bucket.
                 // Any remaining unrecorded opening quantity is first established as an explicit
                 // non-posting opening movement so the company movement ledger does not lose it.
+                if (unassignedMovementQuantity < -0.000001m)
+                    throw new InvalidOperationException("The null-warehouse movement ledger is negative; reconcile its source movements before allocating opening stock.");
                 if (unassignedMovementQuantity > unallocatedQuantity + 0.000001m)
                     throw new InvalidOperationException("Unassigned movement quantity exceeds the remaining company stock; reconcile the null-warehouse movement ledger before allocation.");
                 var openingQuantity = Math.Max(0m, quantity - unassignedMovementQuantity);
