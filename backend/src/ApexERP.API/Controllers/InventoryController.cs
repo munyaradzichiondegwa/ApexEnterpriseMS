@@ -9,6 +9,7 @@ namespace ApexERP.API.Controllers
 {
     public record ReceiveStockRequest(Guid ItemId, Guid? WarehouseId, decimal Quantity, decimal UnitCost, DateTime Date, string? Reference, Guid? CostCentreId);
     public record IssueStockRequest(Guid ItemId, Guid? WarehouseId, decimal Quantity, DateTime Date, string? Reference, Guid? CostCentreId);
+    public record TransferStockRequest(Guid ItemId, Guid SourceWarehouseId, Guid DestinationWarehouseId, decimal Quantity, DateTime Date, string? Reference);
     public record InventoryAccountingSettingsRequest(Guid GrniAccountId, Guid WipAccountId, Guid AdjustmentGainAccountId, Guid AdjustmentLossAccountId, Guid PurchasePriceVarianceAccountId);
 
     [Route("api/v1/inventory")]
@@ -202,6 +203,18 @@ namespace ApexERP.API.Controllers
                 var movement = await _inventory.ReceiveAsync(CompanyId, req.ItemId, req.WarehouseId, req.Quantity,
                     req.UnitCost, req.Date, MovementType.Adjustment, req.Reference, req.CostCentreId);
                 return Ok(movement);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("movements/transfer")]
+        public async Task<IActionResult> Transfer([FromBody] TransferStockRequest req, CancellationToken ct)
+        {
+            try
+            {
+                var result = await _inventory.TransferAsync(CompanyId, req.ItemId, req.SourceWarehouseId,
+                    req.DestinationWarehouseId, req.Quantity, req.Date, req.Reference, ct);
+                return Ok(new { outbound = result.Outbound, inbound = result.Inbound });
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
