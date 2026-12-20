@@ -43,6 +43,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireTransactionLockAsync($"fixed-assets:register:{companyId:N}", token);
                 await _db.AcquireTransactionLockAsync($"fixed-assets:number:{companyId:N}:{assetNo.Trim().ToUpperInvariant()}", token);
                 if (parentAssetId.HasValue)
                     await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{parentAssetId.Value:N}", token);
@@ -124,6 +125,7 @@ namespace ApexERP.Application.Services
             return _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireTransactionLockAsync($"fixed-assets:depreciation:{companyId:N}:{periodDate:yyyyMM}", token);
+                await _db.AcquireTransactionLockAsync($"fixed-assets:register:{companyId:N}", token);
                 if (await _db.DepreciationEntries.AnyAsync(d => d.CompanyId == companyId &&
                     d.PeriodDate.Year == periodDate.Year && d.PeriodDate.Month == periodDate.Month, token))
                     throw new InvalidOperationException($"Depreciation has already been posted for {periodDate:yyyy-MM}. Use a controlled correction or reversal.");
