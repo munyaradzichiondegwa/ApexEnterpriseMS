@@ -127,7 +127,27 @@ namespace ApexERP.Application.Services
                     x => x.Id == grantId.Value && x.CompanyId == companyId, token))
                     throw new InvalidOperationException("The selected grant does not belong to this company.");
                 if (item.QuantityOnHand < quantity)
-                    throw new InvalidOperationException($"Insufficient stock for {item.Sku}: on hand {item.QuantityOnHand}, requested {quantity}.");
+                    throw new InvalidOperationException($"Insufficient company-wide stock for {item.Sku}: on hand {item.QuantityOnHand}, requested {quantity}.");
+                var hasWarehouseMovements = await _db.InventoryMovements.AnyAsync(x =>
+                    x.CompanyId == companyId && x.InventoryItemId == itemId && x.WarehouseId.HasValue, token);
+                decimal availableInSelectedLocation;
+                if (warehouseId.HasValue || hasWarehouseMovements)
+                {
+                    var locationMovements = _db.InventoryMovements.Where(x =>
+                        x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                        x.WarehouseId == warehouseId);
+                    availableInSelectedLocation = await locationMovements
+                        .Select(x => (decimal?)x.Quantity).SumAsync(token) ?? 0m;
+                }
+                else
+                {
+                    // Legacy items with no warehouse-tagged movement history are treated as
+                    // unassigned stock until an evidenced opening allocation is recorded.
+                    availableInSelectedLocation = item.QuantityOnHand;
+                }
+                if (availableInSelectedLocation < quantity)
+                    throw new InvalidOperationException($"Insufficient stock in the selected warehouse or unassigned location for {item.Sku}: available {availableInSelectedLocation}, requested {quantity}.");
+
                 if (_db.CurrentCompanyId != companyId)
                     throw new InvalidOperationException("The active company context does not match the inventory movement company.");
                 var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
@@ -136,7 +156,7 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Company functional currency is not configured.");
 
                 var costOfIssue = item.ValuationMethod == ValuationMethod.FIFO
-                    ? await ConsumeFifoLayersAsync(companyId, itemId, quantity, token)
+                    ? await ConsumeFifoLayersAsync(companyId, itemId, warehouseId, quantity, token)
                     : Math.Round(quantity * item.AverageCost, 6);
                 item.QuantityOnHand -= quantity;
 
@@ -164,10 +184,10 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>Consumes the oldest remaining FIFO cost layers first and returns the total cost of the issue.</summary>
-        private async Task<decimal> ConsumeFifoLayersAsync(Guid companyId, Guid itemId, decimal quantity, CancellationToken ct)
+        private async Task<decimal> ConsumeFifoLayersAsync(Guid companyId, Guid itemId, Guid? warehouseId, decimal quantity, CancellationToken ct)
         {
             var layers = await _db.InventoryCostLayers
-                .Where(l => l.CompanyId == companyId && l.InventoryItemId == itemId && l.RemainingQuantity > 0)
+                .Where(l => l.CompanyId == companyId && l.InventoryItemId == itemId && l.WarehouseId == warehouseId && l.RemainingQuantity > 0)
                 .OrderBy(l => l.ReceiptDate)
                 .ToListAsync(ct);
 
