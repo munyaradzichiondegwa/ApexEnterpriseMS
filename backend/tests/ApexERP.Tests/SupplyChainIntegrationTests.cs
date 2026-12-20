@@ -22,6 +22,7 @@ public sealed class SupplyChainIntegrationTests
         var overdueLineId = Guid.NewGuid();
         var futureReceiptLineId = Guid.NewGuid();
         var receiptId = Guid.NewGuid();
+        var futureReceiptId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(companyId, tenantId: seeded.TenantId))
         {
@@ -75,11 +76,11 @@ public sealed class SupplyChainIntegrationTests
                 },
                 new GoodsReceipt
                 {
-                    CompanyId = companyId, PurchaseOrderId = futureReceiptPoId,
+                    Id = futureReceiptId, CompanyId = companyId, PurchaseOrderId = futureReceiptPoId,
                     GrnNo = "GRN-PERF-FUTURE", ReceiptDate = new DateTime(2026, 12, 21),
                     Lines = new List<GoodsReceiptLine>
                     {
-                        new() { GoodsReceiptId = Guid.NewGuid(), PurchaseOrderLineId = futureReceiptLineId,
+                        new() { GoodsReceiptId = futureReceiptId, PurchaseOrderLineId = futureReceiptLineId,
                             InventoryItemId = seeded.OtherItemId, QuantityReceived = 4m, UnitCost = 5m }
                     }
                 });
