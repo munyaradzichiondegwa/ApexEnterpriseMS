@@ -161,8 +161,10 @@ public sealed partial class FrameworkAccountingRuleService
         if (input.Exposures == null || input.Exposures.Count == 0 ||
             input.Exposures.Any(x => !string.Equals(x.Currency, input.Basis.Currency, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("A nonempty credit-loss population in the schedule currency is required.");
-        FrameworkCreditLossModel.Calculate(new CreditLossModelPolicy(draft.PolicyId, draft.Framework,
+        var measured = FrameworkCreditLossModel.Calculate(new CreditLossModelPolicy(draft.PolicyId, draft.Framework,
             input.Method, input.ApprovalEvidence), input.Exposures);
+        _ = FrameworkCreditLossModel.ReconcileAllowanceRollForward(
+            input.RollForward, measured.Allowance, input.Basis.SourceEvidenceReferences);
         return true;
     }
 
