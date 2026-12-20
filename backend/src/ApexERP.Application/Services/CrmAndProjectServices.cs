@@ -169,6 +169,65 @@ namespace ApexERP.Application.Services
             _gl = gl;
         }
 
+        public async Task<ProjectTask> CreateTaskAsync(Guid companyId, Guid projectId, string name,
+            Guid? assignedTo, DateTime? dueDate, decimal budgetedHours, Guid? predecessorTaskId,
+            CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(name) || budgetedHours < 0m)
+                throw new InvalidOperationException("A task name and non-negative budgeted hours are required.");
+            var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                x.Id == projectId && x.CompanyId == companyId, ct)
+                ?? throw new InvalidOperationException("Project not found in this company.");
+            if (assignedTo.HasValue && !await _db.Users.AnyAsync(x =>
+                x.Id == assignedTo.Value && x.CompanyId == companyId && x.IsActive, ct))
+                throw new InvalidOperationException("The task assignee must be an active user in this company.");
+            if (dueDate.HasValue && dueDate.Value.Date < project.StartDate.Date)
+                throw new InvalidOperationException("The task due date cannot precede the project start date.");
+
+            if (predecessorTaskId.HasValue)
+            {
+                var predecessor = await _db.ProjectTasks.FirstOrDefaultAsync(x =>
+                    x.Id == predecessorTaskId.Value && x.CompanyId == companyId &&
+                    x.ProjectId == projectId, ct)
+                    ?? throw new InvalidOperationException("The predecessor task must belong to the same project and company.");
+                if (dueDate.HasValue && predecessor.DueDate.HasValue &&
+                    dueDate.Value.Date < predecessor.DueDate.Value.Date)
+                    throw new InvalidOperationException("A dependent task cannot be due before its predecessor.");
+            }
+
+            var task = new ProjectTask
+            {
+                Id = Guid.NewGuid(), CompanyId = companyId, ProjectId = projectId,
+                Name = name.Trim(), AssignedTo = assignedTo, DueDate = dueDate?.Date,
+                BudgetedHours = budgetedHours, PredecessorTaskId = predecessorTaskId,
+                IsComplete = false
+            };
+            _db.ProjectTasks.Add(task);
+            await _db.SaveChangesAsync(ct);
+            return task;
+        }
+
+        public Task<ProjectTask> SetTaskCompletionAsync(Guid companyId, Guid projectId,
+            Guid taskId, bool isComplete, CancellationToken ct = default) =>
+            _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"project:task:{companyId:N}:{taskId:N}", token);
+                var task = await _db.ProjectTasks.FirstOrDefaultAsync(x =>
+                    x.Id == taskId && x.ProjectId == projectId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Task not found in this project and company.");
+                if (isComplete && task.PredecessorTaskId.HasValue &&
+                    !await _db.ProjectTasks.AnyAsync(x => x.Id == task.PredecessorTaskId.Value &&
+                        x.CompanyId == companyId && x.ProjectId == projectId && x.IsComplete, token))
+                    throw new InvalidOperationException("Complete the predecessor task before completing this task.");
+                if (!isComplete && await _db.ProjectTasks.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ProjectId == projectId &&
+                    x.PredecessorTaskId == task.Id && x.IsComplete, token))
+                    throw new InvalidOperationException("A completed task cannot be reopened while a dependent task remains complete.");
+                task.IsComplete = isComplete;
+                await _db.SaveChangesAsync(token);
+                return task;
+            }, ct);
+
         public async Task<Timesheet> SubmitTimesheetAsync(Guid companyId, Guid employeeId, Guid projectId, Guid? taskId,
             DateTime date, decimal hours, string? description, decimal? billRate = null, CancellationToken ct = default)
         {
