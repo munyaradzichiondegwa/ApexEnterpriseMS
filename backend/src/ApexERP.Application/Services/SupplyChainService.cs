@@ -41,11 +41,16 @@ namespace ApexERP.Application.Services
     {
         private readonly ApexErpDbContext _db;
         private readonly InventoryService _inventory;
+        private readonly GlPostingService _gl;
+        private readonly AuditService _audit;
 
-        public SupplyChainService(ApexErpDbContext db, InventoryService inventory)
+        public SupplyChainService(ApexErpDbContext db, InventoryService inventory,
+            GlPostingService? gl = null, AuditService? audit = null)
         {
             _db = db;
             _inventory = inventory;
+            _audit = audit ?? new AuditService(db);
+            _gl = gl ?? new GlPostingService(db, _audit, new JournalControlOptions());
         }
 
         public async Task<PurchaseOrder> CreatePurchaseOrderAsync(Guid companyId, Guid vendorId, DateTime issueDate,
@@ -247,6 +252,155 @@ namespace ApexERP.Application.Services
                     : PurchaseOrderStatus.Partial;
 
                 _db.GoodsReceipts.Add(grn);
+                await _db.SaveChangesAsync(token);
+                return grn;
+            }, ct);
+        }
+
+        /// <summary>
+        /// Reverses an entire GRN only while its inventory is still reversible and no AP invoice
+        /// has consumed the receipt evidence. Original GL journals are reversed, FIFO layers are
+        /// removed only when untouched, and AVCO reversal fails closed after any later item movement.
+        /// </summary>
+        public Task<GoodsReceipt> ReverseGoodsReceiptAsync(Guid companyId, Guid goodsReceiptId,
+            DateTime reversalDate, string reason, Guid userId, CancellationToken ct = default)
+        {
+            if (reversalDate == default || string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 1000)
+                throw new InvalidOperationException("A valid reversal date and a reason of no more than 1,000 characters are required.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                var receiptHeader = await _db.GoodsReceipts.AsNoTracking().FirstOrDefaultAsync(g =>
+                    g.Id == goodsReceiptId && g.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Goods receipt not found in this company.");
+                await _db.AcquireTransactionLockAsync($"purchase-order:{companyId:N}:{receiptHeader.PurchaseOrderId:N}", token);
+                await _db.AcquireTransactionLockAsync($"goods-receipt:{companyId:N}:{goodsReceiptId:N}", token);
+
+                var grn = await _db.GoodsReceipts.Include(g => g.Lines).FirstOrDefaultAsync(g =>
+                    g.Id == goodsReceiptId && g.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Goods receipt not found in this company.");
+                if (await _db.AuditLogs.AnyAsync(a => a.CompanyId == companyId &&
+                    a.EntityType == nameof(GoodsReceipt) && a.EntityId == goodsReceiptId &&
+                    a.Action == "GoodsReceipt.Reversed", token))
+                    throw new InvalidOperationException("This goods receipt has already been reversed.");
+                if (reversalDate.Date < grn.ReceiptDate.Date)
+                    throw new InvalidOperationException("The GRN reversal date cannot precede the original receipt date.");
+                if (await _db.ApInvoices.AnyAsync(i => i.CompanyId == companyId &&
+                    i.PurchaseOrderId == grn.PurchaseOrderId, token))
+                    throw new InvalidOperationException("A purchase order with a linked AP invoice cannot have its GRN reversed. Resolve or reverse the AP invoice through its controlled workflow first.");
+
+                var po = await _db.PurchaseOrders.Include(p => p.Lines).FirstOrDefaultAsync(p =>
+                    p.Id == grn.PurchaseOrderId && p.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The goods receipt purchase order no longer exists in this company.");
+                if (po.Status is not (PurchaseOrderStatus.Partial or PurchaseOrderStatus.Fulfilled))
+                    throw new InvalidOperationException("Only a partially or fully received purchase order can have a GRN reversed.");
+
+                var movements = await _db.InventoryMovements.Where(m => m.CompanyId == companyId &&
+                    m.MovementType == MovementType.GRN && m.Reference == grn.GrnNo && m.Quantity > 0m)
+                    .OrderBy(m => m.InventoryItemId).ThenBy(m => m.Id).ToListAsync(token);
+                if (movements.Count != grn.Lines.Count || movements.Any(m => !m.JournalEntryId.HasValue))
+                    throw new InvalidOperationException("The GRN inventory movement and journal population is incomplete; reconcile the source before reversal.");
+
+                var movementIds = movements.Select(m => m.Id).ToArray();
+                var journalIds = movements.Select(m => m.JournalEntryId!.Value).Distinct().ToArray();
+                var journals = await _db.JournalEntries.Where(j => j.CompanyId == companyId &&
+                    journalIds.Contains(j.Id)).ToListAsync(token);
+                if (journals.Count != journalIds.Length || journals.Any(j => j.Status != JournalStatus.Posted))
+                    throw new InvalidOperationException("Every original GRN journal must still be posted and unreversed before the receipt can be reversed.");
+
+                var receiptQtyByLine = grn.Lines.GroupBy(l => l.PurchaseOrderLineId)
+                    .ToDictionary(g => g.Key, g => g.Sum(l => l.QuantityReceived));
+                foreach (var pair in receiptQtyByLine)
+                {
+                    var poLine = po.Lines.SingleOrDefault(l => l.Id == pair.Key)
+                        ?? throw new InvalidOperationException("A GRN line no longer matches a purchase-order line.");
+                    if (poLine.QuantityReceived < pair.Value)
+                        throw new InvalidOperationException("The purchase-order received quantity is below the GRN amount being reversed.");
+                }
+
+                foreach (var group in movements.GroupBy(m => m.InventoryItemId).OrderBy(g => g.Key))
+                {
+                    var item = await _db.InventoryItems.FirstOrDefaultAsync(i =>
+                        i.Id == group.Key && i.CompanyId == companyId, token)
+                        ?? throw new InvalidOperationException("A GRN inventory item no longer exists in this company.");
+                    var itemMovements = group.ToList();
+                    var quantity = itemMovements.Sum(m => m.Quantity);
+                    if (quantity <= 0m || item.QuantityOnHand + 0.000001m < quantity)
+                        throw new InvalidOperationException($"The current company stock for {item.Sku} is below the GRN quantity being reversed.");
+
+                    if (item.ValuationMethod == ValuationMethod.FIFO)
+                    {
+                        var sourceIds = itemMovements.Select(m => m.Id).ToArray();
+                        var layers = await _db.InventoryCostLayers.Where(l => l.CompanyId == companyId &&
+                            l.InventoryItemId == item.Id && sourceIds.Contains(l.SourceMovementId)).ToListAsync(token);
+                        if (layers.Count != itemMovements.Count || itemMovements.Any(m =>
+                            Math.Abs(layers.Where(l => l.SourceMovementId == m.Id).Sum(l => l.RemainingQuantity) - m.Quantity) > 0.000001m))
+                            throw new InvalidOperationException($"FIFO layers for {item.Sku} have already been consumed or do not reconcile; reverse downstream issues first.");
+                        foreach (var layer in layers) layer.RemainingQuantity = 0m;
+                    }
+                    else
+                    {
+                        var latestReceiptCreatedAt = itemMovements.Max(m => m.CreatedAt);
+                        var laterMovementExists = await _db.InventoryMovements.AnyAsync(m =>
+                            m.CompanyId == companyId && m.InventoryItemId == item.Id &&
+                            !movementIds.Contains(m.Id) && m.CreatedAt > latestReceiptCreatedAt, token);
+                        if (laterMovementExists)
+                            throw new InvalidOperationException($"AVCO item {item.Sku} has subsequent movements; reverse those movements first so its historical average cost can be reconstructed safely.");
+                        var receiptValue = itemMovements.Sum(m => m.Quantity * m.UnitCost);
+                        var remainingQuantity = item.QuantityOnHand - quantity;
+                        var remainingValue = item.QuantityOnHand * item.AverageCost - receiptValue;
+                        if (remainingValue < -0.000001m)
+                            throw new InvalidOperationException($"Reversing the GRN would produce a negative AVCO value for {item.Sku}.");
+                        item.AverageCost = remainingQuantity <= 0m ? 0m :
+                            Math.Round(Math.Max(0m, remainingValue) / remainingQuantity, 6);
+                    }
+
+                    item.QuantityOnHand -= quantity;
+                    if (item.ValuationMethod == ValuationMethod.FIFO)
+                    {
+                        var remainingLayers = await _db.InventoryCostLayers.Where(l =>
+                            l.CompanyId == companyId && l.InventoryItemId == item.Id && l.RemainingQuantity > 0m)
+                            .ToListAsync(token);
+                        var remainingLayerQty = remainingLayers.Sum(l => l.RemainingQuantity);
+                        item.AverageCost = remainingLayerQty <= 0m ? 0m :
+                            Math.Round(remainingLayers.Sum(l => l.RemainingQuantity * l.UnitCost) / remainingLayerQty, 6);
+                    }
+                }
+
+                var reversalJournals = new Dictionary<Guid, Guid>();
+                foreach (var originalJournalId in journalIds)
+                {
+                    var reversal = await _gl.ReverseAsync(companyId, originalJournalId, reversalDate,
+                        $"GRN {grn.GrnNo} reversal: {reason.Trim()}", token, userId);
+                    reversalJournals.Add(originalJournalId, reversal.Id);
+                }
+
+                foreach (var movement in movements)
+                {
+                    _db.InventoryMovements.Add(new InventoryMovement
+                    {
+                        CompanyId = companyId, InventoryItemId = movement.InventoryItemId,
+                        WarehouseId = movement.WarehouseId, MovementDate = reversalDate,
+                        MovementType = MovementType.GRN, Quantity = -movement.Quantity,
+                        UnitCost = movement.UnitCost, Reference = grn.GrnNo,
+                        JournalEntryId = reversalJournals[movement.JournalEntryId!.Value]
+                    });
+                }
+                foreach (var pair in receiptQtyByLine)
+                {
+                    var poLine = po.Lines.Single(l => l.Id == pair.Key);
+                    poLine.QuantityReceived -= pair.Value;
+                }
+                po.Status = po.Lines.All(l => l.QuantityReceived >= l.QuantityOrdered)
+                    ? PurchaseOrderStatus.Fulfilled
+                    : po.Lines.Any(l => l.QuantityReceived > 0m)
+                        ? PurchaseOrderStatus.Partial : PurchaseOrderStatus.Approved;
+
+                _audit.Record(companyId, userId, "GoodsReceipt.Reversed", "SupplyChain",
+                    nameof(GoodsReceipt), grn.Id,
+                    new { grn.GrnNo, grn.PurchaseOrderId, grn.ReceiptDate },
+                    new { ReversalDate = reversalDate, Reason = reason.Trim(),
+                        OriginalMovementIds = movementIds, ReversalJournalIds = reversalJournals.Values.ToArray() });
                 await _db.SaveChangesAsync(token);
                 return grn;
             }, ct);
