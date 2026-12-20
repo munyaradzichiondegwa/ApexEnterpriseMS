@@ -366,7 +366,7 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
         Assert.Equal(2, revenue.Companies.Count);
         Assert.All(revenue.Companies, company =>
             Assert.Equal("Policy difference requires group accountant assessment", company.Status));
-        Assert.Contains("does not impose a parent policy", report.ComplianceBoundary);
+        Assert.Contains("no parent policy is imposed on a subsidiary", report.ComplianceBoundary);
     }
 
 
