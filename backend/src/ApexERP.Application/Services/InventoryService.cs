@@ -244,7 +244,7 @@ namespace ApexERP.Application.Services
                         _db.InventoryCostLayers.Add(new InventoryCostLayer
                         {
                             CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
-                            ReceiptDate = openingDate, OriginalQuantity = moved, RemainingQuantity = moved,
+                            ReceiptDate = layer.ReceiptDate, OriginalQuantity = moved, RemainingQuantity = moved,
                             UnitCost = layer.UnitCost, SourceMovementId = destinationMovement.Id
                         });
                         remaining -= moved;
@@ -343,7 +343,7 @@ namespace ApexERP.Application.Services
                         _db.InventoryCostLayers.Add(new InventoryCostLayer
                         {
                             CompanyId = companyId, InventoryItemId = itemId, WarehouseId = destinationWarehouseId,
-                            ReceiptDate = date, OriginalQuantity = moved, RemainingQuantity = moved,
+                            ReceiptDate = layer.ReceiptDate, OriginalQuantity = moved, RemainingQuantity = moved,
                             UnitCost = layer.UnitCost, SourceMovementId = inbound.Id
                         });
                         remaining -= moved;
