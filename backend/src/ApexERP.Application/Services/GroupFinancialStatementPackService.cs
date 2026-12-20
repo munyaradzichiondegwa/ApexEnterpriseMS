@@ -483,7 +483,7 @@ public sealed class GroupFinancialStatementPackService
         string kind, JsonElement payload)
     {
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        return kind switch
+        var movements = kind switch
         {
             "leases" => LeaseMovements(payload.Deserialize<LeaseScheduleInput>(options)),
             "income-tax" => TaxMovements(payload.Deserialize<TaxScheduleInput>(options)),
@@ -492,6 +492,7 @@ public sealed class GroupFinancialStatementPackService
             "credit-loss" => CreditLossMovements(payload.Deserialize<CreditLossRegisterInput>(options)),
             _ => throw new InvalidOperationException($"Unsupported source register kind '{kind}'.")
         };
+        return movements.Where(x => x.Amount != 0m).ToArray();
 
         static IReadOnlyList<(string Caption, decimal Amount)> CreditLossMovements(CreditLossRegisterInput? input)
         {
