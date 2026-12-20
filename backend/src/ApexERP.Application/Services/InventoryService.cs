@@ -139,7 +139,7 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException($"Insufficient stock for {item.Sku} in the selected warehouse: on hand {warehouseOnHand}, requested {quantity}.");
                 }
                 else if (item.QuantityOnHand < quantity)
-                    throw new InvalidOperationException($"Insufficient company-wide stock for {item.Sku}: on hand {item.QuantityOnHand}, requested {quantity}.");
+                    throw new InvalidOperationException($"Insufficient stock for {item.Sku} company-wide: on hand {item.QuantityOnHand}, requested {quantity}.");
                 if (_db.CurrentCompanyId != companyId)
                     throw new InvalidOperationException("The active company context does not match the inventory movement company.");
                 var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
