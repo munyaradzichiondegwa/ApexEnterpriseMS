@@ -20,7 +20,9 @@ export default function FixedAssetsPage() {
   const [costCentres,setCostCentres]=useState<CostCentre[]>([]);
   const [selectedAssetId,setSelectedAssetId]=useState("");
   const [schedule,setSchedule]=useState<Depreciation[]>([]);
-  const [tab,setTab]=useState<"assets"|"categories"|"depreciation"|"disposal"|"revaluation">("assets");
+  const [tab,setTab]=useState<"assets"|"categories"|"depreciation"|"disposal"|"revaluation"|"reconciliation">("assets");
+  const [reconciliation,setReconciliation]=useState<any>(null);
+  const [reconciliationLoading,setReconciliationLoading]=useState(false);
   const [error,setError]=useState<string|null>(null);
   const [message,setMessage]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
@@ -64,7 +66,7 @@ export default function FixedAssetsPage() {
   }
   async function createAsset(e:React.FormEvent){
     e.preventDefault();
-    await run(async()=>{await api.post("/fixed-assets/assets",{...assetForm,costCentreId:assetForm.costCentreId||null,parentAssetId:assetForm.parentAssetId||null,assetTagValue:assetForm.assetTagValue||null,acquisitionCost:Number(assetForm.acquisitionCost),usefulLifeMonths:Number(assetForm.usefulLifeMonths),residualValue:Number(assetForm.residualValue)});setAssetForm(v=>({...v,assetNo:"",name:"",acquisitionDate:today(),acquisitionCost:0,residualValue:0,assetTagValue:""}));},"Asset registered.");
+    await run(async()=>{await api.post("/fixed-assets/assets",{...assetForm,costCentreId:assetForm.costCentreId||null,parentAssetId:assetForm.parentAssetId||null,assetTagValue:assetForm.assetTagValue||null,acquisitionCost:Number(assetForm.acquisitionCost),usefulLifeMonths:Number(assetForm.usefulLifeMonths),residualValue:Number(assetForm.residualValue)});setAssetForm(v=>({...v,assetNo:"",name:"",acquisitionDate:today(),acquisitionCost:0,residualValue:0,parentAssetId:"",assetTagValue:""}));},"Asset registered.");
   }
   async function runDepreciation(e:React.FormEvent){
     e.preventDefault();
@@ -73,6 +75,12 @@ export default function FixedAssetsPage() {
   async function disposeAsset(e:React.FormEvent){
     e.preventDefault();
     await run(async()=>{await api.post("/fixed-assets/assets/"+disposal.assetId+"/dispose",{disposalDate:disposal.date,proceeds:Number(disposal.proceeds),bankOrReceivableAccountId:disposal.bankAccountId,gainLossAccountId:disposal.gainLossAccountId});setDisposal(v=>({...v,proceeds:0}));},"Asset disposal and gain/loss journal posted.");
+  }
+  async function loadReconciliation(){
+    setReconciliationLoading(true);setError(null);
+    try{setReconciliation((await api.get("/fixed-assets/reconciliation")).data);}
+    catch(e){setError(extractErrorMessage(e));setReconciliation(null);}
+    finally{setReconciliationLoading(false);}
   }
   async function saveRevaluationSettings(e:React.FormEvent){
     e.preventDefault();
@@ -98,7 +106,25 @@ export default function FixedAssetsPage() {
       <div className="card"><div className="text-xs text-slate-500">Gross acquisition cost</div><div className="text-2xl font-semibold">{fmt(assets.reduce((s,a)=>s+a.acquisitionCost,0))}</div></div>
       <div className="card"><div className="text-xs text-slate-500">Net book value</div><div className="text-2xl font-semibold">{fmt(activeAssets.reduce((s,a)=>s+a.currentNbv,0))}</div></div>
     </div>
-    <div className="flex flex-wrap gap-2 mb-5">{([["assets","Asset register"],["categories","Categories & accounts"],["depreciation","Depreciation"],["disposal","Disposals"],["revaluation","Revaluation"]] as const).map(([k,l])=><button key={k} className={tab===k?"btn-primary":"btn-secondary"} onClick={()=>setTab(k)}>{l}</button>)}</div>
+    <div className="flex flex-wrap gap-2 mb-5">{([["assets","Asset register"],["categories","Categories & accounts"],["depreciation","Depreciation"],["disposal","Disposals"],["revaluation","Revaluation"],["reconciliation","GL reconciliation"]] as const).map(([k,l])=><button key={k} className={tab===k?"btn-primary":"btn-secondary"} onClick={()=>{setTab(k);if(k==="reconciliation")void loadReconciliation();}}>{l}</button>)}</div>
+
+    {tab==="reconciliation"&&<section className="card space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Fixed-asset subledger to GL reconciliation</h2><p className="text-xs text-slate-500">Active assets only; compares acquisition cost and posted revaluations, accumulated depreciation and impairment, and current NBV against posted functional-currency GL balances.</p></div><button className="btn-secondary" onClick={()=>void loadReconciliation()} disabled={reconciliationLoading}>{reconciliationLoading?"Refreshing…":"Refresh reconciliation"}</button></div>
+      {reconciliation&&<>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div><div className="text-xs text-slate-500">Active assets</div><div className="text-xl font-semibold">{reconciliation.activeAssetCount}</div></div>
+          <div><div className="text-xs text-slate-500">Acquisition cost</div><div className="text-xl font-semibold">{fmt(reconciliation.acquisitionCost)}</div></div>
+          <div><div className="text-xs text-slate-500">Net book value</div><div className="text-xl font-semibold">{fmt(reconciliation.netBookValue)}</div></div>
+          <div><div className="text-xs text-slate-500">GL net balance</div><div className="text-xl font-semibold">{fmt(reconciliation.glNetBookValue)}</div></div>
+        </div>
+        <p className="text-sm">As of {new Date(reconciliation.asOfDate).toLocaleDateString()} · Net book value variance: <strong>{fmt(reconciliation.netBookValueVariance)}</strong> · {reconciliation.reconciled?<span className="text-emerald-700">Reconciled</span>:<span className="text-amber-700">Exceptions require resolution</span>}</p>
+        {reconciliation.exceptions.length>0&&<ul className="list-disc pl-5 text-sm text-amber-700 space-y-1">{reconciliation.exceptions.map((x:string,i:number)=><li key={i}>{x}</li>)}</ul>}
+        <div className="overflow-x-auto"><table className="table-base"><thead><tr><th>GL account</th><th>Role</th><th>Categories</th><th>Expected</th><th>Actual posted GL</th><th>Variance</th></tr></thead><tbody>
+          {reconciliation.accounts.map((a:any)=><tr key={a.glAccountId}><td><span className="font-mono text-xs">{a.accountCode}</span><div>{a.accountName}</div></td><td>{a.accountRoles}</td><td>{a.categories}</td><td className="text-right">{fmt(a.expectedBalance)}</td><td className="text-right">{fmt(a.actualBalance)}</td><td className="text-right">{fmt(a.variance)}</td></tr>)}
+        </tbody></table></div>
+      </>}
+      {!reconciliation&&!reconciliationLoading&&<p className="text-sm text-slate-500">Run the reconciliation to compare the active fixed-asset register with posted GL balances.</p>}
+    </section>}
 
     {tab==="assets"&&<div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Asset register</h2><table className="table-base"><thead><tr><th>Asset</th><th>Component / tag</th><th>Category</th><th>Acquisition cost</th><th>Accumulated depreciation</th><th>NBV</th><th>Status</th><th>Schedule</th></tr></thead><tbody>
