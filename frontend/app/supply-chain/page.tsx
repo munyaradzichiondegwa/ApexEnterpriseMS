@@ -10,7 +10,7 @@ type Warehouse = { id: string; code: string; name: string; isActive: boolean };
 type PoLine = { id: string; inventoryItemId: string; quantityOrdered: number; quantityReceived: number; unitCost: number; lineTotal: number };
 type PurchaseOrder = { id: string; poNo: string; vendorId: string; issueDate: string; expectedDelivery?: string | null; status: string; currency?: string | null; total: number; lines: PoLine[] };
 type LineDraft = { inventoryItemId: string; quantity: number; unitCost: number };
-type VendorPerformance = { vendorId: string; vendorCode: string; vendorName: string; asOfDate: string; purchaseOrderCount: number; completedOrderCount: number; overdueOpenOrderCount: number; orderedQuantity: number; receivedQuantity: number; fulfilmentRatePct: number; onTimeCompletedOrderCount: number; onTimeDeliveryRatePct: number; goodsReceiptValue: number; orders: { purchaseOrderId: string; purchaseOrderNo: string; status: string; expectedDelivery?: string | null; lastReceiptDate?: string | null; orderedQuantity: number; receivedQuantity: number; deliveredOnTime?: boolean | null }[]; exceptions: string[] };
+type VendorPerformance = { vendorId: string; vendorCode: string; vendorName: string; asOfDate: string; purchaseOrderCount: number; completedOrderCount: number; overdueOpenOrderCount: number; orderedQuantity: number; receivedQuantity: number; fulfilmentRatePct: number; onTimeCompletedOrderCount: number; onTimeEligibleOrderCount: number; onTimeDeliveryRatePct: number; goodsReceiptValue: number; orders: { purchaseOrderId: string; purchaseOrderNo: string; status: string; expectedDelivery?: string | null; lastReceiptDate?: string | null; orderedQuantity: number; receivedQuantity: number; deliveredOnTime?: boolean | null }[]; exceptions: string[] };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -139,7 +139,7 @@ export default function SupplyChainPage() {
           <h3 className="font-semibold mb-3">Delivery performance — {vendorPerformance.vendorCode} / {vendorPerformance.vendorName}</h3>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 mb-3">
             <div className="rounded bg-slate-50 p-3"><div className="text-xs text-slate-500">Fulfilment</div><div className="text-lg font-semibold">{fmt(vendorPerformance.fulfilmentRatePct)}%</div></div>
-            <div className="rounded bg-slate-50 p-3"><div className="text-xs text-slate-500">On-time delivery</div><div className="text-lg font-semibold">{fmt(vendorPerformance.onTimeDeliveryRatePct)}%</div></div>
+            <div className="rounded bg-slate-50 p-3"><div className="text-xs text-slate-500">On-time delivery</div><div className="text-lg font-semibold">{vendorPerformance.onTimeEligibleOrderCount>0?fmt(vendorPerformance.onTimeDeliveryRatePct)+"%":"N/A"}</div></div>
             <div className="rounded bg-slate-50 p-3"><div className="text-xs text-slate-500">Overdue open POs</div><div className="text-lg font-semibold">{vendorPerformance.overdueOpenOrderCount}</div></div>
             <div className="rounded bg-slate-50 p-3"><div className="text-xs text-slate-500">GRN value</div><div className="text-lg font-semibold">{fmt(vendorPerformance.goodsReceiptValue)}</div></div>
           </div>
