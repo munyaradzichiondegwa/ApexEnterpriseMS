@@ -6949,7 +6949,9 @@ namespace ApexERP.Infrastructure.Data.Migrations
         
                             b.HasKey("Id");
         
-                            b.HasIndex("PredecessorTaskId");
+                            b.HasAlternateKey("Id", "CompanyId", "ProjectId");
+        
+                            b.HasIndex("PredecessorTaskId", "CompanyId", "ProjectId");
         
                             b.HasIndex("ProjectId");
         
@@ -8299,6 +8301,9 @@ namespace ApexERP.Infrastructure.Data.Migrations
                             b.Property<Guid?>("ProjectId")
                                 .HasColumnType("uuid");
         
+                            b.Property<Guid?>("WarehouseId")
+                                .HasColumnType("uuid");
+        
                             b.Property<DateTime>("CreatedAt")
                                 .HasColumnType("timestamp with time zone");
         
@@ -8343,6 +8348,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
         
                             b.HasIndex("ProjectId")
                                 .HasDatabaseName("IX_WorkOrders_ProjectId");
+        
+                            b.HasIndex("WarehouseId");
         
                             b.ToTable("WorkOrders");
                         });
@@ -8673,13 +8680,19 @@ namespace ApexERP.Infrastructure.Data.Migrations
                                 .WithMany()
                                 .HasForeignKey("ProjectId")
                                 .OnDelete(DeleteBehavior.Restrict);
+        
+                            b.HasOne("ApexERP.Domain.Entities.Warehouse", null)
+                                .WithMany()
+                                .HasForeignKey("WarehouseId")
+                                .OnDelete(DeleteBehavior.Restrict);
                         });
         
                     modelBuilder.Entity("ApexERP.Domain.Entities.ProjectTask", b =>
                         {
                             b.HasOne("ApexERP.Domain.Entities.ProjectTask", "PredecessorTask")
                                 .WithMany("DependentTasks")
-                                .HasForeignKey("PredecessorTaskId")
+                                .HasForeignKey("PredecessorTaskId", "CompanyId", "ProjectId")
+                                .HasPrincipalKey("Id", "CompanyId", "ProjectId")
                                 .OnDelete(DeleteBehavior.Restrict);
         
                             b.HasOne("ApexERP.Domain.Entities.Project", null)
