@@ -42,11 +42,11 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         var benefits = Resolve(notes, "IAS-19-EMPLOYEE-BENEFITS");
 
         Assert.Equal(0, lease.Count);
-        Assert.Contains("lease liability", lease.Status, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("No published controlled source register", lease.Status, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(0, tax.Count);
-        Assert.Contains("temporary-difference", tax.Status, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("No published controlled source register", tax.Status, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(0, benefits.Count);
-        Assert.Contains("actuarial valuation", benefits.Status, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("No published controlled source register", benefits.Status, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -96,13 +96,38 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         Assert.IsType<InvalidOperationException>(error.InnerException);
     }
 
+
+    [Fact]
+    public void Controlled_schedule_movement_resolver_exposes_each_nonzero_movement_for_dated_translation()
+    {
+        var basis = new SourceScheduleBasis(Guid.NewGuid(), "USD", new[] { "source-evidence" }, "Approved measurement");
+        var lease = new LeaseScheduleInput(basis,
+            new LeaseLiabilityMovement(100m, 20m, 5m, 0m, 0m, 10m, 0m, 115m),
+            new LeaseRightOfUseMovement(90m, 20m, 0m, 10m, 0m, 0m, 100m),
+            new[] { new LeaseMaturityBucket("year 1", 10m) });
+        var payload = System.Text.Json.JsonSerializer.SerializeToElement(lease,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        var resolver = typeof(GroupFinancialStatementPackService).GetMethod(
+            "ResolveScheduleMovementAmounts", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(resolver);
+
+        var movements = Assert.IsAssignableFrom<IReadOnlyList<(string Caption, decimal Amount)>>(
+            resolver!.Invoke(null, new object[] { "leases", payload }));
+        Assert.Contains(movements, x => x.Caption == "Opening lease liability" && x.Amount == 100m);
+        Assert.Contains(movements, x => x.Caption == "Lease liability additions" && x.Amount == 20m);
+        Assert.Contains(movements, x => x.Caption == "Lease liability payments" && x.Amount == 10m);
+        Assert.Contains(movements, x => x.Caption == "Opening right-of-use asset" && x.Amount == 90m);
+        Assert.Contains(movements, x => x.Caption == "Right-of-use asset depreciation" && x.Amount == 10m);
+        Assert.DoesNotContain(movements, x => x.Caption == "Lease liability remeasurements");
+    }
+
     private static (int Count, string Status) Resolve(NotesToFinancialStatementsResult notes, string code)
     {
         var method = typeof(GroupFinancialStatementPackService).GetMethod(
             "ResolveEntityDisclosureEvidence",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
         Assert.NotNull(method);
-        var result = method!.Invoke(null, new object[] { notes, code });
+        var result = method!.Invoke(null, new object[] { notes, code, Array.Empty<GroupSourceScheduleEvidence>() });
         Assert.NotNull(result);
         var resultType = result!.GetType();
         return (
