@@ -80,6 +80,7 @@ namespace ApexERP.Application.Security
         public const string FixedAssetsDepreciate = "fixed-assets.depreciate";
         public const string FixedAssetsDispose = "fixed-assets.dispose";
         public const string FixedAssetsRevalue = "fixed-assets.revalue";
+        public const string FixedAssetsVerify = "fixed-assets.verify";
 
         // ---- Group / inter-company ------------------------------------------------------------
         public const string GroupStructureManage = "group.structure.manage";
