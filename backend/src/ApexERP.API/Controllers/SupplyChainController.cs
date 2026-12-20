@@ -48,20 +48,26 @@ namespace ApexERP.API.Controllers
             var vendors = await _db.Vendors.Where(v => v.CompanyId == CompanyId)
                 .OrderBy(v => v.Name).ToListAsync(ct);
             var orders = await _db.PurchaseOrders.Include(p => p.Lines)
-                .Where(p => p.CompanyId == CompanyId && p.IssueDate <= date)
+                 .Where(p => p.CompanyId == CompanyId && p.IssueDate <= date &&
+                    p.Status != Domain.Common.PurchaseOrderStatus.Draft &&
+                    p.Status != Domain.Common.PurchaseOrderStatus.Cancelled)
                 .ToListAsync(ct);
             var receipts = await _db.GoodsReceipts.Include(g => g.Lines)
                 .Where(g => g.CompanyId == CompanyId && g.ReceiptDate <= date)
                 .ToListAsync(ct);
             var orderById = orders.ToDictionary(x => x.Id);
+            var receivedByPoLine = receipts.SelectMany(x => x.Lines)
+                .GroupBy(x => x.PurchaseOrderLineId)
+                .ToDictionary(x => x.Key, x => x.Sum(line => line.QuantityReceived));
 
             var result = vendors.Select(vendor =>
             {
                 var vendorOrders = orders.Where(x => x.VendorId == vendor.Id).ToList();
                 var vendorOrderIds = vendorOrders.Select(x => x.Id).ToHashSet();
                 var vendorReceipts = receipts.Where(x => vendorOrderIds.Contains(x.PurchaseOrderId)).ToList();
-                var orderedQuantity = vendorOrders.SelectMany(x => x.Lines).Sum(x => x.QuantityOrdered);
-                var receivedQuantity = vendorOrders.SelectMany(x => x.Lines).Sum(x => x.QuantityReceived);
+                var orderedLines = vendorOrders.SelectMany(x => x.Lines).ToList();
+                var orderedQuantity = orderedLines.Sum(x => x.QuantityOrdered);
+                var receivedQuantity = orderedLines.Sum(x => receivedByPoLine.GetValueOrDefault(x.Id));
                 var onTimeEligible = vendorReceipts.Where(x =>
                     orderById.TryGetValue(x.PurchaseOrderId, out var po) && po.ExpectedDelivery.HasValue).ToList();
                 var onTimeReceipts = onTimeEligible.Count(x =>
@@ -81,7 +87,7 @@ namespace ApexERP.API.Controllers
                         EligibleForNewOrders = qualified
                     },
                     PurchaseOrderCount = vendorOrders.Count,
-                    PurchaseOrderValue = vendorOrders.Sum(x => x.Total),
+                    PurchaseOrderValueByCurrency = vendorOrders.GroupBy(x => x.Currency ?? "UNSPECIFIED")\n                        .Select(group => new { Currency = group.Key, Amount = group.Sum(x => x.Total) }).ToList(),
                     OrderedQuantity = orderedQuantity,
                     ReceivedQuantity = receivedQuantity,
                     OutstandingQuantity = Math.Max(0m, orderedQuantity - receivedQuantity),
