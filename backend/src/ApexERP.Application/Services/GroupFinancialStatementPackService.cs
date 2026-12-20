@@ -1119,7 +1119,7 @@ public sealed class GroupFinancialStatementPackService
             payables = payables.Where(x => x.JournalEntryId.HasValue &&
                 payablePostedJournals.Contains(x.JournalEntryId.Value)).ToList();
             var payableIds = payables.Select(x => x.Id).ToList();
-            var apAllocationRows = new List<(Guid InvoiceId, DateTime PaymentDate, decimal AmountApplied)>();
+            var apAllocationRows = new List<(Guid InvoiceId, DateTime PaymentDate, DateTime JournalDate, decimal AmountApplied)>();
             if (payableIds.Count > 0)
             {
                 var rows = await (
@@ -1128,9 +1128,10 @@ public sealed class GroupFinancialStatementPackService
                     join journal in _db.JournalEntries.IgnoreQueryFilters() on payment.JournalEntryId equals (Guid?)journal.Id
                     where payment.CompanyId == company.Id && payment.JournalEntryId.HasValue &&
                         journal.CompanyId == company.Id && journal.Status == JournalStatus.Posted && payableIds.Contains(allocation.ApInvoiceId)
-                    select new { allocation.ApInvoiceId, payment.PaymentDate, allocation.AmountApplied }
+                    select new { allocation.ApInvoiceId, payment.PaymentDate, JournalDate = journal.EntryDate, allocation.AmountApplied }
                 ).ToListAsync(ct);
-                apAllocationRows.AddRange(rows.Select(x => (x.ApInvoiceId, x.PaymentDate, x.AmountApplied)));
+                apAllocationRows.AddRange(rows.Select(x =>
+                    (x.ApInvoiceId, x.PaymentDate, x.JournalDate, x.AmountApplied)));
             }
             // Do not silently discard allocations with missing or ineligible journal evidence.
             var apAllocationCounts = await _db.ApPaymentAllocations.IgnoreQueryFilters()
@@ -1162,7 +1163,8 @@ public sealed class GroupFinancialStatementPackService
                     continue;
                 }
                 var allocationsAtDate = apAllocationRows.Where(x =>
-                    x.InvoiceId == invoice.Id && x.PaymentDate < endExclusive).Sum(x => x.AmountApplied);
+                    x.InvoiceId == invoice.Id && x.PaymentDate < endExclusive &&
+                    x.JournalDate < endExclusive).Sum(x => x.AmountApplied);
                 var outstandingAtDate = Math.Max(0m, invoice.Total - allocationsAtDate);
                 if (outstandingAtDate > 0m)
                     TryTranslate(company.Id, company.Name, invoice.Currency, periodEnd, outstandingAtDate,
