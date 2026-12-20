@@ -24,7 +24,7 @@ export default function FixedAssetsPage() {
   const [error,setError]=useState<string|null>(null);
   const [message,setMessage]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
-  const [assetForm,setAssetForm]=useState({assetNo:"",name:"",categoryId:"",acquisitionDate:today(),acquisitionCost:0,method:"StraightLine",usefulLifeMonths:60,residualValue:0,costCentreId:""});
+  const [assetForm,setAssetForm]=useState({assetNo:"",name:"",categoryId:"",acquisitionDate:today(),acquisitionCost:0,method:"StraightLine",usefulLifeMonths:60,residualValue:0,costCentreId:"",parentAssetId:"",assetTagValue:""});
   const [categoryForm,setCategoryForm]=useState({name:"",defaultMethod:"StraightLine",defaultUsefulLifeMonths:60,assetAccountId:"",depreciationExpenseAccountId:"",accumulatedDepreciationAccountId:"",revaluationSurplusEquityAccountId:""});
   const [depreciationMonth,setDepreciationMonth]=useState(today().slice(0,7));
   const [disposal,setDisposal]=useState({assetId:"",date:today(),proceeds:0,bankAccountId:"",gainLossAccountId:""});
