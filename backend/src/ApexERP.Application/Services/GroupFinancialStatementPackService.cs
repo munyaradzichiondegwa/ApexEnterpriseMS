@@ -379,7 +379,7 @@ public sealed class GroupFinancialStatementPackService
             TranslationExceptions = exceptions, ConsolidatedAmounts = totals,
             AmountsTranslatedToPresentationCurrency = notes.AmountsTranslatedToPresentationCurrency && exceptions.Count == 0,
             ConsolidationDisclosures = notes.ConsolidationDisclosures.Concat(new[] {
-                "Controlled source schedules retain entity evidence. Closing balances are translated before consolidation eliminations; movement translation and independent note review remain required."
+                "Controlled source schedules retain entity evidence. Closing balances use evidenced reporting-date rates; non-zero opening balances and movements are reconciled to mapped company GL balances and translated using evidenced opening/transaction-date rates. Schedule-specific intercompany eliminations and independent accounting review remain separate group approval controls."
             }).ToArray() };
     }
 
