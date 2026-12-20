@@ -11,6 +11,7 @@ namespace ApexERP.API.Controllers
 {
     public record CreatePoRequest(Guid VendorId, DateTime IssueDate, DateTime? ExpectedDelivery, List<PoLineRequest> Lines, Guid? FundCentreId, Guid? GrantId, Guid? ProjectId = null);
     public record ReceiveGoodsRequest(DateTime ReceiptDate, Guid? WarehouseId, List<GrnLineRequest> Lines);
+    public record ReverseGoodsReceiptRequest(DateTime ReversalDate, string Reason);
 
     [Route("api/v1/supply-chain")]
     public class SupplyChainController : ApiControllerBase
@@ -184,6 +185,38 @@ namespace ApexERP.API.Controllers
                 return Ok(grn);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("goods-receipts")]
+        [HasPermission("supply-chain.read")]
+        public async Task<IActionResult> GetGoodsReceipts(CancellationToken ct)
+        {
+            var receipts = await _db.GoodsReceipts.Include(g => g.Lines)
+                .Where(g => g.CompanyId == CompanyId)
+                .OrderByDescending(g => g.ReceiptDate).ThenByDescending(g => g.GrnNo)
+                .ToListAsync(ct);
+            var ids = receipts.Select(g => g.Id).ToArray();
+            var reversedIds = ids.Length == 0 ? new HashSet<Guid>() :
+                (await _db.AuditLogs.Where(a => a.CompanyId == CompanyId &&
+                    a.EntityType == nameof(GoodsReceipt) && a.Action == "GoodsReceipt.Reversed" &&
+                    ids.Contains(a.EntityId)).Select(a => a.EntityId).ToListAsync(ct)).ToHashSet();
+            return Ok(receipts.Select(g => new
+            {
+                g.Id, g.GrnNo, g.PurchaseOrderId, g.ReceiptDate, g.WarehouseId, g.Notes,
+                IsReversed = reversedIds.Contains(g.Id), g.Lines
+            }));
+        }
+
+        [HttpPost("goods-receipts/{id}/reverse")]
+        [HasPermission("supply-chain.write")]
+        public async Task<IActionResult> ReverseGoodsReceipt(Guid id, ReverseGoodsReceiptRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _sc.ReverseGoodsReceiptAsync(CompanyId, id, req.ReversalDate,
+                    req.Reason, UserId, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpPost("purchase-orders/{id}/cancel")]
