@@ -92,8 +92,6 @@ public sealed class FrameworkSourceRegisterIntegrationTests
         var openingJournalId = Guid.NewGuid();
         var paymentJournalId = Guid.NewGuid();
         var depreciationJournalId = Guid.NewGuid();
-        var openingLiabilityLineId = Guid.NewGuid();
-        var openingRouLineId = Guid.NewGuid();
         var paymentLineId = Guid.NewGuid();
         var depreciationLineId = Guid.NewGuid();
         var start = new DateTime(2026, 10, 1);
@@ -119,13 +117,12 @@ public sealed class FrameworkSourceRegisterIntegrationTests
                 new JournalEntry { Id = paymentJournalId, CompanyId = company, PeriodId = Guid.NewGuid(), EntryNo = "LEASE-PAY", EntryDate = new DateTime(2026, 10, 15), Source = JournalSource.Manual, Status = JournalStatus.Posted },
                 new JournalEntry { Id = depreciationJournalId, CompanyId = company, PeriodId = Guid.NewGuid(), EntryNo = "LEASE-DEP", EntryDate = new DateTime(2026, 11, 30), Source = JournalSource.Manual, Status = JournalStatus.Posted });
             seed.JournalLines.AddRange(
-                new JournalLine { Id = openingLiabilityLineId, JournalEntryId = openingJournalId, GlAccountId = liabilityId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m },
-                new JournalLine { Id = openingRouLineId, JournalEntryId = openingJournalId, GlAccountId = rouAssetId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { Id = Guid.NewGuid(), JournalEntryId = openingJournalId, GlAccountId = liabilityId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { Id = Guid.NewGuid(), JournalEntryId = openingJournalId, GlAccountId = rouAssetId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { Id = paymentLineId, JournalEntryId = paymentJournalId, GlAccountId = liabilityId, Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { Id = Guid.NewGuid(), JournalEntryId = paymentJournalId, GlAccountId = cashId, Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m },
-                new JournalLine { Id = Guid.NewGuid(), JournalEntryId = depreciationJournalId, GlAccountId = rouAssetId, Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { Id = depreciationLineId, JournalEntryId = depreciationJournalId, GlAccountId = depreciationId, Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m },
-                new JournalLine { Id = Guid.NewGuid(), JournalEntryId = depreciationJournalId, GlAccountId = depreciationExpenseId, Debit = 20m, BaseDebit = 20m, Currency = "USD", ExchangeRate = 1m });
+                new JournalLine { Id = Guid.NewGuid(), JournalEntryId = depreciationJournalId, GlAccountId = depreciationExpenseId, Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m });
             await seed.SaveChangesAsync();
         }
 
