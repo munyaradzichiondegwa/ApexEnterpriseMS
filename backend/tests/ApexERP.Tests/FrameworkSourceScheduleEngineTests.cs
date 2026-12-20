@@ -167,4 +167,37 @@ public sealed class FrameworkSourceScheduleEngineTests
             input.Measurements[1], input.Measurements[2] } };
         Assert.False(FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(incomplete).HierarchyEvidenceComplete);
     }
+
+    [Fact]
+    public void Source_schedules_reject_duplicate_instrument_and_maturity_evidence()
+    {
+        var basis = Basis();
+        var measurement = new FairValueMeasurement("FV-1", "Listed shares", 50m, "USD", 1,
+            "Quoted active-market price", "Closing price", true, "PRICE-1");
+        var fairValue = new FairValueScheduleInput(basis,
+            new[] { measurement, measurement with { InstrumentReference = " fv-1 " } },
+            new LevelThreeMovement(0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(fairValue));
+
+        var lease = new LeaseScheduleInput(basis,
+            new LeaseLiabilityMovement(100m, 0m, 0m, 0m, 0m, 0m, 0m, 100m),
+            new LeaseRightOfUseMovement(100m, 0m, 0m, 0m, 0m, 0m, 100m),
+            new[] { new LeaseMaturityBucket("Within one year", 100m),
+                new LeaseMaturityBucket(" within one year ", 100m) });
+        Assert.Throws<InvalidOperationException>(() => FrameworkSourceScheduleEngine.ReconcileLeaseSchedule(lease));
+        Assert.Throws<InvalidOperationException>(() => FrameworkSourceScheduleEngine.ReconcileLeaseSchedule(
+            lease with { Maturities = Array.Empty<LeaseMaturityBucket>() }));
+    }
+
+    [Fact]
+    public void Ecl_rejects_null_scenarios_and_bands_as_invalid_evidence()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(Basis(),
+                Array.Empty<EclReceivable>(), new EclScenario[] { null! }));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(Basis(),
+                Array.Empty<EclReceivable>(), new[] { new EclScenario("Base", 100m, new EclAgeingBand[] { null! }) }));
+    }
 }
