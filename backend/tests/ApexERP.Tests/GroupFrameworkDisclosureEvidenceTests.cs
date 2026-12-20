@@ -250,7 +250,15 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         {
             ("income-tax", new TaxScheduleInput(basis, 1000m, 100m, 50m, 200m, 40m, 10m, 25m, 12.5m,
                 new CurrentTaxRollForward(40m, 207.5m, 0m, 100m, 10m, 137.5m),
-                Array.Empty<TaxTemporaryDifference>())),
+                Array.Empty<TaxTemporaryDifference>())
+            {
+                DeferredTaxRollForwards = new[]
+                {
+                    new DeferredTaxRollForward("ZW", "ZIMRA", "USD",
+                        15m, 5m, 0m, 2m, 22m,
+                        10m, 5m, 0m, 1m, 16m)
+                }
+            }),
             ("employee-benefits", new ActuarialScheduleInput(basis, "Independent Actuary", "ACT-2026-001",
                 new DateTime(2026, 12, 31),
                 new ActuarialObligationMovement(1000m, 100m, 40m, 50m, 20m, 10m, 30m, 0m, 1170m),
@@ -281,6 +289,10 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         Assert.Contains(tax, x => x.Caption == "Opening current tax payable" && x.Amount == 40m);
         Assert.Contains(tax, x => x.Caption == "Current tax expense movement" && x.Amount == 207.5m);
         Assert.Contains(tax, x => x.Caption == "Current tax paid" && x.Amount == 100m);
+        Assert.Contains(tax, x => x.Caption == "Opening deferred tax asset ZW/ZIMRA" && x.Amount == 15m);
+        Assert.Contains(tax, x => x.Caption == "Deferred tax asset foreign exchange movement ZW/ZIMRA" && x.Amount == 2m);
+        Assert.Contains(tax, x => x.Caption == "Opening deferred tax liability ZW/ZIMRA" && x.Amount == 10m);
+        Assert.Contains(tax, x => x.Caption == "Deferred tax liability foreign exchange movement ZW/ZIMRA" && x.Amount == 1m);
 
         var actuarialPayload = System.Text.Json.JsonSerializer.SerializeToElement(schedules[1].Payload,
             new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
