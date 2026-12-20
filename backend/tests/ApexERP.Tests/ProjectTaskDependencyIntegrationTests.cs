@@ -27,7 +27,9 @@ public sealed class ProjectTaskDependencyIntegrationTests
                 Id = companyId, TenantId = tenantId, Name = "Task dependency company",
                 BaseCurrency = "USD", FunctionalCurrency = "USD"
             });
-            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" });
+            seed.Roles.AddRange(
+                new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" },
+                new Role { Id = foreignRoleId, CompanyId = otherCompanyId, Name = "Foreign Project Manager" });
             seed.Users.Add(new User
             {
                 Id = managerId, CompanyId = companyId, Email = "task-dependency-manager@example.test",
@@ -89,6 +91,8 @@ public sealed class ProjectTaskDependencyIntegrationTests
         var otherProjectId = Guid.NewGuid();
         var managerId = Guid.NewGuid();
         var roleId = Guid.NewGuid();
+        var foreignRoleId = Guid.NewGuid();
+        var foreignManagerId = Guid.NewGuid();
         var foreignTaskId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
@@ -103,9 +107,14 @@ public sealed class ProjectTaskDependencyIntegrationTests
                 Id = managerId, CompanyId = companyId, Email = "task-scope-manager@example.test",
                 PasswordHash = "test-hash", RoleId = roleId, FirstName = "Scope", LastName = "Manager", IsActive = true
             });
+            seed.Users.Add(new User
+            {
+                Id = foreignManagerId, CompanyId = otherCompanyId, Email = "foreign-task-manager@example.test",
+                PasswordHash = "test-hash", RoleId = foreignRoleId, FirstName = "Foreign", LastName = "Manager", IsActive = true
+            });
             seed.Projects.AddRange(
                 new Project { Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-LOCAL", Name = "Local", ManagerId = managerId, StartDate = new DateTime(2026, 1, 1), Budget = 100m },
-                new Project { Id = otherProjectId, CompanyId = otherCompanyId, ProjectNo = "PRJ-FOREIGN", Name = "Foreign", ManagerId = Guid.NewGuid(), StartDate = new DateTime(2026, 1, 1), Budget = 100m });
+                new Project { Id = otherProjectId, CompanyId = otherCompanyId, ProjectNo = "PRJ-FOREIGN", Name = "Foreign", ManagerId = foreignManagerId, StartDate = new DateTime(2026, 1, 1), Budget = 100m });
             seed.ProjectTasks.Add(new ProjectTask
             {
                 Id = foreignTaskId, CompanyId = otherCompanyId, ProjectId = otherProjectId,
