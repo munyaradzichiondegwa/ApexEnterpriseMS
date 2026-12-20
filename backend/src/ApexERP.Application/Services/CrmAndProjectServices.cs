@@ -274,9 +274,22 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The project grant must remain active before labour can be allocated.");
 
                 var reference = $"PROJECT-LABOUR-{timesheet.Id:N}";
-                if (await _db.JournalEntries.IgnoreQueryFilters().AnyAsync(x =>
-                    x.CompanyId == companyId && x.Reference == reference, token))
-                    throw new InvalidOperationException("This timesheet already has a project labour allocation journal. Reverse it through the controlled GL reversal workflow before any correction.");
+                var priorAllocationsForTimesheet = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && x.Reference == reference && x.ReversalOfId == null)
+                    .Select(x => new { x.Id, x.Status }).ToListAsync(token);
+                if (priorAllocationsForTimesheet.Any(x => x.Status != JournalStatus.Reversed))
+                    throw new InvalidOperationException("This timesheet already has an active project labour allocation journal. Reverse it through the controlled GL reversal workflow before any correction.");
+                var reversedAllocationIds = priorAllocationsForTimesheet
+                    .Where(x => x.Status == JournalStatus.Reversed).Select(x => x.Id).ToArray();
+                if (reversedAllocationIds.Length > 0)
+                {
+                    var verifiedReversalIds = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                            reversedAllocationIds.Contains(x.ReversalOfId.Value) && x.Status == JournalStatus.Posted)
+                        .Select(x => x.ReversalOfId!.Value).Distinct().ToListAsync(token);
+                    if (verifiedReversalIds.Count != reversedAllocationIds.Length)
+                        throw new InvalidOperationException("A prior project labour allocation is marked reversed without a current posted reversal journal; correction is blocked.");
+                }
 
                 var payrollJournal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == run.JournalEntryId.Value &&
@@ -322,7 +335,7 @@ namespace ApexERP.Application.Services
                     x.Date >= periodStart && x.Date < periodEnd).Select(x => x.Id).ToListAsync(token);
                 var allocationReferences = periodTimesheetIds.Select(x => $"PROJECT-LABOUR-{x:N}").ToList();
                 var priorAllocations = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
-                    x.CompanyId == companyId && x.Status == JournalStatus.Posted &&
+                    x.CompanyId == companyId && x.Status == JournalStatus.Posted && x.ReversalOfId == null &&
                     allocationReferences.Contains(x.Reference!)).ToListAsync(token);
                 var alreadyAllocated = priorAllocations.SelectMany(x => x.Lines).Where(x =>
                     x.Narrative == "Project labour allocation - salary reclassification" ||
