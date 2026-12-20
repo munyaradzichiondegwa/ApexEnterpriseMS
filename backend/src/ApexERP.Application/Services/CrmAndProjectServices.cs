@@ -256,6 +256,7 @@ namespace ApexERP.Application.Services
                 var timesheet = await _db.Timesheets.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == timesheetId, token)
                     ?? throw new InvalidOperationException("Timesheet not found in this company.");
+                await _db.AcquireTransactionLockAsync($"project:closeout:{companyId:N}:{timesheet.ProjectId:N}", token);
                 if (!timesheet.IsApproved || !timesheet.ApprovedBy.HasValue)
                     throw new InvalidOperationException("Only independently approved timesheets can be allocated to payroll labour cost.");
                 if (timesheet.CreatedBy == actorId || timesheet.ApprovedBy == actorId)
