@@ -287,7 +287,7 @@ public sealed class ReportIssuanceIntegrationTests
                 "Cannot approve an ungoverned group policy difference."));
 
         var governed = await snapshots.CreateAsync(rootId, preparer,
-            new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), new[] { rootId },
+            new DateTime(2027, 1, 1), new DateTime(2027, 12, 31), new[] { rootId },
             """{"reconciliation":{"isComplete":true,"isNumericallyReconciled":true},"completionLimitations":[],"accountingPolicyConsistency":{"policyConfigurationComplete":true,"policiesConsistent":false,"ungovernedDifferenceTopics":[],"differenceCases":[{"status":"Approved","topicCode":"revenue"}]}}""");
         await issuance.PrepareAsync(rootId, "group", governed.SnapshotHash, preparer);
         await issuance.ReviewAsync(rootId, "group", governed.SnapshotHash, reviewer,
