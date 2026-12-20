@@ -20,7 +20,8 @@ namespace ApexERP.Application.Services
 
         public Task<FixedAsset> RegisterAssetAsync(Guid companyId, string assetNo, string name, Guid categoryId,
             DateTime acquisitionDate, decimal acquisitionCost, DepreciationMethod method, int usefulLifeMonths,
-            decimal residualValue, Guid? costCentreId, CancellationToken ct = default)
+            decimal residualValue, Guid? costCentreId, CancellationToken ct = default,
+            Guid? parentAssetId = null, string? assetTagValue = null)
         {
             if (string.IsNullOrWhiteSpace(assetNo) || string.IsNullOrWhiteSpace(name))
                 throw new InvalidOperationException("An asset number and name are required.");
@@ -37,6 +38,23 @@ namespace ApexERP.Application.Services
                 if (costCentreId.HasValue && !await _db.CostCentres.AnyAsync(c =>
                     c.Id == costCentreId.Value && c.CompanyId == companyId, token))
                     throw new InvalidOperationException("The cost centre does not belong to this company.");
+                if (parentAssetId.HasValue)
+                {
+                    var parent = await _db.FixedAssets.FirstOrDefaultAsync(a =>
+                        a.Id == parentAssetId.Value && a.CompanyId == companyId && a.Status == AssetStatus.Active, token);
+                    if (parent == null)
+                        throw new InvalidOperationException("A component parent must be an active fixed asset in this company.");
+                    if (acquisitionDate.Date < parent.AcquisitionDate.Date)
+                        throw new InvalidOperationException("A component acquisition date cannot precede its parent asset.");
+                }
+                var normalizedTag = string.IsNullOrWhiteSpace(assetTagValue) ? null : assetTagValue.Trim();
+                if (normalizedTag != null)
+                {
+                    await _db.AcquireTransactionLockAsync($"fixed-asset:tag:{companyId:N}:{normalizedTag.ToUpperInvariant()}", token);
+                    if (await _db.FixedAssets.AnyAsync(a => a.CompanyId == companyId && a.AssetTagValue != null &&
+                        a.AssetTagValue.ToUpper() == normalizedTag.ToUpper(), token))
+                        throw new InvalidOperationException("The asset tag value already exists in this company.");
+                }
                 if (await _db.FixedAssets.AnyAsync(a => a.CompanyId == companyId && a.AssetNo == assetNo.Trim(), token))
                     throw new InvalidOperationException("The asset number already exists in this company.");
 
@@ -54,7 +72,9 @@ namespace ApexERP.Application.Services
                     AccumulatedDepreciation = 0m,
                     CurrentNbv = acquisitionCost,
                     Status = AssetStatus.Active,
-                    CostCentreId = costCentreId
+                    CostCentreId = costCentreId,
+                    ParentAssetId = parentAssetId,
+                    AssetTagValue = normalizedTag
                 };
                 _db.FixedAssets.Add(asset);
                 await _db.SaveChangesAsync(token);
