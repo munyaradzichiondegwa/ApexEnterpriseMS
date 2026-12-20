@@ -2082,3 +2082,4 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Group IAS 7 cash elimination now verifies that the linked source and mirror journals belong to the intercompany transaction's declared FromCompanyId and ToCompanyId before eliminating either cash movement.
 - Actuarial sensitivity schedules reject duplicate assumption labels, preventing duplicate scenario rows from being accepted as distinct sensitivity evidence.
 - Regression coverage was added for each of these behaviours. These are code and test additions, not verified test outcomes; exact-head backend/PostgreSQL, browser, and independent accounting acceptance remain open.
+- Framework credit-loss treatment discovery now exposes the existing executable ECL/CECL/SME/IPSAS methods through the source-schedule engine's supported-treatment selector, rather than advertising only IFRS 9. The supported set remains explicit; IPSAS cash and unrelated topics are rejected.
