@@ -427,11 +427,17 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             {
                 Id = taskId, CompanyId = companyId, ProjectId = projectId, Name = "Unfinished task", IsComplete = false
             });
-            seed.Timesheets.Add(new Timesheet
-            {
-                CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId, TaskId = taskId,
-                Date = new DateTime(2026, 12, 15), Hours = 4m, IsApproved = false
-            });
+            seed.Timesheets.AddRange(
+                new Timesheet
+                {
+                    CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId, TaskId = taskId,
+                    Date = new DateTime(2026, 12, 15), Hours = 4m, IsApproved = false
+                },
+                new Timesheet
+                {
+                    CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId, TaskId = taskId,
+                    Date = new DateTime(2026, 12, 16), Hours = 3m, IsApproved = true
+                });
             await seed.SaveChangesAsync();
         }
 
@@ -441,6 +447,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         Assert.False(readiness.ReadyToClose);
         Assert.Equal(1, readiness.OpenTaskCount);
         Assert.Equal(1, readiness.UnapprovedTimesheetCount);
+        Assert.Equal(1, readiness.UnallocatedApprovedTimesheetCount);
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.CloseProjectAsync(companyId,
             projectId, new DateTime(2026, 12, 20), "Attempted early closeout.", managerId));
         Assert.Equal(ProjectStatus.Active, (await ctx.Projects.SingleAsync(x => x.Id == projectId)).Status);
