@@ -1,0 +1,33 @@
+# PR #131 full gap audit and targeted closure
+
+Audit baseline: main at `5ea1bc948fec691eed41d88c0c4d99130104a83f` (20 December 2026).
+Candidate reviewed: PR #131 head `a705d52206ec2cfd308d7b76b1255a5f32349882`.
+PR #131 is closed and unmerged. Its source branch is not a safe merge candidate.
+
+## Mainline overlap and preservation
+
+The candidate's InventoryController, FixedAssetsController, FixedAssetService, InventoryService, ManufacturingService, SupplyChainService, ProjectsController, CrmAndProjectServices, AP service, and five module pages were compared with current main. Main has since accumulated additional controls, including WIP and procurement lifecycle reconciliation, approved-timesheet payroll allocation, GRNI/PPV handling, tenant-scoped posting and AP reversal controls. The candidate is not merged as a unit; current mainline implementations are retained.
+
+## Capability audit
+
+| Area | Mainline evidence | Remaining gap / decision |
+|---|---|---|
+| Inventory warehouse ledger | Movements and FIFO layers store optional WarehouseId; item QuantityOnHand and AVCO cost are company-wide. FIFO issue consumes layers without a warehouse predicate. | Confirmed material gap: warehouse-specific balances/valuation and stock transfers. This increment adds a movement-derived warehouse balance query and atomic transfer pair with FIFO layer relocation. Legacy unassigned movements remain explicitly unallocated. |
+| Inventory controls | No inventory-specific transfer, reservation, count, lot, serial or expiry entity/service was found by source search. | Counts, reservation lifecycle, lot/serial/expiry, return and reversal remain open. They need dedicated domain records and guarded state transitions; they are not represented as complete by this increment. |
+| Manufacturing | BOM/work-order lifecycle, material issue, WIP, labour/overhead absorption and WIP reconciliation exist. | Work centres/routings, finite capacity/scheduling, inspection, scrap/rework and standard-vs-actual variance controls remain open. WIP reconciliation is not a substitute for these production controls. |
+| Supply Chain | Vendor pending/eligibility approval, PO/GRN, GRNI/PPV and PO lifecycle reconciliation exist. | Supplier performance/qualification evidence, tender-to-PO provenance, supplier returns, GRN reversal, and full three-way-match exception workflow remain open. Existing vendor expiry dates and approval flags are not a full qualification evidence register. |
+| Fixed Assets | Register, depreciation, disposal, revaluation, impairment service and physical verification batch workflow exist. | Confirmed defect: revaluation decrease was entirely debited to OCI even after the prior surplus was exhausted. This increment routes remaining surplus reversal to OCI and excess to a configured P&L expense account. Component accounting and full acquisition-to-disposal reconciliation remain open; impairment integration and verification batch acceptance still need end-to-end coverage. |
+| Projects | Project/task/timesheet, budget-to-actual and approved payroll labour allocation exist. | Resource plans, task dependencies, milestone billing, project-specific cost journals beyond labour, commitment/payment/reversal cost roll-forward and closeout controls remain open. |
+| Cross-module acceptance | Existing PostgreSQL tests cover GRN, manufacturing WIP, project payroll attribution, fixed-asset depreciation, tenant scope and procurement lifecycle. | New exact-head tests must pass. Cross-tenant and permission tests for every new endpoint, browser acceptance, clean migrations and release evidence remain gates. |
+
+## Implemented in this increment (verification pending)
+
+1. Warehouse balance API derives per-warehouse quantity from company-scoped inventory movements and values FIFO stock from remaining warehouse layers or AVCO stock from the item's moving average. It reports unassigned stock and whether movement quantities reconcile to the company item balance.
+2. Warehouse transfer executes in one database transaction under the existing item advisory lock. It validates company, item, active warehouses and source-warehouse availability; writes paired outbound/inbound transfer movements; relocates FIFO layer quantities and costs; and leaves company-wide stock and GL value unchanged. It deliberately creates no P&L, GRNI or duplicate inventory journal.
+3. Inventory workspace exposes warehouse balances and transfer entry.
+4. IAS 16 revaluation decreases first reverse the asset's remaining cumulative revaluation surplus through OCI. Any excess decrease requires an active, postable same-company Expense mapping at `fixed-assets.revaluationLossAccountId` and is recognised in profit or loss. Missing mapping fails closed within the transaction.
+5. PostgreSQL acceptance tests cover FIFO layer relocation/value preservation, cross-warehouse stock isolation, company/warehouse boundaries, OCI-to-P&L split, and missing loss-account rollback.
+
+## Not yet accepted
+
+No test result is inferred from code presence. Backend/PostgreSQL, frontend typecheck/build/tests, migration drift/clean install, tenant/RLS and browser workflows must all pass on the exact PR head. Any compile/runtime failure must be corrected and rerun before merge. Remaining scope above stays open and must not be represented as complete.
