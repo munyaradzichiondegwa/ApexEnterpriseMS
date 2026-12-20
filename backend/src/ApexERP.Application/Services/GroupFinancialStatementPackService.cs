@@ -282,7 +282,11 @@ public sealed class GroupFinancialStatementPackService
                             e.Amount == required.Amount &&
                             e.EffectiveDate.Date >= start.Date.AddDays(-1) &&
                             e.EffectiveDate.Date <= end.Date &&
-                            !string.IsNullOrWhiteSpace(e.SourceReference)) != 1) ||
+                            !string.IsNullOrWhiteSpace(e.SourceReference) &&
+                            basis.SourceEvidenceReferences.Contains(e.SourceReference, StringComparer.Ordinal) &&
+                            (e.Caption.StartsWith("Opening ", StringComparison.Ordinal)
+                                ? e.EffectiveDate.Date == start.Date.AddDays(-1)
+                                : e.EffectiveDate.Date >= start.Date && e.EffectiveDate.Date <= end.Date)) != 1) ||
                         movementEvidence.Select(x => x.Caption).Distinct(StringComparer.Ordinal).Count() != movementEvidence.Count)
                         throw new InvalidOperationException("Every non-zero opening balance and period movement requires one matching amount, dated rate-evidence record and source reference; unsupported movement translation blocks group disclosure.");
                     var amounts = new List<(string Caption, decimal Amount)>();
@@ -952,13 +956,25 @@ public sealed class GroupFinancialStatementPackService
             case "IPSAS-39-EMPLOYEE-BENEFITS":
                 return (ControlledCount("employee-benefits"), ControlledStatus("employee-benefits") + " Confirm the actuary's qualifications, valuation scope, plan-asset custody and benefit-payment completeness; payroll totals are not an actuarial valuation.");
             case "US-GAAP-606-842-REVENUE-LEASES":
-                return (notes.SegmentReporting.Count,
-                    notes.SegmentReporting.Count == 0
-                        ? ControlledStatus("leases") + " No customer-contract disaggregation register is available; ASC 606 contract evidence remains outstanding."
-                        : ControlledStatus("leases") + " Segment revenue is supporting evidence only; ASC 606 contract disaggregation and performance-obligation evidence remain outstanding.");
+                var leaseAndRevenueEvidence = notes.SegmentReporting.Count + ControlledCount("leases");
+                return (leaseAndRevenueEvidence,
+                    ControlledStatus("leases") + (notes.SegmentReporting.Count == 0
+                        ? " No customer-contract disaggregation register is available; ASC 606 contract evidence remains outstanding."
+                        : " Segment revenue is supporting evidence only; ASC 606 contract disaggregation and performance-obligation evidence remain outstanding."));
             case "US-GAAP-740-715-TAX-BENEFITS":
                 var taxAndBenefits = ControlledCount("income-tax", "employee-benefits");
                 return (taxAndBenefits, ControlledStatus("income-tax", "employee-benefits") + " ASC 740 uncertain-tax-position and ASC 715 plan-specific disclosure completeness remain subject to review.");
+            case "IFRS-13-FAIR-VALUE":
+            case "IFRS-SME-FAIR-VALUE":
+            case "IPSAS-46-MEASUREMENT":
+                return (ControlledCount("fair-value"), ControlledStatus("fair-value") +
+                    " Confirm valuation methodology, significant unobservable inputs, hierarchy transfers and independent valuation review.");
+            case "IFRS-SME-GROUP-AND-NOTES":
+            case "IFRS-SME-THIRD-EDITION-TRANSITION":
+            case "IFRS-SME-SECTION-34":
+                var smeCount = ControlledCount("credit-loss", "leases", "income-tax", "employee-benefits", "fair-value");
+                return (smeCount, ControlledStatus("credit-loss", "leases", "income-tax", "employee-benefits", "fair-value") +
+                    " SME edition applicability, transition choices, eligibility and section-specific disclosures require accounting review.");
             case "US-GAAP-820-850-FAIRVALUE-RELATEDPARTY":
                 var fairValueCount = ControlledCount("fair-value");
                 return (notes.RelatedPartyTransactions.Count + fairValueCount,
