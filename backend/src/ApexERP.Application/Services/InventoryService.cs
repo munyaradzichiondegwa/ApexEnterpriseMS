@@ -181,6 +181,103 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
+        /// <summary>Moves stock between two warehouses without changing company-wide quantity or inventory value.</summary>
+        public Task<(InventoryMovement Outbound, InventoryMovement Inbound)> TransferAsync(
+            Guid companyId, Guid itemId, Guid sourceWarehouseId, Guid destinationWarehouseId,
+            decimal quantity, DateTime date, string? reference, CancellationToken ct = default)
+        {
+            if (sourceWarehouseId == destinationWarehouseId || quantity <= 0m || date == default)
+                throw new InvalidOperationException("A transfer requires distinct warehouses, a positive quantity and a valid date.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", token);
+                var item = await _db.InventoryItems.FirstOrDefaultAsync(
+                    i => i.Id == itemId && i.CompanyId == companyId && i.IsActive, token)
+                    ?? throw new InvalidOperationException("Active inventory item not found in this company.");
+                var warehouseIds = await _db.Warehouses.CountAsync(w => w.CompanyId == companyId &&
+                    w.IsActive && (w.Id == sourceWarehouseId || w.Id == destinationWarehouseId), token);
+                if (warehouseIds != 2)
+                    throw new InvalidOperationException("Both transfer warehouses must be active and belong to this company.");
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the inventory transfer company.");
+                var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
+                    .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("Company functional currency is not configured.");
+
+                var sourceBalance = await GetWarehouseBalanceAsync(companyId, itemId, sourceWarehouseId, token);
+                if (sourceBalance.Quantity < quantity || item.QuantityOnHand < quantity)
+                    throw new InvalidOperationException($"Insufficient stock for {item.Sku} in source warehouse: available {sourceBalance.Quantity}, requested {quantity}.");
+
+                var outbound = new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = sourceWarehouseId,
+                    MovementDate = date, MovementType = MovementType.Transfer, Quantity = -quantity,
+                    Reference = reference, UnitCost = 0m
+                };
+                var inbound = new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = destinationWarehouseId,
+                    MovementDate = date, MovementType = MovementType.Transfer, Quantity = quantity,
+                    Reference = reference, UnitCost = 0m
+                };
+
+                decimal transferValue;
+                if (item.ValuationMethod == ValuationMethod.FIFO)
+                {
+                    var layers = await _db.InventoryCostLayers.Where(l => l.CompanyId == companyId &&
+                        l.InventoryItemId == itemId && l.WarehouseId == sourceWarehouseId && l.RemainingQuantity > 0m)
+                        .OrderBy(l => l.ReceiptDate).ThenBy(l => l.CreatedAt).ToListAsync(token);
+                    var remaining = quantity;
+                    transferValue = 0m;
+                    foreach (var layer in layers)
+                    {
+                        if (remaining <= 0m) break;
+                        var moved = Math.Min(layer.RemainingQuantity, remaining);
+                        layer.RemainingQuantity -= moved;
+                        transferValue += moved * layer.UnitCost;
+                        _db.InventoryCostLayers.Add(new InventoryCostLayer
+                        {
+                            CompanyId = companyId, InventoryItemId = itemId, WarehouseId = destinationWarehouseId,
+                            ReceiptDate = date, OriginalQuantity = moved, RemainingQuantity = moved,
+                            UnitCost = layer.UnitCost, SourceMovementId = inbound.Id
+                        });
+                        remaining -= moved;
+                    }
+                    if (remaining > 0m)
+                        throw new InvalidOperationException("Source warehouse FIFO layers do not support the requested transfer quantity.");
+                }
+                else
+                {
+                    var unitCost = sourceBalance.Quantity > 0m
+                        ? Math.Round(sourceBalance.Value / sourceBalance.Quantity, 6) : 0m;
+                    transferValue = Math.Round(quantity * unitCost, 6);
+                }
+
+                var transferUnitCost = Math.Round(transferValue / quantity, 6);
+                outbound.UnitCost = transferUnitCost;
+                inbound.UnitCost = transferUnitCost;
+                _db.InventoryMovements.AddRange(outbound, inbound);
+
+                if (transferValue > 0m)
+                {
+                    var journal = await _gl.PostAsync(companyId, date, JournalSource.Inventory,
+                        $"Warehouse transfer: {item.Sku} x{quantity}", reference,
+                        new[]
+                        {
+                            new GlLineRequest(item.AssetAccountId, transferValue, 0m, functionalCurrency, 1m, null, "Inventory value transferred between warehouses"),
+                            new GlLineRequest(item.AssetAccountId, 0m, transferValue, functionalCurrency, 1m, null, "Inventory value transferred between warehouses")
+                        }, token);
+                    outbound.JournalEntryId = journal.Id;
+                    inbound.JournalEntryId = journal.Id;
+                }
+
+                await _db.SaveChangesAsync(token);
+                return (outbound, inbound);
+            }, ct);
+        }
+
         /// <summary>Consumes the oldest remaining FIFO cost layers first and returns the total cost of the issue.</summary>
         private async Task<decimal> ConsumeFifoLayersAsync(Guid companyId, Guid itemId, decimal quantity,
             CancellationToken ct, Guid? warehouseId = null)
