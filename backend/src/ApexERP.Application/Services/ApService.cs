@@ -736,7 +736,8 @@ namespace ApexERP.Application.Services
                 var functionalOutstanding = Math.Round(outstandingAtDate * rate, 2, MidpointRounding.ToEven);
                 var daysOverdue = (asOfDate.Date - invoice.DueDate.Date).Days;
                 var name = invoice.Supplier?.Name ?? "Unknown";
-                var current = supplierTotals.GetValueOrDefault(invoice.SupplierId, (name, 0m, 0m, 0m, 0m));
+                var current = supplierTotals.GetValueOrDefault(invoice.SupplierId,
+                    (Name: name, Current: 0m, Days30: 0m, Days60: 0m, Days90: 0m));
                 if (daysOverdue <= 0) current.Current += functionalOutstanding;
                 else if (daysOverdue <= 30) current.Days30 += functionalOutstanding;
                 else if (daysOverdue <= 60) current.Days60 += functionalOutstanding;
