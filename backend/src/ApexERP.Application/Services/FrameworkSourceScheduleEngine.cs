@@ -108,7 +108,10 @@ public sealed record LevelThreeMovement(decimal Opening, decimal GainsInProfitOr
     decimal Sales, decimal TransfersIntoLevelThree, decimal TransfersOutOfLevelThree,
     decimal ClosingReported);
 public sealed record FairValueScheduleInput(SourceScheduleBasis Basis,
-    IReadOnlyList<FairValueMeasurement> Measurements, LevelThreeMovement LevelThreeMovement);
+    IReadOnlyList<FairValueMeasurement> Measurements, LevelThreeMovement LevelThreeMovement)
+{
+    public LevelThreeMovement? LevelThreeLiabilityMovement { get; init; }
+}
 public sealed record FairValueScheduleResult(decimal LevelOneTotal, decimal LevelTwoTotal,
     decimal LevelThreeTotal, decimal LevelThreeCalculatedClosing, decimal LevelThreeDifference,
     int MeasurementCount, bool HierarchyEvidenceComplete, bool Reconciled)
@@ -120,6 +123,8 @@ public sealed record FairValueScheduleResult(decimal LevelOneTotal, decimal Leve
     public decimal LevelTwoLiabilities { get; init; }
     public decimal LevelThreeAssets { get; init; }
     public decimal LevelThreeLiabilities { get; init; }
+    public decimal LevelThreeLiabilityCalculatedClosing { get; init; }
+    public decimal LevelThreeLiabilityDifference { get; init; }
 }
 
 /// <summary>
@@ -322,31 +327,58 @@ public static class FrameworkSourceScheduleEngine
                 x.ValuationTechnique.Contains("quoted", StringComparison.OrdinalIgnoreCase) :
              x.HierarchyLevel == 2 ? x.InputsObservable : !x.InputsObservable));
         var level3 = input.LevelThreeMovement;
-        if (new[] { level3.Opening, level3.Purchases, level3.Issues, level3.Settlements, level3.Sales,
-            level3.TransfersIntoLevelThree, level3.TransfersOutOfLevelThree, level3.ClosingReported }.Any(x => x < 0m))
-            throw new InvalidOperationException("Level 3 opening, closing and movement amounts must be non-negative; gains and losses must be signed in the gain/loss fields.");
-        var calculatedLevel3 = level3.Opening + level3.GainsInProfitOrLoss + level3.GainsInOtherComprehensiveIncome +
-            level3.Purchases + level3.Issues - level3.Settlements - level3.Sales +
-            level3.TransfersIntoLevelThree - level3.TransfersOutOfLevelThree;
+        var liabilityMovement = input.LevelThreeLiabilityMovement;
+        var levelThree = input.Measurements.Where(x => x.HierarchyLevel == 3).ToArray();
+        var levelThreeAssets = levelThree.Where(x => !x.IsLiability).ToArray();
+        var levelThreeLiabilities = levelThree.Where(x => x.IsLiability).ToArray();
+        ValidateLevelThreeMovement(level3);
+        if (levelThreeLiabilities.Length > 0 && liabilityMovement == null) complete = false;
+        if (liabilityMovement != null) ValidateLevelThreeMovement(liabilityMovement);
+
+        var calculatedLevel3 = CalculateLevelThreeClosing(level3);
         var difference = Math.Round(calculatedLevel3 - level3.ClosingReported, 2, MidpointRounding.ToEven);
-        var level3Total = input.Measurements.Where(x => x.HierarchyLevel == 3).Sum(x => x.FairValue);
-        if (Math.Abs(level3Total - level3.ClosingReported) > 0.01m) complete = false;
+        var calculatedLiabilityLevel3 = liabilityMovement == null ? 0m :
+            CalculateLevelThreeClosing(liabilityMovement);
+        var liabilityDifference = liabilityMovement == null ? 0m :
+            Math.Round(calculatedLiabilityLevel3 - liabilityMovement.ClosingReported, 2, MidpointRounding.ToEven);
+        var level3Total = levelThree.Sum(x => x.FairValue);
+        if (Math.Abs(levelThreeAssets.Sum(x => x.FairValue) - level3.ClosingReported) > 0.01m ||
+            (liabilityMovement == null
+                ? levelThreeLiabilities.Length > 0
+                : Math.Abs(levelThreeLiabilities.Sum(x => x.FairValue) - liabilityMovement.ClosingReported) > 0.01m))
+            complete = false;
         var levelOne = input.Measurements.Where(x => x.HierarchyLevel == 1).ToArray();
         var levelTwo = input.Measurements.Where(x => x.HierarchyLevel == 2).ToArray();
-        var levelThree = input.Measurements.Where(x => x.HierarchyLevel == 3).ToArray();
+        var liabilityRollForwardReconciled = liabilityMovement == null
+            ? levelThreeLiabilities.Length == 0 : Math.Abs(liabilityDifference) <= 0.01m;
         return new FairValueScheduleResult(levelOne.Sum(x => x.FairValue),
             levelTwo.Sum(x => x.FairValue), level3Total,
             calculatedLevel3, difference, input.Measurements.Count, complete,
-            complete && Math.Abs(difference) <= 0.01m)
+            complete && Math.Abs(difference) <= 0.01m && liabilityRollForwardReconciled)
         {
             SourceEvidenceReferences = input.Basis.SourceEvidenceReferences,
             LevelOneAssets = levelOne.Where(x => !x.IsLiability).Sum(x => x.FairValue),
             LevelOneLiabilities = levelOne.Where(x => x.IsLiability).Sum(x => x.FairValue),
             LevelTwoAssets = levelTwo.Where(x => !x.IsLiability).Sum(x => x.FairValue),
             LevelTwoLiabilities = levelTwo.Where(x => x.IsLiability).Sum(x => x.FairValue),
-            LevelThreeAssets = levelThree.Where(x => !x.IsLiability).Sum(x => x.FairValue),
-            LevelThreeLiabilities = levelThree.Where(x => x.IsLiability).Sum(x => x.FairValue)
+            LevelThreeAssets = levelThreeAssets.Sum(x => x.FairValue),
+            LevelThreeLiabilities = levelThreeLiabilities.Sum(x => x.FairValue),
+            LevelThreeLiabilityCalculatedClosing = calculatedLiabilityLevel3,
+            LevelThreeLiabilityDifference = liabilityDifference
         };
+
+        static void ValidateLevelThreeMovement(LevelThreeMovement movement)
+        {
+            if (new[] { movement.Opening, movement.Purchases, movement.Issues, movement.Settlements,
+                movement.Sales, movement.TransfersIntoLevelThree, movement.TransfersOutOfLevelThree,
+                movement.ClosingReported }.Any(x => x < 0m))
+                throw new InvalidOperationException("Level 3 opening, closing and movement amounts must be non-negative; gains and losses must be signed in the gain/loss fields.");
+        }
+
+        static decimal CalculateLevelThreeClosing(LevelThreeMovement movement) =>
+            movement.Opening + movement.GainsInProfitOrLoss + movement.GainsInOtherComprehensiveIncome +
+            movement.Purchases + movement.Issues - movement.Settlements - movement.Sales +
+            movement.TransfersIntoLevelThree - movement.TransfersOutOfLevelThree;
     }
 
     private static void ValidateBasis(SourceScheduleBasis basis)
