@@ -2059,3 +2059,9 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 
 - Follow-up hardening: register creation now rejects a controlled schedule unless every computed closing caption has an explicit, non-overlapping ledger-account mapping. Current-tax payable closing is exposed by the tax engine and included in the group disclosure/ledger reconciliation; deferred-tax asset/liability captions remain separately mapped by jurisdiction and authority.
 - Acceptance fixtures for lease and credit-loss registers now provide explicit mappings. Exact-head CI and PostgreSQL verification remain outstanding; previously stored registers without mappings must be amended and independently reapproved.
+
+### Group controlled-source schedule dispatch correction — 20 December 2026
+- Corrected group-note execution to resolve the schedule basis by the persisted register kind (ECL, lease, income tax, employee benefits or fair value). Previously the group executor attempted to deserialize every register as ECL, which caused non-ECL registers to fail before ledger reconciliation and translation.
+- Extracted a single typed resolver and added regression coverage for all five register kinds plus rejection of unsupported kinds.
+- This closes the dispatch defect only. Exact-head backend/PostgreSQL, migration/hardening, frontend and browser verification remains required; source-register evidence, ledger mappings, FX and accounting validation are still separate acceptance gates.
+
