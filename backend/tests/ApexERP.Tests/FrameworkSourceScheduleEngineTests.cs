@@ -108,6 +108,7 @@ public sealed class FrameworkSourceScheduleEngineTests
         Assert.Equal(207.5m, result.CalculatedCurrentTax);
         Assert.Equal(0m, result.CurrentTaxExpenseDifference);
         Assert.True(result.CurrentTaxReconciled);
+        Assert.Equal(137.5m, result.CurrentTaxPayableClosing);
         Assert.Equal(2, result.DeferredTax.Count);
         Assert.Equal(20m, result.DeferredTax.Single(x => x.Jurisdiction == "ZW").DeferredTaxLiability);
         Assert.Equal(8.4m, result.DeferredTax.Single(x => x.Jurisdiction == "US").DeferredTaxLiability);
