@@ -2065,3 +2065,8 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Extracted a single typed resolver and added regression coverage for all five register kinds plus rejection of unsupported kinds.
 - This closes the dispatch defect only. Exact-head backend/PostgreSQL, migration/hardening, frontend and browser verification remains required; source-register evidence, ledger mappings, FX and accounting validation are still separate acceptance gates.
 
+### Fair-value hierarchy asset/liability ledger separation — 20 December 2026
+- Fair-value measurements now classify liability positions separately from assets while preserving total Level 1/2/3 disclosure amounts.
+- Controlled-register creation and group-note reconciliation now require six explicit closing mappings (assets and liabilities at each hierarchy level), with asset debit-normal and liability credit-normal reconciliation handled independently.
+- Added schedule-engine and ledger-reconciliation regression cases containing both an asset and a liability in the same hierarchy level. Exact-head CI and PostgreSQL acceptance remain pending; the source valuation register, independent valuation review and framework-specific note approval remain release gates.
+
