@@ -169,6 +169,11 @@ public sealed partial class FrameworkAccountingRuleService
         return true;
     }
 
+    internal static bool IsCreditLossPolicyMethodConsistent(
+        string framework, string topic, string treatmentCode, string method) =>
+        FrameworkCreditLossModel.IsSupported(framework, topic, treatmentCode) &&
+        string.Equals(method, FrameworkCreditLossModel.MethodFor(framework, treatmentCode), StringComparison.Ordinal);
+
     private async Task RequireRegisterPolicyAsync(Guid company, SourceRegisterDraft draft, CancellationToken ct)
     {
         var rules = await ListAsync(company, draft.Jurisdiction, draft.Framework, draft.Topic, ct);
@@ -181,9 +186,8 @@ public sealed partial class FrameworkAccountingRuleService
                 ?? throw new InvalidOperationException("Missing credit-loss schedule.");
             var policy = rules.SingleOrDefault(x => x.RuleId == draft.PolicyId && x.Status == "Published");
             var treatment = policy?.ExecutableTreatmentCode ?? "";
-            if (policy == null || !FrameworkCreditLossModel.IsSupported(draft.Framework, draft.Topic, treatment) ||
-                !string.Equals(input.Method, FrameworkCreditLossModel.MethodFor(draft.Framework, treatment),
-                    StringComparison.Ordinal))
+            if (policy == null || !IsCreditLossPolicyMethodConsistent(
+                draft.Framework, draft.Topic, treatment, input.Method))
                 throw new InvalidOperationException("The published policy treatment and source-register ECL method must match the registered framework-specific method.");
         }
         if (draft.Topic != (draft.Kind == "credit-loss" ? "financial-instruments" : draft.Kind))
