@@ -9,7 +9,7 @@ type Item = { id: string; sku: string; name: string; unitOfMeasure: string; quan
 type Warehouse = { id: string; code: string; name: string; location?: string | null; isActive: boolean };
 type Account = { id: string; code: string; name: string; type: string; isActive: boolean };
 type Movement = { id: string; movementDate: string; movementType: string; quantity: number; unitCost: number; reference?: string | null; journalEntryId?: string | null; warehouseId?: string | null };
-type WarehouseBalance = { id: string; sku: string; name: string; unitOfMeasure: string; valuationMethod: string; quantityOnHand: number; fifoLayerQuantity?: number | null; averageCost: number; inventoryValue: number; valuationException: boolean };
+type WarehouseBalance = { id: string; sku: string; name: string; unitOfMeasure: string; valuationMethod: string; quantityOnHand: number; fifoLayerQuantity?: number | null; averageCost: number; inventoryValue: number; valuationException: boolean; unallocatedOpeningQuantity: number; openingBalanceAllocationException: boolean };
 type AccountingSettings = { grniAccountId: string; wipAccountId: string; adjustmentGainAccountId: string; adjustmentLossAccountId: string; purchasePriceVarianceAccountId: string };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
@@ -187,8 +187,8 @@ export default function InventoryPage() {
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3"><h2 className="font-semibold">Warehouse stock balances</h2>
           <select className="input max-w-sm" value={balanceWarehouseId} onChange={e=>setBalanceWarehouseId(e.target.value)}><option value="">Select warehouse</option>{warehouses.filter(w=>w.isActive).map(w=><option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select>
         </div>
-        <table className="table-base"><thead><tr><th>SKU / Item</th><th>On hand</th><th>Valuation</th><th>Inventory value</th><th>Control</th></tr></thead><tbody>
-          {warehouseBalances.filter(x=>x.quantityOnHand!==0||x.inventoryValue!==0).map(x=><tr key={x.id}><td><span className="font-mono text-xs">{x.sku}</span><div>{x.name}</div></td><td className="text-right">{fmt(x.quantityOnHand)} {x.unitOfMeasure}</td><td>{x.valuationMethod}</td><td className="text-right">{fmt(x.inventoryValue)}</td><td>{x.valuationException?<span className="text-amber-700">Layer/cost exception</span>:"Reconciled"}</td></tr>)}
+        <table className="table-base"><thead><tr><th>SKU / Item</th><th>On hand</th><th>Valuation</th><th>Inventory value</th><th>Unallocated opening</th><th>Control</th></tr></thead><tbody>
+          {warehouseBalances.filter(x=>x.quantityOnHand!==0||x.inventoryValue!==0).map(x=><tr key={x.id}><td><span className="font-mono text-xs">{x.sku}</span><div>{x.name}</div></td><td className="text-right">{fmt(x.quantityOnHand)} {x.unitOfMeasure}</td><td>{x.valuationMethod}</td><td className="text-right">{fmt(x.inventoryValue)}</td><td className="text-right">{fmt(x.unallocatedOpeningQuantity)}</td><td>{x.valuationException||x.openingBalanceAllocationException?<span className="text-amber-700">Reconciliation required</span>:"Reconciled"}</td></tr>)}
         </tbody></table>
         {!warehouseBalances.some(x=>x.quantityOnHand!==0||x.inventoryValue!==0)&&<p className="text-sm text-slate-500 py-3">No recorded stock in this warehouse.</p>}
       </section>
