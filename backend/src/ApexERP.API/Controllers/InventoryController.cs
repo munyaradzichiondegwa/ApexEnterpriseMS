@@ -165,6 +165,11 @@ namespace ApexERP.API.Controllers
                 .GroupBy(m => m.InventoryItemId)
                 .Select(g => new { ItemId = g.Key, Quantity = g.Sum(m => m.Quantity) })
                 .ToDictionaryAsync(x => x.ItemId, x => x.Quantity, ct);
+            var companyMovementBalances = await _db.InventoryMovements
+                .Where(m => m.CompanyId == CompanyId)
+                .GroupBy(m => m.InventoryItemId)
+                .Select(g => new { ItemId = g.Key, Quantity = g.Sum(m => m.Quantity) })
+                .ToDictionaryAsync(x => x.ItemId, x => x.Quantity, ct);
             var fifoValuations = await _db.InventoryCostLayers
                 .Where(l => l.CompanyId == CompanyId && l.WarehouseId == warehouseId && l.RemainingQuantity > 0)
                 .GroupBy(l => l.InventoryItemId)
@@ -186,11 +191,15 @@ namespace ApexERP.API.Controllers
                 var valuationException = item.ValuationMethod == ValuationMethod.FIFO
                     ? Math.Abs(quantity - layerQuantity) > 0.000001m
                     : quantity > 0m && item.AverageCost <= 0m;
+                var recordedCompanyQuantity = companyMovementBalances.TryGetValue(item.Id, out var recorded) ? recorded : 0m;
+                var unallocatedOpeningQuantity = item.QuantityOnHand - recordedCompanyQuantity;
                 return new
                 {
                     item.Id, item.Sku, item.Name, item.UnitOfMeasure, item.ValuationMethod,
                     QuantityOnHand = quantity, FifoLayerQuantity = item.ValuationMethod == ValuationMethod.FIFO ? layerQuantity : (decimal?)null,
-                    item.AverageCost, InventoryValue = value, ValuationException = valuationException
+                    item.AverageCost, InventoryValue = value, ValuationException = valuationException,
+                    UnallocatedOpeningQuantity = unallocatedOpeningQuantity,
+                    OpeningBalanceAllocationException = unallocatedOpeningQuantity < -0.000001m
                 };
             }));
         }
