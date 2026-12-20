@@ -1,7 +1,13 @@
 namespace ApexERP.Application.Services;
 
 public sealed record SourceScheduleBasis(Guid ApprovedPolicyRuleId, string Currency,
-    IReadOnlyList<string> SourceEvidenceReferences, string MeasurementBasis);
+    IReadOnlyList<string> SourceEvidenceReferences, string MeasurementBasis)
+{
+    // Captions match the executable schedule's closing balances; account IDs are
+    // explicitly approved with the register, never inferred from account names.
+    public IReadOnlyList<ScheduleLedgerMapping> LedgerMappings { get; init; } = Array.Empty<ScheduleLedgerMapping>();
+}
+public sealed record ScheduleLedgerMapping(string Caption, IReadOnlyList<Guid> AccountIds, bool CreditBalance);
 
 public sealed record EclAgeingBand(int FromDays, int ToDays, decimal LossRatePercent);
 public sealed record EclReceivable(string SourceId, string CustomerReference, int DaysPastDue, decimal Exposure);
