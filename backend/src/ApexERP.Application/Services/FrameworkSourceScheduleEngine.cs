@@ -1,11 +1,18 @@
 namespace ApexERP.Application.Services;
 
+public sealed record ScheduleMovementRateEvidence(
+    string Caption, DateTime EffectiveDate, decimal Amount, string SourceReference);
+
 public sealed record SourceScheduleBasis(Guid ApprovedPolicyRuleId, string Currency,
     IReadOnlyList<string> SourceEvidenceReferences, string MeasurementBasis)
 {
     // Captions match the executable schedule's closing balances; account IDs are
     // explicitly approved with the register, never inferred from account names.
     public IReadOnlyList<ScheduleLedgerMapping> LedgerMappings { get; init; } = Array.Empty<ScheduleLedgerMapping>();
+    // Every non-zero source movement must carry its own dated FX evidence for group translation.
+    // Opening balances use the opening-rate date; period movements use their evidenced transaction date.
+    public IReadOnlyList<ScheduleMovementRateEvidence> MovementRateEvidence { get; init; } =
+        Array.Empty<ScheduleMovementRateEvidence>();
 }
 public sealed record ScheduleLedgerMapping(string Caption, IReadOnlyList<Guid> AccountIds, bool CreditBalance);
 
