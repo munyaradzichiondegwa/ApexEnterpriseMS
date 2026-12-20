@@ -270,25 +270,38 @@ namespace ApexERP.Application.Services
                 var history = await _db.AssetRevaluations.Where(x => x.CompanyId == companyId &&
                     x.FixedAssetId == assetId).OrderBy(x => x.RevaluationDate).ThenBy(x => x.CreatedAt)
                     .ToListAsync(token);
-                var reserveBalance = history.Count == 0
-                    ? Math.Max(0m, asset.CumulativeRevaluationSurplus) : 0m;
+                var reserveBalance = history.Count == 0 ? asset.CumulativeRevaluationSurplus : 0m;
                 var pnlLossBalance = 0m;
-                foreach (var prior in history)
+                var historicalJournalIds = history.Where(x => x.JournalEntryId.HasValue)
+                    .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+                if (historicalJournalIds.Count > 0)
                 {
-                    if (prior.SurplusAmount >= 0m)
+                    var historicalJournals = await _db.JournalEntries.Include(x => x.Lines)
+                        .Where(x => x.CompanyId == companyId && historicalJournalIds.Contains(x.Id))
+                        .ToListAsync(token);
+                    var expenseAccountIds = (await _db.GlAccounts.Where(x => x.CompanyId == companyId &&
+                        x.Type == GlAccountType.Expense).Select(x => x.Id).ToListAsync(token)).ToHashSet();
+                    foreach (var historicalJournal in historicalJournals)
                     {
-                        var reversal = Math.Min(prior.SurplusAmount, pnlLossBalance);
-                        pnlLossBalance -= reversal;
-                        reserveBalance += prior.SurplusAmount - reversal;
-                    }
-                    else
-                    {
-                        var loss = -prior.SurplusAmount;
-                        var reserveUsed = Math.Min(loss, reserveBalance);
-                        reserveBalance -= reserveUsed;
-                        pnlLossBalance += loss - reserveUsed;
+                        reserveBalance += historicalJournal.Lines
+                            .Where(x => x.GlAccountId == category.RevaluationSurplusEquityAccountId.Value)
+                            .Sum(x => x.BaseCredit - x.BaseDebit);
+                        pnlLossBalance += historicalJournal.Lines
+                            .Where(x => expenseAccountIds.Contains(x.GlAccountId))
+                            .Sum(x => x.BaseDebit - x.BaseCredit);
                     }
                 }
+                // Legacy records without a journal can occur in migrated/imported asset registers.
+                reserveBalance += history.Where(x => !x.JournalEntryId.HasValue).Sum(x => x.SurplusAmount);
+                var legacyDeficit = Math.Max(0m, -reserveBalance);
+                if (legacyDeficit > 0m)
+                {
+                    // The former implementation could drive the OCI reserve below zero. Reclassify
+                    // that historical excess to P&L before applying the new revaluation movement.
+                    reserveBalance = 0m;
+                    pnlLossBalance += legacyDeficit;
+                }
+                pnlLossBalance = Math.Max(0m, pnlLossBalance);
 
                 var nbvBefore = asset.CurrentNbv;
                 var movement = fairValue - nbvBefore;
@@ -332,17 +345,22 @@ namespace ApexERP.Application.Services
                     else
                         lines.Add(new GlLineRequest(category.AssetAccountId, 0m, -movement, functionalCurrency, 1m, null, "Revaluation decrease"));
 
-                    if (ociIncrease > 0m)
-                        lines.Add(new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, 0m, ociIncrease,
-                            functionalCurrency, 1m, null, "Revaluation surplus (OCI)"));
+                    var reserveCredit = legacyDeficit + ociIncrease;
+                    if (reserveCredit > 0m)
+                        lines.Add(new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, 0m, reserveCredit,
+                            functionalCurrency, 1m, null, legacyDeficit > 0m
+                                ? "Reclassify historical negative revaluation reserve and record OCI surplus"
+                                : "Revaluation surplus (OCI)"));
                     if (ociDecrease > 0m)
                         lines.Add(new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, ociDecrease, 0m,
                             functionalCurrency, 1m, null, "Revaluation decrease against prior surplus (OCI)"));
-                    if (pnlLoss > 0m)
-                        lines.Add(new GlLineRequest(pnlAccountId!.Value, pnlLoss, 0m,
-                            functionalCurrency, 1m, null, "Revaluation loss recognised in profit or loss"));
-                    if (pnlLossReversal > 0m)
-                        lines.Add(new GlLineRequest(pnlAccountId!.Value, 0m, pnlLossReversal,
+
+                    var netExpense = legacyDeficit + pnlLoss - pnlLossReversal;
+                    if (netExpense > 0m)
+                        lines.Add(new GlLineRequest(pnlAccountId!.Value, netExpense, 0m,
+                            functionalCurrency, 1m, null, "Revaluation loss / correction recognised in profit or loss"));
+                    else if (netExpense < 0m)
+                        lines.Add(new GlLineRequest(pnlAccountId!.Value, 0m, -netExpense,
                             functionalCurrency, 1m, null, "Reversal of prior revaluation loss in profit or loss"));
 
                     journal = await _gl.PostAsync(companyId, revaluationDate, JournalSource.Assets,
