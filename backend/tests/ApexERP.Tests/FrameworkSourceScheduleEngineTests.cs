@@ -120,7 +120,18 @@ public sealed class FrameworkSourceScheduleEngineTests
                     80m, 25m, false, 0m, 20m, 0m),
                 new TaxTemporaryDifference("US", "IRS", "USD", "US taxable temporary difference",
                     40m, 21m, false, 0m, 8.4m, 0m)
-            });
+            })
+        {
+            DeferredTaxRollForwards = new[]
+            {
+                new DeferredTaxRollForward("ZW", "ZIMRA", "USD",
+                    15m, 5m, 0m, 0m, 20m,
+                    15m, 5m, 0m, 0m, 20m),
+                new DeferredTaxRollForward("US", "IRS", "USD",
+                    0m, 0m, 0m, 0m, 0m,
+                    8.4m, 0m, 0m, 0m, 8.4m)
+            }
+        };
 
         var result = FrameworkSourceScheduleEngine.CalculateTaxSchedule(input);
 
@@ -133,6 +144,14 @@ public sealed class FrameworkSourceScheduleEngineTests
         Assert.Equal(20m, result.DeferredTax.Single(x => x.Jurisdiction == "ZW").DeferredTaxLiability);
         Assert.Equal(8.4m, result.DeferredTax.Single(x => x.Jurisdiction == "US").DeferredTaxLiability);
         Assert.True(result.DeferredTaxEvidenceComplete);
+        var missingRollForward = input with { DeferredTaxRollForwards = Array.Empty<DeferredTaxRollForward>() };
+        Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(missingRollForward).DeferredTaxEvidenceComplete);
+        var mismatchedRollForward = input with
+        {
+            DeferredTaxRollForwards = input.DeferredTaxRollForwards.Select(x =>
+                x.Jurisdiction == "ZW" ? x with { ClosingDeferredTaxLiabilityReported = 19m } : x).ToArray()
+        };
+        Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(mismatchedRollForward).DeferredTaxEvidenceComplete);
         Assert.Equal(basis.SourceEvidenceReferences, result.SourceEvidenceReferences);
         var mismatch = input with { CurrentTax = input.CurrentTax with { ClosingPayableReported = 150m } };
         Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(mismatch).CurrentTaxReconciled);
