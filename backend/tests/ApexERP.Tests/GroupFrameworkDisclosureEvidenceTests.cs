@@ -182,6 +182,37 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         Assert.Equal(1, Resolve(notes, "US-GAAP-820-850-FAIRVALUE-RELATEDPARTY", controlled).Count);
     }
 
+
+    [Fact]
+    public void Controlled_schedule_movements_require_complete_explicit_GL_mappings_and_signs()
+    {
+        var basis = new SourceScheduleBasis(Guid.NewGuid(), "USD", new[] { "source-evidence" }, "Approved measurement")
+        {
+            MovementLedgerMappings = new[]
+            {
+                new ScheduleMovementLedgerMapping("Opening lease liability", new[] { Guid.NewGuid() }, true, 1),
+                new ScheduleMovementLedgerMapping("Lease liability payments", new[] { Guid.NewGuid() }, true, -1),
+                new ScheduleMovementLedgerMapping("Opening right-of-use asset", new[] { Guid.NewGuid() }, false, 1),
+                new ScheduleMovementLedgerMapping("Right-of-use asset depreciation", new[] { Guid.NewGuid() }, true, 1)
+            }
+        };
+        var lease = new LeaseScheduleInput(basis,
+            new LeaseLiabilityMovement(100m, 0m, 0m, 0m, 0m, 10m, 0m, 90m),
+            new LeaseRightOfUseMovement(100m, 0m, 0m, 10m, 0m, 0m, 90m),
+            new[] { new LeaseMaturityBucket("year 1", 10m) });
+        var payload = System.Text.Json.JsonSerializer.SerializeToElement(lease,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        var validator = typeof(GroupFinancialStatementPackService).GetMethod(
+            "RequireScheduleMovementLedgerMappings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(validator);
+
+        validator!.Invoke(null, new object[] { "leases", payload, basis });
+        var missing = basis with { MovementLedgerMappings = Array.Empty<ScheduleMovementLedgerMapping>() };
+        var error = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+            validator.Invoke(null, new object[] { "leases", payload, missing }));
+        Assert.IsType<InvalidOperationException>(error.InnerException);
+    }
+
     private static (int Count, string Status) Resolve(NotesToFinancialStatementsResult notes, string code,
         IReadOnlyList<GroupSourceScheduleEvidence>? controlledSchedules = null)
     {
