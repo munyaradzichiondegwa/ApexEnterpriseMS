@@ -39,7 +39,11 @@ public sealed record LeaseLiabilityMovement(decimal Opening, decimal Additions, 
     decimal Remeasurements, decimal ForeignExchangeMovement, decimal Payments, decimal Derecognitions,
     decimal ClosingReported);
 public sealed record LeaseRightOfUseMovement(decimal Opening, decimal Additions, decimal Remeasurements,
-    decimal Depreciation, decimal Impairment, decimal Disposals, decimal ClosingReported);
+    decimal Depreciation, decimal Impairment, decimal Disposals, decimal ClosingReported)
+{
+    // ROU assets also require a separately evidenced functional-currency movement.
+    public decimal ForeignExchangeMovement { get; init; }
+}
 public sealed record LeaseMaturityBucket(string Period, decimal UndiscountedPayments);
 public sealed record LeaseScheduleInput(SourceScheduleBasis Basis, LeaseLiabilityMovement Liability,
     LeaseRightOfUseMovement RightOfUseAsset, IReadOnlyList<LeaseMaturityBucket> Maturities);
@@ -191,7 +195,8 @@ public static class FrameworkSourceScheduleEngine
             throw new InvalidOperationException("Lease roll-forward amounts and contractual maturity cash flows must be non-negative; use signed movement fields for credits or FX gains.");
         var liability = l.Opening + l.Additions + l.InterestAccretion + l.Remeasurements +
             l.ForeignExchangeMovement - l.Payments - l.Derecognitions;
-        var rou = r.Opening + r.Additions + r.Remeasurements - r.Depreciation - r.Impairment - r.Disposals;
+        var rou = r.Opening + r.Additions + r.Remeasurements + r.ForeignExchangeMovement -
+            r.Depreciation - r.Impairment - r.Disposals;
         if (liability < 0m || rou < 0m)
             throw new InvalidOperationException("Lease liability and right-of-use carrying amounts cannot be negative.");
         var liabilityDifference = Math.Round(liability - l.ClosingReported, 2, MidpointRounding.ToEven);
