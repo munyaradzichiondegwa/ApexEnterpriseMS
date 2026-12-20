@@ -4,7 +4,7 @@
 - Company-scoped source register persistence and API for leases, income tax, employee benefits and fair value.
 - Draft, review, approval and publication require distinct actors; published periods cannot overlap for the same policy and kind.
 - Published policy, period, source and ledger references are checked at execution. Group access uses the existing descendant and tenant boundary checks.
-- Group notes retain source schedules and translate closing balances at evidenced closing rates before eliminations. Movement translation and consolidation adjustments are not represented as complete.
+- Group notes retain source schedules and reconcile closing balances to explicitly mapped company GL accounts. Closing stocks use evidenced closing rates; every non-zero opening balance and period movement now requires amount-matched source evidence and a dated opening/transaction FX rate before translation. Movement translation is therefore executable only where the register supplies complete dated evidence; consolidation adjustment/elimination of schedule movements remains a separate group-accountant acceptance gate.
 - Unit tests cover schedule execution and mismatched company, policy, period and status.
 
 ## Required before release
