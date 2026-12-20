@@ -155,7 +155,7 @@ namespace ApexERP.Application.Services
     public record ProjectCloseoutReadiness(
         Guid ProjectId, string ProjectNo, DateTime ProposedCloseoutDate, bool ReadyToClose,
         int OpenTaskCount, int UnapprovedTimesheetCount, int OpenWorkOrderCount,
-        int OutstandingApInvoiceCount, decimal OutstandingApAmount,
+        int OpenPurchaseOrderCount, int OutstandingApInvoiceCount, decimal OutstandingApAmount,
         decimal OutstandingCommitmentAmount, decimal ProjectWipBalance,
         IReadOnlyList<string> Exceptions);
 
@@ -453,8 +453,13 @@ namespace ApexERP.Application.Services
             if (apInvoices.Count > 0)
                 exceptions.Add($"{apInvoices.Count} project AP invoice(s) retain an outstanding balance of {outstandingApAmount:N2}.");
 
-            var purchaseOrderIds = await _db.PurchaseOrders.Where(p =>
-                p.CompanyId == companyId && p.ProjectId == projectId).Select(p => p.Id).ToArrayAsync(ct);
+            var projectPurchaseOrders = await _db.PurchaseOrders.Where(p =>
+                p.CompanyId == companyId && p.ProjectId == projectId).ToListAsync(ct);
+            var openPurchaseOrderCount = projectPurchaseOrders.Count(p =>
+                p.Status != PurchaseOrderStatus.Fulfilled && p.Status != PurchaseOrderStatus.Cancelled);
+            if (openPurchaseOrderCount > 0)
+                exceptions.Add($"{openPurchaseOrderCount} project purchase order(s) remain open or partially received.");
+            var purchaseOrderIds = projectPurchaseOrders.Select(p => p.Id).ToArray();
             var commitments = purchaseOrderIds.Length == 0 ? new List<Commitment>() :
                 await _db.Commitments.Where(c => c.CompanyId == companyId &&
                     purchaseOrderIds.Contains(c.PurchaseOrderId) && c.Status == CommitmentStatus.Active)
@@ -490,7 +495,8 @@ namespace ApexERP.Application.Services
                 .OrderBy(x => x, StringComparer.Ordinal).ToArray();
             return new ProjectCloseoutReadiness(project.Id, project.ProjectNo, proposedCloseoutDate.Date,
                 orderedExceptions.Length == 0, openTaskCount, unapprovedTimesheetCount, openWorkOrderCount,
-                apInvoices.Count, outstandingApAmount, outstandingCommitmentAmount, wipBalance, orderedExceptions);
+                openPurchaseOrderCount, apInvoices.Count, outstandingApAmount, outstandingCommitmentAmount,
+                wipBalance, orderedExceptions);
         }
 
         /// <summary>
