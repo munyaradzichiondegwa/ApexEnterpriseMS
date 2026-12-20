@@ -8,7 +8,7 @@ type Project = { id:string; projectNo:string; name:string; managerId:string; sta
 type Task = { id:string; projectId:string; name:string; assignedTo?:string|null; dueDate?:string|null; isComplete:boolean; budgetedHours:number };
 type Timesheet = { id:string; employeeId:string; projectId:string; taskId?:string|null; date:string; hours:number; billRate?:number|null; description?:string|null; isApproved:boolean; approvedBy?:string|null };
 type Budget = { budget:number; actual:number; variancePct:number };
-type Closeout = { projectId:string; proposedCloseoutDate:string; readyToClose:boolean; openTaskCount:number; unapprovedTimesheetCount:number; openWorkOrderCount:number; openPurchaseOrderCount:number; outstandingApInvoiceCount:number; outstandingApAmount:number; outstandingCommitmentAmount:number; projectWipBalance:number; exceptions:string[] };
+type Closeout = { projectId:string; proposedCloseoutDate:string; readyToClose:boolean; openTaskCount:number; unapprovedTimesheetCount:number; unallocatedApprovedTimesheetCount:number; openWorkOrderCount:number; openPurchaseOrderCount:number; outstandingApInvoiceCount:number; outstandingApAmount:number; outstandingCommitmentAmount:number; projectWipBalance:number; exceptions:string[] };
 const today=()=>new Date().toISOString().slice(0,10);
 const fmt=(n:number)=>Number(n??0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 
@@ -118,6 +118,7 @@ export default function ProjectsPage(){
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div><div className="text-xs text-slate-500">Open tasks</div><div className="text-xl font-semibold">{closeout.openTaskCount}</div></div>
             <div><div className="text-xs text-slate-500">Unapproved timesheets</div><div className="text-xl font-semibold">{closeout.unapprovedTimesheetCount}</div></div>
+            <div><div className="text-xs text-slate-500">Approved timesheets without posted cost</div><div className="text-xl font-semibold">{closeout.unallocatedApprovedTimesheetCount}</div></div>
             <div><div className="text-xs text-slate-500">Open work orders / POs</div><div className="text-xl font-semibold">{closeout.openWorkOrderCount} / {closeout.openPurchaseOrderCount}</div></div>
             <div><div className="text-xs text-slate-500">Outstanding AP</div><div className="text-xl font-semibold">{fmt(closeout.outstandingApAmount)}</div></div>
             <div><div className="text-xs text-slate-500">Outstanding commitments</div><div className="text-xl font-semibold">{fmt(closeout.outstandingCommitmentAmount)}</div></div>
