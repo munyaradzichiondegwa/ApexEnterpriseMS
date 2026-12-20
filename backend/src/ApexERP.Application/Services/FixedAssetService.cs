@@ -20,7 +20,8 @@ namespace ApexERP.Application.Services
 
         public Task<FixedAsset> RegisterAssetAsync(Guid companyId, string assetNo, string name, Guid categoryId,
             DateTime acquisitionDate, decimal acquisitionCost, DepreciationMethod method, int usefulLifeMonths,
-            decimal residualValue, Guid? costCentreId, CancellationToken ct = default)
+            decimal residualValue, Guid? costCentreId, CancellationToken ct = default,
+            Guid? parentAssetId = null, string? assetTagValue = null)
         {
             if (string.IsNullOrWhiteSpace(assetNo) || string.IsNullOrWhiteSpace(name))
                 throw new InvalidOperationException("An asset number and name are required.");
@@ -39,6 +40,20 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The cost centre does not belong to this company.");
                 if (await _db.FixedAssets.AnyAsync(a => a.CompanyId == companyId && a.AssetNo == assetNo.Trim(), token))
                     throw new InvalidOperationException("The asset number already exists in this company.");
+                if (parentAssetId == Guid.Empty)
+                    throw new InvalidOperationException("A component parent asset identifier must be valid.");
+                if (parentAssetId.HasValue)
+                {
+                    var parent = await _db.FixedAssets.FirstOrDefaultAsync(a =>
+                        a.Id == parentAssetId.Value && a.CompanyId == companyId && a.Status == AssetStatus.Active, token)
+                        ?? throw new InvalidOperationException("The component parent must be an active fixed asset in this company.");
+                    if (acquisitionDate.Date < parent.AcquisitionDate.Date)
+                        throw new InvalidOperationException("A component acquisition date cannot precede its parent asset.");
+                }
+                var assetTag = string.IsNullOrWhiteSpace(assetTagValue) ? null : assetTagValue.Trim();
+                if (assetTag != null && await _db.FixedAssets.AnyAsync(a =>
+                    a.CompanyId == companyId && a.AssetTagValue == assetTag, token))
+                    throw new InvalidOperationException("The physical asset tag is already assigned to another asset in this company.");
 
                 var asset = new FixedAsset
                 {
@@ -54,7 +69,9 @@ namespace ApexERP.Application.Services
                     AccumulatedDepreciation = 0m,
                     CurrentNbv = acquisitionCost,
                     Status = AssetStatus.Active,
-                    CostCentreId = costCentreId
+                    CostCentreId = costCentreId,
+                    ParentAssetId = parentAssetId,
+                    AssetTagValue = assetTag
                 };
                 _db.FixedAssets.Add(asset);
                 await _db.SaveChangesAsync(token);
@@ -172,6 +189,9 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Asset not found.");
                 if (asset.Status != AssetStatus.Active)
                     throw new InvalidOperationException("Asset is already disposed.");
+                if (await _db.FixedAssets.AnyAsync(a => a.CompanyId == companyId &&
+                    a.ParentAssetId == assetId && a.Status == AssetStatus.Active, token))
+                    throw new InvalidOperationException("Dispose or reassign all active component assets before disposing their parent asset.");
                 if (disposalDate.Date < asset.AcquisitionDate.Date)
                     throw new InvalidOperationException("The disposal date cannot precede the acquisition date.");
 
