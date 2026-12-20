@@ -246,6 +246,12 @@ namespace ApexERP.Infrastructure.Data
                 .HasForeignKey(x => x.PredecessorTaskId)
                 .OnDelete(DeleteBehavior.Restrict);
 
+            modelBuilder.Entity<WorkOrder>()
+                .HasOne<Warehouse>()
+                .WithMany()
+                .HasForeignKey(x => x.WarehouseId)
+                .OnDelete(DeleteBehavior.Restrict);
+
             // Customer organisation (tenant) owns one or more legal entities (companies).
             // Restrict delete so tenant removal cannot cascade into accounting records.
             modelBuilder.Entity<CustomerOrganisation>()
