@@ -91,6 +91,45 @@ namespace ApexERP.API.Controllers
         [HttpGet("warehouses")]
         public async Task<IActionResult> GetWarehouses() => Ok(await _db.Warehouses.Where(w => w.CompanyId == CompanyId).ToListAsync());
 
+        [HttpGet("warehouses/{warehouseId}/balances")]
+        public async Task<IActionResult> GetWarehouseBalances(Guid warehouseId, CancellationToken ct)
+        {
+            if (!await _db.Warehouses.AnyAsync(w =>
+                w.Id == warehouseId && w.CompanyId == CompanyId && w.IsActive, ct))
+                return NotFound();
+
+            var items = await _db.InventoryItems
+                .Where(i => i.CompanyId == CompanyId && i.IsActive)
+                .Select(i => new { i.Id, i.Sku, i.Name, i.UnitOfMeasure, i.ValuationMethod })
+                .ToListAsync(ct);
+            var movements = await _db.InventoryMovements
+                .Where(m => m.CompanyId == CompanyId && m.WarehouseId == warehouseId)
+                .Select(m => new { m.InventoryItemId, m.Quantity, m.UnitCost })
+                .ToListAsync(ct);
+            var byItem = movements.GroupBy(m => m.InventoryItemId).ToDictionary(
+                g => g.Key,
+                g => new
+                {
+                    Quantity = g.Sum(m => m.Quantity),
+                    Value = g.Sum(m => m.Quantity * m.UnitCost)
+                });
+
+            return Ok(items.Select(item =>
+            {
+                var balance = byItem.GetValueOrDefault(item.Id);
+                var quantity = balance?.Quantity ?? 0m;
+                var value = balance?.Value ?? 0m;
+                return new
+                {
+                    item.Id, item.Sku, item.Name, item.UnitOfMeasure, item.ValuationMethod,
+                    QuantityOnHand = quantity,
+                    InventoryValue = Math.Round(value, 6),
+                    AverageUnitCost = quantity > 0m ? Math.Round(value / quantity, 6) : 0m,
+                    HasNegativeBalance = quantity < 0m || value < 0m
+                };
+            }).OrderBy(x => x.Sku).ToList());
+        }
+
         [HttpPost("warehouses")]
         public async Task<IActionResult> CreateWarehouse([FromBody] Warehouse w, CancellationToken ct)
         {
