@@ -532,12 +532,25 @@ public sealed class GroupFinancialStatementPackService
         {
             if (input == null) throw new InvalidOperationException("Tax schedule payload is invalid.");
             var x = input.CurrentTax;
-            return new[]
+            var currentTaxMovements = new[]
             {
                 ("Opening current tax payable", x.OpeningPayable), ("Current tax expense movement", x.CurrentTaxExpense),
                 ("Prior period tax adjustment", x.PriorPeriodAdjustment), ("Current tax paid", x.TaxPaid),
                 ("Current tax withholding credits", x.WithholdingCredits)
             };
+            var deferredTaxMovements = (input.DeferredTaxRollForwards ?? Array.Empty<DeferredTaxRollForward>())
+                .SelectMany(row => new[]
+                {
+                    ($"Opening deferred tax asset {row.Jurisdiction}/{row.TaxAuthority}", row.OpeningDeferredTaxAsset),
+                    ($"Deferred tax asset originations {row.Jurisdiction}/{row.TaxAuthority}", row.AssetOriginations),
+                    ($"Deferred tax asset reversals {row.Jurisdiction}/{row.TaxAuthority}", row.AssetReversals),
+                    ($"Deferred tax asset foreign exchange movement {row.Jurisdiction}/{row.TaxAuthority}", row.AssetForeignExchangeMovement),
+                    ($"Opening deferred tax liability {row.Jurisdiction}/{row.TaxAuthority}", row.OpeningDeferredTaxLiability),
+                    ($"Deferred tax liability originations {row.Jurisdiction}/{row.TaxAuthority}", row.LiabilityOriginations),
+                    ($"Deferred tax liability reversals {row.Jurisdiction}/{row.TaxAuthority}", row.LiabilityReversals),
+                    ($"Deferred tax liability foreign exchange movement {row.Jurisdiction}/{row.TaxAuthority}", row.LiabilityForeignExchangeMovement)
+                });
+            return currentTaxMovements.Concat(deferredTaxMovements).ToArray();
         }
         static IReadOnlyList<(string Caption, decimal Amount)> ActuarialMovements(ActuarialScheduleInput? input)
         {
