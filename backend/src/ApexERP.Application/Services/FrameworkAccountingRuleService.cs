@@ -1074,13 +1074,22 @@ public sealed partial class FrameworkAccountingRuleService
         return await ChangeGroupPolicyDifferenceCaseAsync(rootCompanyId, caseId, resolverId, "Approved", "Resolved",
             item => item with { Status = "Resolved", ResolvedBy = resolverId,
                 ResolvedAt = DateTime.UtcNow, ResolutionEvidence = evidence },
-            "GroupPolicyDifference.Resolved", ct);
+            "GroupPolicyDifference.Resolved", ct,
+            async (current, token) =>
+            {
+                var latest = await GetGroupPolicyConsistencyAsync(rootCompanyId, current.JurisdictionCode,
+                    current.FrameworkCode, current.AsOfDate, token);
+                var latestTopic = latest.Topics.SingleOrDefault(x => x.TopicCode == current.TopicCode);
+                if (latestTopic == null || !latestTopic.Consistent)
+                    throw new InvalidOperationException("The underlying entity policies changed before case closure; the topic must be consistently resolved before this case can close.");
+            });
     }
 
     private async Task<GroupPolicyDifferenceCase> ChangeGroupPolicyDifferenceCaseAsync(
         Guid rootCompanyId, Guid caseId, Guid actorId, string expectedStatus, string nextStatus,
         Func<GroupPolicyDifferenceCase, GroupPolicyDifferenceCase> change, string auditEvent,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<GroupPolicyDifferenceCase, CancellationToken, Task>? validateBeforeCommit = null)
     {
         if (rootCompanyId == Guid.Empty || caseId == Guid.Empty || actorId == Guid.Empty)
             throw new InvalidOperationException("A root company, case and actor are required.");
@@ -1093,6 +1102,8 @@ public sealed partial class FrameworkAccountingRuleService
                 ?? throw new InvalidOperationException("Group policy-difference case not found in the root company scope.");
             var item = JsonSerializer.Deserialize<GroupPolicyDifferenceCase>(setting.Value, JsonOptions)
                 ?? throw new InvalidOperationException("Group policy-difference case data is invalid.");
+            if (validateBeforeCommit != null)
+                await validateBeforeCommit(item, token);
             if (item.Status != expectedStatus)
                 throw new InvalidOperationException($"Only a {expectedStatus} case can move to {nextStatus}.");
             if (actorId == item.CreatedBy ||
