@@ -87,7 +87,8 @@ namespace ApexERP.API.Controllers
                         EligibleForNewOrders = qualified
                     },
                     PurchaseOrderCount = vendorOrders.Count,
-                    PurchaseOrderValueByCurrency = vendorOrders.GroupBy(x => x.Currency ?? "UNSPECIFIED")\n                        .Select(group => new { Currency = group.Key, Amount = group.Sum(x => x.Total) }).ToList(),
+                    PurchaseOrderValueByCurrency = vendorOrders.GroupBy(x => x.Currency ?? "UNSPECIFIED")
+                        .Select(group => new { Currency = group.Key, Amount = group.Sum(x => x.Total) }).ToList(),
                     OrderedQuantity = orderedQuantity,
                     ReceivedQuantity = receivedQuantity,
                     OutstandingQuantity = Math.Max(0m, orderedQuantity - receivedQuantity),
