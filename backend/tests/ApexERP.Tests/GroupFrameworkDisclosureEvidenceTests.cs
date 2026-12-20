@@ -222,6 +222,56 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         Assert.IsType<InvalidOperationException>(unlinkedError.InnerException);
     }
 
+
+    [Fact]
+    public void Tax_actuarial_and_fair_value_source_movements_are_exposed_for_individual_FX_and_GL_reconciliation()
+    {
+        var basis = new SourceScheduleBasis(Guid.NewGuid(), "USD", new[] { "schedule-source" }, "Approved measurement");
+        var schedules = new (string Kind, object Payload)[]
+        {
+            ("income-tax", new TaxScheduleInput(basis, 1000m, 100m, 50m, 200m, 40m, 10m, 25m, 12.5m,
+                new CurrentTaxRollForward(40m, 207.5m, 0m, 100m, 10m, 137.5m),
+                Array.Empty<TaxTemporaryDifference>())),
+            ("employee-benefits", new ActuarialScheduleInput(basis, "Independent Actuary", "ACT-2026-001",
+                new DateTime(2026, 12, 31),
+                new ActuarialObligationMovement(1000m, 100m, 40m, 50m, 20m, 10m, 30m, 0m, 1170m),
+                new PlanAssetMovement(800m, 50m, 10m, 40m, 20m, 5m, 30m, 0m, 885m),
+                new[] { new ActuarialSensitivity("Discount rate", 1170m, 1100m, 1250m, "ACT-2026-001-SENS") })),
+            ("fair-value", new FairValueScheduleInput(basis,
+                new[] { new FairValueMeasurement("FV-3", "Unlisted investment", 20m, "USD", 3,
+                    "Discounted cash flow", "Unobservable growth and discount assumptions", false, "VALUATION-2026-12-31") },
+                new LevelThreeMovement(15m, 2m, 1m, 5m, 0m, 3m, 0m, 0m, 0m, 20m)))
+        };
+        var resolver = typeof(GroupFinancialStatementPackService).GetMethod(
+            "ResolveScheduleMovementAmounts", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(resolver);
+
+        var taxPayload = System.Text.Json.JsonSerializer.SerializeToElement(schedules[0].Payload,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        var tax = Assert.IsAssignableFrom<IReadOnlyList<(string Caption, decimal Amount)>>(
+            resolver!.Invoke(null, new object[] { schedules[0].Kind, taxPayload }));
+        Assert.Contains(tax, x => x.Caption == "Opening current tax payable" && x.Amount == 40m);
+        Assert.Contains(tax, x => x.Caption == "Current tax expense movement" && x.Amount == 207.5m);
+        Assert.Contains(tax, x => x.Caption == "Current tax paid" && x.Amount == 100m);
+
+        var actuarialPayload = System.Text.Json.JsonSerializer.SerializeToElement(schedules[1].Payload,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        var actuarial = Assert.IsAssignableFrom<IReadOnlyList<(string Caption, decimal Amount)>>(
+            resolver.Invoke(null, new object[] { schedules[1].Kind, actuarialPayload }));
+        Assert.Contains(actuarial, x => x.Caption == "Opening defined benefit obligation" && x.Amount == 1000m);
+        Assert.Contains(actuarial, x => x.Caption == "Current service cost" && x.Amount == 100m);
+        Assert.Contains(actuarial, x => x.Caption == "Opening plan assets" && x.Amount == 800m);
+        Assert.Contains(actuarial, x => x.Caption == "Employer plan contributions" && x.Amount == 50m);
+
+        var fairValuePayload = System.Text.Json.JsonSerializer.SerializeToElement(schedules[2].Payload,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        var fairValue = Assert.IsAssignableFrom<IReadOnlyList<(string Caption, decimal Amount)>>(
+            resolver.Invoke(null, new object[] { schedules[2].Kind, fairValuePayload }));
+        Assert.Contains(fairValue, x => x.Caption == "Opening Level 3 fair value" && x.Amount == 15m);
+        Assert.Contains(fairValue, x => x.Caption == "Level 3 gains in profit or loss" && x.Amount == 2m);
+        Assert.Contains(fairValue, x => x.Caption == "Level 3 purchases" && x.Amount == 5m);
+    }
+
     private static (int Count, string Status) Resolve(NotesToFinancialStatementsResult notes, string code,
         IReadOnlyList<GroupSourceScheduleEvidence>? controlledSchedules = null)
     {
