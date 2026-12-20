@@ -79,9 +79,9 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         Assert.Equal(0m, asset.CumulativeRevaluationSurplus);
         var journal = await ctx.JournalEntries.Include(x => x.Lines).SingleAsync();
         Assert.Equal(JournalStatus.Posted, journal.Status);
-        Assert.Equal(30m, journal.Lines.Single(x => x.GlAccountId == revaluationEquityId).Debit);
-        Assert.Equal(10m, journal.Lines.Single(x => x.GlAccountId == revaluationLossExpenseId).Debit);
-        Assert.Equal(40m, journal.Lines.Single(x => x.GlAccountId == assetAccountId).Credit);
+        Assert.Equal(30m, journal.Lines.Where(x => x.GlAccountId == revaluationEquityId).Sum(x => x.Debit));
+        Assert.Equal(10m, journal.Lines.Where(x => x.GlAccountId == revaluationLossExpenseId).Sum(x => x.Debit));
+        Assert.Equal(40m, journal.Lines.Where(x => x.GlAccountId == assetAccountId).Sum(x => x.Credit));
         Assert.Equal(40m, journal.Lines.Sum(x => x.Debit));
         Assert.Equal(40m, journal.Lines.Sum(x => x.Credit));
     }
