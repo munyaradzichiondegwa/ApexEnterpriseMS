@@ -327,7 +327,7 @@ namespace ApexERP.Application.Services
                 }
 
                 Guid? pnlAccountId = null;
-                if (pnlLoss > 0m || pnlLossReversal > 0m)
+                if (legacyDeficit > 0m || pnlLoss > 0m || pnlLossReversal > 0m)
                 {
                     var configured = await _db.CompanySettings.Where(x => x.CompanyId == companyId &&
                         x.Key == "fixed-assets.revaluationLossExpenseAccountId")
