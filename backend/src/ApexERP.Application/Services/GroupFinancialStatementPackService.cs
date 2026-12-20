@@ -388,9 +388,10 @@ public sealed class GroupFinancialStatementPackService
     {
         var required = ResolveScheduleMovementAmounts(kind, payload).Where(x => x.Amount != 0m).ToArray();
         var mappings = basis.MovementLedgerMappings ?? Array.Empty<ScheduleMovementLedgerMapping>();
-        if (required.Length != mappings.Count ||
+        if (mappings.Any(mapping => mapping is null || string.IsNullOrWhiteSpace(mapping.Caption)) ||
+            required.Length != mappings.Count ||
             required.Any(item => mappings.Count(mapping =>
-                mapping.Caption == item.Caption && mapping.AccountIds != null &&
+                mapping is not null && mapping.Caption == item.Caption && mapping.AccountIds != null &&
                 mapping.AccountIds.Count > 0 && mapping.AccountIds.All(id => id != Guid.Empty) &&
                 mapping.AccountIds.Distinct().Count() == mapping.AccountIds.Count &&
                 mapping.LedgerSign is -1 or 1) != 1) ||
@@ -439,9 +440,10 @@ public sealed class GroupFinancialStatementPackService
         var movementAmounts = ResolveScheduleMovementAmounts(kind, payload);
         var evidence = basis.MovementRateEvidence ?? Array.Empty<ScheduleMovementRateEvidence>();
         var required = movementAmounts.Where(x => x.Amount != 0m).ToArray();
-        if (required.Length != evidence.Count ||
+        if (evidence.Any(row => row is null || string.IsNullOrWhiteSpace(row.Caption)) ||
+            required.Length != evidence.Count ||
             required.Any(item => evidence.Count(row =>
-                row.Caption.Equals(item.Caption, StringComparison.Ordinal) &&
+                row is not null && row.Caption.Equals(item.Caption, StringComparison.Ordinal) &&
                 row.Amount == item.Amount &&
                 !string.IsNullOrWhiteSpace(row.SourceReference) &&
                 basis.SourceEvidenceReferences.Contains(row.SourceReference, StringComparer.Ordinal) &&
