@@ -1233,28 +1233,34 @@ namespace ApexERP.Application.Services
                     .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active && a.AssetTagValue != null)
                     .ToListAsync(token);
 
+                var existingScans = batch.Scans.ToList();
+                var missingScans = new List<AssetVerificationScan>();
                 foreach (var asset in allTaggedAssets.Where(a => !scannedAssetIds.Contains(a.Id)))
                 {
-                    batch.Scans.Add(new AssetVerificationScan
+                    var missingScan = new AssetVerificationScan
                     {
                         AssetVerificationBatchId = batch.Id,
                         FixedAssetId = asset.Id,
                         ScannedTagValue = asset.AssetTagValue!,
                         Result = AssetVerificationResult.Missing
-                    });
+                    };
+                    _db.AssetVerificationScans.Add(missingScan);
+                    missingScans.Add(missingScan);
                 }
 
-                // The batch is append-only under the tenant security policy. Persist the
-                // final scan population, then record completion as an immutable audit event
-                // rather than updating the batch row.
+                // The batch is append-only under the tenant security policy. Insert child scans
+                // directly (without mutating the tracked parent collection), then record
+                // completion as an immutable audit event rather than updating the batch row.
                 await _db.SaveChangesAsync(token);
+                var finalScans = existingScans.Concat(missingScans).ToList();
                 new AuditService(_db).Record(companyId, completedBy, "AssetVerificationBatch.Completed",
                     "FixedAssets", nameof(AssetVerificationBatch), batch.Id,
                     before: new { IsComplete = false },
-                    after: new { IsComplete = true, ScanCount = batch.Scans.Count,
-                        MissingCount = batch.Scans.Count(s => s.Result == AssetVerificationResult.Missing),
-                        UnregisteredCount = batch.Scans.Count(s => s.Result == AssetVerificationResult.Unregistered) });
+                    after: new { IsComplete = true, ScanCount = finalScans.Count,
+                        MissingCount = finalScans.Count(s => s.Result == AssetVerificationResult.Missing),
+                        UnregisteredCount = finalScans.Count(s => s.Result == AssetVerificationResult.Unregistered) });
                 await _db.SaveChangesAsync(token);
+                batch.Scans = finalScans;
                 batch.IsComplete = true;
                 return batch;
             }, ct);
