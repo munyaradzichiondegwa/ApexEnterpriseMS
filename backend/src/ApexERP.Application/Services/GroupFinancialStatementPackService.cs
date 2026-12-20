@@ -269,16 +269,7 @@ public sealed class GroupFinancialStatementPackService
                         var population = await _notes.GetReceivableCreditLossPopulationAsync(entity.CompanyId, policy.RuleId, end, ct);
                         FrameworkCreditLossModel.RequirePostedPopulationMatch(input.Exposures, population.Exposures);
                     }
-                    var payloadOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-                    var basis = d.Kind switch
-                    {
-                        "credit-loss" => d.Payload.Deserialize<CreditLossRegisterInput>(payloadOptions)?.Basis,
-                        "leases" => d.Payload.Deserialize<LeaseScheduleInput>(payloadOptions)?.Basis,
-                        "income-tax" => d.Payload.Deserialize<TaxScheduleInput>(payloadOptions)?.Basis,
-                        "employee-benefits" => d.Payload.Deserialize<ActuarialScheduleInput>(payloadOptions)?.Basis,
-                        "fair-value" => d.Payload.Deserialize<FairValueScheduleInput>(payloadOptions)?.Basis,
-                        _ => throw new InvalidOperationException($"Unsupported source register kind '{d.Kind}'.")
-                    };
+                    var basis = ResolveSourceScheduleBasis(d.Kind, d.Payload);
                     if (basis == null) throw new InvalidOperationException("Source schedule basis missing.");
                     if (!basis.Currency.Equals(entity.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException("Source register currency differs from entity functional currency.");
@@ -352,6 +343,20 @@ public sealed class GroupFinancialStatementPackService
             ConsolidationDisclosures = notes.ConsolidationDisclosures.Concat(new[] {
                 "Controlled source schedules retain entity evidence. Closing balances are translated before consolidation eliminations; movement translation and independent note review remain required."
             }).ToArray() };
+    }
+
+    internal static SourceScheduleBasis? ResolveSourceScheduleBasis(string kind, JsonElement payload)
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        return kind switch
+        {
+            "credit-loss" => payload.Deserialize<CreditLossRegisterInput>(options)?.Basis,
+            "leases" => payload.Deserialize<LeaseScheduleInput>(options)?.Basis,
+            "income-tax" => payload.Deserialize<TaxScheduleInput>(options)?.Basis,
+            "employee-benefits" => payload.Deserialize<ActuarialScheduleInput>(options)?.Basis,
+            "fair-value" => payload.Deserialize<FairValueScheduleInput>(options)?.Basis,
+            _ => throw new InvalidOperationException($"Unsupported source register kind '{kind}'.")
+        };
     }
 
     private async Task RequireScheduleLedgerBalancesAsync(Guid company, DateTime end, SourceScheduleBasis basis,
