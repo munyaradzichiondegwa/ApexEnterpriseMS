@@ -104,7 +104,8 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         var basis = new SourceScheduleBasis(Guid.NewGuid(), "USD", new[] { "source-evidence" }, "Approved measurement");
         var lease = new LeaseScheduleInput(basis,
             new LeaseLiabilityMovement(100m, 20m, 5m, 0m, 0m, 10m, 0m, 115m),
-            new LeaseRightOfUseMovement(90m, 20m, 0m, 10m, 0m, 0m, 100m),
+            new LeaseRightOfUseMovement(90m, 20m, 0m, 10m, 0m, 0m, 102m)
+                { ForeignExchangeMovement = 2m },
             new[] { new LeaseMaturityBucket("year 1", 10m) });
         var payload = System.Text.Json.JsonSerializer.SerializeToElement(lease,
             new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
@@ -119,6 +120,7 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         Assert.Contains(movements, x => x.Caption == "Lease liability payments" && x.Amount == 10m);
         Assert.Contains(movements, x => x.Caption == "Opening right-of-use asset" && x.Amount == 90m);
         Assert.Contains(movements, x => x.Caption == "Right-of-use asset depreciation" && x.Amount == 10m);
+        Assert.Contains(movements, x => x.Caption == "Right-of-use asset foreign exchange movement" && x.Amount == 2m);
         Assert.DoesNotContain(movements, x => x.Caption == "Lease liability remeasurements");
     }
 
