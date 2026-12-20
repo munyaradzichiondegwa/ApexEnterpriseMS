@@ -26,6 +26,17 @@ namespace ApexERP.Application.Services
         decimal CommitmentRealisationVariance, decimal PaymentAllocationVariance,
         bool Reconciled, IReadOnlyList<string> Exceptions);
 
+    public record VendorPurchaseOrderPerformance(
+        Guid PurchaseOrderId, string PurchaseOrderNo, string Status, DateTime? ExpectedDelivery,
+        DateTime? LastReceiptDate, decimal OrderedQuantity, decimal ReceivedQuantity, bool? DeliveredOnTime);
+
+    public record VendorPerformanceSummary(
+        Guid VendorId, string VendorCode, string VendorName, DateTime AsOfDate,
+        int PurchaseOrderCount, int CompletedOrderCount, int OverdueOpenOrderCount,
+        decimal OrderedQuantity, decimal ReceivedQuantity, decimal FulfilmentRatePct,
+        int OnTimeCompletedOrderCount, decimal OnTimeDeliveryRatePct, decimal GoodsReceiptValue,
+        IReadOnlyList<VendorPurchaseOrderPerformance> Orders, IReadOnlyList<string> Exceptions);
+
     public class SupplyChainService
     {
         private readonly ApexErpDbContext _db;
@@ -504,6 +515,79 @@ namespace ApexERP.Application.Services
                 receiptVariance, invoiceReceiptVariance, commitmentAmountVariance,
                 commitmentRealisationVariance, paymentAllocationVariance,
                 exceptions.Count == 0, exceptions.OrderBy(x => x, StringComparer.Ordinal).ToArray());
+        }
+
+        /// <summary>
+        /// Derives supplier delivery performance from approved purchase orders and immutable GRN
+        /// receipt lines. It deliberately reports missing dates and quantity mismatches rather than
+        /// inventing a quality score or treating incomplete evidence as a successful delivery.
+        /// </summary>
+        public async Task<VendorPerformanceSummary> GetVendorPerformanceAsync(
+            Guid companyId, Guid vendorId, DateTime asOfDate, CancellationToken ct = default)
+        {
+            if (asOfDate == default)
+                throw new InvalidOperationException("A valid supplier performance as-of date is required.");
+            var vendor = await _db.Vendors.FirstOrDefaultAsync(v =>
+                v.Id == vendorId && v.CompanyId == companyId, ct)
+                ?? throw new InvalidOperationException("Vendor not found in this company.");
+            var orders = await _db.PurchaseOrders.Include(p => p.Lines)
+                .Where(p => p.CompanyId == companyId && p.VendorId == vendorId)
+                .OrderBy(p => p.IssueDate).ThenBy(p => p.PoNo).ToListAsync(ct);
+            var orderIds = orders.Select(p => p.Id).ToArray();
+            var receipts = orderIds.Length == 0
+                ? new List<GoodsReceipt>()
+                : await _db.GoodsReceipts.Include(g => g.Lines)
+                    .Where(g => g.CompanyId == companyId && orderIds.Contains(g.PurchaseOrderId))
+                    .OrderBy(g => g.ReceiptDate).ToListAsync(ct);
+            var receiptsByOrder = receipts.GroupBy(g => g.PurchaseOrderId).ToDictionary(g => g.Key, g => g.ToList());
+            var receiptLines = receipts.SelectMany(g => g.Lines.Select(line => new
+            {
+                g.PurchaseOrderId, g.ReceiptDate, line.PurchaseOrderLineId,
+                line.QuantityReceived, line.UnitCost
+            })).ToList();
+            var exceptions = new List<string>();
+            var orderedQuantity = orders.SelectMany(p => p.Lines).Sum(line => line.QuantityOrdered);
+            var receivedQuantity = receiptLines.Sum(line => line.QuantityReceived);
+            var recordedReceivedQuantity = orders.SelectMany(p => p.Lines).Sum(line => line.QuantityReceived);
+            if (Math.Abs(recordedReceivedQuantity - receivedQuantity) > 0.000001m)
+                exceptions.Add("Purchase-order line received quantities do not reconcile to the underlying goods-receipt lines.");
+            if (receivedQuantity - orderedQuantity > 0.000001m)
+                exceptions.Add("Goods-receipt quantities exceed the supplier's total ordered quantity.");
+            var completedOrders = orders.Where(p => p.Status == PurchaseOrderStatus.Fulfilled).ToList();
+            foreach (var order in completedOrders.Where(p => !p.ExpectedDelivery.HasValue))
+                exceptions.Add($"Fulfilled purchase order {order.PoNo} has no expected-delivery date and is excluded from the on-time denominator.");
+
+            var orderPerformance = orders.Select(order =>
+            {
+                var orderReceipts = receiptsByOrder.TryGetValue(order.Id, out var found)
+                    ? found : new List<GoodsReceipt>();
+                var orderReceiptLines = orderReceipts.SelectMany(g => g.Lines).ToList();
+                var orderOrdered = order.Lines.Sum(line => line.QuantityOrdered);
+                var orderReceived = orderReceiptLines.Sum(line => line.QuantityReceived);
+                DateTime? lastReceipt = orderReceipts.Count == 0 ? null : orderReceipts.Max(g => g.ReceiptDate);
+                bool? onTime = order.Status != PurchaseOrderStatus.Fulfilled || !order.ExpectedDelivery.HasValue
+                    ? null : lastReceipt.HasValue && lastReceipt.Value.Date <= order.ExpectedDelivery.Value.Date;
+                if (order.Status == PurchaseOrderStatus.Fulfilled && orderReceived + 0.000001m < orderOrdered)
+                    exceptions.Add($"Purchase order {order.PoNo} is marked fulfilled before all ordered quantities are evidenced as received.");
+                return new VendorPurchaseOrderPerformance(order.Id, order.PoNo, order.Status.ToString(),
+                    order.ExpectedDelivery, lastReceipt, orderOrdered, orderReceived, onTime);
+            }).ToList();
+
+            var eligibleCompleted = orderPerformance.Where(p => p.DeliveredOnTime.HasValue).ToList();
+            var onTimeCount = eligibleCompleted.Count(p => p.DeliveredOnTime == true);
+            var overdueOpen = orders.Count(p => p.ExpectedDelivery.HasValue &&
+                p.ExpectedDelivery.Value.Date < asOfDate.Date &&
+                p.Status is not (PurchaseOrderStatus.Fulfilled or PurchaseOrderStatus.Cancelled));
+            var fulfilmentRate = orderedQuantity <= 0m ? 0m :
+                Math.Round(receivedQuantity / orderedQuantity * 100m, 2);
+            var onTimeRate = eligibleCompleted.Count == 0 ? 0m :
+                Math.Round((decimal)onTimeCount / eligibleCompleted.Count * 100m, 2);
+            var receiptValue = receiptLines.Sum(line => line.QuantityReceived * line.UnitCost);
+
+            return new VendorPerformanceSummary(vendor.Id, vendor.Code, vendor.Name, asOfDate.Date,
+                orders.Count, completedOrders.Count, overdueOpen, orderedQuantity, receivedQuantity,
+                fulfilmentRate, onTimeCount, onTimeRate, Math.Round(receiptValue, 6),
+                orderPerformance, exceptions.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray());
         }
 
         private async Task<string> GeneratePoNoAsync(Guid companyId, CancellationToken ct)
