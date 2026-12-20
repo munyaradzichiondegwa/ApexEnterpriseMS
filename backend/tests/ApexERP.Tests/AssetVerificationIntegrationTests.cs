@@ -95,11 +95,13 @@ public sealed class AssetVerificationIntegrationTests
         await using var ctx = db.NewContext(companyId);
         var service = new AssetVerificationService(ctx);
         var batch = await service.StartBatchAsync(companyId, "Plant B", Guid.NewGuid());
-        await service.CompleteBatchAsync(companyId, batch.Id);
+        var completed = await service.CompleteBatchAsync(companyId, batch.Id);
 
         var missing = await ctx.AssetVerificationScans.SingleAsync(x =>
             x.AssetVerificationBatchId == batch.Id && x.FixedAssetId == assetId);
         Assert.Equal(AssetVerificationResult.Missing, missing.Result);
-        Assert.True((await ctx.AssetVerificationBatches.SingleAsync(x => x.Id == batch.Id)).IsComplete);
+        Assert.True(completed.IsComplete);
+        Assert.True(await ctx.AuditLogs.AnyAsync(x => x.EntityId == batch.Id &&
+            x.Action == "AssetVerificationBatch.Completed"));
     }
 }
