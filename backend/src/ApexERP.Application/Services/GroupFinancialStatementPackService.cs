@@ -523,6 +523,7 @@ public sealed class GroupFinancialStatementPackService
                 ("Lease liability foreign exchange movement", l.ForeignExchangeMovement), ("Lease liability payments", l.Payments),
                 ("Lease liability derecognitions", l.Derecognitions), ("Opening right-of-use asset", r.Opening),
                 ("Right-of-use asset additions", r.Additions), ("Right-of-use asset remeasurements", r.Remeasurements),
+                ("Right-of-use asset foreign exchange movement", r.ForeignExchangeMovement),
                 ("Right-of-use asset depreciation", r.Depreciation), ("Right-of-use asset impairment", r.Impairment),
                 ("Right-of-use asset disposals", r.Disposals)
             };
