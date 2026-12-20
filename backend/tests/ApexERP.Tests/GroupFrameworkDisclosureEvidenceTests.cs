@@ -68,7 +68,7 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
             ("income-tax", new TaxScheduleInput(basis, 0, 0, 0, 0, 0, 0, 0, 0, currentTax, Array.Empty<TaxTemporaryDifference>())),
             ("employee-benefits", new ActuarialScheduleInput(basis, "Actuary", "VAL-1", new DateTime(2026, 12, 31),
                 obligation, planAssets, new[] { new ActuarialSensitivity("discount rate", 0, 0, 0, "ACT-1") })),
-            ("fair-value", new FairValueScheduleInput(basis, Array.Empty<FairValueMeasurement>(), levelThree))
+            ("fair-value", new FairValueScheduleInput(fairValueBasis, Array.Empty<FairValueMeasurement>(), levelThree))
         };
         var resolver = typeof(GroupFinancialStatementPackService).GetMethod(
             "ResolveSourceScheduleBasis", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
@@ -233,6 +233,19 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
     public void Tax_actuarial_and_fair_value_source_movements_are_exposed_for_individual_FX_and_GL_reconciliation()
     {
         var basis = new SourceScheduleBasis(Guid.NewGuid(), "USD", new[] { "schedule-source" }, "Approved measurement");
+        var fairValueBasis = basis with
+        {
+            MovementRateEvidence = new[]
+            {
+                new ScheduleMovementRateEvidence("Opening Level 3 fair value", new DateTime(2026, 9, 30), 15m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Level 3 gains in profit or loss", new DateTime(2026, 10, 15), 2m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Level 3 gains in other comprehensive income", new DateTime(2026, 10, 20), 1m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Level 3 purchases", new DateTime(2026, 11, 5), 5m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Level 3 settlements", new DateTime(2026, 12, 1), 3m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Opening Level 3 fair value liabilities", new DateTime(2026, 9, 30), 5m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Level 3 liability gains in profit or loss", new DateTime(2026, 10, 15), 1m, "schedule-source")
+            }
+        };
         var schedules = new (string Kind, object Payload)[]
         {
             ("income-tax", new TaxScheduleInput(basis, 1000m, 100m, 50m, 200m, 40m, 10m, 25m, 12.5m,
@@ -287,6 +300,11 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         Assert.Contains(fairValue, x => x.Caption == "Level 3 purchases" && x.Amount == 5m);
         Assert.Contains(fairValue, x => x.Caption == "Opening Level 3 fair value liabilities" && x.Amount == 5m);
         Assert.Contains(fairValue, x => x.Caption == "Level 3 liability gains in profit or loss" && x.Amount == 1m);
+        var rateValidator = typeof(GroupFinancialStatementPackService).GetMethod(
+            "RequireScheduleMovementRateEvidence", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(rateValidator);
+        rateValidator!.Invoke(null, new object[] { "fair-value", fairValuePayload, fairValueBasis,
+            new DateTime(2026, 10, 1), new DateTime(2026, 12, 31) });
     }
 
     private static (int Count, string Status) Resolve(NotesToFinancialStatementsResult notes, string code,
