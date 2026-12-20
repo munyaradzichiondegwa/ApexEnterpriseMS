@@ -29,6 +29,7 @@ public sealed class GroupCashFlowStatementService
 {
     internal static bool JournalPairMatchesCounterparties(Guid firstCompanyId, Guid secondCompanyId,
         Guid expectedFirstCompanyId, Guid expectedSecondCompanyId) =>
+        expectedFirstCompanyId != expectedSecondCompanyId &&
         firstCompanyId == expectedFirstCompanyId && secondCompanyId == expectedSecondCompanyId;
 
     private readonly ApexErpDbContext _db;
@@ -209,7 +210,12 @@ public sealed class GroupCashFlowStatementService
                 x.SettlementJournalEntryIdPayer.HasValue && x.SettlementJournalEntryIdPayee.HasValue)
             .ToListAsync(ct);
         foreach (var batch in batches)
-            TryEliminate(batch.SettlementJournalEntryIdPayer, batch.SettlementJournalEntryIdPayee, $"Netting batch {batch.Id}");
+        {
+            var expectedPayeeCompanyId = batch.PayerCompanyId == batch.CompanyAId
+                ? batch.CompanyBId : batch.CompanyAId;
+            TryEliminate(batch.SettlementJournalEntryIdPayer, batch.SettlementJournalEntryIdPayee,
+                $"Netting batch {batch.Id}", batch.PayerCompanyId, expectedPayeeCompanyId);
+        }
 
         var operating = new List<GroupCashFlowLine>();
         var investing = new List<GroupCashFlowLine>();
