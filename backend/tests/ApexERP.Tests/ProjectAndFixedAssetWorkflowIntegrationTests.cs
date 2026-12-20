@@ -273,7 +273,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var journal = await ctx.JournalEntries.Include(x => x.Lines).SingleAsync();
         Assert.Equal(20m, journal.Lines.Where(x => x.GlAccountId == revaluationLossExpenseId).Sum(x => x.Debit));
         Assert.Equal(20m, journal.Lines.Where(x => x.GlAccountId == assetAccountId).Sum(x => x.Credit));
-        Assert.DoesNotContain(journal.Lines, x => x.GlAccountId == Guid.Empty);
+        Assert.Equal(2, journal.Lines.Count);
     }
 
     [PostgresFact]
