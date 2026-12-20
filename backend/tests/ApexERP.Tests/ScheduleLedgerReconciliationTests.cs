@@ -35,4 +35,36 @@ public sealed class ScheduleLedgerReconciliationTests
             new ScheduleLedgerMapping("A", new[] { id }, false),
             new ScheduleLedgerMapping("C", new[] { Guid.NewGuid() }, true) }, amounts));
     }
+    [Fact]
+    public void Fair_value_hierarchy_maps_asset_and_liability_positions_to_separate_normal_balance_accounts()
+    {
+        var levelTwoAsset = Guid.NewGuid();
+        var levelTwoLiability = Guid.NewGuid();
+        var mappings = new[]
+        {
+            new ScheduleLedgerMapping("Fair value hierarchy level 1 assets", new[] { Guid.NewGuid() }, false),
+            new ScheduleLedgerMapping("Fair value hierarchy level 1 liabilities", new[] { Guid.NewGuid() }, true),
+            new ScheduleLedgerMapping("Fair value hierarchy level 2 assets", new[] { levelTwoAsset }, false),
+            new ScheduleLedgerMapping("Fair value hierarchy level 2 liabilities", new[] { levelTwoLiability }, true),
+            new ScheduleLedgerMapping("Fair value hierarchy level 3 assets", new[] { Guid.NewGuid() }, false),
+            new ScheduleLedgerMapping("Fair value hierarchy level 3 liabilities", new[] { Guid.NewGuid() }, true)
+        };
+        var amounts = new (string Caption, decimal Amount)[]
+        {
+            ("Fair value hierarchy level 1 assets", 0m),
+            ("Fair value hierarchy level 1 liabilities", 0m),
+            ("Fair value hierarchy level 2 assets", 30m),
+            ("Fair value hierarchy level 2 liabilities", 10m),
+            ("Fair value hierarchy level 3 assets", 20m),
+            ("Fair value hierarchy level 3 liabilities", 0m)
+        };
+        var balances = new Dictionary<Guid, (decimal Debit, decimal Credit)>
+        {
+            [levelTwoAsset] = (30m, 0m),
+            [levelTwoLiability] = (0m, 10m)
+        };
+
+        ScheduleLedgerReconciliation.RequireBalances(mappings, amounts, balances);
+    }
+
 }
