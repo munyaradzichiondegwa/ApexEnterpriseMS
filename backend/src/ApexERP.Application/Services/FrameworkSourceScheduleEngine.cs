@@ -203,7 +203,7 @@ public static class FrameworkSourceScheduleEngine
 
     public static LeaseScheduleResult ReconcileLeaseSchedule(LeaseScheduleInput input)
     {
-        if (input == null || input.Basis == null || input.Liability == null || input.RightOfUse == null)
+        if (input == null || input.Basis == null || input.Liability == null || input.RightOfUseAsset == null)
             throw new InvalidOperationException("Lease schedule, policy basis, liability and right-of-use movements are required.");
         ValidateBasis(input.Basis);
         var l = input.Liability;
