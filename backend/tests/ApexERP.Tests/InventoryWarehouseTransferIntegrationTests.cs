@@ -186,4 +186,67 @@ public sealed class InventoryWarehouseTransferIntegrationTests
             service.TransferAsync(companyId, itemId, sourceId, destinationId, 1m, new DateTime(2026, 12, 20)));
         Assert.Empty(await ctx.InventoryMovements.ToListAsync());
     }
+
+    [PostgresFact]
+    public async Task Stock_issue_cannot_consume_quantity_allocated_to_a_different_warehouse()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var requestedWarehouseId = Guid.NewGuid();
+        var stockedWarehouseId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Warehouse issue isolation",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "5100", Name = "Cost of sales", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.Warehouses.AddRange(
+                new Warehouse { Id = requestedWarehouseId, CompanyId = companyId, Code = "WH-REQUEST", Name = "Requested warehouse" },
+                new Warehouse { Id = stockedWarehouseId, CompanyId = companyId, Code = "WH-STOCK", Name = "Stocked warehouse" });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "WAREHOUSE-ISSUE",
+                Name = "Warehouse issue item", AssetAccountId = assetAccountId,
+                CogsAccountId = expenseAccountId, ValuationMethod = ValuationMethod.AVCO,
+                QuantityOnHand = 10m, AverageCost = 5m
+            });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                CompanyId = companyId, InventoryItemId = itemId, WarehouseId = stockedWarehouseId,
+                MovementDate = new DateTime(2026, 12, 1), MovementType = MovementType.GRN,
+                Quantity = 10m, UnitCost = 5m, Reference = "STOCKED-ELSEWHERE"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var service = new InventoryService(ctx,
+                new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.IssueAsync(companyId, itemId, requestedWarehouseId, 1m,
+                    new DateTime(2026, 12, 20), MovementType.Sale, "WRONG-WAREHOUSE"));
+            Assert.Contains("selected warehouse", error.Message);
+        }
+
+        await using var verify = db.NewContext(companyId);
+        Assert.Equal(10m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+        Assert.Single(await verify.InventoryMovements.ToListAsync());
+        Assert.Empty(await verify.JournalEntries.ToListAsync());
+    }
+
 }
