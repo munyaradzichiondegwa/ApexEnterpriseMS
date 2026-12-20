@@ -153,6 +153,13 @@ public static class FrameworkSourceScheduleEngine
             treatmentCode == "ifrs.financial-instruments.ifrs9-ecl-provision-matrix") ||
         FrameworkCreditLossModel.IsSupported(framework, topic, treatmentCode);
 
+    // The provision-matrix schedule is a distinct IFRS 9 simplified-approach
+    // mechanism. General IFRS 9, CECL, SME and IPSAS credit-loss models are
+    // implemented by FrameworkCreditLossModel and must not be routed here.
+    public static bool IsEclProvisionMatrixSupported(string framework, string topic, string treatmentCode) =>
+        framework == "IFRS" && topic == "financial-instruments" &&
+        treatmentCode == "ifrs.financial-instruments.ifrs9-ecl-provision-matrix";
+
     public static void ValidateEclPolicyScenarios(IReadOnlyList<EclScenario> scenarios) =>
         _ = CalculateExpectedCreditLoss(
             new SourceScheduleBasis(Guid.NewGuid(), "USD", new[] { "POLICY-VALIDATION" }, "Approved IFRS 9 provision matrix"),
