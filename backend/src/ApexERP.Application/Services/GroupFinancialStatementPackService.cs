@@ -269,7 +269,16 @@ public sealed class GroupFinancialStatementPackService
                         var population = await _notes.GetReceivableCreditLossPopulationAsync(entity.CompanyId, policy.RuleId, end, ct);
                         FrameworkCreditLossModel.RequirePostedPopulationMatch(input.Exposures, population.Exposures);
                     }
-                    var basis = d.Payload.Deserialize<CreditLossRegisterInput>(new JsonSerializerOptions(JsonSerializerDefaults.Web))?.Basis;
+                    var payloadOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+                    var basis = d.Kind switch
+                    {
+                        "credit-loss" => d.Payload.Deserialize<CreditLossRegisterInput>(payloadOptions)?.Basis,
+                        "leases" => d.Payload.Deserialize<LeaseScheduleInput>(payloadOptions)?.Basis,
+                        "income-tax" => d.Payload.Deserialize<TaxScheduleInput>(payloadOptions)?.Basis,
+                        "employee-benefits" => d.Payload.Deserialize<ActuarialScheduleInput>(payloadOptions)?.Basis,
+                        "fair-value" => d.Payload.Deserialize<FairValueScheduleInput>(payloadOptions)?.Basis,
+                        _ => throw new InvalidOperationException($"Unsupported source register kind '{d.Kind}'.")
+                    };
                     if (basis == null) throw new InvalidOperationException("Source schedule basis missing.");
                     if (!basis.Currency.Equals(entity.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException("Source register currency differs from entity functional currency.");
