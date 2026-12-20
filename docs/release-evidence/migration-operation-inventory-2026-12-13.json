@@ -1756,26 +1756,6 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261220120000"
-    },
-    {
-      "migrationId": "20261220130000_AddWorkOrderWarehouse",
-      "className": "AddWorkOrderWarehouse",
-      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261220130000_AddWorkOrderWarehouse.cs",
-      "sourceSha": "8cf935d6d163d89cf54ef1b7562a46b503782e20",
-      "operations": {
-        "AddColumn": 1,
-        "CreateIndex": 1,
-        "AddForeignKey": 1
-      },
-      "referencedIdentifiers": [
-        "WorkOrders",
-        "WarehouseId",
-        "Warehouses",
-        "IX_WorkOrders_WarehouseId",
-        "FK_WorkOrders_Warehouses_WarehouseId"
-      ],
-      "historyStatus": "unrecorded",
-      "timestampGroup": "20261220130000"
     }
   ],
   "verificationBaseline": {
