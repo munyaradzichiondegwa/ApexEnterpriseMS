@@ -277,6 +277,110 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Project_closeout_requires_clean_operational_balances_and_records_controlled_completion()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Closeout tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Closeout company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project manager", Permissions = "projects.read,projects.write" });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, Email = "closeout-manager@example.test",
+                PasswordHash = "test-hash", RoleId = roleId, FirstName = "Closeout", LastName = "Manager", IsActive = true
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-CLOSE-01",
+                Name = "Ready project", ManagerId = managerId, StartDate = new DateTime(2026, 1, 1),
+                Budget = 1000m, Status = ProjectStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var service = new ProjectService(ctx);
+        var closeoutDate = new DateTime(2026, 12, 20);
+        var readiness = await service.GetCloseoutReadinessAsync(companyId, projectId, closeoutDate);
+        Assert.True(readiness.ReadyToClose, string.Join(Environment.NewLine, readiness.Exceptions));
+        var closed = await service.CloseProjectAsync(companyId, projectId, closeoutDate,
+            "Delivery completed and all operational balances cleared.", managerId);
+        Assert.Equal(ProjectStatus.Completed, closed.Status);
+        Assert.Equal(closeoutDate, closed.EndDate);
+        Assert.True(await ctx.AuditLogs.AnyAsync(x => x.EntityId == projectId && x.Action == "Project.Closed"));
+    }
+
+    [PostgresFact]
+    public async Task Project_closeout_is_blocked_by_incomplete_tasks_and_unapproved_timesheets()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var taskId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Blocked closeout tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Blocked closeout company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project manager", Permissions = "projects.read,projects.write" });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, Email = "blocked-closeout-manager@example.test",
+                PasswordHash = "test-hash", RoleId = roleId, FirstName = "Blocked", LastName = "Manager", IsActive = true
+            });
+            seed.Employees.Add(new Employee
+            {
+                Id = employeeId, CompanyId = companyId, EmployeeNo = "CLOSE-EMP",
+                FirstName = "Project", LastName = "Worker", StartDate = new DateTime(2025, 1, 1),
+                BasicSalary = 1000m, Currency = "USD", IsActive = true
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-CLOSE-02",
+                Name = "Blocked project", ManagerId = managerId, StartDate = new DateTime(2026, 1, 1),
+                Budget = 1000m, Status = ProjectStatus.Active
+            });
+            seed.ProjectTasks.Add(new ProjectTask
+            {
+                Id = taskId, CompanyId = companyId, ProjectId = projectId, Name = "Unfinished task", IsComplete = false
+            });
+            seed.Timesheets.Add(new Timesheet
+            {
+                CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId, TaskId = taskId,
+                Date = new DateTime(2026, 12, 15), Hours = 4m, IsApproved = false
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var service = new ProjectService(ctx);
+        var readiness = await service.GetCloseoutReadinessAsync(companyId, projectId, new DateTime(2026, 12, 20));
+        Assert.False(readiness.ReadyToClose);
+        Assert.Equal(1, readiness.OpenTaskCount);
+        Assert.Equal(1, readiness.UnapprovedTimesheetCount);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CloseProjectAsync(companyId,
+            projectId, new DateTime(2026, 12, 20), "Attempted early closeout.", managerId));
+        Assert.Equal(ProjectStatus.Active, (await ctx.Projects.SingleAsync(x => x.Id == projectId)).Status);
+    }
+
+    [PostgresFact]
     public async Task Timesheet_requires_employee_and_task_to_belong_to_the_same_company_and_project()
     {
         await using var db = await TestDb.CreateAsync();
