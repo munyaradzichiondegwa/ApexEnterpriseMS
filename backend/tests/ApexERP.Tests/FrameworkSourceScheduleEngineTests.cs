@@ -10,6 +10,25 @@ public sealed class FrameworkSourceScheduleEngineTests
             "Approved IFRS measurement policy; reporting date 31 December 2026");
 
     [Fact]
+    public void Source_schedule_engine_advertises_each_supported_framework_credit_loss_treatment()
+    {
+        Assert.True(FrameworkSourceScheduleEngine.IsSupported(
+            "IFRS", "financial-instruments", "ifrs9.credit-loss.general"));
+        Assert.True(FrameworkSourceScheduleEngine.IsSupported(
+            "IFRS", "financial-instruments", "ifrs9.credit-loss.simplified-lifetime"));
+        Assert.True(FrameworkSourceScheduleEngine.IsSupported(
+            "US_GAAP", "financial-instruments", "us-gaap.credit-loss.cecl-lifetime"));
+        Assert.True(FrameworkSourceScheduleEngine.IsSupported(
+            "IFRS_FOR_SME", "financial-instruments", "sme.credit-loss.objective-evidence-incurred"));
+        Assert.True(FrameworkSourceScheduleEngine.IsSupported(
+            "IPSAS_ACCRUAL", "financial-instruments", "ipsas.credit-loss.general"));
+        Assert.False(FrameworkSourceScheduleEngine.IsSupported(
+            "IPSAS_CASH", "financial-instruments", "ipsas.credit-loss.general"));
+        Assert.False(FrameworkSourceScheduleEngine.IsSupported(
+            "US_GAAP", "leases", "us-gaap.credit-loss.cecl-lifetime"));
+    }
+
+    [Fact]
     public void Ecl_schedule_weights_forward_looking_scenarios_and_rejects_incomplete_ageing_bands()
     {
         var receivables = new[]
