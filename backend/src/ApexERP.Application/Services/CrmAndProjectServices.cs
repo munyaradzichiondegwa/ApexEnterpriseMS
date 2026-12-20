@@ -211,7 +211,7 @@ namespace ApexERP.Application.Services
             Guid taskId, bool isComplete, CancellationToken ct = default) =>
             _db.InTransactionAsync(async token =>
             {
-                await _db.AcquireTransactionLockAsync($"project:task:{companyId:N}:{taskId:N}", token);
+                await _db.AcquireTransactionLockAsync($"project:task-dependency-graph:{companyId:N}:{projectId:N}", token);
                 var task = await _db.ProjectTasks.FirstOrDefaultAsync(x =>
                     x.Id == taskId && x.ProjectId == projectId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Task not found in this project and company.");
