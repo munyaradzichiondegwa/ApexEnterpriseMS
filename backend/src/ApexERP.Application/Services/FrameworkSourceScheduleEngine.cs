@@ -229,7 +229,7 @@ public static class FrameworkSourceScheduleEngine
         if (input.TaxRatePercent < 0m || input.TaxRatePercent > 100m || input.TaxCredits < 0m ||
             input.TaxLossUtilised < 0m || input.PermanentAdditions < 0m || input.PermanentDeductions < 0m ||
             input.TemporaryDifferenceAdditions < 0m || input.TemporaryDifferenceDeductions < 0m ||
-            input.TemporaryDifferences == null)
+            input.TemporaryDifferences == null || input.DeferredTaxRollForwards == null)
             throw new InvalidOperationException("Tax rates, credits, losses and permanent-difference inputs must be non-negative and rates cannot exceed 100 percent.");
         var taxable = input.AccountingProfitBeforeTax + input.PermanentAdditions -
             input.PermanentDeductions + input.TemporaryDifferenceAdditions -
@@ -277,6 +277,48 @@ public static class FrameworkSourceScheduleEngine
             deferred.Add(new DeferredTaxJurisdictionResult(group.Key.Jurisdiction, group.Key.TaxAuthority,
                 group.Key.Currency, dta, unrecognised, Math.Max(0m, dta - unrecognised), dtl));
         }
+
+        var deferredRollForwards = input.DeferredTaxRollForwards;
+        if (deferredRollForwards.Any(x => x == null) ||
+            deferredRollForwards.GroupBy(x => (x.Jurisdiction, x.TaxAuthority, x.Currency))
+                .Any(x => x.Count() != 1) ||
+            deferredRollForwards.Count != deferred.Count)
+            complete = false;
+        foreach (var closing in deferred)
+        {
+            var matching = deferredRollForwards.Where(x =>
+                x.Jurisdiction == closing.Jurisdiction &&
+                x.TaxAuthority == closing.TaxAuthority &&
+                x.Currency.Equals(closing.Currency, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (matching.Length != 1) { complete = false; continue; }
+            var movement = matching[0];
+            var nonNegativeAmounts = new[]
+            {
+                movement.OpeningDeferredTaxAsset, movement.AssetOriginations, movement.AssetReversals,
+                movement.ClosingDeferredTaxAssetReported, movement.OpeningDeferredTaxLiability,
+                movement.LiabilityOriginations, movement.LiabilityReversals,
+                movement.ClosingDeferredTaxLiabilityReported
+            };
+            if (string.IsNullOrWhiteSpace(movement.Jurisdiction) ||
+                string.IsNullOrWhiteSpace(movement.TaxAuthority) ||
+                !movement.Currency.Equals(closing.Currency, StringComparison.OrdinalIgnoreCase) ||
+                nonNegativeAmounts.Any(x => x < 0m))
+            {
+                complete = false;
+                continue;
+            }
+            var calculatedAsset = movement.OpeningDeferredTaxAsset + movement.AssetOriginations -
+                movement.AssetReversals + movement.AssetForeignExchangeMovement;
+            var calculatedLiability = movement.OpeningDeferredTaxLiability + movement.LiabilityOriginations -
+                movement.LiabilityReversals + movement.LiabilityForeignExchangeMovement;
+            if (calculatedAsset < 0m || calculatedLiability < 0m ||
+                Math.Abs(calculatedAsset - movement.ClosingDeferredTaxAssetReported) > 0.01m ||
+                Math.Abs(calculatedLiability - movement.ClosingDeferredTaxLiabilityReported) > 0.01m ||
+                Math.Abs(movement.ClosingDeferredTaxAssetReported - closing.NetDeferredTaxAsset) > 0.01m ||
+                Math.Abs(movement.ClosingDeferredTaxLiabilityReported - closing.DeferredTaxLiability) > 0.01m)
+                complete = false;
+        }
+
         return new TaxScheduleResult(taxable, Math.Round(currentTax, 2, MidpointRounding.ToEven),
             currentExpenseDifference, currentDifference, deferred,
             Math.Abs(currentExpenseDifference) <= 0.01m && Math.Abs(currentDifference) <= 0.01m, complete)
