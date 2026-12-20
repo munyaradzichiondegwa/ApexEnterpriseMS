@@ -14,6 +14,7 @@ namespace ApexERP.API.Controllers
         Guid? ParentAssetId = null, string? AssetTagValue = null);
     public record DisposeAssetRequest(DateTime DisposalDate, decimal Proceeds, Guid BankOrReceivableAccountId, Guid GainLossAccountId);
     public record RunDepreciationRequest(DateTime PeriodDate);
+    public record FixedAssetRevaluationSettingsRequest(Guid RevaluationLossExpenseAccountId);
 
     [Route("api/v1/fixed-assets")]
     public class FixedAssetsController : ApiControllerBase
@@ -25,6 +26,43 @@ namespace ApexERP.API.Controllers
         {
             _db = db;
             _assets = assets;
+        }
+
+        [HttpGet("revaluation-settings")]
+        public async Task<IActionResult> GetRevaluationSettings(CancellationToken ct)
+        {
+            var value = await _db.CompanySettings.Where(x => x.CompanyId == CompanyId &&
+                x.Key == "fixed-assets.revaluationLossExpenseAccountId")
+                .Select(x => x.Value).FirstOrDefaultAsync(ct);
+            return Ok(new { revaluationLossExpenseAccountId =
+                Guid.TryParse(value, out var id) ? id : (Guid?)null });
+        }
+
+        [HttpPut("revaluation-settings")]
+        public async Task<IActionResult> UpdateRevaluationSettings(
+            FixedAssetRevaluationSettingsRequest req, CancellationToken ct)
+        {
+            var account = await _db.GlAccounts.FirstOrDefaultAsync(x =>
+                x.Id == req.RevaluationLossExpenseAccountId && x.CompanyId == CompanyId &&
+                x.IsActive && x.IsPostable && x.Type == GlAccountType.Expense, ct);
+            if (account == null)
+                return BadRequest(new { error = "Select an active, postable same-company Expense account for revaluation losses and reversals." });
+
+            await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"fixed-assets:revaluation-settings:{CompanyId:N}", token);
+                var setting = await _db.CompanySettings.FirstOrDefaultAsync(x => x.CompanyId == CompanyId &&
+                    x.Key == "fixed-assets.revaluationLossExpenseAccountId", token);
+                if (setting == null)
+                    _db.CompanySettings.Add(new CompanySetting
+                    {
+                        CompanyId = CompanyId, Key = "fixed-assets.revaluationLossExpenseAccountId",
+                        Value = account.Id.ToString()
+                    });
+                else setting.Value = account.Id.ToString();
+                await _db.SaveChangesAsync(token);
+            }, ct);
+            return Ok(new { message = "Fixed-asset revaluation P&L account mapping saved." });
         }
 
         [HttpGet("categories")]
