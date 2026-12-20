@@ -10,6 +10,83 @@ namespace ApexERP.Tests;
 public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
 {
     [PostgresFact]
+    public async Task Asset_revaluation_decrease_reverses_prior_oci_surplus_before_recognising_excess_loss_in_profit_or_loss()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var depreciationExpenseId = Guid.NewGuid();
+        var accumulatedDepreciationId = Guid.NewGuid();
+        var revaluationEquityId = Guid.NewGuid();
+        var revaluationLossExpenseId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "IAS 16 revaluation test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "PPE", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = depreciationExpenseId, CompanyId = companyId, Code = "6100", Name = "Depreciation", Type = GlAccountType.Expense, Currency = "USD" },
+                new GlAccount { Id = accumulatedDepreciationId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = revaluationEquityId, CompanyId = companyId, Code = "3200", Name = "Revaluation surplus", Type = GlAccountType.Equity, Currency = "USD" },
+                new GlAccount { Id = revaluationLossExpenseId, CompanyId = companyId, Code = "6190", Name = "Revaluation loss", Type = GlAccountType.Expense, Currency = "USD" });
+            seed.CompanySettings.Add(new CompanySetting
+            {
+                CompanyId = companyId, Key = "fixed-assets.accounting.revaluationLossExpenseAccountId",
+                Value = revaluationLossExpenseId.ToString()
+            });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Revalued PPE",
+                AssetAccountId = assetAccountId, DepreciationExpenseAccountId = depreciationExpenseId,
+                AccumulatedDepreciationAccountId = accumulatedDepreciationId,
+                RevaluationSurplusEquityAccountId = revaluationEquityId
+            });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = assetId, CompanyId = companyId, AssetNo = "PPE-REVAL-001", Name = "Revalued asset",
+                CategoryId = categoryId, AcquisitionDate = new DateTime(2025, 1, 1),
+                AcquisitionCost = 100m, DepreciationMethod = DepreciationMethod.StraightLine,
+                UsefulLifeMonths = 120, ResidualValue = 0m, AccumulatedDepreciation = 0m,
+                CurrentNbv = 120m, CumulativeRevaluationSurplus = 30m, Status = AssetStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var audit = new AuditService(ctx);
+        var service = new FixedAssetService(ctx,
+            new GlPostingService(ctx, audit, new JournalControlOptions()));
+
+        var revaluation = await service.RevalueAsync(companyId, assetId,
+            new DateTime(2026, 12, 15), 80m, "Independent valuer");
+
+        Assert.Equal(-40m, revaluation.SurplusAmount);
+        var asset = await ctx.FixedAssets.SingleAsync(x => x.Id == assetId);
+        Assert.Equal(80m, asset.CurrentNbv);
+        Assert.Equal(0m, asset.CumulativeRevaluationSurplus);
+        var journal = await ctx.JournalEntries.Include(x => x.Lines).SingleAsync();
+        Assert.Equal(JournalStatus.Posted, journal.Status);
+        Assert.Equal(30m, journal.Lines.Single(x => x.GlAccountId == revaluationEquityId).Debit);
+        Assert.Equal(10m, journal.Lines.Single(x => x.GlAccountId == revaluationLossExpenseId).Debit);
+        Assert.Equal(40m, journal.Lines.Single(x => x.GlAccountId == assetAccountId).Credit);
+        Assert.Equal(40m, journal.Lines.Sum(x => x.Debit));
+        Assert.Equal(40m, journal.Lines.Sum(x => x.Credit));
+    }
+
+    [PostgresFact]
     public async Task Timesheet_requires_employee_and_task_to_belong_to_the_same_company_and_project()
     {
         await using var db = await TestDb.CreateAsync();
