@@ -169,7 +169,7 @@ public sealed partial class FrameworkAccountingRuleService
         return true;
     }
 
-    internal static bool IsCreditLossPolicyMethodConsistent(
+    public static bool IsCreditLossPolicyMethodConsistent(
         string framework, string topic, string treatmentCode, string method) =>
         FrameworkCreditLossModel.IsSupported(framework, topic, treatmentCode) &&
         string.Equals(method, FrameworkCreditLossModel.MethodFor(framework, treatmentCode), StringComparison.Ordinal);
