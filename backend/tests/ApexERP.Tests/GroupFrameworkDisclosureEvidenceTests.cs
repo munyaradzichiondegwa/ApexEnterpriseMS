@@ -178,6 +178,9 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         Assert.Equal(1, Resolve(notes, "IAS-12-INCOME-TAX", controlled).Count);
         Assert.Equal(1, Resolve(notes, "IAS-19-EMPLOYEE-BENEFITS", controlled).Count);
         Assert.Equal(1, Resolve(notes, "IFRS-13-FAIR-VALUE", controlled).Count);
+        Assert.Equal(1, Resolve(notes, "IFRS-SME-FAIR-VALUE", controlled).Count);
+        Assert.Equal(1, Resolve(notes, "IPSAS-46-MEASUREMENT", controlled).Count);
+        Assert.Equal(5, Resolve(notes, "IFRS-SME-GROUP-AND-NOTES", controlled).Count);
         Assert.Equal(2, Resolve(notes, "US-GAAP-740-715-TAX-BENEFITS", controlled).Count);
         Assert.Equal(1, Resolve(notes, "US-GAAP-820-850-FAIRVALUE-RELATEDPARTY", controlled).Count);
     }
