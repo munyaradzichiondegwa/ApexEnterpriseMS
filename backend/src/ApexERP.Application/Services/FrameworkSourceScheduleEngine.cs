@@ -60,11 +60,21 @@ public sealed record TaxTemporaryDifference(string Jurisdiction, string TaxAutho
     decimal UnrecognisedAmount);
 public sealed record CurrentTaxRollForward(decimal OpeningPayable, decimal CurrentTaxExpense,
     decimal PriorPeriodAdjustment, decimal TaxPaid, decimal WithholdingCredits, decimal ClosingPayableReported);
+public sealed record DeferredTaxRollForward(
+    string Jurisdiction, string TaxAuthority, string Currency,
+    decimal OpeningDeferredTaxAsset, decimal AssetOriginations, decimal AssetReversals,
+    decimal AssetForeignExchangeMovement, decimal ClosingDeferredTaxAssetReported,
+    decimal OpeningDeferredTaxLiability, decimal LiabilityOriginations, decimal LiabilityReversals,
+    decimal LiabilityForeignExchangeMovement, decimal ClosingDeferredTaxLiabilityReported);
 public sealed record TaxScheduleInput(SourceScheduleBasis Basis, decimal AccountingProfitBeforeTax,
     decimal PermanentAdditions, decimal PermanentDeductions, decimal TaxLossUtilised,
     decimal TemporaryDifferenceAdditions, decimal TemporaryDifferenceDeductions,
     decimal TaxRatePercent, decimal TaxCredits, CurrentTaxRollForward CurrentTax,
-    IReadOnlyList<TaxTemporaryDifference> TemporaryDifferences);
+    IReadOnlyList<TaxTemporaryDifference> TemporaryDifferences)
+{
+    public IReadOnlyList<DeferredTaxRollForward> DeferredTaxRollForwards { get; init; } =
+        Array.Empty<DeferredTaxRollForward>();
+}
 public sealed record DeferredTaxJurisdictionResult(string Jurisdiction, string TaxAuthority, string Currency,
     decimal GrossDeferredTaxAsset, decimal UnrecognisedAmount, decimal NetDeferredTaxAsset,
     decimal DeferredTaxLiability);
