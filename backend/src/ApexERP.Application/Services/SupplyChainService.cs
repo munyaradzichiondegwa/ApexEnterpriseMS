@@ -71,9 +71,9 @@ namespace ApexERP.Application.Services
             {
                 var expected = po.ExpectedDelivery!.Value.Date;
                 var ordered = po.Lines.Sum(l => l.QuantityOrdered);
-                var received = po.Lines.Sum(l => l.QuantityReceived);
-                var latestReceipt = receipts.Where(g => g.PurchaseOrderId == po.Id && g.Lines.Count > 0)
-                    .Select(g => (DateTime?)g.ReceiptDate.Date).Max();
+                var poReceipts = receipts.Where(g => g.PurchaseOrderId == po.Id && g.Lines.Count > 0).ToList();
+                var received = poReceipts.SelectMany(g => g.Lines).Sum(l => l.QuantityReceived);
+                var latestReceipt = poReceipts.Select(g => (DateTime?)g.ReceiptDate.Date).Max();
                 var complete = ordered > 0m && received >= ordered;
                 var overdue = expected < asOf && !complete;
                 var late = complete && latestReceipt.HasValue && latestReceipt.Value > expected;
@@ -83,7 +83,7 @@ namespace ApexERP.Application.Services
             }).ToList();
 
             var orderedQuantity = orders.Sum(p => p.Lines.Sum(l => l.QuantityOrdered));
-            var receivedQuantity = orders.Sum(p => p.Lines.Sum(l => l.QuantityReceived));
+            var receivedQuantity = receipts.SelectMany(g => g.Lines).Sum(l => l.QuantityReceived);
             var scoredDeliveries = deliveryAssessments.Count(x => x.Complete || x.Overdue || x.Late);
             var lateDays = deliveryAssessments.Where(x => x.Late).Select(x => x.DaysLate).ToList();
             return new VendorPerformanceSnapshot(
