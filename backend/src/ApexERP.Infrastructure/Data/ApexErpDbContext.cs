@@ -240,6 +240,12 @@ namespace ApexERP.Infrastructure.Data
         {
             base.OnModelCreating(modelBuilder);
 
+            modelBuilder.Entity<ProjectTask>()
+                .HasOne(x => x.PredecessorTask)
+                .WithMany(x => x.DependentTasks)
+                .HasForeignKey(x => x.PredecessorTaskId)
+                .OnDelete(DeleteBehavior.Restrict);
+
             // Customer organisation (tenant) owns one or more legal entities (companies).
             // Restrict delete so tenant removal cannot cascade into accounting records.
             modelBuilder.Entity<CustomerOrganisation>()
