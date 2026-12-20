@@ -212,6 +212,19 @@ namespace ApexERP.Application.Services
                 if (openingDate.Date > DateTime.UtcNow.Date)
                     throw new InvalidOperationException("An opening-stock allocation date cannot be in the future.");
 
+                var unassignedMovementQuantity = await _db.InventoryMovements
+                    .Where(m => m.CompanyId == companyId && m.InventoryItemId == itemId && m.WarehouseId == null)
+                    .SumAsync(m => (decimal?)m.Quantity, token) ?? 0m;
+                // Existing unassigned receipts are transferred out of the null-warehouse bucket.
+                // Any remaining unrecorded opening quantity is first established as an explicit
+                // non-posting opening movement so the company movement ledger does not lose it.
+                var openingQuantity = Math.Max(0m, quantity - Math.Max(0m, unassignedMovementQuantity));
+                var openingMovement = openingQuantity <= 0m ? null : new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = null,
+                    MovementDate = openingDate, MovementType = MovementType.OpeningBalance,
+                    Quantity = openingQuantity, Reference = $"OPENING-SOURCE:{evidenceReference.Trim()}"
+                };
                 var sourceMovement = new InventoryMovement
                 {
                     CompanyId = companyId, InventoryItemId = itemId, WarehouseId = null,
@@ -224,6 +237,7 @@ namespace ApexERP.Application.Services
                     MovementDate = openingDate, MovementType = MovementType.Transfer,
                     Quantity = quantity, Reference = $"OPENING-ALLOC:{evidenceReference.Trim()}"
                 };
+                if (openingMovement != null) _db.InventoryMovements.Add(openingMovement);
                 _db.InventoryMovements.AddRange(sourceMovement, destinationMovement);
 
                 decimal unitCost;
@@ -270,6 +284,7 @@ namespace ApexERP.Application.Services
                     unitCost = item.AverageCost;
                 }
 
+                if (openingMovement != null) openingMovement.UnitCost = unitCost;
                 sourceMovement.UnitCost = unitCost;
                 destinationMovement.UnitCost = unitCost;
                 await _db.SaveChangesAsync(token);
