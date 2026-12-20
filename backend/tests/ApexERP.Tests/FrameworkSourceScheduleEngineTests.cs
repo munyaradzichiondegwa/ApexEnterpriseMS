@@ -115,11 +115,11 @@ public sealed class FrameworkSourceScheduleEngineTests
             new[]
             {
                 new TaxTemporaryDifference("ZW", "ZIMRA", "USD", "Deductible temporary difference",
-                    100m, 25m, true, 20m, 0m, 5m),
+                    100m, 25m, true, 20m, 0m, 5m) { SourceReference = "GL-TRIAL-BALANCE-2026" },
                 new TaxTemporaryDifference("ZW", "ZIMRA", "USD", "Taxable temporary difference",
-                    80m, 25m, false, 0m, 20m, 0m),
+                    80m, 25m, false, 0m, 20m, 0m) { SourceReference = "GL-TRIAL-BALANCE-2026" },
                 new TaxTemporaryDifference("US", "IRS", "USD", "US taxable temporary difference",
-                    40m, 21m, false, 0m, 8.4m, 0m)
+                    40m, 21m, false, 0m, 8.4m, 0m) { SourceReference = "SUBLEDGER-EXPORT-2026" }
             })
         {
             DeferredTaxRollForwards = new[]
@@ -153,6 +153,13 @@ public sealed class FrameworkSourceScheduleEngineTests
         };
         Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(mismatchedRollForward).DeferredTaxEvidenceComplete);
         Assert.Equal(basis.SourceEvidenceReferences, result.SourceEvidenceReferences);
+        var missingTemporaryDifferenceEvidence = input with
+        {
+            TemporaryDifferences = input.TemporaryDifferences.Select(x =>
+                x with { SourceReference = "UNLINKED-TAX-SOURCE" }).ToArray()
+        };
+        Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(missingTemporaryDifferenceEvidence)
+            .DeferredTaxEvidenceComplete);
         var mismatch = input with { CurrentTax = input.CurrentTax with { ClosingPayableReported = 150m } };
         Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(mismatch).CurrentTaxReconciled);
     }
