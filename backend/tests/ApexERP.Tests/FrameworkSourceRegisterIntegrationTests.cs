@@ -75,4 +75,95 @@ public sealed class FrameworkSourceRegisterIntegrationTests
         await service.AdvanceSourceRegisterAsync(company, duplicate.Id, approver, "Approved");
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.AdvanceSourceRegisterAsync(company, duplicate.Id, publisher, "Published"));
     }
+    [PostgresFact]
+    public async Task Group_note_schedule_movements_reconcile_exact_company_GL_lines_and_reject_foreign_accounts()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenant = Guid.NewGuid();
+        var otherTenant = Guid.NewGuid();
+        var company = Guid.NewGuid();
+        var otherCompany = Guid.NewGuid();
+        var liabilityId = Guid.NewGuid();
+        var rouAssetId = Guid.NewGuid();
+        var cashId = Guid.NewGuid();
+        var depreciationId = Guid.NewGuid();
+        var otherLiabilityId = Guid.NewGuid();
+        var openingJournalId = Guid.NewGuid();
+        var paymentJournalId = Guid.NewGuid();
+        var depreciationJournalId = Guid.NewGuid();
+        var openingLiabilityLineId = Guid.NewGuid();
+        var openingRouLineId = Guid.NewGuid();
+        var paymentLineId = Guid.NewGuid();
+        var depreciationLineId = Guid.NewGuid();
+        var start = new DateTime(2026, 10, 1);
+        var end = new DateTime(2026, 12, 31);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.AddRange(
+                new CustomerOrganisation { Id = tenant, Name = "Movement ledger tenant" },
+                new CustomerOrganisation { Id = otherTenant, Name = "Foreign movement tenant" });
+            seed.Companies.AddRange(
+                new Company { Id = company, TenantId = tenant, Name = "Movement company", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = otherCompany, TenantId = otherTenant, Name = "Foreign movement company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = liabilityId, CompanyId = company, Code = "2500", Name = "Lease liability", Type = GlAccountType.Liability, Currency = "USD" },
+                new GlAccount { Id = rouAssetId, CompanyId = company, Code = "1600", Name = "Right of use asset", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = cashId, CompanyId = company, Code = "1000", Name = "Cash", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = depreciationId, CompanyId = company, Code = "1650", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = otherLiabilityId, CompanyId = otherCompany, Code = "2500", Name = "Foreign lease liability", Type = GlAccountType.Liability, Currency = "USD" });
+            seed.JournalEntries.AddRange(
+                new JournalEntry { Id = openingJournalId, CompanyId = company, PeriodId = Guid.NewGuid(), EntryNo = "LEASE-OPEN", EntryDate = new DateTime(2026, 9, 30), Source = JournalSource.Manual, Status = JournalStatus.Posted },
+                new JournalEntry { Id = paymentJournalId, CompanyId = company, PeriodId = Guid.NewGuid(), EntryNo = "LEASE-PAY", EntryDate = new DateTime(2026, 10, 15), Source = JournalSource.Manual, Status = JournalStatus.Posted },
+                new JournalEntry { Id = depreciationJournalId, CompanyId = company, PeriodId = Guid.NewGuid(), EntryNo = "LEASE-DEP", EntryDate = new DateTime(2026, 11, 30), Source = JournalSource.Manual, Status = JournalStatus.Posted });
+            seed.JournalLines.AddRange(
+                new JournalLine { Id = openingLiabilityLineId, JournalEntryId = openingJournalId, GlAccountId = liabilityId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { Id = openingRouLineId, JournalEntryId = openingJournalId, GlAccountId = rouAssetId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { Id = paymentLineId, JournalEntryId = paymentJournalId, GlAccountId = liabilityId, Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { Id = Guid.NewGuid(), JournalEntryId = paymentJournalId, GlAccountId = cashId, Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { Id = Guid.NewGuid(), JournalEntryId = depreciationJournalId, GlAccountId = rouAssetId, Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { Id = depreciationLineId, JournalEntryId = depreciationJournalId, GlAccountId = depreciationId, Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(company, tenantId: tenant);
+        var basis = new SourceScheduleBasis(Guid.NewGuid(), "USD", new[] { "LEASE-WP-001" }, "Lease movement reconciliation")
+        {
+            MovementLedgerMappings = new[]
+            {
+                new ScheduleMovementLedgerMapping("Opening lease liability", new[] { liabilityId }, true, 1),
+                new ScheduleMovementLedgerMapping("Lease liability payments", new[] { liabilityId }, true, -1)
+                    { JournalLineIds = new[] { paymentLineId } },
+                new ScheduleMovementLedgerMapping("Opening right-of-use asset", new[] { rouAssetId }, false, 1),
+                new ScheduleMovementLedgerMapping("Right-of-use asset depreciation", new[] { depreciationId }, true, 1)
+                    { JournalLineIds = new[] { depreciationLineId } }
+            }
+        };
+        var schedule = new LeaseScheduleInput(basis,
+            new LeaseLiabilityMovement(100m, 0m, 0m, 0m, 0m, 10m, 0m, 90m),
+            new LeaseRightOfUseMovement(100m, 0m, 0m, 10m, 0m, 0m, 90m),
+            new[] { new LeaseMaturityBucket("year 1", 10m) });
+        var payload = System.Text.Json.JsonSerializer.SerializeToElement(schedule,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        var service = new GroupFinancialStatementPackService(context, null!, null!, null!);
+        var validator = typeof(GroupFinancialStatementPackService).GetMethod(
+            "RequireScheduleMovementLedgerBalancesAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Assert.NotNull(validator);
+
+        var validTask = Assert.IsAssignableFrom<Task>(validator!.Invoke(service,
+            new object[] { company, start, end, "leases", payload, basis, CancellationToken.None }));
+        await validTask;
+
+        var foreignBasis = basis with
+        {
+            MovementLedgerMappings = basis.MovementLedgerMappings.Select(mapping =>
+                mapping.Caption == "Opening lease liability"
+                    ? mapping with { AccountIds = new[] { otherLiabilityId } }
+                    : mapping).ToArray()
+        };
+        var foreignTask = Assert.IsAssignableFrom<Task>(validator.Invoke(service,
+            new object[] { company, start, end, "leases", payload, foreignBasis, CancellationToken.None }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => foreignTask);
+    }
+
 }
