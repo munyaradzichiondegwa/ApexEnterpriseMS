@@ -6,7 +6,9 @@ namespace ApexERP.Tests;
 public sealed class FrameworkSourceScheduleEngineTests
 {
     private static SourceScheduleBasis Basis() =>
-        new(Guid.NewGuid(), "USD", new[] { "GL-TRIAL-BALANCE-2026", "SUBLEDGER-EXPORT-2026" },
+        new(Guid.NewGuid(), "USD", new[] { "GL-TRIAL-BALANCE-2026", "SUBLEDGER-EXPORT-2026",
+            "ACT-2026-001", "ACT-2026-001-SENS", "PRICE-2026-12-31", "CURVE-2026-12-31",
+            "CURVE-2026-12-31-L", "VALUATION-2026-12-31", "VALUATION-2026-12-31-L" },
             "Approved IFRS measurement policy; reporting date 31 December 2026");
 
     [Fact]
@@ -190,6 +192,11 @@ public sealed class FrameworkSourceScheduleEngineTests
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkSourceScheduleEngine.ReconcileActuarialSchedule(input with
             {
+                Basis = basis with { SourceEvidenceReferences = new[] { "GL-TRIAL-BALANCE-2026" } }
+            }));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.ReconcileActuarialSchedule(input with
+            {
                 Sensitivities = new[]
                 {
                     input.Sensitivities[0],
@@ -249,6 +256,11 @@ public sealed class FrameworkSourceScheduleEngineTests
         var incomplete = input with { Measurements = new[] { input.Measurements[0] with { InputsObservable = false } ,
             input.Measurements[1], input.Measurements[2], input.Measurements[3] } };
         Assert.False(FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(incomplete).HierarchyEvidenceComplete);
+        var unlinkedValuation = input with
+        {
+            Basis = basis with { SourceEvidenceReferences = new[] { "GL-TRIAL-BALANCE-2026" } }
+        };
+        Assert.False(FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(unlinkedValuation).HierarchyEvidenceComplete);
     }
 
     [Fact]
