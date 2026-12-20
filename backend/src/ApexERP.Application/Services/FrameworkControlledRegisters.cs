@@ -160,8 +160,10 @@ public sealed partial class FrameworkAccountingRuleService
         var input = draft.Payload.Deserialize<CreditLossRegisterInput>(JsonOptions)
             ?? throw new InvalidOperationException("Missing credit-loss schedule.");
         if (input.Exposures == null || input.Exposures.Count == 0 ||
-            input.Exposures.Any(x => !string.Equals(x.Currency, input.Basis.Currency, StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidOperationException("A nonempty credit-loss population in the schedule currency is required.");
+            input.Exposures.Any(x => !string.Equals(x.Currency, input.Basis.Currency, StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(x.MeasurementEvidence) ||
+                !input.Basis.SourceEvidenceReferences.Contains(x.MeasurementEvidence, StringComparer.Ordinal)))
+            throw new InvalidOperationException("Every credit-loss exposure must use the register currency and resolve its measurement evidence to the controlled source register.");
         var measured = FrameworkCreditLossModel.Calculate(new CreditLossModelPolicy(draft.PolicyId, draft.Framework,
             input.Method, input.ApprovalEvidence), input.Exposures);
         _ = FrameworkCreditLossModel.ReconcileAllowanceRollForward(
