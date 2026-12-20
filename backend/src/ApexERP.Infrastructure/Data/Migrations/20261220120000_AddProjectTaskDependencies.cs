@@ -18,28 +18,37 @@ public sealed partial class AddProjectTaskDependencies : Migration
             type: "uuid",
             nullable: true);
 
-        migrationBuilder.CreateIndex(
-            name: "IX_ProjectTasks_PredecessorTaskId",
+        migrationBuilder.AddUniqueConstraint(
+            name: "AK_ProjectTasks_Id_CompanyId_ProjectId",
             table: "ProjectTasks",
-            column: "PredecessorTaskId");
+            columns: new[] { "Id", "CompanyId", "ProjectId" });
+
+        migrationBuilder.CreateIndex(
+            name: "IX_ProjectTasks_PredecessorTaskId_CompanyId_ProjectId",
+            table: "ProjectTasks",
+            columns: new[] { "PredecessorTaskId", "CompanyId", "ProjectId" });
 
         migrationBuilder.AddForeignKey(
-            name: "FK_ProjectTasks_ProjectTasks_PredecessorTaskId",
+            name: "FK_ProjectTasks_ProjectTasks_PredecessorTaskId_CompanyId_ProjectId",
             table: "ProjectTasks",
-            column: "PredecessorTaskId",
+            columns: new[] { "PredecessorTaskId", "CompanyId", "ProjectId" },
             principalTable: "ProjectTasks",
-            principalColumn: "Id",
+            principalColumns: new[] { "Id", "CompanyId", "ProjectId" },
             onDelete: ReferentialAction.Restrict);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.DropForeignKey(
-            name: "FK_ProjectTasks_ProjectTasks_PredecessorTaskId",
+            name: "FK_ProjectTasks_ProjectTasks_PredecessorTaskId_CompanyId_ProjectId",
             table: "ProjectTasks");
 
         migrationBuilder.DropIndex(
-            name: "IX_ProjectTasks_PredecessorTaskId",
+            name: "IX_ProjectTasks_PredecessorTaskId_CompanyId_ProjectId",
+            table: "ProjectTasks");
+
+        migrationBuilder.DropUniqueConstraint(
+            name: "AK_ProjectTasks_Id_CompanyId_ProjectId",
             table: "ProjectTasks");
 
         migrationBuilder.DropColumn(
