@@ -33,6 +33,8 @@ public sealed class FrameworkCreditLossModelTests
         Assert.Equal(12m, FrameworkCreditLossModel.Calculate(
             Policy("IFRS", "ifrs9-simplified-lifetime"), new[] { exposure }).Allowance);
         Assert.Equal("ifrs9-general", FrameworkCreditLossModel.MethodFor("IFRS"));
+        Assert.Equal("ifrs9-general", FrameworkCreditLossModel.MethodFor("IFRS", "ifrs9.credit-loss.general"));
+        Assert.Equal("ifrs9-simplified-lifetime", FrameworkCreditLossModel.MethodFor("IFRS", "ifrs9.credit-loss.simplified-lifetime"));
         Assert.Equal("IFRS", FrameworkCreditLossModel.FrameworkForMethod("ifrs9-simplified-lifetime"));
         Assert.True(FrameworkCreditLossModel.IsSupported("IFRS", "financial-instruments", "ifrs9.credit-loss.general"));
         Assert.True(FrameworkCreditLossModel.IsSupported("IFRS", "financial-instruments", "ifrs9.credit-loss.simplified-lifetime"));
