@@ -294,7 +294,8 @@ public sealed partial class FrameworkAccountingRuleService
         {
             if (!FrameworkAccountingTreatmentEngine.IsSupported(framework, topic, request.ExecutableTreatmentCode) &&
                 !FrameworkAccountingAdvancedEngine.IsSupported(framework, topic, request.ExecutableTreatmentCode) &&
-                !FrameworkSourceScheduleEngine.IsSupported(framework, topic, request.ExecutableTreatmentCode))
+                !FrameworkSourceScheduleEngine.IsSupported(framework, topic, request.ExecutableTreatmentCode) &&
+                !FrameworkCreditLossModel.IsSupported(framework, topic, request.ExecutableTreatmentCode))
                 throw new InvalidOperationException("The executable treatment code is not supported for this framework/topic. Select a registered framework-specific engine treatment.");
             if (string.IsNullOrWhiteSpace(request.TreatmentParametersJson))
                 throw new InvalidOperationException("Executable treatments require a valid treatment-parameter JSON object.");
@@ -303,6 +304,12 @@ public sealed partial class FrameworkAccountingRuleService
                 using var parameters = JsonDocument.Parse(request.TreatmentParametersJson);
                 if (parameters.RootElement.ValueKind != JsonValueKind.Object)
                     throw new InvalidOperationException("Treatment parameters must be a JSON object.");
+                if (FrameworkCreditLossModel.IsSupported(framework, topic, request.ExecutableTreatmentCode))
+                {
+                    if (!parameters.RootElement.TryGetProperty("method", out var method) ||
+                        method.ValueKind != JsonValueKind.String || method.GetString() != FrameworkCreditLossModel.MethodFor(framework))
+                        throw new InvalidOperationException("Credit-loss policy parameters must specify the registered framework method.");
+                }
                 if (FrameworkSourceScheduleEngine.IsSupported(framework, topic, request.ExecutableTreatmentCode))
                 {
                     try
@@ -507,7 +514,8 @@ public sealed partial class FrameworkAccountingRuleService
                     selected.ExecutableTreatmentCode != null &&
                     (!FrameworkAccountingTreatmentEngine.IsSupported(normalizedFramework, requirement.Code, selected.ExecutableTreatmentCode) &&
                      !FrameworkAccountingAdvancedEngine.IsSupported(normalizedFramework, requirement.Code, selected.ExecutableTreatmentCode) &&
-                     !FrameworkSourceScheduleEngine.IsSupported(normalizedFramework, requirement.Code, selected.ExecutableTreatmentCode))
+                     !FrameworkSourceScheduleEngine.IsSupported(normalizedFramework, requirement.Code, selected.ExecutableTreatmentCode) &&
+                     !FrameworkCreditLossModel.IsSupported(normalizedFramework, requirement.Code, selected.ExecutableTreatmentCode))
                         ? "Policy configured — executable accounting treatment is not registered" :
                     selected.ExecutableTreatmentCode != null && !HasCompleteDisclosureTemplate(selected.DisclosureTemplateJson)
                         ? "Executable treatment configured — disclosure template incomplete"
@@ -521,7 +529,8 @@ public sealed partial class FrameworkAccountingRuleService
             requirement.EffectiveRule?.ExecutableTreatmentCode is { } code &&
             (FrameworkAccountingTreatmentEngine.IsSupported(normalizedFramework, requirement.TopicCode, code) ||
              FrameworkAccountingAdvancedEngine.IsSupported(normalizedFramework, requirement.TopicCode, code) ||
-             FrameworkSourceScheduleEngine.IsSupported(normalizedFramework, requirement.TopicCode, code));
+             FrameworkSourceScheduleEngine.IsSupported(normalizedFramework, requirement.TopicCode, code) ||
+             FrameworkCreditLossModel.IsSupported(normalizedFramework, requirement.TopicCode, code));
         var presentationTopics = new HashSet<string>(StringComparer.Ordinal) { "presentation" };
         if (normalizedFramework == "IFRS") presentationTopics.Add("ifrs18-transition");
         if (normalizedFramework == "IPSAS_ACCRUAL") presentationTopics.Add("public-sector-statements");
