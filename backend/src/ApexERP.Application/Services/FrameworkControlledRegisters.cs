@@ -7,6 +7,7 @@ namespace ApexERP.Application.Services;
 public sealed record SourceRegisterDraft(string Framework, string Jurisdiction, string Topic,
     Guid PolicyId, DateTime Start, DateTime End, string Kind, string SourceReference,
     string LedgerReference, JsonElement Payload);
+public sealed record CreditLossRegisterInput(SourceScheduleBasis Basis, string Method, string ApprovalEvidence, IReadOnlyList<CreditLossExposure> Exposures);
 public sealed record FrameworkSourceRegister(Guid Id, Guid CompanyId, SourceRegisterDraft Draft,
     string Status, Guid CreatedBy, DateTime CreatedAt, Guid? ReviewedBy, Guid? ApprovedBy,
     Guid? PublishedBy, DateTime? PublishedAt);
@@ -28,6 +29,8 @@ public sealed partial class FrameworkAccountingRuleService
             throw new InvalidOperationException("A structured source schedule is required.");
         var basis = draft.Kind switch
         {
+            "credit-loss" => (JsonSerializer.Deserialize<CreditLossRegisterInput>(draft.Payload, JsonOptions)
+                ?? throw new InvalidOperationException("Missing credit-loss schedule")).Basis,
             "leases" => (JsonSerializer.Deserialize<LeaseScheduleInput>(draft.Payload, JsonOptions)
                 ?? throw new InvalidOperationException("Missing lease schedule")).Basis,
             "income-tax" => (JsonSerializer.Deserialize<TaxScheduleInput>(draft.Payload, JsonOptions)
@@ -42,6 +45,7 @@ public sealed partial class FrameworkAccountingRuleService
             throw new InvalidOperationException("Source schedule must reference the selected policy.");
         bool valid = draft.Kind switch
         {
+            "credit-loss" => ValidateCreditLossRegister(draft),
             "leases" => FrameworkSourceScheduleEngine.ReconcileLeaseSchedule(draft.Payload.Deserialize<LeaseScheduleInput>(JsonOptions)!).Reconciled,
             "income-tax" => FrameworkSourceScheduleEngine.CalculateTaxSchedule(draft.Payload.Deserialize<TaxScheduleInput>(JsonOptions)!) is var t && t.CurrentTaxReconciled && t.DeferredTaxEvidenceComplete,
             "employee-benefits" => FrameworkSourceScheduleEngine.ReconcileActuarialSchedule(draft.Payload.Deserialize<ActuarialScheduleInput>(JsonOptions)!).Reconciled,
@@ -76,13 +80,25 @@ public sealed partial class FrameworkAccountingRuleService
         return item;
     }
 
+    private static bool ValidateCreditLossRegister(SourceRegisterDraft draft)
+    {
+        var input = draft.Payload.Deserialize<CreditLossRegisterInput>(JsonOptions)
+            ?? throw new InvalidOperationException("Missing credit-loss schedule.");
+        if (input.Exposures == null || input.Exposures.Count == 0 ||
+            input.Exposures.Any(x => !string.Equals(x.Currency, input.Basis.Currency, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("A nonempty credit-loss population in the schedule currency is required.");
+        FrameworkCreditLossModel.Calculate(new CreditLossModelPolicy(draft.PolicyId, draft.Framework,
+            input.Method, input.ApprovalEvidence), input.Exposures);
+        return true;
+    }
+
     private async Task RequireRegisterPolicyAsync(Guid company, SourceRegisterDraft draft, CancellationToken ct)
     {
         var rules = await ListAsync(company, draft.Jurisdiction, draft.Framework, draft.Topic, ct);
         if (!rules.Any(x => x.RuleId == draft.PolicyId && x.Status == "Published" &&
             x.EffectiveFrom.Date <= draft.Start.Date && (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= draft.End.Date)))
             throw new InvalidOperationException("A published company policy effective throughout the period is required.");
-        if (draft.Topic != draft.Kind)
+        if (draft.Topic != (draft.Kind == "credit-loss" ? "financial-instruments" : draft.Kind))
             throw new InvalidOperationException("Register kind must match its accounting policy topic.");
     }
 
@@ -165,6 +181,10 @@ public sealed partial class FrameworkAccountingRuleService
             register.Status, register.CreatedBy, register.ApprovedBy.Value, d.SourceReference, d.LedgerReference, d);
         return ControlledSourceSchedule.Execute(basis, company, policy.RuleId, start, end, x => x.Kind switch
         {
+            "credit-loss" => (object)FrameworkCreditLossModel.Calculate(new CreditLossModelPolicy(policy.RuleId,
+                policy.FrameworkCode, x.Payload.Deserialize<CreditLossRegisterInput>(JsonOptions)!.Method,
+                x.Payload.Deserialize<CreditLossRegisterInput>(JsonOptions)!.ApprovalEvidence),
+                x.Payload.Deserialize<CreditLossRegisterInput>(JsonOptions)!.Exposures),
             "leases" => (object)FrameworkSourceScheduleEngine.ReconcileLeaseSchedule(x.Payload.Deserialize<LeaseScheduleInput>(JsonOptions)!),
             "income-tax" => FrameworkSourceScheduleEngine.CalculateTaxSchedule(x.Payload.Deserialize<TaxScheduleInput>(JsonOptions)!),
             "employee-benefits" => FrameworkSourceScheduleEngine.ReconcileActuarialSchedule(x.Payload.Deserialize<ActuarialScheduleInput>(JsonOptions)!),
