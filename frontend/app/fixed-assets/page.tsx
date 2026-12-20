@@ -29,6 +29,7 @@ export default function FixedAssetsPage() {
   const [depreciationMonth,setDepreciationMonth]=useState(today().slice(0,7));
   const [disposal,setDisposal]=useState({assetId:"",date:today(),proceeds:0,bankAccountId:"",gainLossAccountId:""});
   const [revaluation,setRevaluation]=useState({assetId:"",date:today(),fairValue:0,valuerName:""});
+  const [revaluationLossAccountId,setRevaluationLossAccountId]=useState("");
 
   async function load(){
     setError(null);
@@ -41,6 +42,7 @@ export default function FixedAssetsPage() {
       setRevaluation(v=>({...v,assetId:v.assetId||a.data.find((x:Asset)=>x.status==="Active")?.id||""}));
     }catch(e){setError(extractErrorMessage(e));}
     try{const response=await api.get("/gl/accounts");setAccounts(response.data.filter((x:Account)=>x.isActive));}catch{setAccounts([]);}
+    try{const response=await api.get("/fixed-assets/accounting-settings/revaluation-loss");setRevaluationLossAccountId(response.data.accountId||"");}catch{setRevaluationLossAccountId("");}
     try{const response=await api.get("/gl/cost-centres");setCostCentres(response.data);}catch{setCostCentres([]);}
   }
   async function loadSchedule(id:string){
@@ -71,6 +73,10 @@ export default function FixedAssetsPage() {
   async function disposeAsset(e:React.FormEvent){
     e.preventDefault();
     await run(async()=>{await api.post("/fixed-assets/assets/"+disposal.assetId+"/dispose",{disposalDate:disposal.date,proceeds:Number(disposal.proceeds),bankOrReceivableAccountId:disposal.bankAccountId,gainLossAccountId:disposal.gainLossAccountId});setDisposal(v=>({...v,proceeds:0}));},"Asset disposal and gain/loss journal posted.");
+  }
+  async function saveRevaluationLossAccount(e:React.FormEvent){
+    e.preventDefault();
+    await run(async()=>{await api.put("/fixed-assets/accounting-settings/revaluation-loss",{accountId:revaluationLossAccountId});},"Revaluation loss account mapping saved.");
   }
   async function revalueAsset(e:React.FormEvent){
     e.preventDefault();
@@ -131,9 +137,10 @@ export default function FixedAssetsPage() {
     </div>}
 
 
-    {tab==="revaluation"&&<div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+    {tab==="revaluation"&&<div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="card overflow-x-auto"><h2 className="font-semibold mb-3">Assets eligible for revaluation</h2><table className="table-base"><thead><tr><th>Asset</th><th>Category</th><th>Current NBV</th><th>Revaluation reserve</th></tr></thead><tbody>{revaluableAssets.map(a=>{const category=categories.find(c=>c.id===a.categoryId);return <tr key={a.id} className={revaluation.assetId===a.id?"bg-brand-50":""}><td><button className="text-left" onClick={()=>setRevaluation(v=>({...v,assetId:a.id}))}><div className="font-mono text-xs">{a.assetNo}</div><div>{a.name}</div></button></td><td>{category?.name||"—"}</td><td className="text-right">{fmt(a.currentNbv)}</td><td>{category?.revaluationSurplusEquityAccountId?"Configured":"Not configured"}</td></tr>})}</tbody></table></section>
-      <form onSubmit={revalueAsset} className="card space-y-3 h-fit"><h2 className="font-semibold">Record IAS 16 revaluation</h2><div><label className="label">Asset</label><select className="input" required value={revaluation.assetId} onChange={e=>setRevaluation({...revaluation,assetId:e.target.value})}><option value="">Select active asset</option>{revaluableAssets.map(a=><option key={a.id} value={a.id}>{a.assetNo} — {a.name} (NBV {fmt(a.currentNbv)})</option>)}</select></div><div><label className="label">Revaluation date</label><input className="input" type="date" required value={revaluation.date} onChange={e=>setRevaluation({...revaluation,date:e.target.value})}/></div><div><label className="label">Fair value</label><input className="input" type="number" min="0" step="0.01" required value={revaluation.fairValue} onChange={e=>setRevaluation({...revaluation,fairValue:Number(e.target.value)})}/></div><div><label className="label">Independent valuer / evidence reference</label><input className="input" value={revaluation.valuerName} onChange={e=>setRevaluation({...revaluation,valuerName:e.target.value})}/></div><button className="btn-primary w-full" disabled={busy||!revaluation.assetId||!revaluableAssets.some(a=>a.id===revaluation.assetId)}>Post revaluation</button>{!revaluableAssets.length&&<p className="text-xs text-amber-700">No active assets have a category with a configured revaluation-surplus equity account.</p>}<p className="text-xs text-amber-700">The configured revaluation-surplus equity account is required. Downward revaluation reversal through profit or loss where prior surplus is exhausted remains an accounting-policy acceptance gate.</p></form>
+      <form onSubmit={revalueAsset} className="card space-y-3 h-fit"><h2 className="font-semibold">Record IAS 16 revaluation</h2><div><label className="label">Asset</label><select className="input" required value={revaluation.assetId} onChange={e=>setRevaluation({...revaluation,assetId:e.target.value})}><option value="">Select active asset</option>{revaluableAssets.map(a=><option key={a.id} value={a.id}>{a.assetNo} — {a.name} (NBV {fmt(a.currentNbv)})</option>)}</select></div><div><label className="label">Revaluation date</label><input className="input" type="date" required value={revaluation.date} onChange={e=>setRevaluation({...revaluation,date:e.target.value})}/></div><div><label className="label">Fair value</label><input className="input" type="number" min="0" step="0.01" required value={revaluation.fairValue} onChange={e=>setRevaluation({...revaluation,fairValue:Number(e.target.value)})}/></div><div><label className="label">Independent valuer / evidence reference</label><input className="input" value={revaluation.valuerName} onChange={e=>setRevaluation({...revaluation,valuerName:e.target.value})}/></div><button className="btn-primary w-full" disabled={busy||!revaluation.assetId||!revaluableAssets.some(a=>a.id===revaluation.assetId)}>Post revaluation</button>{!revaluableAssets.length&&<p className="text-xs text-amber-700">No active assets have a category with a configured revaluation-surplus equity account.</p>}<p className="text-xs text-slate-500">A decrease reverses the asset's remaining revaluation reserve through OCI first. Any excess is recognised in profit or loss using the configured Expense account.</p></form>
+      <form onSubmit={saveRevaluationLossAccount} className="card space-y-3 h-fit"><h2 className="font-semibold">Revaluation loss account</h2><p className="text-sm text-slate-500">Required only when a downward revaluation exceeds the asset's remaining cumulative revaluation surplus.</p><div><label className="label">Profit or loss account (Expense)</label><select className="input" required value={revaluationLossAccountId} onChange={e=>setRevaluationLossAccountId(e.target.value)}><option value="">Select Expense account</option>{activeAccounts.filter(a=>a.type==="Expense").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div><button className="btn-primary w-full" disabled={busy||!revaluationLossAccountId}>Save revaluation loss mapping</button></form>
     </div>}
 
     {tab==="disposal"&&<div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
