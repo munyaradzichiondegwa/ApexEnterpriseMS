@@ -272,6 +272,25 @@ public sealed class FrameworkSourceScheduleEngineTests
     }
 
     [Fact]
+    public void Controlled_source_schedules_reject_null_measurement_sections_without_null_reference_failures()
+    {
+        var basis = Basis();
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.ReconcileLeaseSchedule(null!));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.CalculateTaxSchedule(
+                new TaxScheduleInput(basis, 0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m, null!, Array.Empty<TaxTemporaryDifference>())));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.ReconcileActuarialSchedule(
+                new ActuarialScheduleInput(basis, "Actuary", "VAL-1", new DateTime(2026, 12, 31),
+                    null!, new PlanAssetMovement(0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m),
+                    new[] { new ActuarialSensitivity("Discount rate", 0m, 0m, 0m, "VAL-1-SENS") })));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(
+                new FairValueScheduleInput(basis, Array.Empty<FairValueMeasurement>(), null!)));
+    }
+
+    [Fact]
     public void Ecl_rejects_null_scenarios_and_bands_as_invalid_evidence()
     {
         Assert.Throws<InvalidOperationException>(() =>
