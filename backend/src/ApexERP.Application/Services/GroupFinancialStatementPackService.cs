@@ -51,6 +51,7 @@ public sealed record GroupNoteTranslatedAmount(
 public sealed record GroupNoteConsolidatedAmount(
     string Schedule, string Description, string PresentationCurrency,
     decimal PresentationAmount, int ContributingEntityCount);
+public sealed record GroupSourceScheduleEvidence(Guid CompanyId, Guid RegisterId, Guid PolicyId, string Kind, string Currency, string SourceReference, string LedgerReference, object Result);
 public sealed record GroupNotesDisclosureResult(
     string PresentationCurrency, IReadOnlyList<GroupEntityNotesDisclosure> EntitySchedules,
     IReadOnlyList<GroupIntercompanyDisclosure> IntraGroupTransactions,
@@ -59,6 +60,7 @@ public sealed record GroupNotesDisclosureResult(
     IReadOnlyList<string> TranslationExceptions,
     IReadOnlyList<string> ConsolidationDisclosures, bool AmountsTranslatedToPresentationCurrency)
 {
+    public IReadOnlyList<GroupSourceScheduleEvidence> SourceScheduleEvidence { get; init; } = Array.Empty<GroupSourceScheduleEvidence>();
     // Entity-level translated rows remain the audit trail. This separate aggregation is the
     // group-presentation view and never merges unlike schedules or unlike disclosure captions.
     public IReadOnlyList<GroupNoteConsolidatedAmount> ConsolidatedAmounts { get; init; } =
@@ -143,6 +145,9 @@ public sealed class GroupFinancialStatementPackService
         if (!string.IsNullOrWhiteSpace(jurisdictionCode) && !string.IsNullOrWhiteSpace(frameworkCode))
             notes = await AttachExpectedCreditLossSchedulesAsync(parentCompanyId, periodEnd,
                 jurisdictionCode, frameworkCode, notes, ct);
+        if (!string.IsNullOrWhiteSpace(jurisdictionCode) && !string.IsNullOrWhiteSpace(frameworkCode))
+            notes = await AttachControlledSourceSchedulesAsync(parentCompanyId, periodStart, periodEnd,
+                jurisdictionCode, frameworkCode, notes, ct);
         var qualitativeDisclosureChecklist = await BuildQualitativeDisclosureChecklistAsync(
             parentCompanyId, notes, frameworkCode, jurisdictionCode, ct);
 
@@ -223,6 +228,108 @@ public sealed class GroupFinancialStatementPackService
             QualitativeDisclosureChecklist = qualitativeDisclosureChecklist,
             AccountingPolicyConsistency = accountingPolicyConsistency
         };
+    }
+
+    private async Task<GroupNotesDisclosureResult> AttachControlledSourceSchedulesAsync(
+        Guid root, DateTime start, DateTime end, string jurisdiction, string framework,
+        GroupNotesDisclosureResult notes, CancellationToken ct)
+    {
+        if (_frameworkAccountingRules == null) return notes;
+        var evidence = new List<GroupSourceScheduleEvidence>();
+        var translated = notes.TranslatedAmounts.ToList();
+        var ratesUsed = notes.RateEvidence.ToList();
+        var exceptions = notes.TranslationExceptions.ToList();
+        var ids = notes.EntitySchedules.Select(x => x.CompanyId).ToArray();
+        List<ExchangeRate> rates;
+        using (_db.CrossTenantScope())
+            rates = await _db.ExchangeRates.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => ids.Contains(x.CompanyId) && x.RateDate < ReportingDates.EndExclusive(end) && x.Rate > 0m)
+                .ToListAsync(ct);
+        foreach (var entity in notes.EntitySchedules)
+        {
+            var registers = await _frameworkAccountingRules.ListGroupSourceRegistersAsync(root, entity.CompanyId, jurisdiction, framework, ct);
+            foreach (var register in registers.Where(x => x.Status == "Published" &&
+                x.Draft.Start.Date == start.Date && x.Draft.End.Date == end.Date &&
+                x.Draft.Framework == framework.Trim().ToUpperInvariant().Replace('-', '_').Replace(' ', '_') &&
+                x.Draft.Jurisdiction == jurisdiction.Trim().ToUpperInvariant()))
+            {
+                try
+                {
+                    var d = register.Draft;
+                    var policies = await _frameworkAccountingRules.ListGroupEntityPoliciesAsync(root, entity.CompanyId,
+                        d.Jurisdiction, d.Framework, d.Topic, ct);
+                    var policy = policies.SingleOrDefault(x => x.RuleId == d.PolicyId && x.Status == "Published" &&
+                        x.EffectiveFrom.Date <= start.Date && (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= end.Date));
+                    if (policy == null) throw new InvalidOperationException("Effective source policy not found.");
+                    var result = FrameworkAccountingRuleService.ExecutePublishedRegister(register, policy, entity.CompanyId, start, end);
+                    var basis = d.Payload.Deserialize<LeaseScheduleInput>(new JsonSerializerOptions(JsonSerializerDefaults.Web))?.Basis;
+                    if (basis == null) throw new InvalidOperationException("Source schedule basis missing.");
+                    if (!basis.Currency.Equals(entity.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("Source register currency differs from entity functional currency.");
+                    evidence.Add(new(entity.CompanyId, register.Id, policy.RuleId, d.Kind, basis.Currency,
+                        d.SourceReference, d.LedgerReference, result));
+                    // Only closing stock amounts use closing rates. Movement schedules remain in source
+                    // currency until their transaction-date translation and elimination are validated.
+                    var amounts = new List<(string Caption, decimal Amount)>();
+                    if (result is LeaseScheduleResult lease)
+                    {
+                        amounts.Add(("Lease liability closing", lease.CalculatedLiability));
+                        amounts.Add(("Right-of-use asset closing", lease.CalculatedRightOfUseAsset));
+                    }
+                    else if (result is ActuarialScheduleResult actuarial)
+                    {
+                        amounts.Add(("Defined benefit obligation closing", actuarial.CalculatedObligation));
+                        amounts.Add(("Plan assets closing", actuarial.CalculatedPlanAssets));
+                    }
+                    else if (result is FairValueScheduleResult fv)
+                    {
+                        amounts.Add(("Fair value hierarchy level 1", fv.LevelOneTotal));
+                        amounts.Add(("Fair value hierarchy level 2", fv.LevelTwoTotal));
+                        amounts.Add(("Fair value hierarchy level 3", fv.LevelThreeTotal));
+                    }
+                    else if (result is TaxScheduleResult tax)
+                    {
+                        foreach (var t in tax.DeferredTax)
+                        {
+                            if (!t.Currency.Equals(basis.Currency, StringComparison.OrdinalIgnoreCase))
+                            { exceptions.Add($"Tax schedule {register.Id}: jurisdiction currency differs from functional currency."); continue; }
+                            amounts.Add(($"Deferred tax asset {t.Jurisdiction}/{t.TaxAuthority}", t.NetDeferredTaxAsset));
+                            amounts.Add(($"Deferred tax liability {t.Jurisdiction}/{t.TaxAuthority}", t.DeferredTaxLiability));
+                        }
+                    }
+                    var from = entity.FunctionalCurrency.Trim().ToUpperInvariant();
+                    var to = notes.PresentationCurrency.Trim().ToUpperInvariant();
+                    decimal rate = 1m;
+                    if (from != to)
+                    {
+                        var direct = rates.Where(x => x.CompanyId == entity.CompanyId &&
+                            x.FromCurrency.Equals(from, StringComparison.OrdinalIgnoreCase) && x.ToCurrency.Equals(to, StringComparison.OrdinalIgnoreCase));
+                        var inverse = rates.Where(x => x.CompanyId == entity.CompanyId &&
+                            x.FromCurrency.Equals(to, StringComparison.OrdinalIgnoreCase) && x.ToCurrency.Equals(from, StringComparison.OrdinalIgnoreCase));
+                        var selected = ExchangeRateResolver.SelectEffectiveRate(direct, inverse, end.Date);
+                        if (selected == null) { exceptions.Add($"Source register {register.Id}: missing closing FX rate {from}/{to}."); continue; }
+                        rate = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
+                        ratesUsed.Add(new(entity.CompanyId, entity.CompanyName, from, to, end.Date, selected.Rate.RateDate.Date,
+                            selected.Rate.Rate, rate, selected.IsInverse, selected.Rate.IsManualOverride,
+                            selected.Rate.RateSource, selected.Rate.SourceReference));
+                    }
+                    foreach (var a in amounts)
+                        translated.Add(new(entity.CompanyId, entity.CompanyName, d.Kind, a.Caption, from, end.Date,
+                            "Closing rate; before consolidation eliminations", a.Amount, Math.Round(a.Amount * rate, 6), rate));
+                }
+                catch (InvalidOperationException ex) { exceptions.Add($"Source register {register.Id}: {ex.Message}"); }
+                catch (JsonException) { exceptions.Add($"Source register {register.Id}: invalid schedule payload."); }
+            }
+        }
+        var totals = translated.GroupBy(x => new { x.Schedule, x.Description })
+            .Select(g => new GroupNoteConsolidatedAmount(g.Key.Schedule, g.Key.Description, notes.PresentationCurrency,
+                g.Sum(x => x.PresentationAmount), g.Select(x => x.CompanyId).Distinct().Count())).ToArray();
+        return notes with { SourceScheduleEvidence = evidence, TranslatedAmounts = translated, RateEvidence = ratesUsed,
+            TranslationExceptions = exceptions, ConsolidatedAmounts = totals,
+            AmountsTranslatedToPresentationCurrency = notes.AmountsTranslatedToPresentationCurrency && exceptions.Count == 0,
+            ConsolidationDisclosures = notes.ConsolidationDisclosures.Concat(new[] {
+                "Controlled source schedules retain entity evidence. Closing balances are translated before consolidation eliminations; movement translation and independent note review remain required."
+            }).ToArray() };
     }
 
     private async Task<GroupNotesDisclosureResult> AttachExpectedCreditLossSchedulesAsync(
