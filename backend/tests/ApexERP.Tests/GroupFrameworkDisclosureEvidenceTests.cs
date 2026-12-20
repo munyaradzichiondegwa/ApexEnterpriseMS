@@ -49,6 +49,53 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         Assert.Contains("actuarial valuation", benefits.Status, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public void Group_note_source_register_dispatch_resolves_each_supported_schedule_basis()
+    {
+        var policyId = Guid.NewGuid();
+        var basis = new SourceScheduleBasis(policyId, "USD", new[] { "source-evidence" }, "Approved measurement");
+        var liability = new LeaseLiabilityMovement(0, 0, 0, 0, 0, 0, 0, 0);
+        var rou = new LeaseRightOfUseMovement(0, 0, 0, 0, 0, 0, 0);
+        var currentTax = new CurrentTaxRollForward(0, 0, 0, 0, 0, 0);
+        var obligation = new ActuarialObligationMovement(0, 0, 0, 0, 0, 0, 0, 0, 0);
+        var planAssets = new PlanAssetMovement(0, 0, 0, 0, 0, 0, 0, 0, 0);
+        var levelThree = new LevelThreeMovement(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        var schedules = new (string Kind, object Payload)[]
+        {
+            ("credit-loss", new CreditLossRegisterInput(basis, "IFRS9-ECL", "approved", Array.Empty<CreditLossExposure>())),
+            ("leases", new LeaseScheduleInput(basis, liability, rou, new[] { new LeaseMaturityBucket("year 1", 0) })),
+            ("income-tax", new TaxScheduleInput(basis, 0, 0, 0, 0, 0, 0, 0, 0, currentTax, Array.Empty<TaxTemporaryDifference>())),
+            ("employee-benefits", new ActuarialScheduleInput(basis, "Actuary", "VAL-1", new DateTime(2026, 12, 31),
+                obligation, planAssets, new[] { new ActuarialSensitivity("discount rate", 0, 0, 0, "ACT-1") })),
+            ("fair-value", new FairValueScheduleInput(basis, Array.Empty<FairValueMeasurement>(), levelThree))
+        };
+        var resolver = typeof(GroupFinancialStatementPackService).GetMethod(
+            "ResolveSourceScheduleBasis", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(resolver);
+
+        foreach (var schedule in schedules)
+        {
+            var payload = System.Text.Json.JsonSerializer.SerializeToElement(schedule.Payload,
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            var resolved = Assert.IsType<SourceScheduleBasis>(resolver!.Invoke(null, new object[] { schedule.Kind, payload }));
+            Assert.Equal(policyId, resolved.ApprovedPolicyRuleId);
+            Assert.Equal("USD", resolved.Currency);
+            Assert.Equal(new[] { "source-evidence" }, resolved.SourceEvidenceReferences);
+        }
+    }
+
+    [Fact]
+    public void Group_note_source_register_dispatch_rejects_unknown_schedule_kinds()
+    {
+        var payload = System.Text.Json.JsonSerializer.SerializeToElement(new { });
+        var resolver = typeof(GroupFinancialStatementPackService).GetMethod(
+            "ResolveSourceScheduleBasis", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(resolver);
+        var error = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+            resolver!.Invoke(null, new object[] { "unknown", payload }));
+        Assert.IsType<InvalidOperationException>(error.InnerException);
+    }
+
     private static (int Count, string Status) Resolve(NotesToFinancialStatementsResult notes, string code)
     {
         var method = typeof(GroupFinancialStatementPackService).GetMethod(
