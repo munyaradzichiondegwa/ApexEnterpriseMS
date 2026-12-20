@@ -10,6 +10,80 @@ namespace ApexERP.Tests;
 public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
 {
     [PostgresFact]
+    public async Task Project_resource_plan_reconciles_task_budget_to_approved_and_pending_timesheets()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var taskId = Guid.NewGuid();
+        var secondTaskId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Resource plan tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Resource plan company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, RoleId = roleId,
+                Email = "resource-plan-manager@example.test", PasswordHash = "test-hash",
+                FirstName = "Resource", LastName = "Manager", IsActive = true
+            });
+            seed.Employees.Add(new Employee
+            {
+                Id = employeeId, CompanyId = companyId, EmployeeNo = "RP-EMP-01",
+                FirstName = "Resource", LastName = "Planner", StartDate = new DateTime(2026, 1, 1),
+                BasicSalary = 100m, IsActive = true
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "RP-001", Name = "Resource plan",
+                ManagerId = managerId, StartDate = new DateTime(2026, 1, 1), Budget = 1000m,
+                Status = ProjectStatus.Active
+            });
+            seed.ProjectTasks.AddRange(
+                new ProjectTask { Id = taskId, CompanyId = companyId, ProjectId = projectId,
+                    Name = "Design", AssignedTo = managerId, BudgetedHours = 20m },
+                new ProjectTask { Id = secondTaskId, CompanyId = companyId, ProjectId = projectId,
+                    Name = "Build", AssignedTo = managerId, BudgetedHours = 10m });
+            seed.Timesheets.AddRange(
+                new Timesheet { CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId,
+                    TaskId = taskId, Date = new DateTime(2026, 12, 1), Hours = 8m, IsApproved = true },
+                new Timesheet { CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId,
+                    TaskId = taskId, Date = new DateTime(2026, 12, 2), Hours = 2m, IsApproved = false },
+                new Timesheet { CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId,
+                    TaskId = secondTaskId, Date = new DateTime(2026, 12, 3), Hours = 3m, IsApproved = true },
+                new Timesheet { CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId,
+                    TaskId = null, Date = new DateTime(2026, 12, 4), Hours = 1m, IsApproved = false });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var service = new ProjectService(ctx);
+        var plan = await service.GetResourcePlanAsync(companyId, projectId);
+
+        Assert.Equal(3, plan.Count);
+        var design = plan.Single(x => x.TaskId == taskId);
+        Assert.Equal(20m, design.BudgetedHours);
+        Assert.Equal(8m, design.ApprovedHours);
+        Assert.Equal(2m, design.PendingHours);
+        Assert.Equal(12m, design.RemainingHours);
+        Assert.Equal(40m, design.UtilizationPct);
+        var unallocated = plan.Single(x => x.TaskId == null);
+        Assert.Equal(1m, unallocated.PendingHours);
+        Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetResourcePlanAsync(Guid.NewGuid(), projectId));
+    }
+
+    [PostgresFact]
     public async Task Timesheet_requires_employee_and_task_to_belong_to_the_same_company_and_project()
     {
         await using var db = await TestDb.CreateAsync();
