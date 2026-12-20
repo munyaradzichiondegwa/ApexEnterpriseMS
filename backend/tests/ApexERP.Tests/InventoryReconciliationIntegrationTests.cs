@@ -209,6 +209,17 @@ public sealed class InventoryReconciliationIntegrationTests
             new DateTime(2026, 12, 16), MovementType.Sale, "AVCO-ISSUE-A");
         Assert.Equal(2m, avcoIssue.UnitCost);
         Assert.Equal(9m, (await ctx.InventoryItems.SingleAsync(x => x.Id == avcoItemId)).QuantityOnHand);
+
+        var transfer = await service.TransferAsync(companyId, itemId, warehouseB, warehouseA, 2m,
+            new DateTime(2026, 12, 17), "TRANSFER-B-A");
+        Assert.Equal(-2m, transfer.Outbound.Quantity);
+        Assert.Equal(2m, transfer.Inbound.Quantity);
+        Assert.Equal(3m, (await ctx.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+        var layers = await ctx.InventoryCostLayers.Where(x => x.InventoryItemId == itemId).ToListAsync();
+        Assert.Equal(1m, layers.Where(x => x.WarehouseId == warehouseB).Sum(x => x.RemainingQuantity));
+        Assert.Equal(2m, layers.Where(x => x.WarehouseId == warehouseA).Sum(x => x.RemainingQuantity));
+        Assert.Equal(2, await ctx.InventoryMovements.CountAsync(x =>
+            x.InventoryItemId == itemId && x.MovementType == MovementType.Transfer));
     }
 
 }
