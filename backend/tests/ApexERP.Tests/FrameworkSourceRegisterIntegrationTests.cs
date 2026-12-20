@@ -150,6 +150,10 @@ public sealed class FrameworkSourceRegisterIntegrationTests
             },
             MovementRateEvidence = new[]
             {
+                new ScheduleMovementRateEvidence("Opening lease liability", start.AddDays(-1), 100m, "LEASE-WP-001"),
+                new ScheduleMovementRateEvidence("Lease liability payments", new DateTime(2026, 10, 15), 10m, "LEASE-WP-001"),
+                new ScheduleMovementRateEvidence("Opening right-of-use asset", start.AddDays(-1), 100m, "LEASE-WP-001"),
+                new ScheduleMovementRateEvidence("Right-of-use asset depreciation", new DateTime(2026, 11, 30), 10m, "LEASE-WP-001"),
                 new ScheduleMovementRateEvidence("Right-of-use asset foreign exchange movement", new DateTime(2026, 12, 15), 5m, "LEASE-WP-001")
             }
         };
