@@ -79,7 +79,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         Assert.Equal(40m, design.UtilizationPct);
         var unallocated = plan.Single(x => x.TaskId == null);
         Assert.Equal(1m, unallocated.PendingHours);
-        Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.GetResourcePlanAsync(Guid.NewGuid(), projectId));
     }
 
