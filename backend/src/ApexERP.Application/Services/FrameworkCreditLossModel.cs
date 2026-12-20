@@ -53,6 +53,14 @@ public static class FrameworkCreditLossModel
             _ => false
         });
 
+    public static string FrameworkForMethod(string method) => method switch
+    {
+        "cecl-lifetime" => "US_GAAP",
+        "objective-evidence-incurred" => "IFRS_FOR_SME",
+        "ipsas41-general" => "IPSAS_ACCRUAL",
+        _ => throw new InvalidOperationException("Unsupported framework credit-loss method.")
+    };
+
     public static string MethodFor(string framework) => framework switch
     {
         "US_GAAP" => "cecl-lifetime",
