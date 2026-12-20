@@ -8863,6 +8863,12 @@ namespace ApexERP.Infrastructure.Data.Migrations
                             b.Navigation("Tasks");
                         });
         
+                    modelBuilder.Entity("ApexERP.Domain.Entities.ProjectTask", b =>
+                        {
+                            b.Navigation("DependentTasks");
+                            b.Navigation("PredecessorTask");
+                        });
+        
                     modelBuilder.Entity("ApexERP.Domain.Entities.PurchaseOrder", b =>
                         {
                             b.Navigation("Lines");
