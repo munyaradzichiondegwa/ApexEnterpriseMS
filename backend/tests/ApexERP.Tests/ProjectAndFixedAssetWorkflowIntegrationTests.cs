@@ -321,6 +321,72 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Project_closeout_is_blocked_by_nonzero_project_tagged_manufacturing_wip()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var wipAccountId = Guid.NewGuid();
+        var offsetAccountId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "WIP closeout tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "WIP closeout company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project manager", Permissions = "projects.read,projects.write" });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, Email = "wip-closeout-manager@example.test",
+                PasswordHash = "test-hash", RoleId = roleId, FirstName = "WIP", LastName = "Manager", IsActive = true
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-WIP-CLOSE",
+                Name = "Project with WIP", ManagerId = managerId, StartDate = new DateTime(2026, 1, 1),
+                Budget = 1000m, Status = ProjectStatus.Active
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = wipAccountId, CompanyId = companyId, Code = "1450", Name = "Manufacturing WIP", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = offsetAccountId, CompanyId = companyId, Code = "6150", Name = "Manufacturing absorption", Type = GlAccountType.Expense, Currency = "USD" });
+            seed.CompanySettings.Add(new CompanySetting
+            {
+                CompanyId = companyId, Key = "inventory.accounting.wipAccountId", Value = wipAccountId.ToString()
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        await gl.PostAsync(companyId, new DateTime(2026, 12, 15), JournalSource.Manufacturing,
+            "Project WIP", "PRJ-WIP-CLOSE",
+            new[]
+            {
+                new GlLineRequest(wipAccountId, 50m, 0m, "USD", 1m, null, "WIP balance", projectId: projectId),
+                new GlLineRequest(offsetAccountId, 0m, 50m, "USD", 1m, null, "WIP offset", projectId: projectId)
+            });
+
+        var readiness = await new ProjectService(ctx).GetCloseoutReadinessAsync(companyId, projectId,
+            new DateTime(2026, 12, 20));
+        Assert.False(readiness.ReadyToClose);
+        Assert.Equal(50m, readiness.ProjectWipBalance);
+        Assert.Contains(readiness.Exceptions, x => x.Contains("WIP", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [PostgresFact]
     public async Task Project_closeout_is_blocked_by_incomplete_tasks_and_unapproved_timesheets()
     {
         await using var db = await TestDb.CreateAsync();
