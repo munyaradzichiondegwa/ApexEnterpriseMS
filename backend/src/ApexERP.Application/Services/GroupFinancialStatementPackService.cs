@@ -497,7 +497,8 @@ public sealed class GroupFinancialStatementPackService
         {
             if (input == null) throw new InvalidOperationException("Credit-loss schedule payload is invalid.");
             var measured = FrameworkCreditLossModel.Calculate(new CreditLossModelPolicy(
-                input.Basis.ApprovedPolicyRuleId, "US_GAAP", input.Method, input.ApprovalEvidence),
+                input.Basis.ApprovedPolicyRuleId, FrameworkCreditLossModel.FrameworkForMethod(input.Method),
+                input.Method, input.ApprovalEvidence),
                 input.Exposures);
             var rollForward = FrameworkCreditLossModel.ReconcileAllowanceRollForward(
                 input.RollForward, measured.Allowance, input.Basis.SourceEvidenceReferences);
