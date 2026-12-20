@@ -113,7 +113,9 @@ namespace ApexERP.Tests
             {
                 var persisted = await verify.AssetVerificationBatches
                     .Include(x => x.Scans).SingleAsync(x => x.Id == batchAId);
-                Assert.True(persisted.IsComplete);
+                Assert.True(await verify.AuditLogs.AnyAsync(x => x.CompanyId == companyA &&
+                    x.EntityType == nameof(AssetVerificationBatch) && x.EntityId == batchAId &&
+                    x.Action == "AssetVerificationBatch.Completed"));
                 Assert.Single(persisted.Scans);
                 Assert.DoesNotContain(await verify.AssetVerificationScans.ToListAsync(),
                     x => x.AssetVerificationBatchId == batchBId);
