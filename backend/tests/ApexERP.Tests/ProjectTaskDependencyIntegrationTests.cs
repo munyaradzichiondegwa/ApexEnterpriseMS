@@ -130,5 +130,13 @@ public sealed class ProjectTaskDependencyIntegrationTests
                 new DateTime(2026, 12, 20), 2m, foreignTaskId));
         Assert.Contains("same project and company", error.Message);
         Assert.Empty(await ctx.ProjectTasks.Where(x => x.ProjectId == projectId).ToListAsync());
+
+        await using var direct = db.NewContext(null);
+        direct.ProjectTasks.Add(new ProjectTask
+        {
+            CompanyId = companyId, ProjectId = projectId, Name = "Cross-project FK violation",
+            PredecessorTaskId = foreignTaskId
+        });
+        await Assert.ThrowsAsync<DbUpdateException>(() => direct.SaveChangesAsync());
     }
 }
