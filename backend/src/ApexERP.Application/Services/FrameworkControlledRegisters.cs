@@ -56,6 +56,60 @@ public sealed partial class FrameworkAccountingRuleService
             _ => false
         };
         if (!valid) throw new InvalidOperationException("Source schedule does not reconcile.");
+        var closingAmounts = draft.Kind switch
+        {
+            "credit-loss" => new[]
+            {
+                ($"Credit loss allowance ({draft.Framework}/{draft.Payload.Deserialize<CreditLossRegisterInput>(JsonOptions)!.Method})",
+                    FrameworkCreditLossModel.Calculate(new CreditLossModelPolicy(draft.PolicyId, draft.Framework,
+                        draft.Payload.Deserialize<CreditLossRegisterInput>(JsonOptions)!.Method,
+                        draft.Payload.Deserialize<CreditLossRegisterInput>(JsonOptions)!.ApprovalEvidence),
+                        draft.Payload.Deserialize<CreditLossRegisterInput>(JsonOptions)!.Exposures).Allowance)
+            },
+            "leases" => LeaseClosingAmounts(draft),
+            "income-tax" => TaxClosingAmounts(draft),
+            "employee-benefits" => ActuarialClosingAmounts(draft),
+            "fair-value" => FairValueClosingAmounts(draft),
+            _ => throw new InvalidOperationException("Unsupported source schedule.")
+        };
+        ScheduleLedgerReconciliation.ValidateMappings(basis.LedgerMappings, closingAmounts);
+    }
+
+    private static (string Caption, decimal Amount)[] LeaseClosingAmounts(SourceRegisterDraft draft)
+    {
+        var result = FrameworkSourceScheduleEngine.ReconcileLeaseSchedule(
+            draft.Payload.Deserialize<LeaseScheduleInput>(JsonOptions)!);
+        return new[] { ("Lease liability closing", result.CalculatedLiability),
+            ("Right-of-use asset closing", result.CalculatedRightOfUseAsset) };
+    }
+
+    private static (string Caption, decimal Amount)[] TaxClosingAmounts(SourceRegisterDraft draft)
+    {
+        var result = FrameworkSourceScheduleEngine.CalculateTaxSchedule(
+            draft.Payload.Deserialize<TaxScheduleInput>(JsonOptions)!);
+        return new[] { ("Current tax payable closing", result.CurrentTaxPayableClosing) }
+            .Concat(result.DeferredTax.SelectMany(t => new[]
+            {
+                ($"Deferred tax asset {t.Jurisdiction}/{t.TaxAuthority}", t.NetDeferredTaxAsset),
+                ($"Deferred tax liability {t.Jurisdiction}/{t.TaxAuthority}", t.DeferredTaxLiability)
+            })).ToArray();
+    }
+
+    private static (string Caption, decimal Amount)[] ActuarialClosingAmounts(SourceRegisterDraft draft)
+    {
+        var result = FrameworkSourceScheduleEngine.ReconcileActuarialSchedule(
+            draft.Payload.Deserialize<ActuarialScheduleInput>(JsonOptions)!);
+        return new[] { ("Defined benefit obligation closing", result.CalculatedObligation),
+            ("Plan assets closing", result.CalculatedPlanAssets) };
+    }
+
+    private static (string Caption, decimal Amount)[] FairValueClosingAmounts(SourceRegisterDraft draft)
+    {
+        var result = FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(
+            draft.Payload.Deserialize<FairValueScheduleInput>(JsonOptions)!);
+        return new[] { ("Fair value hierarchy level 1", result.LevelOneTotal),
+            ("Fair value hierarchy level 2", result.LevelTwoTotal),
+            ("Fair value hierarchy level 3", result.LevelThreeTotal) };
     }
 
     public async Task<FrameworkSourceRegister> CreateSourceRegisterAsync(Guid company, Guid actor,
