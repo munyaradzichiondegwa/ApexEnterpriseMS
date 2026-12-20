@@ -264,8 +264,6 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The asset category is missing.");
                 if (category.CompanyId != companyId)
                     throw new InvalidOperationException("The asset category does not belong to this company.");
-                if (!category.RevaluationSurplusEquityAccountId.HasValue)
-                    throw new InvalidOperationException($"Asset category '{category.Name}' has no Revaluation Surplus equity account configured.");
                 if (_db.CurrentCompanyId != companyId)
                     throw new InvalidOperationException("The active company context does not match the fixed-asset company.");
                 var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
@@ -275,6 +273,19 @@ namespace ApexERP.Application.Services
 
                 var nbvBefore = asset.CurrentNbv;
                 var surplus = fairValue - nbvBefore;
+                if ((surplus > 0m || (surplus < 0m && asset.CumulativeRevaluationSurplus > 0m)) &&
+                    !category.RevaluationSurplusEquityAccountId.HasValue)
+                    throw new InvalidOperationException($"Asset category '{category.Name}' requires a Revaluation Surplus equity account for this revaluation treatment.");
+                if (surplus > 0m)
+                {
+                    var postedImpairmentJournalIds = _db.ImpairmentAssessments
+                        .Where(a => a.CompanyId == companyId && a.FixedAssetId == assetId &&
+                            a.Status == "Posted" && a.JournalEntryId.HasValue)
+                        .Select(a => a.JournalEntryId!.Value);
+                    if (await _db.JournalEntries.AnyAsync(j => postedImpairmentJournalIds.Contains(j.Id) &&
+                        j.CompanyId == companyId && j.Status == JournalStatus.Posted, token))
+                        throw new InvalidOperationException("An upward revaluation after a posted impairment requires the separately approved IAS 16 profit-or-loss reversal allocation; an OCI-only posting is blocked until that treatment is implemented.");
+                }
                 JournalEntry? journal = null;
                 if (surplus != 0m)
                 {
