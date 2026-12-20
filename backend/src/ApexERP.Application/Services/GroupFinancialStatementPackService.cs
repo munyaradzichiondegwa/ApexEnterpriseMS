@@ -459,6 +459,9 @@ public sealed class GroupFinancialStatementPackService
     internal static void RequireScheduleMovementRateEvidence(string kind, JsonElement payload,
         SourceScheduleBasis basis, DateTime periodStart, DateTime periodEnd)
     {
+        if (basis.SourceEvidenceReferences == null || basis.SourceEvidenceReferences.Count == 0 ||
+            basis.SourceEvidenceReferences.Any(string.IsNullOrWhiteSpace))
+            throw new InvalidOperationException("Movement FX evidence must resolve to the controlled register's source evidence references.");
         var movementAmounts = ResolveScheduleMovementAmounts(kind, payload);
         var evidence = basis.MovementRateEvidence ?? Array.Empty<ScheduleMovementRateEvidence>();
         var required = movementAmounts.Where(x => x.Amount != 0m).ToArray();
