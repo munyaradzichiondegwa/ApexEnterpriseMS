@@ -49,7 +49,6 @@ public static class FrameworkCreditLossModel
         {
             ("IFRS", "ifrs9.credit-loss.general") => true,
             ("IFRS", "ifrs9.credit-loss.simplified-lifetime") => true,
-            ("IFRS", "ifrs.financial-instruments.ifrs9-ecl-provision-matrix") => true,
             ("US_GAAP", "us-gaap.credit-loss.cecl-lifetime") => true,
             ("IFRS_FOR_SME", "sme.credit-loss.objective-evidence-incurred") => true,
             ("IPSAS_ACCRUAL", "ipsas.credit-loss.general") => true,
@@ -70,7 +69,6 @@ public static class FrameworkCreditLossModel
         {
             ("IFRS", "ifrs9.credit-loss.general") => "ifrs9-general",
             ("IFRS", "ifrs9.credit-loss.simplified-lifetime") => "ifrs9-simplified-lifetime",
-            ("IFRS", "ifrs.financial-instruments.ifrs9-ecl-provision-matrix") => "ifrs9-simplified-lifetime",
             _ => MethodFor(framework)
         };
 
