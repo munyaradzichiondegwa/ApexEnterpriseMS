@@ -318,6 +318,67 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Fixed_asset_component_registration_requires_same_company_parent_and_unique_physical_tag()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var accumulatedAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var parentAssetId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Component asset tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Component asset company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "Asset cost", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = accumulatedAccountId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "USD" });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Plant and equipment",
+                DefaultMethod = DepreciationMethod.StraightLine, DefaultUsefulLifeMonths = 60,
+                AssetAccountId = assetAccountId, DepreciationExpenseAccountId = expenseAccountId,
+                AccumulatedDepreciationAccountId = accumulatedAccountId
+            });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = parentAssetId, CompanyId = companyId, AssetNo = "FA-PARENT", Name = "Production line",
+                CategoryId = categoryId, AcquisitionDate = new DateTime(2026, 1, 1),
+                AcquisitionCost = 100000m, DepreciationMethod = DepreciationMethod.StraightLine,
+                UsefulLifeMonths = 120, ResidualValue = 0m, CurrentNbv = 100000m, Status = AssetStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var audit = new AuditService(ctx);
+        var service = new FixedAssetService(ctx, new GlPostingService(ctx, audit, new JournalControlOptions()));
+        var component = await service.RegisterAssetAsync(companyId, "FA-COMP-01", "Drive motor",
+            categoryId, new DateTime(2026, 2, 1), 5000m, DepreciationMethod.StraightLine,
+            36, 0m, null, default, parentAssetId, "RFID-PLANT-0001");
+
+        Assert.Equal(parentAssetId, component.ParentAssetId);
+        Assert.Equal("RFID-PLANT-0001", component.AssetTagValue);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RegisterAssetAsync(companyId, "FA-COMP-02", "Duplicate tag component",
+                categoryId, new DateTime(2026, 2, 1), 1000m, DepreciationMethod.StraightLine,
+                36, 0m, null, default, parentAssetId, "rfid-plant-0001"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RegisterAssetAsync(companyId, "FA-COMP-03", "Foreign parent component",
+                categoryId, new DateTime(2026, 2, 1), 1000m, DepreciationMethod.StraightLine,
+                36, 0m, null, default, Guid.NewGuid(), "RFID-PLANT-0003"));
+        Assert.Single(await ctx.FixedAssets.Where(x => x.ParentAssetId == parentAssetId).ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task Monthly_depreciation_posts_once_and_updates_asset_and_ledger_atomically()
     {
         await using var db = await TestDb.CreateAsync();
