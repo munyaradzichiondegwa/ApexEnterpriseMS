@@ -258,6 +258,65 @@ public sealed class SupplyChainIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Opening_fifo_stock_allocation_moves_unassigned_layers_without_changing_company_quantity_or_gl()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var openingDate = new DateTime(2026, 1, 1);
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Opening stock allocation test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Warehouses.Add(new Warehouse
+            {
+                Id = warehouseId, CompanyId = companyId, Code = "OPEN-01", Name = "Opening warehouse"
+            });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "OPEN-FIFO-01", Name = "Opening FIFO stock",
+                QuantityOnHand = 10m, AverageCost = 7m, ValuationMethod = ValuationMethod.FIFO, IsActive = true
+            });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                CompanyId = companyId, InventoryItemId = itemId, WarehouseId = null,
+                MovementDate = openingDate, MovementType = MovementType.GRN, Quantity = 10m, UnitCost = 7m,
+                Reference = "OPENING-BALANCE"
+            });
+            seed.InventoryCostLayers.Add(new InventoryCostLayer
+            {
+                CompanyId = companyId, InventoryItemId = itemId, WarehouseId = null,
+                ReceiptDate = openingDate, OriginalQuantity = 10m, RemainingQuantity = 10m,
+                UnitCost = 7m, SourceMovementId = Guid.NewGuid()
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var audit = new AuditService(ctx);
+        var inventory = new InventoryService(ctx,
+            new GlPostingService(ctx, audit, new JournalControlOptions()));
+        var movement = await inventory.AllocateOpeningStockAsync(companyId, itemId, warehouseId,
+            6m, openingDate, "OPENING-REGISTER-REF");
+
+        Assert.Equal(6m, movement.Quantity);
+        Assert.Equal(7m, movement.UnitCost);
+        Assert.Equal(10m, (await ctx.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+        Assert.Equal(4m, await ctx.InventoryCostLayers.Where(x => x.WarehouseId == null)
+            .SumAsync(x => x.RemainingQuantity));
+        Assert.Equal(6m, await ctx.InventoryCostLayers.Where(x => x.WarehouseId == warehouseId)
+            .SumAsync(x => x.RemainingQuantity));
+        Assert.Equal(6m, await ctx.InventoryMovements.Where(x => x.WarehouseId == warehouseId)
+            .SumAsync(x => x.Quantity));
+        Assert.Empty(await ctx.JournalEntries.ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task Goods_receipt_rejects_an_empty_receipt_before_mutating_the_database()
     {
         await using var db = await TestDb.CreateAsync();
