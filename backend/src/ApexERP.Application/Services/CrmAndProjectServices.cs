@@ -450,7 +450,7 @@ namespace ApexERP.Application.Services
                     approvedTimesheetIds.Contains(a.EntityId)).Select(a => a.EntityId).ToListAsync(ct)).ToHashSet();
             var directProjectPayroll = await (from line in _db.PayrollLines
                 join run in _db.PayrollRuns on line.PayrollRunId equals run.Id
-                where line.CompanyId == companyId && line.ProjectId == projectId &&
+                where line.ProjectId == projectId &&
                     run.CompanyId == companyId && run.Status == PayrollRunStatus.Posted
                 select new { line.EmployeeId, run.PeriodYear, run.PeriodMonth }).ToListAsync(ct);
             var unallocatedApprovedTimesheetCount = approvedTimesheets.Count(t =>
