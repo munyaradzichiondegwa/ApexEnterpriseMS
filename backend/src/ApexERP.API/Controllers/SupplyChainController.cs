@@ -32,6 +32,74 @@ namespace ApexERP.API.Controllers
         [HttpGet("vendors")]
         public async Task<IActionResult> GetVendors() => Ok(await _db.Vendors.Where(v => v.CompanyId == CompanyId).ToListAsync());
 
+        /// <summary>
+        /// Evidence-derived supplier operational measures. This deliberately reports the underlying
+        /// denominators and does not manufacture a weighted quality score where inspection evidence
+        /// is not yet captured by the procurement receipt workflow.
+        /// </summary>
+        [HttpGet("vendors/performance")]
+        [HasPermission("supply-chain.read")]
+        public async Task<IActionResult> GetVendorPerformance([FromQuery] DateTime? asOf, CancellationToken ct)
+        {
+            var date = (asOf ?? DateTime.UtcNow).Date;
+            if (date == default || date > DateTime.UtcNow.Date)
+                return BadRequest(new { error = "The performance as-of date must be a valid date no later than today." });
+
+            var vendors = await _db.Vendors.Where(v => v.CompanyId == CompanyId)
+                .OrderBy(v => v.Name).ToListAsync(ct);
+            var orders = await _db.PurchaseOrders.Include(p => p.Lines)
+                .Where(p => p.CompanyId == CompanyId && p.IssueDate <= date)
+                .ToListAsync(ct);
+            var receipts = await _db.GoodsReceipts.Include(g => g.Lines)
+                .Where(g => g.CompanyId == CompanyId && g.ReceiptDate <= date)
+                .ToListAsync(ct);
+            var orderById = orders.ToDictionary(x => x.Id);
+
+            var result = vendors.Select(vendor =>
+            {
+                var vendorOrders = orders.Where(x => x.VendorId == vendor.Id).ToList();
+                var vendorOrderIds = vendorOrders.Select(x => x.Id).ToHashSet();
+                var vendorReceipts = receipts.Where(x => vendorOrderIds.Contains(x.PurchaseOrderId)).ToList();
+                var orderedQuantity = vendorOrders.SelectMany(x => x.Lines).Sum(x => x.QuantityOrdered);
+                var receivedQuantity = vendorOrders.SelectMany(x => x.Lines).Sum(x => x.QuantityReceived);
+                var onTimeEligible = vendorReceipts.Where(x =>
+                    orderById.TryGetValue(x.PurchaseOrderId, out var po) && po.ExpectedDelivery.HasValue).ToList();
+                var onTimeReceipts = onTimeEligible.Count(x =>
+                    orderById[x.PurchaseOrderId].ExpectedDelivery!.Value.Date >= x.ReceiptDate.Date);
+                var taxCurrent = vendor.TaxClearanceValidTo.HasValue && vendor.TaxClearanceValidTo.Value.Date >= date;
+                var registrationCurrent = vendor.RegistrationValidTo.HasValue && vendor.RegistrationValidTo.Value.Date >= date;
+                var qualified = vendor.IsApproved && !vendor.IsBlacklisted && taxCurrent && registrationCurrent;
+
+                return new
+                {
+                    vendor.Id, vendor.Code, vendor.Name, vendor.Category,
+                    Qualification = new
+                    {
+                        vendor.IsApproved, vendor.IsBlacklisted, vendor.BlacklistedReason,
+                        vendor.TaxClearanceValidTo, TaxClearanceCurrent = taxCurrent,
+                        vendor.RegistrationValidTo, RegistrationCurrent = registrationCurrent,
+                        EligibleForNewOrders = qualified
+                    },
+                    PurchaseOrderCount = vendorOrders.Count,
+                    PurchaseOrderValue = vendorOrders.Sum(x => x.Total),
+                    OrderedQuantity = orderedQuantity,
+                    ReceivedQuantity = receivedQuantity,
+                    OutstandingQuantity = Math.Max(0m, orderedQuantity - receivedQuantity),
+                    FulfilmentRatePct = orderedQuantity == 0m ? (decimal?)null :
+                        Math.Round(receivedQuantity / orderedQuantity * 100m, 2),
+                    GoodsReceiptCount = vendorReceipts.Count,
+                    OnTimeEligibleReceiptCount = onTimeEligible.Count,
+                    OnTimeReceiptCount = onTimeReceipts,
+                    OnTimeReceiptRatePct = onTimeEligible.Count == 0 ? (decimal?)null :
+                        Math.Round((decimal)onTimeReceipts / onTimeEligible.Count * 100m, 2),
+                    QualityInspectionEvidenceComplete = false,
+                    QualityPerformanceStatus = "Not measured: receipt-level inspection and accepted/rejected quantity evidence are not yet integrated."
+                };
+            }).ToList();
+
+            return Ok(new { asOfDate = date, suppliers = result });
+        }
+
         [HttpPost("vendors")]
         [HasPermission("supply-chain.write")]
         public async Task<IActionResult> CreateVendor([FromBody] Vendor v)
