@@ -132,6 +132,85 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Fixed_asset_subledger_reconciles_acquisition_and_accumulated_depreciation_to_posted_gl()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var accumulatedDepreciationId = Guid.NewGuid();
+        var depreciationExpenseId = Guid.NewGuid();
+        var payableAccountId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Fixed asset reconciliation test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "PPE cost", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = accumulatedDepreciationId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = depreciationExpenseId, CompanyId = companyId, Code = "6100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "USD" },
+                new GlAccount { Id = payableAccountId, CompanyId = companyId, Code = "2100", Name = "Trade payables", Type = GlAccountType.Liability, Currency = "USD" });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Equipment",
+                AssetAccountId = assetAccountId, AccumulatedDepreciationAccountId = accumulatedDepreciationId,
+                DepreciationExpenseAccountId = depreciationExpenseId
+            });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = assetId, CompanyId = companyId, AssetNo = "RECON-001", Name = "Recon equipment",
+                CategoryId = categoryId, AcquisitionDate = new DateTime(2026, 1, 1),
+                AcquisitionCost = 100m, DepreciationMethod = DepreciationMethod.StraightLine,
+                UsefulLifeMonths = 60, ResidualValue = 0m, AccumulatedDepreciation = 20m,
+                CurrentNbv = 80m, Status = AssetStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var audit = new AuditService(ctx);
+        var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+        await gl.PostAsync(companyId, new DateTime(2026, 12, 1), JournalSource.Assets,
+            "Asset acquisition", "RECON-001",
+            new[]
+            {
+                new GlLineRequest(assetAccountId, 100m, 0m, "USD", 1m, null, "PPE acquisition"),
+                new GlLineRequest(payableAccountId, 0m, 100m, "USD", 1m, null, "Supplier payable")
+            });
+        await gl.PostAsync(companyId, new DateTime(2026, 12, 15), JournalSource.Assets,
+            "Monthly depreciation", "RECON-001",
+            new[]
+            {
+                new GlLineRequest(depreciationExpenseId, 20m, 0m, "USD", 1m, null, "Depreciation charge"),
+                new GlLineRequest(accumulatedDepreciationId, 0m, 20m, "USD", 1m, null, "Accumulated depreciation")
+            });
+
+        var service = new FixedAssetService(ctx, gl);
+        var result = await service.GetSubledgerReconciliationAsync(companyId);
+
+        Assert.True(result.Reconciled, string.Join(Environment.NewLine, result.Exceptions));
+        Assert.Equal(1, result.ActiveAssetCount);
+        Assert.Equal(100m, result.AcquisitionCost);
+        Assert.Equal(20m, result.AccumulatedDepreciation);
+        Assert.Equal(80m, result.NetBookValue);
+        Assert.Equal(80m, result.GlNetBookValue);
+        Assert.Equal(0m, result.NetBookValueVariance);
+        Assert.All(result.Accounts, account => Assert.Equal(0m, account.Variance));
+    }
+
+    [PostgresFact]
     public async Task Timesheet_requires_employee_and_task_to_belong_to_the_same_company_and_project()
     {
         await using var db = await TestDb.CreateAsync();
