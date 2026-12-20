@@ -983,7 +983,10 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var reopenedGroupSnapshot = await client.GetFromJsonAsync<JsonElement>(
             $"/api/v1/group/financial-statement-pack/snapshots/{groupSnapshotHash}");
         Assert.Equal(groupSnapshotHash, reopenedGroupSnapshot.GetProperty("snapshotHash").GetString());
-        Assert.Equal(groupPackEnvelope.GetProperty("report").GetRawText(),
+        // The live report was requested earlier, before the issuance workflow.
+        // Compare the reopened immutable payload to the payload actually sealed,
+        // not to a separately calculated live report.
+        Assert.Equal(sealedGroupSnapshot.RootElement.GetProperty("report").GetRawText(),
             reopenedGroupSnapshot.GetProperty("report").GetRawText());
 
         var sealedGroupPdfUrl = $"/api/v1/group/financial-statement-pack/snapshots/{groupSnapshotHash}.pdf";
