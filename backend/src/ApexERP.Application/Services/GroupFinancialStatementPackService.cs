@@ -426,14 +426,14 @@ public sealed class GroupFinancialStatementPackService
             List<(decimal BaseDebit, decimal BaseCredit)> lines;
             if (opening)
             {
-                lines = await _db.JournalLines.IgnoreQueryFilters().AsNoTracking()
+                var openingRows = await _db.JournalLines.IgnoreQueryFilters().AsNoTracking()
                     .Where(line => accountIds.Contains(line.GlAccountId) &&
                         line.JournalEntry!.CompanyId == companyId &&
                         (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
                         line.JournalEntry.EntryDate < start)
                     .Select(line => new { line.BaseDebit, line.BaseCredit })
-                    .ToListAsync(ct)
-                    .ContinueWith(task => task.Result.Select(x => (x.BaseDebit, x.BaseCredit)).ToList(), ct);
+                    .ToListAsync(ct);
+                lines = openingRows.Select(x => (x.BaseDebit, x.BaseCredit)).ToList();
             }
             else
             {
