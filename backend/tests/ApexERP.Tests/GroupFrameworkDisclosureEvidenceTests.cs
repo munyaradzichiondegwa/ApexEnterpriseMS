@@ -62,7 +62,8 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         var levelThree = new LevelThreeMovement(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         var schedules = new (string Kind, object Payload)[]
         {
-            ("credit-loss", new CreditLossRegisterInput(basis, "IFRS9-ECL", "approved", Array.Empty<CreditLossExposure>())),
+            ("credit-loss", new CreditLossRegisterInput(basis, "cecl-lifetime", "approved", Array.Empty<CreditLossExposure>())
+                { RollForward = new CreditLossAllowanceRollForward(0m, 0m, 0m, 0m, 0m, "source-evidence") }),
             ("leases", new LeaseScheduleInput(basis, liability, rou, new[] { new LeaseMaturityBucket("year 1", 0) })),
             ("income-tax", new TaxScheduleInput(basis, 0, 0, 0, 0, 0, 0, 0, 0, currentTax, Array.Empty<TaxTemporaryDifference>())),
             ("employee-benefits", new ActuarialScheduleInput(basis, "Actuary", "VAL-1", new DateTime(2026, 12, 31),
