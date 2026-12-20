@@ -15,6 +15,23 @@ public sealed record CreditLossModelResult(string Framework, string Method,
 
 public static class FrameworkCreditLossModel
 {
+    public static bool IsSupported(string framework, string topic, string code) =>
+        topic == "financial-instruments" && (framework, code) switch
+        {
+            ("US_GAAP", "us-gaap.credit-loss.cecl-lifetime") => true,
+            ("IFRS_FOR_SME", "sme.credit-loss.objective-evidence-incurred") => true,
+            ("IPSAS_ACCRUAL", "ipsas.credit-loss.general") => true,
+            _ => false
+        };
+
+    public static string MethodFor(string framework) => framework switch
+    {
+        "US_GAAP" => "cecl-lifetime",
+        "IFRS_FOR_SME" => "objective-evidence-incurred",
+        "IPSAS_ACCRUAL" => "ipsas41-general",
+        _ => throw new InvalidOperationException("Unsupported credit-loss framework.")
+    };
+
     // SME editions and IPSAS elections must be explicitly selected in the approved policy.
     // No IFRS 9 provision matrix is silently applied to another framework.
     public static CreditLossModelResult Calculate(CreditLossModelPolicy policy,
