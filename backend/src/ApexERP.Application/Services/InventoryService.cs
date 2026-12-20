@@ -176,6 +176,71 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>
+        /// Assigns an already-recorded company opening quantity to a warehouse. This changes only
+        /// the location ledger, not company quantity or GL value. FIFO opening layers require an
+        /// evidenced source unit cost; AVCO uses the existing company moving-average cost.
+        /// </summary>
+        public Task<InventoryMovement> AllocateOpeningStockAsync(Guid companyId, Guid itemId,
+            Guid warehouseId, decimal quantity, DateTime openingDate, string evidenceReference,
+            decimal? fifoUnitCost = null, CancellationToken ct = default)
+        {
+            if (warehouseId == Guid.Empty || quantity <= 0m || openingDate == default ||
+                string.IsNullOrWhiteSpace(evidenceReference) || evidenceReference.Trim().Length > 120 ||
+                (fifoUnitCost.HasValue && fifoUnitCost.Value < 0m))
+                throw new InvalidOperationException("Opening-stock allocation requires a warehouse, positive quantity, valid opening date and source evidence reference.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", token);
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the inventory allocation company.");
+                var item = await _db.InventoryItems.FirstOrDefaultAsync(
+                    i => i.Id == itemId && i.CompanyId == companyId && i.IsActive, token)
+                    ?? throw new InvalidOperationException("Active inventory item not found in this company.");
+                if (!await _db.Warehouses.AnyAsync(w => w.Id == warehouseId &&
+                    w.CompanyId == companyId && w.IsActive, token))
+                    throw new InvalidOperationException("The selected warehouse is not active in this company.");
+
+                var recordedQuantity = await _db.InventoryMovements
+                    .Where(m => m.CompanyId == companyId && m.InventoryItemId == itemId)
+                    .SumAsync(m => (decimal?)m.Quantity, token) ?? 0m;
+                var unallocatedQuantity = item.QuantityOnHand - recordedQuantity;
+                if (unallocatedQuantity < quantity)
+                    throw new InvalidOperationException($"Opening-stock allocation exceeds the unallocated company balance: available {Math.Max(0m, unallocatedQuantity)}, requested {quantity}.");
+                if (unallocatedQuantity < -0.000001m)
+                    throw new InvalidOperationException("The item movement ledger already exceeds its company quantity; reconcile the opening balance before allocating stock.");
+
+                decimal unitCost;
+                if (item.ValuationMethod == ValuationMethod.FIFO)
+                {
+                    if (!fifoUnitCost.HasValue)
+                        throw new InvalidOperationException("FIFO opening-stock allocation requires a source-evidenced unit cost.");
+                    unitCost = fifoUnitCost.Value;
+                }
+                else
+                    unitCost = item.AverageCost;
+
+                var movement = new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                    MovementDate = openingDate, MovementType = MovementType.Transfer,
+                    Quantity = quantity, UnitCost = unitCost,
+                    Reference = $"OPENING-ALLOC:{evidenceReference.Trim()}"
+                };
+                _db.InventoryMovements.Add(movement);
+                if (item.ValuationMethod == ValuationMethod.FIFO)
+                    _db.InventoryCostLayers.Add(new InventoryCostLayer
+                    {
+                        CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                        ReceiptDate = openingDate, OriginalQuantity = quantity, RemainingQuantity = quantity,
+                        UnitCost = unitCost, SourceMovementId = movement.Id
+                    });
+                await _db.SaveChangesAsync(token);
+                return movement;
+            }, ct);
+        }
+
+        /// <summary>
         /// Moves stock between two active warehouses without changing company inventory value or
         /// posting an artificial expense/receipt pair. FIFO source layers are carried to the
         /// destination at their original costs; AVCO retains the item's company-wide moving average.
