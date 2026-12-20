@@ -2092,3 +2092,7 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Policy scenario parameters are validated only for the provision-matrix treatment; generic framework credit-loss methods retain their own approved method parameter checks.
 - The generic controlled credit-loss register rejects provision-matrix policy codes and requires an exact policy-treatment-to-register-method match. This avoids representing precomputed lifetime-loss inputs as an executed provision matrix.
 - Focused tests were added for supported treatment separation and mismatched method rejection. The latest code head still requires a fresh exact-head CI run; no test-pass claim is made.
+
+### Controlled schedule evidence linkage — 20 December 2026
+- ECL, actuarial and fair-value schedule evidence references are now checked against the controlled source register's evidence allow-list, rather than accepting any non-empty reference string.
+- Added negative acceptance cases for unlinked evidence references. The new code is committed but still requires exact-head backend, PostgreSQL, migration and browser verification.
