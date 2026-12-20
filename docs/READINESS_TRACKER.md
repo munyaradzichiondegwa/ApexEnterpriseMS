@@ -2086,3 +2086,9 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Tax schedules now require source-linked deferred-tax temporary differences and jurisdiction/tax-authority/currency-specific roll-forwards for deferred tax assets and liabilities. Originations, reversals and FX movements are separately exposed to group movement FX evidence and exact GL-line mapping; closing DTA/DTL must reconcile to the measured temporary-difference population.
 - Additional fail-closed validation now rejects null lease, tax, actuarial and fair-value schedule sections as controlled validation errors. Framework credit-loss discovery also retains the existing IFRS provision-matrix treatment code while exposing the additional framework-specific methods.
 - IAS 7 cash elimination now applies counterparty ownership checks to both matched intercompany transactions and netting batches (payer/payee direction), and rejects same-company pseudo-intercompany pairs.
+
+### IFRS 9 provision-matrix isolation and policy-method matching — 20 December 2026
+- Group receivables ECL execution now selects only the explicit IFRS 9 provision-matrix policy treatment. General IFRS 9, CECL, IFRS for SMEs and IPSAS policies are not passed through the ageing-band matrix.
+- Policy scenario parameters are validated only for the provision-matrix treatment; generic framework credit-loss methods retain their own approved method parameter checks.
+- The generic controlled credit-loss register rejects provision-matrix policy codes and requires an exact policy-treatment-to-register-method match. This avoids representing precomputed lifetime-loss inputs as an executed provision matrix.
+- Focused tests were added for supported treatment separation and mismatched method rejection. The latest code head still requires a fresh exact-head CI run; no test-pass claim is made.
