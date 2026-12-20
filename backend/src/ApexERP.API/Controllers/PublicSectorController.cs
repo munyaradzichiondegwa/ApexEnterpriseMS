@@ -2149,23 +2149,31 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPost("asset-verification/batches")]
-        public async Task<IActionResult> StartVerificationBatch([FromQuery] string? location) =>
-            Ok(await _assetVerification.StartBatchAsync(CompanyId, location, UserId));
+        [HasPermission(Permissions.FixedAssetsVerify)]
+        public async Task<IActionResult> StartVerificationBatch([FromQuery] string? location, CancellationToken ct) =>
+            Ok(await _assetVerification.StartBatchAsync(CompanyId, location, UserId, ct));
 
         [HttpPost("asset-verification/batches/{id}/scan")]
-        public async Task<IActionResult> RecordScan(Guid id, RecordScanRequest req) =>
-            Ok(await _assetVerification.RecordScanAsync(CompanyId, id, req.ScannedTagValue, req.ConditionNotes));
+        [HasPermission(Permissions.FixedAssetsVerify)]
+        public async Task<IActionResult> RecordScan(Guid id, RecordScanRequest req, CancellationToken ct)
+        {
+            try { return Ok(await _assetVerification.RecordScanAsync(CompanyId, id, req.ScannedTagValue, req.ConditionNotes, ct)); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
 
         [HttpPost("asset-verification/batches/{id}/complete")]
-        public async Task<IActionResult> CompleteBatch(Guid id)
+        [HasPermission(Permissions.FixedAssetsVerify)]
+        public async Task<IActionResult> CompleteBatch(Guid id, CancellationToken ct)
         {
-            try { return Ok(await _assetVerification.CompleteBatchAsync(CompanyId, id)); }
+            try { return Ok(await _assetVerification.CompleteBatchAsync(CompanyId, id, ct)); }
             catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
         }
 
         [HttpGet("asset-verification/batches")]
-        public async Task<IActionResult> GetBatches() =>
-            Ok(await _db.AssetVerificationBatches.Include(b => b.Scans).Where(b => b.CompanyId == CompanyId).OrderByDescending(b => b.VerificationDate).ToListAsync());
+        [HasPermission(Permissions.FixedAssetsRead)]
+        public async Task<IActionResult> GetBatches(CancellationToken ct) =>
+            Ok(await _db.AssetVerificationBatches.Include(b => b.Scans).Where(b => b.CompanyId == CompanyId)
+                .OrderByDescending(b => b.VerificationDate).ToListAsync(ct));
 
         // ---- IPSAS 24: expected source population register ----
 
