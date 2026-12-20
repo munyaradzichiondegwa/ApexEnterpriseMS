@@ -100,6 +100,11 @@ namespace ApexERP.API.Controllers
             return Ok(c);
         }
 
+        [HttpGet("reconciliation")]
+        [HasPermission(Permissions.FixedAssetsRead)]
+        public async Task<IActionResult> GetSubledgerReconciliation(CancellationToken ct) =>
+            Ok(await _assets.GetSubledgerReconciliationAsync(CompanyId, ct));
+
         [HttpGet("assets")]
         public async Task<IActionResult> GetAssets() =>
             Ok(await _db.FixedAssets.Include(a => a.Category).Where(a => a.CompanyId == CompanyId)
