@@ -1106,3 +1106,11 @@ The latest implementation round closes four integration/control defects across d
 - The tax source schedule now reconciles deferred tax asset and liability movements independently by jurisdiction, tax authority and currency, and validates row-level source references. Group translation exposes each non-zero deferred-tax opening/movement for dated FX and ledger evidence; missing or mismatched roll-forwards prevent deferred-tax completeness.
 - Null schedule payload sections now fail closed across lease, tax, actuarial and fair-value calculators. Credit-loss treatment discovery preserves the legacy IFRS provision-matrix code while adding explicit CECL, IFRS for SMEs and IPSAS accrual support.
 - Group IAS 7 cash eliminations validate both intercompany transaction counterparties and netting-batch payer/payee ownership before offsetting cash journals.
+
+## ECL framework-treatment routing audit — 20 December 2026
+The policy engine and group-note executor now distinguish the IFRS 9 simplified-approach provision matrix from general IFRS 9 staging and non-IFRS credit-loss models:
+- Only `ifrs.financial-instruments.ifrs9-ecl-provision-matrix` invokes ageing-band scenario validation and group AR ageing calculation.
+- General IFRS 9, CECL, IFRS for SMEs and IPSAS credit-loss treatments use their own method catalogue and are not silently executed through the provision-matrix calculation.
+- The generic controlled credit-loss source-register path requires an exact match between the published treatment code and the register method. It does not accept the provision-matrix code, which is executed through the separate posted-AR ageing path.
+- Acceptance coverage includes a positive general IFRS 9 policy without matrix parameters, invalid provision-matrix scenario weights, and explicit rejection of policy/method cross-routing.
+- Exact-head CI and PostgreSQL acceptance remain required; this is an implementation update, not a test-pass or accounting-validation claim.
