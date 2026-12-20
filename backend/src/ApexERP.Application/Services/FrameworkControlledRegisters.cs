@@ -46,6 +46,8 @@ public sealed partial class FrameworkAccountingRuleService
             basis.SourceEvidenceReferences == null || basis.SourceEvidenceReferences.Count == 0 ||
             basis.SourceEvidenceReferences.Any(string.IsNullOrWhiteSpace))
             throw new InvalidOperationException("Source schedule must reference the selected policy.");
+        GroupFinancialStatementPackService.RequireScheduleMovementRateEvidence(
+            draft.Kind, draft.Payload, basis, draft.Start, draft.End);
         bool valid = draft.Kind switch
         {
             "credit-loss" => ValidateCreditLossRegister(draft),
