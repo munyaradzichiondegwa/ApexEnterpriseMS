@@ -1,0 +1,129 @@
+using System.Text.Json;
+using ApexERP.Domain.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace ApexERP.Application.Services;
+
+public sealed record SourceRegisterDraft(string Framework, string Jurisdiction, string Topic,
+    Guid PolicyId, DateTime Start, DateTime End, string Kind, string SourceReference,
+    string LedgerReference, JsonElement Payload);
+public sealed record FrameworkSourceRegister(Guid Id, Guid CompanyId, SourceRegisterDraft Draft,
+    string Status, Guid CreatedBy, DateTime CreatedAt, Guid? ReviewedBy, Guid? ApprovedBy,
+    Guid? PublishedBy, DateTime? PublishedAt);
+
+public sealed partial class FrameworkAccountingRuleService
+{
+    private static string RegisterPrefix(Guid company) => $"reporting.source-register.v1:{company:N}:";
+    public async Task<IReadOnlyList<FrameworkSourceRegister>> ListSourceRegistersAsync(Guid company, CancellationToken ct = default)
+    {
+        var values = await _db.CompanySettings.AsNoTracking().Where(x => x.CompanyId == company &&
+            x.Key.StartsWith(RegisterPrefix(company))).Select(x => x.Value).ToListAsync(ct);
+        return values.Select(x => JsonSerializer.Deserialize<FrameworkSourceRegister>(x, JsonOptions))
+            .Where(x => x != null && x.CompanyId == company).Cast<FrameworkSourceRegister>().ToArray();
+    }
+
+    private static void ValidateRegisterPayload(SourceRegisterDraft draft)
+    {
+        if (draft.Payload.ValueKind != JsonValueKind.Object)
+            throw new InvalidOperationException("A structured source schedule is required.");
+        var basis = draft.Kind switch
+        {
+            "leases" => (JsonSerializer.Deserialize<LeaseScheduleInput>(draft.Payload, JsonOptions)
+                ?? throw new InvalidOperationException("Missing lease schedule")).Basis,
+            "tax" => (JsonSerializer.Deserialize<TaxScheduleInput>(draft.Payload, JsonOptions)
+                ?? throw new InvalidOperationException("Missing tax schedule")).Basis,
+            "employee-benefits" => (JsonSerializer.Deserialize<ActuarialScheduleInput>(draft.Payload, JsonOptions)
+                ?? throw new InvalidOperationException("Missing actuarial schedule")).Basis,
+            "fair-value" => (JsonSerializer.Deserialize<FairValueScheduleInput>(draft.Payload, JsonOptions)
+                ?? throw new InvalidOperationException("Missing fair-value schedule")).Basis,
+            _ => throw new InvalidOperationException("Unsupported source register kind.")
+        };
+        if (basis == null || basis.ApprovedPolicyRuleId != draft.PolicyId)
+            throw new InvalidOperationException("Source schedule must reference the selected policy.");
+        bool valid = draft.Kind switch
+        {
+            "leases" => FrameworkSourceScheduleEngine.ReconcileLeaseSchedule(draft.Payload.Deserialize<LeaseScheduleInput>(JsonOptions)!).Reconciled,
+            "tax" => FrameworkSourceScheduleEngine.CalculateTaxSchedule(draft.Payload.Deserialize<TaxScheduleInput>(JsonOptions)!) is var t && t.CurrentTaxReconciled && t.DeferredTaxEvidenceComplete,
+            "employee-benefits" => FrameworkSourceScheduleEngine.ReconcileActuarialSchedule(draft.Payload.Deserialize<ActuarialScheduleInput>(JsonOptions)!).Reconciled,
+            "fair-value" => FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(draft.Payload.Deserialize<FairValueScheduleInput>(JsonOptions)!).Reconciled,
+            _ => false
+        };
+        if (!valid) throw new InvalidOperationException("Source schedule does not reconcile.");
+    }
+
+    public async Task<FrameworkSourceRegister> CreateSourceRegisterAsync(Guid company, Guid actor,
+        SourceRegisterDraft draft, CancellationToken ct = default)
+    {
+        if (company == Guid.Empty || actor == Guid.Empty || draft.PolicyId == Guid.Empty ||
+            draft.Start.Date > draft.End.Date || string.IsNullOrWhiteSpace(draft.SourceReference) ||
+            string.IsNullOrWhiteSpace(draft.LedgerReference))
+            throw new InvalidOperationException("Company, actor, period, policy and source/ledger evidence are required.");
+        draft = draft with { Framework = NormalizeFramework(draft.Framework),
+            Jurisdiction = NormalizeJurisdiction(draft.Jurisdiction), Topic = NormalizeTopic(draft.Topic),
+            Start = draft.Start.Date, End = draft.End.Date };
+        ValidateRegisterPayload(draft);
+        await RequireRegisterPolicyAsync(company, draft, ct);
+        var item = new FrameworkSourceRegister(Guid.NewGuid(), company, draft, "Draft", actor,
+            DateTime.UtcNow, null, null, null, null);
+        await _db.InTransactionAsync(async token =>
+        {
+            _db.CompanySettings.Add(new CompanySetting { CompanyId = company,
+                Key = RegisterPrefix(company) + item.Id.ToString("N"), Value = JsonSerializer.Serialize(item, JsonOptions) });
+            _audit.Record(company, actor, "SourceRegister.DraftCreated", "Reporting",
+                nameof(FrameworkSourceRegister), item.Id, null, new { draft.Kind, draft.PolicyId });
+            await _db.SaveChangesAsync(token);
+        }, ct);
+        return item;
+    }
+
+    private async Task RequireRegisterPolicyAsync(Guid company, SourceRegisterDraft draft, CancellationToken ct)
+    {
+        var rules = await ListAsync(company, draft.Jurisdiction, draft.Framework, draft.Topic, ct);
+        if (!rules.Any(x => x.RuleId == draft.PolicyId && x.Status == "Published" &&
+            x.EffectiveFrom.Date <= draft.Start.Date && (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= draft.End.Date)))
+            throw new InvalidOperationException("A published company policy effective throughout the period is required.");
+        if (draft.Topic != draft.Kind)
+            throw new InvalidOperationException("Register kind must match its accounting policy topic.");
+    }
+
+    public async Task<FrameworkSourceRegister> AdvanceSourceRegisterAsync(Guid company, Guid id, Guid actor,
+        string next, CancellationToken ct = default)
+    {
+        if (company == Guid.Empty || id == Guid.Empty || actor == Guid.Empty)
+            throw new InvalidOperationException("Company, register and actor are required.");
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"source-register:{company:N}:{id:N}", token);
+            var setting = await _db.CompanySettings.FirstOrDefaultAsync(x => x.CompanyId == company &&
+                x.Key == RegisterPrefix(company) + id.ToString("N"), token)
+                ?? throw new InvalidOperationException("Source register not found.");
+            var item = JsonSerializer.Deserialize<FrameworkSourceRegister>(setting.Value, JsonOptions)
+                ?? throw new InvalidOperationException("Invalid source register.");
+            if (item.CompanyId != company || actor == item.CreatedBy || actor == item.ReviewedBy ||
+                actor == item.ApprovedBy || actor == item.PublishedBy)
+                throw new InvalidOperationException("Independent actors are required.");
+            await RequireRegisterPolicyAsync(company, item.Draft, token);
+            ValidateRegisterPayload(item.Draft);
+            var updated = (item.Status, next) switch
+            {
+                ("Draft", "Reviewed") => item with { Status = next, ReviewedBy = actor },
+                ("Reviewed", "Approved") => item with { Status = next, ApprovedBy = actor },
+                ("Approved", "Published") => item with { Status = next, PublishedBy = actor, PublishedAt = DateTime.UtcNow },
+                _ => throw new InvalidOperationException("Invalid source register transition.")
+            };
+            if (next == "Published")
+            {
+                await _db.AcquireTransactionLockAsync($"source-register-period:{company:N}:{item.Draft.PolicyId:N}:{item.Draft.Kind}", token);
+                var existing = await ListSourceRegistersAsync(company, token);
+                if (existing.Any(x => x.Id != id && x.Status == "Published" && x.Draft.PolicyId == item.Draft.PolicyId &&
+                    x.Draft.Kind == item.Draft.Kind && x.Draft.Start.Date <= item.Draft.End.Date && item.Draft.Start.Date <= x.Draft.End.Date))
+                    throw new InvalidOperationException("A published source register already covers this period.");
+            }
+            setting.Value = JsonSerializer.Serialize(updated, JsonOptions);
+            _audit.Record(company, actor, "SourceRegister." + next, "Reporting", nameof(FrameworkSourceRegister),
+                id, new { item.Status }, new { updated.Status });
+            await _db.SaveChangesAsync(token);
+            return updated;
+        }, ct);
+    }
+}
