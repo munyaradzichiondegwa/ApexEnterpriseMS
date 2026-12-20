@@ -134,8 +134,13 @@ namespace ApexERP.Application.Services
                     .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("Company functional currency is not configured.");
-                var assets = await _db.FixedAssets.Include(a => a.Category)
+                var activeAssetIds = await _db.FixedAssets
                     .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active)
+                    .OrderBy(a => a.Id).Select(a => a.Id).ToListAsync(token);
+                foreach (var activeAssetId in activeAssetIds)
+                    await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{activeAssetId:N}", token);
+                var assets = await _db.FixedAssets.Include(a => a.Category)
+                    .Where(a => a.CompanyId == companyId && activeAssetIds.Contains(a.Id) && a.Status == AssetStatus.Active)
                     .OrderBy(a => a.CategoryId).ThenBy(a => a.AssetNo).ToListAsync(token);
                 var entries = new List<DepreciationEntry>();
 
@@ -150,7 +155,6 @@ namespace ApexERP.Application.Services
                     var lineEntries = new List<(FixedAsset Asset, decimal Amount)>();
                     foreach (var asset in group)
                     {
-                        await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{asset.Id:N}", token);
                         var amount = CalculateMonthlyDepreciation(asset);
                         if (amount <= 0m) continue;
                         asset.AccumulatedDepreciation += amount;
