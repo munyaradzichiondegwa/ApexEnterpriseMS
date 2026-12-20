@@ -6949,7 +6949,9 @@ namespace ApexERP.Infrastructure.Data.Migrations
         
                             b.HasKey("Id");
         
-                            b.HasIndex("PredecessorTaskId");
+                            b.HasAlternateKey("Id", "CompanyId", "ProjectId");
+        
+                            b.HasIndex("PredecessorTaskId", "CompanyId", "ProjectId");
         
                             b.HasIndex("ProjectId");
         
@@ -8689,7 +8691,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         {
                             b.HasOne("ApexERP.Domain.Entities.ProjectTask", "PredecessorTask")
                                 .WithMany("DependentTasks")
-                                .HasForeignKey("PredecessorTaskId")
+                                .HasForeignKey("PredecessorTaskId", "CompanyId", "ProjectId")
+                                .HasPrincipalKey("Id", "CompanyId", "ProjectId")
                                 .OnDelete(DeleteBehavior.Restrict);
         
                             b.HasOne("ApexERP.Domain.Entities.Project", null)
