@@ -86,7 +86,7 @@ public sealed record GroupPolicyDifferenceCase(
 /// Zimbabwe PAAB local pronouncements are a separate higher-precedence policy layer and do not
 /// silently change the selected accounting framework.
 /// </summary>
-public sealed class FrameworkAccountingRuleService
+public sealed partial class FrameworkAccountingRuleService
 {
     private const string KeyPrefix = "reporting.accounting-policy-rule.v1:";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
