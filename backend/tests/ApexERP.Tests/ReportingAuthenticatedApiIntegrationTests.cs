@@ -1005,12 +1005,18 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             Assert.Contains(groupSnapshotHash, sealedFirstSheet);
         }
 
+        // The live pack changed after the earlier jurisdiction-profile seed.
+        // Export hashes must be compared with the current live report, not the
+        // pre-configuration report or the separately sealed snapshot hash.
+        var currentGroupPack = await client.GetFromJsonAsync<JsonElement>(groupPackUrl);
+        var currentGroupPackHash = currentGroupPack.GetProperty("reportHash").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(currentGroupPackHash));
         var groupPdfUrl = "/api/v1/group/financial-statement-pack.pdf?from=2026-01-01&to=2026-01-31";
         var groupPdf1 = await client.GetByteArrayAsync(groupPdfUrl);
         var groupPdf2 = await client.GetByteArrayAsync(groupPdfUrl);
         Assert.Equal(groupPdf1, groupPdf2);
         Assert.StartsWith("%PDF-1.4", Encoding.ASCII.GetString(groupPdf1));
-        Assert.Contains(groupPackHash!, Encoding.ASCII.GetString(groupPdf1));
+        Assert.Contains(currentGroupPackHash!, Encoding.ASCII.GetString(groupPdf1));
 
         var groupXlsxUrl = "/api/v1/group/financial-statement-pack.xlsx?from=2026-01-01&to=2026-01-31";
         var groupXlsx1 = await client.GetByteArrayAsync(groupXlsxUrl);
@@ -1022,7 +1028,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             Assert.Contains("Changes in Equity", workbookXml);
             Assert.Contains("Reconciliation", workbookXml);
             var firstSheet = await new StreamReader(workbook.GetEntry("xl/worksheets/sheet1.xml")!.Open()).ReadToEndAsync();
-            Assert.Contains(groupPackHash!, firstSheet);
+            Assert.Contains(currentGroupPackHash!, firstSheet);
         }
 
         // A group reviewer may read the pack but cannot export without the separate reports.export permission.
