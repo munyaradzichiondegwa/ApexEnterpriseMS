@@ -24,11 +24,13 @@ namespace ApexERP.Application.Services
             _publicSector = publicSector;
         }
 
-        public async Task<ApInvoice> CreateInvoiceAsync(Guid companyId, Guid supplierId, DateTime invoiceDate,
+        public Task<ApInvoice> CreateInvoiceAsync(Guid companyId, Guid supplierId, DateTime invoiceDate,
             string currency, decimal exchangeRate, IEnumerable<ApInvoiceLineRequest> lineRequests,
             Guid? fundCentreId = null, Guid? grantId = null, Guid? commitmentId = null, CancellationToken ct = default,
             string? supplierInvoiceNo = null, Guid? purchaseOrderId = null)
         {
+            return _db.InTransactionAsync(async token =>
+            {
             var normalisedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
             if (normalisedCurrency.Length != 3 || normalisedCurrency.Any(ch => ch < 'A' || ch > 'Z'))
                 throw new InvalidOperationException("AP invoice currency must be a valid three-letter ISO currency code.");
@@ -37,7 +39,7 @@ namespace ApexERP.Application.Services
             currency = normalisedCurrency;
             if (lineRequests == null) throw new ArgumentNullException(nameof(lineRequests));
             var requestedLines = lineRequests.ToList();
-            var supplier = await _db.Suppliers.FirstOrDefaultAsync(s => s.Id == supplierId && s.CompanyId == companyId, ct)
+            var supplier = await _db.Suppliers.FirstOrDefaultAsync(s => s.Id == supplierId && s.CompanyId == companyId, token)
                 ?? throw new InvalidOperationException("Supplier not found.");
             if (!supplier.IsActive)
                 throw new InvalidOperationException("An inactive supplier cannot be used for a new AP invoice.");
@@ -50,8 +52,9 @@ namespace ApexERP.Application.Services
             Guid? projectCostCentreId = null;
             if (purchaseOrderId.HasValue)
             {
+                await _db.AcquireTransactionLockAsync($"purchase-order:{companyId:N}:{purchaseOrderId.Value:N}", token);
                 var purchaseOrder = await _db.PurchaseOrders.FirstOrDefaultAsync(p =>
-                    p.Id == purchaseOrderId.Value && p.CompanyId == companyId, ct)
+                    p.Id == purchaseOrderId.Value && p.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The linked purchase order was not found in this company.");
                 if (purchaseOrder.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial or PurchaseOrderStatus.Fulfilled))
                     throw new InvalidOperationException("An AP invoice can only be linked to an approved, partially received or fulfilled purchase order.");
@@ -70,7 +73,7 @@ namespace ApexERP.Application.Services
                 if (projectId.HasValue)
                 {
                     var project = await _db.Projects.FirstOrDefaultAsync(p =>
-                        p.Id == projectId.Value && p.CompanyId == companyId, ct)
+                        p.Id == projectId.Value && p.CompanyId == companyId, token)
                         ?? throw new InvalidOperationException("The purchase-order project no longer belongs to this company.");
                     if (invoiceDate.Date < project.StartDate.Date ||
                         (project.EndDate.HasValue && invoiceDate.Date > project.EndDate.Value.Date))
@@ -78,7 +81,7 @@ namespace ApexERP.Application.Services
                     projectCostCentreId = project.CostCentreId;
                 }
                 var poCommitment = await _db.Commitments.FirstOrDefaultAsync(c =>
-                    c.CompanyId == companyId && c.PurchaseOrderId == purchaseOrder.Id, ct);
+                    c.CompanyId == companyId && c.PurchaseOrderId == purchaseOrder.Id, token);
                 if (poCommitment != null)
                 {
                     if (poCommitment.Status != CommitmentStatus.Active)
@@ -103,7 +106,7 @@ namespace ApexERP.Application.Services
             }
 
             if (fundCentreId.HasValue && !await _db.FundCentres.AnyAsync(f =>
-                f.Id == fundCentreId.Value && f.CompanyId == companyId && !f.IsClosed, ct))
+                f.Id == fundCentreId.Value && f.CompanyId == companyId && !f.IsClosed, token))
                 throw new InvalidOperationException("Invoice fund centre is closed or does not belong to this company.");
 
             if (requestedLines.Count == 0)
@@ -117,7 +120,7 @@ namespace ApexERP.Application.Services
             if (!string.IsNullOrWhiteSpace(supplierInvoiceNo))
             {
                 // Duplicate control (spec 16): same supplier + same invoice number (ignoring case/punctuation/leading zeros), or same amount and date.
-                var existing = await _db.ApInvoices.Where(i => i.CompanyId == companyId && i.SupplierId == supplierId && i.Status != InvoiceStatus.Cancelled).ToListAsync(ct);
+                var existing = await _db.ApInvoices.Where(i => i.CompanyId == companyId && i.SupplierId == supplierId && i.Status != InvoiceStatus.Cancelled).ToListAsync(token);
                 var normalised = ApexERP.Domain.Controls.ValuationRules.NormaliseInvoiceNo(supplierInvoiceNo);
                 var clash = existing.FirstOrDefault(i => ApexERP.Domain.Controls.ValuationRules.NormaliseInvoiceNo(i.SupplierInvoiceNo) == normalised);
                 if (clash != null)
@@ -127,7 +130,7 @@ namespace ApexERP.Application.Services
             var taxCodeIds = requestedLines.Where(l => l.TaxCodeId.HasValue).Select(l => l.TaxCodeId!.Value).Distinct().ToList();
             var taxCodes = await _db.TaxCodes.Where(t => t.CompanyId == companyId && taxCodeIds.Contains(t.Id) &&
                 t.IsActive && t.EffectiveFrom <= invoiceDate && (!t.EffectiveTo.HasValue || t.EffectiveTo >= invoiceDate))
-                .ToDictionaryAsync(t => t.Id, ct);
+                .ToDictionaryAsync(t => t.Id, token);
             if (taxCodeIds.Any(id => !taxCodes.ContainsKey(id)))
                 throw new InvalidOperationException("One or more selected tax codes are inactive or not effective on the invoice date.");
 
@@ -140,7 +143,7 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("An AP invoice line cost centre must match its linked project's configured cost centre.");
                 var lineCostCentreId = lr.CostCentreId ?? projectCostCentreId;
                 if (lineCostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x =>
-                    x.Id == lineCostCentreId.Value && x.CompanyId == companyId && x.IsActive, ct))
+                    x.Id == lineCostCentreId.Value && x.CompanyId == companyId && x.IsActive, token))
                     throw new InvalidOperationException("Invoice line cost centre is not active in this company.");
                 var lineSubtotal = Math.Round(lr.Quantity * lr.UnitCost, 6);
                 var rate = lr.TaxCodeId.HasValue && taxCodes.TryGetValue(lr.TaxCodeId.Value, out var tc) ? tc.Rate : 0m;
@@ -167,7 +170,7 @@ namespace ApexERP.Application.Services
             var whtAmount = supplier.WhtApplicable ? Math.Round(subtotal * supplier.WhtRate, 6) : 0m;
             var total = subtotal + vatTotal;
 
-            var invoiceNo = await GenerateNoAsync(companyId, "PINV", ct);
+            var invoiceNo = await GenerateNoAsync(companyId, "PINV", token);
             var invoice = new ApInvoice
             {
                 CompanyId = companyId,
@@ -193,8 +196,10 @@ namespace ApexERP.Application.Services
                 Lines = lines
             };
             _db.ApInvoices.Add(invoice);
-            await _db.SaveChangesAsync(ct);
+            await _db.SaveChangesAsync(token);
             return invoice;
+        
+            }, ct);
         }
 
         /// <summary>Posts PO-linked inventory lines to GRNI (with purchase-price variance separated), non-PO lines to their
