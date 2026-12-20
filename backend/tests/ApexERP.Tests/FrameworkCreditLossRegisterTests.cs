@@ -7,6 +7,8 @@ namespace ApexERP.Tests;
 public sealed class FrameworkCreditLossRegisterTests
 {
     [Theory]
+    [InlineData("IFRS", "ifrs9.credit-loss.general", "ifrs9-general", 30)]
+    [InlineData("IFRS", "ifrs9.credit-loss.simplified-lifetime", "ifrs9-simplified-lifetime", 30)]
     [InlineData("US_GAAP", "us-gaap.credit-loss.cecl-lifetime", "cecl-lifetime", 30)]
     [InlineData("IFRS_FOR_SME", "sme.credit-loss.objective-evidence-incurred", "objective-evidence-incurred", 10)]
     [InlineData("IPSAS_ACCRUAL", "ipsas.credit-loss.general", "ipsas41-general", 30)]
