@@ -106,8 +106,8 @@ public static class FrameworkSourceScheduleEngine
         IReadOnlyList<EclReceivable> receivables, IReadOnlyList<EclScenario> scenarios)
     {
         ValidateBasis(basis);
-        if (receivables.Count == 0 || scenarios.Count == 0)
-            throw new InvalidOperationException("ECL requires receivable-level source exposures and approved forward-looking scenarios.");
+        if (scenarios.Count == 0)
+            throw new InvalidOperationException("ECL requires an approved forward-looking scenario matrix; a reconciled zero-exposure population is valid.");
         if (receivables.Any(x => string.IsNullOrWhiteSpace(x.SourceId) || string.IsNullOrWhiteSpace(x.CustomerReference) ||
             x.DaysPastDue < 0 || x.Exposure < 0m) || receivables.Select(x => x.SourceId).Distinct(StringComparer.Ordinal).Count() != receivables.Count)
             throw new InvalidOperationException("ECL source exposures must have unique source IDs, customer references, non-negative days past due and non-negative exposure.");
