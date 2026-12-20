@@ -1071,17 +1071,27 @@ public sealed partial class FrameworkAccountingRuleService
         var topic = report.Topics.SingleOrDefault(x => x.TopicCode == item.TopicCode);
         if (topic == null || !topic.Consistent)
             throw new InvalidOperationException("The underlying entity policies are still different or incomplete; attach remediation evidence and resolve the underlying policies before closing this case.");
+        var policyCompanyIds = topic.Companies.Select(x => x.CompanyId).Distinct().OrderBy(x => x).ToArray();
         return await ChangeGroupPolicyDifferenceCaseAsync(rootCompanyId, caseId, resolverId, "Approved", "Resolved",
             item => item with { Status = "Resolved", ResolvedBy = resolverId,
                 ResolvedAt = DateTime.UtcNow, ResolutionEvidence = evidence },
             "GroupPolicyDifference.Resolved", ct,
             async (current, token) =>
             {
+                // Use the same advisory-lock key as entity policy transitions. Lock every
+                // compared company in stable order so a policy cannot change between the
+                // consistency recheck and case closure.
+                foreach (var companyId in policyCompanyIds)
+                    await _db.AcquireTransactionLockAsync(
+                        $"reporting-policy:{companyId:N}:{current.JurisdictionCode}:{current.FrameworkCode}:{current.TopicCode}", token);
                 var latest = await GetGroupPolicyConsistencyAsync(rootCompanyId, current.JurisdictionCode,
                     current.FrameworkCode, current.AsOfDate, token);
                 var latestTopic = latest.Topics.SingleOrDefault(x => x.TopicCode == current.TopicCode);
-                if (latestTopic == null || !latestTopic.Consistent)
-                    throw new InvalidOperationException("The underlying entity policies changed before case closure; the topic must be consistently resolved before this case can close.");
+                var latestCompanyIds = latestTopic?.Companies.Select(x => x.CompanyId).Distinct().OrderBy(x => x).ToArray()
+                    ?? Array.Empty<Guid>();
+                if (latestTopic == null || !latestTopic.Consistent ||
+                    !policyCompanyIds.SequenceEqual(latestCompanyIds))
+                    throw new InvalidOperationException("The underlying entity policies or group membership changed before case closure; refresh the group assessment and resolve every compared entity policy before closing this case.");
             });
     }
 
