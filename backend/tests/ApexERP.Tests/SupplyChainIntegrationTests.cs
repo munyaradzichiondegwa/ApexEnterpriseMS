@@ -524,6 +524,64 @@ public sealed class SupplyChainIntegrationTests
         Assert.Empty(await ctx.PurchaseOrders.ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task GRN_reversal_reverses_GL_and_inventory_layers_and_restores_PO_receipt_quantities()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 10m);
+        GoodsReceipt grn;
+        Guid originalJournalId;
+        Guid originalMovementId;
+
+        await using (var receive = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var service = CreateSupplyChainService(receive);
+            grn = await service.ReceiveGoodsAsync(companyId, po.Id, new DateTime(2026, 11, 27), null,
+                new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 10m, 5m) });
+            var movement = await receive.InventoryMovements.SingleAsync(x => x.Reference == grn.GrnNo);
+            originalJournalId = movement.JournalEntryId!.Value;
+            originalMovementId = movement.Id;
+        }
+
+        await using (var reverse = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var service = CreateSupplyChainService(reverse);
+            await service.ReverseGoodsReceiptAsync(companyId, grn.Id,
+                new DateTime(2026, 12, 2), "Supplier rejected the delivered goods", Guid.NewGuid());
+            var originalJournal = await reverse.JournalEntries.SingleAsync(x => x.Id == originalJournalId);
+            var reversalJournal = await reverse.JournalEntries.SingleAsync(x => x.ReversalOfId == originalJournalId);
+            Assert.Equal(JournalStatus.Reversed, originalJournal.Status);
+            Assert.Equal(JournalStatus.Posted, reversalJournal.Status);
+            var poAfter = await reverse.PurchaseOrders.Include(x => x.Lines).SingleAsync(x => x.Id == po.Id);
+            Assert.Equal(PurchaseOrderStatus.Approved, poAfter.Status);
+            Assert.Equal(0m, poAfter.Lines.Single().QuantityReceived);
+            Assert.Equal(0m, (await reverse.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
+            Assert.Equal(0m, await reverse.InventoryCostLayers.Where(x => x.SourceMovementId == originalMovementId)
+                .SumAsync(x => x.RemainingQuantity));
+            var reversalMovement = await reverse.InventoryMovements.SingleAsync(x =>
+                x.Reference == grn.GrnNo && x.Quantity < 0m);
+            Assert.Equal(-10m, reversalMovement.Quantity);
+            Assert.Equal(reversalJournal.Id, reversalMovement.JournalEntryId);
+            Assert.True(await reverse.AuditLogs.AnyAsync(x => x.EntityId == grn.Id &&
+                x.Action == "GoodsReceipt.Reversed"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ReverseGoodsReceiptAsync(companyId, grn.Id,
+                    new DateTime(2026, 12, 2), "Duplicate reversal", Guid.NewGuid()));
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var reconciliation = await CreateSupplyChainService(verify)
+            .GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
+        Assert.Empty(reconciliation.Exceptions);
+        var vendorPerformance = await CreateSupplyChainService(verify)
+            .GetVendorPerformanceAsync(companyId, seeded.VendorId, new DateTime(2026, 12, 20));
+        Assert.Equal(0m, vendorPerformance.ReceivedQuantity);
+        Assert.Equal(0m, vendorPerformance.FulfilmentRatePct);
+    }
+
     private static async Task<(Guid TenantId, Guid VendorId, Guid ItemId, Guid OtherItemId)> SeedCompanyAsync(
         TestDb db, Guid companyId)
     {
