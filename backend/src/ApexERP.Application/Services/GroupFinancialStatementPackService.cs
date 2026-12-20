@@ -347,17 +347,9 @@ public sealed class GroupFinancialStatementPackService
     private async Task RequireScheduleLedgerBalancesAsync(Guid company, DateTime end, SourceScheduleBasis basis,
         IReadOnlyList<(string Caption, decimal Amount)> amounts, CancellationToken ct)
     {
+        ScheduleLedgerReconciliation.ValidateMappings(basis.LedgerMappings, amounts);
         var mappings = basis.LedgerMappings;
-        if (mappings == null || mappings.Count != amounts.Count || amounts.Count == 0 ||
-            mappings.Any(m => m == null || string.IsNullOrWhiteSpace(m.Caption) ||
-                m.AccountIds == null || m.AccountIds.Count == 0 || m.AccountIds.Any(id => id == Guid.Empty)) ||
-            mappings.Select(m => m.Caption).Distinct(StringComparer.Ordinal).Count() != mappings.Count ||
-            amounts.Select(a => a.Caption).Distinct(StringComparer.Ordinal).Count() != amounts.Count)
-            throw new InvalidOperationException("Explicit, unique ledger mappings are required for every closing schedule balance.");
         var ids = mappings.SelectMany(m => m.AccountIds).ToArray();
-        if (ids.Distinct().Count() != ids.Length ||
-            amounts.Any(a => !mappings.Any(m => m.Caption == a.Caption)))
-            throw new InvalidOperationException("Ledger mappings overlap or do not match the schedule captions.");
         using var scope = _db.CrossTenantScope();
         var accounts = await _db.GlAccounts.IgnoreQueryFilters().AsNoTracking()
             .Where(a => ids.Contains(a.Id) && a.CompanyId == company)
@@ -372,14 +364,8 @@ public sealed class GroupFinancialStatementPackService
             .GroupBy(l => l.GlAccountId)
             .Select(g => new { AccountId = g.Key, Debit = g.Sum(l => l.BaseDebit), Credit = g.Sum(l => l.BaseCredit) })
             .ToListAsync(ct);
-        foreach (var amount in amounts)
-        {
-            var mapping = mappings.Single(m => m.Caption == amount.Caption);
-            var ledger = balances.Where(b => mapping.AccountIds.Contains(b.AccountId))
-                .Sum(b => mapping.CreditBalance ? b.Credit - b.Debit : b.Debit - b.Credit);
-            if (Math.Abs(ledger - amount.Amount) > 0.01m)
-                throw new InvalidOperationException($"Ledger mismatch for {amount.Caption}: schedule {amount.Amount}, posted ledger {ledger}.");
-        }
+        ScheduleLedgerReconciliation.RequireBalances(mappings, amounts,
+            balances.ToDictionary(b => b.AccountId, b => (b.Debit, b.Credit)));
     }
 
     private async Task<GroupNotesDisclosureResult> AttachExpectedCreditLossSchedulesAsync(
