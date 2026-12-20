@@ -184,7 +184,9 @@ namespace ApexERP.Domain.Entities
         public bool IsComplete { get; set; }
         public decimal BudgetedHours { get; set; }
         public Guid? PredecessorTaskId { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore]
         public ProjectTask? PredecessorTask { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore]
         public ICollection<ProjectTask> DependentTasks { get; set; } = new List<ProjectTask>();
     }
 
