@@ -386,6 +386,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var tenantId = Guid.NewGuid();
         var assetId = Guid.NewGuid();
         var unmappedAssetId = Guid.NewGuid();
+        var legacyAssetId = Guid.NewGuid();
         var categoryId = Guid.NewGuid();
         var assetAccountId = Guid.NewGuid();
         var reserveAccountId = Guid.NewGuid();
@@ -436,12 +437,33 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 AcquisitionCost = 100m, DepreciationMethod = DepreciationMethod.StraightLine,
                 UsefulLifeMonths = 120, ResidualValue = 0m, CurrentNbv = 100m, Status = AssetStatus.Active
             });
-            seed.AssetRevaluations.Add(new AssetRevaluation
+            seed.FixedAssets.Add(new FixedAsset
             {
-                CompanyId = companyId, FixedAssetId = assetId,
-                RevaluationDate = new DateTime(2026, 1, 1), NbvBeforeRevaluation = 100m,
-                FairValue = 200m, SurplusAmount = 100m, ValuerName = "Prior independent valuer"
+                Id = legacyAssetId, CompanyId = companyId, AssetNo = "FA-REVAL-03", Name = "Legacy reserve deficit plant",
+                CategoryId = categoryId, AcquisitionDate = new DateTime(2025, 1, 1),
+                AcquisitionCost = 200m, DepreciationMethod = DepreciationMethod.StraightLine,
+                UsefulLifeMonths = 120, ResidualValue = 0m, CurrentNbv = 50m,
+                CumulativeRevaluationSurplus = -50m, Status = AssetStatus.Active
             });
+            seed.AssetRevaluations.AddRange(
+                new AssetRevaluation
+                {
+                    CompanyId = companyId, FixedAssetId = assetId,
+                    RevaluationDate = new DateTime(2026, 1, 1), NbvBeforeRevaluation = 100m,
+                    FairValue = 200m, SurplusAmount = 100m, ValuerName = "Prior independent valuer"
+                },
+                new AssetRevaluation
+                {
+                    CompanyId = companyId, FixedAssetId = legacyAssetId,
+                    RevaluationDate = new DateTime(2026, 1, 1), NbvBeforeRevaluation = 100m,
+                    FairValue = 200m, SurplusAmount = 100m, ValuerName = "Prior independent valuer"
+                },
+                new AssetRevaluation
+                {
+                    CompanyId = companyId, FixedAssetId = legacyAssetId,
+                    RevaluationDate = new DateTime(2026, 6, 1), NbvBeforeRevaluation = 200m,
+                    FairValue = 50m, SurplusAmount = -150m, ValuerName = "Prior independent valuer"
+                });
             await seed.SaveChangesAsync();
         }
 
@@ -470,15 +492,21 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         Assert.All(await ctx.JournalEntries.Include(x => x.Lines).ToListAsync(), journal =>
             Assert.Equal(journal.Lines.Sum(x => x.BaseDebit), journal.Lines.Sum(x => x.BaseCredit)));
 
+        await service.RevalueAsync(companyId, legacyAssetId, new DateTime(2026, 12, 13), 80m, "Independent valuer");
+        var legacyCorrection = await ctx.JournalEntries.Include(x => x.Lines).OrderBy(x => x.JournalDate).LastAsync();
+        Assert.Equal(50m, legacyCorrection.Lines.Where(x => x.GlAccountId == reserveAccountId).Sum(x => x.BaseCredit));
+        Assert.Equal(20m, legacyCorrection.Lines.Where(x => x.GlAccountId == expenseAccountId).Sum(x => x.BaseDebit));
+        Assert.Equal(0m, (await ctx.FixedAssets.SingleAsync(x => x.Id == legacyAssetId)).CumulativeRevaluationSurplus);
+
         var mapping = await ctx.CompanySettings.SingleAsync(x => x.CompanyId == companyId &&
             x.Key == "fixed-assets.revaluationLossExpenseAccountId");
         ctx.CompanySettings.Remove(mapping);
         await ctx.SaveChangesAsync();
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.RevalueAsync(companyId, unmappedAssetId, new DateTime(2026, 12, 13), 50m, "Independent valuer"));
+            service.RevalueAsync(companyId, unmappedAssetId, new DateTime(2026, 12, 14), 50m, "Independent valuer"));
         Assert.Equal(100m, (await ctx.FixedAssets.SingleAsync(x => x.Id == unmappedAssetId)).CurrentNbv);
         Assert.Empty(await ctx.AssetRevaluations.Where(x => x.FixedAssetId == unmappedAssetId).ToListAsync());
-        Assert.Equal(3, await ctx.JournalEntries.CountAsync());
+        Assert.Equal(4, await ctx.JournalEntries.CountAsync());
     }
 
     [PostgresFact]
