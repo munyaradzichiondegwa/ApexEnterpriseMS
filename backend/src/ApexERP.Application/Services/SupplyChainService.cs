@@ -415,8 +415,12 @@ namespace ApexERP.Application.Services
                 .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == purchaseOrderId, ct)
                 ?? throw new InvalidOperationException("Purchase order not found in this company.");
 
+            var reversedReceiptIds = await _db.AuditLogs.Where(a => a.CompanyId == companyId &&
+                a.EntityType == nameof(GoodsReceipt) && a.Action == "GoodsReceipt.Reversed")
+                .Select(a => a.EntityId).ToArrayAsync(ct);
             var receipts = await _db.GoodsReceipts.Include(x => x.Lines)
-                .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == purchaseOrderId)
+                .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == purchaseOrderId &&
+                    !reversedReceiptIds.Contains(x.Id))
                 .OrderBy(x => x.ReceiptDate).ThenBy(x => x.GrnNo).ToListAsync(ct);
             var receiptReferences = receipts.Select(x => x.GrnNo).ToList();
             var movements = receiptReferences.Count == 0
@@ -688,10 +692,15 @@ namespace ApexERP.Application.Services
                 .Where(p => p.CompanyId == companyId && p.VendorId == vendorId)
                 .OrderBy(p => p.IssueDate).ThenBy(p => p.PoNo).ToListAsync(ct);
             var orderIds = orders.Select(p => p.Id).ToArray();
+            var reversedReceiptIds = orderIds.Length == 0 ? Array.Empty<Guid>() :
+                await _db.AuditLogs.Where(a => a.CompanyId == companyId &&
+                    a.EntityType == nameof(GoodsReceipt) && a.Action == "GoodsReceipt.Reversed")
+                    .Select(a => a.EntityId).ToArrayAsync(ct);
             var receipts = orderIds.Length == 0
                 ? new List<GoodsReceipt>()
                 : await _db.GoodsReceipts.Include(g => g.Lines)
-                    .Where(g => g.CompanyId == companyId && orderIds.Contains(g.PurchaseOrderId))
+                    .Where(g => g.CompanyId == companyId && orderIds.Contains(g.PurchaseOrderId) &&
+                        !reversedReceiptIds.Contains(g.Id))
                     .OrderBy(g => g.ReceiptDate).ToListAsync(ct);
             var receiptsByOrder = receipts.GroupBy(g => g.PurchaseOrderId).ToDictionary(g => g.Key, g => g.ToList());
             var receiptLines = receipts.SelectMany(g => g.Lines.Select(line => new
