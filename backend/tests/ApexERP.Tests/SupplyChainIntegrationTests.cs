@@ -10,6 +10,79 @@ namespace ApexERP.Tests;
 public sealed class SupplyChainIntegrationTests
 {
     [PostgresFact]
+    public async Task Warehouse_issue_cannot_consume_company_stock_or_fifo_layers_from_another_warehouse()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var firstWarehouseId = Guid.NewGuid();
+        var secondWarehouseId = Guid.NewGuid();
+        var movementDate = new DateTime(2026, 12, 1);
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Warehouse isolation test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Warehouses.AddRange(
+                new Warehouse { Id = firstWarehouseId, CompanyId = companyId, Code = "WH-A", Name = "Warehouse A" },
+                new Warehouse { Id = secondWarehouseId, CompanyId = companyId, Code = "WH-B", Name = "Warehouse B" });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "WH-FIFO-001", Name = "Warehouse FIFO item",
+                QuantityOnHand = 10m, AverageCost = 5m, ValuationMethod = ValuationMethod.FIFO,
+                IsActive = true
+            });
+            seed.InventoryMovements.AddRange(
+                new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = firstWarehouseId,
+                    MovementDate = movementDate, MovementType = MovementType.GRN, Quantity = 5m, UnitCost = 5m
+                },
+                new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = secondWarehouseId,
+                    MovementDate = movementDate, MovementType = MovementType.GRN, Quantity = 5m, UnitCost = 5m
+                });
+            seed.InventoryCostLayers.AddRange(
+                new InventoryCostLayer
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = firstWarehouseId,
+                    ReceiptDate = movementDate, OriginalQuantity = 5m, RemainingQuantity = 5m,
+                    UnitCost = 5m, SourceMovementId = Guid.NewGuid()
+                },
+                new InventoryCostLayer
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = secondWarehouseId,
+                    ReceiptDate = movementDate, OriginalQuantity = 5m, RemainingQuantity = 5m,
+                    UnitCost = 5m, SourceMovementId = Guid.NewGuid()
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var audit = new AuditService(ctx);
+        var inventory = new InventoryService(ctx,
+            new GlPostingService(ctx, audit, new JournalControlOptions()));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            inventory.IssueAsync(companyId, itemId, firstWarehouseId, 6m, new DateTime(2026, 12, 2),
+                MovementType.Adjustment, "WAREHOUSE-OVERISSUE"));
+
+        Assert.Contains("selected warehouse", error.Message, StringComparison.OrdinalIgnoreCase);
+        var item = await ctx.InventoryItems.SingleAsync(x => x.Id == itemId);
+        Assert.Equal(10m, item.QuantityOnHand);
+        Assert.Equal(2, await ctx.InventoryMovements.CountAsync(x => x.InventoryItemId == itemId));
+        Assert.Equal(5m, await ctx.InventoryCostLayers.Where(x => x.WarehouseId == firstWarehouseId)
+            .SumAsync(x => x.RemainingQuantity));
+        Assert.Equal(5m, await ctx.InventoryCostLayers.Where(x => x.WarehouseId == secondWarehouseId)
+            .SumAsync(x => x.RemainingQuantity));
+        Assert.Empty(await ctx.JournalEntries.ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task Goods_receipt_rejects_an_empty_receipt_before_mutating_the_database()
     {
         await using var db = await TestDb.CreateAsync();
