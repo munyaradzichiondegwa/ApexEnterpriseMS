@@ -262,7 +262,7 @@ public sealed class GroupFinancialStatementPackService
                         x.EffectiveFrom.Date <= start.Date && (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= end.Date));
                     if (policy == null) throw new InvalidOperationException("Effective source policy not found.");
                     var result = FrameworkAccountingRuleService.ExecutePublishedRegister(register, policy, entity.CompanyId, start, end);
-                    var basis = d.Payload.Deserialize<LeaseScheduleInput>(new JsonSerializerOptions(JsonSerializerDefaults.Web))?.Basis;
+                    var basis = d.Payload.Deserialize<CreditLossRegisterInput>(new JsonSerializerOptions(JsonSerializerDefaults.Web))?.Basis;
                     if (basis == null) throw new InvalidOperationException("Source schedule basis missing.");
                     if (!basis.Currency.Equals(entity.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException("Source register currency differs from entity functional currency.");
@@ -286,6 +286,10 @@ public sealed class GroupFinancialStatementPackService
                         amounts.Add(("Fair value hierarchy level 1", fv.LevelOneTotal));
                         amounts.Add(("Fair value hierarchy level 2", fv.LevelTwoTotal));
                         amounts.Add(("Fair value hierarchy level 3", fv.LevelThreeTotal));
+                    }
+                    else if (result is CreditLossModelResult credit)
+                    {
+                        amounts.Add(($"Credit loss allowance ({credit.Framework}/{credit.Method})", credit.Allowance));
                     }
                     else if (result is TaxScheduleResult tax)
                     {
