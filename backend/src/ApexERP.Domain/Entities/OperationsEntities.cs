@@ -182,6 +182,9 @@ namespace ApexERP.Domain.Entities
         public DateTime? DueDate { get; set; }
         public bool IsComplete { get; set; }
         public decimal BudgetedHours { get; set; }
+        public Guid? PredecessorTaskId { get; set; }
+        public ProjectTask? PredecessorTask { get; set; }
+        public ICollection<ProjectTask> DependentTasks { get; set; } = new List<ProjectTask>();
     }
 
     public class Timesheet : TenantEntity
