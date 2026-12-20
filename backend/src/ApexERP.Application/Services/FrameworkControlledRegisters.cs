@@ -30,7 +30,7 @@ public sealed partial class FrameworkAccountingRuleService
         {
             "leases" => (JsonSerializer.Deserialize<LeaseScheduleInput>(draft.Payload, JsonOptions)
                 ?? throw new InvalidOperationException("Missing lease schedule")).Basis,
-            "tax" => (JsonSerializer.Deserialize<TaxScheduleInput>(draft.Payload, JsonOptions)
+            "income-tax" => (JsonSerializer.Deserialize<TaxScheduleInput>(draft.Payload, JsonOptions)
                 ?? throw new InvalidOperationException("Missing tax schedule")).Basis,
             "employee-benefits" => (JsonSerializer.Deserialize<ActuarialScheduleInput>(draft.Payload, JsonOptions)
                 ?? throw new InvalidOperationException("Missing actuarial schedule")).Basis,
@@ -43,7 +43,7 @@ public sealed partial class FrameworkAccountingRuleService
         bool valid = draft.Kind switch
         {
             "leases" => FrameworkSourceScheduleEngine.ReconcileLeaseSchedule(draft.Payload.Deserialize<LeaseScheduleInput>(JsonOptions)!).Reconciled,
-            "tax" => FrameworkSourceScheduleEngine.CalculateTaxSchedule(draft.Payload.Deserialize<TaxScheduleInput>(JsonOptions)!) is var t && t.CurrentTaxReconciled && t.DeferredTaxEvidenceComplete,
+            "income-tax" => FrameworkSourceScheduleEngine.CalculateTaxSchedule(draft.Payload.Deserialize<TaxScheduleInput>(JsonOptions)!) is var t && t.CurrentTaxReconciled && t.DeferredTaxEvidenceComplete,
             "employee-benefits" => FrameworkSourceScheduleEngine.ReconcileActuarialSchedule(draft.Payload.Deserialize<ActuarialScheduleInput>(JsonOptions)!).Reconciled,
             "fair-value" => FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(draft.Payload.Deserialize<FairValueScheduleInput>(JsonOptions)!).Reconciled,
             _ => false
@@ -160,7 +160,7 @@ public sealed partial class FrameworkAccountingRuleService
         return ControlledSourceSchedule.Execute(basis, company, policy.RuleId, start, end, x => x.Kind switch
         {
             "leases" => (object)FrameworkSourceScheduleEngine.ReconcileLeaseSchedule(x.Payload.Deserialize<LeaseScheduleInput>(JsonOptions)!),
-            "tax" => FrameworkSourceScheduleEngine.CalculateTaxSchedule(x.Payload.Deserialize<TaxScheduleInput>(JsonOptions)!),
+            "income-tax" => FrameworkSourceScheduleEngine.CalculateTaxSchedule(x.Payload.Deserialize<TaxScheduleInput>(JsonOptions)!),
             "employee-benefits" => FrameworkSourceScheduleEngine.ReconcileActuarialSchedule(x.Payload.Deserialize<ActuarialScheduleInput>(JsonOptions)!),
             "fair-value" => FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(x.Payload.Deserialize<FairValueScheduleInput>(JsonOptions)!),
             _ => throw new InvalidOperationException("Unsupported source schedule.")
