@@ -151,6 +151,113 @@ public sealed class SupplyChainIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Warehouse_fifo_issue_consumes_only_selected_warehouse_layers_and_posts_their_cost()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var warehouseA = Guid.NewGuid();
+        var warehouseB = Guid.NewGuid();
+        var inventoryAccountId = Guid.NewGuid();
+        var adjustmentLossAccountId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var receiptDate = new DateTime(2026, 12, 1);
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Warehouse FIFO issue test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount
+                {
+                    Id = inventoryAccountId, CompanyId = companyId, Code = "1300",
+                    Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD"
+                },
+                new GlAccount
+                {
+                    Id = adjustmentLossAccountId, CompanyId = companyId, Code = "5900",
+                    Name = "Inventory adjustment loss", Type = GlAccountType.Expense, Currency = "USD"
+                });
+            seed.CompanySettings.Add(new CompanySetting
+            {
+                CompanyId = companyId, Key = "inventory.accounting.adjustmentLossAccountId",
+                Value = adjustmentLossAccountId.ToString()
+            });
+            seed.Warehouses.AddRange(
+                new Warehouse { Id = warehouseA, CompanyId = companyId, Code = "FIFO-A", Name = "FIFO A" },
+                new Warehouse { Id = warehouseB, CompanyId = companyId, Code = "FIFO-B", Name = "FIFO B" });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "FIFO-WH-ISSUE", Name = "FIFO warehouse issue",
+                AssetAccountId = inventoryAccountId, CogsAccountId = adjustmentLossAccountId,
+                QuantityOnHand = 10m, AverageCost = 8m, ValuationMethod = ValuationMethod.FIFO, IsActive = true
+            });
+            seed.InventoryMovements.AddRange(
+                new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseA,
+                    MovementDate = receiptDate, MovementType = MovementType.GRN, Quantity = 5m, UnitCost = 6.2m
+                },
+                new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseB,
+                    MovementDate = receiptDate, MovementType = MovementType.GRN, Quantity = 5m, UnitCost = 11m
+                });
+            seed.InventoryCostLayers.AddRange(
+                new InventoryCostLayer
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseA,
+                    ReceiptDate = receiptDate, OriginalQuantity = 2m, RemainingQuantity = 2m,
+                    UnitCost = 5m, SourceMovementId = Guid.NewGuid()
+                },
+                new InventoryCostLayer
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseA,
+                    ReceiptDate = receiptDate.AddDays(1), OriginalQuantity = 3m, RemainingQuantity = 3m,
+                    UnitCost = 7m, SourceMovementId = Guid.NewGuid()
+                },
+                new InventoryCostLayer
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseB,
+                    ReceiptDate = receiptDate, OriginalQuantity = 5m, RemainingQuantity = 5m,
+                    UnitCost = 11m, SourceMovementId = Guid.NewGuid()
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var audit = new AuditService(ctx);
+        var inventory = new InventoryService(ctx,
+            new GlPostingService(ctx, audit, new JournalControlOptions()));
+
+        var movement = await inventory.IssueAsync(companyId, itemId, warehouseA, 3m,
+            new DateTime(2026, 12, 2), MovementType.Adjustment, "FIFO-WH-ISSUE-001");
+
+        Assert.Equal(-3m, movement.Quantity);
+        Assert.Equal(5.666667m, movement.UnitCost);
+        Assert.Equal(0m, await ctx.InventoryCostLayers.Where(x => x.WarehouseId == warehouseA &&
+            x.UnitCost == 5m).SumAsync(x => x.RemainingQuantity));
+        Assert.Equal(2m, await ctx.InventoryCostLayers.Where(x => x.WarehouseId == warehouseA &&
+            x.UnitCost == 7m).SumAsync(x => x.RemainingQuantity));
+        Assert.Equal(5m, await ctx.InventoryCostLayers.Where(x => x.WarehouseId == warehouseB)
+            .SumAsync(x => x.RemainingQuantity));
+        Assert.Equal(7m, (await ctx.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+        var journal = await ctx.JournalEntries.Include(x => x.Lines).SingleAsync();
+        Assert.Equal(JournalStatus.Posted, journal.Status);
+        Assert.Equal(17m, journal.Lines.Sum(x => x.Debit));
+        Assert.Equal(17m, journal.Lines.Sum(x => x.Credit));
+    }
+
+    [PostgresFact]
     public async Task Goods_receipt_rejects_an_empty_receipt_before_mutating_the_database()
     {
         await using var db = await TestDb.CreateAsync();
