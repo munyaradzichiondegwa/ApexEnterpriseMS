@@ -273,8 +273,18 @@ public sealed class GroupFinancialStatementPackService
                     if (basis == null) throw new InvalidOperationException("Source schedule basis missing.");
                     if (!basis.Currency.Equals(entity.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException("Source register currency differs from entity functional currency.");
-                    // Only closing stock amounts use closing rates. Movement schedules remain in source
-                    // currency until their transaction-date translation and elimination are validated.
+                    var movementAmounts = ResolveScheduleMovementAmounts(d.Kind, d.Payload);
+                    var movementEvidence = basis.MovementRateEvidence ?? Array.Empty<ScheduleMovementRateEvidence>();
+                    var requiredMovements = movementAmounts.Where(x => x.Amount != 0m).ToArray();
+                    if (requiredMovements.Length != movementEvidence.Count ||
+                        requiredMovements.Any(required => movementEvidence.Count(e =>
+                            e.Caption.Equals(required.Caption, StringComparison.Ordinal) &&
+                            e.Amount == required.Amount &&
+                            e.EffectiveDate.Date >= start.Date.AddDays(-1) &&
+                            e.EffectiveDate.Date <= end.Date &&
+                            !string.IsNullOrWhiteSpace(e.SourceReference)) != 1) ||
+                        movementEvidence.Select(x => x.Caption).Distinct(StringComparer.Ordinal).Count() != movementEvidence.Count)
+                        throw new InvalidOperationException("Every non-zero opening balance and period movement requires one matching amount, dated rate-evidence record and source reference; unsupported movement translation blocks group disclosure.");
                     var amounts = new List<(string Caption, decimal Amount)>();
                     if (result is LeaseScheduleResult lease)
                     {
@@ -332,6 +342,39 @@ public sealed class GroupFinancialStatementPackService
                     foreach (var a in amounts)
                         translated.Add(new(entity.CompanyId, entity.CompanyName, d.Kind, a.Caption, from, end.Date,
                             "Closing rate; before consolidation eliminations", a.Amount, Math.Round(a.Amount * rate, 6), rate));
+                    foreach (var movement in movementEvidence)
+                    {
+                        decimal movementRate = 1m;
+                        if (from != to)
+                        {
+                            var directMovement = rates.Where(x => x.CompanyId == entity.CompanyId &&
+                                x.FromCurrency.Equals(from, StringComparison.OrdinalIgnoreCase) &&
+                                x.ToCurrency.Equals(to, StringComparison.OrdinalIgnoreCase));
+                            var inverseMovement = rates.Where(x => x.CompanyId == entity.CompanyId &&
+                                x.FromCurrency.Equals(to, StringComparison.OrdinalIgnoreCase) &&
+                                x.ToCurrency.Equals(from, StringComparison.OrdinalIgnoreCase));
+                            var selectedMovement = ExchangeRateResolver.SelectEffectiveRate(
+                                directMovement, inverseMovement, movement.EffectiveDate.Date);
+                            if (selectedMovement == null)
+                            {
+                                exceptions.Add($"Source register {register.Id}: missing dated movement FX rate {from}/{to} on or before {movement.EffectiveDate:yyyy-MM-dd} for '{movement.Caption}'.");
+                                continue;
+                            }
+                            movementRate = selectedMovement.IsInverse
+                                ? 1m / selectedMovement.Rate.Rate : selectedMovement.Rate.Rate;
+                            ratesUsed.Add(new(entity.CompanyId, entity.CompanyName, from, to,
+                                movement.EffectiveDate.Date, selectedMovement.Rate.RateDate.Date,
+                                selectedMovement.Rate.Rate, movementRate, selectedMovement.IsInverse,
+                                selectedMovement.Rate.IsManualOverride, selectedMovement.Rate.RateSource,
+                                selectedMovement.Rate.SourceReference));
+                        }
+                        var movementBasis = movement.Caption.StartsWith("Opening ", StringComparison.Ordinal)
+                            ? "Opening rate; before consolidation eliminations"
+                            : "Transaction-date rate; before consolidation eliminations";
+                        translated.Add(new(entity.CompanyId, entity.CompanyName, d.Kind,
+                            $"Movement: {movement.Caption}", from, movement.EffectiveDate.Date,
+                            movementBasis, movement.Amount, Math.Round(movement.Amount * movementRate, 6), movementRate));
+                    }
                 }
                 catch (InvalidOperationException ex) { exceptions.Add($"Source register {register.Id}: {ex.Message}"); }
                 catch (JsonException) { exceptions.Add($"Source register {register.Id}: invalid schedule payload."); }
@@ -346,6 +389,77 @@ public sealed class GroupFinancialStatementPackService
             ConsolidationDisclosures = notes.ConsolidationDisclosures.Concat(new[] {
                 "Controlled source schedules retain entity evidence. Closing balances are translated before consolidation eliminations; movement translation and independent note review remain required."
             }).ToArray() };
+    }
+
+    internal static IReadOnlyList<(string Caption, decimal Amount)> ResolveScheduleMovementAmounts(
+        string kind, JsonElement payload)
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        return kind switch
+        {
+            "leases" => LeaseMovements(payload.Deserialize<LeaseScheduleInput>(options)),
+            "income-tax" => TaxMovements(payload.Deserialize<TaxScheduleInput>(options)),
+            "employee-benefits" => ActuarialMovements(payload.Deserialize<ActuarialScheduleInput>(options)),
+            "fair-value" => FairValueMovements(payload.Deserialize<FairValueScheduleInput>(options)),
+            "credit-loss" => Array.Empty<(string Caption, decimal Amount)>(),
+            _ => throw new InvalidOperationException($"Unsupported source register kind '{kind}'.")
+        };
+
+        static IReadOnlyList<(string Caption, decimal Amount)> LeaseMovements(LeaseScheduleInput? input)
+        {
+            if (input == null) throw new InvalidOperationException("Lease schedule payload is invalid.");
+            var l = input.Liability; var r = input.RightOfUseAsset;
+            return new[]
+            {
+                ("Opening lease liability", l.Opening), ("Lease liability additions", l.Additions),
+                ("Lease liability interest accretion", l.InterestAccretion), ("Lease liability remeasurements", l.Remeasurements),
+                ("Lease liability foreign exchange movement", l.ForeignExchangeMovement), ("Lease liability payments", l.Payments),
+                ("Lease liability derecognitions", l.Derecognitions), ("Opening right-of-use asset", r.Opening),
+                ("Right-of-use asset additions", r.Additions), ("Right-of-use asset remeasurements", r.Remeasurements),
+                ("Right-of-use asset depreciation", r.Depreciation), ("Right-of-use asset impairment", r.Impairment),
+                ("Right-of-use asset disposals", r.Disposals)
+            };
+        }
+        static IReadOnlyList<(string Caption, decimal Amount)> TaxMovements(TaxScheduleInput? input)
+        {
+            if (input == null) throw new InvalidOperationException("Tax schedule payload is invalid.");
+            var x = input.CurrentTax;
+            return new[]
+            {
+                ("Opening current tax payable", x.OpeningPayable), ("Current tax expense movement", x.CurrentTaxExpense),
+                ("Prior period tax adjustment", x.PriorPeriodAdjustment), ("Current tax paid", x.TaxPaid),
+                ("Current tax withholding credits", x.WithholdingCredits)
+            };
+        }
+        static IReadOnlyList<(string Caption, decimal Amount)> ActuarialMovements(ActuarialScheduleInput? input)
+        {
+            if (input == null) throw new InvalidOperationException("Actuarial schedule payload is invalid.");
+            var o = input.Obligation; var p = input.PlanAssets;
+            return new[]
+            {
+                ("Opening defined benefit obligation", o.OpeningObligation), ("Current service cost", o.CurrentServiceCost),
+                ("Past service cost", o.PastServiceCost), ("Defined benefit interest cost", o.InterestCost),
+                ("Actuarial obligation loss", o.ActuarialLoss), ("Actuarial obligation gain", o.ActuarialGain),
+                ("Defined benefit benefits paid", o.BenefitsPaid), ("Defined benefit obligation foreign exchange movement", o.ForeignExchangeMovement),
+                ("Opening plan assets", p.OpeningFairValue), ("Employer plan contributions", p.EmployerContributions),
+                ("Employee plan contributions", p.EmployeeContributions), ("Plan asset interest income", p.InterestIncome),
+                ("Plan asset remeasurement gain", p.RemeasurementGain), ("Plan asset remeasurement loss", p.RemeasurementLoss),
+                ("Plan asset benefits paid", p.BenefitsPaid), ("Plan asset foreign exchange movement", p.ForeignExchangeMovement)
+            };
+        }
+        static IReadOnlyList<(string Caption, decimal Amount)> FairValueMovements(FairValueScheduleInput? input)
+        {
+            if (input == null) throw new InvalidOperationException("Fair-value schedule payload is invalid.");
+            var x = input.LevelThreeMovement;
+            return new[]
+            {
+                ("Opening Level 3 fair value", x.Opening), ("Level 3 gains in profit or loss", x.GainsInProfitOrLoss),
+                ("Level 3 gains in other comprehensive income", x.GainsInOtherComprehensiveIncome),
+                ("Level 3 purchases", x.Purchases), ("Level 3 issues", x.Issues),
+                ("Level 3 settlements", x.Settlements), ("Level 3 sales", x.Sales),
+                ("Transfers into Level 3", x.TransfersIntoLevelThree), ("Transfers out of Level 3", x.TransfersOutOfLevelThree)
+            };
+        }
     }
 
     internal static SourceScheduleBasis? ResolveSourceScheduleBasis(string kind, JsonElement payload)
