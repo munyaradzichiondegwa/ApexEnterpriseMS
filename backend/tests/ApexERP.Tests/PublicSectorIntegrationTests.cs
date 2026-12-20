@@ -90,7 +90,7 @@ namespace ApexERP.Tests
                 var scan = await serviceA.RecordScanAsync(companyA, batchAId, "  UNREGISTERED-TAG-01  ", "Observed at reception");
                 Assert.Equal("UNREGISTERED-TAG-01", scan.ScannedTagValue);
                 Assert.Null(scan.FixedAssetId);
-                Assert.Equal(AssetVerificationResult.Found, scan.Result);
+                Assert.Equal(AssetVerificationResult.Unregistered, scan.Result);
 
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
                     serviceA.RecordScanAsync(companyA, batchAId, "UNREGISTERED-TAG-01", null));
