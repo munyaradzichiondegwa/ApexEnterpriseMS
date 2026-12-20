@@ -27,6 +27,7 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         Assert.Contains("1 receivables-ageing row(s)", evidence.Status, StringComparison.Ordinal);
         Assert.Contains("1 payables-ageing row(s)", evidence.Status, StringComparison.Ordinal);
         Assert.Contains("Ageing/ECL does not establish instrument classification", evidence.Status, StringComparison.Ordinal);
+        Assert.Contains("Ageing/ECL does not establish instrument classification", evidence.Status, StringComparison.Ordinal);
         Assert.Contains("market-risk sensitivity completeness", evidence.Status, StringComparison.Ordinal);
     }
 
