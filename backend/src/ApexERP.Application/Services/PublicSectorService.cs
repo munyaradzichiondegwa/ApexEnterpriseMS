@@ -21,7 +21,22 @@ namespace ApexERP.Application.Services
     public record PublicSectorBudgetVarianceLine(Guid FundCentreId, string FundCentreCode, string FundCentreName,
         int FinancialYear, Guid GlAccountId, string AccountCode, string AccountName,
         Guid? CostCentreId, string? CostCentreCode, string? CostCentreName,
-        decimal ApprovedBudget, decimal PostedActuals, decimal Variance, decimal VariancePercent);
+        decimal ApprovedBudget, decimal PostedActuals, decimal Variance, decimal VariancePercent)
+    {
+        public bool HasApprovedBudget { get; init; }
+    }
+    public record PublicSectorCommitmentReconciliationLine(
+        Guid CommitmentId, Guid PurchaseOrderId, string PurchaseOrderNumber, string Status,
+        decimal CommitmentAmount, decimal AggregateRealisedAmount, decimal LedgerAmount,
+        decimal LedgerRealisedAmount, decimal LedgerOutstandingAmount, decimal PostedApInvoiceAmount,
+        decimal AmountVariance, decimal RealisedVariance, decimal OutstandingVariance,
+        decimal InvoiceVariance, bool Reconciled, IReadOnlyList<string> Exceptions);
+    public record PublicSectorFundCentreReconciliation(
+        Guid FundCentreId, string FundCentreCode, string FundCentreName, int FinancialYear,
+        decimal Appropriation, decimal CarriedForward, decimal TotalBudget,
+        decimal OutstandingCommitments, decimal PostedGlActuals, decimal AvailableBudget,
+        decimal PercentUtilised, IReadOnlyList<PublicSectorCommitmentReconciliationLine> Commitments,
+        IReadOnlyList<string> Exceptions, bool Reconciled);
 
 
     /// <summary>
@@ -93,6 +108,13 @@ namespace ApexERP.Application.Services
             Guid actorId, CancellationToken ct = default,
             PublicSectorBudgetAmendmentNature? amendmentNature = null)
         {
+            return await _db.InTransactionAsync(async token =>
+            {
+                // Serialize the existence check and version-number allocation. Two concurrent
+                // submissions must not both create the original version or allocate the same revision.
+                await _db.AcquireTransactionLockAsync(
+                    $"public-sector-budget-version:{companyId:N}:{financialYear}:{kind}", token);
+
             if (financialYear < 2000 || financialYear > 2200 || periodStart >= periodEnd ||
                 periodStart.Year > financialYear || periodEnd.Year < financialYear ||
                 string.IsNullOrWhiteSpace(currency) || currency.Trim().Length != 3 ||
@@ -116,12 +138,12 @@ namespace ApexERP.Application.Services
             var originalExists = await _db.PublicSectorBudgetVersions.AnyAsync(x =>
                 x.CompanyId == companyId && x.FinancialYear == financialYear &&
                 x.Kind == PublicSectorBudgetVersionKind.Original &&
-                x.Status != PublicSectorBudgetVersionStatus.Rejected, ct);
+                x.Status != PublicSectorBudgetVersionStatus.Rejected, token);
             if (kind == PublicSectorBudgetVersionKind.Original && originalExists)
                 throw new InvalidOperationException("Only one original budget version is permitted for a company and financial year.");
             if (kind == PublicSectorBudgetVersionKind.Revised && !await _db.PublicSectorBudgetVersions.AnyAsync(x =>
                 x.CompanyId == companyId && x.FinancialYear == financialYear &&
-                x.Kind == PublicSectorBudgetVersionKind.Original && x.Status == PublicSectorBudgetVersionStatus.Approved, ct))
+                x.Kind == PublicSectorBudgetVersionKind.Original && x.Status == PublicSectorBudgetVersionStatus.Approved, token))
                 throw new InvalidOperationException("A revised budget can only be created after the original budget has been approved.");
 
             var duplicateDimension = lines.GroupBy(x =>
@@ -132,12 +154,12 @@ namespace ApexERP.Application.Services
 
             var versionNumber = (await _db.PublicSectorBudgetVersions
                 .Where(x => x.CompanyId == companyId && x.FinancialYear == financialYear && x.Kind == kind)
-                .Select(x => (int?)x.VersionNumber).MaxAsync(ct) ?? 0) + 1;
+                .Select(x => (int?)x.VersionNumber).MaxAsync(token) ?? 0) + 1;
 
             foreach (var line in lines)
             {
                 if (!await _db.FundCentres.AnyAsync(x => x.Id == line.FundCentreId &&
-                    x.CompanyId == companyId && x.FinancialYear == financialYear, ct))
+                    x.CompanyId == companyId && x.FinancialYear == financialYear, token))
                     throw new InvalidOperationException("Every budget line must reference a fund centre in the same company and financial year.");
                 var account = await _db.GlAccounts.FirstOrDefaultAsync(x => x.Id == line.GlAccountId &&
                     x.CompanyId == companyId && x.IsActive &&
@@ -145,7 +167,7 @@ namespace ApexERP.Application.Services
                      (accountingBasis == AccountingBasis.Cash &&
                       (x.CashFlowCategory == CashFlowCategory.Operating ||
                        x.CashFlowCategory == CashFlowCategory.Investing ||
-                       x.CashFlowCategory == CashFlowCategory.Financing))), ct)
+                       x.CashFlowCategory == CashFlowCategory.Financing))), token)
                     ?? throw new InvalidOperationException("Budget lines must map to an active income/expense GL account, or for cash-basis budgets an active account classified to operating, investing or financing cash flows, in the same company.");
                 if (string.IsNullOrWhiteSpace(account.SubType) ||
                     !string.Equals(account.SubType.Trim(), line.ClassificationCode.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -154,7 +176,7 @@ namespace ApexERP.Application.Services
                     account.Type != GlAccountType.Income && account.Type != GlAccountType.Expense)
                     throw new InvalidOperationException("ZFRM Appendix 5 budget lines must map to income or expense GL accounts.");
                 if (line.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x =>
-                    x.Id == line.CostCentreId.Value && x.CompanyId == companyId && x.IsActive, ct))
+                    x.Id == line.CostCentreId.Value && x.CompanyId == companyId && x.IsActive, token))
                     throw new InvalidOperationException("A budget line references an inactive or foreign cost centre.");
             }
 
@@ -182,8 +204,9 @@ namespace ApexERP.Application.Services
                 new { version.FinancialYear, version.Kind, version.VersionNumber, version.Currency,
                     version.AccountingBasis, version.ClassificationBasis, version.EntityScope,
                     version.AuthorityReference, LineCount = version.Lines.Count });
-            await _db.SaveChangesAsync(ct);
-            return version;
+                await _db.SaveChangesAsync(token);
+                return version;
+            }, ct);
         }
 
         public async Task MarkBudgetVersionPendingAsync(Guid companyId, Guid versionId, Guid workflowId,
@@ -2765,25 +2788,32 @@ namespace ApexERP.Application.Services
                 // Do not silently omit posted actuals whose fund-centre/cost-centre dimensions
                 // cannot be matched to an approved budget line. Such rows would otherwise
                 // disappear from the IPSAS 24 comparison while the report appeared comparable.
-                var budgetScopeLines = final!.Lines;
-                var budgetAccountIds = budgetScopeLines.Select(x => x.GlAccountId).Distinct().ToArray();
-                var postedBudgetScopeActuals = await _db.JournalLines.Where(line =>
-                    budgetAccountIds.Contains(line.GlAccountId) &&
-                    line.JournalEntry!.CompanyId == companyId &&
-                    line.JournalEntry.EntryDate >= original.PeriodStart &&
-                    line.JournalEntry.EntryDate < original.PeriodEnd &&
-                    (line.JournalEntry.Status == JournalStatus.Posted ||
-                     line.JournalEntry.Status == JournalStatus.Reversed))
-                    .Select(line => new { line.GlAccountId, line.FundCentreId, line.CostCentreId })
-                    .ToListAsync(ct);
+                var budgetScopeLines = original.Lines.Concat(final!.Lines).ToList();
+                // The statutory actual population is the whole company's posted income/expense
+                // ledger, not merely accounts already present in the budget. Otherwise an
+                // unbudgeted account or dimension disappears while the report still claims
+                // comparable actuals.
+                var postedBudgetScopeActuals = await (
+                    from line in _db.JournalLines.AsNoTracking()
+                    join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                    join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+                    where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                        (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense) &&
+                        journal.EntryDate >= original.PeriodStart && journal.EntryDate < original.PeriodEnd &&
+                        journal.Source != JournalSource.YearEnd &&
+                        (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                    select new { line.GlAccountId, line.FundCentreId, line.CostCentreId }
+                ).ToListAsync(ct);
                 var unmappedBudgetScopeActuals = postedBudgetScopeActuals.Count(actual =>
                     !actual.FundCentreId.HasValue ||
+                    (actual.CostCentreId.HasValue && !_db.CostCentres.Any(cost =>
+                        cost.Id == actual.CostCentreId.Value && cost.CompanyId == companyId)) ||
                     !budgetScopeLines.Any(budgetLine =>
                         budgetLine.GlAccountId == actual.GlAccountId &&
                         budgetLine.FundCentreId == actual.FundCentreId.Value &&
                         budgetLine.CostCentreId == actual.CostCentreId));
                 if (unmappedBudgetScopeActuals > 0)
-                    comparabilityIssues.Add($"Accrual actual coverage is incomplete: {unmappedBudgetScopeActuals} posted GL lines on budgeted accounts have missing or unmatched Fund Centre/cost-centre dimensions.");
+                    comparabilityIssues.Add($"Posted actuals have missing or unmatched Fund Centre/cost-centre dimensions; accrual actual coverage is incomplete: {unmappedBudgetScopeActuals} posted income/expense GL lines are outside the approved budget dimensions or have missing Fund Centre/cost-centre mappings.");
             }
             if (original.AccountingBasis == AccountingBasis.Cash && final != null)
             {
@@ -2841,6 +2871,7 @@ namespace ApexERP.Application.Services
                             l.FundCentreId == line.FundCentreId && l.CostCentreId == line.CostCentreId &&
                             l.JournalEntry!.CompanyId == companyId &&
                             l.JournalEntry.EntryDate >= original.PeriodStart && l.JournalEntry.EntryDate < original.PeriodEnd &&
+                            l.JournalEntry.Source != JournalSource.YearEnd &&
                             (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed))
                             .SumAsync(l => account.Type == GlAccountType.Income ? l.BaseCredit - l.BaseDebit : l.BaseDebit - l.BaseCredit, ct);
                         actual = raw;
@@ -2919,6 +2950,7 @@ namespace ApexERP.Application.Services
                 var rawGlRows = await _db.JournalLines.Where(x => accountIds.Contains(x.GlAccountId) &&
                     x.JournalEntry!.CompanyId == companyId &&
                     x.JournalEntry.EntryDate >= queryStart && x.JournalEntry.EntryDate < queryEnd &&
+                    x.JournalEntry.Source != JournalSource.YearEnd &&
                     (x.JournalEntry.Status == JournalStatus.Posted || x.JournalEntry.Status == JournalStatus.Reversed))
                     .Select(x => new
                     {
@@ -3292,39 +3324,119 @@ namespace ApexERP.Application.Services
         {
             if (financialYear < 2000 || financialYear > 2200)
                 throw new InvalidOperationException("A valid financial year is required.");
-            var allocations = await _db.PublicSectorBudgetAllocations
+
+            if (fundCentreId.HasValue && !await _db.FundCentres.AnyAsync(x =>
+                    x.Id == fundCentreId.Value && x.CompanyId == companyId, ct))
+                throw new InvalidOperationException("Fund centre not found in the authenticated company.");
+
+            var allocations = await _db.PublicSectorBudgetAllocations.AsNoTracking()
                 .Where(x => x.CompanyId == companyId && x.FinancialYear == financialYear &&
                     x.Status == PublicSectorBudgetAllocationStatus.Approved &&
                     (!fundCentreId.HasValue || x.FundCentreId == fundCentreId.Value))
-                .Join(_db.FundCentres, a => a.FundCentreId, f => f.Id, (a, f) => new { Allocation = a, FundCentre = f })
-                .Join(_db.GlAccounts, x => x.Allocation.GlAccountId, g => g.Id, (x, g) => new { x.Allocation, x.FundCentre, Account = g })
-                .GroupJoin(_db.CostCentres, x => x.Allocation.CostCentreId, cc => (Guid?)cc.Id,
-                    (x, costCentres) => new { x.Allocation, x.FundCentre, x.Account, CostCentre = costCentres.FirstOrDefault() })
-                .ToListAsync(ct);
+                .GroupBy(x => new { x.FundCentreId, x.GlAccountId, x.CostCentreId })
+                .Select(group => new
+                {
+                    group.Key.FundCentreId, group.Key.GlAccountId, group.Key.CostCentreId,
+                    Budget = group.Sum(x => x.Amount)
+                }).ToListAsync(ct);
 
-            var fiscalStartMonth = await _db.Companies.Where(x => x.Id == companyId)
-                .Select(x => x.FiscalYearStartMonth).FirstOrDefaultAsync(ct);
+            var fiscalStartMonth = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
+                .Select(x => x.FiscalYearStartMonth).SingleOrDefaultAsync(ct);
+            if (fiscalStartMonth == 0)
+                throw new InvalidOperationException("The authenticated company was not found or its fiscal-year start month is not configured.");
+            if (fiscalStartMonth is < 1 or > 12)
+                throw new InvalidOperationException("The company fiscal-year start month must be configured from 1 to 12.");
             var periodStart = FiscalCalendar.FiscalYearStart(new DateTime(financialYear, 12, 31), fiscalStartMonth);
             var periodEnd = periodStart.AddYears(1);
-            var result = new List<PublicSectorBudgetVarianceLine>(allocations.Count);
-            foreach (var item in allocations)
+            var invalidActualAttribution = await (
+                from line in _db.JournalLines.AsNoTracking()
+                join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                where journal.CompanyId == companyId && line.FundCentreId.HasValue &&
+                    (!fundCentreId.HasValue || line.FundCentreId == fundCentreId.Value) &&
+                    journal.EntryDate >= periodStart && journal.EntryDate < periodEnd &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    (!_db.FundCentres.Any(fund => fund.Id == line.FundCentreId.Value &&
+                        fund.CompanyId == companyId) ||
+                     !_db.GlAccounts.Any(account => account.Id == line.GlAccountId &&
+                        account.CompanyId == companyId) ||
+                     (line.CostCentreId.HasValue && !_db.CostCentres.Any(cost =>
+                        cost.Id == line.CostCentreId.Value && cost.CompanyId == companyId)))
+                select line.Id).AnyAsync(ct);
+            if (invalidActualAttribution)
+                throw new InvalidOperationException("Posted fund-centre actuals contain a fund-centre or GL account reference outside the selected company.");
+
+            // Aggregate posted accrual actuals independently of approved budget rows. This keeps
+            // actual-only dimensions visible instead of silently dropping overspend with no budget.
+            var actuals = await (
+                from line in _db.JournalLines.AsNoTracking()
+                join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                join fund in _db.FundCentres.AsNoTracking() on line.FundCentreId equals fund.Id
+                join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+                where journal.CompanyId == companyId && fund.CompanyId == companyId &&
+                    account.CompanyId == companyId && line.FundCentreId.HasValue &&
+                    (!line.CostCentreId.HasValue ||
+                     _db.CostCentres.Any(cost => cost.Id == line.CostCentreId.Value && cost.CompanyId == companyId)) &&
+                    (!fundCentreId.HasValue || line.FundCentreId == fundCentreId.Value) &&
+                    journal.EntryDate >= periodStart && journal.EntryDate < periodEnd &&
+                    journal.Source != JournalSource.YearEnd &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                group line by new { FundCentreId = line.FundCentreId!.Value,
+                    line.GlAccountId, line.CostCentreId } into grouped
+                select new
+                {
+                    grouped.Key.FundCentreId, grouped.Key.GlAccountId, grouped.Key.CostCentreId,
+                    Actual = grouped.Sum(x => x.BaseDebit - x.BaseCredit)
+                }).ToListAsync(ct);
+
+            var keys = allocations.Select(x => (x.FundCentreId, x.GlAccountId, x.CostCentreId))
+                .Union(actuals.Select(x => (x.FundCentreId, x.GlAccountId, x.CostCentreId)))
+                .Distinct().ToList();
+            if (keys.Count == 0) return new List<PublicSectorBudgetVarianceLine>();
+
+            var fundIds = keys.Select(x => x.FundCentreId).Distinct().ToList();
+            var accountIds = keys.Select(x => x.GlAccountId).Distinct().ToList();
+            var costCentreIds = keys.Where(x => x.CostCentreId.HasValue)
+                .Select(x => x.CostCentreId!.Value).Distinct().ToList();
+            var funds = await _db.FundCentres.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && fundIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+            var accounts = await _db.GlAccounts.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && accountIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+            var costCentres = costCentreIds.Count == 0
+                ? new Dictionary<Guid, CostCentre>()
+                : await _db.CostCentres.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && costCentreIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
+            if (funds.Count != fundIds.Count || accounts.Count != accountIds.Count ||
+                costCentres.Count != costCentreIds.Count)
+                throw new InvalidOperationException("Approved public-sector budget dimensions must resolve to fund centres, GL accounts and cost centres owned by the selected company.");
+            var budgetByKey = allocations.ToDictionary(x =>
+                (x.FundCentreId, x.GlAccountId, x.CostCentreId), x => x.Budget);
+            var actualByKey = actuals.ToDictionary(x =>
+                (x.FundCentreId, x.GlAccountId, x.CostCentreId), x => x.Actual);
+
+            var result = new List<PublicSectorBudgetVarianceLine>(keys.Count);
+            foreach (var key in keys)
             {
-                var actuals = await _db.JournalLines
-                    .Where(l => l.GlAccountId == item.Allocation.GlAccountId &&
-                        l.FundCentreId == item.Allocation.FundCentreId &&
-                        l.CostCentreId == item.Allocation.CostCentreId &&
-                        l.JournalEntry!.CompanyId == companyId &&
-                        l.JournalEntry.EntryDate >= periodStart && l.JournalEntry.EntryDate < periodEnd &&
-                        (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed))
-                    .SumAsync(l => l.BaseDebit - l.BaseCredit, ct);
-                var variance = item.Allocation.Amount - actuals;
-                result.Add(new PublicSectorBudgetVarianceLine(item.FundCentre.Id, item.FundCentre.Code,
-                    item.FundCentre.Name, financialYear, item.Account.Id, item.Account.Code, item.Account.Name,
-                    item.Allocation.CostCentreId, item.CostCentre?.Code, item.CostCentre?.Name,
-                    item.Allocation.Amount, actuals, variance,
-                    item.Allocation.Amount == 0 ? 0m : Math.Round(variance / item.Allocation.Amount * 100m, 2)));
+                if (!funds.TryGetValue(key.FundCentreId, out var fund) ||
+                    !accounts.TryGetValue(key.GlAccountId, out var account))
+                    continue;
+                var costCentre = key.CostCentreId.HasValue &&
+                    costCentres.TryGetValue(key.CostCentreId.Value, out var resolvedCostCentre)
+                    ? resolvedCostCentre : null;
+                var budget = budgetByKey.GetValueOrDefault(key);
+                var actual = actualByKey.GetValueOrDefault(key);
+                var variance = budget - actual;
+                result.Add(new PublicSectorBudgetVarianceLine(fund.Id, fund.Code, fund.Name,
+                    financialYear, account.Id, account.Code, account.Name,
+                    key.CostCentreId, costCentre?.Code, costCentre?.Name,
+                    budget, actual, variance,
+                    budget == 0m ? 0m : Math.Round(variance / budget * 100m, 2))
+                { HasApprovedBudget = budgetByKey.ContainsKey(key) });
             }
-            return result.OrderBy(x => x.FundCentreCode).ThenBy(x => x.AccountCode).ThenBy(x => x.CostCentreCode).ToList();
+            return result.OrderBy(x => x.FundCentreCode).ThenBy(x => x.AccountCode)
+                .ThenBy(x => x.CostCentreCode).ToList();
         }
 
         public sealed record PublicSectorClassificationLine(
@@ -3343,42 +3455,106 @@ namespace ApexERP.Application.Services
         {
             if (financialYear < 2000 || financialYear > 2200)
                 throw new InvalidOperationException("A valid financial year is required.");
+            if (fundCentreId.HasValue && !await _db.FundCentres.AnyAsync(x =>
+                    x.Id == fundCentreId.Value && x.CompanyId == companyId, ct))
+                throw new InvalidOperationException("Fund centre not found in the authenticated company.");
 
-            var approved = await _db.PublicSectorBudgetAllocations
+            var approved = await _db.PublicSectorBudgetAllocations.AsNoTracking()
                 .Where(a => a.CompanyId == companyId && a.FinancialYear == financialYear &&
                     a.Status == PublicSectorBudgetAllocationStatus.Approved &&
                     (!fundCentreId.HasValue || a.FundCentreId == fundCentreId.Value))
-                .Join(_db.FundCentres, a => a.FundCentreId, f => f.Id,
-                    (a, f) => new { Allocation = a, FundCentre = f })
-                .Join(_db.GlAccounts, x => x.Allocation.GlAccountId, g => g.Id,
-                    (x, g) => new { x.Allocation, x.FundCentre, Account = g })
-                .GroupJoin(_db.CostCentres, x => x.Allocation.CostCentreId, cc => (Guid?)cc.Id,
-                    (x, costCentres) => new { x.Allocation, x.FundCentre, x.Account, CostCentre = costCentres.FirstOrDefault() })
-                .ToListAsync(ct);
+                .GroupBy(a => new { a.FundCentreId, a.GlAccountId, a.CostCentreId })
+                .Select(group => new
+                {
+                    group.Key.FundCentreId, group.Key.GlAccountId, group.Key.CostCentreId,
+                    Budget = group.Sum(x => x.Amount)
+                }).ToListAsync(ct);
 
-            var fiscalStartMonth = await _db.Companies.Where(x => x.Id == companyId)
-                .Select(x => x.FiscalYearStartMonth).FirstOrDefaultAsync(ct);
+            var fiscalStartMonth = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
+                .Select(x => x.FiscalYearStartMonth).SingleOrDefaultAsync(ct);
+            if (fiscalStartMonth == 0)
+                throw new InvalidOperationException("The authenticated company was not found or its fiscal-year start month is not configured.");
+            if (fiscalStartMonth is < 1 or > 12)
+                throw new InvalidOperationException("The company fiscal-year start month must be configured from 1 to 12.");
             var periodStart = FiscalCalendar.FiscalYearStart(new DateTime(financialYear, 12, 31), fiscalStartMonth);
             var periodEnd = periodStart.AddYears(1);
+            var invalidActualAttribution = await (
+                from line in _db.JournalLines.AsNoTracking()
+                join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                where journal.CompanyId == companyId && line.FundCentreId.HasValue &&
+                    (!fundCentreId.HasValue || line.FundCentreId == fundCentreId.Value) &&
+                    journal.EntryDate >= periodStart && journal.EntryDate < periodEnd &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    (!_db.FundCentres.Any(fund => fund.Id == line.FundCentreId.Value &&
+                        fund.CompanyId == companyId) ||
+                     !_db.GlAccounts.Any(account => account.Id == line.GlAccountId &&
+                        account.CompanyId == companyId))
+                select line.Id).AnyAsync(ct);
+            if (invalidActualAttribution)
+                throw new InvalidOperationException("Posted fund-centre actuals contain a fund-centre or GL account reference outside the selected company.");
 
-            var lines = new List<PublicSectorClassificationLine>(approved.Count);
-            foreach (var item in approved)
+            var actuals = await (
+                from line in _db.JournalLines.AsNoTracking()
+                join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                join fund in _db.FundCentres.AsNoTracking() on line.FundCentreId equals fund.Id
+                join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+                where journal.CompanyId == companyId && fund.CompanyId == companyId &&
+                    account.CompanyId == companyId && line.FundCentreId.HasValue &&
+                    (!fundCentreId.HasValue || line.FundCentreId == fundCentreId.Value) &&
+                    journal.EntryDate >= periodStart && journal.EntryDate < periodEnd &&
+                    journal.Source != JournalSource.YearEnd &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                group line by new { FundCentreId = line.FundCentreId!.Value,
+                    line.GlAccountId, line.CostCentreId } into grouped
+                select new
+                {
+                    grouped.Key.FundCentreId, grouped.Key.GlAccountId, grouped.Key.CostCentreId,
+                    Actual = grouped.Sum(x => x.BaseDebit - x.BaseCredit)
+                }).ToListAsync(ct);
+
+            var keys = approved.Select(x => (x.FundCentreId, x.GlAccountId, x.CostCentreId))
+                .Union(actuals.Select(x => (x.FundCentreId, x.GlAccountId, x.CostCentreId)))
+                .Distinct().ToList();
+            var fundIds = keys.Select(x => x.FundCentreId).Distinct().ToList();
+            var accountIds = keys.Select(x => x.GlAccountId).Distinct().ToList();
+            var costCentreIds = keys.Where(x => x.CostCentreId.HasValue)
+                .Select(x => x.CostCentreId!.Value).Distinct().ToList();
+            var funds = await _db.FundCentres.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && fundIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+            var accounts = await _db.GlAccounts.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && accountIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+            var costCentres = costCentreIds.Count == 0
+                ? new Dictionary<Guid, CostCentre>()
+                : await _db.CostCentres.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && costCentreIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
+            if (funds.Count != fundIds.Count || accounts.Count != accountIds.Count ||
+                costCentres.Count != costCentreIds.Count)
+                throw new InvalidOperationException("Approved public-sector classification dimensions must resolve to fund centres, GL accounts and cost centres owned by the selected company.");
+            var budgetByKey = approved.ToDictionary(x =>
+                (x.FundCentreId, x.GlAccountId, x.CostCentreId), x => x.Budget);
+            var actualByKey = actuals.ToDictionary(x =>
+                (x.FundCentreId, x.GlAccountId, x.CostCentreId), x => x.Actual);
+
+            var lines = new List<PublicSectorClassificationLine>(keys.Count);
+            foreach (var key in keys)
             {
-                var actuals = await _db.JournalLines
-                    .Where(l => l.GlAccountId == item.Allocation.GlAccountId &&
-                        l.FundCentreId == item.Allocation.FundCentreId &&
-                        l.CostCentreId == item.Allocation.CostCentreId &&
-                        l.JournalEntry!.CompanyId == companyId &&
-                        l.JournalEntry.EntryDate >= periodStart && l.JournalEntry.EntryDate < periodEnd &&
-                        (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed))
-                    .SumAsync(l => l.BaseDebit - l.BaseCredit, ct);
-                var code = string.IsNullOrWhiteSpace(item.Account.SubType) ? "UNCLASSIFIED" : item.Account.SubType.Trim();
-                var variance = item.Allocation.Amount - actuals;
+                if (!funds.TryGetValue(key.FundCentreId, out var fund) ||
+                    !accounts.TryGetValue(key.GlAccountId, out var account))
+                    continue;
+                var costCentre = key.CostCentreId.HasValue &&
+                    costCentres.TryGetValue(key.CostCentreId.Value, out var resolvedCostCentre)
+                    ? resolvedCostCentre : null;
+                var code = string.IsNullOrWhiteSpace(account.SubType) ? "UNCLASSIFIED" : account.SubType.Trim();
+                var budget = budgetByKey.GetValueOrDefault(key);
+                var actual = actualByKey.GetValueOrDefault(key);
+                var variance = budget - actual;
                 lines.Add(new PublicSectorClassificationLine(
-                    item.FundCentre.Code, item.FundCentre.Name, code, code,
-                    item.CostCentre?.Code, item.CostCentre?.Name,
-                    item.Allocation.Amount, actuals, variance,
-                    item.Allocation.Amount == 0m ? 0m : Math.Round(variance / item.Allocation.Amount * 100m, 2)));
+                    fund.Code, fund.Name, code, code, costCentre?.Code, costCentre?.Name,
+                    budget, actual, variance,
+                    budget == 0m ? 0m : Math.Round(variance / budget * 100m, 2)));
             }
 
             return lines.OrderBy(x => x.ProgrammeCode)
@@ -3693,6 +3869,9 @@ namespace ApexERP.Application.Services
                     commitment.ReleasedDate = DateTime.UtcNow;
                 }
                 var appliedRealisedAmount = commitment.RealisedAmount - previousRealisedAmount;
+                // The database guard validates the event against the persisted aggregate.
+                // Both writes remain inside the same transaction and advisory locks.
+                await _db.SaveChangesAsync(token);
                 await AppendCommitmentLedgerEntryAsync(commitment, "Realised", 0m, appliedRealisedAmount,
                     commitment.Status == CommitmentStatus.Active ? commitment.Amount - commitment.RealisedAmount : 0m,
                     "Posted AP invoice realisation",
@@ -3709,6 +3888,42 @@ namespace ApexERP.Application.Services
                         new { status = CommitmentStatus.Active, realisedAmount = previousRealisedAmount },
                         new { status = commitment.Status, realisedAmount = commitment.RealisedAmount,
                             releasedDate = commitment.ReleasedDate, reason = "Fully realised by posted AP invoices" });
+                await _db.SaveChangesAsync(token);
+                return true;
+            }, ct);
+        }
+
+        /// <summary>Append-only compensation for the realisation recorded by one AP invoice.</summary>
+        public Task ReverseCommitmentRealisationAsync(Guid companyId, Guid commitmentId, string sourceReference, string reason, Guid actorId, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(sourceReference) || string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("A source reference and reason are required.");
+            return _db.InTransactionAsync(async token =>
+            {
+                var initial = await _db.Commitments.FirstOrDefaultAsync(c => c.CompanyId == companyId && c.Id == commitmentId, token)
+                    ?? throw new InvalidOperationException("Commitment not found in this company.");
+                await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{initial.FundCentreId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{initial.PurchaseOrderId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitmentId:N}", token);
+                var commitment = await _db.Commitments.FirstAsync(c => c.CompanyId == companyId && c.Id == commitmentId, token);
+                if (await _db.CommitmentLedgerEntries.AnyAsync(x => x.CompanyId == companyId && x.CommitmentId == commitmentId && x.EventType == "RealisationReversed" && x.SourceReference == sourceReference, token))
+                    throw new InvalidOperationException("This AP invoice commitment realisation has already been reversed.");
+                var originalRealisation = await _db.CommitmentLedgerEntries.Where(x => x.CompanyId == companyId && x.CommitmentId == commitmentId && x.EventType == "Realised" && x.SourceReference == sourceReference)
+                    .SumAsync(x => (decimal?)x.RealisedAmountDelta, token) ?? 0m;
+                if (originalRealisation <= 0m || commitment.RealisedAmount < originalRealisation)
+                    throw new InvalidOperationException("The original AP commitment realisation is missing or does not reconcile to the current commitment.");
+                await EnsureCommitmentOpeningBalanceAsync(commitment, actorId, token);
+                var previousRealisedAmount = commitment.RealisedAmount;
+                commitment.RealisedAmount = decimal.Round(commitment.RealisedAmount - originalRealisation, 6, MidpointRounding.AwayFromZero);
+                if (commitment.Status == CommitmentStatus.Released) { commitment.Status = CommitmentStatus.Active; commitment.ReleasedDate = null; }
+                var outstanding = commitment.Status == CommitmentStatus.Active ? commitment.Amount - commitment.RealisedAmount : 0m;
+                // The database trigger validates each append-only ledger event against the
+                // persisted aggregate. Persist the compensating aggregate state first, inside
+                // this same transaction, before inserting the reversal event.
+                await _db.SaveChangesAsync(token);
+                await AppendCommitmentLedgerEntryAsync(commitment, "RealisationReversed", 0m, -originalRealisation, outstanding, reason.Trim(), sourceReference, actorId, token);
+                _audit.Record(companyId, actorId, "BudgetCommitment.RealisationReversed", "PublicSector", nameof(Commitment), commitment.Id,
+                    new { realisedAmount = previousRealisedAmount },
+                    new { reversedAmount = originalRealisation, realisedAmount = commitment.RealisedAmount, outstandingCommitment = outstanding, sourceReference });
                 await _db.SaveChangesAsync(token);
                 return true;
             }, ct);
@@ -3813,6 +4028,12 @@ namespace ApexERP.Application.Services
                 return true;
             }, ct);
 
+        private void EnsureCompanyContext(Guid companyId)
+        {
+            if (_db.CurrentCompanyId != companyId)
+                throw new UnauthorizedAccessException("Public-sector reconciliation must use the authenticated company context.");
+        }
+
         public async Task<BudgetUtilization> GetBudgetUtilizationAsync(Guid companyId, Guid fundCentreId, CancellationToken ct = default)
         {
             var fc = await _db.FundCentres.FirstOrDefaultAsync(f => f.Id == fundCentreId && f.CompanyId == companyId, ct)
@@ -3823,7 +4044,9 @@ namespace ApexERP.Application.Services
                 .Where(c => c.CompanyId == companyId && c.FundCentreId == fundCentreId && c.Status == CommitmentStatus.Active)
                 .SumAsync(c => c.Amount - c.RealisedAmount, ct);
 
-            var fiscalStartMonth = await _db.Companies.Where(c => c.Id == companyId)
+            EnsureCompanyContext(companyId);
+            var fiscalStartMonth = await _db.Companies.IgnoreQueryFilters()
+                .Where(c => c.Id == companyId && c.TenantId == _db.CurrentTenantId)
                 .Select(c => c.FiscalYearStartMonth).FirstOrDefaultAsync(ct);
             var periodStart = FiscalCalendar.FiscalYearStart(new DateTime(fc.FinancialYear, 12, 31), fiscalStartMonth);
             var periodEnd = periodStart.AddYears(1);
@@ -3847,6 +4070,161 @@ namespace ApexERP.Application.Services
             var pctUtilised = totalAppropriation == 0 ? 0 : Math.Round((commitments + actuals) / totalAppropriation * 100, 2);
 
             return new BudgetUtilization(fc.Id, fc.Code, fc.Name, totalAppropriation, commitments, actuals, available, pctUtilised, pctUtilised > 90);
+        }
+
+        /// <summary>
+        /// Reconciles a fund centre's appropriation, active encumbrances, append-only commitment
+        /// ledger, posted AP invoice realisations and posted GL expense actuals. AP invoice values
+        /// are not substituted for GL actuals: inventory/GRNI postings remain distinct from expense.
+        /// </summary>
+        public async Task<PublicSectorFundCentreReconciliation> GetFundCentreReconciliationAsync(
+            Guid companyId, Guid fundCentreId, CancellationToken ct = default)
+        {
+            var fundCentre = await _db.FundCentres.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == fundCentreId, ct)
+                ?? throw new InvalidOperationException("Fund centre not found in this company.");
+            var commitments = await _db.Commitments.Where(x =>
+                x.CompanyId == companyId && x.FundCentreId == fundCentreId)
+                .OrderBy(x => x.PurchaseOrderId).ThenBy(x => x.Id).ToListAsync(ct);
+            var commitmentIds = commitments.Select(x => x.Id).ToList();
+            var ledgerEntries = commitmentIds.Count == 0
+                ? new List<CommitmentLedgerEntry>()
+                : await _db.CommitmentLedgerEntries.Where(x =>
+                    x.CompanyId == companyId && commitmentIds.Contains(x.CommitmentId))
+                    .OrderBy(x => x.CommitmentId).ThenBy(x => x.Sequence).ToListAsync(ct);
+            var invoices = commitmentIds.Count == 0
+                ? new List<ApInvoice>()
+                : await _db.ApInvoices.Where(x => x.CompanyId == companyId &&
+                    x.CommitmentId.HasValue && commitmentIds.Contains(x.CommitmentId.Value) &&
+                    (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
+                     x.Status == InvoiceStatus.Paid)).ToListAsync(ct);
+            var invoiceJournalIds = invoices.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+            var invoiceJournals = invoiceJournalIds.Count == 0
+                ? new Dictionary<Guid, JournalEntry>()
+                : await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                    x.CompanyId == companyId && invoiceJournalIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
+
+            var commitmentResults = new List<PublicSectorCommitmentReconciliationLine>(commitments.Count);
+            var overallExceptions = new List<string>();
+            foreach (var commitment in commitments)
+            {
+                var exceptions = new List<string>();
+                var events = ledgerEntries.Where(x => x.CommitmentId == commitment.Id)
+                    .OrderBy(x => x.Sequence).ToList();
+                if (events.Count == 0)
+                    exceptions.Add("The commitment has no append-only ledger opening/creation evidence.");
+                else
+                {
+                    for (var i = 0; i < events.Count; i++)
+                        if (events[i].Sequence != i + 1)
+                            exceptions.Add("Commitment ledger sequence is not contiguous from one.");
+                }
+
+                var ledgerAmount = events.Sum(x => x.AmountDelta);
+                var ledgerRealised = events.Sum(x => x.RealisedAmountDelta);
+                var ledgerOutstanding = events.Count == 0 ? 0m : events[^1].OutstandingAmount;
+                var expectedOutstanding = commitment.Status == CommitmentStatus.Active
+                    ? commitment.Amount - commitment.RealisedAmount : 0m;
+                var amountVariance = Math.Round(ledgerAmount - commitment.Amount, 6);
+                var realisedVariance = Math.Round(ledgerRealised - commitment.RealisedAmount, 6);
+                var outstandingVariance = Math.Round(ledgerOutstanding - expectedOutstanding, 6);
+                if (Math.Abs(amountVariance) > 0.000001m)
+                    exceptions.Add("Append-only commitment amount movements do not reconcile to the commitment control record.");
+                if (Math.Abs(realisedVariance) > 0.000001m)
+                    exceptions.Add("Append-only realised movements do not reconcile to the commitment control record.");
+                if (Math.Abs(outstandingVariance) > 0.000001m)
+                    exceptions.Add("The latest commitment ledger outstanding balance does not reconcile to commitment status and aggregate balances.");
+
+                var commitmentInvoices = invoices.Where(x => x.CommitmentId == commitment.Id).ToList();
+                decimal postedInvoiceAmount = 0m;
+                foreach (var invoice in commitmentInvoices)
+                {
+                    var invoiceAmount = Math.Round(invoice.Subtotal * invoice.ExchangeRate, 2,
+                        MidpointRounding.AwayFromZero);
+                    postedInvoiceAmount += invoiceAmount;
+                    if (invoice.PurchaseOrderId != commitment.PurchaseOrderId ||
+                        invoice.FundCentreId != commitment.FundCentreId)
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} does not retain the commitment's purchase order and fund-centre dimensions.");
+                    if (!invoice.JournalEntryId.HasValue ||
+                        !invoiceJournals.TryGetValue(invoice.JournalEntryId.Value, out var journal))
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} has no linked posted journal.");
+                    else
+                    {
+                        if (journal.Source != JournalSource.AP || journal.Status != JournalStatus.Posted ||
+                            journal.Reference != invoice.InvoiceNo)
+                            exceptions.Add($"AP invoice {invoice.InvoiceNo} source journal is not a posted, matching AP journal.");
+                        if (!journal.Lines.Any(x => x.FundCentreId == fundCentreId && x.Debit > 0m))
+                            exceptions.Add($"AP invoice {invoice.InvoiceNo} has no fund-centre-tagged debit line in its GL journal.");
+                    }
+
+                    var expectedReference = $"AP:{invoice.InvoiceNo}:{invoice.Id:D}";
+                    var matchingEvents = events.Where(x => x.EventType == "Realised" &&
+                        x.SourceReference == expectedReference).ToList();
+                    if (matchingEvents.Count != 1)
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} must have exactly one linked commitment realisation event.");
+                    else if (Math.Abs(matchingEvents[0].RealisedAmountDelta - invoiceAmount) > 0.000001m)
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} commitment realisation differs from its posted functional/base amount.");
+                }
+
+                var apRealisationEvents = events.Where(x => x.EventType == "Realised" &&
+                    x.SourceReference.StartsWith("AP:", StringComparison.Ordinal)).ToList();
+                foreach (var apEvent in apRealisationEvents)
+                    if (!commitmentInvoices.Any(x => apEvent.SourceReference == $"AP:{x.InvoiceNo}:{x.Id:D}"))
+                        exceptions.Add($"Commitment realisation {apEvent.SourceReference} has no matching posted AP invoice.");
+                var invoiceVariance = Math.Round(postedInvoiceAmount - commitment.RealisedAmount, 6);
+                if (Math.Abs(invoiceVariance) > 0.000001m)
+                    exceptions.Add("Posted AP invoice values do not reconcile to the commitment's cumulative realised amount.");
+
+                var purchaseOrder = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == commitment.PurchaseOrderId, ct);
+                if (purchaseOrder == null)
+                    exceptions.Add("The commitment's source purchase order is missing from this company.");
+                else if (commitment.Status == CommitmentStatus.Active &&
+                    purchaseOrder.Status == PurchaseOrderStatus.Cancelled)
+                    exceptions.Add("An active commitment remains against a cancelled purchase order.");
+
+                commitmentResults.Add(new PublicSectorCommitmentReconciliationLine(
+                    commitment.Id, commitment.PurchaseOrderId,
+                    purchaseOrder?.PoNo ?? commitment.PurchaseOrderId.ToString("D"),
+                    commitment.Status.ToString(), commitment.Amount, commitment.RealisedAmount,
+                    ledgerAmount, ledgerRealised, ledgerOutstanding, postedInvoiceAmount,
+                    amountVariance, realisedVariance, outstandingVariance, invoiceVariance,
+                    exceptions.Count == 0, exceptions));
+                overallExceptions.AddRange(exceptions.Select(x => $"Commitment {commitment.Id:D}: {x}"));
+            }
+
+            EnsureCompanyContext(companyId);
+            var company = await _db.Companies.IgnoreQueryFilters()
+                .FirstOrDefaultAsync(x => x.Id == companyId && x.TenantId == _db.CurrentTenantId, ct)
+                ?? throw new InvalidOperationException("Company not found in the active tenant.");
+            var periodStart = FiscalCalendar.FiscalYearStart(
+                new DateTime(fundCentre.FinancialYear, 12, 31), company.FiscalYearStartMonth);
+            var periodEnd = periodStart.AddYears(1);
+            var expenseAccountIds = await _db.GlAccounts.Where(x =>
+                x.CompanyId == companyId && x.Type == GlAccountType.Expense)
+                .Select(x => x.Id).ToListAsync(ct);
+            var postedGlActuals = await _db.JournalLines.Where(x =>
+                expenseAccountIds.Contains(x.GlAccountId) && x.FundCentreId == fundCentreId &&
+                x.JournalEntry!.CompanyId == companyId &&
+                x.JournalEntry.EntryDate >= periodStart && x.JournalEntry.EntryDate < periodEnd &&
+                (x.JournalEntry.Status == JournalStatus.Posted || x.JournalEntry.Status == JournalStatus.Reversed))
+                .SumAsync(x => x.BaseDebit - x.BaseCredit, ct);
+            var outstandingCommitments = commitments.Where(x => x.Status == CommitmentStatus.Active)
+                .Sum(x => x.Amount - x.RealisedAmount);
+            var totalBudget = fundCentre.AppropriationAmount + fundCentre.CarriedForwardAmount;
+            var availableBudget = fundCentre.IsClosed ? 0m :
+                Math.Round(totalBudget - outstandingCommitments - postedGlActuals, 6);
+            var percentUtilised = totalBudget == 0m ? 0m :
+                Math.Round((outstandingCommitments + postedGlActuals) / totalBudget * 100m, 2);
+
+            return new PublicSectorFundCentreReconciliation(
+                fundCentre.Id, fundCentre.Code, fundCentre.Name, fundCentre.FinancialYear,
+                fundCentre.AppropriationAmount, fundCentre.CarriedForwardAmount, totalBudget,
+                outstandingCommitments, postedGlActuals, availableBudget, percentUtilised,
+                commitmentResults, overallExceptions, overallExceptions.Count == 0 &&
+                    commitmentResults.All(x => x.Reconciled));
         }
 
         /// <summary>

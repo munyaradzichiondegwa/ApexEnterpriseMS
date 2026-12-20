@@ -60,6 +60,15 @@ export default function ApPage() {
     catch(err){setError(extractErrorMessage(err));}
   }
 
+  async function reverseInvoice(id:string) {
+    const reason = window.prompt("Reason for reversing this unpaid supplier invoice:");
+    if (!reason?.trim()) return;
+    try {
+      await api.post(`/ap/invoices/${id}/reverse`, { reversalDate: new Date().toISOString(), reason: reason.trim() });
+      setError(null); load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
   async function loadPaymentComponents(invoiceId:string) {
     if(paymentComponents[invoiceId]) return;
     try { const r=await api.get(`/ap/invoices/${invoiceId}/settlement-components`); setPaymentComponents(current=>({...current,[invoiceId]:r.data})); }
@@ -112,7 +121,7 @@ export default function ApPage() {
           <section className="card overflow-x-auto">
             <h2 className="font-semibold mb-3">Supplier invoice register</h2>
             <table className="table-base"><thead><tr><th>Invoice #</th><th>Supplier</th><th>Date</th><th>Total</th><th>WHT</th><th>Outstanding</th><th>Status</th><th>Action</th></tr></thead>
-              <tbody>{invoices.map(i=><tr key={i.id}><td className="font-mono">{i.invoiceNo}</td><td>{i.supplier?.name}</td><td>{new Date(i.invoiceDate).toLocaleDateString()}</td><td className="text-right">{Number(i.total).toFixed(2)} {i.currency}</td><td className="text-right">{Number(i.whtAmount).toFixed(2)}</td><td className="text-right">{Number(i.outstanding).toFixed(2)}</td><td>{i.status}</td><td>{i.status==="Draft"&&<button className="btn-secondary text-xs" onClick={()=>postInvoice(i.id)}>Post to GL</button>}</td></tr>)}</tbody>
+              <tbody>{invoices.map(i=><tr key={i.id}><td className="font-mono">{i.invoiceNo}</td><td>{i.supplier?.name}</td><td>{new Date(i.invoiceDate).toLocaleDateString()}</td><td className="text-right">{Number(i.total).toFixed(2)} {i.currency}</td><td className="text-right">{Number(i.whtAmount).toFixed(2)}</td><td className="text-right">{Number(i.outstanding).toFixed(2)}</td><td>{i.status}</td><td className="flex gap-2">{i.status==="Draft"&&<button className="btn-secondary text-xs" onClick={()=>postInvoice(i.id)}>Post to GL</button>}{i.status==="Posted"&&<button className="btn-secondary text-xs" onClick={()=>reverseInvoice(i.id)}>Reverse unpaid invoice</button>}</td></tr>)}</tbody>
             </table>
             {!invoices.length&&<p className="text-sm text-slate-500 py-3">No supplier invoices recorded.</p>}
           </section>

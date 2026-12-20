@@ -46,6 +46,8 @@ namespace ApexERP.Application.Services
             if (supplier.WhtRate < 0m || supplier.WhtRate > 1m)
                 throw new InvalidOperationException("The supplier withholding-tax rate must be between zero and one.");
 
+            Guid? projectId = null;
+            Guid? projectCostCentreId = null;
             if (purchaseOrderId.HasValue)
             {
                 var purchaseOrder = await _db.PurchaseOrders.FirstOrDefaultAsync(p =>
@@ -64,6 +66,17 @@ namespace ApexERP.Application.Services
 
                 fundCentreId ??= purchaseOrder.FundCentreId;
                 grantId ??= purchaseOrder.GrantId;
+                projectId = purchaseOrder.ProjectId;
+                if (projectId.HasValue)
+                {
+                    var project = await _db.Projects.FirstOrDefaultAsync(p =>
+                        p.Id == projectId.Value && p.CompanyId == companyId, ct)
+                        ?? throw new InvalidOperationException("The purchase-order project no longer belongs to this company.");
+                    if (invoiceDate.Date < project.StartDate.Date ||
+                        (project.EndDate.HasValue && invoiceDate.Date > project.EndDate.Value.Date))
+                        throw new InvalidOperationException("The AP invoice date is outside the linked project's active period.");
+                    projectCostCentreId = project.CostCentreId;
+                }
                 var poCommitment = await _db.Commitments.FirstOrDefaultAsync(c =>
                     c.CompanyId == companyId && c.PurchaseOrderId == purchaseOrder.Id, ct);
                 if (poCommitment != null)
@@ -122,8 +135,12 @@ namespace ApexERP.Application.Services
             decimal subtotal = 0, vatTotal = 0;
             foreach (var lr in requestedLines)
             {
-                if (lr.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x =>
-                    x.Id == lr.CostCentreId.Value && x.CompanyId == companyId && x.IsActive, ct))
+                if (projectCostCentreId.HasValue && lr.CostCentreId.HasValue &&
+                    lr.CostCentreId != projectCostCentreId)
+                    throw new InvalidOperationException("An AP invoice line cost centre must match its linked project's configured cost centre.");
+                var lineCostCentreId = lr.CostCentreId ?? projectCostCentreId;
+                if (lineCostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x =>
+                    x.Id == lineCostCentreId.Value && x.CompanyId == companyId && x.IsActive, ct))
                     throw new InvalidOperationException("Invoice line cost centre is not active in this company.");
                 var lineSubtotal = Math.Round(lr.Quantity * lr.UnitCost, 6);
                 var rate = lr.TaxCodeId.HasValue && taxCodes.TryGetValue(lr.TaxCodeId.Value, out var tc) ? tc.Rate : 0m;
@@ -142,7 +159,7 @@ namespace ApexERP.Application.Services
                     LineTotal = lineSubtotal + lineVat,
                     GlAccountId = lr.GlAccountId,
                     InventoryItemId = lr.InventoryItemId,
-                    CostCentreId = lr.CostCentreId
+                    CostCentreId = lineCostCentreId
                 });
             }
 
@@ -168,6 +185,7 @@ namespace ApexERP.Application.Services
                 Status = InvoiceStatus.Draft,
                 FundCentreId = fundCentreId,
                 GrantId = grantId,
+                ProjectId = projectId,
                 CommitmentId = commitmentId,
                 SupplierInvoiceNo = string.IsNullOrWhiteSpace(supplierInvoiceNo) ? null : supplierInvoiceNo.Trim(),
                 PurchaseOrderId = purchaseOrderId,
@@ -278,6 +296,14 @@ namespace ApexERP.Application.Services
                 }
 
                 var glLines = new List<GlLineRequest>();
+                Guid? projectCostCentreId = null;
+                if (invoice.ProjectId.HasValue)
+                {
+                    var project = await _db.Projects.FirstOrDefaultAsync(p =>
+                        p.Id == invoice.ProjectId.Value && p.CompanyId == companyId, token)
+                        ?? throw new InvalidOperationException("The AP invoice project no longer belongs to this company.");
+                    projectCostCentreId = project.CostCentreId;
+                }
                 if (invoice.PurchaseOrderId.HasValue)
                 {
                     if (invoice.Lines.Any(l => !l.InventoryItemId.HasValue))
@@ -322,7 +348,7 @@ namespace ApexERP.Application.Services
                         var grniClearingAmount = Math.Round(invoiceQuantity * receivedUnitCost, 6);
                         var invoiceLineAmount = group.Sum(l => l.LineSubtotal);
                         glLines.Add(new GlLineRequest(grniAccountId, grniClearingAmount, 0m, invoice.Currency,
-                            invoice.ExchangeRate, null, "Clear goods received not invoiced", invoice.FundCentreId, invoice.GrantId));
+                            invoice.ExchangeRate, projectCostCentreId, "Clear goods received not invoiced", invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId));
 
                         var priceVariance = Math.Round(invoiceLineAmount - grniClearingAmount, 6);
                         if (priceVariance != 0m)
@@ -332,7 +358,7 @@ namespace ApexERP.Application.Services
                                 "purchase price variance expense", token);
                             glLines.Add(priceVariance > 0m
                                 ? new GlLineRequest(varianceAccountId, priceVariance, 0m, invoice.Currency, invoice.ExchangeRate,
-                                    null, "Purchase price variance", invoice.FundCentreId, invoice.GrantId)
+                                    projectCostCentreId, "Purchase price variance", invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId)
                                 : new GlLineRequest(varianceAccountId, 0m, -priceVariance, invoice.Currency, invoice.ExchangeRate,
                                     null, "Purchase price variance", invoice.FundCentreId, invoice.GrantId));
                         }
@@ -342,7 +368,7 @@ namespace ApexERP.Application.Services
                 {
                     foreach (var group in invoice.Lines.GroupBy(l => new { l.GlAccountId, l.CostCentreId }))
                         glLines.Add(new GlLineRequest(group.Key.GlAccountId, group.Sum(l => l.LineSubtotal), 0, invoice.Currency,
-                            invoice.ExchangeRate, group.Key.CostCentreId, "Purchase expense/asset", invoice.FundCentreId, invoice.GrantId));
+                            invoice.ExchangeRate, group.Key.CostCentreId, "Purchase expense/asset", invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId));
                 }
                 if (invoice.VatAmount > 0)
                 {
@@ -407,6 +433,48 @@ namespace ApexERP.Application.Services
                         decimal.Round(invoice.Subtotal * invoice.ExchangeRate, 2, MidpointRounding.AwayFromZero), token,
                         $"AP:{invoice.InvoiceNo}:{invoice.Id:D}");
 
+                return invoice;
+            }, ct);
+        }
+
+        /// <summary>Atomically reverses an unpaid posted AP invoice and its commitment realisation.</summary>
+        public Task<ApInvoice> ReverseInvoiceAsync(Guid companyId, Guid invoiceId, DateTime reversalDate, string reason, Guid? userId = null, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 1000)
+                throw new InvalidOperationException("A reversal reason between 1 and 1000 characters is required.");
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"ap-invoice-reversal:{companyId:N}:{invoiceId:N}", token);
+                await _db.TryAcquireTransactionLockAsync($"ap-settlement:{companyId:N}:{invoiceId:N}", token);
+                var invoice = await _db.ApInvoices.Include(x => x.Lines).FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == invoiceId, token)
+                    ?? throw new InvalidOperationException("AP invoice not found.");
+                if (invoice.Status == InvoiceStatus.Cancelled || invoice.ReversalJournalEntryId.HasValue)
+                    throw new InvalidOperationException("This AP invoice has already been reversed.");
+                if (invoice.Status != InvoiceStatus.Posted || !invoice.JournalEntryId.HasValue)
+                    throw new InvalidOperationException("Only a posted, unpaid AP invoice with its original GL journal can be reversed.");
+                var hasPayments = await _db.ApPaymentAllocations.AnyAsync(x => x.ApInvoiceId == invoiceId, token);
+                var hasComponentSettlements = await _db.SettlementComponentAllocations.AnyAsync(x => x.CompanyId == companyId && x.SettlementKind == "AP" && x.InvoiceId == invoiceId, token);
+                if (hasPayments || hasComponentSettlements || invoice.Outstanding != invoice.Total - invoice.WhtAmount)
+                    throw new InvalidOperationException("An AP invoice cannot be reversed after any supplier payment or settlement-component allocation. Unwind the settlement through its own controlled workflow first.");
+                var actorId = userId ?? _db.CurrentUserId ?? throw new InvalidOperationException("An authenticated actor is required to reverse an AP invoice.");
+                if (invoice.PurchaseOrderId.HasValue)
+                    await ProcurementPaymentMilestoneGuard.EnsureInvoiceNotCertifiedForReversalAsync(
+                        _db, companyId, invoice.PurchaseOrderId.Value, invoice.Id, token);
+                var reversal = await _gl.ReverseAsync(companyId, invoice.JournalEntryId.Value, reversalDate,
+                    $"AP invoice {invoice.InvoiceNo} reversal: {reason.Trim()}", token, actorId);
+                if (invoice.CommitmentId.HasValue)
+                {
+                    if (_publicSector == null) throw new InvalidOperationException("Public-sector commitment reversal is not configured; the invoice reversal has been rolled back.");
+                    await _publicSector.ReverseCommitmentRealisationAsync(companyId, invoice.CommitmentId.Value,
+                        $"AP:{invoice.InvoiceNo}:{invoice.Id:D}", $"Reversal of AP invoice {invoice.InvoiceNo}: {reason.Trim()}", actorId, token);
+                }
+                invoice.ReversalJournalEntryId = reversal.Id;
+                invoice.ReversedAtUtc = DateTime.UtcNow;
+                invoice.ReversedBy = actorId;
+                invoice.ReversalReason = reason.Trim();
+                invoice.Status = InvoiceStatus.Cancelled;
+                invoice.Outstanding = 0m;
+                await _db.SaveChangesAsync(token);
                 return invoice;
             }, ct);
         }
@@ -599,31 +667,86 @@ namespace ApexERP.Application.Services
             }
         }
 
-        /// <summary>AP ageing analysis: buckets outstanding invoice balances into current/30/60/90+ days.</summary>
+        /// <summary>Historical ageing reconstructed from posted AP invoices and dated, journal-backed payment allocations in functional currency.</summary>
         public async Task<List<(Guid SupplierId, string SupplierName, decimal Current, decimal Days30, decimal Days60, decimal Days90Plus, decimal Total)>>
             GetAgeingAsync(Guid companyId, DateTime asOfDate, CancellationToken ct = default)
         {
-            var openInvoices = await _db.ApInvoices
-                .Include(i => i.Supplier)
-                .Where(i => i.CompanyId == companyId && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled)
+            var endExclusive = ReportingDates.EndExclusive(asOfDate);
+            var invoices = await _db.ApInvoices.IgnoreQueryFilters().Include(x => x.Supplier)
+                .Where(x => x.CompanyId == companyId && x.InvoiceDate < endExclusive &&
+                    x.Status == InvoiceStatus.Posted && x.JournalEntryId.HasValue)
                 .ToListAsync(ct);
-
-            return openInvoices
-                .GroupBy(i => i.SupplierId)
-                .Select(g =>
+            if (invoices.Count == 0)
+                return new List<(Guid, string, decimal, decimal, decimal, decimal, decimal)>();
+            var invoiceIds = invoices.Select(x => x.Id).ToArray();
+            var journalIds = invoices.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+            var postedJournalIds = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && journalIds.Contains(x.Id) &&
+                    x.Status == JournalStatus.Posted && x.EntryDate < endExclusive)
+                .Select(x => x.Id).ToListAsync(ct);
+            if (invoices.Any(x => !postedJournalIds.Contains(x.JournalEntryId!.Value)))
+                throw new InvalidOperationException("AP ageing requires every invoice to have a same-company posted source journal at the reporting date.");
+            var allocationRows = await (
+                from allocation in _db.ApPaymentAllocations.IgnoreQueryFilters()
+                join payment in _db.ApPayments.IgnoreQueryFilters() on allocation.ApPaymentId equals payment.Id
+                join journal in _db.JournalEntries.IgnoreQueryFilters() on payment.JournalEntryId equals (Guid?)journal.Id
+                where payment.CompanyId == companyId && payment.JournalEntryId.HasValue &&
+                    journal.CompanyId == companyId && journal.Status == JournalStatus.Posted &&
+                    invoiceIds.Contains(allocation.ApInvoiceId)
+                select new { allocation.ApInvoiceId, payment.PaymentDate, journal.EntryDate, allocation.AmountApplied }
+            ).ToListAsync(ct);
+            var allocationCounts = await _db.ApPaymentAllocations.IgnoreQueryFilters()
+                .Where(x => invoiceIds.Contains(x.ApInvoiceId)).GroupBy(x => x.ApInvoiceId)
+                .Select(group => new { InvoiceId = group.Key, Count = group.Count() }).ToListAsync(ct);
+            if (allocationCounts.Any(x => allocationRows.Count(row => row.ApInvoiceId == x.InvoiceId) != x.Count))
+                throw new InvalidOperationException("AP ageing is blocked by payment allocations without valid same-company posted payment journals.");
+            var fxRates = await _db.ExchangeRates.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.RateDate < endExclusive && x.Rate > 0m)
+                .ToListAsync(ct);
+            var companyCurrency = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.Id == companyId).Select(x => x.FunctionalCurrency).SingleAsync(ct);
+            var supplierTotals = new Dictionary<Guid, (string Name, decimal Current, decimal Days30, decimal Days60, decimal Days90)>();
+            foreach (var invoice in invoices)
+            {
+                var allocations = allocationRows.Where(x => x.ApInvoiceId == invoice.Id).ToArray();
+                var appliedNow = allocations.Sum(x => x.AmountApplied);
+                if (allocations.Any(x => x.AmountApplied < 0m) || invoice.Total < 0m ||
+                    appliedNow > invoice.Total ||
+                    Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - appliedNow)) > 0.01m)
+                    throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} does not reconcile to its posted payment-allocation history.");
+                var outstandingAtDate = Math.Max(0m, invoice.Total -
+                    allocations.Where(x => x.PaymentDate < endExclusive && x.EntryDate < endExclusive)
+                        .Sum(x => x.AmountApplied));
+                if (outstandingAtDate <= 0m) continue;
+                var from = invoice.Currency.Trim().ToUpperInvariant();
+                var to = companyCurrency.Trim().ToUpperInvariant();
+                decimal rate;
+                if (from == to) rate = 1m;
+                else
                 {
-                    var name = g.First().Supplier?.Name ?? "Unknown";
-                    decimal current = 0, d30 = 0, d60 = 0, d90 = 0;
-                    foreach (var inv in g)
-                    {
-                        var daysOverdue = (asOfDate - inv.DueDate).Days;
-                        if (daysOverdue <= 0) current += inv.Outstanding;
-                        else if (daysOverdue <= 30) d30 += inv.Outstanding;
-                        else if (daysOverdue <= 60) d60 += inv.Outstanding;
-                        else d90 += inv.Outstanding;
-                    }
-                    return (g.Key, name, current, d30, d60, d90, current + d30 + d60 + d90);
-                }).ToList();
+                    var direct = fxRates.Where(x => x.FromCurrency.Equals(from, StringComparison.OrdinalIgnoreCase) &&
+                        x.ToCurrency.Equals(to, StringComparison.OrdinalIgnoreCase));
+                    var inverse = fxRates.Where(x => x.FromCurrency.Equals(to, StringComparison.OrdinalIgnoreCase) &&
+                        x.ToCurrency.Equals(from, StringComparison.OrdinalIgnoreCase));
+                    var selected = ExchangeRateResolver.SelectEffectiveRate(direct, inverse, asOfDate.Date);
+                    if (selected == null)
+                        throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} has no effective {from}/{to} closing rate for historical ageing.");
+                    rate = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
+                }
+                var functionalOutstanding = Math.Round(outstandingAtDate * rate, 2, MidpointRounding.ToEven);
+                var daysOverdue = (asOfDate.Date - invoice.DueDate.Date).Days;
+                var name = invoice.Supplier?.Name ?? "Unknown";
+                var current = supplierTotals.GetValueOrDefault(invoice.SupplierId,
+                    (Name: name, Current: 0m, Days30: 0m, Days60: 0m, Days90: 0m));
+                if (daysOverdue <= 0) current.Current += functionalOutstanding;
+                else if (daysOverdue <= 30) current.Days30 += functionalOutstanding;
+                else if (daysOverdue <= 60) current.Days60 += functionalOutstanding;
+                else current.Days90 += functionalOutstanding;
+                supplierTotals[invoice.SupplierId] = current;
+            }
+            return supplierTotals.Select(x =>
+                (x.Key, x.Value.Name, x.Value.Current, x.Value.Days30, x.Value.Days60,
+                    x.Value.Days90, x.Value.Current + x.Value.Days30 + x.Value.Days60 + x.Value.Days90)).ToList();
         }
 
         private async Task<Guid> ResolveInventoryAccountAsync(Guid companyId, string key, GlAccountType expectedType,

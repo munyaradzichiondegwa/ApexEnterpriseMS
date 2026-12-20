@@ -1,3 +1,12 @@
+## AP invoice reversal engineering increment — 18 December 2026
+
+- Implemented a permission-protected reversal command for unpaid posted AP invoices. It serializes requests by company/invoice, also takes the AP settlement lock, and uses the existing atomic GL journal reversal. The original invoice and original journal reference are retained; separate compensating-journal, actor, timestamp and reason fields are persisted, and the source invoice is marked Cancelled.
+- Supplier payment allocations and AP settlement-component allocations block reversal. The command also checks the expected unpaid balance before posting the compensating journal. VAT/WHT invoice tax-component source records are not deleted or rewritten.
+- For PO-linked public-sector invoices, the same database transaction appends a RealisationReversed commitment-ledger event against the exact AP source reference and restores the commitment aggregate. The signed negative RealisedAmountDelta is permitted by the revised database check constraint; original events remain immutable. A fully realised commitment is reopened when a source invoice is reversed.
+- Added PostgreSQL race/duplicate and payment-allocation guard assertions, authenticated API endpoint acceptance, and Playwright AP-register interaction coverage. These are implementation tests only until exact-head CI passes.
+- Added migration 20261218210000_AddApInvoiceReversalEvidence; migration inventory records 75 IDs / 74 source files. Production migration history and production data have not been changed.
+- **Verification status: pending.** Exact-head backend/PostgreSQL, migration clean-install/rollback/reapply, frontend typecheck/build, authenticated API and Playwright runs must pass before this work is accepted. No merge or production release is claimed.
+
 # Mainline and production release verification — 18 December 2026
 
 **Current verified state (supersedes older release-status statements below where they conflict):**
@@ -1314,3 +1323,782 @@ The requested Payroll & HR implementation scope is delivered on PR #127. The rem
 **Documentation follow-up:** acceptance record and readiness tracker include the implementation SHA, final PR head and exact-head evidence. The final documentation-inclusive head `baa31434b3f08d9eb85b594911636a66eec54f33` passed all three jobs in [run #50149039663](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50149039663). PR #130 remains draft/open pending final review and merge.
 
 **Production boundary:** no production fiscal-year close, period lock, schema/data/RLS change, merge or deployment has occurred. Existing free-tier hosting constraints remain unchanged; no paid plan is authorised. Production execution remains a separate controlled release step.
+
+## Enterprise module exact-head verification — 18 December 2026
+
+**Branch:** `feature/enterprise-module-final-verified-fix-20261218`  
+**PR:** [#139](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/139) (open, draft, not merged)  
+**Verified implementation head:** `100548973eaadb1c3dc27e465351eb4b4dea17e5`  
+**CI run:** [#50191875144](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50191875144) — all three jobs passed.
+
+| Acceptance area | Exact-head result |
+|---|---|
+| Backend Release build | Passed |
+| PostgreSQL integration | 721 passed; 0 failed; 0 skipped |
+| Authenticated Organisation and Platform Administration HTTP tests | Passed within backend suite |
+| Group, Exceptions and Public Sector concurrency tests | Passed within PostgreSQL suite |
+| Frontend typecheck, unit tests and production build | Passed |
+| Dependency audits | Production and complete dependency-tree audits passed |
+| Playwright | 13 passed; includes Organisation and Platform Administration workflows |
+| Migration drift and clean install | Passed; 66 migrations applied |
+| Migration rollback/reapply | Passed; 63 after rollback, 66 after reapply; PostGIS removed/restored as expected |
+| Append-only, RLS and runtime-role checks | Passed |
+| Isolated physical PITR recovery | Passed; measured rehearsal RPO 4s / RTO 3s |
+
+This run verifies the implementation head only. The subsequent documentation-only commit must receive a fresh exact-head run before the updated readiness record is treated as final.
+
+**Still outstanding before production release:** complete the remaining module-family acceptance matrix where workflows are not yet exhaustive; independently verify live-production RLS/runtime-role activation and production recovery evidence; clear the existing Vercel Free-plan build-rate quota without introducing a paid dependency; complete required environment approvals and deployment controls; and review/approve PR #139. No production database, production tenant data, merge or deployment was changed by this verification cycle. Do not infer live Neon RPO/RTO from the isolated CI rehearsal.
+
+
+## Enterprise module exact-head verification update — 18 December 2026
+
+**Current PR head verified:** `18e5a3ff92664cbf6d4b5d1085567c7e79320c71`  
+**PR:** [#139](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/139) (open, draft, not merged)  
+**Exact-head GitHub Actions:** [run #50199615816](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50199615816) — all three jobs succeeded on this commit.
+
+- Backend Release build and PostgreSQL integration suite: **722 passed, 0 failed, 0 skipped**.
+- Frontend typecheck, unit tests, production build and production/full dependency audits: passed.
+- Playwright: **13 passed**. The run includes Organisation branch administration, Platform Administration plan/tenant provisioning and rejection of tenant-admin credentials, plus the existing GL close, period close, AP/AR, IFRS 18 and Payroll & HR browser scenarios.
+- Migration lifecycle: model/migration drift check passed; **66** migrations applied to a clean database; rollback/reapply passed (63 then 66 migration records, PostGIS removed then restored).
+- RLS/runtime-role, append-only hardening, production migration guard, backup/restore and isolated CI PITR checks: passed.
+- The exact-head CI run is test evidence only. It does not establish that every workflow in all ten module families is exhaustive or independently accepted.
+
+**Module acceptance disposition:** CRM, Grants, Group, Exceptions, Organisation, Platform Administration, Tax, Reporting, Governance and Public Sector have targeted implementation and regression coverage. The ten workstreams are **not declared complete**. Remaining capability-level acceptance includes full CRM quote/fulfilment/returns lifecycle; complete Grants award/restriction/sub-award/beneficiary/closeout lifecycle; Group intercompany matching, consolidation/elimination and NCI reconciliation; Public Sector tender-to-GRN and IPSAS 24/cash-basis statutory lifecycle; Tax AR/AP posting, DSWT/ECOT registers, remittance/filing and jurisdictional review; Reporting full framework-specific statement/disclosure tie-outs, exports and reproducibility; Governance delegation, approval matrix, recertification and emergency-access expiry; Exceptions source-linked safe retry/idempotency and full resolution evidence; Organisation invitation/membership, capacity, activation/deactivation and subscription lifecycle; and Platform Administration support grants, tenant lifecycle, plan enforcement, operational checks and recovery.
+
+**Release boundary:** PR #139 remains draft and unmerged. The Vercel check is still blocked by the Free-plan build-rate quota. Live production API/browser acceptance, production tenant A/B isolation, live RLS/runtime-role verification, production recovery/PITR, provider deployment-gate verification and operational approvals remain separate release blockers. No production records/settings were changed. The next documentation-inclusive commit must pass the same exact-head workflow before this update is treated as final.
+
+
+## Reporting & BI — consolidation, management reporting and export reproducibility increment — 18 December 2026
+
+**PR:** [#141](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/141) (draft/open; not merged).  
+**Implementation scope:** current branch adds the capabilities below on top of the existing ledger reconciliation and immutable full-statement snapshot work.
+
+- **Consolidated statement of financial position:** presents assets, liabilities and equity in the parent functional/presentation currency, includes the balancing current-result/group-attribution bridge and NCI, and exposes an explicit accounting-equation difference and balanced status. Comparative point-in-time consolidation now returns account-level movements between two explicitly selected dates. Period alignment is enforced independently for both dates.
+- **Consolidated profit or loss:** new period-specific GL aggregation translates foreign-operation income and expenses at effective posting-date exchange rates, retains rate source/reference evidence, eliminates only linked and reconciled source/mirror journals, and reports unmatched, invalid, mismatched and orphaned intercompany P&L journals as exceptions. NCI profit attribution uses effective ownership through the full subsidiary chain.
+- **Management reporting:** new company-scoped management performance endpoint compares explicitly selected current and comparative periods from posted/reversed GL activity, excludes year-end transfer journals, and returns revenue, expenses, operating result, monthly trend, journal count and account breakdown in the company's functional currency. The Reporting workspace displays these measures and includes them in its CSV export.
+- **Filters and security:** new endpoints use reports.financial.read or group.consolidation.read; date windows are validated; service-level negative tests reject another legal company in the tenant and a company in another tenant. Browser workflows cover comparative consolidation, consolidated P&L and management KPIs.
+- **PDF/Excel reproducibility:** XLSX ZIP entries now use a fixed timestamp and snapshot PDF generation uses the snapshot's original UTC timestamp. A backend test asserts byte-for-byte identical PDF and XLSX output for identical sealed report data.
+
+**Acceptance evidence added:** PostgreSQL tests cover foreign-currency P&L translation, linked intercompany P&L elimination, unmatched/orphaned and mismatched balances, management KPI comparisons, year-end exclusion, tenant/company denial and reproducible exports. Permission reflection tests cover the new API routes; Playwright tests cover the Reporting and Group workflows.
+
+**Verification boundary:** exact-head CI for the current PR head 986a6a7acde89c1291072dac853cfc02b1e25c7b is run [#50205284043](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50205284043), currently pending at the time of this update. Do not mark these new changes verified until backend/PostgreSQL, frontend build, migrations and Playwright all pass on the documentation-inclusive final head.
+
+**Still open:** complete consolidated cash-flow, changes-in-equity and notes/disclosure statement integration; comparative consolidated profit-or-loss reporting; framework-specific consolidated presentation; full authenticated HTTP tests (the current new tests include service-level isolation and route-permission checks, not a complete live authenticated API matrix); controller-level PDF/XLSX export-content parity from a sealed snapshot; and exact-head CI. No production records, settings, RLS policies, merge or deployment were changed.
+
+
+### Reporting authenticated API acceptance extension — 18 December 2026
+
+A PostgreSQL-backed authenticated HTTP integration test has now been added for the new Reporting & BI routes. It provisions a parent and EUR subsidiary, signs requests with a tenant-bound reviewer identity, and exercises the consolidated statement of financial position, comparative consolidated position, consolidated profit-or-loss and management-performance endpoints. The fixture verifies posting-date FX evidence, the accounting equation, NCI allocation and current/comparative GL performance. It also checks that a read-only financial-report role cannot call group consolidation routes and that a token claiming a different tenant/company is rejected.
+
+The test is committed on PR #141 but is **not yet verified**. It must pass in the final exact-head PostgreSQL/API run. The earlier statement that authenticated HTTP coverage was entirely absent is superseded by this new test; full endpoint and negative-case breadth remains open.
+
+
+
+### Reporting & BI final engineering verification — 18 December 2026
+
+**Verified code head:** `1219bbf723355f512e5b26276c7ebadeb0b3f08b`. Exact-head GitHub Actions run [#50211913922](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50211913922) passed all three jobs:
+
+- Backend build and PostgreSQL integration: **733 passed, 0 failed, 0 skipped**.
+- Frontend typecheck, unit tests, production build and dependency audits: passed.
+- Playwright browser acceptance: **19 passed**.
+- Migration/model drift check, clean application of the full migration chain, rollback/reapplication, production SQL generation, signed RLS context, non-owner runtime-role boot, backup/restore, PITR fixture and fail-closed release gate: passed.
+
+**Defects corrected before this passing run:** management reporting now enforces the authenticated legal-company scope; malformed snapshot JSON is asserted using the correct derived JSON exception type; the authenticated reporting fixture provisions an active tenant subscription; read-only API acceptance uses a JWT role that matches the persisted user role; the migration-gate fixtures match the 67-entry inventory; and the browser snapshot assertion uses an unambiguous status locator.
+
+**Reporting acceptance now covered:** authenticated consolidated position, comparative consolidated position, consolidated profit-or-loss, management-performance, foreign-exchange rate evidence, reversed-period rejection, sibling-company and cross-tenant rejection, and permission denials for group consolidation and PDF export. Browser coverage verifies comparative consolidation, FX evidence, management reporting, snapshot reopening and export controls.
+
+**Still open — do not mark the whole Reporting & BI module complete:** consolidated cash-flow, changes-in-equity and notes/disclosure statement integration; comparative consolidated profit-or-loss; framework-specific consolidated presentation/disclosures; controller-level PDF/XLSX content parity against one sealed snapshot; and broader IFRS, IFRS for SMEs, US GAAP and IPSAS statement/disclosure acceptance. The successful run verifies the code head above; this documentation update is a later commit and requires its own exact-head CI run. No production data, paid plan, mainline merge or deployment was changed.
+
+
+
+### Reporting & BI — exact-head verification update — 18 December 2026
+
+**Verified PR #141 head:** `8166f56987a2fb4b0d2dc6adcb1109290d5c3b97`. GitHub Actions [#50220960281](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50220960281) passed all three jobs (backend/PostgreSQL, migrations/hardening/recovery, and frontend/browser/dependency audits). The backend TRX artifact confirms **733/733 passed, 0 failed, 0 skipped**. The authenticated Reporting API test now verifies PDF and XLSX controller responses against a sealed snapshot after the underlying ledger changes, including deterministic repeated bytes, document content/hash parity, snapshot retrieval, mismatched-period rejection, and negative company/tenant/permission cases.
+
+**Still open:** consolidated cash-flow, consolidated changes-in-equity, consolidated notes/disclosures, comparative consolidated P&L acceptance, framework-specific consolidated presentation/disclosures, and independent accounting review. Existing company-level cash-flow, equity and notes services are not proof that these statements are integrated into a group-consolidated pack. The exact-head CI result does not certify production Neon RLS/runtime-role, live backup/PITR, operational approvals or deployment. PR #141 remains open and unmerged.
+
+
+## Reporting & BI exact-head verification — PR #141 — 18 December 2026
+
+**Verified head:** `3ef1b20afe425139e5cc50790ec60155cb4634c7`  
+**GitHub Actions:** [#50223067671](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50223067671) — all three jobs passed.
+
+- Backend/PostgreSQL: **733 passed, 0 failed, 0 skipped**.
+- Frontend typecheck, unit tests, production build, dependency audits and IFRS 18 browser workflow: passed.
+- Playwright: **19 passed**.
+- Migration drift, clean install, rollback/reapply, RLS/hardening/runtime-role checks and CI backup/restore/PITR fixture: passed.
+- Authenticated reporting API acceptance includes comparative consolidated P&L and invalid period-order rejection.
+- PDF/XLSX controller parity is covered against one immutable sealed snapshot, including byte equality and content/hash parity.
+
+**Remaining reporting acceptance:** consolidated cash-flow, changes-in-equity and notes/disclosures; a translated/eliminated consolidated statement pack; consolidated five-statement reconciliation; framework-specific presentation/disclosure matrices and independent accounting review. The existing individual-company statement pack does not meet the group-consolidated requirement.
+
+**Release boundary:** PR #141 remains draft, open and unmerged. This CI run does not establish live Neon production RLS/runtime-role activation, production backup/PITR, operational approvals or deployment readiness. No production data or settings were changed.
+
+
+## Group-level Reporting & BI implementation increment — 18 December 2026
+
+PR #141 now includes an integrated group statement-pack API with consolidated cash flow, changes in equity, legal-entity notes/disclosures, five-statement reconciliation, and group PDF/XLSX exports. Cash-flow movements use transaction-date FX; opening/closing cash use their relevant balance-sheet dates. Matched internal cash settlements are eliminated only when both linked cash journals reconcile in presentation currency. Cash-to-position reconciliation uses company/account identity, not chart-code matching. Equity includes owner/NCI profit attribution and entity-level CTA allocation by effective ownership. PostgreSQL authenticated API tests cover the group pack, cash settlement elimination, note schedules, and PDF/XLSX export parity.
+
+**Not complete:** notes remain entity schedules in functional currencies; cross-currency note aggregation, complete framework-specific disclosures, recipient-classified dividend movements and independent accounting review remain outstanding. The pack reports these limitations and must not be treated as complete or framework-certified. Exact-head CI for the latest code is pending; no new test is marked passed until that run succeeds. PR #141 remains draft/unmerged and production release gates remain open.
+
+
+### Group Reporting & BI — note FX translation and dividend attribution update — 18 December 2026
+
+Implemented source-date-aware group note translation for invoice-currency AR/AP balances (closing rate), share capital and segment journal movements (transaction-date rate), intercompany disclosures (transaction-date rate), FIFO cost layers (receipt-date rate), AVCO inventory (rolling weighted-average historical rate reconstructed from dated movements), and PPE (historical acquisition or latest fair-value measurement date, plus dated depreciation). Translated note amounts carry selected-rate provenance. AVCO is accepted only when complete movement history reconciles to both the inventory register quantity and value; PPE is accepted only when the derived functional carrying amount reconciles to the fixed-asset register. Missing rates, unsupported inventory valuation bases, incomplete movements and register differences remain visible exceptions and keep the pack incomplete.
+
+Dividend recipient classification is now persisted and editable through an authenticated endpoint. Parent-owner and NCI distributions are translated at declaration-date rates; NCI-only distributions adjust the owners/NCI attribution split by effective group ownership while preserving total equity. A declaration must have a matching posted journal on its declaration date. Intra-group dividends are not marked eliminated unless a matched, journal-linked intercompany record matches recipient, date, amount and currency. API tests include recipient validation across tenant boundaries and the unmatched-intragroup negative case.
+
+**Acceptance state:** implementation and regression tests are committed on PR #141. Exact-head backend/PostgreSQL, migration and frontend/browser CI is pending; no test is recorded as passing until the latest run completes. Framework-specific note completeness, qualitative disclosures, independent accounting review and production release controls remain open.
+
+
+## Reporting & BI and Group Statement Pack — exact-head correction status — 18 December 2026
+
+PR #141 remains **draft, open and unmerged**. The prior exact-head workflow [#50247719054](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50247719054) completed with mixed results on `7cff5122fe322d284f926124b61ba7bb19c4c5ca`:
+
+| Verification | Result |
+|---|---|
+| Backend build | Passed |
+| Backend/PostgreSQL tests | **732 passed, 1 failed** |
+| Migration drift, clean install, rollback/reapply, hardening and boot | Passed |
+| Frontend typecheck, unit tests, build and dependency audits | Passed |
+| Playwright browser acceptance | **21 passed, 1 failed** |
+
+Two acceptance defects were isolated and corrected on the PR branch:
+1. Group reporting API acceptance expected NCI share of 15. The API returned 12, consistent with 20% of subsidiary profit after translated depreciation (subsidiary profit 60); parent-owner share remains 68. The expected value is corrected to 12.
+2. The group PDF/XLSX browser test used `toContain` against an array of export URLs. It now uses `toContainEqual` for both expected URL fragments. The observed PDF endpoint call was correct; the failure was in the assertion.
+
+**No acceptance result is upgraded to passed by these code changes.** Await a new workflow on the corrected exact head and require every backend/PostgreSQL, migration/hardening/recovery, frontend, dependency-audit and browser job to pass.
+
+The integrated branch contains the PR #140 Reporting reconciliation work as well as the group statement pack. PR #140 must not be merged separately. Once exact-head CI is green, reconcile the audit/readiness evidence, make PR #141 ready for review, and merge the integrated branch only after confirming no unresolved conflicts or required reviews.
+
+Group-level implementation now includes the consolidated five-statement pack, cash-flow translation and settlement elimination, equity/CTA ownership attribution, translated group note schedules, dividend recipient classification, intercompany dividend matching, reconciliation exceptions, and PDF/XLSX exports. Remaining release and product gates include group snapshot sealing/list/reopen, full framework-specific presentation and disclosure coverage, qualitative statutory notes, independent accounting review, production Neon tenant/RLS/recovery verification and controlled deployment approval.
+
+No production deployment, production financial-data mutation, statutory filing or framework compliance certification is claimed by this branch.
+
+
+### Group statement snapshot lifecycle — 18 December 2026
+- [x] Implement root-company-scoped immutable group snapshot storage with SHA-256 verification and frozen sorted member-company IDs.
+- [x] Add API routes to seal, list, reopen, and export a saved group snapshot to PDF/XLSX without recalculating its source payload.
+- [x] Add UI controls for sealing, listing, reopening and exporting saved snapshots.
+- [x] Add PostgreSQL append-only, group-scope and authenticated API/export-permission acceptance tests.
+- [ ] Pass backend/PostgreSQL, migration/hardening/recovery, frontend and browser checks on the exact final PR head; update this tracker with actual results.
+- [ ] Complete prepared/reviewed/approved/published issuance workflow and independent reviewer controls before treating a snapshot as an approved report.
+
+- [x] Serialize snapshot creation with group-tree mutations using the existing tenant-scoped advisory transaction lock; require `reports.export` in addition to group-read for sealing and exports; hide those UI actions without export permission.
+
+- [x] Verify a later subsidiary re-parenting does not alter the frozen member list or payload of an earlier group snapshot.
+
+
+### Group and Reporting & BI follow-up hardening — 18 December 2026
+- [x] Extend group snapshot isolation acceptance to a separate tenant as well as a different group within the same tenant.
+- [x] Extend the immutable-snapshot migration rollback guard to all `reporting.%snapshot.v1.%` keys, including group snapshots.
+- [x] Surface reconciliation-derived DRAFT versus RECONCILED-subject-to-approval status on company statement snapshots and PDF/XLSX exports.
+- [x] Correct the Playwright strict-locator ambiguity for the repeated group snapshot hash.
+- [ ] Pass all backend/PostgreSQL, migration/hardening/recovery, frontend/dependency and browser checks on the exact final head.
+
+The report status is not an approval/publication workflow. Preparer/reviewer separation, approval evidence, framework-specific accounting/disclosure engines, qualitative statutory notes, complete subledger bridges and independent accounting review remain outstanding. No certification or production release is implied.
+
+
+### Reporting & framework continuation — 18 December 2026
+
+- [x] Add a controlled 24-topic accounting/disclosure reference matrix for IFRS, IFRS for SMEs, US GAAP and accrual IPSAS, including edition/effective-date and non-equivalence controls. See [Framework Accounting & Disclosure Matrix](FRAMEWORK_ACCOUNTING_DISCLOSURE_MATRIX.md).
+- [x] Implement prepared/reviewed/approved/published issuance for immutable group statement snapshots using append-only hash-chained events, authenticated actors, separate review/approval/publication permissions and maker-checker separation.
+- [x] Add a PostgreSQL positive-path group issuance test with four distinct actors, self-review/reviewer-approval/approver-publication rejection and event-chain reload.
+- [ ] Pass exact-head backend/PostgreSQL, migration/hardening/recovery, frontend and Playwright CI on the final documentation-inclusive PR head. The newly added group lifecycle test is not yet verified.
+- [ ] Complete the detailed framework accounting and disclosure engines, transition logic, local adoption and independent accounting validation. The reference matrix is not compliance evidence.
+- [ ] Implement generic versioned actual-versus-budget/forecast, scenario analysis, dimension-aware drill-through and quantified variance explanations. Existing operational summary, cash forecast and IPSAS 24 comparison do not close this scope.
+- [ ] Implement period-aware subledger schedules and quantified AR/AP/procurement/cash/inventory/manufacturing/fixed-assets/payroll/tax/projects-grants/public-sector-to-GL reconciliation bridges.
+- [ ] Complete authenticated API and browser positive/negative acceptance for group/report scope, cross-company and cross-tenant denial, report filters, drill-through, issuance roles and exports.
+- [ ] Close independent accounting review and production recovery/security/release gates.
+
+**Fresh production Neon inspection (read-only, 18 December 2026):** PostgreSQL 18; RLS enabled/forced on 163/164 public base tables (only public.spatial_ref_sys excluded); 161 policies across 161 tables; apex_app has no superuser or BYPASSRLS; Neon Auth and Data API disabled. Production branch protection is off, project IP allowlist is empty and block_public_connections is false. One manual snapshot dated 9 December was returned; six-hour history retention remains. Owner-approved RPO/RTO, fresh production PITR/time-travel recovery, off-platform backup retention, monitoring/alert evidence and independent recovery sign-off remain open. No production setting or data was changed.
+
+No merge, production deployment, framework compliance certification or statutory filing is claimed by this update.
+
+## 18 December 2026 — Group and Reporting & BI engineering cycle
+
+- [x] Company and group snapshot issuance API/UI: Prepared, Reviewed, Approved, Published.
+- [x] Maker-checker separation and append-only hash-chained issuance evidence; migration rollback protection for issuance events.
+- [x] Effective-dated framework accounting-policy configuration and separate PAAB adoption/local-pronouncement register.
+- [x] Group qualitative disclosure template catalogue and per-entity completion checklist.
+- [x] Cost-centre, segment, fund-centre and grant GL dimension drill-down.
+- [x] AR/AP period-end and posted-source reconciliation corrections.
+- [ ] Implement and test executable topic-level recognition/measurement engines, framework presentation mappings and disclosure validators across IFRS, IFRS for SMEs, US GAAP and IPSAS.
+- [ ] Complete historical as-of bridges for inventory, fixed assets, payroll, tax, projects, grants and public-sector commitments; complete dimension-level subledger-to-GL reconciliation and budget/forecast/scenario integration.
+- [ ] Pass exact-head CI for the latest branch head, including new policy, issuance, group disclosure and dimension-drilldown PostgreSQL tests.
+- [ ] Obtain signed independent accounting review and PAAB/local adoption confirmation; do not self-certify.
+- [ ] Complete current-production backup/restore drill, off-provider encrypted backup, RPO/RTO, app TLS, IP/MFA controls and production migration parity.
+
+### Production Neon evidence
+Production uses PostgreSQL 18.7 and has 66 migrations through 20261213110000_VersionDeploymentProfileApplications. RLS is enabled and forced on 163/164 public tables; spatial_ref_sys is the sole non-RLS table. Runtime apex_app has no superuser or BYPASSRLS capability. However, production branch protection is unavailable on the current Free plan; IP allow-list is empty; public connections remain allowed; organisation MFA enforcement is off; PITR history is six hours; only one manual snapshot is available (9 Dec); and the only restore rehearsal branch is stale, with five migrations and no RLS. A current recovery drill is therefore not proven. No production changes were made.
+
+
+### Budget performance and scenario analysis — 18 December 2026
+- Added a Reporting & BI budget-performance facade over the existing approved Public Sector Budget Allocation, Grant Budget and Project budget services. The API preserves the basis of each source: public-sector fiscal-year approved allocation vs posted GL actual; grant-to-date budget vs grant-tagged posted GL actual; project-to-date budget vs approved timesheet billable value (not ledger cost).
+- Added an assumption-driven management scenario API and Reporting & BI screen. It uses the trailing three calendar months of posted GL income/expense as a baseline and compounds user-supplied monthly growth assumptions for up to 24 months. It is explicitly not an approved budget, statistical forecast, full cash forecast or accounting measurement.
+- Reconciliation now blocks historical inventory, fixed-asset and bank reconciliations when only current-position registers are available. Payroll reconciliation is restricted to same-company posted payroll journals and periods on or before the as-of month.
+- Still required: periodised commercial/NGO budgets, approved forecast versions, dimension-level budget/actual comparisons, quantified variance explanations, seasonal/backlog/capacity/working-capital/FX assumptions and complete historical inventory/fixed-asset/bank source snapshots. Historical payroll liabilities, PAYE/NSSA, tax, projects, grants and public-sector commitment bridges need dedicated control-account acceptance.
+
+## Reporting & BI / Group release gate refresh — 18 December 2026
+
+- [x] Group snapshot issuance workflow implemented: Prepared → Reviewed → Approved → Published, distinct authenticated actors, separate permissions, append-only hash-chained evidence, saved snapshot reopen and PDF/XLSX export.
+- [x] Added a group independent accounting review checklist for a qualified human reviewer.
+- [x] Added four-framework topic reference matrix and effective-dated policy configuration. The framework engine completeness flags remain false; no framework compliance claim is permitted.
+- [x] Added budget-performance facade, management scenario analysis and posted-GL dimension drill-down for branch, cost centre, segment, fund centre and grant with source-basis limitations.
+- [ ] Complete periodised commercial/NGO budgets, approved forecast versions, dimension-level budget/actual and quantified variance explanations.
+- [ ] Complete subledger bridges beyond the current AP, AR, Inventory, FixedAssets, Payroll, Bank and invoice VAT/WHT tax control-account reconciliation areas, including PAYE/NSSA, withholding filing liabilities, grants, projects, procurement/manufacturing and public-sector commitments.
+- [ ] Obtain signed independent accounting review; the checklist is preparation only.
+
+### Current production Neon evidence (read-only)
+Production branch production is on PostgreSQL 18 with 66 applied migrations through 20261213110000_VersionDeploymentProfileApplications; the active branch has 69 migration IDs. 163/164 public tables have RLS enabled and forced. spatial_ref_sys is the sole non-RLS table. The apex_app runtime role has no superuser/BYPASSRLS/role/database/replication privileges and no role memberships. ApexRlsContextSigningKeys and __EFMigrationsHistory have forced RLS with no policies and no runtime-role table privileges. 161 public tables have explicit policies.
+
+Production has no automatic snapshot schedule, one manual snapshot dated 9 December 2026 and six-hour PITR history. The production branch is unprotected; IP allowlist is empty and public connections are enabled. pg_stat_ssl on the Neon management session reported ssl=false, which does not establish application-connection TLS. No production changes were made.
+
+Release blockers: current exact-head CI; controlled application of three pending migrations; affordable current backup/off-platform retention; witnessed recovery from current schema with approved RPO/RTO; application TLS proof; owner-approved IP/public-access restrictions and MFA/access plan; independent accounting review; framework engine and subledger bridge completion. Do not deploy or certify until these gates are evidenced.
+
+### Periodised grant budget reporting — 18 December 2026
+- [x] Add a selected-period grant budget reporting API using month-specific budget lines and grant-tagged posted/reversed GL actuals from the same company and date range.
+- [x] Prevent annual grant budget rows from being prorated into partial calendar years; retain excluded annual-budget accounts in the report and mark the comparison non-comparable.
+- [x] Add PostgreSQL acceptance coverage for month cut-off, posted actuals and annual-budget non-proration.
+- [ ] Confirm the new tests and endpoint on exact-head CI; add authenticated API permission and cross-tenant negative coverage.
+- [ ] Extend periodised budgets to commercial departments and project cost budgets; add approved forecast versions and period-aligned dimension-level budget/actual comparisons.
+
+### Additional payroll statutory bridge — 18 December 2026
+- [x] Add PAYE, combined employee/employer NSSA and AIDS Levy source-to-GL reconciliation against exact posted Payroll journal liability legs.
+- [x] Validate same-company active Liability accounts, currency/FX/base amount, missing/duplicate legs and draft/unposted payroll runs.
+- [x] Add PostgreSQL positive and mismatch acceptance coverage.
+- [ ] Confirm the new bridge tests on exact-head CI and add authenticated API/browser permission and negative-case coverage.
+- [ ] Extend tax reconciliation to PAYE/NSSA filing return and payment evidence, and complete withholding filing liabilities and other specialist bridges.
+
+
+### Reporting & BI follow-up — periodised grant isolation acceptance — 18 December 2026
+The periodised grant budget PostgreSQL suite now includes a negative-case fixture for actual-only account visibility and exclusion of draft, out-of-period and other-grant journal activity. The report must remain non-comparable when an actual-only account has no matching period budget. This test is committed on the active PR #141 branch; no passing status is claimed until CI completes on the exact commit. Commercial budgets, approved forecast versions and dimension-level budget/actual variances remain open.
+
+### Production Neon recovery evidence — 18 December 2026
+- [x] Daily encrypted direct-Neon logical backup completed; SHA-256 and keyed HMAC checks passed.
+- [x] Production-derived backup restored into isolated PostgreSQL 18.7/PostGIS 3.6.4; schema object counts and extensions matched.
+- [x] Isolated copy advanced from the valid 66-of-69 migration prefix to all 69 reviewed migrations.
+- [x] RLS hardening, least-privilege runtime role, signed RLS context, forged-bypass rejection and API readiness passed; API returned HTTP 200.
+- [x] Measured RPO sample 59 seconds; end-to-end restore-to-API-ready RTO sample 79 seconds. Production database remained unchanged.
+- [ ] PITR restore remains untested; six-hour history window and 1 GiB change-history limit remain constraints.
+- [ ] Protect production branch, configure a safe IP allowlist, prove active application-session TLS, review two forced-RLS tables without policies, and obtain independent signed security/recovery approval.
+- Evidence: `docs/release-evidence/production-neon-security-recovery-assessment-2026-12-18.md`; workflow [#50306301455](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50306301455).
+
+### Production-derived recovery rehearsal — 18 December 2026
+- [x] Run 50306301455 completed: encrypted production-derived logical backup restored to isolated PostgreSQL 18.7.
+- [x] Active branch migrations rehearsed through 69 migrations; RLS hardening, restricted runtime role, signed context, forged-bypass denial, tenant assignment checks and API health HTTP 200 passed.
+- [x] Measured backup-age RPO 59 seconds and restore-to-API-readiness RTO 79 seconds in this controlled run.
+- [ ] PITR was not used or verified; run a selected-point restore rehearsal.
+- [ ] Approve the maximum RPO under daily backup cadence and off-platform retention; the 59-second sample is not the schedule's maximum loss window.
+- [ ] Restrict public connections and configure IP allowlist only after approved application/admin egress addresses are known; verify application-side TLS and branch protection.
+- [ ] Exact-head PR CI and independent accounting review remain merge/release gates.
+
+Evidence: docs/release-evidence/neon-production-recovery-2026-12-18.md, docs/release-evidence/neon-production-recovery-evidence-2026-12-18.json and docs/release-evidence/neon-production-migration-rehearsal-2026-12-18.json.
+
+
+### Tax reporting source-posting eligibility — 18 December 2026
+VAT output/input and WHT reports now exclude non-draft invoice rows unless they reference a journal in the same company with Posted status. PostgreSQL acceptance includes missing journal, draft-linked journal and cross-tenant exclusions. The tax-control-account bridge remains the separate exact GL reconciliation; filing/payment evidence and complete reversal/credit-note handling remain open. Exact-head CI is required before this change is accepted.
+
+
+### Grant cost-centre budget variance — 18 December 2026
+Implemented optional company-owned cost-centre allocation on grant budget lines, API validation, cost-centre-aware period budget/actual grouping, unique dimension-period database enforcement and PostgreSQL acceptance for separate cost-centre variances. Migration `20261218150000_AddGrantBudgetCostCentreDimension` is committed. Mark pending until exact-head backend/PostgreSQL CI and migration execution pass. This does not close approved NGO forecast versioning or commercial budgets and scenarios.
+
+
+### Grant budget cost-centre dimension — implementation; verification pending — 18 December 2026
+The grant budget write API and reporting service now support optional cost-centre dimensions. Database constraints enforce same-company cost-centre references and unique period keys, including null/unallocated dimensions. The report calculates cost-centre/account variances and explicitly blocks comparison for partial-year annual budgets, incomplete monthly schedules, actual-only combinations or unresolved dimensions. Added PostgreSQL dimensional variance coverage. CI previously identified compile errors in the hand-authored migration/snapshot and a Playwright selector ambiguity; fixes are committed. Do not mark this gate passed until migration drift/clean install, backend PostgreSQL suite and authenticated browser suite all pass on the same exact head.
+
+
+### Grant budget dimensional migration/browser follow-up — verification pending — 18 December 2026
+Follow-up CI compiled the backend, then identified one remaining model/migration drift: the legacy GrantId-only index is redundant because the new composite index begins with GrantId. Migration Up/Down and the EF snapshot have been corrected to remove/reinstate that index consistently. The reporting browser test now uses an exact Dimension label selector and checks the account name as a substring of the combined code/name table cell. A new exact-head workflow must still verify migration drift, clean database migration, PostgreSQL tests and the complete browser suite.
+
+
+### Project GL bridge and planning gaps — implementation in progress — 18 December 2026
+Added a project budget-to-posted-expense bridge using exclusive project cost-centre attribution. Shared or absent cost centres deliberately produce a non-comparable result and no fabricated GL allocation; approved timesheet billable value is reported separately. The API and service are committed, but exact-head CI and authenticated PostgreSQL acceptance are pending. Commercial budget versioning, approved forecast lifecycle/scenario governance, common commercial/NGO dimension reporting, procurement/manufacturing/public-sector subledger bridges and executable four-framework accounting engines remain open. The current management scenario endpoint is a posted-GL what-if, not an approved forecast.
+
+### Migration inventory correction — 18 December 2026
+Exact-head migration verification found 70 EF migration IDs while the release inventory recorded 69. Added 20261218150000_AddGrantBudgetCostCentreDimension to the inventory and corrected counts to 70 migration IDs / 69 migration source files. This corrects the inventory mismatch only; rollback/reapply and all remaining exact-head gates must pass on the new head.
+
+
+### Exact-head follow-up — grant budget and payroll fixture corrections — 18 December 2026
+The previous backend run exposed a partial-year grant test that expected an annual budget account row to remain visible even though its amount is excluded from the selected partial period. The reporting service now retains that account/dimension row with zero included budget and keeps the report non-comparable; it does not prorate the annual amount. A payroll statutory mismatch test also edited a posted journal line, contrary to the ledger immutability invariant. The fixture now creates a separate balanced posted adjustment journal to produce the deliberate PAYE mismatch. These corrections, the project GL bridge and its shared/unassigned-cost-centre negative test, and the 70-ID migration inventory correction all require a fresh exact-head CI run. No pass is claimed.
+
+
+### Project dimension propagation — 18 December 2026
+Added direct ProjectId attribution to posted journal lines and propagated it through project-linked work-order production issues/receipts, purchase-order goods receipts and PO-linked AP invoices. Directly tagged GL expense lines now drive project budget reconciliation; exclusive cost-centre fallback is retained only for legacy untagged journals. New PostgreSQL tests cover direct project GL actuals, procurement GRN tagging and AP invoice expense tagging. New migrations: 20261218170000_AddProjectJournalAttribution, 20261218180000_AddWorkOrderProjectAttribution and 20261218190000_AddProcurementProjectAttribution. Migration inventory now records 73 IDs / 72 source files. Exact-head CI is pending.
+
+### Remaining project and production acceptance
+Project payroll cost allocation from approved timesheets and payroll lines, labour/overhead absorption evidence, duplicate-cost prevention, project commitment/AP payment/reversal reporting, WIP roll-forward and full project cost closeout remain open. Manufacturing already posts component issues to WIP and finished-goods receipts at material + entered labour + entered overhead cost; source reconciliation for labour and overhead is not complete. Existing procurement PO commitments and AP invoice realisation/release are implemented for public-sector commitments; project-level reporting and negative acceptance remain open.
+
+
+### First executable framework treatment engine slice — 18 December 2026
+The framework policy workflow now supports explicit executable treatment codes and validated parameter JSON, rather than relying only on narrative policy text. A published, effective, company-scoped policy can be executed through POST /api/v1/reports/framework-accounting-policies/execute. The deterministic engine currently supports: (1) inventory recognition and lower-of-cost-and-NRV for IFRS, IFRS for SMEs and non-LIFO/non-retail US GAAP; (2) IPSAS exchange inventory at lower of cost and NRV; (3) IPSAS non-exchange inventory at lower of cost and current replacement cost; and (4) PPE recognition plus cost-model straight-line depreciation for each of the four frameworks. Outputs include recognition conclusion, measurement/write-down or depreciation, carrying amount, presentation classification and a generated disclosure schedule. Unsupported topics, unapproved/unpublished/ineffective policies, missing NRV/replacement-cost evidence, and unsupported inventory cost formulas fail closed. Added deterministic tests for all four frameworks' inventory/PPE slices, US GAAP LIFO rejection and IPSAS non-exchange replacement cost.
+
+This is an executable, tested first slice—not a complete accounting engine or compliance certification. Revenue recognition, financial instruments/ECL, leases, provisions, impairment, tax, grants/transfers, business combinations, foreign currency, segment reporting, subsequent events, accounting estimates/errors and the remaining required topics still need separate executable treatments, journal integration, presentation schedules, disclosures, effective-standard edition mapping and independent accounting review. Engine completeness flags remain false and the coverage response explicitly keeps certification blocked.
+
+
+### Payroll-to-public-sector and NGO dimension bridge — 18 December 2026
+Payroll calculation now snapshots each employee's active department cost centre, fund centre and grant onto the payroll line. Public-sector payroll calculation fails closed if any employee lacks an active department with a fund centre, or if department dimensions reference inactive/foreign cost centres, closed/foreign fund centres or foreign grants. Payroll posting groups salaries, employer NSSA, PAYE, NSSA, AIDS Levy and net-pay journal lines by the exact cost-centre/fund-centre/grant combination, so posted payroll expense is visible to the public-sector budget-versus-actual and NGO grant reporting dimensions. Added PostgreSQL integration coverage for multiple fund/cost-centre payroll groups. Migration `20261218200000_AddPayrollLineAccountingDimensions` brings the inventory to 74 migration IDs / 73 source files. Exact-head CI remains pending.
+
+This does not yet allocate payroll cost across multiple projects from approved timesheet hours. Project payroll allocation still needs a controlled allocation/evidence model, source-journal reconciliation and duplicate-allocation prevention; project WIP labour/overhead absorption therefore remains open.
+
+
+### Payroll and manufacturing GL bridge increment — 18 December 2026
+Payroll calculation now carries department/project, cost-centre, fund-centre and grant dimensions onto each payroll line; public-sector payroll rejects missing fund-centre assignments. Payroll expense and statutory/net-pay postings are grouped by those dimensions and retain project attribution on salary and employer-NSSA expense lines. Added payroll dimension columns, foreign keys, indexes and migration-inventory evidence.
+
+Manufacturing completion now explicitly posts direct labour and absorbed overhead into WIP before the finished-goods receipt clears WIP. Both absorption accounts and the WIP control must be configured as active, postable company accounts of the expected types; the workflow fails closed when they are absent or invalid. Added PostgreSQL acceptance assertions for the absorption journal and the finished-goods valuation. This closes a real accounting gap: recording labour/overhead only in work-order costing and including them in finished-goods unit cost did not previously create the corresponding WIP ledger movements.
+
+
+### Framework engine expansion: provisions — 18 December 2026
+Added executable provisions recognition and measurement treatments for IFRS, IFRS for SMEs, US GAAP and accrual IPSAS. The IFRS-family/IPSAS treatment requires a documented present obligation, probable outflow, reliable measurement and positive best estimate; it discounts the best estimate only when the entity evidences material time value and supplies a settlement horizon and discount rate. The US GAAP treatment separately applies the probable-and-reasonably-estimable loss-contingency threshold and remains undiscounted; discounting requests fail closed rather than reusing an IFRS/IPSAS formula. Outputs include current/non-current liability presentation and a structured recognition/measurement disclosure schedule. Added cross-framework PostgreSQL-independent deterministic tests, including recognition rejection and the US GAAP discounting boundary.
+
+
+### Procurement and public-sector receipt GL dimensions — 18 December 2026
+Inventory movement posting now accepts and validates company-scoped fund-centre and grant dimensions alongside cost-centre and project attribution. The procurement goods-receipt workflow passes the originating PO's fund centre and grant through the inventory movement into both sides of the GRNI/inventory journal. Added PostgreSQL acceptance proving that a GRN journal is balanced and both lines retain the originating fund-centre dimension. Commitment creation, partial realisation, release, AP invoice linkage and immutable commitment-event sequencing were already implemented in the public-sector procurement lifecycle; this increment strengthens the receipt-to-GL dimensional bridge. The wider procurement reconciliation still requires exact-head acceptance across AP posting, settlement, reversal, FX and PO-change cases.
+
+
+Manufacturing WIP attribution is also carried through a linked project's active grant: component issue, labour/overhead absorption and finished-goods receipt journals retain the project and grant dimensions. Project dates, cost-centre consistency and active grant ownership are revalidated at release/completion; invalid or inactive project-grant references block posting.
+
+
+### Executable lease accounting treatment — 18 December 2026
+Added a deterministic fixed-payment lessee lease treatment for IFRS, IFRS for SMEs, US GAAP and accrual IPSAS. It calculates commencement present value, initial right-of-use asset adjustments for direct costs, incentives and restoration obligations, subsequent monthly effective-interest liability roll-forward, straight-line ROU depreciation, and current/non-current lease-liability presentation. The SME and US GAAP treatment is limited to finance leases; short-term/low-value exemptions, operating leases under those frameworks, purchase-option exercise, and variable/index-linked payments fail closed. Cross-framework deterministic tests cover measurement, liability roll-forward, presentation splits and unsupported cases. This is a bounded executable treatment, not complete lease standard coverage or independent accounting validation; exact-head CI is required before acceptance.
+
+
+### Payroll/project model-migration drift correction — 18 December 2026
+Exact-head migration verification identified a stale EF Core snapshot: Departments.ProjectId and PayrollLines.ProjectId were present in the live model but absent from the snapshot, while AccrualSchedules.ProjectId remained in the snapshot after removal from the model. The snapshot no longer maps that legacy field, but its nullable database column is intentionally retained by the migration to preserve any historical values until a separate data audit authorises archival or removal. The existing unrecorded payroll-dimensions migration adds both project-attribution columns, indexes and restrictive project foreign keys. The EF model snapshot and migration-operation inventory are updated together. Clean-install, drift, rollback/reapply and full migration-history checks must pass on the new exact head before this correction is accepted.
+
+### Public-sector appropriation, commitment, AP and GL reconciliation — 18 December 2026
+Added a fund-centre reconciliation query and authenticated read endpoint. It independently checks commitment amount/realisation/outstanding balances against the append-only event ledger, matches each AP invoice realisation to its exact posted AP journal and source reference, verifies purchase-order/fund-centre dimensions, and reports posted GL expense actuals and available appropriation separately. PO-linked inventory/GRNI invoice value is deliberately not misreported as expense. PostgreSQL integration coverage exercises the complete PO → goods receipt → two AP invoices → commitment realisation/release → fund-centre reconciliation path. Exact-head backend and migration verification remains required before acceptance.
+
+### Framework impairment measurement — 18 December 2026
+Added explicit impairment measurement slices for IAS 36, IFRS for SMEs Section 27, US GAAP ASC 360 held-and-used assets, and IPSAS 21/26. IFRS/SME/IPSAS compare carrying amount with the higher of fair value less costs of disposal and value in use/service potential. US GAAP uses the undiscounted-cash-flow recoverability screen before measuring a failed test at fair value. Missing and negative valuation evidence fails closed. Reversals, CGU allocation, goodwill, revalued-asset OCI presentation and full impairment disclosure remain outside this slice; independent accounting review and exact-head CI are still required.
+
+
+### Procurement commitment lifecycle reconciliation — 18 December 2026
+Added an authenticated purchase-order lifecycle reconciliation endpoint. It ties PO header/line value to GRNs and inventory receipt journals; posted and reversed AP invoice journals to inventory invoice value; payment allocations to invoice outstanding balances; matched accrual schedules to their posted/reversal journals; and public-sector commitment records to append-only amount, realisation, release and outstanding-balance events. It fails closed on missing/reversed source journals without compensating movements, invoice/receipt overbilling, unreversed matched accruals, payment allocation differences, commitment ledger gaps, unreconciled releases and cross-dimension inconsistencies. PostgreSQL acceptance now exercises the complete PO → GRN → AP invoice → commitment realisation/release path and asserts the lifecycle reconciliation totals. Payment and accrual reversal scenarios remain separate acceptance extensions; the endpoint is an exception-reporting control and does not itself post reversals or alter source documents.
+
+
+### Exact-head accounting bridge regression corrections — 18 December 2026
+The failed backend run on head 6510e7a identified 11 failures. Corrective changes now include: payroll statutory reconciliation compares reconstructed payroll liabilities with full closing GL control-account balances so manual adjustments/reversals remain visible; impairment results return the asset's pre-test carrying amount as gross cost; the payroll dimensional test now uses an explicit tenant-owned active company; PO-linked inventory invoices are tested against their GRNI clearing line (rather than an expense line); project reversal acceptance verifies each reversed line preserves its own original dimensions; the historical tax migration fixture accounts for the later ProjectId schema addition; and framework coverage assertions match the service's explicit non-certification status. These corrections are committed on the PR branch. They are not accepted until a clean workflow completes on the exact final head. The prior 784/795 result remains failed and is not superseded by a pass.
+
+
+### Exact-head follow-up — group note scope and procurement fixture — 18 December 2026
+A subsequent backend run on `6fcec346` reduced the observed failures to two (793/795 passed): a procurement acceptance fixture supplied a random tenant id for a legacy company with no tenant assignment, and the group note test did not receive subsidiary share-capital translation rows. The procurement fixture now uses the same unscoped company context as its seed. The share-capital note query now bypasses the ambient tenant filter only within the controlled group cross-tenant disclosure path and retains explicit company-id, equity-account and posted-journal predicates. This preserves subsidiary historical-rate share-capital evidence without broadening the query to other entities. Both corrections are committed on PR #141; the workflow on exact head `825c6bf7d5b10a8ca20ee29d71a3c28996eadffc` is queued/pending, so neither correction is yet accepted. The previous 793/795 run is not a pass.
+
+### Still-open implementation and acceptance scope
+The branch does not yet close project payroll allocation from approved timesheets, project WIP source-to-finished-goods roll-forward and settlement, full PO/AP/accrual/payment reversal acceptance, complete public-sector appropriation-to-GL classification schedules, financial-instrument/ECL and tax/grant treatments, full framework presentation/disclosure matrices, or independent accounting validation. Existing revenue, lease, impairment, provision, inventory and PPE code is bounded executable treatment coverage, not a complete framework engine; it still requires topic-specific journal integration, negative-case acceptance and independent accounting review. No compliance certification or production release is claimed.
+
+
+### Exact-head follow-up — controlled note scope and payroll allocation concurrency — 18 December 2026
+Group note inventory reads now use an explicit company predicate inside a controlled cross-tenant disclosure scope, so subsidiary inventory/movement evidence is available to the group translation engine without removing legal-entity scoping. AP commitment realisation test setup now carries an authenticated actor. Project labour allocations from independently approved timesheets now take an employee/payroll-period transaction lock before calculating remaining allocable payroll cost; a concurrent PostgreSQL regression checks the over-allocation race and duplicate retry boundary. Exact-head workflow #50337928627 is pending on `8a8e0be69daabe95a1cbfa94f5bc7f6d932df799`; acceptance remains open until the workflow passes.
+
+
+### 18 December 2026 — verification defect corrections (pending exact-head CI)
+- Corrected group PPE note retrieval: the Notes-to-Financial-Statements PPE builder now reads categories, assets, revaluations and depreciation with explicit CompanyId predicates inside the already controlled group-note scope. This aligns the source PPE schedule with the source records used by the FX translation calculation. Authenticated API acceptance now requires the PPE carrying-value reconciliation exception to be absent and retains the expected EUR 110 functional / USD 165 presentation amount.
+- Corrected AP commitment compensation ordering: ReverseCommitmentRealisationAsync now saves the reduced realised amount and reactivated status before inserting the append-only RealisationReversed event. Both operations remain in the same transaction; the database trigger can therefore validate the event against the persisted aggregate without weakening the trigger or ledger constraints.
+- Previous exact-head run 50346151366 had 793/795 backend tests pass; the two failures were the PPE subsidiary-query-filter discrepancy and the commitment-trigger ordering defect. A new full run is required on the final documentation-inclusive commit. Do not merge until every required job passes on that exact SHA.
+
+
+### 18 December 2026 — final acceptance assertion corrections
+The first complete workflow after the group PPE and commitment-trigger ordering fixes passed frontend and migration/recovery jobs. Backend acceptance identified two stale test assumptions, not new production defects: initial group notes are now correctly fully translated once subsidiary PPE is included, and a long-lived EF test context retained pre-reversal tracked entities after the reversal committed in independent contexts. The API test now expects initial translation success while retaining the later negative missing-rate/unposted-source cases; the AP integration test clears the tracker before checking persisted invoice, journal and commitment state. Awaiting exact-head full CI.
+
+
+### 18 December 2026 — authenticated maker-checker fixture correction (pending exact-head CI)
+The preceding exact-head run passed frontend/browser and all migration/RLS/recovery checks; backend passed 794/795 tests. The sole remaining failure was an invalid authenticated API test fixture, not an issuance-service failure: its signed role name/permission subset did not match the stored role, and independent actor IDs had no active tenant-user records. The test now seeds each preparer, reviewer, approver and publisher as an active user, uses the exact persisted role name and role permission set for those identities, and gives read-only financial and group-reader checks dedicated role/user pairs. TenantMembershipValidator remains unchanged and fully enforced. Re-run the complete pipeline on the new exact head before merging.
+
+
+### 18 December 2026 — final framework coverage assertion correction (pending exact-head CI)
+The previous full run passed frontend/browser and all 36 migration/RLS/recovery checks, with 794/795 backend tests passing. The remaining failure was an outdated assertion string for the framework policy coverage response. The executable coverage service returns “Policy configured — executable accounting treatment not yet linked”; the test expected an older status label. The test now matches the service's current status while retaining assertions that framework coverage, policy configuration completeness, recognition/measurement, presentation and disclosure engines remain incomplete. This is a test expectation correction only; no engine-completeness flag was changed. Re-run all jobs on the final SHA before merge.
+
+
+### 19 December 2026 — AP reversal procurement evidence gate (pending exact-head verification)
+- [x] Add a pre-reversal check for certified procurement payment milestones linked to the AP invoice and purchase order.
+- [x] Fail closed while append-only certification evidence remains in force; do not silently mutate or delete procurement events.
+- [x] Add executable PostgreSQL regression coverage proving an uncertified invoice passes the reversal-certification guard and a certified invoice is rejected.
+- [ ] Pass backend/PostgreSQL, migration, frontend and browser verification on the exact final PR #142 head.
+- [ ] Independently assess whether a separate authorised certification-withdrawal workflow is required for the full procurement lifecycle; this PR does not implement that workflow.
+Do not merge PR #142 until the executable regression and exact-head verification gates are satisfied.
+
+
+### 19 December 2026 — exact-head reporting FX acceptance correction
+The full #142 pipeline reached 794/795 backend tests; frontend/browser and migration/security/recovery jobs passed. The sole failure was an obsolete assertion in the inherited Reporting & BI authenticated API test: the group-note translator identifies an intra-group disclosure by its stable schedule, source currency and effective date, while the test expected the human-readable transaction description (the service intentionally uses the transaction ID as the translated record description). The assertion now selects the CHF intra-group transaction disclosure by schedule, CHF currency and 10 January 2026 effective date, while retaining the expected translated amount and CHF rate-source evidence checks. This changes the test selector only, not accounting calculations or tenant controls. Correction commit: 6ddc69709bb772e363a1dbf04fd83730ae5d2526. A new exact-head full pipeline is required; PR #142 remains unmerged until it passes.
+
+
+### 19 December 2026 — full statement snapshot retrieval parity
+- [x] Correct the retrieval endpoint to expose the persisted `issueStatus` alongside snapshot metadata, matching the create response contract without modifying sealed report content.
+- [ ] Re-run backend/PostgreSQL, migration, frontend and browser workflows on the exact resulting PR #142 head.
+- [ ] Merge PR #142 only after all exact-head acceptance checks pass.
+
+
+### Framework accounting implementation increment — 19 December 2026
+
+PR #141 now contains an advanced execution service for grant recognition/transfer expense, foreign-currency measurement and translation, hyperinflation, policy transitions, IFRS 18 comparative transition, framework statement-pack checks and IPSAS public-sector budget/disclosure controls. Employee-benefit treatments now cover defined contribution, short-term, defined benefit, other long-term and termination categories with actuarial evidence, current/non-current split, asset ceiling and OCI policy classification.
+
+Grant execution is routed through the grant service, which resolves the award from the grant master, requires approved period budget account coverage, derives eligible posted grant expense activity, rejects actual-only expense accounts and requires a posted grant-tagged journal reference for cash movements. IAS 20, IFRS for SMEs Section 24 and US GAAP ASC 958-605 NFP recipient scope are separated; IPSAS 47 recipient and IPSAS 48 provider treatment codes cannot be interchanged.
+
+Foreign-currency execution now covers monetary, non-monetary historical-cost, fair-value-date and foreign-operation cases, including CTA and qualifying net-investment OCI classification. Hyperinflation separates IAS 29/SME/IPSAS 10 general-price-index restatement from US GAAP ASC 830 reporting-currency remeasurement. IFRS 18 transition now validates comparative period sequence, approved categories, three distinct transition actors, total profit-or-loss preservation, MPM and required disclosure gates. Statement-pack completeness is driven by the approved policy's required statement/disclosure codes; IPSAS 24 budget schedules and public-sector service-performance evidence are explicitly checked.
+
+**Acceptance boundary:** these are new deterministic engine/API slices and grant-source controls, not yet complete standard-by-standard engines or statutory compliance. Direct ledger generation of every framework statement and note, full actuarial valuation and settlement/curtailment handling, grant cash amount/repayment/reversal reconciliation, complete rate/index source governance, comparative hyperinflation restatement, full IFRS 18 transition notes, IPSAS handbook disclosure coverage, independent accounting review and exact-head CI remain release gates. Do not mark the framework workstream complete or merge PR #141 on the basis of these additions alone.
+
+
+### 19 December 2026 — framework comparative and transfer controls
+
+- [x] Require actual comparative statement-line schedules, period dates, source fingerprint, mapping approval, source reconciliation and matching current/comparative line coverage in framework statement packs.
+- [x] Require dated comparative restatement items for IAS 29 / IPSAS 10; preserve monetary and current-cost items and index the applicable non-monetary, equity and income/expense items.
+- [x] Add IPSAS 47 recipient present-obligation evidence and IPSAS 48 provider performance/present-obligation evidence, with opening balance, prior expense, current disbursement and closing prepayment/payable reconciliation.
+- [x] Require evidenced discounting for termination benefits settled beyond 12 months and recognise multi-employer contractual deficit-funding obligations.
+- [x] Support documented earliest-practicable-date application where retrospective accounting-policy/error correction is impracticable.
+- [ ] Complete grant repayment/reversal journals and direct award/condition/cash/receivable-to-GL source reconciliation.
+- [ ] Complete source-ledger comparative statement generation, full IFRS 18 transition note set, IPSAS handbook disclosure coverage, full actuarial source/valuation integration and independent accounting review.
+- [ ] Pass all backend/PostgreSQL, migration/security/recovery, frontend and browser checks on the exact final PR #141 head.
+
+These items are implementation increments. PR #141 remains open/unmerged until the remaining accounting and verification gates are satisfied.
+
+
+### 19 December 2026 — actuarial and cash-basis acceptance
+
+- [x] Calculate defined-benefit and other-long-term obligation present value from dated projected benefit cash flows and evidenced discount rates; reconcile the result to the actuarial obligation.
+- [x] Require IFRS 18 main-business-activity judgements for investing/financing amounts reclassified to operating, with effective dates and independent approval.
+- [x] Add a separate Cash Basis IPSAS statement-pack engine with current/comparative cash statement reconciliations, budget comparison, third-party payments, external assistance, controlled-entity inclusion/exclusion and restrictions/commitments disclosures.
+- [x] Keep IPSAS cash-basis disclosure and presentation topics separate from accrual IPSAS coverage while retaining independent validation as a release gate.
+- [ ] Complete direct actuarial data and assumption generation, benefit settlement/curtailment accounting, grant repayment and reversal journal posting, full ledger-derived comparative statements, all IFRS 18/IPSAS note requirements and independent accounting review.
+- [ ] Pass exact-head backend/PostgreSQL, migration/security/recovery, frontend and browser verification before PR #141 can be considered for merge.
+
+
+### 19 December 2026 — further framework calculation controls
+
+- [x] Recalculate defined-benefit interest cost and plan-asset interest/expected return from opening balances and approved rates; reconcile projected benefit cash-flow present value to the actuarial obligation.
+- [x] Add evidenced plan amendment, past-service cost, settlement and curtailment treatment to employee-benefit roll-forwards and period expense.
+- [x] Implement framework-specific grant repayment treatment for IAS 20, ASC 958, IPSAS 47 and IPSAS 48; verify posted repayment bank journal and grant-tagged non-bank offset.
+- [x] Add foreign-operation CTA owner/NCI allocation, partial-disposal reattribution and loss-of-control recycling, plus net-investment OCI evidence.
+- [x] Separate IAS 29 opening net monetary position from dated period movements and reconcile historical-cost control amounts to restatement schedules.
+- [x] Require independently approved IFRS 1 comparative adjustment lines and evidenced IFRS 18 transition disclosure schedules.
+- [ ] Complete full source-ledger extraction and journal generation for all framework treatments, all standard-specific disclosure paragraphs, actuarial data production, statutory/local adoption validation and independent accounting review.
+- [ ] Pass the exact final PR #141 backend/PostgreSQL, migration/security/recovery, frontend and browser verification pipeline.
+
+
+### 19 December 2026 — US GAAP business-entity government grants
+- [x] Register a separate ASC 832 business-entity treatment; retain ASC 958-605 for not-for-profit contributions.
+- [x] Enforce ASC 832 effective date/early-adoption and transition-method evidence.
+- [x] Implement asset/income grant recognition, asset deferred-income/cost-accumulation options, nonmonetary fair-value disclosure and repayment catch-up.
+- [ ] Complete ASC 832 source-ledger posting, full annual disclosure reconciliation and independent technical review.
+- [ ] Pass exact-head backend/PostgreSQL, migration/security/recovery, frontend and browser verification.
+
+
+### 19 December 2026 — IFRS for SMEs third-edition transition
+- [x] Separate the 2015-to-2025 edition transition from Section 35 first-time adoption.
+- [x] Implement retrospective/prospective Section 23 transition election and in-progress contract disclosure controls.
+- [x] Implement the November 2026 investment-entity-parent consolidation exception assessment and disclosures.
+- [ ] Complete Appendix A relief coverage for every amended section and reconcile the full entity-specific transition matrix to posted opening and comparative balances.
+- [ ] Complete statutory/local adoption applicability review and independent technical review.
+- [ ] Pass exact-head backend/PostgreSQL, frontend and browser acceptance.
+
+
+## Framework accounting engines and statutory/project/grant/public-sector reconciliation — 19 December 2026
+
+**Scope requested for PR #141:** executable framework-specific recognition, measurement, presentation and disclosure; PAYE/NSSA, project, grant and public-sector subledger-to-GL reconciliation; readiness status backed by actual test evidence.
+
+### Evidence from the observed exact workflow
+- GitHub Actions workflow run [#50447633250](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50447633250) ran against PR merge commit `53610b9332d0cefa020e581ae93e6ac1d78eca6b` (source commit `5310a18fd937cdf175e4c7d066c5d5d2fde088aa` merged with base `48a4a4c2a64b93ce9ddd9a52e2015114a2c30f46`).
+- Frontend job passed: typecheck, unit tests, production build, dependency audits and Playwright browser workflow.
+- Backend build failed before tests ran. Compiler diagnostics:
+  - `FrameworkAccountingAdvancedEngine.cs(1270,16)`: `AccountingPolicyTransitionInput.AccountingPoliciesDisclosureComplete` missing from the input contract at the tested merge commit.
+  - `FrameworkAccountingTreatmentEngine.cs` lines 917, 919, 923 and 945: undefined `date` identifier in the defined-benefit calculation scope.
+- Migration job failed at model/migration drift check; clean install, migration SQL, rollback/reapply and subsequent hardening checks were skipped because the backend build prerequisite failed.
+- **Result: backend/PostgreSQL acceptance not run; migration lifecycle not verified. No green exact-head claim.** The workflow is evidence of failures, not a pass.
+
+### Existing executable coverage observed in source
+- PAYE, combined employee/employer NSSA and AIDS Levy bridge exists in `ReconciliationService` under `PayrollStatutory`. It reconstructs statutory amounts from posted payroll lines, requires same-company posted Payroll journals, checks one-to-one narrative matches, liability-account classification, currency/rate/base amount consistency, and compares against full closing GL control-account balances. Draft/unposted runs block reconciliation.
+- VAT/WHT tax component-to-GL bridge exists and deliberately leaves unlinked/manual control-account movements visible as differences.
+- Project, grant and public-sector areas are **not** present in the reconciliation service's supported area list/switch at this checkpoint. Their implementation must not be inferred from project/grant/public-sector entities, reports or posting services.
+- The employee-benefit treatment includes actuarial obligation and plan-asset roll-forwards, dated movement weighting, current/non-current split, asset-ceiling evidence, and framework-specific cost/remeasurement branches. This source inspection is not test evidence and does not establish complete IAS 19 / ASC 715 / IPSAS 39 coverage.
+- The framework policy catalogue and advanced treatment engine contain selected topic implementations. Policy publication/configuration is not equivalent to complete executable framework recognition, measurement, presentation and disclosure.
+
+### Completion status — do not mark complete
+| Workstream | Current evidence status | Remaining acceptance required |
+|---|---|---|
+| Framework recognition/measurement | Partial executable topics; current observed backend build failed | Compile and run framework-specific positive/negative PostgreSQL tests; validate topic-by-topic against approved policies |
+| Framework presentation/disclosure | Partial schedules and matrices; no independent validation | Required disclosures, classifications, comparative treatment, policy elections and omissions/exception reporting per framework |
+| PAYE/NSSA | Implementation present; latest observed backend tests skipped | Exact-head PostgreSQL tie-out, multiple liability accounts, reversals, manual adjustments, period boundaries, missing/duplicate journal lines, tenant and permission negatives |
+| Projects | No dedicated project-to-GL area in reconciliation service | Project cost/revenue/WIP source totals, payroll timesheet allocations, procurement attribution, settlement/reversal and GL tie-out |
+| Grants | Grant budget reporting exists; no complete grant subledger-to-GL area | Grant receipts/deferred income/conditions/releases, eligible expenditure, indirect costs, restrictions, FX, cost-centre and fund balances tied to GL |
+| Public sector | Public-sector accounting services exist; no complete public-sector bridge area | Appropriation, allotment, commitments, receipts, expenditure, accruals, reversals, releases and GL control totals |
+| Readiness tracker | This entry records observed run evidence and source boundaries | Replace pending/failed status only with a passing workflow on the final PR head and retain the run URL/commit SHA |
+
+**Next engineering gate:** reconcile the current PR head with the observed merge-build defects, run a clean backend build, then implement the missing project/grant/public-sector reconciliation bridges with company/tenant-scoped posted-source eligibility and blocking exceptions. Add authenticated PostgreSQL positive and negative tests for each bridge and PAYE/NSSA. Re-run the full migration drift/clean install/rollback, backend, frontend and Playwright pipeline on the final exact head. No framework compliance certification, statutory filing certification, merge or production release is claimed by this entry.
+
+
+## Executable framework treatments and operational subledger bridges — 19 December 2026
+
+**Implementation added to PR #141 (not yet acceptance-verified):**
+
+### Framework recognition, measurement, presentation and disclosure
+- Added executable intangible-asset treatment codes for IFRS / IAS 38, IFRS for SMEs 2025 / Section 18, US GAAP / ASC 350 and IPSAS 31.
+- Intangible recognition now distinguishes acquired assets, internally generated research, development, internal-use software and software-to-be-sold. Research is expensed; IFRS and IPSAS development capitalization requires the evidenced development criteria; IFRS for SMEs Section 18 does not capitalize internally generated development; US GAAP software capitalization is gated by technological feasibility or the application-development stage.
+- Intangible measurement supports finite-life straight-line amortisation, impairment, residual-value evidence, and indefinite-life assets only with an evidenced annual impairment assessment. Presentation and a source-linked disclosure schedule are returned with policy edition/version references.
+- Added investment-property treatment codes for IAS 40, IFRS for SMEs Section 16, ASC 970 and IPSAS 16. IFRS / SME / IPSAS support evidenced fair-value or cost-model measurement; US GAAP is deliberately restricted to qualifying real-estate entities using the cost/depreciation model and rejects an IFRS-style fair-value election.
+- Added borrowing-cost treatment codes for IAS 23, IFRS for SMEs Section 25, ASC 835-20 and IPSAS 5. Qualifying-asset capitalisation is limited to directly attributable borrowing costs during active preparation, nets evidenced temporary investment income from specific borrowing costs, computes general borrowing costs using weighted-average accumulated expenditures and a validated rate, and suspends/ceases capitalisation when required. IFRS for SMEs expenses borrowing costs as incurred.
+- The executable engines fail closed on cross-framework treatment-code mismatches, absent source evidence, invalid useful lives, unsupported amortisation methods, missing fair-value support, ineligible US GAAP investment-property classification and invalid borrowing-cost rates/offsets.
+- Existing engine tests already covered inventory, revenue, leases, impairment, provisions, employee benefits, PPE, grants/transfers, FX/hyperinflation, policy transition and framework-specific statement-pack disclosures. New theory coverage adds four-framework positive/negative tests for acquired intangibles, research expensing, development gates, investment-property measurement and borrowing-cost treatment. These are test additions, not passing test results.
+
+### Project, grant and public-sector subledger-to-GL bridges
+- Added `Project`, `Grant` and `PublicSector` to the reconciliation service's supported areas and the reconciliation workspace.
+- Project reconciliation compares project-dimension-tagged posted/reversed journal movements with complete same-company GL balances on affected accounts, so untagged/manual movements remain visible as differences. Draft project activity, invalid project references and approved timesheets without exactly one posted labour-allocation journal carrying the matching project dimension block sign-off. Work orders are passed through the existing manufacturing WIP roll-forward service; missing/unreconciled material, labour, overhead and finished-goods WIP blocks project reconciliation.
+- Grant reconciliation compares grant-tagged posted/reversed receipt, receivable, expenditure, recovery and reversal movements against full GL balances for grant-budget and tagged accounts. Unposted grant activity, foreign/missing grant dimensions, and configured grant-budget accounts with no posted source activity block sign-off. The bridge retains grant restrictions and recognition controls in the existing GrantService rather than treating budget configuration as accounting recognition.
+- Public-sector reconciliation compares fund-centre-tagged posted/reversed actuals against full GL balances on approved budget accounts. Procurement commitments are checked against the append-only commitment ledger, current outstanding and realised balances, company-owned PO/fund-centre links, and AP invoices linked to exact posted AP journals. Each AP realisation requires one matching ledger event; reversed invoices require the original Reversed journal, posted compensating journal with preserved fund-centre dimensions, and one equal-and-opposite `RealisationReversed` event. Encumbrances remain separate from GAAP GL liabilities.
+- Existing PAYE/NSSA/AIDS Levy reconciliation remains in place, with one-to-one posted Payroll journal matching, liability-account classification, currency/FX/base-value checks, and full closing control-account balances. VAT/WHT retains exact invoice-component-to-posted-journal matching.
+- Added PostgreSQL integration acceptance for Project/Grant/PublicSector: a tagged 100 debit and tagged 20 reversal reconcile to 80 source movement; a 10 untagged manual GL adjustment remains visible, producing 90 GL balance and a 10 difference; draft dimension-tagged entries block sign-off; a separate tenant/company's tagged 900 transaction is excluded. Added browser assertions that all three new areas are visible.
+- The new tests have been committed, but no PostgreSQL, backend, browser or migration pass is claimed until the final exact-head workflow completes.
+
+### Exact-head verification status
+- Source/test/documentation head for this batch: `b545d2e5abad2650dd7e961013379839938aceec` (the tracker update itself will advance the head).
+- Earlier workflow runs were cancelled when newer commits superseded them. Cancellation is not a test pass. The final exact-head workflow must complete backend build + unit/PostgreSQL integration, frontend typecheck/unit/build/browser acceptance, migration drift/clean install/rollback/hardening and recovery jobs before any status can be upgraded.
+- No schema migration was introduced by these engine and reconciliation additions.
+- Remaining beyond this batch: complete executable framework coverage for financial instruments/expected credit losses, business combinations, associates/joint ventures, agriculture/biological assets, insurance and other specialised topics; complete framework-specific note disclosure checklists against current authoritative editions; deeper project/procurement/payroll/WIP source-to-ledger acceptance across partial receipts, accruals, settlement and reversals; public-sector appropriation/commitment/release/actual lifecycle scenarios; and independent accounting validation. Engine/catalogue additions do not establish framework compliance certification or statutory sign-off.
+
+
+## Reporting & BI continuation — 19 December 2026
+
+- Project reconciliation now preserves missing/invalid WIP configuration and per-work-order validation failures as explicit blocking exceptions rather than losing the reconciliation result to a validation exception. Cancellation is not swallowed.
+- Added PostgreSQL negative acceptance for missing company WIP configuration in the project labour bridge.
+- Exact-head CI is running for the latest commit. Backend/PostgreSQL, migration lifecycle/hardening and frontend/browser results must all complete successfully before this increment is accepted.
+
+
+## Reporting and BI verification — 19 December 2026
+
+Exact source head `210894d41e9fcc0a56e120b123643b53a230a243` passed [workflow 50464336417](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50464336417): backend build and all 948 unit/PostgreSQL integration tests passed (0 failed, 0 skipped); frontend typecheck, tests, build and browser acceptance passed; migration drift, clean install, production SQL, rollback/reapply, runtime-role/RLS and recovery verification passed. This documentation commit advances the branch and requires its own exact-head verification before merge.
+
+- Project labour reconciliation requires the exact original posted payroll-allocation journal, immutable allocation audit evidence, matching payroll period, employee, currency and balanced payroll source. Missing WIP configuration and work-order validation failures are recorded as blocking reconciliation exceptions.
+- Grant recovery reversals are validated against the exact original journal rather than the original posting direction. PostgreSQL acceptance covers the exact recovery reversal and missing reversal evidence.
+- Commitment-ledger sequence gaps and orphan AP realisation evidence are rejected. Framework acceptance covers statement control totals, comparative mapping, IFRS 18 expense analysis, IPSAS external assistance and SME transition elections.
+- Passing automated acceptance does not constitute independent accounting certification. Remaining specialised framework coverage, authoritative disclosure review and source-to-ledger lifecycle scenarios remain tracked separately. No merge or production deployment is implied.
+
+
+## Reporting & BI continuation — management analytics controls (19 December 2026)
+
+Management performance reporting now preserves every calendar month in the selected period, including zero-activity months; reports net margin and comparative percentage movement; and excludes year-end transfers. Journal and GL-account company scope is enforced in performance and dimension drill-down queries. Dimension analytics also rejects authenticated-company mismatches. PostgreSQL tests cover the new positive and negative cases, and the reporting UI surfaces the new KPIs. Exact-head CI remains the acceptance gate. The wider Reporting & BI workstream remains partial: framework disclosure completeness, full source-to-ledger lifecycle reconciliation, consolidated-note/presentation coverage, broader budget/forecast integration, and independent accounting and release evidence remain outstanding.
+
+
+## Reporting & BI management scenario isolation — 19 December 2026
+
+- Enforced authenticated legal-company scope inside `ManagementScenarioAnalysisService`, rather than relying only on controller-supplied company context.
+- Added PostgreSQL negative acceptance for requesting a different legal company in the same tenant.
+- Verification remains pending on the exact current PR #141 head. Do not mark this increment accepted until backend/PostgreSQL and the complete applicable pipeline pass.
+
+
+## Grant periodised budget/actual reconciliation — 19 December 2026
+
+- Excluded year-end transfer journals from the selected-period grant actual calculation.
+- Added a PostgreSQL regression with an in-period, grant-tagged year-end transfer to prove it does not inflate grant programme expenditure.
+- Awaiting exact-head backend/PostgreSQL and full applicable pipeline verification.
+
+
+## Tax subledger reversal as-of treatment — 19 December 2026
+
+- Corrected tax bridge component eligibility to apply posted invoice reversals by their effective journal date, not merely by the source journal's current `Reversed` status.
+- Added PostgreSQL acceptance for a VAT-bearing AR invoice reversal, zero net tax subledger/GL balance at the reversal date, and preservation of the pre-reversal as-of balance.
+- Pending exact-head CI verification.
+
+
+## Reporting & BI multi-workstream increment — 19 December 2026
+
+- Framework disclosures: explicit framework-specific group checklist schedules added for IFRS, IFRS for SMEs, US GAAP and accrual IPSAS; cross-framework treatment-code and not-yet-effective policy negative tests added. Applicability still requires the legal entity's approved framework profile and materiality assessment.
+- Payroll bridge: exact original/reversal journal matching added, with reversal-date-aware as-of statutory liability reconstruction and PostgreSQL acceptance for pre/post reversal periods.
+- Management analytics: integrated dashboard API added for comparative ledger performance, operational KPIs, data coverage, scenario analysis, optional approved public-sector budget and dimension drill-through.
+- Project/WIP, grant and public-sector bridges already contain source-link, exact payroll allocation, WIP exception, grant reversal and commitment-ledger sequence controls; these remain subject to exact-head regression verification.
+- Consolidation retains translation and intercompany elimination exception controls; group qualitative disclosure completeness now surfaces framework-specific applicability rather than hiding it under generic notes.
+- Final acceptance remains pending: exact-head CI, migration drift/clean install/hardening, browser acceptance, tenant/permission isolation, recovery evidence and independent accounting review.
+## Reporting & BI cross-workstream remediation — 19 December 2026
+
+PR #141 received a combined source-evidence and acceptance remediation batch:
+
+- AP VAT/WHT period fixture now carries the exact posted AP journal reference and balanced journal lines.
+- Tax orphan-component acceptance now verifies the database rejects a source component that does not reference a same-company posted invoice journal.
+- Payroll statutory tests now seed and validate the frozen payroll-run population, period/currency, statutory totals, YTD totals and separate ZIMRA/NSSA submission/acknowledgement evidence; zero-liability filing is included.
+- Project GL comparison fixture now represents a completed project with a defined end date.
+- Public-sector dimensional actuals validate company-owned dimensions, exclude incomplete cost-centre allocation from comparable lines and resolve fiscal-year settings explicitly. IPSAS 24 missing-dimension messages are explicit.
+
+Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c2 passed frontend and migration jobs but failed backend with 956/963 tests. All seven reported failure areas have been addressed in later branch commits; that historical run does not verify those corrections. The Reporting & BI branch has been added to the workflow push trigger. Exact-head workflow verification is still pending; no release status is upgraded by these code changes alone.
+
+
+## Reporting & BI continuation — 19 December 2026
+
+- Group consolidation: posted revenue/expense journal lines mapped to cost centres without a valid same-company operating segment now create an explicit note-translation exception rather than being omitted. A balanced-journal PostgreSQL regression was added.
+- Management analytics: the three-month monthly-actuals series now includes zero-activity months, preserving continuity for trend analysis. PostgreSQL acceptance checks the zero month and scenario outputs.
+- The final current-head workflow is queued. These changes remain pending exact-head backend/PostgreSQL, migration/hardening and frontend/browser verification; no readiness status is upgraded until all jobs pass.
+
+
+### Reporting & BI — group note aggregation (19 December 2026)
+- Implemented a presentation-level aggregation of translated group note amounts by schedule and disclosure caption, retaining company-level translated evidence and exposing contributing-entity count.
+- Added PostgreSQL assertions for group PPE movement totals and retained source detail.
+- Pending exact-head CI; not accepted until backend/PostgreSQL, migrations/hardening, frontend and browser checks pass on the final PR #141 head.
+
+
+### Reporting & BI engineering continuation — 19 December 2026
+- Source-to-ledger: added exact original project labour allocation reversal lifecycle validation and PostgreSQL acceptance. Exact reversals are accepted only when the complete journal is reversed line-for-line; partial, duplicate or mismatched reversals remain blocking.
+- Consolidation: added group presentation totals for translated note schedules/captions without discarding entity-level source/rate evidence; added PPE note assertions.
+- Management analytics: added posted-GL actual account breakdown with journal/line counts and assertions that the breakdown ties to scenario baseline totals and excludes balance-sheet accounts.
+- All new tests await a fresh exact-head PR #141 workflow. Do not mark these increments complete or mergeable until backend/PostgreSQL, migrations/hardening, frontend and browser jobs pass.
+
+
+### Reporting & BI — additional source and analytics controls (19 December 2026)
+- Payroll statutory source reversals now require exact line-by-line reversal matching; a balanced but currency-mismatched reversal is a negative PostgreSQL acceptance case.
+- Project labour source reversals now have a negative PostgreSQL acceptance case for changed source currency.
+- Management analytics now exposes monthly account-level actuals and acceptance ties each month to the monthly revenue/expense series while excluding non-P&L accounts.
+- Exact-head verification for these new changes is pending. Source bridges, consolidation, analytics and final release evidence remain active.
+
+
+### Reporting & BI cross-entity acceptance — 19 December 2026
+- Consolidated PPE additions now test cross-entity aggregation by disclosure caption, including total and contributing entity count while retaining source-level translated movements.
+- Added negative exact-reversal acceptance for project labour and payroll statutory bridges; added monthly account drilldown reconciliation in management analytics.
+- Exact-head CI is pending. Do not close the workstream or merge until all backend/PostgreSQL, migration/hardening, frontend and browser checks pass.
+
+
+### Management analytics source traceability — 19 December 2026
+- Added distinct source journal IDs to aggregate and monthly account actuals, preserving drill-through provenance alongside amount, journal count and line count.
+- Acceptance asserts source IDs are non-empty, distinct and consistent with journal counts.
+- Await exact-head backend/PostgreSQL, migration/hardening, frontend and browser verification. This does not close approved-budget/forecast integration or the remaining subledger bridges.
+
+
+### AP/AR effective reversal-date bridge — implementation; exact-head verification pending — 19 December 2026
+- Reconciliation now evaluates invoice and settlement reversal eligibility using the compensating journal's effective date, preserving pre-reversal historical balances and restoring outstanding balances after reversal.
+- Added PostgreSQL acceptance for AP payments and AR receipts with reversals after the earlier as-of date, asserting both periods tie to GL.
+- Keep AP/AR bridge partial until exact-head tests pass and remaining credit-note, FX and allocation-evidence scenarios are accepted.
+
+
+### AP/AR lifecycle timing and management drill-through provenance — implementation; verification pending — 19 December 2026
+- Added AP/AR as-of acceptance for both source-invoice reversals and settlement reversals, validating pre- and post-effective-date subledger-to-GL balances.
+- Added exact source journal IDs to each monthly dimensional drill-down aggregate and assertions for segment/project drill-through.
+- Management account actuals also carry source journal IDs at aggregate and monthly levels. All of these additions remain unaccepted until exact-head backend/PostgreSQL, migration/hardening, frontend and browser jobs complete successfully.
+
+
+### Consolidated intercompany note provenance — implementation; verification pending — 19 December 2026
+- Group note disclosures now include source/mirror journal IDs and expected-company evidence statuses. Invalid or missing journal links become blocking note exceptions.
+- Added PostgreSQL acceptance for a matched source/mirror transaction. Await exact-head backend/PostgreSQL, migration/hardening and frontend/browser verification.
+
+
+### Unified management dashboard budget scopes — implementation; positive data acceptance pending — 19 December 2026
+- Removed the artificial one-scope-only restriction. Public-sector, grant and project approved budgets can be requested together but remain independent report objects and are never summed across unlike scopes.
+- Added authenticated API validation coverage proving multiple selectors are accepted; the current fixture deliberately exercises invalid IDs and confirms service-level conflict rather than request rejection. Add a positive multi-scope fixture with valid approved budgets before marking this complete.
+
+### Reporting engineering continuation — 19 December 2026
+- AP/AR reconciliation now applies effective reversal dates to invoice, settlement and AR credit-note populations; added PostgreSQL before/after settlement reversal acceptance. The fixture was corrected after a test failure caused by querying unsaved seed entities.
+- Group segment note extraction now surfaces unassigned and cross-company cost-centre lines as exceptions instead of silently dropping them.
+- Management actuals now expose journal-source amounts and counts at account and monthly levels, with reconciliation assertions against the account totals.
+- Exact-head verification remains required. Previous backend run failed one new fixture test (986 passed); frontend and migration jobs passed on that earlier head. No merge or deployment authorized by this evidence. Framework disclosure completeness, remaining bridge evidence, consolidated policy and approved-budget integration remain open.
+
+
+### Exact-head verification — 19 December 2026
+- Head `5625bafeb84ccc16aa797d034c5d6466c7cbd9c5`: push run [#50529893611](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50529893611) completed successfully for backend/PostgreSQL, frontend and migrations/hardening. Backend: 989 passed, 0 failed, 0 skipped.
+- PR run [#50529897461](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50529897461): frontend and migrations passed; backend was still running at the time of this observation.
+- This verifies the specified commit only. This documentation update creates a new head requiring fresh exact-head verification. Remaining framework-specific accounting acceptance, source-to-ledger exceptions, budget/scenario dimensional integration and production gates remain open. No merge or deployment claimed.
+
+### Group accounting-policy consistency and disclosure evidence — implementation added; exact-head verification pending — 19 December 2026
+- Added group-level effective-policy comparison across a root company and its active subsidiaries for a selected framework, jurisdiction and reporting date.
+- Missing policies and semantic differences across recognition, measurement, presentation, disclosure templates, standard editions, local overrides and executable treatment parameters are surfaced per topic.
+- Added authenticated group reporting endpoint requiring `group.consolidation.read`; PostgreSQL service and API tests cover divergent and missing subsidiary policies plus denial without group permission.
+- Disclosure evidence now rejects empty, null and blank schedules rather than accepting any non-empty JSON object.
+- Still open: cross-jurisdiction group policy evaluation, explicit approval and rationale workflow for accepted policy differences, complete framework disclosure treatment, independent accounting validation, and exact-head CI.
+
+### Framework disclosure field contracts and group policy workspace — implementation added; exact-head verification pending — 19 December 2026
+- Statement-pack policy templates can declare required schedule fields by disclosure code. The engine validates the field map and rejects missing, blank, null or empty required schedule values; positive and negative acceptance was added.
+- Group policy consistency is exposed in the Group workspace, using the authenticated API to compare parent/subsidiary effective policies. Missing policies and semantic divergence remain explicit.
+- Browser acceptance covers the policy workspace; API acceptance covers group permission denial and missing subsidiary policy configuration.
+- Still open: cross-jurisdiction group policy comparison, governed approval of accepted group policy differences, complete topic-specific disclosure derivation from source systems, all framework-specific schedules, independent accounting review and exact-head CI.
+
+
+### Group statement-pack framework-policy integration and broader acceptance — implementation added; exact-head CI pending — 20 December 2026
+- Group statement-pack GET, seal, PDF and XLSX paths now accept framework/jurisdiction context and embed the effective policy-consistency report across the root and subsidiaries. Missing/divergent policy configuration remains a pack completion limitation. The Group workspace passes available context and displays topic-level attention status.
+- Framework statement/disclosure template code arrays now fail closed for empty, blank or non-string entries. Added positive/negative unit acceptance.
+- Corrected the consolidated comparative net-profit movement fixture to use signed current-minus-comparative movement. Expanded management scenario PostgreSQL fixture to verify draft, year-end, out-of-period and cross-company journals are excluded.
+- Tax reconciliation credit-note VAT lifecycle acceptance covers exact source journals, manual-offset exceptions, exact reversal evidence and historical as-of behavior.
+- Exact-head backend/PostgreSQL, frontend/browser and migration/hardening CI is pending. Remaining: cross-jurisdiction policy harmonisation and exception approval, source-derived framework disclosure schedules, approved-budget-integrated dimensional scenario projections, and independent accounting review.
+
+
+### Reporting & BI follow-on engineering — 20 December 2026
+- Framework disclosure template validation now rejects non-string field definitions and duplicate required statement/disclosure codes as explicit acceptance exceptions; malformed JSON structures no longer escape as runtime parsing errors.
+- Group disclosure applicability is filtered by the selected framework (IFRS, IFRS for SMEs, US GAAP, IPSAS accrual or IPSAS cash basis), while generic entity/group disclosures remain. PostgreSQL API acceptance now exercises the framework-specific sets across all four framework families and both IPSAS bases.
+- Verification remains pending for the latest branch head. These additions do not close framework source-derived disclosure schedules, cross-jurisdiction accounting-policy governance, source-to-ledger lifecycle acceptance, or approved-budget-constrained scenario planning.
+
+### Cross-jurisdiction group policy governance and source-derived framework disclosure — implementation added; exact-head CI pending — 20 December 2026
+- Group policy comparison now reads each legal entity's verified jurisdiction/framework profile. Non-applicable framework topics no longer appear as missing policies, but they are not counted as cross-framework alignment. Shared topics across frameworks are marked non-equivalent pending group-accountant assessment; framework-exclusive topics are separately identified.
+- PostgreSQL acceptance covers a Zimbabwe IFRS parent and US GAAP subsidiary, with both a shared revenue policy and an IFRS-only transition requirement. Authenticated group-pack acceptance checks the framework-specific entity disclosure set and explicit policy comparison boundary.
+- Financial-instrument risk disclosure evidence now reports the actual number of AR/AP ageing rows while explicitly refusing to treat ageing as ECL, classification, maturity or market-risk completeness. Lease, income-tax and actuarial benefit disclosures identify their missing source schedules; focused regression tests were added.
+- Existing consolidation acceptance covers FX translation, reciprocal eliminations, duplicate journal ownership, unmatched/unlinked/orphan activity, cross-currency differences, reporting-window validation, NCI, CTA, equity and authenticated group statement-pack controls. Exceptions remain visible and block completion.
+- Exact-head run `50554006989` is pending on `23ede17380905a25158913c8de89f41c432d8f83`. Backend/PostgreSQL, migrations/hardening, frontend and browser results must all pass before these additions are marked verified.
+- Still open: maker-checker approval of accepted policy differences and remediation evidence; full source schedules and executable recognition/measurement/disclosure for leases, tax, actuarial benefits, ECL, fair value and other applicable topics; consolidated-note translation/aggregation and independent review; external statutory framework validation. No compliance certification or release claim is made.
+
+### Final review corrections before exact-head acceptance — 20 December 2026
+- Removed a duplicate US GAAP revenue/lease disclosure switch label found during source review; ASC 606/842 now uses its own explicit evidence status.
+- Added authenticated API assertions that cross-framework shared topics remain incomplete when entity policies are missing, cannot be reported consistent, and expose the non-equivalence comparison basis.
+- Added focused tests for actual AR/AP ageing row counts and explicit absence of linked lease, tax and actuarial schedules. These tests verify evidence boundaries, not statutory completeness.
+- The previous exact-head run references were superseded by subsequent test and source corrections. Final backend/PostgreSQL, migration/hardening, frontend and browser verification must run against the documentation-inclusive PR head; no pass is claimed before completion.
+
+### Verified jurisdiction-profile enforcement — implementation added; exact-head CI pending — 20 December 2026
+- Group policy governance and entity disclosure applicability now use only verified tenant-jurisdiction profiles. An unverified profile or conflicting multiple-primary profiles no longer selects an arbitrary country/framework or silently inherits the parent's context.
+- Legacy parent-context fallback is retained only for groups with no jurisdiction-profile rows at all. Once profiles exist, any unverified, ambiguous or missing company profile is a blocking configuration gap in both policy comparison and framework-specific disclosure applicability.
+- PostgreSQL acceptance now covers an unverified subsidiary profile and a second subsidiary with conflicting verified primary profiles; both must remain unresolved and block group policy configuration completeness.
+- The latest code/test additions supersede earlier pending-run references. Exact-head backend/PostgreSQL, migration/hardening, frontend and browser CI remains required before these controls are marked verified.
+
+## Group policy approval, source schedules and consolidation review — 20 December 2026
+
+- Added persisted group policy-difference cases with a maker-checker/remediation lifecycle: Draft, Reviewed, RemediationRequired, resubmission by the assigned remediation owner, independent re-review and approval. Resolution is blocked until the underlying effective entity policies are genuinely consistent; an approved difference remains visible and is never relabelled as equivalent.
+- Difference cases can only be opened for complete, comparable policy topics. Missing entity profiles and missing policies must be corrected first. Framework-exclusive topics remain explicitly not applicable to other frameworks and do not create artificial difference cases.
+- Group policy reports now include approved difference cases and ungoverned comparable topics. Technical group-pack readiness can proceed where every comparable difference has an approved assessment; policy configuration gaps and ungoverned differences still block the pack. The hash-chained Prepared/Reviewed/Approved/Published issuance lifecycle remains a separate independent review and approval gate.
+- Added executable source schedule calculations for probability-weighted IFRS 9 ECL provision matrices, lease-liability and right-of-use roll-forwards/maturity buckets, current/deferred tax and payable reconciliation by tax jurisdiction, defined-benefit obligation/plan-asset roll-forwards with actuary-certified sensitivities, and fair-value hierarchy/Level 3 roll-forwards.
+- IFRS 9 ECL is now linked to actual posted AR subledger ageing and an effective published IFRS policy with approved scenario parameters. Draft/cancelled invoices are excluded from both AR and AP ageing. Group notes translate the ECL allowance at the reporting-date closing rate, retain the entity calculation and rate evidence, and aggregate it separately in presentation currency.
+- Source register boundary remains explicit: no controlled lease-contract/payment register, current/deferred tax-return and temporary-difference register, certified actuarial valuation/plan-asset register, or instrument-level fair-value valuation register is currently linked to the notes source model. The calculation engines do not invent source evidence and these framework disclosures remain incomplete until the registers and reconciliations are connected.
+- IFRS 9 ECL is not reused for IFRS for SMEs, US GAAP or IPSAS. Each entity must use its own approved credit-loss model. Framework policy coverage still reports independent accounting validation as incomplete until a separate qualified review is evidenced.
+
+**Verification:** code/test head `fb79b943c556e6f70d91f3c0cc61ed28d6e33218`; push run `50555639955` is queued. Exact documentation-inclusive PR head and all backend/PostgreSQL, migration/hardening, frontend and browser results must be checked before acceptance. No framework compliance certification, merge or deployment is claimed.
+
+## Controlled schedule ledger reconciliation — 20 December 2026
+
+- Controlled source registers now carry explicit closing-balance account mappings. Group-note execution checks same-company account ownership and reconciles each schedule caption against posted GL balances through the reporting date before accepting evidence. Missing, overlapping, unmatched or mismatched mappings block acceptance.
+- Added unit coverage for debit/credit balances, mismatches, missing and overlapping mappings. These changes require exact-head CI and PostgreSQL integration acceptance; no successful run is claimed.
+- Remaining: prove ledger mappings against live PostgreSQL and tenant isolation, validate movement and elimination treatment, complete framework-specific disclosure acceptance and independent accounting review. Existing registers without mappings require reapproval before group acceptance.
+
+- Follow-up hardening: register creation now rejects a controlled schedule unless every computed closing caption has an explicit, non-overlapping ledger-account mapping. Current-tax payable closing is exposed by the tax engine and included in the group disclosure/ledger reconciliation; deferred-tax asset/liability captions remain separately mapped by jurisdiction and authority.
+- Acceptance fixtures for lease and credit-loss registers now provide explicit mappings. Exact-head CI and PostgreSQL verification remain outstanding; previously stored registers without mappings must be amended and independently reapproved.
+
+### Group controlled-source schedule dispatch correction — 20 December 2026
+- Corrected group-note execution to resolve the schedule basis by the persisted register kind (ECL, lease, income tax, employee benefits or fair value). Previously the group executor attempted to deserialize every register as ECL, which caused non-ECL registers to fail before ledger reconciliation and translation.
+- Extracted a single typed resolver and added regression coverage for all five register kinds plus rejection of unsupported kinds.
+- This closes the dispatch defect only. Exact-head backend/PostgreSQL, migration/hardening, frontend and browser verification remains required; source-register evidence, ledger mappings, FX and accounting validation are still separate acceptance gates.
+
+### Fair-value hierarchy asset/liability ledger separation — 20 December 2026
+- Fair-value measurements now classify liability positions separately from assets while preserving total Level 1/2/3 disclosure amounts.
+- Controlled-register creation and group-note reconciliation now require six explicit closing mappings (assets and liabilities at each hierarchy level), with asset debit-normal and liability credit-normal reconciliation handled independently.
+- Added schedule-engine and ledger-reconciliation regression cases containing both an asset and a liability in the same hierarchy level. Exact-head CI and PostgreSQL acceptance remain pending; the source valuation register, independent valuation review and framework-specific note approval remain release gates.
+
+### Group schedule movement-to-ledger and dated FX controls — 20 December 2026
+- Controlled lease, tax, actuarial-benefit and fair-value payloads now expose their non-zero opening balances and period movements as explicit schedule lines.
+- Register creation requires a one-to-one movement evidence record (amount, source reference and effective date) and a one-to-one GL mapping (company account IDs, normal balance and sign), with exact journal-line IDs for period movements and cumulative company-account balances for opening positions for every non-zero movement.
+- Group-note execution checks that movement mappings reference accounts owned by the same legal company, then reconciles opening balances to the pre-period posted/reversed ledger and movements to posted/reversed ledger activity within the reporting period.
+- Group translation applies an evidenced opening rate to opening balances and an evidenced transaction-date rate to each period movement. Missing rates, source references, mappings or GL matches block group-note completeness.
+- Added regression coverage for schedule movement extraction, FX evidence completeness, ledger mapping completeness, framework disclosure evidence and budget/forecast dimensional coverage. These tests have not yet been run on the exact PR head; PostgreSQL/browser execution and consolidation-level schedule elimination remain separate acceptance gates.
+### Cross-workstream accounting and consolidation hardening — 20 December 2026
+- Lease schedule mechanics now include the right-of-use asset foreign-currency movement, with a separately dated source-evidence item and exact posted journal-line mapping in group translation/reconciliation. This complements the existing liability FX movement; neither side is inferred from the other.
+- Fair-value Level 3 assets and liabilities now require separate roll-forwards when both populations exist. The engine blocks hierarchy completeness where Level 3 liabilities lack their own movement schedule, and group movement extraction preserves distinct liability movement captions.
+- Group IAS 7 cash elimination now verifies that the linked source and mirror journals belong to the intercompany transaction's declared FromCompanyId and ToCompanyId before eliminating either cash movement.
+- Actuarial sensitivity schedules reject duplicate assumption labels, preventing duplicate scenario rows from being accepted as distinct sensitivity evidence.
+- Regression coverage was added for each of these behaviours. These are code and test additions, not verified test outcomes; exact-head backend/PostgreSQL, browser, and independent accounting acceptance remain open.
+- Framework credit-loss treatment discovery now exposes the existing executable ECL/CECL/SME/IPSAS methods through the source-schedule engine's supported-treatment selector, rather than advertising only IFRS 9. The supported set remains explicit; IPSAS cash and unrelated topics are rejected.
+- Tax schedules now require source-linked deferred-tax temporary differences and jurisdiction/tax-authority/currency-specific roll-forwards for deferred tax assets and liabilities. Originations, reversals and FX movements are separately exposed to group movement FX evidence and exact GL-line mapping; closing DTA/DTL must reconcile to the measured temporary-difference population.
+- Additional fail-closed validation now rejects null lease, tax, actuarial and fair-value schedule sections as controlled validation errors. Framework credit-loss discovery also retains the existing IFRS provision-matrix treatment code while exposing the additional framework-specific methods.
+- IAS 7 cash elimination now applies counterparty ownership checks to both matched intercompany transactions and netting batches (payer/payee direction), and rejects same-company pseudo-intercompany pairs.
+
+### IFRS 9 provision-matrix isolation and policy-method matching — 20 December 2026
+- Group receivables ECL execution now selects only the explicit IFRS 9 provision-matrix policy treatment. General IFRS 9, CECL, IFRS for SMEs and IPSAS policies are not passed through the ageing-band matrix.
+- Policy scenario parameters are validated only for the provision-matrix treatment; generic framework credit-loss methods retain their own approved method parameter checks.
+- The generic controlled credit-loss register rejects provision-matrix policy codes and requires an exact policy-treatment-to-register-method match. This avoids representing precomputed lifetime-loss inputs as an executed provision matrix.
+- Focused tests were added for supported treatment separation and mismatched method rejection. The latest code head still requires a fresh exact-head CI run; no test-pass claim is made.
+
+### Controlled schedule evidence linkage — 20 December 2026
+- ECL, actuarial and fair-value schedule evidence references are now checked against the controlled source register's evidence allow-list, rather than accepting any non-empty reference string.
+- Added negative acceptance cases for unlinked evidence references. The new code is committed but still requires exact-head backend, PostgreSQL, migration and browser verification.
+
+### Group policy-difference closure concurrency — 20 December 2026
+- Case resolution now rechecks the underlying group policy-consistency report after acquiring the case transaction lock and immediately before persisting closure. This closes the prior time-of-check/time-of-use window where entity policies could change after the preflight check but before the case was marked Resolved.
+- Exact-head backend/PostgreSQL and policy-governance acceptance remain pending.
+
+- Policy-difference closure now acquires the same per-company advisory locks used by policy transitions, in deterministic company order, before re-reading group consistency. It rejects closure if the compared entity population changed while the case was being resolved.

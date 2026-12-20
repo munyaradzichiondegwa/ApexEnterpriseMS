@@ -645,6 +645,7 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<Employee>().HasIndex(e => new { e.CompanyId, e.EmployeeNo }).IsUnique();
             modelBuilder.Entity<ArInvoice>().HasIndex(i => new { i.CompanyId, i.InvoiceNo }).IsUnique();
             modelBuilder.Entity<ApInvoice>().HasIndex(i => new { i.CompanyId, i.InvoiceNo }).IsUnique();
+            modelBuilder.Entity<ApInvoice>().HasIndex(i => i.ReversalJournalEntryId).IsUnique();
             modelBuilder.Entity<JournalEntry>().HasIndex(j => new { j.CompanyId, j.EntryNo }).IsUnique();
 
             // ---- Integrity safeguards (repository audit findings 4, 5, 8; design doc "essential database safeguards") ----
@@ -734,7 +735,7 @@ namespace ApexERP.Infrastructure.Data
             });
             modelBuilder.Entity<CommitmentLedgerEntry>().ToTable(t =>
             {
-                t.HasCheckConstraint("CK_CommitmentLedgerEntry_Amounts", "\"RealisedAmountDelta\" >= 0 AND \"OutstandingAmount\" >= 0");
+                t.HasCheckConstraint("CK_CommitmentLedgerEntry_Amounts", "\"OutstandingAmount\" >= 0");
             });
             modelBuilder.Entity<CommitmentLedgerEntry>()
                 .HasIndex(x => new { x.CompanyId, x.CommitmentId, x.Sequence }).IsUnique()
@@ -748,6 +749,11 @@ namespace ApexERP.Infrastructure.Data
                     "\"Debit\" >= 0 AND \"Credit\" >= 0 AND NOT (\"Debit\" > 0 AND \"Credit\" > 0)");
                 t.HasCheckConstraint("CK_JournalLines_ExchangeRate", "\"ExchangeRate\" > 0");
             });
+            modelBuilder.Entity<JournalLine>().HasIndex(x => x.ProjectId)
+                .HasDatabaseName("IX_JournalLines_ProjectId");
+            modelBuilder.Entity<JournalLine>().HasOne<Project>().WithMany()
+                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_JournalLines_Projects_ProjectId");
 
             // ---- Relationships (delete behaviour Restrict to protect financial history) ----
             modelBuilder.Entity<PublicSectorCashSourceReconciliationLine>().ToTable(t =>
@@ -804,6 +810,9 @@ namespace ApexERP.Infrastructure.Data
                 .WithOne()
                 .HasForeignKey(l => l.ApInvoiceId)
                 .OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<ApInvoice>().HasOne<Project>().WithMany()
+                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_ApInvoices_Projects_ProjectId");
 
             modelBuilder.Entity<BomHeader>()
                 .HasMany(b => b.Lines)
@@ -818,6 +827,9 @@ namespace ApexERP.Infrastructure.Data
                 .WithOne()
                 .HasForeignKey(l => l.PurchaseOrderId)
                 .OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<PurchaseOrder>().HasOne<Project>().WithMany()
+                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_PurchaseOrders_Projects_ProjectId");
 
             modelBuilder.Entity<SalesOrder>()
                 .HasMany(o => o.Lines)
@@ -832,12 +844,30 @@ namespace ApexERP.Infrastructure.Data
                 .WithOne()
                 .HasForeignKey(l => l.PayrollRunId)
                 .OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<PayrollLine>().HasIndex(x => x.CostCentreId);
+            modelBuilder.Entity<PayrollLine>().HasIndex(x => x.FundCentreId);
+            modelBuilder.Entity<PayrollLine>().HasIndex(x => x.GrantId);
+            modelBuilder.Entity<PayrollLine>().HasOne<CostCentre>().WithMany()
+                .HasForeignKey(x => x.CostCentreId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<PayrollLine>().HasOne<FundCentre>().WithMany()
+                .HasForeignKey(x => x.FundCentreId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<PayrollLine>().HasOne<Grant>().WithMany()
+                .HasForeignKey(x => x.GrantId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<PayrollLine>().HasIndex(x => x.ProjectId);
+            modelBuilder.Entity<PayrollLine>().HasOne<Project>().WithMany()
+                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<Department>().HasIndex(x => x.ProjectId);
+            modelBuilder.Entity<Department>().HasOne<Project>().WithMany()
+                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
 
             modelBuilder.Entity<Project>()
                 .HasMany(p => p.Tasks)
                 .WithOne()
                 .HasForeignKey(t => t.ProjectId)
                 .OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<WorkOrder>().HasOne<Project>().WithMany()
+                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_WorkOrders_Projects_ProjectId");
 
             // ---- Global tenant-isolation query filters (mirrors PostgreSQL RLS) ----
             ApplyTenantFilter<OrganisationalBranch>(modelBuilder);
@@ -1043,6 +1073,17 @@ namespace ApexERP.Infrastructure.Data
 
             // Unique business keys for the new modules
             modelBuilder.Entity<FundCentre>().HasIndex(f => new { f.CompanyId, f.Code, f.FinancialYear }).IsUnique();
+            modelBuilder.Entity<GrantBudgetLine>()
+                .HasOne<CostCentre>()
+                .WithMany()
+                .HasForeignKey(x => x.CostCentreId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_GrantBudgetLines_CostCentres_CostCentreId");
+            modelBuilder.Entity<GrantBudgetLine>()
+                .HasIndex(x => new { x.GrantId, x.GlAccountId, x.CostCentreId, x.PeriodYear, x.PeriodMonth })
+                .IsUnique().AreNullsDistinct(false)
+                .HasDatabaseName("UX_GrantBudgetLines_DimensionPeriod");
+
             modelBuilder.Entity<PublicSectorBudgetAllocation>()
                 .HasIndex(a => new { a.CompanyId, a.FundCentreId, a.GlAccountId, a.CostCentreId, a.FinancialYear })
                 .IsUnique().HasFilter("\"CostCentreId\" IS NOT NULL")

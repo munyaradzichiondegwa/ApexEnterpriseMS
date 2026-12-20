@@ -73,55 +73,80 @@ namespace ApexERP.Application.Services
         public async Task<ArInvoice> ConvertToInvoiceAsync(Guid companyId, Guid salesOrderId, Guid incomeAccountId,
             Guid vatControlAccountId, CancellationToken ct = default)
         {
-            var order = await _db.SalesOrders.Include(o => o.Lines)
-                .FirstOrDefaultAsync(o => o.Id == salesOrderId && o.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Sales order not found.");
-            if (order.Status != SalesOrderStatus.Confirmed)
-                throw new InvalidOperationException("Only confirmed sales orders can be invoiced.");
-
-            var customer = await _db.Customers.FirstOrDefaultAsync(c => c.Id == order.CustomerId && c.CompanyId == companyId && c.IsActive, ct)
-                ?? throw new InvalidOperationException("The sales-order customer must remain active and belong to this company.");
-            var itemIds = order.Lines.Select(l => l.InventoryItemId).Distinct().ToList();
-            var items = await _db.InventoryItems.Where(i => itemIds.Contains(i.Id) && i.CompanyId == companyId && i.IsActive).ToListAsync(ct);
-            if (items.Count != itemIds.Count)
-                throw new InvalidOperationException("Every sales-order item must remain active and belong to this company before invoicing.");
-            var incomeAccountIds = items.Where(i => i.SalesAccountId.HasValue).Select(i => i.SalesAccountId!.Value).Append(incomeAccountId).Distinct().ToList();
-            var validIncomeAccounts = await _db.GlAccounts.Where(a => incomeAccountIds.Contains(a.Id) && a.CompanyId == companyId &&
-                a.IsActive && a.Type == GlAccountType.Income).Select(a => a.Id).ToListAsync(ct);
-            if (validIncomeAccounts.Count != incomeAccountIds.Count)
-                throw new InvalidOperationException("Sales income accounts must be active same-company Income accounts.");
-            var lineRequests = order.Lines.Select(l =>
+            return await _db.InTransactionAsync(async token =>
             {
-                var item = items.First(i => i.Id == l.InventoryItemId);
-                return new ArInvoiceLineRequest(item.Name, l.Quantity, l.UnitPrice, null, item.SalesAccountId ?? incomeAccountId);
-            });
+                // The order-state check, invoice creation and order transition form one atomic
+                // operation. Serialise retries across API instances so two concurrent requests
+                // cannot both convert the same confirmed order into separate AR invoices.
+                await _db.AcquireTransactionLockAsync(
+                    $"crm:sales-order-invoice:{companyId:N}:{salesOrderId:N}", token);
 
-            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct)
-                ?? throw new InvalidOperationException("Company not found.");
-            var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
-            var invoiceCurrency = customer.Currency.Trim().ToUpperInvariant();
-            var fxRate = 1m;
-            if (!string.Equals(invoiceCurrency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
-            {
-                var direct = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
-                    r.FromCurrency == invoiceCurrency && r.ToCurrency == functionalCurrency &&
-                    r.RateDate <= DateTime.UtcNow.Date && r.Rate > 0).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(ct);
-                if (direct != null) fxRate = direct.Rate;
-                else
+                var order = await _db.SalesOrders.Include(o => o.Lines)
+                    .FirstOrDefaultAsync(o => o.Id == salesOrderId && o.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Sales order not found.");
+
+                // A retry after a successful conversion is idempotent: return the same invoice
+                // rather than reporting a misleading failure or creating a duplicate receivable.
+                if (order.Status == SalesOrderStatus.Invoiced && order.ArInvoiceId.HasValue)
+                    return await _db.ArInvoices.FirstOrDefaultAsync(i =>
+                        i.Id == order.ArInvoiceId.Value && i.CompanyId == companyId, token)
+                        ?? throw new InvalidOperationException("The sales order is marked invoiced but its linked AR invoice is missing.");
+
+                if (order.Status != SalesOrderStatus.Confirmed)
+                    throw new InvalidOperationException("Only confirmed sales orders can be invoiced.");
+
+                var customer = await _db.Customers.FirstOrDefaultAsync(c =>
+                    c.Id == order.CustomerId && c.CompanyId == companyId && c.IsActive, token)
+                    ?? throw new InvalidOperationException("The sales-order customer must remain active and belong to this company.");
+                var itemIds = order.Lines.Select(l => l.InventoryItemId).Distinct().ToList();
+                var items = await _db.InventoryItems.Where(i =>
+                    itemIds.Contains(i.Id) && i.CompanyId == companyId && i.IsActive).ToListAsync(token);
+                if (items.Count != itemIds.Count)
+                    throw new InvalidOperationException("Every sales-order item must remain active and belong to this company before invoicing.");
+                var incomeAccountIds = items.Where(i => i.SalesAccountId.HasValue)
+                    .Select(i => i.SalesAccountId!.Value).Append(incomeAccountId).Distinct().ToList();
+                var validIncomeAccounts = await _db.GlAccounts.Where(a =>
+                    incomeAccountIds.Contains(a.Id) && a.CompanyId == companyId &&
+                    a.IsActive && a.Type == GlAccountType.Income).Select(a => a.Id).ToListAsync(token);
+                if (validIncomeAccounts.Count != incomeAccountIds.Count)
+                    throw new InvalidOperationException("Sales income accounts must be active same-company Income accounts.");
+                var lineRequests = order.Lines.Select(l =>
                 {
-                    var inverse = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
-                        r.FromCurrency == functionalCurrency && r.ToCurrency == invoiceCurrency &&
-                        r.RateDate <= DateTime.UtcNow.Date && r.Rate > 0).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(ct);
-                    if (inverse == null) throw new InvalidOperationException($"No exchange rate is configured from {invoiceCurrency} to {functionalCurrency} for the invoice date.");
-                    fxRate = 1m / inverse.Rate;
-                }
-            }
+                    var item = items.First(i => i.Id == l.InventoryItemId);
+                    return new ArInvoiceLineRequest(item.Name, l.Quantity, l.UnitPrice, null, item.SalesAccountId ?? incomeAccountId);
+                });
 
-            var invoice = await _ar.CreateInvoiceAsync(companyId, order.CustomerId, DateTime.UtcNow, invoiceCurrency, fxRate, lineRequests, vatControlAccountId, null, ct);
-            order.ArInvoiceId = invoice.Id;
-            order.Status = SalesOrderStatus.Invoiced;
-            await _db.SaveChangesAsync(ct);
-            return invoice;
+                var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, token)
+                    ?? throw new InvalidOperationException("Company not found.");
+                var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
+                var invoiceCurrency = customer.Currency.Trim().ToUpperInvariant();
+                var fxRate = 1m;
+                if (!string.Equals(invoiceCurrency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
+                {
+                    var direct = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
+                        r.FromCurrency == invoiceCurrency && r.ToCurrency == functionalCurrency &&
+                        r.RateDate <= order.OrderDate.Date && r.Rate > 0)
+                        .OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
+                    if (direct != null) fxRate = direct.Rate;
+                    else
+                    {
+                        var inverse = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
+                            r.FromCurrency == functionalCurrency && r.ToCurrency == invoiceCurrency &&
+                            r.RateDate <= order.OrderDate.Date && r.Rate > 0)
+                            .OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
+                        if (inverse == null)
+                            throw new InvalidOperationException($"No exchange rate is configured from {invoiceCurrency} to {functionalCurrency} for the invoice date.");
+                        fxRate = 1m / inverse.Rate;
+                    }
+                }
+
+                var invoice = await _ar.CreateInvoiceAsync(companyId, order.CustomerId, order.OrderDate,
+                    invoiceCurrency, fxRate, lineRequests, vatControlAccountId, null, token);
+                order.ArInvoiceId = invoice.Id;
+                order.Status = SalesOrderStatus.Invoiced;
+                await _db.SaveChangesAsync(token);
+                return invoice;
+            }, ct);
         }
     }
 
@@ -130,10 +155,18 @@ namespace ApexERP.Application.Services
     public class ProjectService
     {
         private readonly ApexErpDbContext _db;
+        private readonly GlPostingService? _gl;
 
+        // The one-argument constructor keeps read-only project reporting callers lightweight.
         public ProjectService(ApexErpDbContext db)
         {
             _db = db;
+        }
+
+        public ProjectService(ApexErpDbContext db, GlPostingService gl)
+        {
+            _db = db;
+            _gl = gl;
         }
 
         public async Task<Timesheet> SubmitTimesheetAsync(Guid companyId, Guid employeeId, Guid projectId, Guid? taskId,
@@ -184,6 +217,180 @@ namespace ApexERP.Application.Services
                 await _db.SaveChangesAsync(token);
                 return ts;
             }, ct);
+        }
+
+        /// <summary>
+        /// Reclassifies a specified portion of a posted payroll employee's gross salary cost to project WIP,
+        /// using an independently approved timesheet as evidence. The source payroll expense is credited and
+        /// project WIP is debited in the payroll currency/rate. A stable timesheet reference plus a transaction
+        /// lock makes retries idempotent; the employee's period gross pay is the hard allocation ceiling.
+        /// </summary>
+        public Task<JournalEntry> AllocateApprovedTimesheetLabourAsync(Guid companyId, Guid timesheetId,
+            Guid payrollRunId, decimal costAmount, Guid actorId, CancellationToken ct = default)
+        {
+            if (costAmount <= 0m || actorId == Guid.Empty)
+                throw new InvalidOperationException("A positive labour cost and authenticated allocating user are required.");
+            if (_gl == null)
+                throw new InvalidOperationException("GL posting is unavailable for project labour allocation.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"project:timesheet-labour:{companyId:N}:{timesheetId:N}", token);
+                var timesheet = await _db.Timesheets.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == timesheetId, token)
+                    ?? throw new InvalidOperationException("Timesheet not found in this company.");
+                if (!timesheet.IsApproved || !timesheet.ApprovedBy.HasValue)
+                    throw new InvalidOperationException("Only independently approved timesheets can be allocated to payroll labour cost.");
+                if (timesheet.CreatedBy == actorId || timesheet.ApprovedBy == actorId)
+                    throw new InvalidOperationException("The timesheet preparer and approver cannot allocate its payroll cost.");
+
+                var run = await _db.PayrollRuns.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == payrollRunId, token)
+                    ?? throw new InvalidOperationException("Payroll run not found in this company.");
+                if (run.Status != PayrollRunStatus.Posted || !run.JournalEntryId.HasValue)
+                    throw new InvalidOperationException("Project labour can only be allocated from a posted payroll run.");
+                if (timesheet.Date.Year != run.PeriodYear || timesheet.Date.Month != run.PeriodMonth)
+                    throw new InvalidOperationException("The approved timesheet date must fall within the selected payroll period.");
+                var payrollLine = run.Lines.SingleOrDefault(x => x.EmployeeId == timesheet.EmployeeId)
+                    ?? throw new InvalidOperationException("The posted payroll run has no unique line for the timesheet employee.");
+
+                // Different approved timesheets for the same employee can be allocated concurrently.
+                // Serialise the period-level ceiling check across all of them, not only retries of
+                // the same timesheet, so concurrent allocations cannot overdraw payroll cost.
+                await _db.AcquireTransactionLockAsync(
+                    $"project:payroll-labour:{companyId:N}:{payrollRunId:N}:{timesheet.EmployeeId:N}", token);
+
+                var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == timesheet.ProjectId, token)
+                    ?? throw new InvalidOperationException("The timesheet project does not belong to this company.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active) ||
+                    timesheet.Date.Date < project.StartDate.Date ||
+                    (project.EndDate.HasValue && timesheet.Date.Date > project.EndDate.Value.Date))
+                    throw new InvalidOperationException("The timesheet project must be active for the approved work date.");
+                if (payrollLine.ProjectId == project.Id)
+                    throw new InvalidOperationException("This payroll line is already attributed directly to the timesheet project; a second allocation would double-count its cost.");
+                if (project.GrantId.HasValue && !await _db.Grants.AnyAsync(x =>
+                    x.CompanyId == companyId && x.Id == project.GrantId.Value && x.Status == GrantStatus.Active, token))
+                    throw new InvalidOperationException("The project grant must remain active before labour can be allocated.");
+
+                var reference = $"PROJECT-LABOUR-{timesheet.Id:N}";
+                var priorAllocationsForTimesheet = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && x.Reference == reference && x.ReversalOfId == null)
+                    .Select(x => new { x.Id, x.Status }).ToListAsync(token);
+                if (priorAllocationsForTimesheet.Any(x => x.Status != JournalStatus.Reversed))
+                    throw new InvalidOperationException("This timesheet already has an active project labour allocation journal. Reverse it through the controlled GL reversal workflow before any correction.");
+                var reversedAllocationIds = priorAllocationsForTimesheet
+                    .Where(x => x.Status == JournalStatus.Reversed).Select(x => x.Id).ToArray();
+                if (reversedAllocationIds.Length > 0)
+                {
+                    var verifiedReversalIds = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                            reversedAllocationIds.Contains(x.ReversalOfId.Value) && x.Status == JournalStatus.Posted)
+                        .Select(x => x.ReversalOfId!.Value).Distinct().ToListAsync(token);
+                    if (verifiedReversalIds.Count != reversedAllocationIds.Length)
+                        throw new InvalidOperationException("A prior project labour allocation is marked reversed without a current posted reversal journal; correction is blocked.");
+                }
+
+                var payrollJournal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == run.JournalEntryId.Value &&
+                    x.Source == JournalSource.Payroll && x.Status == JournalStatus.Posted, token)
+                    ?? throw new InvalidOperationException("The payroll run's linked posted payroll journal is missing or invalid.");
+                var salaryExpenseLines = payrollJournal.Lines.Where(x =>
+                    x.Narrative == "Gross salaries expense" && x.Debit > 0m).ToList();
+                var salaryAccountIds = salaryExpenseLines.Select(x => x.GlAccountId).Distinct().ToList();
+                var salaryRates = salaryExpenseLines.Select(x => x.ExchangeRate).Distinct().ToList();
+                if (salaryAccountIds.Count != 1 || salaryRates.Count != 1 ||
+                    salaryExpenseLines.Any(x => !string.Equals(x.Currency, run.Currency, StringComparison.OrdinalIgnoreCase)) ||
+                    salaryExpenseLines.Sum(x => x.Debit) != run.Lines.Sum(x => x.GrossPay))
+                    throw new InvalidOperationException("The payroll journal gross-salary expense does not reconcile to the posted payroll run or has inconsistent account/currency/rate provenance.");
+                var salaryExpenseAccountId = salaryAccountIds[0];
+                if (!await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId && x.Id == salaryExpenseAccountId &&
+                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Expense, token))
+                    throw new InvalidOperationException("The posted payroll salary expense account is no longer active and postable.");
+
+                const string employerExpenseNarrative = "NSSA employer contribution expense";
+                var employerExpenseLines = payrollJournal.Lines.Where(x =>
+                    x.Narrative == employerExpenseNarrative && x.Debit > 0m).ToList();
+                var employerContributionTotal = run.Lines.Sum(x => x.NssaEmployer);
+                Guid? employerExpenseAccountId = null;
+                if (employerContributionTotal > 0m)
+                {
+                    var employerAccountIds = employerExpenseLines.Select(x => x.GlAccountId).Distinct().ToList();
+                    var employerRates = employerExpenseLines.Select(x => x.ExchangeRate).Distinct().ToList();
+                    if (employerAccountIds.Count != 1 || employerRates.Count != 1 ||
+                        employerRates[0] != salaryRates[0] ||
+                        employerExpenseLines.Any(x => !string.Equals(x.Currency, run.Currency, StringComparison.OrdinalIgnoreCase)) ||
+                        employerExpenseLines.Sum(x => x.Debit) != employerContributionTotal)
+                        throw new InvalidOperationException("The payroll journal employer NSSA expense does not reconcile to the posted payroll run or has inconsistent account/currency/rate provenance.");
+                    employerExpenseAccountId = employerAccountIds[0];
+                    if (!await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId && x.Id == employerExpenseAccountId.Value &&
+                        x.IsActive && x.IsPostable && x.Type == GlAccountType.Expense, token))
+                        throw new InvalidOperationException("The posted employer NSSA expense account is no longer active and postable.");
+                }
+
+                var periodStart = new DateTime(run.PeriodYear, run.PeriodMonth, 1);
+                var periodEnd = periodStart.AddMonths(1);
+                var periodTimesheetIds = await _db.Timesheets.Where(x => x.CompanyId == companyId &&
+                    x.EmployeeId == timesheet.EmployeeId && x.IsApproved &&
+                    x.Date >= periodStart && x.Date < periodEnd).Select(x => x.Id).ToListAsync(token);
+                var allocationReferences = periodTimesheetIds.Select(x => $"PROJECT-LABOUR-{x:N}").ToList();
+                var priorAllocations = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                    x.CompanyId == companyId && x.Status == JournalStatus.Posted && x.ReversalOfId == null &&
+                    allocationReferences.Contains(x.Reference!)).ToListAsync(token);
+                var alreadyAllocated = priorAllocations.SelectMany(x => x.Lines).Where(x =>
+                    x.Narrative == "Project labour allocation - salary reclassification" ||
+                    x.Narrative == "Project labour allocation - employer contribution reclassification")
+                    .Sum(x => x.Credit);
+                var employeeLabourCost = payrollLine.GrossPay + payrollLine.NssaEmployer;
+                var remainingLabourCost = employeeLabourCost - alreadyAllocated;
+                if (costAmount > remainingLabourCost)
+                    throw new InvalidOperationException($"The requested project labour allocation exceeds the employee's unallocated gross salary plus employer NSSA cost. Remaining: {remainingLabourCost:0.######} {run.Currency}.");
+                var salaryAllocation = employeeLabourCost == 0m ? 0m :
+                    Math.Round(costAmount * payrollLine.GrossPay / employeeLabourCost, 6, MidpointRounding.AwayFromZero);
+                var employerAllocation = costAmount - salaryAllocation;
+
+                var setting = await _db.CompanySettings.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Key == "inventory.accounting.wipAccountId", token);
+                if (setting == null || !Guid.TryParse(setting.Value, out var wipAccountId) ||
+                    !await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId && x.Id == wipAccountId &&
+                        x.IsActive && x.IsPostable && x.Type == GlAccountType.Asset, token))
+                    throw new InvalidOperationException("Configure an active, postable WIP asset account before allocating project labour.");
+
+                var costCentreId = project.CostCentreId ?? payrollLine.CostCentreId;
+                var journal = await _gl.PostAsync(companyId, timesheet.Date, JournalSource.Payroll,
+                    $"Project labour allocation: {project.ProjectNo} / {timesheet.EmployeeId:D}", reference,
+                    new[]
+                    {
+                        new GlLineRequest(wipAccountId, costAmount, 0m, run.Currency, salaryRates[0],
+                            costCentreId, "Capitalise approved project timesheet labour into WIP",
+                            payrollLine.FundCentreId, project.GrantId, ProjectId: project.Id),
+                        new GlLineRequest(salaryExpenseAccountId, 0m, salaryAllocation, run.Currency, salaryRates[0],
+                            payrollLine.CostCentreId, "Project labour allocation - salary reclassification",
+                            payrollLine.FundCentreId, payrollLine.GrantId, ProjectId: payrollLine.ProjectId)
+                    }.Concat(employerAllocation > 0m && employerExpenseAccountId.HasValue
+                        ? new[]
+                        {
+                            new GlLineRequest(employerExpenseAccountId.Value, 0m, employerAllocation, run.Currency,
+                                salaryRates[0], payrollLine.CostCentreId,
+                                "Project labour allocation - employer contribution reclassification",
+                                payrollLine.FundCentreId, payrollLine.GrantId, ProjectId: payrollLine.ProjectId)
+                        }
+                        : Array.Empty<GlLineRequest>()), token, actorId);
+
+                _auditProjectAllocation(companyId, actorId, timesheet, payrollRunId, project.Id, costAmount, run.Currency, journal.Id);
+                await _db.SaveChangesAsync(token);
+                return journal;
+            }, ct);
+        }
+
+        private void _auditProjectAllocation(Guid companyId, Guid actorId, Timesheet timesheet,
+            Guid payrollRunId, Guid projectId, decimal amount, string currency, Guid journalId)
+        {
+            // The journal itself is the immutable accounting evidence; the audit row binds it to its source timesheet.
+            var audit = new AuditService(_db);
+            audit.Record(companyId, actorId, "Project.TimesheetLabourAllocated", "Projects", nameof(Timesheet),
+                timesheet.Id, before: new { labourAllocationJournalId = (Guid?)null },
+                after: new { payrollRunId, projectId, amount, currency, journalId });
         }
 
         /// <summary>Budget vs actual: sums approved timesheet hours multiplied by bill rate against the project budget.</summary>

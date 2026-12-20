@@ -135,6 +135,11 @@ namespace ApexERP.Domain.Entities
         public decimal Outstanding { get; set; }
         public InvoiceStatus Status { get; set; } = InvoiceStatus.Draft;
         public Guid? JournalEntryId { get; set; }
+        /// <summary>Compensating journal for a controlled AP invoice reversal; original journal remains linked.</summary>
+        public Guid? ReversalJournalEntryId { get; set; }
+        public DateTime? ReversedAtUtc { get; set; }
+        public Guid? ReversedBy { get; set; }
+        public string? ReversalReason { get; set; }
         /// <summary>Exact VAT input control account used when the posted invoice journal was created.</summary>
         public Guid? VatInputAccountId { get; set; }
         /// <summary>Exact WHT payable control account used when the posted invoice journal was created.</summary>
@@ -148,6 +153,8 @@ namespace ApexERP.Domain.Entities
         /// <summary>Grants & NGO (Module 15): tags this expenditure to a specific grant for
         /// budget-vs-actual and indirect cost recovery.</summary>
         public Guid? GrantId { get; set; }
+        /// <summary>Project dimension inherited from the linked purchase order for project cost reconciliation.</summary>
+        public Guid? ProjectId { get; set; }
         /// <summary>True if this invoice originated as a mirror posting from another group entity's AR invoice.</summary>
         public bool IsIntercompanyMirror { get; set; }
 

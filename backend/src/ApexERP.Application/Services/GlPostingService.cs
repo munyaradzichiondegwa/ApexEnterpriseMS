@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace ApexERP.Application.Services
 {
     public record GlLineRequest(Guid GlAccountId, decimal Debit, decimal Credit, string Currency,
-        decimal ExchangeRate, Guid? CostCentreId = null, string? Narrative = null, Guid? FundCentreId = null, Guid? GrantId = null, Guid? TaxCodeId = null);
+        decimal ExchangeRate, Guid? CostCentreId = null, string? Narrative = null, Guid? FundCentreId = null, Guid? GrantId = null, Guid? TaxCodeId = null, Guid? ProjectId = null);
 
     /// <summary>Settings for the manual-journal controls (bound from configuration "Controls:JournalApproval").</summary>
     public sealed class JournalControlOptions
@@ -84,6 +84,26 @@ namespace ApexERP.Application.Services
             await EnsureFiscalYearOpenForPostingAsync(companyId, entryDate, source, reference, ct);
             if (reversalOfId == null) lines = await ApplyFxControlsAsync(companyId, entryDate, lines, ct);
             var validated = JournalValidator.ValidateLines(lines, allowZeroLines: true);
+            var projectLines = validated.Where(x => x.Source.ProjectId.HasValue).ToList();
+            if (projectLines.Count > 0)
+            {
+                var projectIds = projectLines.Select(x => x.Source.ProjectId!.Value).Distinct().ToList();
+                var projects = await _db.Projects.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && projectIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
+                foreach (var line in projectLines)
+                {
+                    var project = projects.GetValueOrDefault(line.Source.ProjectId!.Value)
+                        ?? throw new InvalidOperationException("A journal line project must belong to the posting company.");
+                    if (entryDate.Date < project.StartDate.Date ||
+                        (project.EndDate.HasValue && entryDate.Date > project.EndDate.Value.Date))
+                        throw new InvalidOperationException($"Project {project.ProjectNo} is not active on the journal entry date.");
+                    if (project.GrantId.HasValue && line.Source.GrantId != project.GrantId)
+                        throw new InvalidOperationException($"Project {project.ProjectNo} requires its linked grant dimension on the journal line.");
+                    if (project.CostCentreId.HasValue && line.Source.CostCentreId != project.CostCentreId)
+                        throw new InvalidOperationException($"Project {project.ProjectNo} requires its configured cost-centre dimension on the journal line.");
+                }
+            }
 
             // Lock order: fiscal year -> period -> journal number. Posting and year-end close share this order.
             var period = await GetPeriodUnderLockAsync(companyId, entryDate, ct);
@@ -162,7 +182,7 @@ namespace ApexERP.Application.Services
                 // reports are neutralised exactly as the original was recorded.
                 var reversedLines = original.Lines.Select(l => new GlLineRequest(
                     l.GlAccountId, l.Credit, l.Debit, l.Currency, l.ExchangeRate,
-                    l.CostCentreId, $"Reversal: {reason}", l.FundCentreId, l.GrantId, l.TaxCodeId)).ToList();
+                    l.CostCentreId, $"Reversal: {reason}", l.FundCentreId, l.GrantId, l.TaxCodeId, l.ProjectId)).ToList();
 
                 var reversal = await PostCoreAsync(companyId, reversalDate, original.Source,
                     $"Reversal of {original.EntryNo}: {reason}", original.Reference, reversedLines,
@@ -445,7 +465,8 @@ namespace ApexERP.Application.Services
             Narrative = v.Source.Narrative,
             FundCentreId = v.Source.FundCentreId,
             GrantId = v.Source.GrantId,
-            TaxCodeId = v.Source.TaxCodeId
+            TaxCodeId = v.Source.TaxCodeId,
+            ProjectId = v.Source.ProjectId
         };
 
         private async Task EnsureFiscalYearOpenForPostingAsync(Guid companyId, DateTime entryDate, JournalSource source, string? reference, CancellationToken ct)

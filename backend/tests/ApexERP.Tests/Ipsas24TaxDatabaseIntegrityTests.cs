@@ -286,6 +286,12 @@ public sealed class Ipsas24TaxDatabaseIntegrityTests
             await taxContext.SaveChangesAsync();
         }
 
+        // This migration baseline predates the later ProjectId column. Add that nullable
+        // column only to this isolated fixture so the current EF posting service can seed the
+        // historical cross-company tax-code reference without changing the tax migration.
+        await db.ExecuteDatabaseAsync(
+            """ALTER TABLE public."JournalLines" ADD COLUMN "ProjectId" uuid NULL;""");
+
         await using (var journalContext = db.NewContext(journalCompany))
         {
             var cash = new GlAccount

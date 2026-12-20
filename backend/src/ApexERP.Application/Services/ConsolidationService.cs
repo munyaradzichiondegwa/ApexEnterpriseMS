@@ -18,13 +18,83 @@ namespace ApexERP.Application.Services
         DateTime? PeriodStart, DateTime? PeriodEnd, string Status,
         bool IsPeriodEndAligned, bool HasOverlappingPeriods, bool IsGroupPeriodAligned);
 
+    public sealed record ConsolidatedProfitLossLine(
+        string Code, string Name, GlAccountType Type,
+        decimal GroupAmount, decimal EliminatedAmount, decimal ConsolidatedAmount);
+    public sealed record ConsolidatedProfitLossException(
+        Guid FromCompanyId, Guid ToCompanyId, Guid TransactionId, decimal SourceAmount,
+        decimal MirrorAmount, decimal Difference, string Reason);
+    public sealed record ConsolidatedIncomeStatementResult(
+        Guid ParentCompanyId, DateTime PeriodStart, DateTime PeriodEnd, string PresentationCurrency,
+        IReadOnlyList<ConsolidatedProfitLossLine> RevenueLines,
+        IReadOnlyList<ConsolidatedProfitLossLine> ExpenseLines,
+        decimal TotalRevenue, decimal TotalExpenses, decimal NetProfit,
+        decimal NonControllingInterestShare, decimal ProfitAttributableToOwners,
+        IReadOnlyList<ConsolidatedProfitLossException> Exceptions,
+        IReadOnlyList<ConsolidationRateEvidence> RateEvidence);
+    public sealed record ConsolidatedStatementLine(string Code, string Name, decimal Amount);
+    public sealed record ConsolidatedStatementOfFinancialPosition(
+        IReadOnlyList<ConsolidatedStatementLine> Assets,
+        IReadOnlyList<ConsolidatedStatementLine> Liabilities,
+        IReadOnlyList<ConsolidatedStatementLine> Equity,
+        decimal TotalAssets, decimal TotalLiabilities, decimal TotalGroupEquity,
+        decimal TotalNonControllingInterest, decimal TotalEquityAndNci,
+        decimal ReconciliationDifference, bool IsBalanced);
+
     public record ConsolidationResult(
         Guid ParentCompanyId, List<Guid> SubsidiaryCompanyIds, DateTime AsOfDate,
         List<ConsolidatedAccountLine> Lines,
         decimal TotalAssets, decimal TotalLiabilities, decimal TotalGroupEquity, decimal TotalNonControllingInterest,
         decimal TotalEliminations, IReadOnlyList<IntercompanyEliminationException> IntercompanyExceptions,
         IReadOnlyList<ConsolidationRateEvidence> RateEvidence,
-        IReadOnlyList<ConsolidationPeriodEvidence> PeriodEvidence);
+        IReadOnlyList<ConsolidationPeriodEvidence> PeriodEvidence)
+    {
+        public string GroupPresentationCurrency { get; init; } = "USD";
+
+        /// <summary>
+        /// Translation-reserve contribution by legal entity, calculated from each entity's
+        /// translated trial balance before group aggregation. This permits ownership/NCI
+        /// attribution without allocating one aggregate CTA using an arbitrary group percentage.
+        /// </summary>
+        public IReadOnlyDictionary<Guid, decimal> ForeignCurrencyTranslationReserveByCompany { get; init; }
+            = new Dictionary<Guid, decimal>();
+
+        /// <summary>
+        /// Consolidated closing cash and cash equivalents, translated using each entity's
+        /// closing-date rate and retained by account identity before chart-code aggregation.
+        /// </summary>
+        public decimal ConsolidatedCashAndCashEquivalents { get; init; }
+
+        /// <summary>
+        /// The statement presentation is derived from the translated and eliminated consolidated
+        /// trial balance. Credit-normal GL balances are presented as positive liabilities/equity.
+        /// The balancing earnings/equity movement includes current-period results and NCI attribution.
+        /// </summary>
+        public ConsolidatedStatementOfFinancialPosition StatementOfFinancialPosition
+        {
+            get
+            {
+                var assets = Lines.Where(x => x.Type == GlAccountType.Asset)
+                    .Select(x => new ConsolidatedStatementLine(x.Code, x.Name, x.ConsolidatedAmount))
+                    .ToArray();
+                var liabilities = Lines.Where(x => x.Type == GlAccountType.Liability)
+                    .Select(x => new ConsolidatedStatementLine(x.Code, x.Name, -x.ConsolidatedAmount))
+                    .ToArray();
+                var equityAccounts = Lines.Where(x => x.Type == GlAccountType.Equity)
+                    .Select(x => new ConsolidatedStatementLine(x.Code, x.Name, -x.ConsolidatedAmount)).ToList();
+                var reportedEquityAccounts = equityAccounts.Sum(x => x.Amount);
+                var retainedAndAttributionMovement = TotalGroupEquity - reportedEquityAccounts;
+                if (retainedAndAttributionMovement != 0m)
+                    equityAccounts.Add(new ConsolidatedStatementLine("GROUP-RESULT",
+                        "Current-period results and group equity attribution", retainedAndAttributionMovement));
+                var totalEquityAndNci = TotalGroupEquity + TotalNonControllingInterest;
+                var difference = Math.Round(TotalAssets - TotalLiabilities - totalEquityAndNci, 6);
+                return new ConsolidatedStatementOfFinancialPosition(assets, liabilities, equityAccounts,
+                    TotalAssets, TotalLiabilities, TotalGroupEquity, TotalNonControllingInterest,
+                    totalEquityAndNci, difference, difference == 0m);
+            }
+        }
+    }
 
     /// <summary>
     /// PRD Module 2 ("As a Group Accountant, I want to consolidate the GL of multiple companies
@@ -78,8 +148,22 @@ namespace ApexERP.Application.Services
             return group;
         }
 
-        public async Task<ConsolidationResult> ConsolidateAsync(Guid parentCompanyId, DateTime asOfDate, CancellationToken ct = default)
+        public Task<ConsolidationResult> ConsolidateAsync(Guid parentCompanyId, DateTime asOfDate, CancellationToken ct = default) =>
+            ConsolidateCoreAsync(parentCompanyId, asOfDate, requireAlignedPeriodEnd: true, ct);
+
+        /// <summary>
+        /// Builds a translated group position at an opening-balance date without requiring that
+        /// date to be a period end. Used only to establish the opening column of a movement
+        /// statement; normal closing statements continue to require aligned group period ends.
+        /// </summary>
+        public Task<ConsolidationResult> ConsolidateAtDateAsync(Guid parentCompanyId, DateTime asOfDate, CancellationToken ct = default) =>
+            ConsolidateCoreAsync(parentCompanyId, asOfDate, requireAlignedPeriodEnd: false, ct);
+
+        private async Task<ConsolidationResult> ConsolidateCoreAsync(
+            Guid parentCompanyId, DateTime asOfDate, bool requireAlignedPeriodEnd, CancellationToken ct)
         {
+            if (parentCompanyId == Guid.Empty || asOfDate == default)
+                throw new ArgumentException("A valid group parent and reporting date are required.");
             var group = await GetGroupStructureAsync(parentCompanyId, ct);
             if (group.Count == 0)
                 throw new InvalidOperationException("The requested group is empty.");
@@ -136,7 +220,7 @@ namespace ApexERP.Application.Services
             // shifts dates or manufactures adjusting entries; entity adjustments must be posted
             // and approved in the relevant ledgers before the group worksheet is produced.
             var misalignedPeriods = periodEvidence.Where(x => !x.IsGroupPeriodAligned).ToList();
-            if (misalignedPeriods.Count > 0)
+            if (requireAlignedPeriodEnd && misalignedPeriods.Count > 0)
             {
                 var details = string.Join("; ", misalignedPeriods.Select(x =>
                     $"{x.CompanyName}: {x.Status}"));
@@ -182,6 +266,19 @@ namespace ApexERP.Application.Services
                     }
                     else
                     {
+                        // Reciprocal intercompany receivables/payables may share a code while
+                        // having opposite balance-sheet classifications. They are matched and
+                        // eliminated by account identity below, not by the shared code.
+                        var reciprocalBalanceCode = (existing.Type == GlAccountType.Asset && line.Type == GlAccountType.Liability ||
+                            existing.Type == GlAccountType.Liability && line.Type == GlAccountType.Asset) &&
+                            companyAccounts.Where(a => a.Code == line.Code).All(a => a.IsIntercompanyAccount &&
+                                a.IntercompanyCounterpartyCompanyId.HasValue) &&
+                            accountsById.Values.Where(a => a.Code == line.Code).All(a => a.IsIntercompanyAccount &&
+                                a.IntercompanyCounterpartyCompanyId.HasValue);
+                        if (existing.Type != line.Type && !reciprocalBalanceCode)
+                            throw new InvalidOperationException(
+                                $"Group account code {line.Code} has inconsistent account types across legal entities; " +
+                                "configure a consistent group chart mapping before consolidation.");
                         aggregated[line.Code] = existing with
                         {
                             GroupAmount = existing.GroupAmount + net,
@@ -213,6 +310,11 @@ namespace ApexERP.Application.Services
             var transactionJournalIds = new HashSet<Guid>(groupIntercompanyTransactions
                 .SelectMany(t => new[] { t.SourceJournalEntryId, t.MirrorJournalEntryId })
                 .Where(id => id.HasValue).Select(id => id!.Value));
+            var duplicateLinkedJournalIds = groupIntercompanyTransactions
+                .SelectMany(t => new[] { t.SourceJournalEntryId, t.MirrorJournalEntryId })
+                .Where(id => id.HasValue).Select(id => id!.Value)
+                .GroupBy(id => id).Where(grouping => grouping.Count() > 1)
+                .Select(grouping => grouping.Key).ToHashSet();
 
             // Discover posted intercompany-account journal activity that has no transaction
             // register entry. Such activity is an exception and must not be silently eliminated.
@@ -244,6 +346,23 @@ namespace ApexERP.Application.Services
                 }).ToListAsync(ct);
 
             var orphanedIntercompanyAccountIds = new HashSet<Guid>();
+            // Reused source/mirror journals make the transaction register ambiguous. Keep
+            // every affected reciprocal account visible rather than allowing a balanced pair
+            // to be eliminated solely because its balances happen to offset.
+            foreach (var duplicateLine in orphanedIntercompanyLines.Where(line =>
+                duplicateLinkedJournalIds.Contains(line.JournalEntryId)))
+                orphanedIntercompanyAccountIds.Add(duplicateLine.AccountId);
+            foreach (var transaction in groupIntercompanyTransactions.Where(transaction =>
+                (transaction.SourceJournalEntryId.HasValue &&
+                    duplicateLinkedJournalIds.Contains(transaction.SourceJournalEntryId.Value)) ||
+                (transaction.MirrorJournalEntryId.HasValue &&
+                    duplicateLinkedJournalIds.Contains(transaction.MirrorJournalEntryId.Value))))
+            {
+                intercompanyExceptions.Add(new IntercompanyEliminationException(
+                    transaction.FromCompanyId, transaction.ToCompanyId,
+                    $"IC-DUPLICATE-{transaction.Id:N}", transaction.Amount, 0m, transaction.Amount,
+                    "A source or mirror journal is linked by more than one intercompany transaction; affected reciprocal balances were not eliminated."));
+            }
             foreach (var orphan in orphanedIntercompanyLines
                 .GroupBy(x => new { x.JournalEntryId, x.EntryNo, x.EntryDate, x.CompanyId,
                     x.CounterpartyCompanyId, x.AccountId, x.AccountCode })
@@ -380,6 +499,15 @@ namespace ApexERP.Application.Services
 
                 var sourceJournalId = transaction.SourceJournalEntryId.Value;
                 var mirrorJournalId = transaction.MirrorJournalEntryId.Value;
+                if (duplicateLinkedJournalIds.Contains(sourceJournalId) ||
+                    duplicateLinkedJournalIds.Contains(mirrorJournalId))
+                {
+                    intercompanyExceptions.Add(new IntercompanyEliminationException(
+                        transaction.FromCompanyId, transaction.ToCompanyId, transactionCode,
+                        transaction.Amount, 0m, transaction.Amount,
+                        "A source or mirror journal is linked by more than one intercompany transaction; duplicate journal ownership blocks P&L elimination."));
+                    continue;
+                }
                 var sourceValid = journalHeaders.TryGetValue(sourceJournalId, out var sourceHeader) &&
                     sourceHeader.CompanyId == transaction.FromCompanyId &&
                     sourceHeader.Status is JournalStatus.Posted or JournalStatus.Reversed;
@@ -435,10 +563,32 @@ namespace ApexERP.Application.Services
                     return signedAmount * selectedRate.AppliedRate;
                 }
 
-                var sourceTotal = pnlLines.Where(l => l.CompanyId == transaction.FromCompanyId)
-                    .Sum(l => TranslatePnlLine(l.CompanyId, l.EntryDate, l.SignedAmount));
-                var mirrorTotal = pnlLines.Where(l => l.CompanyId == transaction.ToCompanyId)
-                    .Sum(l => TranslatePnlLine(l.CompanyId, l.EntryDate, l.SignedAmount));
+                decimal sourceTotal;
+                decimal mirrorTotal;
+                try
+                {
+                    sourceTotal = pnlLines.Where(l => l.CompanyId == transaction.FromCompanyId)
+                        .Sum(l => TranslatePnlLine(l.CompanyId, l.EntryDate, l.SignedAmount));
+                    mirrorTotal = pnlLines.Where(l => l.CompanyId == transaction.ToCompanyId)
+                        .Sum(l => TranslatePnlLine(l.CompanyId, l.EntryDate, l.SignedAmount));
+                }
+                catch (InvalidOperationException ex) when (
+                    ex.Message.Contains("Missing posting-date translation evidence", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Missing posting-date FX is an elimination exception, not a reason to
+                    // abort the entire group report. Preserve both companies' reported P&L
+                    // lines and make the missing evidence visible to the group reviewer.
+                    var sourceUntranslated = pnlLines.Where(l => l.CompanyId == transaction.FromCompanyId)
+                        .Sum(l => l.SignedAmount);
+                    var mirrorUntranslated = pnlLines.Where(l => l.CompanyId == transaction.ToCompanyId)
+                        .Sum(l => l.SignedAmount);
+                    intercompanyExceptions.Add(new IntercompanyEliminationException(
+                        transaction.FromCompanyId, transaction.ToCompanyId, transactionCode,
+                        sourceUntranslated, mirrorUntranslated,
+                        sourceUntranslated + mirrorUntranslated,
+                        $"Intercompany P&L was not eliminated because posting-date FX evidence is incomplete: {ex.Message} Both source and mirror journal amounts remain in the consolidated result."));
+                    continue;
+                }
 
                 if (!AreReciprocalBalancesMatched(sourceTotal, mirrorTotal))
                 {
@@ -466,6 +616,9 @@ namespace ApexERP.Application.Services
 
             // The difference caused by translating foreign operations at closing and historical
             // rates is presented in equity as the foreign-currency translation reserve (CTA).
+            var translationReserveByCompany = translatedTrialBalancesByCompany.ToDictionary(
+                entry => entry.Key,
+                entry => -entry.Value.Sum(line => line.Debit - line.Credit));
             var translationReserve = -aggregated.Values.Sum(l => l.ConsolidatedAmount);
             if (translationReserve != 0m)
             {
@@ -526,7 +679,269 @@ namespace ApexERP.Application.Services
                 lines, totalAssets, totalLiabilities, totalGroupEquity, totalNci, totalEliminations,
                 intercompanyExceptions.OrderBy(x => x.CompanyAId).ThenBy(x => x.CompanyBId).ThenBy(x => x.AccountCode).ToList(),
                 rateEvidence.OrderBy(x => x.CompanyName).ThenBy(x => x.EffectiveDate).ToList(),
-                periodEvidence);
+                periodEvidence)
+            {
+                GroupPresentationCurrency = parentCurrency.Trim().ToUpperInvariant(),
+                ForeignCurrencyTranslationReserveByCompany = translationReserveByCompany,
+                ConsolidatedCashAndCashEquivalents = accountsById.Values
+                    .Where(account => account.IsBankAccount ||
+                        account.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents)
+                    .Sum(account => translatedBalancesByAccount.GetValueOrDefault(account.Id))
+            };
+        }
+
+        /// <summary>
+        /// Builds the group's period profit-or-loss statement from posted GL movements, translates
+        /// each foreign operation at its posting-date rate, and eliminates only validated linked
+        /// source/mirror journals. Unmatched or unequal intercompany activity remains visible.
+        /// </summary>
+        public async Task<ConsolidatedIncomeStatementResult> ConsolidateIncomeStatementAsync(
+            Guid parentCompanyId, DateTime fromDate, DateTime toDate, CancellationToken ct = default)
+        {
+            if (fromDate == default || toDate == default || fromDate.Date > toDate.Date)
+                throw new ArgumentException("A valid consolidated income-statement period is required.");
+
+            // Reuse the authoritative group position workflow to enforce one aligned,
+            // period-ending accounting period for every entity before producing group P&L.
+            var alignedPosition = await ConsolidateAsync(parentCompanyId, toDate, ct);
+            var parentPeriod = alignedPosition.PeriodEvidence.Single(x => x.CompanyId == parentCompanyId);
+            if (parentPeriod.PeriodStart?.Date != fromDate.Date)
+                throw new InvalidOperationException(
+                    $"Consolidated profit or loss must start at the aligned group accounting-period start ({parentPeriod.PeriodStart:yyyy-MM-dd}).");
+
+            var group = await GetGroupStructureAsync(parentCompanyId, ct);
+            var groupIds = group.Select(x => x.Id).ToList();
+            var companiesById = group.ToDictionary(x => x.Id);
+            var presentationCurrency = alignedPosition.GroupPresentationCurrency.Trim().ToUpperInvariant();
+            using var crossTenant = _db.CrossTenantScope();
+            var start = ReportingDates.StartInclusive(fromDate);
+            var endExclusive = ReportingDates.EndExclusive(toDate);
+
+            var sourceRows = await (
+                from line in _db.JournalLines.IgnoreQueryFilters()
+                join journal in _db.JournalEntries.IgnoreQueryFilters() on line.JournalEntryId equals journal.Id
+                join account in _db.GlAccounts.IgnoreQueryFilters() on line.GlAccountId equals account.Id
+                where groupIds.Contains(journal.CompanyId) && account.CompanyId == journal.CompanyId &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    journal.Source != JournalSource.YearEnd &&
+                    journal.EntryDate >= start && journal.EntryDate < endExclusive &&
+                    (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
+                select new
+                {
+                    JournalId = journal.Id, journal.CompanyId, journal.EntryDate, account.Code, account.Name, account.Type,
+                    line.BaseDebit, line.BaseCredit
+                }).ToListAsync(ct);
+
+            var companyIdsWithForeignCurrency = group.Where(x =>
+                !string.Equals(x.FunctionalCurrency.Trim(), presentationCurrency, StringComparison.OrdinalIgnoreCase))
+                .Select(x => x.Id).ToList();
+            var exchangeRates = companyIdsWithForeignCurrency.Count == 0
+                ? new List<ExchangeRate>()
+                : await _db.ExchangeRates.IgnoreQueryFilters()
+                    .Where(x => companyIdsWithForeignCurrency.Contains(x.CompanyId) &&
+                        x.RateDate < endExclusive && x.Rate > 0)
+                    .ToListAsync(ct);
+            var selectedRates = new Dictionary<(Guid CompanyId, DateTime Date), SelectedExchangeRate>();
+            var rateEvidence = new List<ConsolidationRateEvidence>();
+
+            decimal RateAt(Guid companyId, DateTime effectiveDate)
+            {
+                var company = companiesById[companyId];
+                var fromCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
+                if (string.Equals(fromCurrency, presentationCurrency, StringComparison.OrdinalIgnoreCase))
+                    return 1m;
+                var key = (companyId, effectiveDate.Date);
+                if (!selectedRates.TryGetValue(key, out var selected))
+                {
+                    var companyRates = exchangeRates.Where(x => x.CompanyId == companyId).ToList();
+                    var direct = companyRates.Where(x =>
+                        x.FromCurrency.Equals(fromCurrency, StringComparison.OrdinalIgnoreCase) &&
+                        x.ToCurrency.Equals(presentationCurrency, StringComparison.OrdinalIgnoreCase)).ToList();
+                    var inverse = companyRates.Where(x =>
+                        x.FromCurrency.Equals(presentationCurrency, StringComparison.OrdinalIgnoreCase) &&
+                        x.ToCurrency.Equals(fromCurrency, StringComparison.OrdinalIgnoreCase)).ToList();
+                    selected = ExchangeRateResolver.SelectEffectiveRate(direct, inverse, effectiveDate.Date)
+                        ?? throw new InvalidOperationException(
+                            $"Missing {fromCurrency}/{presentationCurrency} posting-date rate for {company.Name} on {effectiveDate:yyyy-MM-dd}.");
+                    selectedRates[key] = selected;
+                    var applied = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
+                    rateEvidence.Add(new ConsolidationRateEvidence(companyId, company.Name, fromCurrency,
+                        presentationCurrency, effectiveDate.Date, selected.Rate.RateDate.Date,
+                        selected.Rate.Rate, applied, selected.IsInverse, selected.Rate.IsManualOverride,
+                        selected.Rate.RateSource, selected.Rate.SourceReference));
+                }
+                return selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
+            }
+
+            var totals = new Dictionary<(Guid CompanyId, string Code, GlAccountType Type), (string Name, decimal Amount)>();
+            foreach (var row in sourceRows)
+            {
+                var rate = RateAt(row.CompanyId, row.EntryDate);
+                var amount = row.Type == GlAccountType.Income
+                    ? row.BaseCredit - row.BaseDebit
+                    : row.BaseDebit - row.BaseCredit;
+                var key = (row.CompanyId, row.Code, row.Type);
+                var current = totals.GetValueOrDefault(key, (Name: row.Name, Amount: 0m));
+                totals[key] = (current.Name, current.Amount + amount * rate);
+            }
+
+            var exceptions = new List<ConsolidatedProfitLossException>();
+            var eliminations = new Dictionary<(Guid CompanyId, string Code, GlAccountType Type), decimal>();
+            var transactions = await _db.IntercompanyTransactions.IgnoreQueryFilters()
+                .Where(x => groupIds.Contains(x.FromCompanyId) && groupIds.Contains(x.ToCompanyId) &&
+                    x.TransactionDate >= start && x.TransactionDate < endExclusive)
+                .OrderBy(x => x.TransactionDate).ThenBy(x => x.Id).ToListAsync(ct);
+            var journalLinkCounts = transactions
+                .SelectMany(x => new[] { x.SourceJournalEntryId, x.MirrorJournalEntryId })
+                .Where(x => x.HasValue).Select(x => x.GetValueOrDefault())
+                .GroupBy(x => x).ToDictionary(grouping => grouping.Key, grouping => grouping.Count());
+            var journalIds = journalLinkCounts.Keys.ToList();
+            var headers = journalIds.Count == 0
+                ? new Dictionary<Guid, (Guid CompanyId, JournalStatus Status)>()
+                : await _db.JournalEntries.IgnoreQueryFilters().Where(x => journalIds.Contains(x.Id))
+                    .Select(x => new { x.Id, x.CompanyId, x.Status })
+                    .ToDictionaryAsync(x => x.Id, x => (x.CompanyId, x.Status), ct);
+
+            foreach (var transaction in transactions)
+            {
+                if (transaction.Status != IntercompanyStatus.Matched ||
+                    !transaction.SourceJournalEntryId.HasValue || !transaction.MirrorJournalEntryId.HasValue)
+                {
+                    exceptions.Add(new ConsolidatedProfitLossException(transaction.FromCompanyId,
+                        transaction.ToCompanyId, transaction.Id, transaction.Amount, 0m, transaction.Amount,
+                        "Intercompany transaction is unmatched or lacks both source and mirror journal links."));
+                    continue;
+                }
+
+                var sourceId = transaction.SourceJournalEntryId.Value;
+                var mirrorId = transaction.MirrorJournalEntryId.Value;
+                if (journalLinkCounts.GetValueOrDefault(sourceId) != 1 ||
+                    journalLinkCounts.GetValueOrDefault(mirrorId) != 1)
+                {
+                    exceptions.Add(new ConsolidatedProfitLossException(transaction.FromCompanyId,
+                        transaction.ToCompanyId, transaction.Id, transaction.Amount, 0m, transaction.Amount,
+                        "A source or mirror journal is linked by more than one intercompany transaction; duplicate journal ownership blocks P&L elimination."));
+                    continue;
+                }
+                var sourceValid = headers.TryGetValue(sourceId, out var sourceHeader) &&
+                    sourceHeader.CompanyId == transaction.FromCompanyId &&
+                    sourceHeader.Status is JournalStatus.Posted or JournalStatus.Reversed;
+                var mirrorValid = headers.TryGetValue(mirrorId, out var mirrorHeader) &&
+                    mirrorHeader.CompanyId == transaction.ToCompanyId &&
+                    mirrorHeader.Status is JournalStatus.Posted or JournalStatus.Reversed;
+                if (!sourceValid || !mirrorValid)
+                {
+                    exceptions.Add(new ConsolidatedProfitLossException(transaction.FromCompanyId,
+                        transaction.ToCompanyId, transaction.Id, transaction.Amount, 0m, transaction.Amount,
+                        "Source or mirror journal is missing, belongs to the wrong company, or is not posted."));
+                    continue;
+                }
+
+                var linkedLines = await (
+                    from line in _db.JournalLines.IgnoreQueryFilters()
+                    join journal in _db.JournalEntries.IgnoreQueryFilters() on line.JournalEntryId equals journal.Id
+                    join account in _db.GlAccounts.IgnoreQueryFilters() on line.GlAccountId equals account.Id
+                    where (journal.Id == sourceId && journal.CompanyId == transaction.FromCompanyId ||
+                           journal.Id == mirrorId && journal.CompanyId == transaction.ToCompanyId) &&
+                        account.CompanyId == journal.CompanyId &&
+                        (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                        journal.EntryDate >= start && journal.EntryDate < endExclusive &&
+                        (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
+                    select new
+                    {
+                        journal.CompanyId, journal.EntryDate, account.Code, account.Name, account.Type,
+                        line.BaseDebit, line.BaseCredit
+                    }).ToListAsync(ct);
+                if (linkedLines.Count == 0)
+                {
+                    exceptions.Add(new ConsolidatedProfitLossException(transaction.FromCompanyId,
+                        transaction.ToCompanyId, transaction.Id, 0m, 0m, 0m,
+                        "Linked source and mirror journals contain no in-period income or expense lines."));
+                    continue;
+                }
+
+                var sourceAmount = linkedLines.Where(x => x.CompanyId == transaction.FromCompanyId)
+                    .Sum(x => (x.BaseDebit - x.BaseCredit) * RateAt(x.CompanyId, x.EntryDate));
+                var mirrorAmount = linkedLines.Where(x => x.CompanyId == transaction.ToCompanyId)
+                    .Sum(x => (x.BaseDebit - x.BaseCredit) * RateAt(x.CompanyId, x.EntryDate));
+                if (!AreReciprocalBalancesMatched(sourceAmount, mirrorAmount))
+                {
+                    exceptions.Add(new ConsolidatedProfitLossException(transaction.FromCompanyId,
+                        transaction.ToCompanyId, transaction.Id, sourceAmount, mirrorAmount,
+                        sourceAmount + mirrorAmount,
+                        "Linked intercompany income/expense journal amounts do not agree in group currency; neither side was eliminated."));
+                    continue;
+                }
+
+                foreach (var line in linkedLines)
+                {
+                    var presentationAmount = (line.Type == GlAccountType.Income
+                        ? line.BaseCredit - line.BaseDebit
+                        : line.BaseDebit - line.BaseCredit) * RateAt(line.CompanyId, line.EntryDate);
+                    var key = (line.CompanyId, line.Code, line.Type);
+                    eliminations[key] = eliminations.GetValueOrDefault(key) + presentationAmount;
+                }
+            }
+
+            // Posted P&L journals using intercompany control accounts must be linked to
+            // a registered source/mirror transaction. Keep orphaned income/expense activity visible.
+            var linkedJournalIds = new HashSet<Guid>(journalIds);
+            var orphanIntercompanyJournalAccounts = await (
+                from line in _db.JournalLines.IgnoreQueryFilters()
+                join journal in _db.JournalEntries.IgnoreQueryFilters() on line.JournalEntryId equals journal.Id
+                join account in _db.GlAccounts.IgnoreQueryFilters() on line.GlAccountId equals account.Id
+                where groupIds.Contains(journal.CompanyId) && account.CompanyId == journal.CompanyId &&
+                    account.IsIntercompanyAccount && account.IntercompanyCounterpartyCompanyId.HasValue &&
+                    groupIds.Contains(account.IntercompanyCounterpartyCompanyId.Value) &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    journal.EntryDate >= start && journal.EntryDate < endExclusive
+                select new
+                {
+                    JournalId = journal.Id, journal.EntryNo, journal.CompanyId,
+                    CounterpartyId = account.IntercompanyCounterpartyCompanyId ?? Guid.Empty
+                }).Distinct().ToListAsync(ct);
+            foreach (var orphan in orphanIntercompanyJournalAccounts
+                .Where(x => !linkedJournalIds.Contains(x.JournalId))
+                .GroupBy(x => new { x.JournalId, x.EntryNo, x.CompanyId, x.CounterpartyId })
+                .Select(x => x.Key))
+            {
+                var orphanProfitLoss = sourceRows.Where(x => x.JournalId == orphan.JournalId)
+                    .Sum(x => (x.BaseDebit - x.BaseCredit) * RateAt(x.CompanyId, x.EntryDate));
+                exceptions.Add(new ConsolidatedProfitLossException(orphan.CompanyId,
+                    orphan.CounterpartyId, Guid.Empty, orphanProfitLoss, 0m, orphanProfitLoss,
+                    $"Posted intercompany journal {orphan.EntryNo} has no registered source/mirror transaction; its P&L activity was not eliminated."));
+            }
+
+            var groupedLines = totals.GroupBy(x => (x.Key.Code, x.Key.Type))
+                .Select(g =>
+                {
+                    var groupAmount = g.Sum(x => x.Value.Amount);
+                    var eliminated = g.Sum(x => eliminations.GetValueOrDefault(x.Key));
+                    return new ConsolidatedProfitLossLine(g.Key.Code, g.First().Value.Name, g.Key.Type,
+                        groupAmount, eliminated, groupAmount - eliminated);
+                }).OrderBy(x => x.Code).ToList();
+            var revenueLines = groupedLines.Where(x => x.Type == GlAccountType.Income).ToArray();
+            var expenseLines = groupedLines.Where(x => x.Type == GlAccountType.Expense).ToArray();
+            var revenue = revenueLines.Sum(x => x.ConsolidatedAmount);
+            var expenses = expenseLines.Sum(x => x.ConsolidatedAmount);
+            var netProfit = revenue - expenses;
+
+            var nciProfit = 0m;
+            foreach (var subsidiary in group.Where(x => x.Id != parentCompanyId))
+            {
+                var ownership = CalculateEffectiveGroupOwnershipPercentage(group, parentCompanyId, subsidiary.Id);
+                if (!ownership.HasValue || ownership.Value >= 1m) continue;
+                var subsidiaryProfit = totals.Where(x => x.Key.CompanyId == subsidiary.Id)
+                    .Sum(x => x.Key.Type == GlAccountType.Income ? x.Value.Amount : -x.Value.Amount);
+                var subsidiaryEliminations = eliminations.Where(x => x.Key.CompanyId == subsidiary.Id)
+                    .Sum(x => x.Key.Type == GlAccountType.Income ? x.Value : -x.Value);
+                nciProfit += (subsidiaryProfit - subsidiaryEliminations) * (1m - ownership.Value);
+            }
+
+            return new ConsolidatedIncomeStatementResult(parentCompanyId, fromDate.Date, toDate.Date,
+                presentationCurrency, revenueLines, expenseLines, revenue, expenses, netProfit,
+                nciProfit, netProfit - nciProfit, exceptions,
+                rateEvidence.OrderBy(x => x.CompanyName).ThenBy(x => x.EffectiveDate).ToArray());
         }
 
         private sealed record TranslatedTrialBalance(List<TrialBalanceLine> Lines,
@@ -576,6 +991,14 @@ namespace ApexERP.Application.Services
                     return selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
                 };
             }
+
+            // A translation reserve may explain differences between exchange rates, never an
+            // unbalanced functional-currency ledger. Reject source imbalance before translation.
+            var functionalDifference = movements.Sum(m => m.BaseDebit - m.BaseCredit);
+            if (functionalDifference != 0m)
+                throw new InvalidOperationException(
+                    $"Company {company.Name} has an unbalanced functional-currency trial balance ({functionalDifference}); " +
+                    "correct the source ledger before consolidation. FX translation reserve cannot absorb a source imbalance.");
 
             var accountBalances = new Dictionary<Guid, decimal>();
             var movementGroups = movements.GroupBy(m => m.GlAccountId).ToDictionary(g => g.Key, g => g.ToList());

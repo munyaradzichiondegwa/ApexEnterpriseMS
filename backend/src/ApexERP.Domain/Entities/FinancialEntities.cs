@@ -106,6 +106,8 @@ namespace ApexERP.Domain.Entities
         public decimal BaseCredit { get; set; }
         public Guid? CostCentreId { get; set; }
         public string? Narrative { get; set; }
+        /// <summary>Direct project attribution for project cost and WIP reconciliation; never inferred from a shared cost centre.</summary>
+        public Guid? ProjectId { get; set; }
 
         /// <summary>Public Sector (Module 16): which Vote/Program/Sub-Program this expenditure/income
         /// line is tagged against, for real-time budget-vs-actual and appropriation control.</summary>
@@ -157,9 +159,21 @@ namespace ApexERP.Domain.Entities
 
     /// <summary>A declared dividend -- feeds the Statement of Changes in Equity (reduces Retained
     /// Earnings) and the Statement of Cash Flows financing section (cash paid to shareholders).</summary>
+    public enum DividendRecipientClassification
+    {
+        Unclassified = 0,
+        ParentOwners = 1,
+        NonControllingInterests = 2,
+        IntraGroupCompany = 3
+    }
+
     public class DividendDeclaration : TenantEntity
     {
         public DateTime DeclarationDate { get; set; }
+        /// <summary>Who receives the declared distribution for consolidated equity attribution.</summary>
+        public DividendRecipientClassification RecipientClassification { get; set; } = DividendRecipientClassification.Unclassified;
+        /// <summary>Required only for an intra-group distribution; identifies the receiving legal entity.</summary>
+        public Guid? RecipientCompanyId { get; set; }
         public DateTime? PaymentDate { get; set; }
         public decimal Amount { get; set; }
         public string Currency { get; set; } = "USD";

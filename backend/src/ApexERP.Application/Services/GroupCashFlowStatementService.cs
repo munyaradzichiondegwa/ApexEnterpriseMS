@@ -1,0 +1,262 @@
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace ApexERP.Application.Services;
+
+public sealed record GroupCashFlowLine(string Description, decimal Amount, Guid CompanyId);
+public sealed record GroupCashFlowElimination(Guid FirstJournalEntryId, Guid SecondJournalEntryId, string Source, decimal FirstAmount, decimal SecondAmount);
+public sealed record GroupCashFlowStatementResult(
+    DateTime PeriodStart, DateTime PeriodEnd, string PresentationCurrency,
+    IReadOnlyList<GroupCashFlowLine> OperatingActivities, decimal NetCashFromOperating,
+    IReadOnlyList<GroupCashFlowLine> InvestingActivities, decimal NetCashFromInvesting,
+    IReadOnlyList<GroupCashFlowLine> FinancingActivities, decimal NetCashFromFinancing,
+    decimal UnclassifiedCashMovement, decimal NetIncreaseInCash,
+    decimal CashAtStart, decimal CashAtEnd, decimal FxEffectOnCash, decimal ReconciliationDifference,
+    IReadOnlyList<GroupCashFlowLine> NonCashInvestingAndFinancing,
+    IReadOnlyList<string> ClassificationExceptions,
+    IReadOnlyList<GroupCashFlowElimination> IntercompanyCashEliminations,
+    IReadOnlyList<ConsolidationRateEvidence> RateEvidence);
+
+/// <summary>
+/// Group IAS 7 direct-method cash flow. Every cash movement is translated using the effective
+/// functional-to-presentation-currency rate on the journal date. Opening and closing cash use
+/// their respective balance-sheet-date rates. Matched internal settlements are removed only
+/// where both linked cash journals exist and offset in presentation currency.
+/// </summary>
+public sealed class GroupCashFlowStatementService
+{
+    internal static bool JournalPairMatchesCounterparties(Guid firstCompanyId, Guid secondCompanyId,
+        Guid expectedFirstCompanyId, Guid expectedSecondCompanyId) =>
+        expectedFirstCompanyId != expectedSecondCompanyId &&
+        firstCompanyId == expectedFirstCompanyId && secondCompanyId == expectedSecondCompanyId;
+
+    private readonly ApexErpDbContext _db;
+    private readonly ConsolidationService _consolidation;
+
+    public GroupCashFlowStatementService(ApexErpDbContext db, ConsolidationService consolidation)
+    {
+        _db = db;
+        _consolidation = consolidation;
+    }
+
+    private sealed record CashJournal(Guid Id, Guid CompanyId, DateTime Date, string EntryNo,
+        decimal LocalCash, decimal GroupCash, CashFlowCategory? Category, decimal NonCashAmount);
+
+    public async Task<GroupCashFlowStatementResult> GetStatementAsync(
+        Guid parentCompanyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
+    {
+        if (parentCompanyId == Guid.Empty || periodStart == default || periodEnd == default ||
+            periodStart.Date > periodEnd.Date || (periodEnd.Date - periodStart.Date).TotalDays > 3660)
+            throw new ArgumentException("A valid group cash-flow reporting period is required.");
+
+        // Reuse the authoritative group P&L gate for exact period alignment and group presentation currency.
+        var income = await _consolidation.ConsolidateIncomeStatementAsync(parentCompanyId, periodStart, periodEnd, ct);
+        var group = await _consolidation.GetGroupStructureAsync(parentCompanyId, ct);
+        var companies = group.ToDictionary(x => x.Id);
+        var companyIds = companies.Keys.ToList();
+        var target = income.PresentationCurrency.Trim().ToUpperInvariant();
+        using var crossTenant = _db.CrossTenantScope();
+        var start = ReportingDates.StartInclusive(periodStart);
+        var endExclusive = ReportingDates.EndExclusive(periodEnd);
+
+        var accounts = await _db.GlAccounts.IgnoreQueryFilters()
+            .Where(a => companyIds.Contains(a.CompanyId)).ToListAsync(ct);
+        var cashAccountIds = accounts.Where(a => a.IsBankAccount ||
+            a.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents).Select(a => a.Id).ToHashSet();
+        if (cashAccountIds.Count == 0)
+            throw new InvalidOperationException("The group has no bank or cash-and-cash-equivalents GL accounts.");
+
+        var foreignIds = group.Where(c => !string.Equals(c.FunctionalCurrency.Trim(), target,
+            StringComparison.OrdinalIgnoreCase)).Select(c => c.Id).ToList();
+        var rates = foreignIds.Count == 0 ? new List<ExchangeRate>() :
+            await _db.ExchangeRates.IgnoreQueryFilters()
+                .Where(r => foreignIds.Contains(r.CompanyId) && r.RateDate < endExclusive && r.Rate > 0)
+                .ToListAsync(ct);
+        var chosenRates = new Dictionary<(Guid CompanyId, DateTime Date), SelectedExchangeRate>();
+        var rateEvidence = new List<ConsolidationRateEvidence>();
+
+        decimal RateAt(Guid companyId, DateTime date)
+        {
+            var company = companies[companyId];
+            var from = company.FunctionalCurrency.Trim().ToUpperInvariant();
+            if (from == target) return 1m;
+            var key = (companyId, date.Date);
+            if (!chosenRates.TryGetValue(key, out var chosen))
+            {
+                var candidates = rates.Where(x => x.CompanyId == companyId).ToList();
+                var direct = candidates.Where(x => x.FromCurrency.Equals(from, StringComparison.OrdinalIgnoreCase) &&
+                    x.ToCurrency.Equals(target, StringComparison.OrdinalIgnoreCase)).ToList();
+                var inverse = candidates.Where(x => x.FromCurrency.Equals(target, StringComparison.OrdinalIgnoreCase) &&
+                    x.ToCurrency.Equals(from, StringComparison.OrdinalIgnoreCase)).ToList();
+                chosen = ExchangeRateResolver.SelectEffectiveRate(direct, inverse, date.Date)
+                    ?? throw new InvalidOperationException($"Missing {from}/{target} rate for {company.Name} on or before {date:yyyy-MM-dd}.");
+                chosenRates[key] = chosen;
+                rateEvidence.Add(new ConsolidationRateEvidence(companyId, company.Name, from, target,
+                    date.Date, chosen.Rate.RateDate.Date, chosen.Rate.Rate,
+                    chosen.IsInverse ? 1m / chosen.Rate.Rate : chosen.Rate.Rate,
+                    chosen.IsInverse, chosen.Rate.IsManualOverride, chosen.Rate.RateSource, chosen.Rate.SourceReference));
+            }
+            return chosen.IsInverse ? 1m / chosen.Rate.Rate : chosen.Rate.Rate;
+        }
+
+        async Task<decimal> CashBalanceAtAsync(DateTime exclusiveDate)
+        {
+            var balances = await (
+                from line in _db.JournalLines.IgnoreQueryFilters()
+                join journal in _db.JournalEntries.IgnoreQueryFilters() on line.JournalEntryId equals journal.Id
+                where cashAccountIds.Contains(line.GlAccountId) && companyIds.Contains(journal.CompanyId) &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    journal.EntryDate < exclusiveDate
+                group line by journal.CompanyId into g
+                select new { CompanyId = g.Key, Balance = g.Sum(x => x.BaseDebit - x.BaseCredit) }
+            ).ToListAsync(ct);
+            var effectiveDate = exclusiveDate.AddDays(-1).Date;
+            return balances.Sum(x => x.Balance * RateAt(x.CompanyId, effectiveDate));
+        }
+
+        var cashAtStart = await CashBalanceAtAsync(start);
+        var cashAtEnd = await CashBalanceAtAsync(endExclusive);
+        var rows = await (
+            from line in _db.JournalLines.IgnoreQueryFilters()
+            join journal in _db.JournalEntries.IgnoreQueryFilters() on line.JournalEntryId equals journal.Id
+            join account in _db.GlAccounts.IgnoreQueryFilters() on line.GlAccountId equals account.Id
+            where companyIds.Contains(journal.CompanyId) && account.CompanyId == journal.CompanyId &&
+                (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                journal.Source != JournalSource.YearEnd && journal.Source != JournalSource.FxRevaluation &&
+                journal.EntryDate >= start && journal.EntryDate < endExclusive
+            select new { JournalId = journal.Id, journal.CompanyId, journal.EntryDate, journal.EntryNo,
+                line.GlAccountId, account.CashFlowCategory, line.BaseDebit, line.BaseCredit }
+        ).ToListAsync(ct);
+
+        var journals = new Dictionary<Guid, CashJournal>();
+        foreach (var journal in rows.GroupBy(x => new { x.JournalId, x.CompanyId, x.EntryDate, x.EntryNo }))
+        {
+            var cash = journal.Where(x => cashAccountIds.Contains(x.GlAccountId)).Sum(x => x.BaseDebit - x.BaseCredit);
+            var counterpart = journal.Where(x => !cashAccountIds.Contains(x.GlAccountId)).ToList();
+            var categories = counterpart.Select(x => x.CashFlowCategory)
+                .Where(x => x is CashFlowCategory.Operating or CashFlowCategory.Investing or CashFlowCategory.Financing)
+                .Distinct().ToList();
+            CashFlowCategory? category = categories.Count == 1 ? categories[0] : null;
+            var nonCash = counterpart.Where(x => x.CashFlowCategory is CashFlowCategory.Investing or CashFlowCategory.Financing)
+                .Sum(x => Math.Abs(x.BaseDebit - x.BaseCredit));
+            if (cash != 0m || nonCash != 0m)
+                journals[journal.Key.JournalId] = new CashJournal(journal.Key.JournalId, journal.Key.CompanyId,
+                    journal.Key.EntryDate, journal.Key.EntryNo, cash,
+                    cash * RateAt(journal.Key.CompanyId, journal.Key.EntryDate), category, nonCash);
+        }
+
+        var exceptions = new List<string>();
+        var eliminations = new List<GroupCashFlowElimination>();
+        var eliminated = new HashSet<Guid>();
+        var eliminatedPairs = new HashSet<(Guid First, Guid Second)>();
+        void TryEliminate(Guid? firstId, Guid? secondId, string source,
+            Guid? expectedFirstCompanyId = null, Guid? expectedSecondCompanyId = null)
+        {
+            if (!firstId.HasValue || !secondId.HasValue) return;
+            var hasFirst = journals.TryGetValue(firstId.Value, out var first);
+            var hasSecond = journals.TryGetValue(secondId.Value, out var second);
+            if (!hasFirst && !hasSecond) return; // Non-cash source/mirror journals do not affect IAS 7.
+            if (!hasFirst || !hasSecond || first!.LocalCash == 0m || second!.LocalCash == 0m)
+            {
+                exceptions.Add($"{source}: only one linked journal contains cash; neither side was eliminated.");
+                return;
+            }
+            if (expectedFirstCompanyId.HasValue && expectedSecondCompanyId.HasValue &&
+                !JournalPairMatchesCounterparties(first.CompanyId, second.CompanyId,
+                    expectedFirstCompanyId.Value, expectedSecondCompanyId.Value))
+            {
+                exceptions.Add($"{source}: linked cash journals do not belong to the transaction's stated from/to companies; neither side was eliminated.");
+                return;
+            }
+            if (Math.Abs(first.GroupCash + second.GroupCash) > 0.01m)
+            {
+                exceptions.Add($"{source}: linked cash movements do not offset in presentation currency; neither side was eliminated.");
+                return;
+            }
+            // A settled intercompany transaction may also be represented by its netting batch.
+            // Suppress only the exact same unordered journal pair; any partial overlap remains
+            // an exception so a journal cannot be silently consumed by two different settlements.
+            var pair = firstId.Value.CompareTo(secondId.Value) < 0
+                ? (First: firstId.Value, Second: secondId.Value)
+                : (First: secondId.Value, Second: firstId.Value);
+            if (eliminatedPairs.Contains(pair)) return;
+            if (eliminated.Contains(firstId.Value) || eliminated.Contains(secondId.Value))
+            {
+                exceptions.Add($"{source}: a journal is assigned to more than one distinct elimination pair.");
+                return;
+            }
+            eliminated.Add(firstId.Value);
+            eliminated.Add(secondId.Value);
+            eliminatedPairs.Add(pair);
+            eliminations.Add(new GroupCashFlowElimination(firstId.Value, secondId.Value, source,
+                first.GroupCash, second.GroupCash));
+        }
+
+        var intercompany = await _db.IntercompanyTransactions.IgnoreQueryFilters()
+            .Where(x => companyIds.Contains(x.FromCompanyId) && companyIds.Contains(x.ToCompanyId) &&
+                x.TransactionDate >= start && x.TransactionDate < endExclusive).ToListAsync(ct);
+        foreach (var item in intercompany.Where(x => x.Status == IntercompanyStatus.Matched))
+            TryEliminate(item.SourceJournalEntryId, item.MirrorJournalEntryId,
+                $"Intercompany transaction {item.Id}", item.FromCompanyId, item.ToCompanyId);
+        foreach (var item in intercompany.Where(x => x.Status != IntercompanyStatus.Matched &&
+            (x.SourceJournalEntryId.HasValue || x.MirrorJournalEntryId.HasValue)))
+            exceptions.Add($"Intercompany transaction {item.Id} is unmatched; automatic cash-flow elimination was not attempted.");
+
+        var batches = await _db.NettingBatches.IgnoreQueryFilters()
+            .Where(x => companyIds.Contains(x.CompanyAId) && companyIds.Contains(x.CompanyBId) &&
+                x.BatchDate >= start && x.BatchDate < endExclusive &&
+                x.SettlementJournalEntryIdPayer.HasValue && x.SettlementJournalEntryIdPayee.HasValue)
+            .ToListAsync(ct);
+        foreach (var batch in batches)
+        {
+            var expectedPayeeCompanyId = batch.PayerCompanyId == batch.CompanyAId
+                ? batch.CompanyBId : batch.CompanyAId;
+            TryEliminate(batch.SettlementJournalEntryIdPayer, batch.SettlementJournalEntryIdPayee,
+                $"Netting batch {batch.Id}", batch.PayerCompanyId, expectedPayeeCompanyId);
+        }
+
+        var operating = new List<GroupCashFlowLine>();
+        var investing = new List<GroupCashFlowLine>();
+        var financing = new List<GroupCashFlowLine>();
+        var nonCashLines = new List<GroupCashFlowLine>();
+        decimal unclassified = 0m, allCashMovements = 0m;
+        foreach (var item in journals.Values.Where(x => !eliminated.Contains(x.Id)))
+        {
+            if (item.LocalCash == 0m)
+            {
+                if (item.NonCashAmount != 0m)
+                    nonCashLines.Add(new GroupCashFlowLine($"Non-cash investing/financing — {item.EntryNo}",
+                        item.NonCashAmount * RateAt(item.CompanyId, item.Date), item.CompanyId));
+                continue;
+            }
+            allCashMovements += item.GroupCash;
+            if (!item.Category.HasValue)
+            {
+                unclassified += item.GroupCash;
+                exceptions.Add($"Journal {item.EntryNo} has a cash movement without one explicit cash-flow classification.");
+                continue;
+            }
+            var line = new GroupCashFlowLine(item.EntryNo, item.GroupCash, item.CompanyId);
+            if (item.Category == CashFlowCategory.Operating) operating.Add(line);
+            else if (item.Category == CashFlowCategory.Investing) investing.Add(line);
+            else if (item.Category == CashFlowCategory.Financing) financing.Add(line);
+        }
+
+        var operatingTotal = operating.Sum(x => x.Amount);
+        var investingTotal = investing.Sum(x => x.Amount);
+        var financingTotal = financing.Sum(x => x.Amount);
+        var netIncrease = operatingTotal + investingTotal + financingTotal + unclassified;
+        // The residual isolates IAS 7's exchange-rate effect after every known cash transaction
+        // has been translated at its transaction-date rate. Unclassified cash is shown separately.
+        var fxEffect = cashAtEnd - cashAtStart - allCashMovements;
+        var difference = Math.Round(cashAtEnd - cashAtStart - netIncrease - fxEffect, 6);
+
+        return new GroupCashFlowStatementResult(periodStart.Date, periodEnd.Date, target,
+            operating, operatingTotal, investing, investingTotal, financing, financingTotal,
+            unclassified, netIncrease, cashAtStart, cashAtEnd, fxEffect, difference,
+            nonCashLines, exceptions, eliminations,
+            rateEvidence.OrderBy(x => x.CompanyName).ThenBy(x => x.EffectiveDate).ToArray());
+    }
+}

@@ -9,13 +9,15 @@ namespace ApexERP.API.Controllers
 {
     public record CreateGrantRequest(string GrantNo, string Title, Guid DonorCustomerId, decimal AwardAmount, string Currency,
         DateTime StartDate, DateTime EndDate, decimal IndirectCostRatePct, string RestrictionsJson, bool EnforceRestriction);
-    public record SetBudgetLineRequest(Guid GlAccountId, int Year, int? Month, decimal Amount);
+    public record SetBudgetLineRequest(Guid GlAccountId, int Year, int? Month, decimal Amount, Guid? CostCentreId = null);
     public record IndirectCostRecoveryRequest(DateTime PeriodDate, Guid IndirectCostExpenseAccountId, Guid OverheadRecoveryIncomeAccountId);
     public record CreateSubAwardRequest(string SubAwardeeName, Guid? VendorId, decimal Amount, string Currency, DateTime StartDate, DateTime EndDate, string? ReportingRequirements);
     public record RecordDisbursementRequest(decimal Amount, DateTime Date, Guid? ApPaymentId);
     public record CreateDistributionRequest(Guid BeneficiaryId, DateTime DistributionDate, string ItemsOrServices, decimal Quantity);
     public record UpdateCloseoutRequest(bool AllExpendituresPosted, bool SubAwardsClosed, bool IndirectCostCalculated,
         bool FinalReportGenerated, decimal? SurplusAmount, string? SurplusDisposition);
+    public record FrameworkGrantAccountingRequest(string JurisdictionCode, string FrameworkCode,
+        DateTime AsOfDate, DateTime PeriodStart, DateTime PeriodEnd, GrantAccountingInput Input);
 
     [Route("api/v1/grants")]
     public class GrantsController : ApiControllerBase
@@ -56,8 +58,8 @@ namespace ApexERP.API.Controllers
             {
                 var line = await _db.InTransactionAsync(async token =>
                 {
-                    await _db.AcquireTransactionLockAsync($"grant-budget-line:{CompanyId:N}:{id:N}:{req.GlAccountId:N}:{req.Year}:{req.Month}", token);
-                    return await _grants.SetBudgetLineAsync(CompanyId, id, req.GlAccountId, req.Year, req.Month, req.Amount, token);
+                    await _db.AcquireTransactionLockAsync($"grant-budget-line:{CompanyId:N}:{id:N}:{req.GlAccountId:N}:{req.CostCentreId?.ToString("N") ?? "unallocated"}:{req.Year}:{req.Month}", token);
+                    return await _grants.SetBudgetLineAsync(CompanyId, id, req.GlAccountId, req.Year, req.Month, req.Amount, req.CostCentreId, token);
                 });
                 return Ok(line);
             }
@@ -88,6 +90,18 @@ namespace ApexERP.API.Controllers
             if (from == default || to < from) return BadRequest(new { error = "A valid donor-report date range is required." });
             try { return Ok(await _grants.GenerateDonorReportAsync(CompanyId, id, from, to)); }
             catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
+        [HttpPost("{id}/framework-accounting")]
+        public async Task<IActionResult> ExecuteFrameworkAccounting(Guid id, [FromBody] FrameworkGrantAccountingRequest req)
+        {
+            try
+            {
+                var result = await _grants.ExecuteFrameworkGrantAccountingAsync(CompanyId, id,
+                    req.JurisdictionCode, req.FrameworkCode, req.AsOfDate, req.PeriodStart, req.PeriodEnd, req.Input);
+                return Ok(result);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         // ---- Sub-awards ----

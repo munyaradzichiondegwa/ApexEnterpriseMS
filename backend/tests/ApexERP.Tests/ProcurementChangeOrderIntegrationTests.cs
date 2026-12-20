@@ -847,6 +847,8 @@ public sealed class ProcurementChangeOrderIntegrationTests
             ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
                 scenario.Context, scenario.CompanyId, scenario.PurchaseOrderId, invoice.Id, invoice.Total));
         Assert.Contains("not fully certified", paymentBlocked.Message);
+        await ProcurementPaymentMilestoneGuard.EnsureInvoiceNotCertifiedForReversalAsync(
+            scenario.Context, scenario.CompanyId, scenario.PurchaseOrderId, invoice.Id);
 
         var certified = await scenario.Lifecycle.CertifyPaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, invoice.Id,
@@ -859,6 +861,10 @@ public sealed class ProcurementChangeOrderIntegrationTests
         Assert.Equal(certified.Id, replay.Id);
         await ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
             scenario.Context, scenario.CompanyId, scenario.PurchaseOrderId, invoice.Id, invoice.Total);
+        var reversalBlocked = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ProcurementPaymentMilestoneGuard.EnsureInvoiceNotCertifiedForReversalAsync(
+                scenario.Context, scenario.CompanyId, scenario.PurchaseOrderId, invoice.Id));
+        Assert.Contains("active procurement payment-milestone certification", reversalBlocked.Message);
         var currencyMismatch = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             apService.PayAndAllocateAsync(scenario.CompanyId, supplier.Id, new DateTime(2027, 1, 20),
                 "EUR", 1m, PaymentMethod.BankTransfer, Guid.NewGuid(), Guid.NewGuid(),

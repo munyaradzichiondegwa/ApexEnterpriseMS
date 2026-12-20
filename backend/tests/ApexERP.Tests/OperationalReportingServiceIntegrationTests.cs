@@ -120,4 +120,135 @@ public sealed class OperationalReportingServiceIntegrationTests
         Assert.Equal("No records", arCoverage.AvailabilityStatus);
         Assert.Contains("not evaluated", arCoverage.ReconciliationStatus, StringComparison.OrdinalIgnoreCase);
     }
+    [PostgresFact]
+    public async Task Management_performance_compares_equal_periods_from_posted_gl_and_excludes_year_end_transfers()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var otherCompanyId = Guid.NewGuid();
+        var outsideTenantId = Guid.NewGuid();
+        var outsideCompanyId = Guid.NewGuid();
+        var cashId = Guid.NewGuid();
+        var revenueId = Guid.NewGuid();
+        var expenseId = Guid.NewGuid();
+        var period2025 = Guid.NewGuid();
+        var period2026 = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.AddRange(
+                new CustomerOrganisation { Id = tenantId, Name = "Management KPI Tenant" },
+                new CustomerOrganisation { Id = outsideTenantId, Name = "Outside Management KPI Tenant" });
+            seed.Companies.AddRange(
+                new Company
+                {
+                    Id = companyId, TenantId = tenantId, Name = "Management KPI Company",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                },
+                new Company
+                {
+                    Id = otherCompanyId, TenantId = tenantId, Name = "Other Legal Entity",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                },
+                new Company
+                {
+                    Id = outsideCompanyId, TenantId = outsideTenantId, Name = "Outside Tenant Entity",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000", Name = "Cash", Type = GlAccountType.Asset },
+                new GlAccount { Id = revenueId, CompanyId = companyId, Code = "4000", Name = "Revenue", Type = GlAccountType.Income },
+                new GlAccount { Id = expenseId, CompanyId = companyId, Code = "5000", Name = "Operating expense", Type = GlAccountType.Expense });
+            seed.AccountingPeriods.AddRange(
+                new AccountingPeriod { Id = period2025, CompanyId = companyId, Year = 2025, PeriodNo = 1,
+                    StartDate = new DateTime(2025, 1, 1), EndDate = new DateTime(2025, 12, 31), Status = PeriodStatus.Closed },
+                new AccountingPeriod { Id = period2026, CompanyId = companyId, Year = 2026, PeriodNo = 1,
+                    StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31), Status = PeriodStatus.Open });
+
+            void AddBalancedJournal(DateTime date, Guid periodId, string number, decimal revenue, decimal expense)
+            {
+                var journal = new JournalEntry
+                {
+                    CompanyId = companyId, EntryNo = number, Description = number,
+                    EntryDate = date, PeriodId = periodId, Source = JournalSource.Manual,
+                    Status = JournalStatus.Posted
+                };
+                seed.JournalEntries.Add(journal);
+                if (revenue != 0m)
+                {
+                    seed.JournalLines.AddRange(
+                        new JournalLine { JournalEntryId = journal.Id, GlAccountId = cashId, Debit = revenue, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = revenue, BaseCredit = 0m },
+                        new JournalLine { JournalEntryId = journal.Id, GlAccountId = revenueId, Debit = 0m, Credit = revenue, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = revenue });
+                }
+                if (expense != 0m)
+                {
+                    seed.JournalLines.AddRange(
+                        new JournalLine { JournalEntryId = journal.Id, GlAccountId = expenseId, Debit = expense, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = expense, BaseCredit = 0m },
+                        new JournalLine { JournalEntryId = journal.Id, GlAccountId = cashId, Debit = 0m, Credit = expense, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = expense });
+                }
+            }
+
+            AddBalancedJournal(new DateTime(2025, 1, 15), period2025, "MGT-2025-01", 80m, 30m);
+            AddBalancedJournal(new DateTime(2026, 1, 15), period2026, "MGT-2026-01", 100m, 40m);
+            var yearEnd = new JournalEntry
+            {
+                CompanyId = companyId, EntryNo = "MGT-YE-2026", Description = "Year-end transfer",
+                EntryDate = new DateTime(2026, 3, 15), PeriodId = period2026,
+                Source = JournalSource.YearEnd, Status = JournalStatus.Posted
+            };
+            seed.JournalEntries.Add(yearEnd);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = yearEnd.Id, GlAccountId = expenseId, Debit = 999m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 999m, BaseCredit = 0m },
+                new JournalLine { JournalEntryId = yearEnd.Id, GlAccountId = revenueId, Debit = 0m, Credit = 999m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = 999m });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var service = new OperationalReportingService(context);
+        var result = await service.GetManagementPerformanceAsync(
+            companyId,
+            new DateTime(2026, 1, 1), new DateTime(2026, 3, 31),
+            new DateTime(2025, 1, 1), new DateTime(2025, 3, 31));
+
+        Assert.Equal("USD", result.Current.FunctionalCurrency);
+        Assert.Equal(100m, result.Current.Revenue);
+        Assert.Equal(40m, result.Current.Expenses);
+        Assert.Equal(60m, result.Current.NetResult);
+        Assert.Equal(80m, result.Comparative.Revenue);
+        Assert.Equal(30m, result.Comparative.Expenses);
+        Assert.Equal(50m, result.Comparative.NetResult);
+        Assert.Equal(20m, result.RevenueMovement);
+        Assert.Equal(10m, result.ExpenseMovement);
+        Assert.Equal(10m, result.NetResultMovement);
+        Assert.Equal(60m, result.Current.NetMarginPercent);
+        Assert.Equal(62.5m, result.Comparative.NetMarginPercent);
+        Assert.Equal(25m, result.RevenueMovementPercent);
+        Assert.Equal(33.33m, result.ExpenseMovementPercent);
+        Assert.Equal(20m, result.NetResultMovementPercent);
+        Assert.Equal(1, result.Current.PostedJournalCount);
+        Assert.Equal(1, result.Comparative.PostedJournalCount);
+        Assert.Equal(3, result.Current.MonthlyTrend.Count);
+        Assert.Equal(new ManagementPerformanceMonth(2026, 1, 100m, 40m, 60m), result.Current.MonthlyTrend[0]);
+        Assert.Equal(new ManagementPerformanceMonth(2026, 2, 0m, 0m, 0m), result.Current.MonthlyTrend[1]);
+        Assert.Equal(new ManagementPerformanceMonth(2026, 3, 0m, 0m, 0m), result.Current.MonthlyTrend[2]);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetManagementPerformanceAsync(
+            otherCompanyId,
+            new DateTime(2026, 1, 1), new DateTime(2026, 3, 31),
+            new DateTime(2025, 1, 1), new DateTime(2025, 3, 31)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetManagementPerformanceAsync(
+            outsideCompanyId,
+            new DateTime(2026, 1, 1), new DateTime(2026, 3, 31),
+            new DateTime(2025, 1, 1), new DateTime(2025, 3, 31)));
+        var unequalLengthComparison = await service.GetManagementPerformanceAsync(
+            companyId,
+            new DateTime(2026, 1, 1), new DateTime(2026, 3, 31),
+            new DateTime(2025, 1, 1), new DateTime(2025, 3, 30));
+        Assert.Equal(80m, unequalLengthComparison.Comparative.Revenue);
+        await Assert.ThrowsAsync<ArgumentException>(() => service.GetManagementPerformanceAsync(
+            companyId,
+            new DateTime(2026, 3, 31), new DateTime(2026, 1, 1),
+            new DateTime(2025, 1, 1), new DateTime(2025, 3, 31)));
+    }
+
 }

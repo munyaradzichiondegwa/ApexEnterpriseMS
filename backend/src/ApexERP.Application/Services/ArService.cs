@@ -273,31 +273,103 @@ namespace ApexERP.Application.Services
             return receipt;
         }
 
-        /// <summary>AR ageing analysis: buckets outstanding invoice balances into current/30/60/90+ days.</summary>
+        /// <summary>Historical ageing reconstructed from posted AR invoices and dated, journal-backed receipt allocations in functional currency.</summary>
         public async Task<List<(Guid CustomerId, string CustomerName, decimal Current, decimal Days30, decimal Days60, decimal Days90Plus, decimal Total)>>
             GetAgeingAsync(Guid companyId, DateTime asOfDate, CancellationToken ct = default)
         {
-            var openInvoices = await _db.ArInvoices
-                .Include(i => i.Customer)
-                .Where(i => i.CompanyId == companyId && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled)
+            var endExclusive = ReportingDates.EndExclusive(asOfDate);
+            var invoices = await _db.ArInvoices.IgnoreQueryFilters().Include(x => x.Customer)
+                .Where(x => x.CompanyId == companyId && x.InvoiceDate < endExclusive &&
+                    x.Status == InvoiceStatus.Posted && x.JournalEntryId.HasValue)
                 .ToListAsync(ct);
-
-            return openInvoices
-                .GroupBy(i => i.CustomerId)
-                .Select(g =>
+            if (invoices.Count == 0)
+                return new List<(Guid, string, decimal, decimal, decimal, decimal, decimal)>();
+            var invoiceIds = invoices.Select(x => x.Id).ToArray();
+            var journalIds = invoices.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+            var postedJournalIds = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && journalIds.Contains(x.Id) &&
+                    x.Status == JournalStatus.Posted && x.EntryDate < endExclusive)
+                .Select(x => x.Id).ToListAsync(ct);
+            if (invoices.Any(x => !postedJournalIds.Contains(x.JournalEntryId!.Value)))
+                throw new InvalidOperationException("AR ageing requires every invoice to have a same-company posted source journal at the reporting date.");
+            var allocationRows = await (
+                from allocation in _db.ArReceiptAllocations.IgnoreQueryFilters()
+                join receipt in _db.ArReceipts.IgnoreQueryFilters() on allocation.ArReceiptId equals receipt.Id
+                join journal in _db.JournalEntries.IgnoreQueryFilters() on receipt.JournalEntryId equals (Guid?)journal.Id
+                where receipt.CompanyId == companyId && receipt.JournalEntryId.HasValue &&
+                    journal.CompanyId == companyId && journal.Status == JournalStatus.Posted &&
+                    invoiceIds.Contains(allocation.ArInvoiceId)
+                select new { allocation.ArInvoiceId, receipt.ReceiptDate, journal.EntryDate, allocation.AmountApplied }
+            ).ToListAsync(ct);
+            var allocationCounts = await _db.ArReceiptAllocations.IgnoreQueryFilters()
+                .Where(x => invoiceIds.Contains(x.ArInvoiceId)).GroupBy(x => x.ArInvoiceId)
+                .Select(group => new { InvoiceId = group.Key, Count = group.Count() }).ToListAsync(ct);
+            if (allocationCounts.Any(x => allocationRows.Count(row => row.ArInvoiceId == x.InvoiceId) != x.Count))
+                throw new InvalidOperationException("AR ageing is blocked by receipt allocations without valid same-company posted receipt journals.");
+            var creditNoteRows = await (
+                from creditNote in _db.ArCreditNotes.IgnoreQueryFilters()
+                join journal in _db.JournalEntries.IgnoreQueryFilters() on creditNote.JournalEntryId equals (Guid?)journal.Id
+                where creditNote.CompanyId == companyId && invoiceIds.Contains(creditNote.ArInvoiceId) &&
+                    creditNote.Status == "Posted" && creditNote.JournalEntryId.HasValue &&
+                    journal.CompanyId == companyId && journal.Status == JournalStatus.Posted
+                select new { creditNote.Id, creditNote.ArInvoiceId, creditNote.Amount, journal.EntryDate }
+            ).ToListAsync(ct);
+            var creditNoteCounts = await _db.ArCreditNotes.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId && invoiceIds.Contains(x.ArInvoiceId) && x.Status == "Posted")
+                .GroupBy(x => x.ArInvoiceId).Select(group => new { InvoiceId = group.Key, Count = group.Count() })
+                .ToListAsync(ct);
+            if (creditNoteCounts.Any(x => creditNoteRows.Count(row => row.ArInvoiceId == x.InvoiceId) != x.Count))
+                throw new InvalidOperationException("Posted AR credit notes without valid same-company posted source journals prevent historical ageing.");
+            var fxRates = await _db.ExchangeRates.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.RateDate < endExclusive && x.Rate > 0m)
+                .ToListAsync(ct);
+            var companyCurrency = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.Id == companyId).Select(x => x.FunctionalCurrency).SingleAsync(ct);
+            var customerTotals = new Dictionary<Guid, (string Name, decimal Current, decimal Days30, decimal Days60, decimal Days90)>();
+            foreach (var invoice in invoices)
+            {
+                var allocations = allocationRows.Where(x => x.ArInvoiceId == invoice.Id).ToArray();
+                var credits = creditNoteRows.Where(x => x.ArInvoiceId == invoice.Id).ToArray();
+                var appliedNow = allocations.Sum(x => x.AmountApplied);
+                var creditedNow = credits.Sum(x => x.Amount);
+                if (allocations.Any(x => x.AmountApplied < 0m) || credits.Any(x => x.Amount < 0m) ||
+                    invoice.Total < 0m || appliedNow + creditedNow > invoice.Total ||
+                    Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - appliedNow - creditedNow)) > 0.01m)
+                    throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} does not reconcile to its posted receipt-allocation and credit-note history.");
+                var appliedAtDate = allocations.Where(x => x.ReceiptDate < endExclusive && x.EntryDate < endExclusive)
+                    .Sum(x => x.AmountApplied);
+                var creditedAtDate = credits.Where(x => x.EntryDate < endExclusive).Sum(x => x.Amount);
+                var outstandingAtDate = Math.Max(0m, invoice.Total - appliedAtDate - creditedAtDate);
+                if (outstandingAtDate <= 0m) continue;
+                var from = invoice.Currency.Trim().ToUpperInvariant();
+                var to = companyCurrency.Trim().ToUpperInvariant();
+                decimal rate;
+                if (from == to) rate = 1m;
+                else
                 {
-                    var name = g.First().Customer?.Name ?? "Unknown";
-                    decimal current = 0, d30 = 0, d60 = 0, d90 = 0;
-                    foreach (var inv in g)
-                    {
-                        var daysOverdue = (asOfDate - inv.DueDate).Days;
-                        if (daysOverdue <= 0) current += inv.Outstanding;
-                        else if (daysOverdue <= 30) d30 += inv.Outstanding;
-                        else if (daysOverdue <= 60) d60 += inv.Outstanding;
-                        else d90 += inv.Outstanding;
-                    }
-                    return (g.Key, name, current, d30, d60, d90, current + d30 + d60 + d90);
-                }).ToList();
+                    var direct = fxRates.Where(x => x.FromCurrency.Equals(from, StringComparison.OrdinalIgnoreCase) &&
+                        x.ToCurrency.Equals(to, StringComparison.OrdinalIgnoreCase));
+                    var inverse = fxRates.Where(x => x.FromCurrency.Equals(to, StringComparison.OrdinalIgnoreCase) &&
+                        x.ToCurrency.Equals(from, StringComparison.OrdinalIgnoreCase));
+                    var selected = ExchangeRateResolver.SelectEffectiveRate(direct, inverse, asOfDate.Date);
+                    if (selected == null)
+                        throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} has no effective {from}/{to} closing rate for historical ageing.");
+                    rate = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
+                }
+                var functionalOutstanding = Math.Round(outstandingAtDate * rate, 2, MidpointRounding.ToEven);
+                var daysOverdue = (asOfDate.Date - invoice.DueDate.Date).Days;
+                var name = invoice.Customer?.Name ?? "Unknown";
+                var current = customerTotals.GetValueOrDefault(invoice.CustomerId,
+                    (Name: name, Current: 0m, Days30: 0m, Days60: 0m, Days90: 0m));
+                if (daysOverdue <= 0) current.Current += functionalOutstanding;
+                else if (daysOverdue <= 30) current.Days30 += functionalOutstanding;
+                else if (daysOverdue <= 60) current.Days60 += functionalOutstanding;
+                else current.Days90 += functionalOutstanding;
+                customerTotals[invoice.CustomerId] = current;
+            }
+            return customerTotals.Select(x =>
+                (x.Key, x.Value.Name, x.Value.Current, x.Value.Days30, x.Value.Days60,
+                    x.Value.Days90, x.Value.Current + x.Value.Days30 + x.Value.Days60 + x.Value.Days90)).ToList();
         }
 
 

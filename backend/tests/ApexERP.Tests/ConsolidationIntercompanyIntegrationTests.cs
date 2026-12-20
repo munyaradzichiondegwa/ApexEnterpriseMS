@@ -54,6 +54,21 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         seed.GlAccounts.AddRange(
             new GlAccount
             {
+                CompanyId = parentId, Code = "BANK-GROUP", Name = "Group cash",
+                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true
+            },
+            new GlAccount
+            {
+                CompanyId = companyAId, Code = "BANK-SELLER", Name = "Seller cash",
+                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true
+            },
+            new GlAccount
+            {
+                CompanyId = companyBId, Code = "BANK-BUYER", Name = "Buyer cash",
+                Type = GlAccountType.Asset, Currency = buyerCurrency, IsBankAccount = true
+            },
+            new GlAccount
+            {
                 Id = intercompanyAccountId, CompanyId = companyAId, Code = "IC-100",
                 Name = "Due from group company", Type = GlAccountType.Asset, Currency = "USD",
                 IsIntercompanyAccount = true, IntercompanyCounterpartyCompanyId = companyBId
@@ -176,6 +191,16 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         var intercompanyLine = Assert.Single(result.Lines, x => x.Code == "IC-100");
         Assert.Equal(0m, intercompanyLine.ConsolidatedAmount);
         Assert.All(result.PeriodEvidence, x => Assert.True(x.IsGroupPeriodAligned));
+
+        var profitLoss = await service.ConsolidateIncomeStatementAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+        Assert.Equal(100m, profitLoss.TotalRevenue);
+        Assert.Equal(100m, profitLoss.TotalExpenses);
+        Assert.Equal(0m, profitLoss.NetProfit);
+        Assert.Equal(2, profitLoss.Exceptions.Count);
+        Assert.All(profitLoss.Exceptions, x => Assert.Contains("no registered source/mirror", x.Reason));
+        Assert.Equal(100m, Assert.Single(profitLoss.RevenueLines).ConsolidatedAmount);
+        Assert.Equal(100m, Assert.Single(profitLoss.ExpenseLines).ConsolidatedAmount);
     }
 
     [PostgresFact]
@@ -208,6 +233,66 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         Assert.Equal("USD", buyerRateEvidence.ToCurrency);
         Assert.Equal(2m, buyerRateEvidence.AppliedRate);
         Assert.Equal("TEST/IC/2026-01-01", buyerRateEvidence.SourceReference);
+
+        var consolidatedProfitLoss = await service.ConsolidateIncomeStatementAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+        Assert.Equal("USD", consolidatedProfitLoss.PresentationCurrency);
+        Assert.Equal(0m, consolidatedProfitLoss.TotalRevenue);
+        Assert.Equal(0m, consolidatedProfitLoss.TotalExpenses);
+        Assert.Equal(0m, consolidatedProfitLoss.NetProfit);
+        Assert.Equal(100m, Assert.Single(consolidatedProfitLoss.RevenueLines).GroupAmount);
+        Assert.Equal(100m, Assert.Single(consolidatedProfitLoss.ExpenseLines).GroupAmount);
+        Assert.Empty(consolidatedProfitLoss.Exceptions);
+        Assert.Equal(0m, Assert.Single(consolidatedProfitLoss.RevenueLines).ConsolidatedAmount);
+        Assert.Equal(0m, Assert.Single(consolidatedProfitLoss.ExpenseLines).ConsolidatedAmount);
+    }
+
+    [PostgresFact]
+    public async Task Duplicate_intercompany_journal_ownership_blocks_group_profit_and_loss_elimination()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m, addMatchedTransaction: true);
+
+        await using (var context = db.NewContext(null))
+        {
+            var original = await context.IntercompanyTransactions.IgnoreQueryFilters()
+                .SingleAsync(x => x.FromCompanyId == group.CompanyAId && x.ToCompanyId == group.CompanyBId);
+            context.IntercompanyTransactions.Add(new IntercompanyTransaction
+            {
+                CompanyId = original.CompanyId,
+                FromCompanyId = original.FromCompanyId,
+                ToCompanyId = original.ToCompanyId,
+                TransactionDate = original.TransactionDate,
+                Description = "Duplicate ownership acceptance fixture",
+                Amount = original.Amount,
+                Currency = original.Currency,
+                Status = IntercompanyStatus.Matched,
+                SourceJournalEntryId = original.SourceJournalEntryId,
+                MirrorJournalEntryId = original.MirrorJournalEntryId
+            });
+            await context.SaveChangesAsync();
+        }
+
+        await using var reporting = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var service = new ConsolidationService(reporting, new ReportingService(reporting), new GroupScopeService(reporting));
+        var position = await service.ConsolidateAsync(group.ParentId, new DateTime(2026, 1, 31));
+        Assert.Equal(0m, position.TotalEliminations);
+        Assert.Contains(position.IntercompanyExceptions, exception =>
+            exception.Reason.Contains("linked by more than one intercompany transaction", StringComparison.OrdinalIgnoreCase));
+        var intercompanyBalance = Assert.Single(position.Lines, line => line.Code == "IC-100");
+        Assert.Equal(0m, intercompanyBalance.EliminatedAmount);
+
+        var result = await service.ConsolidateIncomeStatementAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+
+        Assert.Equal(100m, result.TotalRevenue);
+        Assert.Equal(100m, result.TotalExpenses);
+        Assert.Equal(0m, result.NetProfit);
+        Assert.Equal(2, result.Exceptions.Count);
+        Assert.All(result.Exceptions, exception =>
+            Assert.Contains("linked by more than one intercompany transaction", exception.Reason));
+        Assert.Equal(100m, Assert.Single(result.RevenueLines).ConsolidatedAmount);
+        Assert.Equal(100m, Assert.Single(result.ExpenseLines).ConsolidatedAmount);
     }
 
     [PostgresFact]
@@ -235,6 +320,15 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         Assert.Equal(98m, expenseLine.ConsolidatedAmount);
         Assert.Contains("do not agree", exception.Reason);
         Assert.Contains("do not agree", pnlException.Reason);
+
+        var consolidatedProfitLoss = await service.ConsolidateIncomeStatementAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+        Assert.Single(consolidatedProfitLoss.Exceptions);
+        Assert.Equal(100m, consolidatedProfitLoss.TotalRevenue);
+        Assert.Equal(98m, consolidatedProfitLoss.TotalExpenses);
+        Assert.Equal(2m, consolidatedProfitLoss.NetProfit);
+        Assert.Equal(100m, Assert.Single(consolidatedProfitLoss.RevenueLines).ConsolidatedAmount);
+        Assert.Equal(98m, Assert.Single(consolidatedProfitLoss.ExpenseLines).ConsolidatedAmount);
     }
 
     [PostgresFact]
@@ -334,6 +428,317 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         Assert.Contains(transactionExceptions, x => x.Reason.Contains("missing its source/mirror"));
         Assert.Equal(0m, result.TotalEliminations);
         Assert.Equal(2, result.IntercompanyExceptions.Count(x => x.AccountCode.StartsWith("IC-ORPHAN-")));
+    }
+
+
+    [PostgresFact]
+    public async Task Group_PPE_notes_exclude_revaluations_and_depreciation_after_reporting_period()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m);
+        var assetId = Guid.NewGuid();
+        var secondEntityAssetId = Guid.NewGuid();
+        await using (var seed = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
+        {
+            var assetAccount = new GlAccount
+            {
+                CompanyId = group.CompanyAId, Code = "PPE-ASSET", Name = "PPE asset",
+                Type = GlAccountType.Asset, Currency = "USD"
+            };
+            var depreciationExpense = new GlAccount
+            {
+                CompanyId = group.CompanyAId, Code = "PPE-DEP-EXP", Name = "Depreciation expense",
+                Type = GlAccountType.Expense, Currency = "USD"
+            };
+            var accumulatedDepreciation = new GlAccount
+            {
+                CompanyId = group.CompanyAId, Code = "PPE-ACC-DEP", Name = "Accumulated depreciation",
+                Type = GlAccountType.Asset, Currency = "USD"
+            };
+            seed.GlAccounts.AddRange(assetAccount, depreciationExpense, accumulatedDepreciation);
+            var category = new AssetCategory
+            {
+                CompanyId = group.CompanyAId, Name = "PPE test category",
+                AssetAccountId = assetAccount.Id,
+                DepreciationExpenseAccountId = depreciationExpense.Id,
+                AccumulatedDepreciationAccountId = accumulatedDepreciation.Id
+            };
+            seed.AssetCategories.Add(category);
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = assetId, CompanyId = group.CompanyAId, AssetNo = "PPE-PERIOD-001",
+                Name = "Shared group asset caption", CategoryId = category.Id,
+                AcquisitionDate = new DateTime(2026, 1, 15), AcquisitionCost = 1000m,
+                DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 120,
+                CurrentNbv = 1000m, Status = AssetStatus.Active
+            });
+            seed.AssetRevaluations.AddRange(
+                new AssetRevaluation
+                {
+                    CompanyId = group.CompanyAId, FixedAssetId = assetId,
+                    RevaluationDate = new DateTime(2026, 1, 15),
+                    NbvBeforeRevaluation = 1000m, FairValue = 1010m, SurplusAmount = 10m
+                },
+                new AssetRevaluation
+                {
+                    CompanyId = group.CompanyAId, FixedAssetId = assetId,
+                    RevaluationDate = new DateTime(2026, 2, 15),
+                    NbvBeforeRevaluation = 1010m, FairValue = 1030m, SurplusAmount = 20m
+                });
+            seed.DepreciationEntries.AddRange(
+                new DepreciationEntry
+                {
+                    CompanyId = group.CompanyAId, FixedAssetId = assetId,
+                    PeriodDate = new DateTime(2026, 1, 31), Amount = 5m, NbvAfter = 995m
+                },
+                new DepreciationEntry
+                {
+                    CompanyId = group.CompanyAId, FixedAssetId = assetId,
+                    PeriodDate = new DateTime(2026, 2, 28), Amount = 10m, NbvAfter = 985m
+                });
+            await seed.SaveChangesAsync();
+        }
+        await using (var secondEntity = db.NewContext(group.CompanyBId, tenantId: group.TenantId))
+        {
+            var assetAccount = new GlAccount
+            {
+                CompanyId = group.CompanyBId, Code = "PPE-ASSET", Name = "PPE asset",
+                Type = GlAccountType.Asset, Currency = "USD"
+            };
+            var depreciationExpense = new GlAccount
+            {
+                CompanyId = group.CompanyBId, Code = "PPE-DEP-EXP", Name = "Depreciation expense",
+                Type = GlAccountType.Expense, Currency = "USD"
+            };
+            var accumulatedDepreciation = new GlAccount
+            {
+                CompanyId = group.CompanyBId, Code = "PPE-ACC-DEP", Name = "Accumulated depreciation",
+                Type = GlAccountType.Asset, Currency = "USD"
+            };
+            secondEntity.GlAccounts.AddRange(assetAccount, depreciationExpense, accumulatedDepreciation);
+            var category = new AssetCategory
+            {
+                CompanyId = group.CompanyBId, Name = "PPE test category",
+                AssetAccountId = assetAccount.Id,
+                DepreciationExpenseAccountId = depreciationExpense.Id,
+                AccumulatedDepreciationAccountId = accumulatedDepreciation.Id
+            };
+            secondEntity.AssetCategories.Add(category);
+            secondEntity.FixedAssets.Add(new FixedAsset
+            {
+                Id = secondEntityAssetId, CompanyId = group.CompanyBId, AssetNo = "PPE-PERIOD-002",
+                Name = "Shared group asset caption", CategoryId = category.Id,
+                AcquisitionDate = new DateTime(2026, 1, 15), AcquisitionCost = 2000m,
+                DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 120,
+                CurrentNbv = 2000m, Status = AssetStatus.Active
+            });
+            await secondEntity.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var consolidation = new ConsolidationService(ctx, new ReportingService(ctx), new GroupScopeService(ctx));
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        var notes = new NotesToFinancialStatementsService(ctx, new ArService(ctx, gl), new ApService(ctx, gl));
+        var service = new GroupFinancialStatementPackService(
+            ctx, consolidation, new GroupCashFlowStatementService(ctx, consolidation), notes);
+
+        var pack = await service.GetStatementPackAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+
+        Assert.False(pack.Reconciliation.IsComplete);
+        Assert.Contains(pack.CompletionLimitations, x =>
+            x.Contains("Group note translation remains incomplete", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "IPSAS-BUDGET-COMPARISON");
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "IFRS-18-PRESENTATION-MPM");
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "IFRS-SME-GROUP-AND-NOTES");
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "IFRS-SME-THIRD-EDITION-TRANSITION");
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "US-GAAP-ASC-810-CONSOLIDATION");
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "US-GAAP-606-842-REVENUE-LEASES");
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "IPSAS-24-BUDGET");
+
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x =>
+            x.Scope == "Group" && x.Code == "FX-TRANSLATION" && x.Required);
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x =>
+            x.Scope == "Group" && x.Code == "INTERCOMPANY-ELIMINATIONS" && x.Required);
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x =>
+            x.Scope == "Group" && x.Code == "GROUP-IFRS10-CONTROL-NCI" &&
+            x.Status == "Applicability review required");
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x =>
+            x.Scope == "Group" && x.Code == "GROUP-IFRS-SME-SECTION9" &&
+            x.Status == "Applicability review required");
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x =>
+            x.Scope == "Group" && x.Code == "GROUP-US-GAAP-ASC810-VIE" &&
+            x.Status == "Applicability review required");
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x =>
+            x.Scope == "Group" && x.Code == "GROUP-IPSAS35-36-37" &&
+            x.Status == "Applicability review required");
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x =>
+            x.Scope == "Group" && x.Code == "FX-TRANSLATION" && x.Status == "Missing");
+
+        var revaluations = pack.Notes.TranslatedAmounts
+            .Where(x => x.CompanyId == group.CompanyAId && x.Schedule == "PPE revaluation movement").ToList();
+        var depreciation = pack.Notes.TranslatedAmounts
+            .Where(x => x.CompanyId == group.CompanyAId && x.Schedule == "PPE depreciation movement").ToList();
+        Assert.Single(revaluations);
+        Assert.Equal(10m, revaluations[0].FunctionalAmount);
+        Assert.Single(depreciation);
+        Assert.Equal(5m, depreciation[0].FunctionalAmount);
+
+        var consolidatedRevaluation = Assert.Single(pack.Notes.ConsolidatedAmounts,
+            x => x.Schedule == "PPE revaluation movement" &&
+                x.Description == assetId.ToString());
+        Assert.Equal(pack.PresentationCurrency, consolidatedRevaluation.PresentationCurrency);
+        Assert.Equal(revaluations.Sum(x => x.PresentationAmount), consolidatedRevaluation.PresentationAmount);
+        Assert.Equal(1, consolidatedRevaluation.ContributingEntityCount);
+        var consolidatedDepreciation = Assert.Single(pack.Notes.ConsolidatedAmounts,
+            x => x.Schedule == "PPE depreciation movement" &&
+                x.Description == assetId.ToString());
+        Assert.Equal(depreciation.Sum(x => x.PresentationAmount), consolidatedDepreciation.PresentationAmount);
+
+        var consolidatedAdditions = Assert.Single(pack.Notes.ConsolidatedAmounts,
+            x => x.Schedule == "PPE additions" && x.Description == "Shared group asset caption");
+        Assert.Equal(2, consolidatedAdditions.ContributingEntityCount);
+        Assert.Equal(3000m, consolidatedAdditions.PresentationAmount);
+    }
+
+    [PostgresFact]
+    public async Task Group_notes_reject_posted_invoice_without_same_company_source_journal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m);
+        await using (var seed = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
+        {
+            seed.GlAccounts.Add(new GlAccount
+            {
+                CompanyId = group.CompanyAId, Code = "BANK-AGEING", Name = "Bank",
+                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true
+            });
+            var customer = new Customer { CompanyId = group.CompanyAId, Code = "AGEING-CUST", Name = "Ageing customer", Currency = "USD", IsActive = true };
+            seed.Customers.Add(customer);
+            seed.ArInvoices.Add(new ArInvoice
+            {
+                CompanyId = group.CompanyAId, CustomerId = customer.Id, InvoiceNo = "AGEING-NO-JOURNAL",
+                InvoiceDate = new DateTime(2026, 1, 10), DueDate = new DateTime(2026, 1, 31),
+                Currency = "USD", Status = InvoiceStatus.Posted, Subtotal = 100m, Outstanding = 100m
+            });
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var consolidation = new ConsolidationService(ctx, new ReportingService(ctx), new GroupScopeService(ctx));
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        var notes = new NotesToFinancialStatementsService(ctx, new ArService(ctx, gl), new ApService(ctx, gl));
+        var service = new GroupFinancialStatementPackService(ctx, consolidation, new GroupCashFlowStatementService(ctx, consolidation), notes);
+        var pack = await service.GetStatementPackAsync(group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+        Assert.Contains(pack.Notes.TranslationExceptions, x => x.Contains("AGEING-NO-JOURNAL") && x.Contains("posted source journal"));
+        Assert.DoesNotContain(pack.Notes.TranslatedAmounts, x => x.Description == "AGEING-NO-JOURNAL");
+        Assert.False(pack.Reconciliation.IsComplete);
+    }
+    [PostgresFact]
+    public async Task Group_notes_reject_allocations_without_posted_receipt_evidence()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m);
+        await using (var seed = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
+        {
+            var journal = await seed.JournalEntries.SingleAsync(j => j.EntryNo == "JE-IC-SELL");
+            var customer = new Customer { CompanyId = group.CompanyAId, Code = "ALLOC-CUST", Name = "Allocation customer", Currency = "USD" };
+            var invoice = new ArInvoice
+            {
+                CompanyId = group.CompanyAId, CustomerId = customer.Id, InvoiceNo = "ALLOC-INVOICE",
+                InvoiceDate = new DateTime(2026, 1, 10), DueDate = new DateTime(2026, 1, 31),
+                Currency = "USD", Status = InvoiceStatus.Posted, Subtotal = 100m, Total = 100m,
+                Outstanding = 100m, JournalEntryId = journal.Id
+            };
+            var receipt = new ArReceipt
+            {
+                CompanyId = group.CompanyAId, CustomerId = customer.Id, ReceiptNo = "UNPOSTED-RECEIPT",
+                ReceiptDate = new DateTime(2026, 1, 20), Currency = "USD", Amount = 10m
+            };
+            seed.Customers.Add(customer);
+            seed.ArInvoices.Add(invoice);
+            seed.ArReceipts.Add(receipt);
+            seed.ArReceiptAllocations.Add(new ArReceiptAllocation
+            {
+                ArReceiptId = receipt.Id, ArInvoiceId = invoice.Id, AmountApplied = 10m
+            });
+            seed.GlAccounts.Add(new GlAccount
+            {
+                CompanyId = group.CompanyAId, Code = "BANK-ALLOC", Name = "Bank",
+                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true
+            });
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var consolidation = new ConsolidationService(ctx, new ReportingService(ctx), new GroupScopeService(ctx));
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        var notes = new NotesToFinancialStatementsService(ctx, new ArService(ctx, gl), new ApService(ctx, gl));
+        var service = new GroupFinancialStatementPackService(ctx, consolidation, new GroupCashFlowStatementService(ctx, consolidation), notes);
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetStatementPackAsync(group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31)));
+        Assert.Contains("AR ageing is blocked by receipt allocations", exception.Message, StringComparison.Ordinal);
+    }
+    [PostgresFact]
+    public async Task Group_intercompany_note_retains_exact_source_and_mirror_journal_evidence()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m, addMatchedTransaction: true);
+
+        await using var ctx = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var transaction = await ctx.IntercompanyTransactions.IgnoreQueryFilters()
+            .SingleAsync(x => x.FromCompanyId == group.CompanyAId && x.ToCompanyId == group.CompanyBId);
+        var source = await ctx.JournalEntries.IgnoreQueryFilters()
+            .SingleAsync(x => x.Id == transaction.SourceJournalEntryId);
+        var mirror = await ctx.JournalEntries.IgnoreQueryFilters()
+            .SingleAsync(x => x.Id == transaction.MirrorJournalEntryId);
+        var consolidation = new ConsolidationService(ctx, new ReportingService(ctx), new GroupScopeService(ctx));
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        var notes = new NotesToFinancialStatementsService(ctx, new ArService(ctx, gl), new ApService(ctx, gl));
+        var service = new GroupFinancialStatementPackService(
+            ctx, consolidation, new GroupCashFlowStatementService(ctx, consolidation), notes);
+
+        var pack = await service.GetStatementPackAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+
+        var disclosure = Assert.Single(pack.Notes.IntraGroupTransactions,
+            x => x.TransactionId == transaction.Id);
+        Assert.Equal(source.Id, disclosure.SourceJournalEntryId);
+        Assert.Equal(mirror.Id, disclosure.MirrorJournalEntryId);
+        Assert.Equal("Posted", disclosure.SourceJournalEvidenceStatus);
+        Assert.Equal("Posted", disclosure.MirrorJournalEvidenceStatus);
+    }
+
+    [PostgresFact]
+    public async Task Group_intercompany_note_blocks_wrong_company_and_missing_mirror_journal_evidence()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m, addMatchedTransaction: true);
+
+        await using (var seed = db.NewContext(group.ParentId, tenantId: group.TenantId))
+        {
+            var transaction = await seed.IntercompanyTransactions.IgnoreQueryFilters()
+                .SingleAsync(x => x.FromCompanyId == group.CompanyAId && x.ToCompanyId == group.CompanyBId);
+            var buyerJournal = await seed.JournalEntries.IgnoreQueryFilters()
+                .SingleAsync(x => x.CompanyId == group.CompanyBId && x.EntryNo == "JE-IC-BUY");
+            transaction.SourceJournalEntryId = buyerJournal.Id;
+            transaction.MirrorJournalEntryId = null;
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var consolidation = new ConsolidationService(ctx, new ReportingService(ctx), new GroupScopeService(ctx));
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        var notes = new NotesToFinancialStatementsService(ctx, new ArService(ctx, gl), new ApService(ctx, gl));
+        var service = new GroupFinancialStatementPackService(
+            ctx, consolidation, new GroupCashFlowStatementService(ctx, consolidation), notes);
+
+        var pack = await service.GetStatementPackAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+
+        var disclosure = Assert.Single(pack.Notes.IntraGroupTransactions);
+        Assert.Equal("Wrong company", disclosure.SourceJournalEvidenceStatus);
+        Assert.Equal("Missing link", disclosure.MirrorJournalEvidenceStatus);
+        Assert.Contains(pack.Notes.TranslationExceptions,
+            x => x.Contains("same-company posted source/mirror journal pair"));
     }
 
 }

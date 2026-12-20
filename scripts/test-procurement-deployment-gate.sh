@@ -118,10 +118,14 @@ jq -n --arg now "$now" --arg backup_ago "$backup_ago" --arg restore_started "$re
   workflowRunUrl:"https://github.com/example/apexerp/actions/runs/12345",
   backupArtifactDigest:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 }' > "$tmp/evidence/neonBackupRestore.json"
-jq -n --arg backup_ago "$backup_ago" '{
+migration_count="$(jq -r '.migrationIdCount' "$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json")"
+[[ "$migration_count" =~ ^[0-9]+$ ]] && (( migration_count > 0 )) || {
+  echo "FAIL: repository migration inventory has no valid migration ID count" >&2; exit 1;
+}
+jq -n --arg backup_ago "$backup_ago" --argjson migration_count "$migration_count" '{
   migrationRehearsalSucceeded:true,productionDatabaseModified:false,restoredCloneModified:true,
   sourceRestoreSucceeded:true,sourceExtensionsMatched:true,sourceMigrationHistoryCount:10,
-  reconciledMigrationCount:9,expectedMigrationCount:66,migrationCount:66,
+  reconciledMigrationCount:9,expectedMigrationCount:$migration_count,migrationCount:$migration_count,
   payrollRowsBeforeMigration:0,invoiceCompanyReferenceMismatches:0,
   companyCount:4,distinctTenantCount:4,missingTenantAssignments:0,crossTenantParentLinks:0,
   companyTenantAssignmentsComplete:true,tenantKeyTableCount:139,rlsEnabledTables:163,
@@ -135,7 +139,7 @@ neon_digest="$(sha256sum "$tmp/evidence/neonBackupRestore.json" | awk '{print $1
 migration_digest="$(sha256sum "$tmp/evidence/neonMigrationRehearsal.json" | awk '{print $1}')"
 printf '%s\n' '{"control":"neonHistoryWindow","fixture":"synthetic-ci-only"}' > "$tmp/evidence/neonHistoryWindow.json"
 history_digest="$(sha256sum "$tmp/evidence/neonHistoryWindow.json" | awk '{print $1}')"
-jq --arg now "$now" --arg backup_ago "$backup_ago" --arg expiry "$expiry" --arg neon_digest "$neon_digest" --arg migration_digest "$migration_digest" --arg history_digest "$history_digest" '
+jq --arg now "$now" --arg backup_ago "$backup_ago" --arg expiry "$expiry" --arg neon_digest "$neon_digest" --arg migration_digest "$migration_digest" --arg history_digest "$history_digest" --argjson migration_count "$migration_count" '
   .controls.neonBackupRestore={status:"accepted",evidenceReference:"ci:neon-backup",evidenceFile:"neonBackupRestore.json",
     evidenceSha256:$neon_digest,verifiedAtUtc:$now,expiresAtUtc:$expiry,
     verificationMethod:"synthetic-ci-fixture",testRunReference:"ci:deployment-gate-self-test",
@@ -148,7 +152,7 @@ jq --arg now "$now" --arg backup_ago "$backup_ago" --arg expiry "$expiry" --arg 
     workflowRunUrl:"https://github.com/example/apexerp/actions/runs/12345",
     backupArtifactDigest:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     backupCompletedAtUtc:$backup_ago,measuredRpoSeconds:3600,measuredRtoSeconds:120,
-    migrationCount:66,reconciledMigrationCount:9} |
+    migrationCount:$migration_count,reconciledMigrationCount:9} |
   .controls.neonHistoryWindow={status:"accepted",evidenceReference:"ci:neon-history",evidenceFile:"neonHistoryWindow.json",
     evidenceSha256:$history_digest,verifiedAtUtc:$now,expiresAtUtc:$expiry,
     verificationMethod:"synthetic-ci-fixture",testRunReference:"ci:deployment-gate-self-test",historyWindowHours:6}

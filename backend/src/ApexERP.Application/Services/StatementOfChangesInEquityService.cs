@@ -30,6 +30,8 @@ namespace ApexERP.Application.Services
 
         public async Task<StatementOfChangesInEquityResult> GetStatementAsync(Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
         {
+            if (periodStart == default || periodEnd == default || periodStart.Date > periodEnd.Date)
+                throw new ArgumentException("A valid statement-of-changes-in-equity reporting period is required.");
             var periodEndExclusive = ReportingDates.EndExclusive(periodEnd);
             var equityAccounts = await _db.GlAccounts
                 .Where(a => a.CompanyId == companyId && a.Type == GlAccountType.Equity)

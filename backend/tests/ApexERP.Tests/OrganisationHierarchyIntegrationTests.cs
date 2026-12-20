@@ -427,4 +427,32 @@ public sealed class OrganisationHierarchyIntegrationTests
         Assert.False(OrganisationManagementController.IsValidTimeZoneId(" "));
     }
 
+
+
+    [PostgresFact]
+    public async Task Non_administrator_cannot_create_a_legal_company_and_no_tenant_state_changes()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var (tenantId, company) = await SeedCompanyAsync(db);
+        var actorId = Guid.NewGuid();
+        await using var context = db.NewContext(company.Id, actorId, tenantId);
+        var controller = Controller(context, company.Id, tenantId, actorId);
+        controller.ControllerContext.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+        {
+            new Claim("company_id", company.Id.ToString()),
+            new Claim("tenant_id", tenantId.ToString()),
+            new Claim("sub", actorId.ToString()),
+            new Claim(ClaimTypes.Role, "User")
+        }, "integration-test"));
+
+        var result = await controller.CreateCompany(
+            new CreateLegalCompanyRequest("Unauthorised subsidiary", RegistrationNo: null, Currency: "ZWG"),
+            CancellationToken.None);
+
+        Assert.IsType<ForbidResult>(result);
+        Assert.Equal(1, await context.Companies.IgnoreQueryFilters().CountAsync(x => x.TenantId == tenantId));
+        Assert.Empty(await context.AuditLogs.IgnoreQueryFilters()
+            .Where(x => x.CompanyId == company.Id).ToListAsync());
+    }
+
 }

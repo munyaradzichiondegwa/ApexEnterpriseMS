@@ -1,0 +1,185 @@
+using ApexERP.Application.Services;
+using ApexERP.API.Controllers;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Xunit;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace ApexERP.Tests;
+
+public sealed class CrmSalesOrderFxDateIntegrationTests
+{
+    [PostgresFact]
+    public async Task Sales_order_conversion_uses_order_date_for_invoice_and_effective_fx_rate()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var cogsId = Guid.NewGuid();
+        var incomeId = Guid.NewGuid();
+        var vatId = Guid.NewGuid();
+        var orderDate = new DateTime(2026, 11, 10, 0, 0, 0, DateTimeKind.Utc);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "CRM FX date tenant", IsActive = true
+            });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "CRM FX date company",
+                FunctionalCurrency = "USD", BaseCurrency = "USD", IsActive = true
+            });
+            seed.Customers.Add(new Customer
+            {
+                Id = customerId, CompanyId = companyId, Code = "CRM-FX-CUSTOMER",
+                Name = "Foreign currency customer", Currency = "EUR", IsActive = true
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetId, CompanyId = companyId, Code = "1000", Name = "Inventory", Type = GlAccountType.Asset, IsActive = true },
+                new GlAccount { Id = cogsId, CompanyId = companyId, Code = "5000", Name = "Cost of sales", Type = GlAccountType.Expense, IsActive = true },
+                new GlAccount { Id = incomeId, CompanyId = companyId, Code = "4000", Name = "Sales", Type = GlAccountType.Income, IsActive = true },
+                new GlAccount { Id = vatId, CompanyId = companyId, Code = "2100", Name = "VAT control", Type = GlAccountType.Liability, IsActive = true });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "CRM-FX-ITEM", Name = "Test item",
+                AssetAccountId = assetId, CogsAccountId = cogsId, SalesAccountId = incomeId,
+                IsActive = true
+            });
+            seed.ExchangeRates.AddRange(
+                new ExchangeRate
+                {
+                    CompanyId = companyId, FromCurrency = "EUR", ToCurrency = "USD",
+                    RateDate = new DateTime(2026, 11, 1), Rate = 1.10m,
+                    RateSource = "Order-date test", SourceReference = "FX-ORDER-DATE"
+                },
+                new ExchangeRate
+                {
+                    CompanyId = companyId, FromCurrency = "EUR", ToCurrency = "USD",
+                    RateDate = new DateTime(2026, 12, 1), Rate = 1.25m,
+                    RateSource = "Later rate must not apply", SourceReference = "FX-LATER"
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+        var crm = new CrmService(context, new ArService(context, gl));
+        var order = await crm.CreateSalesOrderAsync(companyId, customerId, orderDate,
+            new[] { new SalesOrderLineRequest(itemId, 2m, 50m) });
+        order.Status = SalesOrderStatus.Confirmed;
+        await context.SaveChangesAsync();
+
+        async Task<ArInvoice> ConvertFromIndependentRequestAsync()
+        {
+            var actorId = Guid.NewGuid();
+            await using var requestContext = db.NewContext(companyId, actorId, tenantId);
+            var requestAudit = new AuditService(requestContext);
+            var requestGl = new GlPostingService(requestContext, requestAudit, new JournalControlOptions());
+            var requestCrm = new CrmService(requestContext, new ArService(requestContext, requestGl));
+            var controller = new CrmController(requestContext, requestCrm, requestAudit);
+            controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                    {
+                        new Claim("sub", actorId.ToString()),
+                        new Claim("company_id", companyId.ToString()),
+                        new Claim("tenant_id", tenantId.ToString()),
+                        new Claim("role", "Administrator")
+                    }, "crm-conversion-acceptance"))
+                }
+            };
+            var response = await controller.ConvertToInvoice(order.Id,
+                new ConvertToInvoiceRequest(incomeId, vatId));
+            return Assert.IsType<ArInvoice>(Assert.IsType<OkObjectResult>(response).Value);
+        }
+
+        // Two separate DbContexts model two API instances racing to invoice the same order.
+        var converted = await Task.WhenAll(
+            ConvertFromIndependentRequestAsync(),
+            ConvertFromIndependentRequestAsync());
+        Assert.Equal(converted[0].Id, converted[1].Id);
+
+        await using var verify = db.NewContext(companyId, tenantId: tenantId);
+        var invoice = await verify.ArInvoices.SingleAsync(x => x.Id == converted[0].Id);
+        var persistedOrder = await verify.SalesOrders.SingleAsync(x => x.Id == order.Id);
+        Assert.Single(await verify.ArInvoices.Where(x => x.CompanyId == companyId).ToListAsync());
+        Assert.Single(await verify.AuditLogs.Where(x => x.CompanyId == companyId &&
+            x.EntityId == order.Id && x.Action == "CRM.SalesOrderInvoiced").ToListAsync());
+        Assert.Equal(orderDate, invoice.InvoiceDate);
+        Assert.Equal(1.10m, invoice.ExchangeRate);
+        Assert.Equal("EUR", invoice.Currency);
+        Assert.Equal(SalesOrderStatus.Invoiced, persistedOrder.Status);
+        Assert.Equal(invoice.Id, persistedOrder.ArInvoiceId);
+    }
+
+    [PostgresFact]
+    public async Task CRM_lead_creation_is_server_scoped_validated_and_audited()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var otherTenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var otherCompanyId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.AddRange(
+                new CustomerOrganisation { Id = tenantId, Name = "CRM lead tenant", IsActive = true },
+                new CustomerOrganisation { Id = otherTenantId, Name = "Other CRM tenant", IsActive = true });
+            seed.Companies.AddRange(
+                new Company { Id = companyId, TenantId = tenantId, Name = "CRM lead company", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true },
+                new Company { Id = otherCompanyId, TenantId = otherTenantId, Name = "Other CRM company", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, userId, tenantId);
+        var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+        var crm = new CrmService(context, new ArService(context, gl));
+        var controller = new CrmController(context, crm, new AuditService(context));
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                {
+                    new Claim("sub", userId.ToString()),
+                    new Claim("company_id", companyId.ToString()),
+                    new Claim("tenant_id", tenantId.ToString()),
+                    new Claim("role", "Administrator")
+                }, "crm-integration-test"))
+            }
+        };
+
+        var invalid = await controller.CreateLead(
+            new CreateCrmLeadRequest(" ", null, null, null, null, -1m, null));
+        Assert.IsType<BadRequestObjectResult>(invalid);
+        Assert.Empty(await context.CrmLeads.ToListAsync());
+
+        var created = Assert.IsType<OkObjectResult>(await controller.CreateLead(
+            new CreateCrmLeadRequest("  New prospect  ", "  prospect@example.test ", null,
+                "  Prospect Limited  ", "  Referral  ", 250m, "  Initial contact  ")));
+        var lead = Assert.IsType<CrmLead>(created.Value);
+        Assert.Equal(companyId, lead.CompanyId);
+        Assert.NotEqual(otherCompanyId, lead.CompanyId);
+        Assert.Equal("New prospect", lead.Name);
+        Assert.Equal("prospect@example.test", lead.Email);
+        Assert.Equal("Prospect Limited", lead.CompanyName);
+        Assert.Equal("Referral", lead.Source);
+        Assert.Equal(LeadStatus.New, lead.Status);
+        Assert.Null(lead.AssignedTo);
+        Assert.Single(await context.AuditLogs.Where(x =>
+            x.CompanyId == companyId && x.EntityId == lead.Id && x.Action == "CRM.LeadCreated").ToListAsync());
+    }
+}

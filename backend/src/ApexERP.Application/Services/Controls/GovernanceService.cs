@@ -112,14 +112,39 @@ namespace ApexERP.Application.Services
 
         public async Task<SoDConflictRule> AddRuleAsync(Guid companyId, string a, string b, string reason, Guid? userId, CancellationToken ct = default)
         {
+            a = (a ?? string.Empty).Trim();
+            b = (b ?? string.Empty).Trim();
+            reason = (reason ?? string.Empty).Trim();
             if (!ApexERP.Application.Security.Permissions.IsKnown(a) || !ApexERP.Application.Security.Permissions.IsKnown(b))
                 throw new InvalidOperationException("Both permissions must be known permission keys.");
-            if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("A rule needs two different permissions.");
-            var rule = new SoDConflictRule { CompanyId = companyId, PermissionA = a.Trim(), PermissionB = b.Trim(), Reason = reason, CreatedBy = userId };
-            _db.SoDConflictRules.Add(rule);
-            _audit.Record(companyId, userId, "SoD.RuleAdded", "Governance", nameof(SoDConflictRule), rule.Id, null, new { a, b, reason });
-            await _db.SaveChangesAsync(ct);
-            return rule;
+            a = a.ToLowerInvariant();
+            b = b.ToLowerInvariant();
+            if (string.Equals(a, b, StringComparison.Ordinal))
+                throw new InvalidOperationException("A rule needs two different permissions.");
+            if (reason.Length is < 5 or > 500)
+                throw new InvalidOperationException("A segregation-of-duties rule requires a reason of 5 to 500 characters.");
+
+            var pair = new[] { a.ToLowerInvariant(), b.ToLowerInvariant() }.OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            return await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync(
+                    $"sod-rule:{companyId:N}:{pair[0]}:{pair[1]}", token);
+                var duplicate = await _db.SoDConflictRules.AnyAsync(r => r.CompanyId == companyId &&
+                    ((r.PermissionA == a && r.PermissionB == b) || (r.PermissionA == b && r.PermissionB == a)), token);
+                if (duplicate)
+                    throw new InvalidOperationException("This segregation-of-duties permission pair is already configured.");
+
+                var rule = new SoDConflictRule
+                {
+                    CompanyId = companyId, PermissionA = a, PermissionB = b,
+                    Reason = reason, CreatedBy = userId
+                };
+                _db.SoDConflictRules.Add(rule);
+                _audit.Record(companyId, userId, "SoD.RuleAdded", "Governance", nameof(SoDConflictRule),
+                    rule.Id, null, new { a, b, reason });
+                await _db.SaveChangesAsync(token);
+                return rule;
+            }, ct);
         }
 
         // ---------------------------------------------------------------------------------------------

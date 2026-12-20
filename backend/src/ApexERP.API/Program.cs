@@ -98,6 +98,12 @@ builder.Services.AddScoped<ZimbabweElectronicCommerceFilingWorkflowService>();
 builder.Services.AddScoped<ModifiedCashGoodsReceiptAcceptanceService>();
 builder.Services.AddScoped<BankStatementOriginVerifierRegistry>();
 builder.Services.AddScoped<ReportingService>();
+builder.Services.AddScoped<FinancialStatementSnapshotService>();
+builder.Services.AddScoped<ReportIssuanceService>();
+builder.Services.AddScoped<ReportingDimensionDrilldownService>();
+builder.Services.AddScoped<FrameworkAccountingRuleService>();
+builder.Services.AddScoped<BudgetPerformanceReportingService>();
+builder.Services.AddScoped<ManagementScenarioAnalysisService>();
 builder.Services.AddScoped<OperationalReportingService>();
 builder.Services.AddScoped<ReportingFrameworkProfileService>();
 builder.Services.AddScoped<ManagementPerformanceMeasureService>();
@@ -123,6 +129,9 @@ builder.Services.AddScoped<DividendService>();
 builder.Services.AddScoped<GroupScopeService>();
 builder.Services.AddScoped<InterCompanyService>();
 builder.Services.AddScoped<ConsolidationService>();
+builder.Services.AddScoped<GroupCashFlowStatementService>();
+builder.Services.AddScoped<GroupFinancialStatementPackService>();
+builder.Services.AddScoped<GroupFinancialStatementSnapshotService>();
 builder.Services.AddScoped<ExceptionQueueService>();
 
 // Public Sector & Government (Module 16)

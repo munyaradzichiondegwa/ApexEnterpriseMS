@@ -130,6 +130,14 @@ public sealed class ConsolidationFxIntegrationTests
         Assert.InRange(Math.Abs(cta.ConsolidatedAmount - (50m - (100m / 1.80m))),
             0m, 0.000001m);
         Assert.Equal(0m, Math.Round(result.TotalAssets - result.TotalLiabilities - result.TotalGroupEquity, 6));
+        var statement = result.StatementOfFinancialPosition;
+        Assert.True(statement.IsBalanced);
+        Assert.Equal(0m, statement.ReconciliationDifference);
+        Assert.Equal(result.TotalAssets, statement.Assets.Sum(x => x.Amount));
+        Assert.Equal(result.TotalLiabilities, statement.Liabilities.Sum(x => x.Amount));
+        Assert.Equal(result.TotalGroupEquity, statement.Equity.Sum(x => x.Amount));
+        Assert.Equal(result.TotalGroupEquity + result.TotalNonControllingInterest, statement.TotalEquityAndNci);
+        Assert.Contains(statement.Equity, x => x.Code == "FX-CTA");
 
         var parentPeriodEvidence = Assert.Single(result.PeriodEvidence, x => x.CompanyId == parentId);
         Assert.True(parentPeriodEvidence.IsPeriodEndAligned);
@@ -138,6 +146,31 @@ public sealed class ConsolidationFxIntegrationTests
         Assert.True(subsidiaryPeriodEvidence.IsPeriodEndAligned);
         Assert.True(subsidiaryPeriodEvidence.IsGroupPeriodAligned);
         Assert.Equal("Period end aligned", subsidiaryPeriodEvidence.Status);
+
+        // The same code must not silently combine an expense with a subsidiary asset.
+        await using (var seed = db.NewContext(null))
+        {
+            var conflictingId = Guid.NewGuid();
+            var offsetId = Guid.NewGuid();
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = conflictingId, CompanyId = parentId, Code = "1000",
+                    Name = "Expense with conflicting code", Type = GlAccountType.Expense, Currency = "USD" },
+                new GlAccount { Id = offsetId, CompanyId = parentId, Code = "3999",
+                    Name = "Offset equity", Type = GlAccountType.Equity, Currency = "USD" });
+            var journal = new JournalEntry { CompanyId = parentId, PeriodId = parentPeriodId,
+                EntryNo = "GROUP-CODE-CONFLICT", EntryDate = new DateTime(2026, 1, 6),
+                Source = JournalSource.Manual, Status = JournalStatus.Posted };
+            seed.JournalEntries.Add(journal);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = conflictingId,
+                    Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = offsetId,
+                    Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m });
+            await seed.SaveChangesAsync();
+        }
+        var conflict = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ConsolidateAsync(parentId, new DateTime(2026, 1, 31)));
+        Assert.Contains("inconsistent account types", conflict.Message);
     }
     [PostgresFact]
     public async Task Consolidation_calculates_indirect_non_controlling_interest_across_the_full_ownership_chain()
@@ -241,6 +274,12 @@ public sealed class ConsolidationFxIntegrationTests
         Assert.Equal(0m, Math.Round(
             result.TotalAssets - result.TotalLiabilities - result.TotalGroupEquity -
             result.TotalNonControllingInterest, 6));
+        var statement = result.StatementOfFinancialPosition;
+        Assert.True(statement.IsBalanced);
+        Assert.Equal(44m, statement.TotalNonControllingInterest);
+        Assert.Equal(100m, statement.TotalAssets);
+        Assert.Equal(100m, statement.TotalEquityAndNci);
+        Assert.Equal(0m, statement.ReconciliationDifference);
         Assert.All(result.PeriodEvidence, evidence => Assert.True(evidence.IsGroupPeriodAligned));
     }
 
@@ -293,6 +332,65 @@ public sealed class ConsolidationFxIntegrationTests
 
         Assert.Contains("group reporting-period policy", error.Message);
         Assert.Contains("Period Subsidiary: Reporting date falls before the period end", error.Message);
+    }
+
+    [PostgresFact]
+    public async Task Consolidation_rejects_a_future_only_translation_rate_instead_of_applying_it_early()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var parentId = Guid.NewGuid();
+        var subsidiaryId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var parentPeriodId = Guid.NewGuid();
+        var cashId = Guid.NewGuid();
+        var equityId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+                { Id = tenantId, Name = "Future FX rate tenant", IsActive = true });
+            seed.Companies.AddRange(
+                new Company { Id = parentId, TenantId = tenantId, Name = "USD parent",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true },
+                new Company { Id = subsidiaryId, TenantId = tenantId, Name = "GBP subsidiary",
+                    BaseCurrency = "GBP", FunctionalCurrency = "GBP", ParentCompanyId = parentId,
+                    OwnershipPercentage = 100m, IsActive = true });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = cashId, CompanyId = subsidiaryId, Code = "1000",
+                    Name = "Cash", Type = GlAccountType.Asset, Currency = "GBP" },
+                new GlAccount { Id = equityId, CompanyId = subsidiaryId, Code = "3000",
+                    Name = "Share capital", Type = GlAccountType.Equity, Currency = "GBP" });
+            seed.AccountingPeriods.AddRange(
+                new AccountingPeriod { Id = parentPeriodId, CompanyId = parentId, Year = 2026,
+                    PeriodNo = 1, StartDate = new DateTime(2026, 1, 1),
+                    EndDate = new DateTime(2026, 1, 31), Status = PeriodStatus.Closed },
+                new AccountingPeriod { Id = periodId, CompanyId = subsidiaryId, Year = 2026,
+                    PeriodNo = 1, StartDate = new DateTime(2026, 1, 1),
+                    EndDate = new DateTime(2026, 1, 31), Status = PeriodStatus.Closed });
+            var journal = new JournalEntry
+                { CompanyId = subsidiaryId, PeriodId = periodId, EntryNo = "FUTURE-FX-001",
+                    EntryDate = new DateTime(2026, 1, 15), Source = JournalSource.Manual,
+                    Status = JournalStatus.Posted };
+            seed.JournalEntries.Add(journal);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = cashId,
+                    Debit = 100m, Currency = "GBP", ExchangeRate = 1m, BaseDebit = 100m },
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = equityId,
+                    Credit = 100m, Currency = "GBP", ExchangeRate = 1m, BaseCredit = 100m });
+            seed.ExchangeRates.Add(new ExchangeRate
+                { CompanyId = subsidiaryId, FromCurrency = "GBP", ToCurrency = "USD",
+                    RateDate = new DateTime(2026, 2, 1), Rate = 1.25m,
+                    RateSource = "Future-only test quote", SourceReference = "FX-FUTURE-ONLY" });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(parentId, tenantId: tenantId);
+        var service = new ConsolidationService(context, new ReportingService(context), new GroupScopeService(context));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ConsolidateAsync(parentId, new DateTime(2026, 1, 31)));
+
+        Assert.Contains("Missing exchange rates to translate subsidiary", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
 }
