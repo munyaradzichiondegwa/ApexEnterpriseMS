@@ -342,12 +342,12 @@ namespace ApexERP.Application.Services
                 }
 
                 JournalEntry? journal = null;
-                if (movement != 0m)
+                if (movement != 0m || legacyDeficit > 0m)
                 {
                     var lines = new List<GlLineRequest>();
                     if (movement > 0m)
                         lines.Add(new GlLineRequest(category.AssetAccountId, movement, 0m, functionalCurrency, 1m, null, "Revaluation increase"));
-                    else
+                    else if (movement < 0m)
                         lines.Add(new GlLineRequest(category.AssetAccountId, 0m, -movement, functionalCurrency, 1m, null, "Revaluation decrease"));
 
                     var reserveCredit = legacyDeficit + ociIncrease;
