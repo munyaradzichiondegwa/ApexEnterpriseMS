@@ -126,8 +126,20 @@ namespace ApexERP.Application.Services
                 if (grantId.HasValue && !await _db.Grants.AnyAsync(
                     x => x.Id == grantId.Value && x.CompanyId == companyId, token))
                     throw new InvalidOperationException("The selected grant does not belong to this company.");
-                if (item.QuantityOnHand < quantity)
-                    throw new InvalidOperationException($"Insufficient stock for {item.Sku}: on hand {item.QuantityOnHand}, requested {quantity}.");
+                if (warehouseId.HasValue)
+                {
+                    // A warehouse issue must be backed by stock physically recorded in that
+                    // warehouse. The denormalised item balance is company-wide and must never
+                    // authorise an issue from a different warehouse.
+                    var warehouseOnHand = await _db.InventoryMovements
+                        .Where(m => m.CompanyId == companyId && m.InventoryItemId == itemId &&
+                            m.WarehouseId == warehouseId.Value)
+                        .SumAsync(m => (decimal?)m.Quantity, token) ?? 0m;
+                    if (warehouseOnHand < quantity)
+                        throw new InvalidOperationException($"Insufficient stock for {item.Sku} in the selected warehouse: on hand {warehouseOnHand}, requested {quantity}.");
+                }
+                else if (item.QuantityOnHand < quantity)
+                    throw new InvalidOperationException($"Insufficient company-wide stock for {item.Sku}: on hand {item.QuantityOnHand}, requested {quantity}.");
                 if (_db.CurrentCompanyId != companyId)
                     throw new InvalidOperationException("The active company context does not match the inventory movement company.");
                 var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
@@ -136,7 +148,7 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Company functional currency is not configured.");
 
                 var costOfIssue = item.ValuationMethod == ValuationMethod.FIFO
-                    ? await ConsumeFifoLayersAsync(companyId, itemId, quantity, token)
+                    ? await ConsumeFifoLayersAsync(companyId, itemId, quantity, warehouseId, token)
                     : Math.Round(quantity * item.AverageCost, 6);
                 item.QuantityOnHand -= quantity;
 
@@ -164,11 +176,15 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>Consumes the oldest remaining FIFO cost layers first and returns the total cost of the issue.</summary>
-        private async Task<decimal> ConsumeFifoLayersAsync(Guid companyId, Guid itemId, decimal quantity, CancellationToken ct)
+        private async Task<decimal> ConsumeFifoLayersAsync(Guid companyId, Guid itemId, decimal quantity,
+            Guid? warehouseId, CancellationToken ct)
         {
-            var layers = await _db.InventoryCostLayers
-                .Where(l => l.CompanyId == companyId && l.InventoryItemId == itemId && l.RemainingQuantity > 0)
-                .OrderBy(l => l.ReceiptDate)
+            var query = _db.InventoryCostLayers
+                .Where(l => l.CompanyId == companyId && l.InventoryItemId == itemId && l.RemainingQuantity > 0);
+            if (warehouseId.HasValue)
+                query = query.Where(l => l.WarehouseId == warehouseId.Value);
+            var layers = await query
+                .OrderBy(l => l.ReceiptDate).ThenBy(l => l.Id)
                 .ToListAsync(ct);
 
             decimal remainingToConsume = quantity;
