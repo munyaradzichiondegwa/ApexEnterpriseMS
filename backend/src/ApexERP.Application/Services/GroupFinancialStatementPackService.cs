@@ -1024,7 +1024,7 @@ public sealed class GroupFinancialStatementPackService
             receivables = receivables.Where(x => x.JournalEntryId.HasValue &&
                 receivablePostedJournals.Contains(x.JournalEntryId.Value)).ToList();
             var receivableIds = receivables.Select(x => x.Id).ToList();
-            var arAllocationRows = new List<(Guid InvoiceId, DateTime ReceiptDate, decimal AmountApplied)>();
+            var arAllocationRows = new List<(Guid InvoiceId, DateTime ReceiptDate, DateTime JournalDate, decimal AmountApplied)>();
             if (receivableIds.Count > 0)
             {
                 var rows = await (
@@ -1033,9 +1033,10 @@ public sealed class GroupFinancialStatementPackService
                     join journal in _db.JournalEntries.IgnoreQueryFilters() on receipt.JournalEntryId equals (Guid?)journal.Id
                     where receipt.CompanyId == company.Id && receipt.JournalEntryId.HasValue &&
                         journal.CompanyId == company.Id && journal.Status == JournalStatus.Posted && receivableIds.Contains(allocation.ArInvoiceId)
-                    select new { allocation.ArInvoiceId, receipt.ReceiptDate, allocation.AmountApplied }
+                    select new { allocation.ArInvoiceId, receipt.ReceiptDate, JournalDate = journal.EntryDate, allocation.AmountApplied }
                 ).ToListAsync(ct);
-                arAllocationRows.AddRange(rows.Select(x => (x.ArInvoiceId, x.ReceiptDate, x.AmountApplied)));
+                arAllocationRows.AddRange(rows.Select(x =>
+                    (x.ArInvoiceId, x.ReceiptDate, x.JournalDate, x.AmountApplied)));
             }
             // Do not silently discard allocations with missing or ineligible journal evidence.
             var arAllocationCounts = await _db.ArReceiptAllocations.IgnoreQueryFilters()
