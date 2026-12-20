@@ -27,6 +27,10 @@ public sealed record GroupCashFlowStatementResult(
 /// </summary>
 public sealed class GroupCashFlowStatementService
 {
+    internal static bool JournalPairMatchesCounterparties(Guid firstCompanyId, Guid secondCompanyId,
+        Guid expectedFirstCompanyId, Guid expectedSecondCompanyId) =>
+        firstCompanyId == expectedFirstCompanyId && secondCompanyId == expectedSecondCompanyId;
+
     private readonly ApexErpDbContext _db;
     private readonly ConsolidationService _consolidation;
 
@@ -146,7 +150,8 @@ public sealed class GroupCashFlowStatementService
         var eliminations = new List<GroupCashFlowElimination>();
         var eliminated = new HashSet<Guid>();
         var eliminatedPairs = new HashSet<(Guid First, Guid Second)>();
-        void TryEliminate(Guid? firstId, Guid? secondId, string source)
+        void TryEliminate(Guid? firstId, Guid? secondId, string source,
+            Guid? expectedFirstCompanyId = null, Guid? expectedSecondCompanyId = null)
         {
             if (!firstId.HasValue || !secondId.HasValue) return;
             var hasFirst = journals.TryGetValue(firstId.Value, out var first);
@@ -155,6 +160,13 @@ public sealed class GroupCashFlowStatementService
             if (!hasFirst || !hasSecond || first!.LocalCash == 0m || second!.LocalCash == 0m)
             {
                 exceptions.Add($"{source}: only one linked journal contains cash; neither side was eliminated.");
+                return;
+            }
+            if (expectedFirstCompanyId.HasValue && expectedSecondCompanyId.HasValue &&
+                !JournalPairMatchesCounterparties(first.CompanyId, second.CompanyId,
+                    expectedFirstCompanyId.Value, expectedSecondCompanyId.Value))
+            {
+                exceptions.Add($"{source}: linked cash journals do not belong to the transaction's stated from/to companies; neither side was eliminated.");
                 return;
             }
             if (Math.Abs(first.GroupCash + second.GroupCash) > 0.01m)
@@ -185,7 +197,8 @@ public sealed class GroupCashFlowStatementService
             .Where(x => companyIds.Contains(x.FromCompanyId) && companyIds.Contains(x.ToCompanyId) &&
                 x.TransactionDate >= start && x.TransactionDate < endExclusive).ToListAsync(ct);
         foreach (var item in intercompany.Where(x => x.Status == IntercompanyStatus.Matched))
-            TryEliminate(item.SourceJournalEntryId, item.MirrorJournalEntryId, $"Intercompany transaction {item.Id}");
+            TryEliminate(item.SourceJournalEntryId, item.MirrorJournalEntryId,
+                $"Intercompany transaction {item.Id}", item.FromCompanyId, item.ToCompanyId);
         foreach (var item in intercompany.Where(x => x.Status != IntercompanyStatus.Matched &&
             (x.SourceJournalEntryId.HasValue || x.MirrorJournalEntryId.HasValue)))
             exceptions.Add($"Intercompany transaction {item.Id} is unmatched; automatic cash-flow elimination was not attempted.");
