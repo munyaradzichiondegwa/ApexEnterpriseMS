@@ -18,6 +18,14 @@ public static class ManagementBudgetComparison
         budget.PeriodStart?.Date == scenarios.ForecastStart.Date &&
         budget.PeriodEnd?.Date == scenarios.ForecastStart.AddMonths(scenarios.HorizonMonths).AddDays(-1).Date;
 
+    public static bool HasCompleteAccountCoverage(
+        IReadOnlyList<BudgetPerformanceLine> budget,
+        IReadOnlyList<ManagementScenarioAccountProjection> projections)
+    {
+        var rows = Compare(budget, projections);
+        return rows.Count > 0 && rows.All(x => x.HasApprovedBudget && x.HasScenarioBaseline);
+    }
+
     public static IReadOnlyList<ManagementBudgetAccountComparison> Compare(
         IReadOnlyList<BudgetPerformanceLine> budget,
         IReadOnlyList<ManagementScenarioAccountProjection> projections)
