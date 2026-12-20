@@ -9,6 +9,7 @@ namespace ApexERP.API.Controllers
 {
     public record SubmitTimesheetRequest(Guid EmployeeId, Guid ProjectId, Guid? TaskId, DateTime Date, decimal Hours, string? Description, decimal? BillRate = null);
     public record AllocateTimesheetLabourRequest(Guid PayrollRunId, decimal CostAmount);
+    public record CloseProjectRequest(DateTime CloseoutDate, string Reason);
 
     [Route("api/v1/projects")]
     public class ProjectsController : ApiControllerBase
@@ -92,6 +93,29 @@ namespace ApexERP.API.Controllers
                 before, new { task.IsComplete });
             await _db.SaveChangesAsync(ct);
             return Ok(task);
+        }
+
+        [HttpGet("{id}/closeout-readiness")]
+        public async Task<IActionResult> GetCloseoutReadiness(Guid id, [FromQuery] DateTime closeoutDate, CancellationToken ct)
+        {
+            try
+            {
+                var date = closeoutDate == default ? DateTime.UtcNow.Date : closeoutDate.Date;
+                return Ok(await _projects.GetCloseoutReadinessAsync(CompanyId, id, date, ct));
+            }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
+        [HttpPost("{id}/closeout")]
+        public async Task<IActionResult> CloseProject(Guid id, [FromBody] CloseProjectRequest req, CancellationToken ct)
+        {
+            try
+            {
+                var project = await _projects.CloseProjectAsync(CompanyId, id, req.CloseoutDate,
+                    req.Reason, UserId, ct);
+                return Ok(project);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpGet("{id}/budget-vs-actual")]
