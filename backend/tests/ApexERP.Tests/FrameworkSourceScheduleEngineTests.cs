@@ -71,7 +71,8 @@ public sealed class FrameworkSourceScheduleEngineTests
         var basis = Basis();
         var input = new LeaseScheduleInput(basis,
             new LeaseLiabilityMovement(1000m, 100m, 50m, 20m, -5m, 150m, 0m, 1015m),
-            new LeaseRightOfUseMovement(900m, 100m, 20m, 80m, 10m, 0m, 930m),
+            new LeaseRightOfUseMovement(900m, 100m, 20m, 80m, 10m, 0m, 935m)
+                { ForeignExchangeMovement = 5m },
             new[] { new LeaseMaturityBucket("Within one year", 400m),
                 new LeaseMaturityBucket("After one year", 700m) });
 
@@ -79,7 +80,7 @@ public sealed class FrameworkSourceScheduleEngineTests
 
         Assert.True(result.Reconciled);
         Assert.Equal(1015m, result.CalculatedLiability);
-        Assert.Equal(930m, result.CalculatedRightOfUseAsset);
+        Assert.Equal(935m, result.CalculatedRightOfUseAsset);
         Assert.Equal(1100m, result.UndiscountedMaturities);
         Assert.Equal(basis.SourceEvidenceReferences, result.SourceEvidenceReferences);
         var mismatch = input with { Liability = input.Liability with { ClosingReported = 1000m } };
