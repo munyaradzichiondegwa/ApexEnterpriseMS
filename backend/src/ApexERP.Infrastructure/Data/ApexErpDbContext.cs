@@ -241,9 +241,12 @@ namespace ApexERP.Infrastructure.Data
             base.OnModelCreating(modelBuilder);
 
             modelBuilder.Entity<ProjectTask>()
+                .HasAlternateKey(x => new { x.Id, x.CompanyId, x.ProjectId });
+            modelBuilder.Entity<ProjectTask>()
                 .HasOne(x => x.PredecessorTask)
                 .WithMany(x => x.DependentTasks)
-                .HasForeignKey(x => x.PredecessorTaskId)
+                .HasForeignKey(x => new { x.PredecessorTaskId, x.CompanyId, x.ProjectId })
+                .HasPrincipalKey(x => new { x.Id, x.CompanyId, x.ProjectId })
                 .OnDelete(DeleteBehavior.Restrict);
 
             modelBuilder.Entity<WorkOrder>()
