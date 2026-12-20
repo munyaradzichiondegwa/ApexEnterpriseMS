@@ -4,13 +4,13 @@
 - Company-scoped source register persistence and API for leases, income tax, employee benefits and fair value.
 - Draft, review, approval and publication require distinct actors; published periods cannot overlap for the same policy and kind.
 - Published policy, period, source and ledger references are checked at execution. Group access uses the existing descendant and tenant boundary checks.
-- Group notes retain source schedules and reconcile closing balances to explicitly mapped company GL accounts. Closing stocks use evidenced closing rates; every non-zero opening balance and period movement now requires amount-matched source evidence and a dated opening/transaction FX rate before translation. Movement translation is therefore executable only where the register supplies complete dated evidence; consolidation adjustment/elimination of schedule movements remains a separate group-accountant acceptance gate.
+- Group notes retain source schedules and reconcile closing balances to explicitly mapped company GL accounts. Closing stocks use evidenced closing rates; every non-zero opening balance and period movement now requires amount-matched source evidence and a dated opening/transaction FX rate before translation. Movement translation is executable only where the register supplies complete dated evidence; consolidation adjustment/elimination of schedule movements remains a separate group-accountant acceptance gate.
 - Unit tests cover schedule execution and mismatched company, policy, period and status.
 
 ## Required before release
 - Run exact-head backend, PostgreSQL, frontend and browser suites; fix failures and rerun.
 - Add authenticated positive and negative API acceptance for register lifecycle, actor separation, tenant isolation, overlapping periods and group note FX.
-- Validate source-to-ledger reconciliation against actual ledger balances and source documents; references alone are not proof of reconciliation.
+- Validate source-to-ledger reconciliation against actual ledger balances and source documents, including every non-zero schedule opening balance and movement; references alone are not proof of reconciliation. Group-note execution now enforces one-to-one movement GL mappings, amount-matched dated FX evidence and company ownership before translation.
 - Complete framework-specific treatment and disclosure mapping, non-IFRS credit-loss source integration, movement translation and eliminations.
 - Complete independent qualified accounting review and record sign-off; automated tests are not accounting certification.
 - Verify production Neon runtime role/RLS, backup and recovery, deployment approvals and release rollback before deployment.
