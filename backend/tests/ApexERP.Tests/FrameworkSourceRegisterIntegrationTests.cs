@@ -40,6 +40,13 @@ public sealed class FrameworkSourceRegisterIntegrationTests
             {
                 new ScheduleLedgerMapping("Lease liability closing", new[] { Guid.NewGuid() }, true),
                 new ScheduleLedgerMapping("Right-of-use asset closing", new[] { Guid.NewGuid() }, false)
+            },
+            MovementRateEvidence = new[]
+            {
+                new ScheduleMovementRateEvidence("Opening lease liability", start.AddDays(-1), 100m, "lease-source"),
+                new ScheduleMovementRateEvidence("Lease liability payments", start, 10m, "lease-source"),
+                new ScheduleMovementRateEvidence("Opening right-of-use asset", start.AddDays(-1), 100m, "lease-source"),
+                new ScheduleMovementRateEvidence("Right-of-use asset depreciation", start, 10m, "lease-source")
             }
         };
         var schedule = new LeaseScheduleInput(basis, new LeaseLiabilityMovement(100, 0, 0, 0, 0, 10, 0, 90),
