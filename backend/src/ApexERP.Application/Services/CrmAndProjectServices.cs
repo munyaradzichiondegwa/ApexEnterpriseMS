@@ -154,8 +154,8 @@ namespace ApexERP.Application.Services
     /// rolled up against budget, feeding cost-centre reporting.</summary>
     public record ProjectCloseoutReadiness(
         Guid ProjectId, string ProjectNo, DateTime ProposedCloseoutDate, bool ReadyToClose,
-        int OpenTaskCount, int UnapprovedTimesheetCount, int OpenWorkOrderCount,
-        int OpenPurchaseOrderCount, int OutstandingApInvoiceCount, decimal OutstandingApAmount,
+        int OpenTaskCount, int UnapprovedTimesheetCount, int UnallocatedApprovedTimesheetCount,
+        int OpenWorkOrderCount, int OpenPurchaseOrderCount, int OutstandingApInvoiceCount, decimal OutstandingApAmount,
         decimal OutstandingCommitmentAmount, decimal ProjectWipBalance,
         IReadOnlyList<string> Exceptions);
 
@@ -441,6 +441,25 @@ namespace ApexERP.Application.Services
             if (unapprovedTimesheetCount > 0)
                 exceptions.Add($"{unapprovedTimesheetCount} project timesheet(s) remain unapproved.");
 
+            var approvedTimesheets = await _db.Timesheets.Where(t =>
+                t.CompanyId == companyId && t.ProjectId == projectId && t.IsApproved).ToListAsync(ct);
+            var approvedTimesheetIds = approvedTimesheets.Select(t => t.Id).ToArray();
+            var allocatedTimesheetIds = approvedTimesheetIds.Length == 0 ? new HashSet<Guid>() :
+                (await _db.AuditLogs.Where(a => a.CompanyId == companyId &&
+                    a.EntityType == nameof(Timesheet) && a.Action == "Project.TimesheetLabourAllocated" &&
+                    approvedTimesheetIds.Contains(a.EntityId)).Select(a => a.EntityId).ToListAsync(ct)).ToHashSet();
+            var directProjectPayroll = await (from line in _db.PayrollLines
+                join run in _db.PayrollRuns on line.PayrollRunId equals run.Id
+                where line.CompanyId == companyId && line.ProjectId == projectId &&
+                    run.CompanyId == companyId && run.Status == PayrollRunStatus.Posted
+                select new { line.EmployeeId, run.PeriodYear, run.PeriodMonth }).ToListAsync(ct);
+            var unallocatedApprovedTimesheetCount = approvedTimesheets.Count(t =>
+                !allocatedTimesheetIds.Contains(t.Id) &&
+                !directProjectPayroll.Any(p => p.EmployeeId == t.EmployeeId &&
+                    p.PeriodYear == t.Date.Year && p.PeriodMonth == t.Date.Month));
+            if (unallocatedApprovedTimesheetCount > 0)
+                exceptions.Add($"{unallocatedApprovedTimesheetCount} approved project timesheet(s) have no posted payroll cost allocation.");
+
             var openWorkOrderCount = await _db.WorkOrders.CountAsync(w =>
                 w.CompanyId == companyId && w.ProjectId == projectId &&
                 w.Status != WorkOrderStatus.Completed && w.Status != WorkOrderStatus.Cancelled, ct);
@@ -494,8 +513,9 @@ namespace ApexERP.Application.Services
             var orderedExceptions = exceptions.Distinct(StringComparer.Ordinal)
                 .OrderBy(x => x, StringComparer.Ordinal).ToArray();
             return new ProjectCloseoutReadiness(project.Id, project.ProjectNo, proposedCloseoutDate.Date,
-                orderedExceptions.Length == 0, openTaskCount, unapprovedTimesheetCount, openWorkOrderCount,
-                openPurchaseOrderCount, apInvoices.Count, outstandingApAmount, outstandingCommitmentAmount,
+                orderedExceptions.Length == 0, openTaskCount, unapprovedTimesheetCount,
+                unallocatedApprovedTimesheetCount, openWorkOrderCount, openPurchaseOrderCount,
+                apInvoices.Count, outstandingApAmount, outstandingCommitmentAmount,
                 wipBalance, orderedExceptions);
         }
 
