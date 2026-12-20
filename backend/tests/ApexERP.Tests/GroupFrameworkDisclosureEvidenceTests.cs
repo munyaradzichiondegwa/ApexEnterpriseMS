@@ -244,9 +244,18 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
                 new PlanAssetMovement(800m, 50m, 10m, 40m, 20m, 5m, 30m, 0m, 885m),
                 new[] { new ActuarialSensitivity("Discount rate", 1170m, 1100m, 1250m, "ACT-2026-001-SENS") })),
             ("fair-value", new FairValueScheduleInput(basis,
-                new[] { new FairValueMeasurement("FV-3", "Unlisted investment", 20m, "USD", 3,
-                    "Discounted cash flow", "Unobservable growth and discount assumptions", false, "VALUATION-2026-12-31") },
-                new LevelThreeMovement(15m, 2m, 1m, 5m, 0m, 3m, 0m, 0m, 0m, 20m)))
+                new[]
+                {
+                    new FairValueMeasurement("FV-3", "Unlisted investment", 20m, "USD", 3,
+                        "Discounted cash flow", "Unobservable growth and discount assumptions", false, "VALUATION-2026-12-31"),
+                    new FairValueMeasurement("FV-3-L", "Unlisted derivative liability", 6m, "USD", 3,
+                        "Discounted cash flow", "Unobservable volatility and credit assumptions", false, "VALUATION-2026-12-31-L")
+                        { IsLiability = true }
+                },
+                new LevelThreeMovement(15m, 2m, 1m, 5m, 0m, 3m, 0m, 0m, 0m, 20m))
+                {
+                    LevelThreeLiabilityMovement = new LevelThreeMovement(5m, 1m, 0m, 0m, 0m, 0m, 0m, 0m, 0m, 6m)
+                })
         };
         var resolver = typeof(GroupFinancialStatementPackService).GetMethod(
             "ResolveScheduleMovementAmounts", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
@@ -276,6 +285,8 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         Assert.Contains(fairValue, x => x.Caption == "Opening Level 3 fair value" && x.Amount == 15m);
         Assert.Contains(fairValue, x => x.Caption == "Level 3 gains in profit or loss" && x.Amount == 2m);
         Assert.Contains(fairValue, x => x.Caption == "Level 3 purchases" && x.Amount == 5m);
+        Assert.Contains(fairValue, x => x.Caption == "Opening Level 3 fair value liabilities" && x.Amount == 5m);
+        Assert.Contains(fairValue, x => x.Caption == "Level 3 liability gains in profit or loss" && x.Amount == 1m);
     }
 
     private static (int Count, string Status) Resolve(NotesToFinancialStatementsResult notes, string code,
