@@ -190,6 +190,62 @@ public sealed class ManufacturingWorkflowIntegrationTests
         return new ManufacturingService(db, new InventoryService(db, gl), gl);
     }
 
+    [PostgresFact]
+    public async Task Work_order_issues_components_from_its_selected_warehouse()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, 10m, WorkOrderStatus.Draft);
+        var warehouseId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            seed.Warehouses.Add(new Warehouse
+            {
+                Id = warehouseId, CompanyId = scenario.CompanyId,
+                Code = "MFG-WH", Name = "Production warehouse", IsActive = true
+            });
+            var order = await seed.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+            order.WarehouseId = warehouseId;
+            seed.InventoryMovements.AddRange(
+                new InventoryMovement
+                {
+                    CompanyId = scenario.CompanyId, InventoryItemId = scenario.FirstComponentId,
+                    WarehouseId = warehouseId, MovementDate = new DateTime(2026, 12, 1),
+                    MovementType = MovementType.GRN, Quantity = 10m, UnitCost = 2m,
+                    Reference = "MFG-OPENING-1"
+                },
+                new InventoryMovement
+                {
+                    CompanyId = scenario.CompanyId, InventoryItemId = scenario.SecondComponentId,
+                    WarehouseId = warehouseId, MovementDate = new DateTime(2026, 12, 1),
+                    MovementType = MovementType.GRN, Quantity = 10m, UnitCost = 3m,
+                    Reference = "MFG-OPENING-2"
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var audit = new AuditService(ctx);
+            var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+            var service = new ManufacturingService(ctx, new InventoryService(ctx, gl));
+            var released = await service.ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId,
+                new DateTime(2026, 12, 20));
+            Assert.Equal(WorkOrderStatus.InProgress, released.Status);
+            Assert.Equal(warehouseId, released.WarehouseId);
+        }
+
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var issues = await verify.InventoryMovements.Where(x =>
+            x.CompanyId == scenario.CompanyId &&
+            (x.InventoryItemId == scenario.FirstComponentId || x.InventoryItemId == scenario.SecondComponentId) &&
+            x.MovementType == MovementType.ProductionIssue).ToListAsync();
+        Assert.Equal(2, issues.Count);
+        Assert.All(issues, movement => Assert.Equal(warehouseId, movement.WarehouseId));
+        Assert.Equal(-1m, issues.Single(x => x.InventoryItemId == scenario.FirstComponentId).Quantity);
+        Assert.Equal(-1m, issues.Single(x => x.InventoryItemId == scenario.SecondComponentId).Quantity);
+    }
+
     private static async Task<Scenario> SeedScenarioAsync(TestDb db, decimal secondComponentQuantity, WorkOrderStatus workOrderStatus)
     {
         var companyId = Guid.NewGuid();
