@@ -103,15 +103,15 @@ public sealed class VendorPerformanceIntegrationTests
         var response = Assert.IsType<OkObjectResult>(
             await controller.GetVendorPerformance(new DateTime(2026, 12, 20), CancellationToken.None));
         var suppliers = response.Value!.GetType().GetProperty("suppliers")!.GetValue(response.Value)!;
-        var supplier = Assert.Single((System.Collections.IEnumerable)suppliers);
+        var supplier = ((System.Collections.IEnumerable)suppliers).Cast<object>().Single();
         var type = supplier.GetType();
-        Assert.Equal(10m, type.GetProperty("orderedQuantity")!.GetValue(supplier));
-        Assert.Equal(8m, type.GetProperty("receivedQuantity")!.GetValue(supplier));
-        Assert.Equal(2m, type.GetProperty("outstandingQuantity")!.GetValue(supplier));
-        Assert.Equal(80m, type.GetProperty("fulfilmentRatePct")!.GetValue(supplier));
-        Assert.Equal(1, type.GetProperty("onTimeEligibleReceiptCount")!.GetValue(supplier));
-        Assert.Equal(1, type.GetProperty("onTimeReceiptCount")!.GetValue(supplier));
-        Assert.Equal(100m, type.GetProperty("onTimeReceiptRatePct")!.GetValue(supplier));
-        Assert.False((bool)type.GetProperty("qualityInspectionEvidenceComplete")!.GetValue(supplier)!);
+        Assert.Equal(10m, type.GetProperty("OrderedQuantity")!.GetValue(supplier));
+        Assert.Equal(8m, type.GetProperty("ReceivedQuantity")!.GetValue(supplier));
+        Assert.Equal(2m, type.GetProperty("OutstandingQuantity")!.GetValue(supplier));
+        Assert.Equal(80m, type.GetProperty("FulfilmentRatePct")!.GetValue(supplier));
+        Assert.Equal(1, type.GetProperty("OnTimeEligibleReceiptCount")!.GetValue(supplier));
+        Assert.Equal(1, type.GetProperty("OnTimeReceiptCount")!.GetValue(supplier));
+        Assert.Equal(100m, type.GetProperty("OnTimeReceiptRatePct")!.GetValue(supplier));
+        Assert.False((bool)type.GetProperty("QualityInspectionEvidenceComplete")!.GetValue(supplier)!);
     }
 }
