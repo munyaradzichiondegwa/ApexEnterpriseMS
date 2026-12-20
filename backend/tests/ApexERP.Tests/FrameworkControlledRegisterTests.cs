@@ -13,7 +13,14 @@ public sealed class FrameworkControlledRegisterTests
         var policyId = Guid.NewGuid();
         var start = new DateTime(2026, 1, 1);
         var end = new DateTime(2026, 12, 31);
-        var basis = new SourceScheduleBasis(policyId, "USD", new[] { "lease-ledger" }, "Approved lease register");
+        var basis = new SourceScheduleBasis(policyId, "USD", new[] { "lease-ledger" }, "Approved lease register")
+        {
+            LedgerMappings = new[]
+            {
+                new ScheduleLedgerMapping("Lease liability closing", new[] { Guid.NewGuid() }, true),
+                new ScheduleLedgerMapping("Right-of-use asset closing", new[] { Guid.NewGuid() }, false)
+            }
+        };
         var schedule = new LeaseScheduleInput(basis,
             new LeaseLiabilityMovement(100, 0, 0, 0, 0, 10, 0, 90),
             new LeaseRightOfUseMovement(100, 0, 0, 10, 0, 0, 90),
