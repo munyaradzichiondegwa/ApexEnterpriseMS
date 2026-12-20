@@ -1211,7 +1211,7 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>Closes the batch and flags every active, tagged asset that was never scanned as Missing.</summary>
-        public Task<AssetVerificationBatch> CompleteBatchAsync(Guid companyId, Guid batchId, CancellationToken ct = default)
+        public Task<AssetVerificationBatch> CompleteBatchAsync(Guid companyId, Guid batchId, CancellationToken ct = default, Guid? completedBy = null)
         {
             return _db.InTransactionAsync(async token =>
             {
@@ -1219,7 +1219,13 @@ namespace ApexERP.Application.Services
                 var batch = await _db.AssetVerificationBatches.Include(b => b.Scans)
                     .FirstOrDefaultAsync(b => b.Id == batchId && b.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Verification batch not found.");
-                if (batch.IsComplete) return batch;
+                if (batch.IsComplete || await _db.AuditLogs.AnyAsync(a => a.CompanyId == companyId &&
+                    a.EntityType == nameof(AssetVerificationBatch) && a.EntityId == batchId &&
+                    a.Action == "AssetVerificationBatch.Completed", token))
+                {
+                    batch.IsComplete = true;
+                    return batch;
+                }
 
                 var scannedAssetIds = batch.Scans.Where(s => s.FixedAssetId.HasValue)
                     .Select(s => s.FixedAssetId!.Value).ToHashSet();
@@ -1238,12 +1244,18 @@ namespace ApexERP.Application.Services
                     });
                 }
 
-                // Persist the final scan population before closing the batch. The database
-                // guard rejects child scan inserts once IsComplete is true, so these must be
-                // separate saves within the same transaction.
+                // The batch is append-only under the tenant security policy. Persist the
+                // final scan population, then record completion as an immutable audit event
+                // rather than updating the batch row.
+                await _db.SaveChangesAsync(token);
+                new AuditService(_db).Record(companyId, completedBy, "AssetVerificationBatch.Completed",
+                    "FixedAssets", nameof(AssetVerificationBatch), batch.Id,
+                    before: new { IsComplete = false },
+                    after: new { IsComplete = true, ScanCount = batch.Scans.Count,
+                        MissingCount = batch.Scans.Count(s => s.Result == AssetVerificationResult.Missing),
+                        UnregisteredCount = batch.Scans.Count(s => s.Result == AssetVerificationResult.Unregistered) });
                 await _db.SaveChangesAsync(token);
                 batch.IsComplete = true;
-                await _db.SaveChangesAsync(token);
                 return batch;
             }, ct);
         }
