@@ -1201,7 +1201,7 @@ namespace ApexERP.Application.Services
                     ScannedTagValue = tag,
                     ConditionNotes = string.IsNullOrWhiteSpace(observedConditionNotes) ? null : observedConditionNotes.Trim(),
                     Result = asset == null
-                        ? AssetVerificationResult.Found
+                        ? AssetVerificationResult.Unregistered
                         : (!string.IsNullOrWhiteSpace(observedConditionNotes) ? AssetVerificationResult.ConditionChanged : AssetVerificationResult.Found)
                 };
                 _db.AssetVerificationScans.Add(scan);
