@@ -296,7 +296,7 @@ public static class FrameworkSourceScheduleEngine
             var matching = deferredRollForwards.Where(x => x != null &&
                 x.Jurisdiction == closing.Jurisdiction &&
                 x.TaxAuthority == closing.TaxAuthority &&
-                x.Currency.Equals(closing.Currency, StringComparison.OrdinalIgnoreCase)).ToArray();
+                string.Equals(x.Currency, closing.Currency, StringComparison.OrdinalIgnoreCase)).ToArray();
             if (matching.Length != 1) { complete = false; continue; }
             var movement = matching[0];
             var nonNegativeAmounts = new[]
@@ -308,6 +308,7 @@ public static class FrameworkSourceScheduleEngine
             };
             if (string.IsNullOrWhiteSpace(movement.Jurisdiction) ||
                 string.IsNullOrWhiteSpace(movement.TaxAuthority) ||
+                string.IsNullOrWhiteSpace(movement.Currency) ||
                 !movement.Currency.Equals(closing.Currency, StringComparison.OrdinalIgnoreCase) ||
                 nonNegativeAmounts.Any(x => x < 0m))
             {
