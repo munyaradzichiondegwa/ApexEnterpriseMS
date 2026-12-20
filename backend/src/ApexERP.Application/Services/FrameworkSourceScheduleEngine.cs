@@ -37,6 +37,7 @@ public sealed record CurrentTaxRollForward(decimal OpeningPayable, decimal Curre
     decimal PriorPeriodAdjustment, decimal TaxPaid, decimal WithholdingCredits, decimal ClosingPayableReported);
 public sealed record TaxScheduleInput(SourceScheduleBasis Basis, decimal AccountingProfitBeforeTax,
     decimal PermanentAdditions, decimal PermanentDeductions, decimal TaxLossUtilised,
+    decimal TemporaryDifferenceAdditions, decimal TemporaryDifferenceDeductions,
     decimal TaxRatePercent, decimal TaxCredits, CurrentTaxRollForward CurrentTax,
     IReadOnlyList<TaxTemporaryDifference> TemporaryDifferences);
 public sealed record DeferredTaxJurisdictionResult(string Jurisdiction, string TaxAuthority, string Currency,
