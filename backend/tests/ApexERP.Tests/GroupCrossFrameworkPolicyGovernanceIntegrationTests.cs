@@ -113,7 +113,7 @@ public sealed class GroupCrossFrameworkPolicyGovernanceIntegrationTests
             company.Status == "Topic is not applicable in the company's configured framework catalogue");
         Assert.Contains("spans 2 jurisdiction(s) and 2 reporting framework(s)", report.ComplianceBoundary,
             StringComparison.Ordinal);
-        var policyService = new FrameworkAccountingRuleService(context, new AuditService(context));
+        var policyService = new FrameworkAccountingRuleService(groupContext, new AuditService(groupContext));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             policyService.CreateGroupPolicyDifferenceCaseAsync(parentId, Guid.NewGuid(),
                 new GroupPolicyDifferenceDraftRequest("IFRS", "ZW", new DateTime(2026, 12, 31),
