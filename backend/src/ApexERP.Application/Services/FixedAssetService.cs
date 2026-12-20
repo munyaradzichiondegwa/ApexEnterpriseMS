@@ -282,7 +282,7 @@ namespace ApexERP.Application.Services
                         functionalCurrency, 1m, null, "Revaluation decrease"));
                     journal = await _gl.PostAsync(companyId, revaluationDate, JournalSource.Assets,
                         $"Revaluation of {asset.AssetNo}", asset.AssetNo, lines, token);
-                    asset.CumulativeRevaluationSurplus -= ociReversal;
+                    asset.CumulativeRevaluationSurplus = Math.Max(0m, asset.CumulativeRevaluationSurplus - ociReversal);
                 }
 
                 asset.CurrentNbv = fairValue;
