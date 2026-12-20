@@ -167,6 +167,17 @@ public sealed class FrameworkSourceRegisterIntegrationTests
         var foreignTask = Assert.IsAssignableFrom<Task>(validator.Invoke(service,
             new object[] { company, start, end, "leases", payload, foreignBasis, CancellationToken.None }));
         await Assert.ThrowsAsync<InvalidOperationException>(() => foreignTask);
+
+        var missingLineBasis = basis with
+        {
+            MovementLedgerMappings = basis.MovementLedgerMappings.Select(mapping =>
+                mapping.Caption == "Lease liability payments"
+                    ? mapping with { JournalLineIds = new[] { Guid.NewGuid() } }
+                    : mapping).ToArray()
+        };
+        var missingLineTask = Assert.IsAssignableFrom<Task>(validator.Invoke(service,
+            new object[] { company, start, end, "leases", payload, missingLineBasis, CancellationToken.None }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => missingLineTask);
     }
 
 }
