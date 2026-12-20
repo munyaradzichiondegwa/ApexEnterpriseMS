@@ -154,9 +154,15 @@ public sealed class FrameworkSourceScheduleEngineTests
                 new FairValueMeasurement("FV-2-L", "Observable derivative liability", 10m, "USD", 2,
                     "Discounted cash flow", "Observable yield curve and credit spread", true, "CURVE-2026-12-31-L") { IsLiability = true },
                 new FairValueMeasurement("FV-3", "Unlisted investment", 20m, "USD", 3,
-                    "Discounted cash flow", "Unobservable growth and discount assumptions", false, "VALUATION-2026-12-31")
+                    "Discounted cash flow", "Unobservable growth and discount assumptions", false, "VALUATION-2026-12-31"),
+                new FairValueMeasurement("FV-3-L", "Unlisted derivative liability", 6m, "USD", 3,
+                    "Discounted cash flow", "Unobservable volatility and credit assumptions", false, "VALUATION-2026-12-31-L")
+                    { IsLiability = true }
             },
-            new LevelThreeMovement(15m, 2m, 1m, 5m, 0m, 3m, 0m, 0m, 0m, 20m));
+            new LevelThreeMovement(15m, 2m, 1m, 5m, 0m, 3m, 0m, 0m, 0m, 20m))
+            {
+                LevelThreeLiabilityMovement = new LevelThreeMovement(5m, 1m, 0m, 0m, 0m, 0m, 0m, 0m, 0m, 6m)
+            };
 
         var result = FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(input);
 
@@ -168,13 +174,19 @@ public sealed class FrameworkSourceScheduleEngineTests
         Assert.Equal(10m, result.LevelTwoLiabilities);
         Assert.Equal(50m, result.LevelOneAssets);
         Assert.Equal(0m, result.LevelOneLiabilities);
-        Assert.Equal(20m, result.LevelThreeTotal);
+        Assert.Equal(26m, result.LevelThreeTotal);
         Assert.Equal(20m, result.LevelThreeAssets);
-        Assert.Equal(0m, result.LevelThreeLiabilities);
+        Assert.Equal(6m, result.LevelThreeLiabilities);
+        Assert.Equal(6m, result.LevelThreeLiabilityCalculatedClosing);
+        Assert.Equal(0m, result.LevelThreeLiabilityDifference);
         Assert.Equal(20m, result.LevelThreeCalculatedClosing);
         Assert.Equal(basis.SourceEvidenceReferences, result.SourceEvidenceReferences);
+        var missingLiabilityMovement = input with { LevelThreeLiabilityMovement = null };
+        var missingLiabilityResult = FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(missingLiabilityMovement);
+        Assert.False(missingLiabilityResult.HierarchyEvidenceComplete);
+        Assert.False(missingLiabilityResult.Reconciled);
         var incomplete = input with { Measurements = new[] { input.Measurements[0] with { InputsObservable = false } ,
-            input.Measurements[1], input.Measurements[2] } };
+            input.Measurements[1], input.Measurements[2], input.Measurements[3] } };
         Assert.False(FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(incomplete).HierarchyEvidenceComplete);
     }
 
