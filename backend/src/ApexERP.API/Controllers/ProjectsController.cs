@@ -58,61 +58,32 @@ namespace ApexERP.API.Controllers
         [HttpPost("{id}/tasks")]
         public async Task<IActionResult> CreateTask(Guid id, [FromBody] ProjectTask task, CancellationToken ct)
         {
-            var project = await _db.Projects.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == CompanyId, ct);
-            if (project == null) return NotFound();
-            if (string.IsNullOrWhiteSpace(task.Name) || task.BudgetedHours < 0m)
-                return BadRequest(new { error = "A task name and non-negative budgeted hours are required." });
-            if (task.AssignedTo.HasValue && !await _db.Users.AnyAsync(
-                u => u.Id == task.AssignedTo.Value && u.CompanyId == CompanyId && u.IsActive, ct))
-                return BadRequest(new { error = "The task assignee must be an active user in this company." });
-            if (task.DueDate.HasValue && task.DueDate.Value.Date < project.StartDate.Date)
-                return BadRequest(new { error = "The task due date cannot precede the project start date." });
-            if (task.PredecessorTaskId.HasValue)
+            try
             {
-                if (task.PredecessorTaskId.Value == task.Id)
-                    return BadRequest(new { error = "A task cannot depend on itself." });
-                var predecessor = await _db.ProjectTasks.FirstOrDefaultAsync(t =>
-                    t.Id == task.PredecessorTaskId.Value && t.CompanyId == CompanyId && t.ProjectId == id, ct);
-                if (predecessor == null)
-                    return BadRequest(new { error = "The predecessor task must belong to the same project and company." });
-                if (task.DueDate.HasValue && predecessor.DueDate.HasValue &&
-                    task.DueDate.Value.Date < predecessor.DueDate.Value.Date)
-                    return BadRequest(new { error = "A dependent task cannot be due before its predecessor." });
+                var created = await _projects.CreateTaskAsync(CompanyId, id, task.Name,
+                    task.AssignedTo, task.DueDate, task.BudgetedHours, task.PredecessorTaskId, ct);
+                _audit.Record(CompanyId, UserId, "Project.TaskCreated", "Projects", nameof(ProjectTask), created.Id,
+                    before: null, after: new { created.ProjectId, created.Name, created.AssignedTo,
+                        created.DueDate, created.BudgetedHours, created.PredecessorTaskId });
+                await _db.SaveChangesAsync(ct);
+                return Ok(created);
             }
-
-            task.Id = Guid.NewGuid();
-            task.CompanyId = CompanyId;
-            task.ProjectId = id;
-            task.Name = task.Name.Trim();
-            task.IsComplete = false;
-            _db.ProjectTasks.Add(task);
-            await _db.SaveChangesAsync(ct);
-            _audit.Record(CompanyId, UserId, "Project.TaskCreated", "Projects", nameof(ProjectTask), task.Id,
-                before: null, after: new { task.ProjectId, task.Name, task.AssignedTo, task.DueDate, task.BudgetedHours });
-            await _db.SaveChangesAsync(ct);
-            return Ok(task);
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
         [HttpPut("{id}/tasks/{taskId}/completion")]
-        public async Task<IActionResult> SetTaskCompletion(Guid id, Guid taskId, [FromBody] bool isComplete, CancellationToken ct)
+        public async Task<IActionResult> SetTaskCompletion(Guid id, Guid taskId,
+            [FromBody] bool isComplete, CancellationToken ct)
         {
-            var task = await _db.ProjectTasks.FirstOrDefaultAsync(
-                t => t.Id == taskId && t.ProjectId == id && t.CompanyId == CompanyId, ct);
-            if (task == null) return NotFound();
-            if (isComplete && task.PredecessorTaskId.HasValue &&
-                !await _db.ProjectTasks.AnyAsync(t => t.Id == task.PredecessorTaskId.Value &&
-                    t.CompanyId == CompanyId && t.ProjectId == id && t.IsComplete, ct))
-                return Conflict(new { error = "Complete the predecessor task before completing this task." });
-            if (!isComplete && await _db.ProjectTasks.AnyAsync(t =>
-                t.CompanyId == CompanyId && t.ProjectId == id &&
-                t.PredecessorTaskId == task.Id && t.IsComplete, ct))
-                return Conflict(new { error = "A completed task cannot be reopened while a dependent task remains complete." });
-            var before = new { task.IsComplete };
-            task.IsComplete = isComplete;
-            _audit.Record(CompanyId, UserId, "Project.TaskCompletionChanged", "Projects", nameof(ProjectTask), task.Id,
-                before, new { task.IsComplete });
-            await _db.SaveChangesAsync(ct);
-            return Ok(task);
+            try
+            {
+                var task = await _projects.SetTaskCompletionAsync(CompanyId, id, taskId, isComplete, ct);
+                _audit.Record(CompanyId, UserId, "Project.TaskCompletionChanged", "Projects", nameof(ProjectTask), task.Id,
+                    before: new { IsComplete = !isComplete }, after: new { task.IsComplete });
+                await _db.SaveChangesAsync(ct);
+                return Ok(task);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpGet("{id}/budget-vs-actual")]
