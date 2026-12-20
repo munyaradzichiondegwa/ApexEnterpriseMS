@@ -27,9 +27,7 @@ public sealed class ProjectTaskDependencyIntegrationTests
                 Id = companyId, TenantId = tenantId, Name = "Task dependency company",
                 BaseCurrency = "USD", FunctionalCurrency = "USD"
             });
-            seed.Roles.AddRange(
-                new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" },
-                new Role { Id = foreignRoleId, CompanyId = otherCompanyId, Name = "Foreign Project Manager" });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" });
             seed.Users.Add(new User
             {
                 Id = managerId, CompanyId = companyId, Email = "task-dependency-manager@example.test",
@@ -101,7 +99,9 @@ public sealed class ProjectTaskDependencyIntegrationTests
             seed.Companies.AddRange(
                 new Company { Id = companyId, TenantId = tenantId, Name = "Task company", BaseCurrency = "USD", FunctionalCurrency = "USD" },
                 new Company { Id = otherCompanyId, Name = "Other task company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
-            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" });
+            seed.Roles.AddRange(
+                new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" },
+                new Role { Id = foreignRoleId, CompanyId = otherCompanyId, Name = "Foreign Project Manager" });
             seed.Users.Add(new User
             {
                 Id = managerId, CompanyId = companyId, Email = "task-scope-manager@example.test",
