@@ -107,13 +107,13 @@ public static class FrameworkSourceScheduleEngine
         IReadOnlyList<EclReceivable> receivables, IReadOnlyList<EclScenario> scenarios)
     {
         ValidateBasis(basis);
-        if (scenarios.Count == 0)
+        if (scenarios == null || scenarios.Count == 0)
             throw new InvalidOperationException("ECL requires an approved forward-looking scenario matrix; a reconciled zero-exposure population is valid.");
         if (receivables.Any(x => string.IsNullOrWhiteSpace(x.SourceId) || string.IsNullOrWhiteSpace(x.CustomerReference) ||
             x.DaysPastDue < 0 || x.Exposure < 0m) || receivables.Select(x => x.SourceId).Distinct(StringComparer.Ordinal).Count() != receivables.Count)
             throw new InvalidOperationException("ECL source exposures must have unique source IDs, customer references, non-negative days past due and non-negative exposure.");
-        if (scenarios.Any(x => string.IsNullOrWhiteSpace(x.Name) || x.WeightPercent <= 0m ||
-            x.Bands == null || x.Bands.Count == 0) ||
+        if (scenarios.Any(x => x == null) || scenarios.Any(x => string.IsNullOrWhiteSpace(x.Name) || x.WeightPercent <= 0m ||
+            x.Bands == null || x.Bands.Count == 0 || x.Bands.Any(b => b == null)) ||
             scenarios.Select(x => x.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != scenarios.Count ||
             scenarios.Sum(x => x.WeightPercent) != 100m)
             throw new InvalidOperationException("ECL scenarios require unique names, positive weights and weights totalling exactly 100 percent.");
@@ -154,7 +154,8 @@ public static class FrameworkSourceScheduleEngine
         if (new[] { l.Opening, l.Additions, l.InterestAccretion, l.Payments, l.Derecognitions,
             l.ClosingReported, r.Opening, r.Additions, r.Depreciation, r.Impairment,
             r.Disposals, r.ClosingReported }.Any(x => x < 0m) ||
-            input.Maturities == null || input.Maturities.Any(x => string.IsNullOrWhiteSpace(x.Period) || x.UndiscountedPayments < 0m))
+            input.Maturities == null || input.Maturities.Count == 0 || input.Maturities.Any(x => x == null || string.IsNullOrWhiteSpace(x.Period) || x.UndiscountedPayments < 0m) ||
+            input.Maturities.Select(x => x.Period.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != input.Maturities.Count)
             throw new InvalidOperationException("Lease roll-forward amounts and contractual maturity cash flows must be non-negative; use signed movement fields for credits or FX gains.");
         var liability = l.Opening + l.Additions + l.InterestAccretion + l.Remeasurements +
             l.ForeignExchangeMovement - l.Payments - l.Derecognitions;
@@ -270,8 +271,9 @@ public static class FrameworkSourceScheduleEngine
     public static FairValueScheduleResult ReconcileFairValueSchedule(FairValueScheduleInput input)
     {
         ValidateBasis(input.Basis);
-        if (input.Measurements == null || input.Measurements.Count == 0)
-            throw new InvalidOperationException("Fair-value measurement requires instrument-level valuation evidence.");
+        if (input.Measurements == null || input.Measurements.Count == 0 || input.Measurements.Any(x => x == null) ||
+            input.Measurements.Select(x => x.InstrumentReference?.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != input.Measurements.Count)
+            throw new InvalidOperationException("Fair-value measurement requires unique instrument-level valuation evidence.");
         var complete = input.Measurements.All(x => !string.IsNullOrWhiteSpace(x.InstrumentReference) &&
             !string.IsNullOrWhiteSpace(x.Description) && !string.IsNullOrWhiteSpace(x.Currency) &&
             !string.IsNullOrWhiteSpace(x.ValuationTechnique) && !string.IsNullOrWhiteSpace(x.SignificantInputs) &&
