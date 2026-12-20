@@ -1238,6 +1238,10 @@ namespace ApexERP.Application.Services
                     });
                 }
 
+                // Persist the final scan population before closing the batch. The database
+                // guard rejects child scan inserts once IsComplete is true, so these must be
+                // separate saves within the same transaction.
+                await _db.SaveChangesAsync(token);
                 batch.IsComplete = true;
                 await _db.SaveChangesAsync(token);
                 return batch;
