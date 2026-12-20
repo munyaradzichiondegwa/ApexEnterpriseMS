@@ -16,16 +16,28 @@ public sealed class FrameworkCreditLossRegisterTests
         var policyId = Guid.NewGuid();
         var start = new DateTime(2026, 1, 1);
         var end = new DateTime(2026, 12, 31);
-        var basis = new SourceScheduleBasis(policyId, "USD", new[] { "AR ageing" }, "Reviewed loss measurement")
+        var basis = new SourceScheduleBasis(policyId, "USD", new[] { "AR ageing", "ECL rollforward" }, "Reviewed loss measurement")
         {
             LedgerMappings = new[]
             {
                 new ScheduleLedgerMapping($"Credit loss allowance ({framework}/{method})",
                     new[] { Guid.NewGuid() }, true)
+            },
+            MovementRateEvidence = new[]
+            {
+                new ScheduleMovementRateEvidence("Credit loss impairment charge", start, expected, "ECL rollforward")
+            },
+            MovementLedgerMappings = new[]
+            {
+                new ScheduleMovementLedgerMapping("Credit loss impairment charge",
+                    new[] { Guid.NewGuid() }, true, 1) { JournalLineIds = new[] { Guid.NewGuid() } }
             }
         };
         var input = new CreditLossRegisterInput(basis, method, "Approved methodology",
-            new[] { new CreditLossExposure("invoice-1", "USD", 100, true, true, 5, 30, 10, "assessment-1") });
+            new[] { new CreditLossExposure("invoice-1", "USD", 100, true, true, 5, 30, 10, "assessment-1") })
+        {
+            RollForward = new CreditLossAllowanceRollForward(0m, 0m, 0m, 0m, expected, "ECL rollforward")
+        };
         var draft = new SourceRegisterDraft(framework, "ZW", "financial-instruments", policyId, start, end,
             "credit-loss", "AR ageing", "GL reconciliation", JsonSerializer.SerializeToElement(input));
         var register = new FrameworkSourceRegister(Guid.NewGuid(), company, draft, "Published", Guid.NewGuid(),
