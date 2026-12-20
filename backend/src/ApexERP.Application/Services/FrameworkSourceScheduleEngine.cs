@@ -73,8 +73,9 @@ public sealed record FairValueMeasurement(string InstrumentReference, string Des
     decimal FairValue, string Currency, int HierarchyLevel, string ValuationTechnique,
     string SignificantInputs, bool InputsObservable, string ValuationSourceReference);
 public sealed record LevelThreeMovement(decimal Opening, decimal GainsInProfitOrLoss,
-    decimal GainsInOtherComprehensiveIncome, Purchases, Issues, Settlements, Sales,
-    TransfersIntoLevelThree, TransfersOutOfLevelThree, decimal ClosingReported);
+    decimal GainsInOtherComprehensiveIncome, decimal Purchases, decimal Issues, decimal Settlements,
+    decimal Sales, decimal TransfersIntoLevelThree, decimal TransfersOutOfLevelThree,
+    decimal ClosingReported);
 public sealed record FairValueScheduleInput(SourceScheduleBasis Basis,
     IReadOnlyList<FairValueMeasurement> Measurements, LevelThreeMovement LevelThreeMovement);
 public sealed record FairValueScheduleResult(decimal LevelOneTotal, decimal LevelTwoTotal,
