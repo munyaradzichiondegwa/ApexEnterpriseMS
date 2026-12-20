@@ -83,6 +83,74 @@ public sealed class SupplyChainIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Fifo_warehouse_transfer_preserves_source_layer_costs_and_company_quantity()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var sourceId = Guid.NewGuid();
+        var destinationId = Guid.NewGuid();
+        var receiptDate = new DateTime(2026, 12, 1);
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "FIFO transfer test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Warehouses.AddRange(
+                new Warehouse { Id = sourceId, CompanyId = companyId, Code = "SRC", Name = "Source" },
+                new Warehouse { Id = destinationId, CompanyId = companyId, Code = "DST", Name = "Destination" });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "FIFO-TRANSFER", Name = "FIFO transfer item",
+                QuantityOnHand = 5m, AverageCost = 6.2m, ValuationMethod = ValuationMethod.FIFO, IsActive = true
+            });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                CompanyId = companyId, InventoryItemId = itemId, WarehouseId = sourceId,
+                MovementDate = receiptDate, MovementType = MovementType.GRN, Quantity = 5m, UnitCost = 6.2m
+            });
+            seed.InventoryCostLayers.AddRange(
+                new InventoryCostLayer
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = sourceId,
+                    ReceiptDate = receiptDate, OriginalQuantity = 2m, RemainingQuantity = 2m,
+                    UnitCost = 5m, SourceMovementId = Guid.NewGuid()
+                },
+                new InventoryCostLayer
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = sourceId,
+                    ReceiptDate = receiptDate.AddDays(1), OriginalQuantity = 3m, RemainingQuantity = 3m,
+                    UnitCost = 7m, SourceMovementId = Guid.NewGuid()
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var audit = new AuditService(ctx);
+        var inventory = new InventoryService(ctx,
+            new GlPostingService(ctx, audit, new JournalControlOptions()));
+
+        var result = await inventory.TransferAsync(companyId, itemId, sourceId, destinationId,
+            4m, new DateTime(2026, 12, 3), "FIFO-TRANSFER-001");
+
+        Assert.Equal(-4m, result.Outbound.Quantity);
+        Assert.Equal(4m, result.Inbound.Quantity);
+        Assert.Equal(result.Outbound.Reference, result.Inbound.Reference);
+        var item = await ctx.InventoryItems.SingleAsync(x => x.Id == itemId);
+        Assert.Equal(5m, item.QuantityOnHand);
+        Assert.Equal(1m, await ctx.InventoryCostLayers.Where(x => x.WarehouseId == sourceId)
+            .SumAsync(x => x.RemainingQuantity));
+        Assert.Equal(4m, await ctx.InventoryCostLayers.Where(x => x.WarehouseId == destinationId)
+            .SumAsync(x => x.RemainingQuantity));
+        Assert.Equal(2, await ctx.InventoryCostLayers.CountAsync(x =>
+            x.WarehouseId == destinationId && x.RemainingQuantity > 0m));
+        Assert.Equal(0m, await ctx.JournalEntries.CountAsync());
+    }
+
+    [PostgresFact]
     public async Task Goods_receipt_rejects_an_empty_receipt_before_mutating_the_database()
     {
         await using var db = await TestDb.CreateAsync();
