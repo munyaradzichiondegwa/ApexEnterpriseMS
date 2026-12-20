@@ -1133,6 +1133,55 @@ public sealed class SupplyChainIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Unrecorded_opening_balance_allocation_creates_movement_ledger_source_without_gl_posting()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var openingDate = new DateTime(2026, 1, 1);
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Unrecorded opening balance test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Warehouses.Add(new Warehouse
+            {
+                Id = warehouseId, CompanyId = companyId, Code = "OPEN-02", Name = "Opening warehouse"
+            });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "OPEN-FIFO-02", Name = "Unrecorded opening stock",
+                QuantityOnHand = 10m, AverageCost = 5m, ValuationMethod = ValuationMethod.FIFO, IsActive = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var inventory = new InventoryService(ctx,
+            new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+        await inventory.AllocateOpeningStockAsync(companyId, itemId, warehouseId, 6m,
+            openingDate, "OPENING-UNRECORDED-REF-1", 5m);
+        await inventory.AllocateOpeningStockAsync(companyId, itemId, warehouseId, 4m,
+            openingDate.AddDays(1), "OPENING-UNRECORDED-REF-2", 5m);
+
+        var movements = await ctx.InventoryMovements.Where(x => x.CompanyId == companyId && x.InventoryItemId == itemId).ToListAsync();
+        var layers = await ctx.InventoryCostLayers.Where(x => x.CompanyId == companyId && x.InventoryItemId == itemId).ToListAsync();
+        Assert.Equal(10m, movements.Sum(x => x.Quantity));
+        Assert.Equal(10m, movements.Where(x => x.MovementType == MovementType.OpeningBalance).Sum(x => x.Quantity));
+        Assert.Equal(10m, movements.Where(x => x.WarehouseId == warehouseId).Sum(x => x.Quantity));
+        Assert.Equal(0m, movements.Where(x => x.WarehouseId == null).Sum(x => x.Quantity));
+        Assert.Equal(10m, layers.Where(x => x.WarehouseId == warehouseId).Sum(x => x.RemainingQuantity));
+        Assert.Equal(50m, layers.Where(x => x.WarehouseId == warehouseId)
+            .Sum(x => x.RemainingQuantity * x.UnitCost));
+        Assert.Equal(10m, (await ctx.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+        Assert.Empty(await ctx.JournalEntries.ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task Goods_receipt_rejects_a_warehouse_outside_the_company()
     {
         await using var db = await TestDb.CreateAsync();
