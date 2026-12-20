@@ -36,7 +36,7 @@ public sealed class FrameworkCreditLossRegisterTests
             }
         };
         var input = new CreditLossRegisterInput(basis, method, "Approved methodology",
-            new[] { new CreditLossExposure("invoice-1", "USD", 100, true, true, 5, 30, 10, "assessment-1") })
+            new[] { new CreditLossExposure("invoice-1", "USD", 100, true, true, 5, 30, 10, "AR ageing") })
         {
             RollForward = new CreditLossAllowanceRollForward(0m, 0m, 0m, 0m, expected, "ECL rollforward")
         };
@@ -55,6 +55,16 @@ public sealed class FrameworkCreditLossRegisterTests
             register, policy with { ExecutableTreatmentCode = "wrong" }, company, start, end));
         Assert.Throws<InvalidOperationException>(() => FrameworkAccountingRuleService.ExecutePublishedRegister(
             register with { PublishedBy = register.CreatedBy }, policy, company, start, end));
+        var unlinkedEvidence = input with
+        {
+            Exposures = new[] { input.Exposures[0] with { MeasurementEvidence = "UNLINKED-ASSESSMENT" } }
+        };
+        var unlinkedRegister = register with
+        {
+            Draft = draft with { Payload = JsonSerializer.SerializeToElement(unlinkedEvidence) }
+        };
+        Assert.Throws<InvalidOperationException>(() => FrameworkAccountingRuleService.ExecutePublishedRegister(
+            unlinkedRegister, policy, company, start, end));
     }
 
     [Fact]
