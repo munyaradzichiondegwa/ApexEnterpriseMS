@@ -264,28 +264,93 @@ namespace ApexERP.Application.Services
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("Company functional currency is not configured.");
 
-                var nbvBefore = asset.CurrentNbv;
-                var surplus = fairValue - nbvBefore;
-                JournalEntry? journal = null;
-                if (surplus != 0m)
+                // Reconstruct the asset-specific reserve and un-reversed P&L loss from the immutable
+                // revaluation history. Older records store the full fair-value movement; replaying
+                // them in order derives the reserve actually available for OCI reversals.
+                var history = await _db.AssetRevaluations.Where(x => x.CompanyId == companyId &&
+                    x.FixedAssetId == assetId).OrderBy(x => x.RevaluationDate).ThenBy(x => x.CreatedAt)
+                    .ToListAsync(token);
+                var reserveBalance = history.Count == 0
+                    ? Math.Max(0m, asset.CumulativeRevaluationSurplus) : 0m;
+                var pnlLossBalance = 0m;
+                foreach (var prior in history)
                 {
+                    if (prior.SurplusAmount >= 0m)
+                    {
+                        var reversal = Math.Min(prior.SurplusAmount, pnlLossBalance);
+                        pnlLossBalance -= reversal;
+                        reserveBalance += prior.SurplusAmount - reversal;
+                    }
+                    else
+                    {
+                        var loss = -prior.SurplusAmount;
+                        var reserveUsed = Math.Min(loss, reserveBalance);
+                        reserveBalance -= reserveUsed;
+                        pnlLossBalance += loss - reserveUsed;
+                    }
+                }
+
+                var nbvBefore = asset.CurrentNbv;
+                var movement = fairValue - nbvBefore;
+                var ociIncrease = 0m;
+                var ociDecrease = 0m;
+                var pnlLoss = 0m;
+                var pnlLossReversal = 0m;
+                if (movement > 0m)
+                {
+                    pnlLossReversal = Math.Min(movement, pnlLossBalance);
+                    ociIncrease = movement - pnlLossReversal;
+                }
+                else if (movement < 0m)
+                {
+                    var decrease = -movement;
+                    ociDecrease = Math.Min(decrease, reserveBalance);
+                    pnlLoss = decrease - ociDecrease;
+                }
+
+                Guid? pnlAccountId = null;
+                if (pnlLoss > 0m || pnlLossReversal > 0m)
+                {
+                    var configured = await _db.CompanySettings.Where(x => x.CompanyId == companyId &&
+                        x.Key == "fixed-assets.revaluationLossExpenseAccountId")
+                        .Select(x => x.Value).FirstOrDefaultAsync(token);
+                    if (!Guid.TryParse(configured, out var accountId))
+                        throw new InvalidOperationException("Configure the fixed-assets revaluation loss/reversal expense account before posting a revaluation movement that affects profit or loss.");
+                    var pnlAccount = await _db.GlAccounts.FirstOrDefaultAsync(x => x.Id == accountId &&
+                        x.CompanyId == companyId && x.IsActive && x.IsPostable && x.Type == GlAccountType.Expense, token);
+                    if (pnlAccount == null)
+                        throw new InvalidOperationException("The fixed-assets revaluation loss/reversal mapping must reference an active, postable same-company Expense account.");
+                    pnlAccountId = pnlAccount.Id;
+                }
+
+                JournalEntry? journal = null;
+                if (movement != 0m)
+                {
+                    var lines = new List<GlLineRequest>();
+                    if (movement > 0m)
+                        lines.Add(new GlLineRequest(category.AssetAccountId, movement, 0m, functionalCurrency, 1m, null, "Revaluation increase"));
+                    else
+                        lines.Add(new GlLineRequest(category.AssetAccountId, 0m, -movement, functionalCurrency, 1m, null, "Revaluation decrease"));
+
+                    if (ociIncrease > 0m)
+                        lines.Add(new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, 0m, ociIncrease,
+                            functionalCurrency, 1m, null, "Revaluation surplus (OCI)"));
+                    if (ociDecrease > 0m)
+                        lines.Add(new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, ociDecrease, 0m,
+                            functionalCurrency, 1m, null, "Revaluation decrease against prior surplus (OCI)"));
+                    if (pnlLoss > 0m)
+                        lines.Add(new GlLineRequest(pnlAccountId!.Value, pnlLoss, 0m,
+                            functionalCurrency, 1m, null, "Revaluation loss recognised in profit or loss"));
+                    if (pnlLossReversal > 0m)
+                        lines.Add(new GlLineRequest(pnlAccountId!.Value, 0m, pnlLossReversal,
+                            functionalCurrency, 1m, null, "Reversal of prior revaluation loss in profit or loss"));
+
                     journal = await _gl.PostAsync(companyId, revaluationDate, JournalSource.Assets,
-                        $"Revaluation of {asset.AssetNo}", asset.AssetNo,
-                        surplus > 0m
-                            ? new[]
-                            {
-                                new GlLineRequest(category.AssetAccountId, surplus, 0, functionalCurrency, 1m, null, "Revaluation increase"),
-                                new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, 0, surplus, functionalCurrency, 1m, null, "Revaluation surplus (OCI)")
-                            }
-                            : new[]
-                            {
-                                new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, -surplus, 0, functionalCurrency, 1m, null, "Revaluation decrease (OCI)"),
-                                new GlLineRequest(category.AssetAccountId, 0, -surplus, functionalCurrency, 1m, null, "Revaluation decrease")
-                            }, token);
+                        $"Revaluation of {asset.AssetNo}", asset.AssetNo, lines, token);
                 }
 
                 asset.CurrentNbv = fairValue;
-                asset.CumulativeRevaluationSurplus += surplus;
+                asset.CumulativeRevaluationSurplus = reserveBalance + ociIncrease - ociDecrease;
                 var revaluation = new AssetRevaluation
                 {
                     CompanyId = companyId,
@@ -293,7 +358,7 @@ namespace ApexERP.Application.Services
                     RevaluationDate = revaluationDate,
                     NbvBeforeRevaluation = nbvBefore,
                     FairValue = fairValue,
-                    SurplusAmount = surplus,
+                    SurplusAmount = movement,
                     JournalEntryId = journal?.Id,
                     ValuerName = valuerName
                 };
