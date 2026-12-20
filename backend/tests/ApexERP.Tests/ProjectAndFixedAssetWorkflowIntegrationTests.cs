@@ -447,7 +447,21 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.AllocateApprovedTimesheetLabourAsync(companyId, thirdTimesheetId, payrollRunId, 400.01m, allocatorId));
         Assert.Equal(600m, await ctx.JournalEntries.Include(x => x.Lines)
-            .Where(x => x.Reference != null && x.Reference.StartsWith("PROJECT-LABOUR-") && x.Status == JournalStatus.Posted)
+            .Where(x => x.Reference != null && x.Reference.StartsWith("PROJECT-LABOUR-") && x.Status == JournalStatus.Posted && x.ReversalOfId == null)
+            .SelectMany(x => x.Lines)
+            .Where(x => x.GlAccountId == salaryExpenseId && x.Narrative == "Project labour allocation - salary reclassification")
+            .SumAsync(x => x.Credit));
+
+        var reversal = await posting.ReverseAsync(companyId, allocatedJournal.Id,
+            new DateTime(2026, 12, 10), "Correct approved labour allocation", userId: allocatorId);
+        Assert.Equal(allocatedJournal.Id, reversal.ReversalOfId);
+        var correctedAllocation = await service.AllocateApprovedTimesheetLabourAsync(
+            companyId, winningTimesheetId, payrollRunId, 600m, allocatorId);
+        Assert.NotEqual(allocatedJournal.Id, correctedAllocation.Id);
+        Assert.Equal(JournalStatus.Reversed, (await ctx.JournalEntries.SingleAsync(x => x.Id == allocatedJournal.Id)).Status);
+        Assert.Equal(600m, await ctx.JournalEntries.Include(x => x.Lines)
+            .Where(x => x.CompanyId == companyId && x.Reference == $"PROJECT-LABOUR-{winningTimesheetId:N}" &&
+                x.Status == JournalStatus.Posted && x.ReversalOfId == null)
             .SelectMany(x => x.Lines)
             .Where(x => x.GlAccountId == salaryExpenseId && x.Narrative == "Project labour allocation - salary reclassification")
             .SumAsync(x => x.Credit));
