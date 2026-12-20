@@ -203,6 +203,8 @@ public static class FrameworkSourceScheduleEngine
 
     public static LeaseScheduleResult ReconcileLeaseSchedule(LeaseScheduleInput input)
     {
+        if (input == null || input.Basis == null || input.Liability == null || input.RightOfUse == null)
+            throw new InvalidOperationException("Lease schedule, policy basis, liability and right-of-use movements are required.");
         ValidateBasis(input.Basis);
         var l = input.Liability;
         var r = input.RightOfUseAsset;
@@ -230,6 +232,8 @@ public static class FrameworkSourceScheduleEngine
 
     public static TaxScheduleResult CalculateTaxSchedule(TaxScheduleInput input)
     {
+        if (input == null || input.Basis == null || input.CurrentTax == null)
+            throw new InvalidOperationException("Tax schedule, policy basis and current-tax roll-forward are required.");
         ValidateBasis(input.Basis);
         if (input.TaxRatePercent < 0m || input.TaxRatePercent > 100m || input.TaxCredits < 0m ||
             input.TaxLossUtilised < 0m || input.PermanentAdditions < 0m || input.PermanentDeductions < 0m ||
@@ -338,6 +342,8 @@ public static class FrameworkSourceScheduleEngine
 
     public static ActuarialScheduleResult ReconcileActuarialSchedule(ActuarialScheduleInput input)
     {
+        if (input == null || input.Basis == null || input.Obligation == null || input.PlanAssets == null)
+            throw new InvalidOperationException("Actuarial schedule, policy basis, obligation and plan-asset movements are required.");
         ValidateBasis(input.Basis);
         if (string.IsNullOrWhiteSpace(input.ActuaryName) || string.IsNullOrWhiteSpace(input.ValuationReference) ||
             input.ValuationDate == default || input.Sensitivities == null || input.Sensitivities.Count == 0)
@@ -374,6 +380,8 @@ public static class FrameworkSourceScheduleEngine
 
     public static FairValueScheduleResult ReconcileFairValueSchedule(FairValueScheduleInput input)
     {
+        if (input == null || input.Basis == null || input.LevelThreeMovement == null)
+            throw new InvalidOperationException("Fair-value schedule, policy basis and Level 3 asset roll-forward are required.");
         ValidateBasis(input.Basis);
         if (input.Measurements == null || input.Measurements.Count == 0 || input.Measurements.Any(x => x == null) ||
             input.Measurements.Select(x => x.InstrumentReference?.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != input.Measurements.Count)
@@ -444,7 +452,7 @@ public static class FrameworkSourceScheduleEngine
 
     private static void ValidateBasis(SourceScheduleBasis basis)
     {
-        if (basis.ApprovedPolicyRuleId == Guid.Empty || string.IsNullOrWhiteSpace(basis.Currency) ||
+        if (basis == null || basis.ApprovedPolicyRuleId == Guid.Empty || string.IsNullOrWhiteSpace(basis.Currency) ||
             basis.Currency.Trim().Length != 3 || string.IsNullOrWhiteSpace(basis.MeasurementBasis) ||
             basis.SourceEvidenceReferences == null || basis.SourceEvidenceReferences.Count == 0 ||
             basis.SourceEvidenceReferences.Any(x => string.IsNullOrWhiteSpace(x)))
