@@ -175,6 +175,91 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
+        /// <summary>
+        /// Moves stock between two active warehouses without changing company inventory value or
+        /// posting an artificial expense/receipt pair. FIFO source layers are carried to the
+        /// destination at their original costs; AVCO retains the item's company-wide moving average.
+        /// Both movement legs and the layer transfer commit atomically.
+        /// </summary>
+        public Task<(InventoryMovement Outbound, InventoryMovement Inbound)> TransferAsync(
+            Guid companyId, Guid itemId, Guid sourceWarehouseId, Guid destinationWarehouseId,
+            decimal quantity, DateTime date, string? reference, CancellationToken ct = default)
+        {
+            if (sourceWarehouseId == Guid.Empty || destinationWarehouseId == Guid.Empty ||
+                sourceWarehouseId == destinationWarehouseId || quantity <= 0m || date == default)
+                throw new InvalidOperationException("A transfer requires two different warehouses, a positive quantity and a valid date.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", token);
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the inventory transfer company.");
+                var item = await _db.InventoryItems.FirstOrDefaultAsync(
+                    i => i.Id == itemId && i.CompanyId == companyId && i.IsActive, token)
+                    ?? throw new InvalidOperationException("Active inventory item not found in this company.");
+                var warehouses = await _db.Warehouses.Where(w => w.CompanyId == companyId && w.IsActive &&
+                    (w.Id == sourceWarehouseId || w.Id == destinationWarehouseId)).ToListAsync(token);
+                if (warehouses.Count != 2)
+                    throw new InvalidOperationException("Both transfer warehouses must be active and belong to this company.");
+
+                var sourceOnHand = await _db.InventoryMovements
+                    .Where(m => m.CompanyId == companyId && m.InventoryItemId == itemId &&
+                        m.WarehouseId == sourceWarehouseId)
+                    .SumAsync(m => (decimal?)m.Quantity, token) ?? 0m;
+                if (sourceOnHand < quantity)
+                    throw new InvalidOperationException($"Insufficient stock in the source warehouse: on hand {sourceOnHand}, requested {quantity}.");
+
+                var transferReference = string.IsNullOrWhiteSpace(reference)
+                    ? $"TRANSFER-{Guid.NewGuid():N}"
+                    : reference.Trim();
+                var outbound = new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = sourceWarehouseId,
+                    MovementDate = date, MovementType = MovementType.Transfer, Quantity = -quantity,
+                    UnitCost = item.AverageCost, Reference = transferReference
+                };
+                var inbound = new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = destinationWarehouseId,
+                    MovementDate = date, MovementType = MovementType.Transfer, Quantity = quantity,
+                    UnitCost = item.AverageCost, Reference = transferReference
+                };
+                _db.InventoryMovements.AddRange(outbound, inbound);
+
+                if (item.ValuationMethod == ValuationMethod.FIFO)
+                {
+                    var layers = await _db.InventoryCostLayers
+                        .Where(l => l.CompanyId == companyId && l.InventoryItemId == itemId &&
+                            l.WarehouseId == sourceWarehouseId && l.RemainingQuantity > 0)
+                        .OrderBy(l => l.ReceiptDate).ThenBy(l => l.Id).ToListAsync(token);
+                    var remaining = quantity;
+                    foreach (var layer in layers)
+                    {
+                        if (remaining <= 0m) break;
+                        var moved = Math.Min(layer.RemainingQuantity, remaining);
+                        layer.RemainingQuantity -= moved;
+                        _db.InventoryCostLayers.Add(new InventoryCostLayer
+                        {
+                            CompanyId = companyId, InventoryItemId = itemId, WarehouseId = destinationWarehouseId,
+                            ReceiptDate = date, OriginalQuantity = moved, RemainingQuantity = moved,
+                            UnitCost = layer.UnitCost, SourceMovementId = inbound.Id
+                        });
+                        remaining -= moved;
+                    }
+                    if (remaining > 0m)
+                        throw new InvalidOperationException("FIFO source layers do not support the warehouse transfer quantity; no transfer was posted.");
+                    outbound.UnitCost = Math.Round(
+                        _db.InventoryCostLayers.Local.Where(l => l.InventoryItemId == itemId &&
+                            l.WarehouseId == destinationWarehouseId && l.SourceMovementId == inbound.Id)
+                            .Sum(l => l.OriginalQuantity * l.UnitCost) / quantity, 6);
+                    inbound.UnitCost = outbound.UnitCost;
+                }
+
+                await _db.SaveChangesAsync(token);
+                return (outbound, inbound);
+            }, ct);
+        }
+
         /// <summary>Consumes the oldest remaining FIFO cost layers first and returns the total cost of the issue.</summary>
         private async Task<decimal> ConsumeFifoLayersAsync(Guid companyId, Guid itemId, decimal quantity,
             Guid? warehouseId, CancellationToken ct)
