@@ -126,8 +126,17 @@ namespace ApexERP.Application.Services
                 if (grantId.HasValue && !await _db.Grants.AnyAsync(
                     x => x.Id == grantId.Value && x.CompanyId == companyId, token))
                     throw new InvalidOperationException("The selected grant does not belong to this company.");
-                if (item.QuantityOnHand < quantity)
-                    throw new InvalidOperationException($"Insufficient stock for {item.Sku}: on hand {item.QuantityOnHand}, requested {quantity}.");
+                var availableQuantity = item.QuantityOnHand;
+                (decimal Quantity, decimal Value) warehouseBalance = (0m, 0m);
+                if (warehouseId.HasValue)
+                {
+                    warehouseBalance = await GetWarehouseBalanceAsync(companyId, itemId, warehouseId.Value, token);
+                    availableQuantity = warehouseBalance.Quantity;
+                    if (item.QuantityOnHand < quantity || availableQuantity < quantity)
+                        throw new InvalidOperationException($"Insufficient stock for {item.Sku} in warehouse {warehouseId}: warehouse on hand {availableQuantity}, company on hand {item.QuantityOnHand}, requested {quantity}.");
+                }
+                else if (availableQuantity < quantity)
+                    throw new InvalidOperationException($"Insufficient stock for {item.Sku}: on hand {availableQuantity}, requested {quantity}.");
                 if (_db.CurrentCompanyId != companyId)
                     throw new InvalidOperationException("The active company context does not match the inventory movement company.");
                 var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
@@ -135,9 +144,18 @@ namespace ApexERP.Application.Services
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("Company functional currency is not configured.");
 
-                var costOfIssue = item.ValuationMethod == ValuationMethod.FIFO
-                    ? await ConsumeFifoLayersAsync(companyId, itemId, quantity, token)
-                    : Math.Round(quantity * item.AverageCost, 6);
+                decimal costOfIssue;
+                if (item.ValuationMethod == ValuationMethod.FIFO)
+                {
+                    costOfIssue = await ConsumeFifoLayersAsync(companyId, itemId, quantity, token, warehouseId);
+                }
+                else
+                {
+                    var unitCost = warehouseId.HasValue && warehouseBalance.Quantity > 0m
+                        ? Math.Round(warehouseBalance.Value / warehouseBalance.Quantity, 6)
+                        : item.AverageCost;
+                    costOfIssue = Math.Round(quantity * unitCost, 6);
+                }
                 item.QuantityOnHand -= quantity;
 
                 var movement = new InventoryMovement
@@ -164,12 +182,14 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>Consumes the oldest remaining FIFO cost layers first and returns the total cost of the issue.</summary>
-        private async Task<decimal> ConsumeFifoLayersAsync(Guid companyId, Guid itemId, decimal quantity, CancellationToken ct)
+        private async Task<decimal> ConsumeFifoLayersAsync(Guid companyId, Guid itemId, decimal quantity,
+            CancellationToken ct, Guid? warehouseId = null)
         {
-            var layers = await _db.InventoryCostLayers
-                .Where(l => l.CompanyId == companyId && l.InventoryItemId == itemId && l.RemainingQuantity > 0)
-                .OrderBy(l => l.ReceiptDate)
-                .ToListAsync(ct);
+            var layersQuery = _db.InventoryCostLayers
+                .Where(l => l.CompanyId == companyId && l.InventoryItemId == itemId && l.RemainingQuantity > 0);
+            if (warehouseId.HasValue)
+                layersQuery = layersQuery.Where(l => l.WarehouseId == warehouseId.Value);
+            var layers = await layersQuery.OrderBy(l => l.ReceiptDate).ThenBy(l => l.CreatedAt).ToListAsync(ct);
 
             decimal remainingToConsume = quantity;
             decimal totalCost = 0m;
@@ -186,6 +206,18 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("FIFO cost layers insufficient to cost the full issue quantity (data integrity issue).");
 
             return Math.Round(totalCost, 6);
+        }
+
+        private async Task<(decimal Quantity, decimal Value)> GetWarehouseBalanceAsync(
+            Guid companyId, Guid itemId, Guid warehouseId, CancellationToken ct)
+        {
+            var movements = await _db.InventoryMovements
+                .Where(m => m.CompanyId == companyId && m.InventoryItemId == itemId && m.WarehouseId == warehouseId)
+                .Select(m => new { m.Quantity, m.UnitCost })
+                .ToListAsync(ct);
+            var quantity = movements.Sum(m => m.Quantity);
+            var value = movements.Sum(m => m.Quantity * m.UnitCost);
+            return (quantity, value);
         }
 
         private Task<decimal> WeightedAverageAfterReceiptAsync(InventoryItem item, decimal qty, decimal unitCost, CancellationToken ct)
