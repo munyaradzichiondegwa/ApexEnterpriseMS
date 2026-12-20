@@ -267,17 +267,17 @@ namespace ApexERP.Application.Services
                 if (warehouseIds.Count != 2)
                     throw new InvalidOperationException("Both transfer warehouses must be active and belong to this company.");
 
-                var sourceQuantity = await _db.InventoryMovements
-                    .Where(x => x.CompanyId == companyId && x.InventoryItemId == itemId &&
-                        x.WarehouseId == sourceWarehouseId)
-                    .Select(x => (decimal?)x.Quantity).SumAsync(token) ?? 0m;
+                var sourceMovements = _db.InventoryMovements.Where(x =>
+                    x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                    x.WarehouseId == sourceWarehouseId);
+                var sourceQuantity = await sourceMovements.Select(x => (decimal?)x.Quantity).SumAsync(token) ?? 0m;
                 if (sourceQuantity < quantity)
                     throw new InvalidOperationException($"Insufficient stock in the source warehouse: available {sourceQuantity}, requested {quantity}.");
-
-                var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
-                    .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
-                if (string.IsNullOrWhiteSpace(functionalCurrency))
-                    throw new InvalidOperationException("Company functional currency is not configured.");
+                var latestMovementDate = await _db.InventoryMovements.Where(x =>
+                    x.CompanyId == companyId && x.InventoryItemId == itemId)
+                    .Select(x => (DateTime?)x.MovementDate).MaxAsync(token);
+                if (latestMovementDate.HasValue && transferDate.Date < latestMovementDate.Value.Date)
+                    throw new InvalidOperationException("A warehouse transfer cannot be backdated before the latest item movement; this protects FIFO and moving-average valuation chronology.");
 
                 var transferReference = $"WH-TRANSFER-{Guid.NewGuid():N}";
                 var outbound = new InventoryMovement
