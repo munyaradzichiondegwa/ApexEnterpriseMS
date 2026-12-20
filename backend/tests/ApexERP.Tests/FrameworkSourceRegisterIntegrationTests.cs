@@ -47,6 +47,13 @@ public sealed class FrameworkSourceRegisterIntegrationTests
                 new ScheduleMovementRateEvidence("Lease liability payments", start, 10m, "lease-source"),
                 new ScheduleMovementRateEvidence("Opening right-of-use asset", start.AddDays(-1), 100m, "lease-source"),
                 new ScheduleMovementRateEvidence("Right-of-use asset depreciation", start, 10m, "lease-source")
+            },
+            MovementLedgerMappings = new[]
+            {
+                new ScheduleMovementLedgerMapping("Opening lease liability", new[] { Guid.NewGuid() }, true, 1),
+                new ScheduleMovementLedgerMapping("Lease liability payments", new[] { Guid.NewGuid() }, true, -1),
+                new ScheduleMovementLedgerMapping("Opening right-of-use asset", new[] { Guid.NewGuid() }, false, 1),
+                new ScheduleMovementLedgerMapping("Right-of-use asset depreciation", new[] { Guid.NewGuid() }, true, 1)
             }
         };
         var schedule = new LeaseScheduleInput(basis, new LeaseLiabilityMovement(100, 0, 0, 0, 0, 10, 0, 90),
