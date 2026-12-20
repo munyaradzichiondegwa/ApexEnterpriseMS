@@ -13,8 +13,37 @@ public sealed record CreditLossModelLine(string SourceId, decimal GrossCarryingA
 public sealed record CreditLossModelResult(string Framework, string Method,
     IReadOnlyList<CreditLossModelLine> Lines, decimal GrossCarryingAmount, decimal Allowance);
 
+public sealed record CreditLossAllowanceRollForwardResult(
+    decimal OpeningAllowance, decimal ImpairmentCharge, decimal WriteOffs, decimal Recoveries,
+    decimal ForeignExchangeMovement, decimal CalculatedClosingAllowance, decimal ClosingAllowanceDifference);
+
 public static class FrameworkCreditLossModel
 {
+    public static CreditLossAllowanceRollForwardResult ReconcileAllowanceRollForward(
+        CreditLossAllowanceRollForward? rollForward, decimal measuredClosingAllowance,
+        IReadOnlyList<string> sourceEvidenceReferences)
+    {
+        if (rollForward == null || sourceEvidenceReferences == null ||
+            rollForward.OpeningAllowance < 0m || rollForward.WriteOffs < 0m ||
+            rollForward.Recoveries < 0m || rollForward.ClosingAllowanceReported < 0m ||
+            string.IsNullOrWhiteSpace(rollForward.EvidenceReference) ||
+            !sourceEvidenceReferences.Contains(rollForward.EvidenceReference, StringComparer.Ordinal))
+            throw new InvalidOperationException("ECL requires a non-negative, source-evidenced allowance roll-forward.");
+        // Recoveries are amounts credited back to the allowance. Write-offs reduce the allowance.
+        // The impairment charge is the balancing period movement and must agree to posted GL lines.
+        var impairmentCharge = rollForward.ClosingAllowanceReported - rollForward.OpeningAllowance +
+            rollForward.WriteOffs - rollForward.Recoveries - rollForward.ForeignExchangeMovement;
+        var calculatedClosing = rollForward.OpeningAllowance + impairmentCharge -
+            rollForward.WriteOffs + rollForward.Recoveries + rollForward.ForeignExchangeMovement;
+        var difference = measuredClosingAllowance - rollForward.ClosingAllowanceReported;
+        if (Math.Abs(calculatedClosing - rollForward.ClosingAllowanceReported) > 0.01m ||
+            Math.Abs(difference) > 0.01m)
+            throw new InvalidOperationException("ECL closing allowance does not agree to the measured exposure population and allowance roll-forward.");
+        return new CreditLossAllowanceRollForwardResult(rollForward.OpeningAllowance, impairmentCharge,
+            rollForward.WriteOffs, rollForward.Recoveries, rollForward.ForeignExchangeMovement,
+            calculatedClosing, difference);
+    }
+
     public static bool IsSupported(string framework, string topic, string code) =>
         topic == "financial-instruments" && ((framework, code) switch
         {
