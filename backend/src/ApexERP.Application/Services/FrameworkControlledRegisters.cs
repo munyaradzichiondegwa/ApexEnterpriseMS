@@ -7,7 +7,14 @@ namespace ApexERP.Application.Services;
 public sealed record SourceRegisterDraft(string Framework, string Jurisdiction, string Topic,
     Guid PolicyId, DateTime Start, DateTime End, string Kind, string SourceReference,
     string LedgerReference, JsonElement Payload);
-public sealed record CreditLossRegisterInput(SourceScheduleBasis Basis, string Method, string ApprovalEvidence, IReadOnlyList<CreditLossExposure> Exposures);
+public sealed record CreditLossAllowanceRollForward(
+    decimal OpeningAllowance, decimal WriteOffs, decimal Recoveries, decimal ForeignExchangeMovement,
+    decimal ClosingAllowanceReported, string EvidenceReference);
+
+public sealed record CreditLossRegisterInput(SourceScheduleBasis Basis, string Method, string ApprovalEvidence, IReadOnlyList<CreditLossExposure> Exposures)
+{
+    public CreditLossAllowanceRollForward? RollForward { get; init; }
+}
 public sealed record FrameworkSourceRegister(Guid Id, Guid CompanyId, SourceRegisterDraft Draft,
     string Status, Guid CreatedBy, DateTime CreatedAt, Guid? ReviewedBy, Guid? ApprovedBy,
     Guid? PublishedBy, DateTime? PublishedAt);
