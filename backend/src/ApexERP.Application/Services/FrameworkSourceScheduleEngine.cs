@@ -57,7 +57,10 @@ public sealed record LeaseScheduleResult(decimal CalculatedLiability, decimal Li
 public sealed record TaxTemporaryDifference(string Jurisdiction, string TaxAuthority, string Currency,
     string Description, decimal TaxBaseDifference, decimal EnactedRatePercent, bool IsDeductible,
     decimal RecognisedDeferredTaxAsset, decimal RecognisedDeferredTaxLiability,
-    decimal UnrecognisedAmount);
+    decimal UnrecognisedAmount)
+{
+    public string SourceReference { get; init; } = string.Empty;
+}
 public sealed record CurrentTaxRollForward(decimal OpeningPayable, decimal CurrentTaxExpense,
     decimal PriorPeriodAdjustment, decimal TaxPaid, decimal WithholdingCredits, decimal ClosingPayableReported);
 public sealed record DeferredTaxRollForward(
@@ -248,7 +251,9 @@ public static class FrameworkSourceScheduleEngine
             (x.Jurisdiction, x.TaxAuthority, x.Currency)))
         {
             if (group.Any(x => string.IsNullOrWhiteSpace(x.Jurisdiction) || string.IsNullOrWhiteSpace(x.TaxAuthority) ||
-                string.IsNullOrWhiteSpace(x.Currency) || string.IsNullOrWhiteSpace(x.Description) ||
+                string.IsNullOrWhiteSpace(x.Currency) || x.Currency.Trim().Length != 3 ||
+                string.IsNullOrWhiteSpace(x.Description) || string.IsNullOrWhiteSpace(x.SourceReference) ||
+                !input.Basis.SourceEvidenceReferences.Contains(x.SourceReference, StringComparer.Ordinal) ||
                 x.EnactedRatePercent < 0m || x.EnactedRatePercent > 100m || x.UnrecognisedAmount < 0m))
                 throw new InvalidOperationException("Deferred-tax differences require a jurisdiction, tax authority, currency, description and enacted rate.");
             decimal dta = 0m, dtl = 0m, unrecognised = 0m;
