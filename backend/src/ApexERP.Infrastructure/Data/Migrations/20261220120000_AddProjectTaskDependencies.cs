@@ -8,7 +8,7 @@ namespace ApexERP.Infrastructure.Data.Migrations;
 
 [DbContext(typeof(ApexErpDbContext))]
 [Migration("20261220120000_AddProjectTaskDependencies")]
-public sealed class AddProjectTaskDependencies : Migration
+public sealed partial class AddProjectTaskDependencies : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
