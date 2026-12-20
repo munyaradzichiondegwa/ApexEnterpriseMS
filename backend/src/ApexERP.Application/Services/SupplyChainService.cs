@@ -53,9 +53,11 @@ namespace ApexERP.Application.Services
             _gl = gl ?? new GlPostingService(db, _audit, new JournalControlOptions());
         }
 
-        public async Task<PurchaseOrder> CreatePurchaseOrderAsync(Guid companyId, Guid vendorId, DateTime issueDate,
+        public Task<PurchaseOrder> CreatePurchaseOrderAsync(Guid companyId, Guid vendorId, DateTime issueDate,
             DateTime? expectedDelivery, IEnumerable<PoLineRequest> lines, Guid? fundCentreId = null, Guid? grantId = null, CancellationToken ct = default, Guid? projectId = null)
         {
+            return _db.InTransactionAsync(async token =>
+            {
             if (lines == null) throw new ArgumentNullException(nameof(lines));
             var requestedLines = lines.ToList();
             if (requestedLines.Count == 0)
@@ -67,7 +69,7 @@ namespace ApexERP.Application.Services
             if (expectedDelivery.HasValue && expectedDelivery.Value.Date < issueDate.Date)
                 throw new InvalidOperationException("Expected delivery cannot be earlier than the purchase-order issue date.");
 
-            var vendor = await _db.Vendors.FirstOrDefaultAsync(v => v.Id == vendorId && v.CompanyId == companyId, ct)
+            var vendor = await _db.Vendors.FirstOrDefaultAsync(v => v.Id == vendorId && v.CompanyId == companyId, token)
                 ?? throw new InvalidOperationException("Vendor not found.");
             var today = DateTime.UtcNow.Date;
             if (!vendor.IsApproved || vendor.IsBlacklisted)
@@ -78,15 +80,16 @@ namespace ApexERP.Application.Services
 
             var itemIds = requestedLines.Select(l => l.InventoryItemId).Distinct().ToList();
             var eligibleItemCount = await _db.InventoryItems.CountAsync(i =>
-                i.CompanyId == companyId && i.IsActive && itemIds.Contains(i.Id), ct);
+                i.CompanyId == companyId && i.IsActive && itemIds.Contains(i.Id), token);
             if (eligibleItemCount != itemIds.Count)
                 throw new InvalidOperationException("Every purchase-order item must be active and belong to this company.");
-            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct)
+            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, token)
                 ?? throw new InvalidOperationException("Company not found.");
             Project? project = null;
             if (projectId.HasValue)
             {
-                project = await _db.Projects.FirstOrDefaultAsync(p => p.Id == projectId.Value && p.CompanyId == companyId, ct)
+                await _db.AcquireTransactionLockAsync($"project:closeout:{companyId:N}:{projectId.Value:N}", token);
+                project = await _db.Projects.FirstOrDefaultAsync(p => p.Id == projectId.Value && p.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The selected project does not belong to this company.");
                 if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
                     throw new InvalidOperationException("A procurement commitment cannot be created for a completed or cancelled project.");
@@ -110,7 +113,7 @@ namespace ApexERP.Application.Services
                 LineTotal = Math.Round(l.Quantity * l.UnitCost, 6)
             }).ToList();
 
-            var poNo = await GeneratePoNoAsync(companyId, ct);
+            var poNo = await GeneratePoNoAsync(companyId, token);
             var po = new PurchaseOrder
             {
                 CompanyId = companyId,
@@ -127,9 +130,12 @@ namespace ApexERP.Application.Services
                 Lines = lineEntities
             };
             _db.PurchaseOrders.Add(po);
-            await _db.SaveChangesAsync(ct);
+            await _db.SaveChangesAsync(token);
             return po;
+        
+            }, ct);
         }
+
 
         public Task<PurchaseOrder> ApproveAsync(Guid companyId, Guid poId, Guid approvedBy, CancellationToken ct = default)
         {
