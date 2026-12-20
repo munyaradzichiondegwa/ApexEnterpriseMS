@@ -45,6 +45,27 @@ public sealed class ManagementBudgetComparisonTests
     private static ManagementScenarioAccountProjection Projection(string code, GlAccountType type, decimal amount) =>
         new(Guid.NewGuid(), code, code, type.ToString(), new DateTime(2027, 1, 1), amount);
 
+
+    [Fact]
+    public void Complete_budget_comparison_requires_both_budget_and_forecast_for_every_account_dimension()
+    {
+        var budget = new[] { Line("4000", -100m) with { HasApprovedBudget = true }, Line("5000", 80m) with { HasApprovedBudget = true } };
+        var completeForecast = new[]
+        {
+            Projection("4000", GlAccountType.Income, 100m),
+            Projection("5000", GlAccountType.Expense, 80m)
+        };
+        var forecastOnly = completeForecast.Append(Projection("7000", GlAccountType.Expense, 5m)).ToArray();
+        var missingForecast = completeForecast.Where(x => x.AccountCode != "5000").ToArray();
+        var missingBudget = budget.Where(x => x.AccountCode != "5000").ToArray();
+
+        Assert.True(ManagementBudgetComparison.HasCompleteAccountCoverage(budget, completeForecast));
+        Assert.False(ManagementBudgetComparison.HasCompleteAccountCoverage(budget, forecastOnly));
+        Assert.False(ManagementBudgetComparison.HasCompleteAccountCoverage(budget, missingForecast));
+        Assert.False(ManagementBudgetComparison.HasCompleteAccountCoverage(missingBudget, completeForecast));
+        Assert.False(ManagementBudgetComparison.HasCompleteAccountCoverage(Array.Empty<BudgetPerformanceLine>(), completeForecast));
+    }
+
     [Fact]
     public void Public_sector_comparison_requires_the_full_fiscal_year_and_matching_scope()
     {
