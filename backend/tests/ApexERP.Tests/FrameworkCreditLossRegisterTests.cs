@@ -16,7 +16,14 @@ public sealed class FrameworkCreditLossRegisterTests
         var policyId = Guid.NewGuid();
         var start = new DateTime(2026, 1, 1);
         var end = new DateTime(2026, 12, 31);
-        var basis = new SourceScheduleBasis(policyId, "USD", new[] { "AR ageing" }, "Reviewed loss measurement");
+        var basis = new SourceScheduleBasis(policyId, "USD", new[] { "AR ageing" }, "Reviewed loss measurement")
+        {
+            LedgerMappings = new[]
+            {
+                new ScheduleLedgerMapping($"Credit loss allowance ({framework}/{method})",
+                    new[] { Guid.NewGuid() }, true)
+            }
+        };
         var input = new CreditLossRegisterInput(basis, method, "Approved methodology",
             new[] { new CreditLossExposure("invoice-1", "USD", 100, true, true, 5, 30, 10, "assessment-1") });
         var draft = new SourceRegisterDraft(framework, "ZW", "financial-instruments", policyId, start, end,
