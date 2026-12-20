@@ -147,6 +147,7 @@ namespace ApexERP.Domain.Entities
         public DateTime? ActualEnd { get; set; }
         public WorkOrderStatus Status { get; set; } = WorkOrderStatus.Draft;
         public Guid? CostCentreId { get; set; }
+        public Guid? WarehouseId { get; set; }
         /// <summary>Optional project receiving direct attribution for production material, labour and overhead postings.</summary>
         public Guid? ProjectId { get; set; }
         public decimal TotalMaterialCost { get; set; }
