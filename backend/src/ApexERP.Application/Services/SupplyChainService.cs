@@ -26,6 +26,13 @@ namespace ApexERP.Application.Services
         decimal CommitmentRealisationVariance, decimal PaymentAllocationVariance,
         bool Reconciled, IReadOnlyList<string> Exceptions);
 
+    public sealed record VendorPerformanceSnapshot(
+        Guid VendorId, string VendorCode, string VendorName, DateTime AsOfDate,
+        int PurchaseOrderCount, int CompletedPurchaseOrderCount, int OverduePurchaseOrderCount,
+        int LateCompletedPurchaseOrderCount, int OnTimeCompletedPurchaseOrderCount,
+        decimal? OnTimeDeliveryRatePct, decimal AverageDaysLate, decimal OrderedQuantity,
+        decimal ReceivedQuantity, decimal? FillRatePct, string QualificationStatus);
+
     public class SupplyChainService
     {
         private readonly ApexErpDbContext _db;
@@ -35,6 +42,59 @@ namespace ApexERP.Application.Services
         {
             _db = db;
             _inventory = inventory;
+        }
+
+        public async Task<VendorPerformanceSnapshot?> GetVendorPerformanceAsync(
+            Guid companyId, Guid vendorId, DateTime asOfDate, CancellationToken ct = default)
+        {
+            if (asOfDate == default)
+                throw new InvalidOperationException("A valid supplier-performance as-of date is required.");
+            var asOf = asOfDate.Date;
+            var vendor = await _db.Vendors.AsNoTracking()
+                .FirstOrDefaultAsync(v => v.Id == vendorId && v.CompanyId == companyId, ct);
+            if (vendor == null) return null;
+
+            var orders = await _db.PurchaseOrders.AsNoTracking().Include(p => p.Lines)
+                .Where(p => p.CompanyId == companyId && p.VendorId == vendorId &&
+                    p.IssueDate.Date <= asOf &&
+                    (p.Status == PurchaseOrderStatus.Approved || p.Status == PurchaseOrderStatus.Partial ||
+                     p.Status == PurchaseOrderStatus.Fulfilled))
+                .OrderBy(p => p.IssueDate).ToListAsync(ct);
+            var orderIds = orders.Select(p => p.Id).ToList();
+            var receipts = orderIds.Count == 0
+                ? new List<GoodsReceipt>()
+                : await _db.GoodsReceipts.AsNoTracking().Include(g => g.Lines)
+                    .Where(g => g.CompanyId == companyId && orderIds.Contains(g.PurchaseOrderId) &&
+                        g.ReceiptDate.Date <= asOf).ToListAsync(ct);
+
+            var deliveryAssessments = orders.Where(p => p.ExpectedDelivery.HasValue).Select(po =>
+            {
+                var expected = po.ExpectedDelivery!.Value.Date;
+                var ordered = po.Lines.Sum(l => l.QuantityOrdered);
+                var received = po.Lines.Sum(l => l.QuantityReceived);
+                var latestReceipt = receipts.Where(g => g.PurchaseOrderId == po.Id && g.Lines.Count > 0)
+                    .Select(g => (DateTime?)g.ReceiptDate.Date).Max();
+                var complete = ordered > 0m && received >= ordered;
+                var overdue = expected < asOf && !complete;
+                var late = complete && latestReceipt.HasValue && latestReceipt.Value > expected;
+                var onTime = complete && latestReceipt.HasValue && latestReceipt.Value <= expected;
+                return new { Complete = complete, Overdue = overdue, Late = late, OnTime = onTime,
+                    DaysLate = late ? (latestReceipt!.Value - expected).Days : 0 };
+            }).ToList();
+
+            var orderedQuantity = orders.Sum(p => p.Lines.Sum(l => l.QuantityOrdered));
+            var receivedQuantity = orders.Sum(p => p.Lines.Sum(l => l.QuantityReceived));
+            var scoredDeliveries = deliveryAssessments.Count(x => x.Complete || x.Overdue || x.Late);
+            var lateDays = deliveryAssessments.Where(x => x.Late).Select(x => x.DaysLate).ToList();
+            return new VendorPerformanceSnapshot(
+                vendor.Id, vendor.Code, vendor.Name, asOf, orders.Count,
+                deliveryAssessments.Count(x => x.Complete), deliveryAssessments.Count(x => x.Overdue),
+                deliveryAssessments.Count(x => x.Late), deliveryAssessments.Count(x => x.OnTime),
+                scoredDeliveries == 0 ? null : Math.Round(deliveryAssessments.Count(x => x.OnTime) * 100m / scoredDeliveries, 2),
+                lateDays.Count == 0 ? 0m : Math.Round((decimal)lateDays.Average(), 2),
+                orderedQuantity, receivedQuantity,
+                orderedQuantity <= 0m ? null : Math.Round(receivedQuantity * 100m / orderedQuantity, 2),
+                vendor.IsBlacklisted ? "Blacklisted" : vendor.IsApproved ? "Approved" : "Pending");
         }
 
         public async Task<PurchaseOrder> CreatePurchaseOrderAsync(Guid companyId, Guid vendorId, DateTime issueDate,
