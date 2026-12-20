@@ -1218,7 +1218,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 horizonMonths = 2,
                 scenarios = new[] { new { name = "Base", monthlyRevenueGrowthPercent = 0m, monthlyExpenseGrowthPercent = 0m } }
             });
-        Assert.Equal(HttpStatusCode.OK, dashboardResponse.StatusCode);
+        Assert.True(dashboardResponse.StatusCode == HttpStatusCode.OK,
+            $"Dashboard returned {dashboardResponse.StatusCode}: {await dashboardResponse.Content.ReadAsStringAsync()}");
         var dashboard = await dashboardResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.Equal(20m, dashboard.GetProperty("performance").GetProperty("current").GetProperty("revenue").GetDecimal());
         Assert.True(dashboard.TryGetProperty("operationalKpis", out _));
