@@ -16,3 +16,8 @@
 - Verify production Neon runtime role/RLS, backup and recovery, deployment approvals and release rollback before deployment.
 
 No production deployment or independent accounting sign-off is asserted by this document.
+## Additional source schedule controls
+- Lease ROU foreign-exchange movement is a distinct source movement with its own transaction-date FX evidence and exact posted GL journal-line mapping; lease liability FX does not substitute for ROU asset FX.
+- Fair-value Level 3 asset and liability populations require separate roll-forwards and separate movement evidence whenever both classes are present. Missing liability movement evidence blocks schedule completeness and reconciliation.
+- Actuarial sensitivity assumptions must be unique within the valuation schedule; duplicate assumption labels are rejected.
+- Group IAS 7 intercompany cash eliminations require source/mirror journals to belong to the transaction's declared from/to companies as well as offset in group presentation currency.
