@@ -67,7 +67,20 @@ namespace ApexERP.API.Controllers
                 return BadRequest(new { error = "The task assignee must be an active user in this company." });
             if (task.DueDate.HasValue && task.DueDate.Value.Date < project.StartDate.Date)
                 return BadRequest(new { error = "The task due date cannot precede the project start date." });
+            if (task.PredecessorTaskId.HasValue)
+            {
+                if (task.PredecessorTaskId.Value == task.Id)
+                    return BadRequest(new { error = "A task cannot depend on itself." });
+                var predecessor = await _db.ProjectTasks.FirstOrDefaultAsync(t =>
+                    t.Id == task.PredecessorTaskId.Value && t.CompanyId == CompanyId && t.ProjectId == id, ct);
+                if (predecessor == null)
+                    return BadRequest(new { error = "The predecessor task must belong to the same project and company." });
+                if (task.DueDate.HasValue && predecessor.DueDate.HasValue &&
+                    task.DueDate.Value.Date < predecessor.DueDate.Value.Date)
+                    return BadRequest(new { error = "A dependent task cannot be due before its predecessor." });
+            }
 
+            task.Id = Guid.NewGuid();
             task.CompanyId = CompanyId;
             task.ProjectId = id;
             task.Name = task.Name.Trim();
@@ -86,6 +99,14 @@ namespace ApexERP.API.Controllers
             var task = await _db.ProjectTasks.FirstOrDefaultAsync(
                 t => t.Id == taskId && t.ProjectId == id && t.CompanyId == CompanyId, ct);
             if (task == null) return NotFound();
+            if (isComplete && task.PredecessorTaskId.HasValue &&
+                !await _db.ProjectTasks.AnyAsync(t => t.Id == task.PredecessorTaskId.Value &&
+                    t.CompanyId == CompanyId && t.ProjectId == id && t.IsComplete, ct))
+                return Conflict(new { error = "Complete the predecessor task before completing this task." });
+            if (!isComplete && await _db.ProjectTasks.AnyAsync(t =>
+                t.CompanyId == CompanyId && t.ProjectId == id &&
+                t.PredecessorTaskId == task.Id && t.IsComplete, ct))
+                return Conflict(new { error = "A completed task cannot be reopened while a dependent task remains complete." });
             var before = new { task.IsComplete };
             task.IsComplete = isComplete;
             _audit.Record(CompanyId, UserId, "Project.TaskCompletionChanged", "Projects", nameof(ProjectTask), task.Id,
