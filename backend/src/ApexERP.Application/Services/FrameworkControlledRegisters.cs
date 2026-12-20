@@ -107,9 +107,15 @@ public sealed partial class FrameworkAccountingRuleService
     {
         var result = FrameworkSourceScheduleEngine.ReconcileFairValueSchedule(
             draft.Payload.Deserialize<FairValueScheduleInput>(JsonOptions)!);
-        return new[] { ("Fair value hierarchy level 1", result.LevelOneTotal),
-            ("Fair value hierarchy level 2", result.LevelTwoTotal),
-            ("Fair value hierarchy level 3", result.LevelThreeTotal) };
+        return new[]
+        {
+            ("Fair value hierarchy level 1 assets", result.LevelOneAssets),
+            ("Fair value hierarchy level 1 liabilities", result.LevelOneLiabilities),
+            ("Fair value hierarchy level 2 assets", result.LevelTwoAssets),
+            ("Fair value hierarchy level 2 liabilities", result.LevelTwoLiabilities),
+            ("Fair value hierarchy level 3 assets", result.LevelThreeAssets),
+            ("Fair value hierarchy level 3 liabilities", result.LevelThreeLiabilities)
+        };
     }
 
     public async Task<FrameworkSourceRegister> CreateSourceRegisterAsync(Guid company, Guid actor,
