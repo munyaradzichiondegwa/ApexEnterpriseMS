@@ -38,6 +38,10 @@ public sealed class FrameworkCreditLossModelTests
         Assert.Equal("IFRS", FrameworkCreditLossModel.FrameworkForMethod("ifrs9-simplified-lifetime"));
         Assert.True(FrameworkCreditLossModel.IsSupported("IFRS", "financial-instruments", "ifrs9.credit-loss.general"));
         Assert.True(FrameworkCreditLossModel.IsSupported("IFRS", "financial-instruments", "ifrs9.credit-loss.simplified-lifetime"));
+        Assert.True(FrameworkCreditLossModel.IsSupported("IFRS", "financial-instruments",
+            "ifrs.financial-instruments.ifrs9-ecl-provision-matrix"));
+        Assert.Equal("ifrs9-simplified-lifetime", FrameworkCreditLossModel.MethodFor("IFRS",
+            "ifrs.financial-instruments.ifrs9-ecl-provision-matrix"));
         Assert.True(FrameworkSourceScheduleEngine.IsSupported("IFRS", "financial-instruments",
             "ifrs.financial-instruments.ifrs9-ecl-provision-matrix"));
         Assert.True(FrameworkSourceScheduleEngine.IsEclProvisionMatrixSupported("IFRS", "financial-instruments",
