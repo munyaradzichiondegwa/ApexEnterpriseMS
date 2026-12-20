@@ -13,6 +13,7 @@ namespace ApexERP.API.Controllers
         decimal AcquisitionCost, DepreciationMethod Method, int UsefulLifeMonths, decimal ResidualValue, Guid? CostCentreId);
     public record DisposeAssetRequest(DateTime DisposalDate, decimal Proceeds, Guid BankOrReceivableAccountId, Guid GainLossAccountId);
     public record RunDepreciationRequest(DateTime PeriodDate);
+    public record RevaluationLossAccountRequest(Guid AccountId);
 
     [Route("api/v1/fixed-assets")]
     public class FixedAssetsController : ApiControllerBase
@@ -29,6 +30,39 @@ namespace ApexERP.API.Controllers
         [HttpGet("categories")]
         public async Task<IActionResult> GetCategories() =>
             Ok(await _db.AssetCategories.Where(c => c.CompanyId == CompanyId).OrderBy(c => c.Name).ToListAsync());
+
+        [HttpGet("accounting-settings/revaluation-loss")]
+        public async Task<IActionResult> GetRevaluationLossAccount(CancellationToken ct)
+        {
+            var setting = await _db.CompanySettings.FirstOrDefaultAsync(x =>
+                x.CompanyId == CompanyId && x.Key == "fixed-assets.revaluationLossAccountId", ct);
+            return Ok(new { accountId = Guid.TryParse(setting?.Value, out var id) ? id : (Guid?)null });
+        }
+
+        [HttpPut("accounting-settings/revaluation-loss")]
+        public async Task<IActionResult> SetRevaluationLossAccount(RevaluationLossAccountRequest request, CancellationToken ct)
+        {
+            if (request.AccountId == Guid.Empty || !await _db.GlAccounts.AnyAsync(x =>
+                x.Id == request.AccountId && x.CompanyId == CompanyId && x.IsActive &&
+                x.IsPostable && x.Type == GlAccountType.Expense, ct))
+                return BadRequest(new { error = "Select an active, postable same-company Expense account." });
+
+            await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"fixed-assets:revaluation-loss-account:{CompanyId:N}", token);
+                var setting = await _db.CompanySettings.FirstOrDefaultAsync(x =>
+                    x.CompanyId == CompanyId && x.Key == "fixed-assets.revaluationLossAccountId", token);
+                if (setting == null)
+                    _db.CompanySettings.Add(new CompanySetting
+                    {
+                        CompanyId = CompanyId, Key = "fixed-assets.revaluationLossAccountId",
+                        Value = request.AccountId.ToString("D")
+                    });
+                else setting.Value = request.AccountId.ToString("D");
+                await _db.SaveChangesAsync(token);
+            }, ct);
+            return Ok(new { accountId = request.AccountId });
+        }
 
         [HttpPost("categories")]
         public async Task<IActionResult> CreateCategory([FromBody] AssetCategory c, CancellationToken ct)
