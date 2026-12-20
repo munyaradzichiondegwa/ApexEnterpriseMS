@@ -2072,7 +2072,7 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 
 ### Group schedule movement-to-ledger and dated FX controls — 20 December 2026
 - Controlled lease, tax, actuarial-benefit and fair-value payloads now expose their non-zero opening balances and period movements as explicit schedule lines.
-- Register creation requires a one-to-one movement evidence record (amount, source reference and effective date) and a one-to-one GL mapping (company account IDs, normal balance and sign) for every non-zero movement.
+- Register creation requires a one-to-one movement evidence record (amount, source reference and effective date) and a one-to-one GL mapping (company account IDs, normal balance and sign), with exact journal-line IDs for period movements and cumulative company-account balances for opening positions for every non-zero movement.
 - Group-note execution checks that movement mappings reference accounts owned by the same legal company, then reconciles opening balances to the pre-period posted/reversed ledger and movements to posted/reversed ledger activity within the reporting period.
 - Group translation applies an evidenced opening rate to opening balances and an evidenced transaction-date rate to each period movement. Missing rates, source references, mappings or GL matches block group-note completeness.
 - Added regression coverage for schedule movement extraction, FX evidence completeness, ledger mapping completeness, framework disclosure evidence and budget/forecast dimensional coverage. These tests have not yet been run on the exact PR head; PostgreSQL/browser execution and consolidation-level schedule elimination remain separate acceptance gates.
