@@ -29,6 +29,68 @@ namespace ApexERP.API.Controllers
             _audit = audit;
         }
 
+        [HttpGet("vendors/{id}/performance")]
+        public async Task<IActionResult> GetVendorPerformance(Guid id, [FromQuery] DateTime? asOfDate, CancellationToken ct)
+        {
+            var asOf = (asOfDate ?? DateTime.UtcNow).Date;
+            if (asOf == default) return BadRequest(new { error = "A valid performance as-of date is required." });
+            var vendor = await _db.Vendors.AsNoTracking()
+                .FirstOrDefaultAsync(v => v.Id == id && v.CompanyId == CompanyId, ct);
+            if (vendor == null) return NotFound();
+
+            var orders = await _db.PurchaseOrders.AsNoTracking().Include(p => p.Lines)
+                .Where(p => p.CompanyId == CompanyId && p.VendorId == id &&
+                    p.IssueDate.Date <= asOf && p.Status != PurchaseOrderStatus.Cancelled)
+                .OrderBy(p => p.IssueDate).ToListAsync(ct);
+            var orderIds = orders.Select(p => p.Id).ToList();
+            var receipts = orderIds.Count == 0
+                ? new List<GoodsReceipt>()
+                : await _db.GoodsReceipts.AsNoTracking().Include(g => g.Lines)
+                    .Where(g => g.CompanyId == CompanyId && orderIds.Contains(g.PurchaseOrderId) &&
+                        g.ReceiptDate.Date <= asOf).ToListAsync(ct);
+
+            var deliveryAssessments = orders.Where(p => p.ExpectedDelivery.HasValue).Select(po =>
+            {
+                var expected = po.ExpectedDelivery!.Value.Date;
+                var ordered = po.Lines.Sum(l => l.QuantityOrdered);
+                var received = po.Lines.Sum(l => l.QuantityReceived);
+                var latestReceipt = receipts.Where(g => g.PurchaseOrderId == po.Id && g.Lines.Count > 0)
+                    .Select(g => (DateTime?)g.ReceiptDate.Date).Max();
+                var complete = ordered > 0m && received >= ordered;
+                var overdue = expected < asOf && !complete;
+                var late = complete && latestReceipt.HasValue && latestReceipt.Value > expected;
+                var onTime = complete && latestReceipt.HasValue && latestReceipt.Value <= expected;
+                var daysLate = late ? (latestReceipt!.Value - expected).Days : 0;
+                return new { Complete = complete, Overdue = overdue, Late = late, OnTime = onTime, DaysLate = daysLate };
+            }).ToList();
+
+            var orderedQuantity = orders.Sum(p => p.Lines.Sum(l => l.QuantityOrdered));
+            var receivedQuantity = orders.Sum(p => p.Lines.Sum(l => l.QuantityReceived));
+            var scoredDeliveries = deliveryAssessments.Count(x => x.Complete || x.Overdue || x.Late);
+            return Ok(new
+            {
+                vendorId = vendor.Id,
+                vendorCode = vendor.Code,
+                vendorName = vendor.Name,
+                asOfDate = asOf,
+                purchaseOrderCount = orders.Count,
+                completedPurchaseOrderCount = deliveryAssessments.Count(x => x.Complete),
+                overduePurchaseOrderCount = deliveryAssessments.Count(x => x.Overdue),
+                lateCompletedPurchaseOrderCount = deliveryAssessments.Count(x => x.Late),
+                onTimeCompletedPurchaseOrderCount = deliveryAssessments.Count(x => x.OnTime),
+                onTimeDeliveryRatePct = scoredDeliveries == 0 ? (decimal?)null :
+                    Math.Round(deliveryAssessments.Count(x => x.OnTime) * 100m / scoredDeliveries, 2),
+                averageDaysLate = deliveryAssessments.Where(x => x.Late).Select(x => x.DaysLate)
+                    .DefaultIfEmpty().Average(),
+                orderedQuantity,
+                receivedQuantity,
+                fillRatePct = orderedQuantity <= 0m ? (decimal?)null :
+                    Math.Round(receivedQuantity * 100m / orderedQuantity, 2),
+                qualificationStatus = vendor.IsBlacklisted ? "Blacklisted" :
+                    vendor.IsApproved ? "Approved" : "Pending"
+            });
+        }
+
         [HttpGet("vendors")]
         public async Task<IActionResult> GetVendors() => Ok(await _db.Vendors.Where(v => v.CompanyId == CompanyId).ToListAsync());
 
