@@ -26,6 +26,13 @@ public sealed class FrameworkControlledRegisterTests
                 new ScheduleMovementRateEvidence("Lease liability payments", start, 10m, "lease-ledger"),
                 new ScheduleMovementRateEvidence("Opening right-of-use asset", start.AddDays(-1), 100m, "lease-ledger"),
                 new ScheduleMovementRateEvidence("Right-of-use asset depreciation", start, 10m, "lease-ledger")
+            },
+            MovementLedgerMappings = new[]
+            {
+                new ScheduleMovementLedgerMapping("Opening lease liability", new[] { Guid.NewGuid() }, true, 1),
+                new ScheduleMovementLedgerMapping("Lease liability payments", new[] { Guid.NewGuid() }, true, -1),
+                new ScheduleMovementLedgerMapping("Opening right-of-use asset", new[] { Guid.NewGuid() }, false, 1),
+                new ScheduleMovementLedgerMapping("Right-of-use asset depreciation", new[] { Guid.NewGuid() }, true, 1)
             }
         };
         var schedule = new LeaseScheduleInput(basis,
