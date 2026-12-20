@@ -164,6 +164,11 @@ public sealed class FrameworkSourceRegisterIntegrationTests
             "RequireScheduleMovementLedgerBalancesAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
         Assert.NotNull(validator);
 
+        var rateValidator = typeof(GroupFinancialStatementPackService).GetMethod(
+            "RequireScheduleMovementRateEvidence", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(rateValidator);
+        rateValidator!.Invoke(null, new object[] { "leases", payload, basis, start, end });
+
         var validTask = Assert.IsAssignableFrom<Task>(validator!.Invoke(service,
             new object[] { company, start, end, "leases", payload, basis, CancellationToken.None }));
         await validTask;
