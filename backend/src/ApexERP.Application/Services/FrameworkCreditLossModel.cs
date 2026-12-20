@@ -16,13 +16,13 @@ public sealed record CreditLossModelResult(string Framework, string Method,
 public static class FrameworkCreditLossModel
 {
     public static bool IsSupported(string framework, string topic, string code) =>
-        topic == "financial-instruments" && (framework, code) switch
+        topic == "financial-instruments" && ((framework, code) switch
         {
             ("US_GAAP", "us-gaap.credit-loss.cecl-lifetime") => true,
             ("IFRS_FOR_SME", "sme.credit-loss.objective-evidence-incurred") => true,
             ("IPSAS_ACCRUAL", "ipsas.credit-loss.general") => true,
             _ => false
-        };
+        });
 
     public static string MethodFor(string framework) => framework switch
     {
