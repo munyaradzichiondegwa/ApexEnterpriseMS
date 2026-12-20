@@ -57,42 +57,56 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetTasks(Guid id) => Ok(await _db.ProjectTasks.Where(t => t.CompanyId == CompanyId && t.ProjectId == id).ToListAsync());
 
         [HttpPost("{id}/tasks")]
-        public async Task<IActionResult> CreateTask(Guid id, [FromBody] ProjectTask task, CancellationToken ct)
+        public Task<IActionResult> CreateTask(Guid id, [FromBody] ProjectTask task, CancellationToken ct)
         {
-            var project = await _db.Projects.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == CompanyId, ct);
-            if (project == null) return NotFound();
-            if (string.IsNullOrWhiteSpace(task.Name) || task.BudgetedHours < 0m)
-                return BadRequest(new { error = "A task name and non-negative budgeted hours are required." });
-            if (task.AssignedTo.HasValue && !await _db.Users.AnyAsync(
-                u => u.Id == task.AssignedTo.Value && u.CompanyId == CompanyId && u.IsActive, ct))
-                return BadRequest(new { error = "The task assignee must be an active user in this company." });
-            if (task.DueDate.HasValue && task.DueDate.Value.Date < project.StartDate.Date)
-                return BadRequest(new { error = "The task due date cannot precede the project start date." });
+            return _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"project:closeout:{CompanyId:N}:{id:N}", token);
+                var project = await _db.Projects.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == CompanyId, token);
+                if (project == null) return NotFound();
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                    return Conflict(new { error = "Tasks cannot be added to a completed or on-hold project." });
+                if (string.IsNullOrWhiteSpace(task.Name) || task.BudgetedHours < 0m)
+                    return BadRequest(new { error = "A task name and non-negative budgeted hours are required." });
+                if (task.AssignedTo.HasValue && !await _db.Users.AnyAsync(
+                    u => u.Id == task.AssignedTo.Value && u.CompanyId == CompanyId && u.IsActive, token))
+                    return BadRequest(new { error = "The task assignee must be an active user in this company." });
+                if (task.DueDate.HasValue && task.DueDate.Value.Date < project.StartDate.Date)
+                    return BadRequest(new { error = "The task due date cannot precede the project start date." });
 
-            task.CompanyId = CompanyId;
-            task.ProjectId = id;
-            task.Name = task.Name.Trim();
-            task.IsComplete = false;
-            _db.ProjectTasks.Add(task);
-            await _db.SaveChangesAsync(ct);
-            _audit.Record(CompanyId, UserId, "Project.TaskCreated", "Projects", nameof(ProjectTask), task.Id,
-                before: null, after: new { task.ProjectId, task.Name, task.AssignedTo, task.DueDate, task.BudgetedHours });
-            await _db.SaveChangesAsync(ct);
-            return Ok(task);
+                task.CompanyId = CompanyId;
+                task.ProjectId = id;
+                task.Name = task.Name.Trim();
+                task.IsComplete = false;
+                _db.ProjectTasks.Add(task);
+                await _db.SaveChangesAsync(token);
+                _audit.Record(CompanyId, UserId, "Project.TaskCreated", "Projects", nameof(ProjectTask), task.Id,
+                    before: null, after: new { task.ProjectId, task.Name, task.AssignedTo, task.DueDate, task.BudgetedHours });
+                await _db.SaveChangesAsync(token);
+                return Ok(task);
+            }, ct);
         }
 
         [HttpPut("{id}/tasks/{taskId}/completion")]
-        public async Task<IActionResult> SetTaskCompletion(Guid id, Guid taskId, [FromBody] bool isComplete, CancellationToken ct)
+        public Task<IActionResult> SetTaskCompletion(Guid id, Guid taskId, [FromBody] bool isComplete, CancellationToken ct)
         {
-            var task = await _db.ProjectTasks.FirstOrDefaultAsync(
-                t => t.Id == taskId && t.ProjectId == id && t.CompanyId == CompanyId, ct);
-            if (task == null) return NotFound();
-            var before = new { task.IsComplete };
-            task.IsComplete = isComplete;
-            _audit.Record(CompanyId, UserId, "Project.TaskCompletionChanged", "Projects", nameof(ProjectTask), task.Id,
-                before, new { task.IsComplete });
-            await _db.SaveChangesAsync(ct);
-            return Ok(task);
+            return _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"project:closeout:{CompanyId:N}:{id:N}", token);
+                var project = await _db.Projects.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == CompanyId, token);
+                if (project == null) return NotFound();
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                    return Conflict(new { error = "Tasks cannot be changed after project closeout." });
+                var task = await _db.ProjectTasks.FirstOrDefaultAsync(
+                    t => t.Id == taskId && t.ProjectId == id && t.CompanyId == CompanyId, token);
+                if (task == null) return NotFound();
+                var before = new { task.IsComplete };
+                task.IsComplete = isComplete;
+                _audit.Record(CompanyId, UserId, "Project.TaskCompletionChanged", "Projects", nameof(ProjectTask), task.Id,
+                    before, new { task.IsComplete });
+                await _db.SaveChangesAsync(token);
+                return Ok(task);
+            }, ct);
         }
 
         [HttpGet("{id}/closeout-readiness")]
