@@ -483,6 +483,21 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
         };
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.CreateDraftAsync(companyId, Guid.NewGuid(), invalid));
+
+        // General IFRS 9 staging is a different engine treatment: it requires its
+        // explicit method parameter, not the simplified-approach ageing matrix.
+        var generalTreatment = draft with
+        {
+            Version = 3,
+            RecognitionPolicy = "Recognise expected credit losses using the general three-stage approach.",
+            MeasurementPolicy = "Measure twelve-month or lifetime losses according to significant credit-risk changes.",
+            ExecutableTreatmentCode = "ifrs9.credit-loss.general",
+            TreatmentParametersJson = """{"method":"ifrs9-general"}"""
+        };
+        var generalPolicy = await service.CreateDraftAsync(companyId, Guid.NewGuid(), generalTreatment);
+        Assert.Equal("ifrs9.credit-loss.general", generalPolicy.ExecutableTreatmentCode);
+        Assert.False(FrameworkSourceScheduleEngine.IsEclProvisionMatrixSupported(
+            generalPolicy.FrameworkCode, generalPolicy.TopicCode, generalPolicy.ExecutableTreatmentCode!));
     }
 
 }
