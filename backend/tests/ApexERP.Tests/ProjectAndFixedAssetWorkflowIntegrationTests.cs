@@ -360,8 +360,8 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 Status = PeriodStatus.Open
             });
             seed.GlAccounts.AddRange(
-                new GlAccount { Id = wipAccountId, CompanyId = companyId, Code = "1450", Name = "Manufacturing WIP", Type = GlAccountType.Asset, Currency = "USD" },
-                new GlAccount { Id = offsetAccountId, CompanyId = companyId, Code = "6150", Name = "Manufacturing absorption", Type = GlAccountType.Expense, Currency = "USD" });
+                new GlAccount { Id = wipAccountId, CompanyId = companyId, Code = "1450", Name = "Manufacturing WIP", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = offsetAccountId, CompanyId = companyId, Code = "6150", Name = "Manufacturing absorption", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
             seed.CompanySettings.Add(new CompanySetting
             {
                 CompanyId = companyId, Key = "inventory.accounting.wipAccountId", Value = wipAccountId.ToString()
