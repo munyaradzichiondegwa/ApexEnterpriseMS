@@ -258,10 +258,12 @@ public static class FrameworkSourceScheduleEngine
         {
             if (group.Any(x => string.IsNullOrWhiteSpace(x.Jurisdiction) || string.IsNullOrWhiteSpace(x.TaxAuthority) ||
                 string.IsNullOrWhiteSpace(x.Currency) || x.Currency.Trim().Length != 3 ||
-                string.IsNullOrWhiteSpace(x.Description) || string.IsNullOrWhiteSpace(x.SourceReference) ||
-                !input.Basis.SourceEvidenceReferences.Contains(x.SourceReference, StringComparer.Ordinal) ||
+                string.IsNullOrWhiteSpace(x.Description) ||
                 x.EnactedRatePercent < 0m || x.EnactedRatePercent > 100m || x.UnrecognisedAmount < 0m))
                 throw new InvalidOperationException("Deferred-tax differences require a jurisdiction, tax authority, currency, description and enacted rate.");
+            if (group.Any(x => string.IsNullOrWhiteSpace(x.SourceReference) ||
+                !input.Basis.SourceEvidenceReferences.Contains(x.SourceReference, StringComparer.Ordinal)))
+                complete = false;
             decimal dta = 0m, dtl = 0m, unrecognised = 0m;
             foreach (var item in group)
             {
