@@ -49,8 +49,8 @@ namespace ApexERP.API.Controllers
                 .OrderBy(v => v.Name).ToListAsync(ct);
             var orders = await _db.PurchaseOrders.Include(p => p.Lines)
                  .Where(p => p.CompanyId == CompanyId && p.IssueDate <= date &&
-                    p.Status != Domain.Common.PurchaseOrderStatus.Draft &&
-                    p.Status != Domain.Common.PurchaseOrderStatus.Cancelled)
+                    p.Status != ApexERP.Domain.Common.PurchaseOrderStatus.Draft &&
+                    p.Status != ApexERP.Domain.Common.PurchaseOrderStatus.Cancelled)
                 .ToListAsync(ct);
             var receipts = await _db.GoodsReceipts.Include(g => g.Lines)
                 .Where(g => g.CompanyId == CompanyId && g.ReceiptDate <= date)
