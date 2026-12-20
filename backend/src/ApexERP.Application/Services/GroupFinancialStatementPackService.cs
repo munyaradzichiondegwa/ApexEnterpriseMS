@@ -273,8 +273,6 @@ public sealed class GroupFinancialStatementPackService
                     if (basis == null) throw new InvalidOperationException("Source schedule basis missing.");
                     if (!basis.Currency.Equals(entity.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException("Source register currency differs from entity functional currency.");
-                    evidence.Add(new(entity.CompanyId, register.Id, policy.RuleId, d.Kind, basis.Currency,
-                        d.SourceReference, d.LedgerReference, result));
                     // Only closing stock amounts use closing rates. Movement schedules remain in source
                     // currency until their transaction-date translation and elimination are validated.
                     var amounts = new List<(string Caption, decimal Amount)>();
@@ -308,6 +306,9 @@ public sealed class GroupFinancialStatementPackService
                             amounts.Add(($"Deferred tax liability {t.Jurisdiction}/{t.TaxAuthority}", t.DeferredTaxLiability));
                         }
                     }
+                    await RequireScheduleLedgerBalancesAsync(entity.CompanyId, end, basis, amounts, ct);
+                    evidence.Add(new(entity.CompanyId, register.Id, policy.RuleId, d.Kind, basis.Currency,
+                        d.SourceReference, d.LedgerReference, result));
                     var from = entity.FunctionalCurrency.Trim().ToUpperInvariant();
                     var to = notes.PresentationCurrency.Trim().ToUpperInvariant();
                     decimal rate = 1m;
@@ -341,6 +342,44 @@ public sealed class GroupFinancialStatementPackService
             ConsolidationDisclosures = notes.ConsolidationDisclosures.Concat(new[] {
                 "Controlled source schedules retain entity evidence. Closing balances are translated before consolidation eliminations; movement translation and independent note review remain required."
             }).ToArray() };
+    }
+
+    private async Task RequireScheduleLedgerBalancesAsync(Guid company, DateTime end, SourceScheduleBasis basis,
+        IReadOnlyList<(string Caption, decimal Amount)> amounts, CancellationToken ct)
+    {
+        var mappings = basis.LedgerMappings;
+        if (mappings == null || mappings.Count != amounts.Count || amounts.Count == 0 ||
+            mappings.Any(m => m == null || string.IsNullOrWhiteSpace(m.Caption) ||
+                m.AccountIds == null || m.AccountIds.Count == 0 || m.AccountIds.Any(id => id == Guid.Empty)) ||
+            mappings.Select(m => m.Caption).Distinct(StringComparer.Ordinal).Count() != mappings.Count ||
+            amounts.Select(a => a.Caption).Distinct(StringComparer.Ordinal).Count() != amounts.Count)
+            throw new InvalidOperationException("Explicit, unique ledger mappings are required for every closing schedule balance.");
+        var ids = mappings.SelectMany(m => m.AccountIds).ToArray();
+        if (ids.Distinct().Count() != ids.Length ||
+            amounts.Any(a => !mappings.Any(m => m.Caption == a.Caption)))
+            throw new InvalidOperationException("Ledger mappings overlap or do not match the schedule captions.");
+        using var scope = _db.CrossTenantScope();
+        var accounts = await _db.GlAccounts.IgnoreQueryFilters().AsNoTracking()
+            .Where(a => ids.Contains(a.Id) && a.CompanyId == company)
+            .Select(a => a.Id).ToListAsync(ct);
+        if (accounts.Count != ids.Length)
+            throw new InvalidOperationException("A mapped ledger account is missing or belongs to another company.");
+        var endExclusive = ReportingDates.EndExclusive(end);
+        var balances = await _db.JournalLines.IgnoreQueryFilters()
+            .Where(l => ids.Contains(l.GlAccountId) && l.JournalEntry!.CompanyId == company &&
+                (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed) &&
+                l.JournalEntry.EntryDate < endExclusive)
+            .GroupBy(l => l.GlAccountId)
+            .Select(g => new { AccountId = g.Key, Debit = g.Sum(l => l.BaseDebit), Credit = g.Sum(l => l.BaseCredit) })
+            .ToListAsync(ct);
+        foreach (var amount in amounts)
+        {
+            var mapping = mappings.Single(m => m.Caption == amount.Caption);
+            var ledger = balances.Where(b => mapping.AccountIds.Contains(b.AccountId))
+                .Sum(b => mapping.CreditBalance ? b.Credit - b.Debit : b.Debit - b.Credit);
+            if (Math.Abs(ledger - amount.Amount) > 0.01m)
+                throw new InvalidOperationException($"Ledger mismatch for {amount.Caption}: schedule {amount.Amount}, posted ledger {ledger}.");
+        }
     }
 
     private async Task<GroupNotesDisclosureResult> AttachExpectedCreditLossSchedulesAsync(
