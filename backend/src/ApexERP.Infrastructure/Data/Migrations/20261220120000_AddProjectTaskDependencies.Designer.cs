@@ -10,8 +10,6 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 
 namespace ApexERP.Infrastructure.Data.Migrations
 {
-    [DbContext(typeof(ApexErpDbContext))]
-    [Migration("20261220120000_AddProjectTaskDependencies")]
     public sealed partial class AddProjectTaskDependencies
     {
                 protected override void BuildTargetModel(ModelBuilder modelBuilder)
