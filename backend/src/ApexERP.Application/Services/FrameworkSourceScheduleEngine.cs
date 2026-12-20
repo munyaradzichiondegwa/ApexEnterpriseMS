@@ -355,8 +355,11 @@ public static class FrameworkSourceScheduleEngine
             throw new InvalidOperationException("Actuarial schedule, policy basis, obligation and plan-asset movements are required.");
         ValidateBasis(input.Basis);
         if (string.IsNullOrWhiteSpace(input.ActuaryName) || string.IsNullOrWhiteSpace(input.ValuationReference) ||
-            input.ValuationDate == default || input.Sensitivities == null || input.Sensitivities.Count == 0)
-            throw new InvalidOperationException("A named actuary, dated valuation, valuation reference and assumption sensitivity evidence are required.");
+            input.ValuationDate == default || input.Sensitivities == null || input.Sensitivities.Count == 0 ||
+            !input.Basis.SourceEvidenceReferences.Contains(input.ValuationReference, StringComparer.Ordinal) ||
+            input.Sensitivities.Any(x => x == null || string.IsNullOrWhiteSpace(x.ActuaryReference) ||
+                !input.Basis.SourceEvidenceReferences.Contains(x.ActuaryReference, StringComparer.Ordinal)))
+            throw new InvalidOperationException("A named actuary, dated valuation and every sensitivity output must resolve to the controlled register source evidence.");
         var o = input.Obligation;
         var p = input.PlanAssets;
         if (new[] { o.OpeningObligation, o.CurrentServiceCost, o.PastServiceCost, o.InterestCost,
@@ -398,8 +401,9 @@ public static class FrameworkSourceScheduleEngine
         var complete = input.Measurements.All(x => !string.IsNullOrWhiteSpace(x.InstrumentReference) &&
             !string.IsNullOrWhiteSpace(x.Description) && !string.IsNullOrWhiteSpace(x.Currency) &&
             !string.IsNullOrWhiteSpace(x.ValuationTechnique) && !string.IsNullOrWhiteSpace(x.SignificantInputs) &&
-            !string.IsNullOrWhiteSpace(x.ValuationSourceReference) && x.FairValue >= 0m &&
-            x.Currency.Equals(input.Basis.Currency, StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(x.ValuationSourceReference) &&
+            input.Basis.SourceEvidenceReferences.Contains(x.ValuationSourceReference, StringComparer.Ordinal) &&
+            x.FairValue >= 0m && x.Currency.Equals(input.Basis.Currency, StringComparison.OrdinalIgnoreCase) &&
             x.HierarchyLevel is >= 1 and <= 3 &&
             (x.HierarchyLevel == 1 ? x.InputsObservable &&
                 x.ValuationTechnique.Contains("quoted", StringComparison.OrdinalIgnoreCase) :
