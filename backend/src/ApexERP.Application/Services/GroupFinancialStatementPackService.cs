@@ -273,22 +273,8 @@ public sealed class GroupFinancialStatementPackService
                     if (basis == null) throw new InvalidOperationException("Source schedule basis missing.");
                     if (!basis.Currency.Equals(entity.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException("Source register currency differs from entity functional currency.");
-                    var movementAmounts = ResolveScheduleMovementAmounts(d.Kind, d.Payload);
                     var movementEvidence = basis.MovementRateEvidence ?? Array.Empty<ScheduleMovementRateEvidence>();
-                    var requiredMovements = movementAmounts.Where(x => x.Amount != 0m).ToArray();
-                    if (requiredMovements.Length != movementEvidence.Count ||
-                        requiredMovements.Any(required => movementEvidence.Count(e =>
-                            e.Caption.Equals(required.Caption, StringComparison.Ordinal) &&
-                            e.Amount == required.Amount &&
-                            e.EffectiveDate.Date >= start.Date.AddDays(-1) &&
-                            e.EffectiveDate.Date <= end.Date &&
-                            !string.IsNullOrWhiteSpace(e.SourceReference) &&
-                            basis.SourceEvidenceReferences.Contains(e.SourceReference, StringComparer.Ordinal) &&
-                            (e.Caption.StartsWith("Opening ", StringComparison.Ordinal)
-                                ? e.EffectiveDate.Date == start.Date.AddDays(-1)
-                                : e.EffectiveDate.Date >= start.Date && e.EffectiveDate.Date <= end.Date)) != 1) ||
-                        movementEvidence.Select(x => x.Caption).Distinct(StringComparer.Ordinal).Count() != movementEvidence.Count)
-                        throw new InvalidOperationException("Every non-zero opening balance and period movement requires one matching amount, dated rate-evidence record and source reference; unsupported movement translation blocks group disclosure.");
+                    RequireScheduleMovementRateEvidence(d.Kind, d.Payload, basis, start, end);
                     var amounts = new List<(string Caption, decimal Amount)>();
                     if (result is LeaseScheduleResult lease)
                     {
@@ -393,6 +379,25 @@ public sealed class GroupFinancialStatementPackService
             ConsolidationDisclosures = notes.ConsolidationDisclosures.Concat(new[] {
                 "Controlled source schedules retain entity evidence. Closing balances are translated before consolidation eliminations; movement translation and independent note review remain required."
             }).ToArray() };
+    }
+
+    internal static void RequireScheduleMovementRateEvidence(string kind, JsonElement payload,
+        SourceScheduleBasis basis, DateTime periodStart, DateTime periodEnd)
+    {
+        var movementAmounts = ResolveScheduleMovementAmounts(kind, payload);
+        var evidence = basis.MovementRateEvidence ?? Array.Empty<ScheduleMovementRateEvidence>();
+        var required = movementAmounts.Where(x => x.Amount != 0m).ToArray();
+        if (required.Length != evidence.Count ||
+            required.Any(item => evidence.Count(row =>
+                row.Caption.Equals(item.Caption, StringComparison.Ordinal) &&
+                row.Amount == item.Amount &&
+                !string.IsNullOrWhiteSpace(row.SourceReference) &&
+                basis.SourceEvidenceReferences.Contains(row.SourceReference, StringComparer.Ordinal) &&
+                (row.Caption.StartsWith("Opening ", StringComparison.Ordinal)
+                    ? row.EffectiveDate.Date == periodStart.Date.AddDays(-1)
+                    : row.EffectiveDate.Date >= periodStart.Date && row.EffectiveDate.Date <= periodEnd.Date)) != 1) ||
+            evidence.Select(x => x.Caption).Distinct(StringComparer.Ordinal).Count() != evidence.Count)
+            throw new InvalidOperationException("Every non-zero opening balance and period movement requires one matching amount, dated rate-evidence record and source reference; unsupported movement translation blocks group disclosure.");
     }
 
     internal static IReadOnlyList<(string Caption, decimal Amount)> ResolveScheduleMovementAmounts(
