@@ -8864,6 +8864,12 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Navigation("Tasks");
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.ProjectTask", b =>
+                {
+                    b.Navigation("DependentTasks");
+                    b.Navigation("PredecessorTask");
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.PurchaseOrder", b =>
                 {
                     b.Navigation("Lines");
