@@ -375,8 +375,8 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             "Project WIP", "PRJ-WIP-CLOSE",
             new[]
             {
-                new GlLineRequest(wipAccountId, 50m, 0m, "USD", 1m, null, "WIP balance", projectId: projectId),
-                new GlLineRequest(offsetAccountId, 0m, 50m, "USD", 1m, null, "WIP offset", projectId: projectId)
+                new GlLineRequest(wipAccountId, 50m, 0m, "USD", 1m, null, "WIP balance", ProjectId: projectId),
+                new GlLineRequest(offsetAccountId, 0m, 50m, "USD", 1m, null, "WIP offset", ProjectId: projectId)
             });
 
         var readiness = await new ProjectService(ctx).GetCloseoutReadinessAsync(companyId, projectId,
