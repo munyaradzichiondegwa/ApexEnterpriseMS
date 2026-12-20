@@ -119,6 +119,7 @@ public sealed class InventoryReconciliationIntegrationTests
         var companyId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
         var itemId = Guid.NewGuid();
+        var avcoItemId = Guid.NewGuid();
         var warehouseA = Guid.NewGuid();
         var warehouseB = Guid.NewGuid();
         var assetAccountId = Guid.NewGuid();
@@ -161,6 +162,25 @@ public sealed class InventoryReconciliationIntegrationTests
                 ReceiptDate = new DateTime(2026, 12, 1), OriginalQuantity = 5m,
                 RemainingQuantity = 5m, UnitCost = 10m, SourceMovementId = Guid.NewGuid()
             });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = avcoItemId, CompanyId = companyId, Sku = "WH-AVCO-001", Name = "Warehouse AVCO item",
+                AssetAccountId = assetAccountId, CogsAccountId = cogsAccountId,
+                ValuationMethod = ValuationMethod.AVCO, QuantityOnHand = 10m, AverageCost = 6.2m, IsActive = true
+            });
+            seed.InventoryMovements.AddRange(
+                new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = avcoItemId, WarehouseId = warehouseA,
+                    MovementDate = new DateTime(2026, 12, 1), MovementType = MovementType.GRN,
+                    Quantity = 3m, UnitCost = 2m, Reference = "AVCO-A"
+                },
+                new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = avcoItemId, WarehouseId = warehouseB,
+                    MovementDate = new DateTime(2026, 12, 1), MovementType = MovementType.GRN,
+                    Quantity = 7m, UnitCost = 8m, Reference = "AVCO-B"
+                });
             await seed.SaveChangesAsync();
         }
 
@@ -184,6 +204,11 @@ public sealed class InventoryReconciliationIntegrationTests
         var posted = await ctx.JournalEntries.Include(x => x.Lines).SingleAsync();
         Assert.Equal(20m, posted.Lines.Sum(x => x.BaseDebit));
         Assert.Equal(20m, posted.Lines.Sum(x => x.BaseCredit));
+
+        var avcoIssue = await service.IssueAsync(companyId, avcoItemId, warehouseA, 1m,
+            new DateTime(2026, 12, 16), MovementType.Sale, "AVCO-ISSUE-A");
+        Assert.Equal(2m, avcoIssue.UnitCost);
+        Assert.Equal(9m, (await ctx.InventoryItems.SingleAsync(x => x.Id == avcoItemId)).QuantityOnHand);
     }
 
 }
