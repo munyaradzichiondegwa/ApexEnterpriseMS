@@ -293,8 +293,10 @@ public static class FrameworkSourceScheduleEngine
         if (input.Sensitivities.Any(x => string.IsNullOrWhiteSpace(x.Assumption) ||
             string.IsNullOrWhiteSpace(x.ActuaryReference) || x.BaseObligation < 0m ||
             x.IncreaseScenarioObligation < 0m || x.DecreaseScenarioObligation < 0m ||
-            Math.Abs(x.BaseObligation - input.Obligation.ClosingObligationReported) > 0.01m))
-            throw new InvalidOperationException("Actuarial sensitivity outputs require named assumptions and actuary source references.");
+            Math.Abs(x.BaseObligation - input.Obligation.ClosingObligationReported) > 0.01m) ||
+            input.Sensitivities.Select(x => x.Assumption.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase).Count() != input.Sensitivities.Count)
+            throw new InvalidOperationException("Actuarial sensitivity outputs require unique named assumptions, consistent base obligations and actuary source references.");
         var obligation = o.OpeningObligation + o.CurrentServiceCost + o.PastServiceCost + o.InterestCost +
             o.ActuarialLoss - o.ActuarialGain - o.BenefitsPaid + o.ForeignExchangeMovement;
         var assets = p.OpeningFairValue + p.EmployerContributions + p.EmployeeContributions + p.InterestIncome +
