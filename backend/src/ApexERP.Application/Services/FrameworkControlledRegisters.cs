@@ -41,7 +41,10 @@ public sealed partial class FrameworkAccountingRuleService
                 ?? throw new InvalidOperationException("Missing fair-value schedule")).Basis,
             _ => throw new InvalidOperationException("Unsupported source register kind.")
         };
-        if (basis == null || basis.ApprovedPolicyRuleId != draft.PolicyId)
+        if (basis == null || basis.ApprovedPolicyRuleId != draft.PolicyId ||
+            string.IsNullOrWhiteSpace(basis.Currency) || string.IsNullOrWhiteSpace(basis.MeasurementBasis) ||
+            basis.SourceEvidenceReferences == null || basis.SourceEvidenceReferences.Count == 0 ||
+            basis.SourceEvidenceReferences.Any(string.IsNullOrWhiteSpace))
             throw new InvalidOperationException("Source schedule must reference the selected policy.");
         bool valid = draft.Kind switch
         {
