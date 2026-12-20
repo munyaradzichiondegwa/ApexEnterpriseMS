@@ -34,7 +34,7 @@ namespace ApexERP.Application.Services
         Guid VendorId, string VendorCode, string VendorName, DateTime AsOfDate,
         int PurchaseOrderCount, int CompletedOrderCount, int OverdueOpenOrderCount,
         decimal OrderedQuantity, decimal ReceivedQuantity, decimal FulfilmentRatePct,
-        int OnTimeCompletedOrderCount, decimal OnTimeDeliveryRatePct, decimal GoodsReceiptValue,
+        int OnTimeCompletedOrderCount, int OnTimeEligibleOrderCount, decimal OnTimeDeliveryRatePct, decimal GoodsReceiptValue,
         IReadOnlyList<VendorPurchaseOrderPerformance> Orders, IReadOnlyList<string> Exceptions);
 
     public class SupplyChainService
@@ -586,7 +586,7 @@ namespace ApexERP.Application.Services
 
             return new VendorPerformanceSummary(vendor.Id, vendor.Code, vendor.Name, asOfDate.Date,
                 orders.Count, completedOrders.Count, overdueOpen, orderedQuantity, receivedQuantity,
-                fulfilmentRate, onTimeCount, onTimeRate, Math.Round(receiptValue, 6),
+                fulfilmentRate, onTimeCount, eligibleCompleted.Count, onTimeRate, Math.Round(receiptValue, 6),
                 orderPerformance, exceptions.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray());
         }
 
