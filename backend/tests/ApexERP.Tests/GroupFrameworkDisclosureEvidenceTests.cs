@@ -211,6 +211,15 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         var error = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
             validator.Invoke(null, new object[] { "leases", payload, missing }));
         Assert.IsType<InvalidOperationException>(error.InnerException);
+        var unlinkedPeriodMovements = basis with
+        {
+            MovementLedgerMappings = basis.MovementLedgerMappings.Select(mapping =>
+                mapping.Caption.StartsWith("Opening ", StringComparison.Ordinal)
+                    ? mapping : mapping with { JournalLineIds = Array.Empty<Guid>() }).ToArray()
+        };
+        var unlinkedError = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+            validator.Invoke(null, new object[] { "leases", payload, unlinkedPeriodMovements }));
+        Assert.IsType<InvalidOperationException>(unlinkedError.InnerException);
     }
 
     private static (int Count, string Status) Resolve(NotesToFinancialStatementsResult notes, string code,
