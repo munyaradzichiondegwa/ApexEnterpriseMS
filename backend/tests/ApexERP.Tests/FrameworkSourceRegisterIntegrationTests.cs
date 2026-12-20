@@ -34,7 +34,14 @@ public sealed class FrameworkSourceRegisterIntegrationTests
         await service.ReviewAsync(company, "ZW", "IFRS", "leases", 1, reviewer);
         await service.ApproveAsync(company, "ZW", "IFRS", "leases", 1, approver);
         await service.PublishAsync(company, "ZW", "IFRS", "leases", 1, publisher);
-        var basis = new SourceScheduleBasis(policy.RuleId, "USD", new[] { "lease-source" }, "Reconciled lease schedule");
+        var basis = new SourceScheduleBasis(policy.RuleId, "USD", new[] { "lease-source" }, "Reconciled lease schedule")
+        {
+            LedgerMappings = new[]
+            {
+                new ScheduleLedgerMapping("Lease liability closing", new[] { Guid.NewGuid() }, true),
+                new ScheduleLedgerMapping("Right-of-use asset closing", new[] { Guid.NewGuid() }, false)
+            }
+        };
         var schedule = new LeaseScheduleInput(basis, new LeaseLiabilityMovement(100, 0, 0, 0, 0, 10, 0, 90),
             new LeaseRightOfUseMovement(100, 0, 0, 10, 0, 0, 90), new[] { new LeaseMaturityBucket("year 1", 10) });
         var draft = new SourceRegisterDraft("IFRS", "ZW", "leases", policy.RuleId, start, end, "leases",
