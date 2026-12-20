@@ -32,6 +32,19 @@ public static class FrameworkCreditLossModel
         _ => throw new InvalidOperationException("Unsupported credit-loss framework.")
     };
 
+    public static void RequirePostedPopulationMatch(IReadOnlyList<CreditLossExposure> assessed,
+        IReadOnlyList<EclReceivable> posted)
+    {
+        if (assessed == null || posted == null || assessed.Count != posted.Count ||
+            assessed.Select(x => x.SourceId).Distinct(StringComparer.Ordinal).Count() != assessed.Count ||
+            posted.Select(x => x.SourceId).Distinct(StringComparer.Ordinal).Count() != posted.Count)
+            throw new InvalidOperationException("Credit-loss assessment must cover the complete posted AR population.");
+        var byId = posted.ToDictionary(x => x.SourceId, StringComparer.Ordinal);
+        foreach (var line in assessed)
+            if (!byId.TryGetValue(line.SourceId, out var source) || line.GrossCarryingAmount != source.Exposure)
+                throw new InvalidOperationException("Credit-loss exposure does not match the posted AR source population.");
+    }
+
     // SME editions and IPSAS elections must be explicitly selected in the approved policy.
     // No IFRS 9 provision matrix is silently applied to another framework.
     public static CreditLossModelResult Calculate(CreditLossModelPolicy policy,
