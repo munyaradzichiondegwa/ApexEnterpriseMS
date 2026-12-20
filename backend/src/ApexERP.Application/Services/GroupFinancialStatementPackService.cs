@@ -716,7 +716,7 @@ public sealed class GroupFinancialStatementPackService
                         x.ApprovedAt.HasValue && x.PublishedAt.HasValue &&
                         x.EffectiveFrom.Date <= periodEnd.Date &&
                         (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= periodEnd.Date) &&
-                        FrameworkSourceScheduleEngine.IsSupported(x.FrameworkCode, x.TopicCode,
+                        FrameworkSourceScheduleEngine.IsEclProvisionMatrixSupported(x.FrameworkCode, x.TopicCode,
                             x.ExecutableTreatmentCode ?? string.Empty))
                     .OrderByDescending(x => x.IsLocalOverride).ThenByDescending(x => x.EffectiveFrom)
                     .ThenByDescending(x => x.Version).FirstOrDefault();
