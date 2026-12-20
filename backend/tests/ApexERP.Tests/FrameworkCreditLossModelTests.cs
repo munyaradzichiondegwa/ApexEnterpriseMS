@@ -21,6 +21,23 @@ public sealed class FrameworkCreditLossModelTests
     }
 
 
+
+    [Fact]
+    public void IFRS_9_general_and_simplified_approaches_use_their_distinct_expected_loss_horizons()
+    {
+        var exposure = Exposure();
+        Assert.Equal(2m, FrameworkCreditLossModel.Calculate(
+            Policy("IFRS", "ifrs9-general"), new[] { exposure }).Allowance);
+        Assert.Equal(12m, FrameworkCreditLossModel.Calculate(
+            Policy("IFRS", "ifrs9-general"), new[] { exposure with { SignificantCreditRiskIncrease = true } }).Allowance);
+        Assert.Equal(12m, FrameworkCreditLossModel.Calculate(
+            Policy("IFRS", "ifrs9-simplified-lifetime"), new[] { exposure }).Allowance);
+        Assert.Equal("ifrs9-general", FrameworkCreditLossModel.MethodFor("IFRS"));
+        Assert.Equal("IFRS", FrameworkCreditLossModel.FrameworkForMethod("ifrs9-simplified-lifetime"));
+        Assert.True(FrameworkCreditLossModel.IsSupported("IFRS", "financial-instruments", "ifrs9.credit-loss.general"));
+        Assert.True(FrameworkCreditLossModel.IsSupported("IFRS", "financial-instruments", "ifrs9.credit-loss.simplified-lifetime"));
+    }
+
     [Fact]
     public void Allowance_rollforward_derives_impairment_charge_and_rejects_unreconciled_or_unsupported_evidence()
     {
