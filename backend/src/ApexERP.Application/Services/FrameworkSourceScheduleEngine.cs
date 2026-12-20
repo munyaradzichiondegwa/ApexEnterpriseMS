@@ -55,6 +55,7 @@ public sealed record TaxScheduleResult(decimal TaxableProfit, decimal Calculated
     bool CurrentTaxReconciled, bool DeferredTaxEvidenceComplete)
 {
     public IReadOnlyList<string> SourceEvidenceReferences { get; init; } = Array.Empty<string>();
+    public decimal CurrentTaxPayableClosing { get; init; }
 }
 
 public sealed record ActuarialObligationMovement(decimal OpeningObligation, decimal CurrentServiceCost,
@@ -236,7 +237,8 @@ public static class FrameworkSourceScheduleEngine
             currentExpenseDifference, currentDifference, deferred,
             Math.Abs(currentExpenseDifference) <= 0.01m && Math.Abs(currentDifference) <= 0.01m, complete)
         {
-            SourceEvidenceReferences = input.Basis.SourceEvidenceReferences
+            SourceEvidenceReferences = input.Basis.SourceEvidenceReferences,
+            CurrentTaxPayableClosing = currentClosing
         };
     }
 
