@@ -348,7 +348,8 @@ namespace ApexERP.Domain.Entities
         public ICollection<AssetVerificationScan> Scans { get; set; } = new List<AssetVerificationScan>();
     }
 
-    public enum AssetVerificationResult { Found, Missing, ConditionChanged }
+    // Append only: persisted enum values are integers; preserve Found=0, Missing=1, ConditionChanged=2.
+    public enum AssetVerificationResult { Found, Missing, ConditionChanged, Unregistered }
 
     public class AssetVerificationScan : BaseEntity
     {
