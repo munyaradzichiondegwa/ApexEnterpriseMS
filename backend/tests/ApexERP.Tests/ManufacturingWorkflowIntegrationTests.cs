@@ -228,7 +228,7 @@ public sealed class ManufacturingWorkflowIntegrationTests
         {
             var audit = new AuditService(ctx);
             var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
-            var service = new ManufacturingService(ctx, new InventoryService(ctx, gl));
+            var service = new ManufacturingService(ctx, new InventoryService(ctx, gl), gl);
             var released = await service.ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId,
                 new DateTime(2026, 12, 20));
             Assert.Equal(WorkOrderStatus.InProgress, released.Status);
