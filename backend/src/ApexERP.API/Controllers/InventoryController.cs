@@ -150,6 +150,50 @@ namespace ApexERP.API.Controllers
             return Ok(item);
         }
 
+        [HttpGet("warehouses/{warehouseId}/balances")]
+        public async Task<IActionResult> GetWarehouseBalances(Guid warehouseId, CancellationToken ct)
+        {
+            if (!await _db.Warehouses.AnyAsync(w => w.Id == warehouseId && w.CompanyId == CompanyId, ct))
+                return NotFound();
+
+            var items = await _db.InventoryItems
+                .Where(i => i.CompanyId == CompanyId && i.IsActive)
+                .OrderBy(i => i.Sku).ToListAsync(ct);
+            var movementBalances = await _db.InventoryMovements
+                .Where(m => m.CompanyId == CompanyId && m.WarehouseId == warehouseId)
+                .GroupBy(m => m.InventoryItemId)
+                .Select(g => new { ItemId = g.Key, Quantity = g.Sum(m => m.Quantity) })
+                .ToDictionaryAsync(x => x.ItemId, x => x.Quantity, ct);
+            var fifoValuations = await _db.InventoryCostLayers
+                .Where(l => l.CompanyId == CompanyId && l.WarehouseId == warehouseId && l.RemainingQuantity > 0)
+                .GroupBy(l => l.InventoryItemId)
+                .Select(g => new
+                {
+                    ItemId = g.Key,
+                    Quantity = g.Sum(l => l.RemainingQuantity),
+                    Value = g.Sum(l => l.RemainingQuantity * l.UnitCost)
+                }).ToDictionaryAsync(x => x.ItemId, ct);
+
+            return Ok(items.Select(item =>
+            {
+                var quantity = movementBalances.TryGetValue(item.Id, out var onHand) ? onHand : 0m;
+                var hasFifo = fifoValuations.TryGetValue(item.Id, out var fifo);
+                var layerQuantity = hasFifo ? fifo!.Quantity : 0m;
+                var value = item.ValuationMethod == ValuationMethod.FIFO
+                    ? (hasFifo ? fifo!.Value : 0m)
+                    : Math.Round(quantity * item.AverageCost, 6);
+                var valuationException = item.ValuationMethod == ValuationMethod.FIFO
+                    ? Math.Abs(quantity - layerQuantity) > 0.000001m
+                    : quantity > 0m && item.AverageCost <= 0m;
+                return new
+                {
+                    item.Id, item.Sku, item.Name, item.UnitOfMeasure, item.ValuationMethod,
+                    QuantityOnHand = quantity, FifoLayerQuantity = item.ValuationMethod == ValuationMethod.FIFO ? layerQuantity : (decimal?)null,
+                    item.AverageCost, InventoryValue = value, ValuationException = valuationException
+                };
+            }));
+        }
+
         [HttpGet("items/{itemId}/movements")]
         public async Task<IActionResult> GetMovements(Guid itemId) =>
             Ok(await _db.InventoryMovements.Where(m => m.CompanyId == CompanyId && m.InventoryItemId == itemId)
