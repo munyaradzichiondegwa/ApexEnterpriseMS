@@ -6,9 +6,10 @@ namespace ApexERP.Tests;
 public sealed class GroupCashFlowStatementServiceTests
 {
     [Theory]
+    [InlineData(true, true, true)]
     [InlineData(true, false, false)]
     [InlineData(false, true, false)]
-    [InlineData(false, false, true)]
+    [InlineData(false, false, false)]
     public void Intercompany_cash_journal_pair_must_match_transaction_from_and_to_companies(
         bool firstMatches, bool secondMatches, bool expected)
     {
