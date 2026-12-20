@@ -21,3 +21,4 @@ No production deployment or independent accounting sign-off is asserted by this 
 - Fair-value Level 3 asset and liability populations require separate roll-forwards and separate movement evidence whenever both classes are present. Missing liability movement evidence blocks schedule completeness and reconciliation.
 - Actuarial sensitivity assumptions must be unique within the valuation schedule; duplicate assumption labels are rejected.
 - Group IAS 7 intercompany cash eliminations require source/mirror journals to belong to the transaction's declared from/to companies as well as offset in group presentation currency.
+- Framework credit-loss schedule discovery now delegates to the framework-specific method catalogue: IFRS 9 general and simplified, US GAAP CECL lifetime, IFRS for SMEs objective-evidence/incurred-loss, and IPSAS accrual IPSAS 41 treatments are exposed; unsupported framework/topic combinations remain rejected.
