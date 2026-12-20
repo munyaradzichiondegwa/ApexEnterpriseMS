@@ -201,42 +201,79 @@ namespace ApexERP.Application.Services
                     w.CompanyId == companyId && w.IsActive, token))
                     throw new InvalidOperationException("The selected warehouse is not active in this company.");
 
-                var recordedQuantity = await _db.InventoryMovements
-                    .Where(m => m.CompanyId == companyId && m.InventoryItemId == itemId)
+                var assignedQuantity = await _db.InventoryMovements
+                    .Where(m => m.CompanyId == companyId && m.InventoryItemId == itemId && m.WarehouseId != null)
                     .SumAsync(m => (decimal?)m.Quantity, token) ?? 0m;
-                var unallocatedQuantity = item.QuantityOnHand - recordedQuantity;
-                if (unallocatedQuantity < quantity)
-                    throw new InvalidOperationException($"Opening-stock allocation exceeds the unallocated company balance: available {Math.Max(0m, unallocatedQuantity)}, requested {quantity}.");
+                var unallocatedQuantity = item.QuantityOnHand - assignedQuantity;
                 if (unallocatedQuantity < -0.000001m)
-                    throw new InvalidOperationException("The item movement ledger already exceeds its company quantity; reconcile the opening balance before allocating stock.");
+                    throw new InvalidOperationException("The assigned warehouse movement ledger exceeds company on-hand quantity; reconcile before allocating stock.");
+                if (unallocatedQuantity + 0.000001m < quantity)
+                    throw new InvalidOperationException($"Opening-stock allocation exceeds the unassigned balance: available {Math.Max(0m, unallocatedQuantity)}, requested {quantity}.");
+                if (openingDate.Date > DateTime.UtcNow.Date)
+                    throw new InvalidOperationException("An opening-stock allocation date cannot be in the future.");
+
+                var sourceMovement = new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = null,
+                    MovementDate = openingDate, MovementType = MovementType.Transfer,
+                    Quantity = -quantity, Reference = $"OPENING-ALLOC-SOURCE:{evidenceReference.Trim()}"
+                };
+                var destinationMovement = new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                    MovementDate = openingDate, MovementType = MovementType.Transfer,
+                    Quantity = quantity, Reference = $"OPENING-ALLOC:{evidenceReference.Trim()}"
+                };
+                _db.InventoryMovements.AddRange(sourceMovement, destinationMovement);
 
                 decimal unitCost;
                 if (item.ValuationMethod == ValuationMethod.FIFO)
                 {
-                    if (!fifoUnitCost.HasValue)
-                        throw new InvalidOperationException("FIFO opening-stock allocation requires a source-evidenced unit cost.");
-                    unitCost = fifoUnitCost.Value;
+                    var sourceLayers = await _db.InventoryCostLayers
+                        .Where(l => l.CompanyId == companyId && l.InventoryItemId == itemId &&
+                            l.WarehouseId == null && l.RemainingQuantity > 0m)
+                        .OrderBy(l => l.ReceiptDate).ThenBy(l => l.Id).ToListAsync(token);
+                    var remaining = quantity;
+                    decimal movedValue = 0m;
+                    foreach (var layer in sourceLayers)
+                    {
+                        if (remaining <= 0m) break;
+                        var moved = Math.Min(layer.RemainingQuantity, remaining);
+                        layer.RemainingQuantity -= moved;
+                        movedValue += moved * layer.UnitCost;
+                        _db.InventoryCostLayers.Add(new InventoryCostLayer
+                        {
+                            CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                            ReceiptDate = openingDate, OriginalQuantity = moved, RemainingQuantity = moved,
+                            UnitCost = layer.UnitCost, SourceMovementId = destinationMovement.Id
+                        });
+                        remaining -= moved;
+                    }
+                    if (remaining > 0m)
+                    {
+                        if (!fifoUnitCost.HasValue)
+                            throw new InvalidOperationException("The unassigned FIFO opening quantity has no cost-layer evidence. Supply a source-evidenced unit cost for the unlayered quantity.");
+                        movedValue += remaining * fifoUnitCost.Value;
+                        _db.InventoryCostLayers.Add(new InventoryCostLayer
+                        {
+                            CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                            ReceiptDate = openingDate, OriginalQuantity = remaining, RemainingQuantity = remaining,
+                            UnitCost = fifoUnitCost.Value, SourceMovementId = destinationMovement.Id
+                        });
+                    }
+                    unitCost = Math.Round(movedValue / quantity, 6);
                 }
                 else
-                    unitCost = item.AverageCost;
-
-                var movement = new InventoryMovement
                 {
-                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
-                    MovementDate = openingDate, MovementType = MovementType.Transfer,
-                    Quantity = quantity, UnitCost = unitCost,
-                    Reference = $"OPENING-ALLOC:{evidenceReference.Trim()}"
-                };
-                _db.InventoryMovements.Add(movement);
-                if (item.ValuationMethod == ValuationMethod.FIFO)
-                    _db.InventoryCostLayers.Add(new InventoryCostLayer
-                    {
-                        CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
-                        ReceiptDate = openingDate, OriginalQuantity = quantity, RemainingQuantity = quantity,
-                        UnitCost = unitCost, SourceMovementId = movement.Id
-                    });
+                    if (item.AverageCost <= 0m)
+                        throw new InvalidOperationException("AVCO opening-stock allocation requires a positive existing company average cost.");
+                    unitCost = item.AverageCost;
+                }
+
+                sourceMovement.UnitCost = unitCost;
+                destinationMovement.UnitCost = unitCost;
                 await _db.SaveChangesAsync(token);
-                return movement;
+                return destinationMovement;
             }, ct);
         }
 
