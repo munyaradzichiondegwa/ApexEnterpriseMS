@@ -153,12 +153,15 @@ namespace ApexERP.Application.Services
             var company = await _db.Companies.AsNoTracking().SingleOrDefaultAsync(x => x.Id == companyId, ct)
                 ?? throw new InvalidOperationException("Company not found in the authorised tenant scope.");
             var endExclusive = ReportingDates.EndExclusive(asOfDate);
+            var postedInvoicesWithoutJournal = await _db.ArInvoices.IgnoreQueryFilters()
+                .AnyAsync(x => x.CompanyId == companyId && x.InvoiceDate < endExclusive &&
+                    x.Status == InvoiceStatus.Posted && !x.JournalEntryId.HasValue, ct);
+            if (postedInvoicesWithoutJournal)
+                throw new InvalidOperationException("Posted AR invoices without source journals prevent a complete ECL exposure population.");
             var invoices = await _db.ArInvoices.IgnoreQueryFilters()
                 .Where(x => x.CompanyId == companyId && x.InvoiceDate < endExclusive &&
                     x.Status == InvoiceStatus.Posted && x.JournalEntryId.HasValue)
                 .ToListAsync(ct);
-            if (invoices.Count == 0)
-                throw new InvalidOperationException("No posted, journal-backed AR invoice population exists for the selected reporting date.");
             var invoiceIds = invoices.Select(x => x.Id).ToArray();
             var invoiceJournalIds = invoices.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
             var postedInvoiceJournalIds = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
@@ -240,8 +243,6 @@ namespace ApexERP.Application.Services
                     invoice.CustomerId.ToString("N"), daysPastDue,
                     Math.Round(outstandingAtDate * closingRate, 2, MidpointRounding.ToEven)));
             }
-            if (exposures.Count == 0 || exposures.All(x => x.Exposure <= 0m))
-                throw new InvalidOperationException("No positive posted AR exposure remains after dated receipts and closing-rate translation.");
             var basis = new SourceScheduleBasis(approvedPolicyRuleId, company.FunctionalCurrency,
                 new[]
                 {
