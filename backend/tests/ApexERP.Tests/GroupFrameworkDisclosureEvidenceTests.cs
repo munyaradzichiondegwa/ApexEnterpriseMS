@@ -121,6 +121,43 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         Assert.DoesNotContain(movements, x => x.Caption == "Lease liability remeasurements");
     }
 
+
+    [Fact]
+    public void Group_schedule_movement_translation_requires_complete_amount_matched_and_dated_FX_evidence()
+    {
+        var start = new DateTime(2026, 10, 1);
+        var end = new DateTime(2026, 12, 31);
+        var basis = new SourceScheduleBasis(Guid.NewGuid(), "ZWL", new[] { "source-evidence" },
+            "Approved measurement")
+        {
+            MovementRateEvidence = new[]
+            {
+                new ScheduleMovementRateEvidence("Opening lease liability", start.AddDays(-1), 100m, "source-evidence"),
+                new ScheduleMovementRateEvidence("Lease liability additions", start, 20m, "source-evidence"),
+                new ScheduleMovementRateEvidence("Lease liability interest accretion", start, 5m, "source-evidence"),
+                new ScheduleMovementRateEvidence("Lease liability payments", start, 10m, "source-evidence"),
+                new ScheduleMovementRateEvidence("Opening right-of-use asset", start.AddDays(-1), 90m, "source-evidence"),
+                new ScheduleMovementRateEvidence("Right-of-use asset additions", start, 20m, "source-evidence"),
+                new ScheduleMovementRateEvidence("Right-of-use asset depreciation", start, 10m, "source-evidence")
+            }
+        };
+        var lease = new LeaseScheduleInput(basis,
+            new LeaseLiabilityMovement(100m, 20m, 5m, 0m, 0m, 10m, 0m, 115m),
+            new LeaseRightOfUseMovement(90m, 20m, 0m, 10m, 0m, 0m, 100m),
+            new[] { new LeaseMaturityBucket("year 1", 10m) });
+        var payload = System.Text.Json.JsonSerializer.SerializeToElement(lease,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        var validator = typeof(GroupFinancialStatementPackService).GetMethod(
+            "RequireScheduleMovementRateEvidence", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(validator);
+
+        validator!.Invoke(null, new object[] { "leases", payload, basis, start, end });
+        var missingEvidence = basis with { MovementRateEvidence = Array.Empty<ScheduleMovementRateEvidence>() };
+        var error = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+            validator.Invoke(null, new object[] { "leases", payload, missingEvidence, start, end }));
+        Assert.IsType<InvalidOperationException>(error.InnerException);
+    }
+
     private static (int Count, string Status) Resolve(NotesToFinancialStatementsResult notes, string code)
     {
         var method = typeof(GroupFinancialStatementPackService).GetMethod(
