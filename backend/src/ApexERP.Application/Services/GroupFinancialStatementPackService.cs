@@ -732,7 +732,8 @@ public sealed class GroupFinancialStatementPackService
                     template.Code.StartsWith("IFRS-SME-", StringComparison.Ordinal) ||
                     template.Code.StartsWith("US-GAAP-", StringComparison.Ordinal) ||
                     template.Code.StartsWith("IPSAS-", StringComparison.Ordinal);
-                var sourceEvidence = ResolveEntityDisclosureEvidence(entity.Notes, template.Code);
+                var sourceEvidence = ResolveEntityDisclosureEvidence(entity.Notes, template.Code,
+                    notes.SourceScheduleEvidence.Where(x => x.CompanyId == entity.CompanyId).ToArray());
                 var status = !hasEntityProfile && !legacyProfileMode && frameworkSpecific
                     ? "Jurisdiction/framework configuration required"
                     : note == null && sourceEvidence.Count > 0
@@ -772,8 +773,18 @@ public sealed class GroupFinancialStatementPackService
     }
 
     private static (int Count, string Status) ResolveEntityDisclosureEvidence(
-        NotesToFinancialStatementsResult notes, string disclosureCode)
+        NotesToFinancialStatementsResult notes, string disclosureCode,
+        IReadOnlyList<GroupSourceScheduleEvidence> controlledSchedules)
     {
+        int ControlledCount(params string[] kinds) =>
+            controlledSchedules.Count(x => kinds.Contains(x.Kind, StringComparer.OrdinalIgnoreCase));
+        string ControlledStatus(params string[] kinds)
+        {
+            var matches = controlledSchedules.Where(x => kinds.Contains(x.Kind, StringComparer.OrdinalIgnoreCase)).ToArray();
+            return matches.Length == 0
+                ? "No published controlled source register was executed for this disclosure topic."
+                : $"Executed {matches.Length} published, company-scoped source register(s): {string.Join(", ", matches.Select(x => x.Kind).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))}. Source-to-ledger reconciliation and group translation evidence are retained separately; qualitative note review remains required.";
+        }
         switch (disclosureCode)
         {
             case "PPE":
@@ -820,24 +831,26 @@ public sealed class GroupFinancialStatementPackService
                     : $"Derived evidence includes {receivableAgeingRows} receivables-ageing row(s), {payableAgeingRows} payables-ageing row(s), and {eclEvidenceRows} approved ECL calculation(s). {eclStatus} Ageing/ECL does not establish instrument classification, contractual maturity analysis, concentration or market-risk sensitivity completeness.");
             case "IFRS-16-LEASES":
             case "IPSAS-43-LEASES":
-                return (0, "The executable lease engine can reconcile liability and right-of-use asset movements and contractual maturity buckets, but no controlled lease-contract, payment, modification, liability or right-of-use asset source register is linked to this notes model. Do not infer lease completeness from GL balances.");
+                return (ControlledCount("leases"), ControlledStatus("leases") + " Lease-contract population completeness, exemptions, lessor accounting and contractual maturity narrative still require review.");
             case "IAS-12-INCOME-TAX":
-                return (0, "The executable tax engine supports current-tax profit reconciliations, payable roll-forwards and deferred-tax differences by jurisdiction and tax authority, but no tax-return, tax-payment, tax-basis or temporary-difference source register is linked to this notes model; tax-return and GL evidence require separate reconciliation.");
+                return (ControlledCount("income-tax"), ControlledStatus("income-tax") + " Tax-return, tax-payment, tax-basis and uncertain-tax-position completeness still require independent reconciliation.");
             case "IAS-19-EMPLOYEE-BENEFITS":
             case "IPSAS-39-EMPLOYEE-BENEFITS":
-                return (0, "The executable actuarial engine reconciles obligation and plan-asset roll-forwards and consumes actuary-certified assumption sensitivities, but no certified actuarial valuation, plan-asset or benefit-payment source register is linked to this notes model; payroll totals alone are not an actuarial valuation.");
+                return (ControlledCount("employee-benefits"), ControlledStatus("employee-benefits") + " Confirm the actuary's qualifications, valuation scope, plan-asset custody and benefit-payment completeness; payroll totals are not an actuarial valuation.");
             case "US-GAAP-606-842-REVENUE-LEASES":
                 return (notes.SegmentReporting.Count,
                     notes.SegmentReporting.Count == 0
-                        ? "No customer-contract disaggregation schedule is available; ASC 842 lease maturity and expense schedules are also not linked."
-                        : "Segment revenue is supporting evidence only; ASC 606 contract disaggregation and ASC 842 lease maturity/expense schedules require separate source evidence.");
+                        ? ControlledStatus("leases") + " No customer-contract disaggregation register is available; ASC 606 contract evidence remains outstanding."
+                        : ControlledStatus("leases") + " Segment revenue is supporting evidence only; ASC 606 contract disaggregation and performance-obligation evidence remain outstanding.");
             case "US-GAAP-740-715-TAX-BENEFITS":
-                return (0, "The executable tax and actuarial reconciliation engines are available, but no ASC 740 current/deferred-tax and uncertain-tax-position source register or ASC 715 actuarial valuation and sensitivity register is linked to this notes model.");
+                var taxAndBenefits = ControlledCount("income-tax", "employee-benefits");
+                return (taxAndBenefits, ControlledStatus("income-tax", "employee-benefits") + " ASC 740 uncertain-tax-position and ASC 715 plan-specific disclosure completeness remain subject to review.");
             case "US-GAAP-820-850-FAIRVALUE-RELATEDPARTY":
-                return (notes.RelatedPartyTransactions.Count,
-                    notes.RelatedPartyTransactions.Count == 0
-                        ? "No linked intercompany related-party schedule is available; external related parties and fair-value hierarchy measurements require separate assessment."
-                        : "Linked intercompany transactions support related-party disclosure only; the executable fair-value engine can validate hierarchy evidence and Level 3 roll-forwards, but no instrument-level valuation register, valuation source evidence or ASC 820 hierarchy schedule is linked.");
+                var fairValueCount = ControlledCount("fair-value");
+                return (notes.RelatedPartyTransactions.Count + fairValueCount,
+                    ControlledStatus("fair-value") + (notes.RelatedPartyTransactions.Count == 0
+                        ? " No linked intercompany related-party transaction schedule is available; external related parties require separate assessment."
+                        : " Intercompany transactions provide related-party evidence only; external related-party completeness remains a separate assessment."));
             default:
                 return (0, "No structured source schedule is linked to this disclosure topic; preparer evidence and applicability assessment are required.");
         }
