@@ -13,8 +13,12 @@ public sealed record SourceScheduleBasis(Guid ApprovedPolicyRuleId, string Curre
     // Opening balances use the opening-rate date; period movements use their evidenced transaction date.
     public IReadOnlyList<ScheduleMovementRateEvidence> MovementRateEvidence { get; init; } =
         Array.Empty<ScheduleMovementRateEvidence>();
+    public IReadOnlyList<ScheduleMovementLedgerMapping> MovementLedgerMappings { get; init; } =
+        Array.Empty<ScheduleMovementLedgerMapping>();
 }
 public sealed record ScheduleLedgerMapping(string Caption, IReadOnlyList<Guid> AccountIds, bool CreditBalance);
+public sealed record ScheduleMovementLedgerMapping(
+    string Caption, IReadOnlyList<Guid> AccountIds, bool CreditBalance, int LedgerSign);
 
 public sealed record EclAgeingBand(int FromDays, int ToDays, decimal LossRatePercent);
 public sealed record EclReceivable(string SourceId, string CustomerReference, int DaysPastDue, decimal Exposure);
