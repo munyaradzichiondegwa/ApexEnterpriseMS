@@ -307,7 +307,7 @@ public sealed partial class FrameworkAccountingRuleService
                 if (FrameworkCreditLossModel.IsSupported(framework, topic, request.ExecutableTreatmentCode))
                 {
                     if (!parameters.RootElement.TryGetProperty("method", out var method) ||
-                        method.ValueKind != JsonValueKind.String || method.GetString() != FrameworkCreditLossModel.MethodFor(framework))
+                        method.ValueKind != JsonValueKind.String || method.GetString() != FrameworkCreditLossModel.MethodFor(framework, request.ExecutableTreatmentCode))
                         throw new InvalidOperationException("Credit-loss policy parameters must specify the registered framework method.");
                 }
                 if (FrameworkSourceScheduleEngine.IsSupported(framework, topic, request.ExecutableTreatmentCode))
