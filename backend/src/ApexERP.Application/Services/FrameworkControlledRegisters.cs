@@ -150,8 +150,14 @@ public sealed partial class FrameworkAccountingRuleService
     {
         if (register.CompanyId != company || register.Draft.PolicyId != policy.RuleId ||
             policy.CompanyId != company || policy.Status != "Published" || !policy.ApprovedBy.HasValue ||
-            !policy.PublishedAt.HasValue || !register.PublishedBy.HasValue ||
-            !register.ReviewedBy.HasValue || !register.ApprovedBy.HasValue)
+            !policy.PublishedAt.HasValue || policy.FrameworkCode != register.Draft.Framework ||
+            policy.JurisdictionCode != register.Draft.Jurisdiction || policy.TopicCode != register.Draft.Topic ||
+            policy.EffectiveFrom.Date > start.Date || (policy.EffectiveTo.HasValue && policy.EffectiveTo.Value.Date < end.Date) ||
+            !register.PublishedBy.HasValue ||
+            !register.ReviewedBy.HasValue || !register.ApprovedBy.HasValue ||
+            new[] { register.CreatedBy, register.ReviewedBy.Value, register.ApprovedBy.Value, register.PublishedBy.Value }
+                .Any(x => x == Guid.Empty) ||
+            new[] { register.CreatedBy, register.ReviewedBy.Value, register.ApprovedBy.Value, register.PublishedBy.Value }.Distinct().Count() != 4)
             throw new InvalidOperationException("Published company policy and independently approved source register required.");
         var d = register.Draft;
         ValidateRegisterPayload(d);
