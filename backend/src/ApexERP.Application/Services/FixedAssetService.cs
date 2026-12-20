@@ -5,6 +5,16 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.Application.Services
 {
+    public record FixedAssetAccountReconciliation(
+        Guid GlAccountId, string AccountCode, string AccountName, string AccountRoles,
+        string Categories, decimal ExpectedBalance, decimal ActualBalance, decimal Variance);
+
+    public record FixedAssetSubledgerReconciliation(
+        DateTime AsOfDate, int ActiveAssetCount, decimal AcquisitionCost, decimal NetRevaluation,
+        decimal AccumulatedDepreciation, decimal NetBookValue, decimal ExpectedNetBookValue,
+        decimal GlNetBookValue, decimal NetBookValueVariance, bool Reconciled,
+        IReadOnlyList<FixedAssetAccountReconciliation> Accounts, IReadOnlyList<string> Exceptions);
+
     /// <summary>PRD Module 7 (Fixed Assets): asset register, straight-line and reducing-balance
     /// depreciation, monthly batch depreciation run, and disposal accounting.</summary>
     public class FixedAssetService
@@ -235,6 +245,128 @@ namespace ApexERP.Application.Services
                 await _db.SaveChangesAsync(token);
                 return asset;
             }, ct);
+        }
+
+        /// <summary>
+        /// Reconciles active asset cost and accumulated depreciation to posted GL account balances,
+        /// and independently checks each asset's acquisition/revaluation/depreciation roll-forward.
+        /// </summary>
+        public async Task<FixedAssetSubledgerReconciliation> GetSubledgerReconciliationAsync(
+            Guid companyId, CancellationToken ct = default)
+        {
+            const decimal tolerance = 0.01m;
+            var categories = await _db.AssetCategories.Where(c => c.CompanyId == companyId)
+                .OrderBy(c => c.Name).ToListAsync(ct);
+            var assets = await _db.FixedAssets.Where(a => a.CompanyId == companyId &&
+                a.Status == AssetStatus.Active).ToListAsync(ct);
+            var assetIds = assets.Select(a => a.Id).ToArray();
+            var revaluations = assetIds.Length == 0 ? new List<AssetRevaluation>() :
+                await _db.AssetRevaluations.Where(r => r.CompanyId == companyId &&
+                    assetIds.Contains(r.FixedAssetId)).ToListAsync(ct);
+            var postedJournalIds = await _db.JournalEntries.Where(j => j.CompanyId == companyId &&
+                j.Status == JournalStatus.Posted).Select(j => j.Id).ToArrayAsync(ct);
+            var postedJournalSet = postedJournalIds.ToHashSet();
+            var postedRevaluations = revaluations.Where(r => r.JournalEntryId.HasValue &&
+                postedJournalSet.Contains(r.JournalEntryId.Value)).ToList();
+            var revaluationByAsset = postedRevaluations.GroupBy(r => r.FixedAssetId)
+                .ToDictionary(g => g.Key, g => g.Sum(r => r.SurplusAmount));
+            var categoriesById = categories.ToDictionary(c => c.Id);
+            var exceptions = new List<string>();
+            var expectedByAccount = new Dictionary<Guid, (decimal Expected, HashSet<string> Roles, HashSet<string> Categories)>();
+
+            void AddExpected(Guid accountId, decimal amount, string role, string categoryName)
+            {
+                if (accountId == Guid.Empty)
+                {
+                    exceptions.Add($"Asset category {categoryName} has an empty {role} account mapping.");
+                    return;
+                }
+                if (!expectedByAccount.TryGetValue(accountId, out var current))
+                    current = (0m, new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal));
+                current.Expected += amount;
+                current.Roles.Add(role);
+                current.Categories.Add(categoryName);
+                expectedByAccount[accountId] = current;
+            }
+
+            foreach (var category in categories)
+            {
+                var categoryAssets = assets.Where(a => a.CategoryId == category.Id).ToList();
+                var categoryRevaluation = categoryAssets.Sum(a =>
+                    revaluationByAsset.TryGetValue(a.Id, out var value) ? value : 0m);
+                AddExpected(category.AssetAccountId,
+                    categoryAssets.Sum(a => a.AcquisitionCost) + categoryRevaluation,
+                    "Asset cost and revaluation", category.Name);
+                AddExpected(category.AccumulatedDepreciationAccountId,
+                    -categoryAssets.Sum(a => a.AccumulatedDepreciation),
+                    "Accumulated depreciation and impairment", category.Name);
+            }
+
+            foreach (var asset in assets.Where(a => !categoriesById.ContainsKey(a.CategoryId)))
+                exceptions.Add($"Active asset {asset.AssetNo} has no same-company asset category.");
+
+            foreach (var revaluation in revaluations.Where(r => r.SurplusAmount != 0m &&
+                (!r.JournalEntryId.HasValue || !postedJournalSet.Contains(r.JournalEntryId.Value))))
+                exceptions.Add($"Asset revaluation {revaluation.Id} has no active posted GL journal.");
+
+            var accountIds = expectedByAccount.Keys.ToArray();
+            var actualBalances = accountIds.Length == 0 ? new Dictionary<Guid, decimal>() :
+                await _db.JournalLines.Where(l => accountIds.Contains(l.GlAccountId) &&
+                    postedJournalIds.Contains(l.JournalEntryId))
+                    .GroupBy(l => l.GlAccountId)
+                    .Select(g => new { AccountId = g.Key, Balance = g.Sum(l => l.BaseDebit - l.BaseCredit) })
+                    .ToDictionaryAsync(x => x.AccountId, x => x.Balance, ct);
+            var glAccounts = accountIds.Length == 0 ? new List<GlAccount>() :
+                await _db.GlAccounts.Where(a => a.CompanyId == companyId && accountIds.Contains(a.Id)).ToListAsync(ct);
+            var glById = glAccounts.ToDictionary(a => a.Id);
+            var accountRows = new List<FixedAssetAccountReconciliation>();
+            foreach (var entry in expectedByAccount.OrderBy(x => x.Key))
+            {
+                if (!glById.TryGetValue(entry.Key, out var account))
+                {
+                    exceptions.Add($"Fixed-asset GL mapping {entry.Key} does not resolve to an account in this company.");
+                    accountRows.Add(new FixedAssetAccountReconciliation(entry.Key, "?", "Missing GL account",
+                        string.Join(", ", entry.Value.Roles.OrderBy(x => x)),
+                        string.Join(", ", entry.Value.Categories.OrderBy(x => x)),
+                        entry.Value.Expected, 0m, -entry.Value.Expected));
+                    continue;
+                }
+                var actual = actualBalances.TryGetValue(entry.Key, out var balance) ? balance : 0m;
+                var variance = actual - entry.Value.Expected;
+                accountRows.Add(new FixedAssetAccountReconciliation(account.Id, account.Code, account.Name,
+                    string.Join(", ", entry.Value.Roles.OrderBy(x => x)),
+                    string.Join(", ", entry.Value.Categories.OrderBy(x => x)),
+                    entry.Value.Expected, actual, variance));
+                if (Math.Abs(variance) > tolerance)
+                    exceptions.Add($"GL account {account.Code} ({account.Name}) differs from its fixed-asset subledger by {variance:N2}.");
+            }
+
+            foreach (var asset in assets)
+            {
+                var revaluation = revaluationByAsset.TryGetValue(asset.Id, out var amount) ? amount : 0m;
+                var expectedNbv = asset.AcquisitionCost + revaluation - asset.AccumulatedDepreciation;
+                if (Math.Abs(asset.CurrentNbv - expectedNbv) > tolerance)
+                    exceptions.Add($"Asset {asset.AssetNo} net book value does not reconcile: register {asset.CurrentNbv:N2}, roll-forward {expectedNbv:N2}.");
+            }
+
+            var acquisitionCost = assets.Sum(a => a.AcquisitionCost);
+            var netRevaluation = postedRevaluations.Sum(r => r.SurplusAmount);
+            var accumulatedDepreciation = assets.Sum(a => a.AccumulatedDepreciation);
+            var netBookValue = assets.Sum(a => a.CurrentNbv);
+            var expectedNetBookValue = acquisitionCost + netRevaluation - accumulatedDepreciation;
+            var glNetBookValue = accountRows.Sum(a => a.ActualBalance);
+            var netBookValueVariance = glNetBookValue - netBookValue;
+            if (Math.Abs(netBookValue - expectedNetBookValue) > tolerance)
+                exceptions.Add($"Fixed-asset register NBV differs from its acquisition/revaluation/depreciation roll-forward by {netBookValue - expectedNetBookValue:N2}.");
+            if (Math.Abs(netBookValueVariance) > tolerance)
+                exceptions.Add($"Fixed-asset GL net balance differs from the register NBV by {netBookValueVariance:N2}.");
+
+            var orderedExceptions = exceptions.Distinct(StringComparer.Ordinal)
+                .OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            return new FixedAssetSubledgerReconciliation(DateTime.UtcNow.Date, assets.Count,
+                acquisitionCost, netRevaluation, accumulatedDepreciation, netBookValue,
+                expectedNetBookValue, glNetBookValue, netBookValueVariance,
+                orderedExceptions.Length == 0, accountRows, orderedExceptions);
         }
 
         /// <summary>
