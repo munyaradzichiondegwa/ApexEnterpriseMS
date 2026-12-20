@@ -541,9 +541,8 @@ namespace ApexERP.API.Controllers
                         BudgetScheduleComparable = approvedGrantForecastBudget.Comparable,
                         ScenarioActualsAreGrantScoped = scenarios.ActualsScope == "grant",
                         IsComparable = approvedGrantForecastBudget.Comparable && scenarios.ActualsScope == "grant" &&
-                            approvedGrantForecastBudget.Lines.Select(x => x.AccountCode).Distinct(StringComparer.OrdinalIgnoreCase)
-                                .All(code => scenarios.Scenarios.All(s => s.AccountProjections.Any(x =>
-                                    x.AccountCode.Equals(code, StringComparison.OrdinalIgnoreCase)))),
+                            scenarios.Scenarios.All(s => ManagementBudgetComparison.HasCompleteAccountCoverage(
+                                approvedGrantForecastBudget.Lines, s.AccountProjections)),
                         Basis = "Approved periodised grant budget is matched to grant-scoped scenario projections by GL account. Budget and variance use debit-positive ledger signs; projected forecast is shown in account-normal signs. Cost-centre budget lines are aggregated only within the selected grant; no project, public-sector or company-wide amounts are substituted. Account comparisons are withheld when the budget schedule is not period-comparable.",
                         Scenarios = approvedGrantForecastBudget.Comparable && scenarios.ActualsScope == "grant"
                             ? scenarios.Scenarios.Select(scenario =>
@@ -572,9 +571,8 @@ namespace ApexERP.API.Controllers
                     // The budget is a fiscal-year fund-centre population. A narrower cost-centre
                     // scenario cannot be compared with that population without a matching budget slice.
                     IsComparable = ManagementBudgetComparison.IsAlignedPublicSectorScope(approvedPublicSectorBudget, scenarios, scopedScenarioRequest) &&
-                        approvedPublicSectorBudget.Lines.Select(x => x.AccountCode).Distinct(StringComparer.OrdinalIgnoreCase)
-                            .All(code => scenarios.Scenarios.All(s => s.AccountProjections.Any(x =>
-                                x.AccountCode.Equals(code, StringComparison.OrdinalIgnoreCase)))),
+                        scenarios.Scenarios.All(s => ManagementBudgetComparison.HasCompleteAccountCoverage(
+                            approvedPublicSectorBudget.Lines, s.AccountProjections)),
                     Scenarios = ManagementBudgetComparison.IsAlignedPublicSectorScope(approvedPublicSectorBudget, scenarios, scopedScenarioRequest)
                         ? scenarios.Scenarios.Select(s => new
                         {
