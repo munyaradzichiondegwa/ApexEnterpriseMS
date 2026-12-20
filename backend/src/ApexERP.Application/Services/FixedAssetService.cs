@@ -247,25 +247,45 @@ namespace ApexERP.Application.Services
                 var nbvBefore = asset.CurrentNbv;
                 var surplus = fairValue - nbvBefore;
                 JournalEntry? journal = null;
-                if (surplus != 0m)
+                if (surplus > 0m)
                 {
                     journal = await _gl.PostAsync(companyId, revaluationDate, JournalSource.Assets,
                         $"Revaluation of {asset.AssetNo}", asset.AssetNo,
-                        surplus > 0m
-                            ? new[]
-                            {
-                                new GlLineRequest(category.AssetAccountId, surplus, 0, functionalCurrency, 1m, null, "Revaluation increase"),
-                                new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, 0, surplus, functionalCurrency, 1m, null, "Revaluation surplus (OCI)")
-                            }
-                            : new[]
-                            {
-                                new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, -surplus, 0, functionalCurrency, 1m, null, "Revaluation decrease (OCI)"),
-                                new GlLineRequest(category.AssetAccountId, 0, -surplus, functionalCurrency, 1m, null, "Revaluation decrease")
-                            }, token);
+                        new[]
+                        {
+                            new GlLineRequest(category.AssetAccountId, surplus, 0m, functionalCurrency, 1m, null, "Revaluation increase"),
+                            new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, 0m, surplus, functionalCurrency, 1m, null, "Revaluation surplus (OCI)")
+                        }, token);
+                    asset.CumulativeRevaluationSurplus += surplus;
+                }
+                else if (surplus < 0m)
+                {
+                    var decrease = -surplus;
+                    var ociReversal = Math.Min(decrease, Math.Max(0m, asset.CumulativeRevaluationSurplus));
+                    var profitOrLoss = decrease - ociReversal;
+                    var lines = new List<GlLineRequest>();
+                    if (ociReversal > 0m)
+                        lines.Add(new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value,
+                            ociReversal, 0m, functionalCurrency, 1m, null, "Reverse prior revaluation surplus (OCI)"));
+                    if (profitOrLoss > 0m)
+                    {
+                        var lossSetting = await _db.CompanySettings.FirstOrDefaultAsync(x =>
+                            x.CompanyId == companyId && x.Key == "fixed-assets.revaluationLossAccountId", token);
+                        if (lossSetting == null || !Guid.TryParse(lossSetting.Value, out var lossAccountId) ||
+                            !await _db.GlAccounts.AnyAsync(x => x.Id == lossAccountId && x.CompanyId == companyId &&
+                                x.IsActive && x.IsPostable && x.Type == GlAccountType.Expense, token))
+                            throw new InvalidOperationException("Configure an active, postable same-company Expense account at fixed-assets.revaluationLossAccountId before recognising a revaluation decrease beyond the asset's remaining revaluation surplus.");
+                        lines.Add(new GlLineRequest(lossAccountId, profitOrLoss, 0m, functionalCurrency,
+                            1m, null, "Revaluation decrease recognised in profit or loss"));
+                    }
+                    lines.Add(new GlLineRequest(category.AssetAccountId, 0m, decrease,
+                        functionalCurrency, 1m, null, "Revaluation decrease"));
+                    journal = await _gl.PostAsync(companyId, revaluationDate, JournalSource.Assets,
+                        $"Revaluation of {asset.AssetNo}", asset.AssetNo, lines, token);
+                    asset.CumulativeRevaluationSurplus -= ociReversal;
                 }
 
                 asset.CurrentNbv = fairValue;
-                asset.CumulativeRevaluationSurplus += surplus;
                 var revaluation = new AssetRevaluation
                 {
                     CompanyId = companyId,
