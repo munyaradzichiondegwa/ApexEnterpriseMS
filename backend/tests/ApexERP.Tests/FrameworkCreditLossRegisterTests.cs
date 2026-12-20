@@ -35,4 +35,18 @@ public sealed class FrameworkCreditLossRegisterTests
         Assert.Throws<InvalidOperationException>(() => FrameworkAccountingRuleService.ExecutePublishedRegister(
             register with { PublishedBy = register.CreatedBy }, policy, company, start, end));
     }
+
+    [Fact]
+    public void Assessment_must_match_every_posted_receivable_and_amount()
+    {
+        var assessed = new[] { new CreditLossExposure("invoice-1", "USD", 100, true, false, 5, 30, 10, "evidence") };
+        var posted = new[] { new EclReceivable("invoice-1", "customer", 0, 100) };
+        FrameworkCreditLossModel.RequirePostedPopulationMatch(assessed, posted);
+        Assert.Throws<InvalidOperationException>(() => FrameworkCreditLossModel.RequirePostedPopulationMatch(assessed,
+            new[] { posted[0] with { Exposure = 99 } }));
+        Assert.Throws<InvalidOperationException>(() => FrameworkCreditLossModel.RequirePostedPopulationMatch(assessed,
+            new[] { posted[0] with { SourceId = "other" } }));
+        Assert.Throws<InvalidOperationException>(() => FrameworkCreditLossModel.RequirePostedPopulationMatch(assessed,
+            Array.Empty<EclReceivable>()));
+    }
 }
