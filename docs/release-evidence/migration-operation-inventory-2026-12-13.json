@@ -1735,10 +1735,10 @@
       "timestampGroup": "20261219100000"
     },
     {
-      "migrationId": "20261220120000_AddProjectTaskDependencies",
+      "migrationId": "20261220070000_AddProjectTaskDependencies",
       "className": "AddProjectTaskDependencies",
-      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261220120000_AddProjectTaskDependencies.cs",
-      "sourceSha": "9fa85695570691a6b7410a1f2762eb82d6467352",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261220070000_AddProjectTaskDependencies.cs",
+      "sourceSha": "83412fdce5072fc4e0ac527da9b81636e7a93ad2",
       "operations": {
         "AddColumn": 1,
         "AddUniqueConstraint": 1,
@@ -1755,13 +1755,13 @@
         "FK_ProjectTasks_ProjectTasks_PredecessorTaskId_CompanyId_ProjectId"
       ],
       "historyStatus": "unrecorded",
-      "timestampGroup": "20261220120000"
+      "timestampGroup": "20261220070000"
     },
     {
-      "migrationId": "20261220130000_AddWorkOrderWarehouse",
+      "migrationId": "20261220080000_AddWorkOrderWarehouse",
       "className": "AddWorkOrderWarehouse",
-      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261220130000_AddWorkOrderWarehouse.cs",
-      "sourceSha": "8cf935d6d163d89cf54ef1b7562a46b503782e20",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261220080000_AddWorkOrderWarehouse.cs",
+      "sourceSha": "a8f19836beb28010bb60849b99c30fdde64c8f77",
       "operations": {
         "AddColumn": 1,
         "CreateIndex": 1,
@@ -1775,7 +1775,7 @@
         "FK_WorkOrders_Warehouses_WarehouseId"
       ],
       "historyStatus": "unrecorded",
-      "timestampGroup": "20261220130000"
+      "timestampGroup": "20261220080000"
     }
   ],
   "verificationBaseline": {
