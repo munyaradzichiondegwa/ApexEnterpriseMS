@@ -79,7 +79,11 @@ public sealed record ActuarialScheduleResult(decimal CalculatedObligation, decim
 
 public sealed record FairValueMeasurement(string InstrumentReference, string Description,
     decimal FairValue, string Currency, int HierarchyLevel, string ValuationTechnique,
-    string SignificantInputs, bool InputsObservable, string ValuationSourceReference);
+    string SignificantInputs, bool InputsObservable, string ValuationSourceReference)
+{
+    // Fair-value hierarchy disclosures and ledger controls distinguish assets from liabilities.
+    public bool IsLiability { get; init; }
+}
 public sealed record LevelThreeMovement(decimal Opening, decimal GainsInProfitOrLoss,
     decimal GainsInOtherComprehensiveIncome, decimal Purchases, decimal Issues, decimal Settlements,
     decimal Sales, decimal TransfersIntoLevelThree, decimal TransfersOutOfLevelThree,
@@ -91,6 +95,12 @@ public sealed record FairValueScheduleResult(decimal LevelOneTotal, decimal Leve
     int MeasurementCount, bool HierarchyEvidenceComplete, bool Reconciled)
 {
     public IReadOnlyList<string> SourceEvidenceReferences { get; init; } = Array.Empty<string>();
+    public decimal LevelOneAssets { get; init; }
+    public decimal LevelOneLiabilities { get; init; }
+    public decimal LevelTwoAssets { get; init; }
+    public decimal LevelTwoLiabilities { get; init; }
+    public decimal LevelThreeAssets { get; init; }
+    public decimal LevelThreeLiabilities { get; init; }
 }
 
 /// <summary>
@@ -301,12 +311,21 @@ public static class FrameworkSourceScheduleEngine
         var difference = Math.Round(calculatedLevel3 - level3.ClosingReported, 2, MidpointRounding.ToEven);
         var level3Total = input.Measurements.Where(x => x.HierarchyLevel == 3).Sum(x => x.FairValue);
         if (Math.Abs(level3Total - level3.ClosingReported) > 0.01m) complete = false;
-        return new FairValueScheduleResult(input.Measurements.Where(x => x.HierarchyLevel == 1).Sum(x => x.FairValue),
-            input.Measurements.Where(x => x.HierarchyLevel == 2).Sum(x => x.FairValue), level3Total,
+        var levelOne = input.Measurements.Where(x => x.HierarchyLevel == 1).ToArray();
+        var levelTwo = input.Measurements.Where(x => x.HierarchyLevel == 2).ToArray();
+        var levelThree = input.Measurements.Where(x => x.HierarchyLevel == 3).ToArray();
+        return new FairValueScheduleResult(levelOne.Sum(x => x.FairValue),
+            levelTwo.Sum(x => x.FairValue), level3Total,
             calculatedLevel3, difference, input.Measurements.Count, complete,
             complete && Math.Abs(difference) <= 0.01m)
         {
-            SourceEvidenceReferences = input.Basis.SourceEvidenceReferences
+            SourceEvidenceReferences = input.Basis.SourceEvidenceReferences,
+            LevelOneAssets = levelOne.Where(x => !x.IsLiability).Sum(x => x.FairValue),
+            LevelOneLiabilities = levelOne.Where(x => x.IsLiability).Sum(x => x.FairValue),
+            LevelTwoAssets = levelTwo.Where(x => !x.IsLiability).Sum(x => x.FairValue),
+            LevelTwoLiabilities = levelTwo.Where(x => x.IsLiability).Sum(x => x.FairValue),
+            LevelThreeAssets = levelThree.Where(x => !x.IsLiability).Sum(x => x.FairValue),
+            LevelThreeLiabilities = levelThree.Where(x => x.IsLiability).Sum(x => x.FairValue)
         };
     }
 
