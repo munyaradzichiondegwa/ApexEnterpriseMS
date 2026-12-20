@@ -775,6 +775,10 @@ public sealed class GroupFinancialStatementPackService
             ("IPSAS-43-LEASES", "IPSAS 43 leases and transition disclosures", false, "IPSAS entities: assess lessee/right-of-use and lessor disclosures under effective adoption dates"),
             ("IPSAS-47-48-REVENUE-TRANSFERS", "IPSAS 47 revenue and IPSAS 48 transfer expenses", false, "IPSAS entities: assess exchange/non-exchange revenue, binding arrangements and transfer-provider obligations"),
             ("IPSAS-39-EMPLOYEE-BENEFITS", "IPSAS 39 employee benefits and actuarial disclosures", false, "IPSAS entities: assess defined benefit, multi-employer and other long-term employee obligations"),
+
+            ("IFRS-13-FAIR-VALUE", "IFRS 13 fair value hierarchy and valuation disclosures", false, "IFRS entities: assess recurring/non-recurring measurements, hierarchy transfers and valuation inputs"),
+            ("IFRS-SME-FAIR-VALUE", "IFRS for SMEs fair value measurements and financial instrument disclosures", false, "IFRS for SMEs entities: assess measurement requirements under the effective edition"),
+            ("IPSAS-46-MEASUREMENT", "IPSAS 46 measurement bases and fair value disclosures", false, "IPSAS entities: assess measurement bases, valuation techniques and fair value hierarchy disclosures"),
             ("IPSAS-45-PPE", "IPSAS 45 property, plant and equipment", false, "IPSAS entities: assess asset classes, heritage/specialised assets, measurement and reconciliation")
         };
         var groupTemplates = new (string Code, string Title, bool Required, string Applicability)[]
@@ -905,6 +909,14 @@ public sealed class GroupFinancialStatementPackService
         }
         switch (disclosureCode)
         {
+            case "LEASES":
+                return (ControlledCount("leases"), ControlledStatus("leases"));
+            case "INCOME-TAX":
+                return (ControlledCount("income-tax"), ControlledStatus("income-tax"));
+            case "EMPLOYEE-BENEFITS":
+                return (ControlledCount("employee-benefits"), ControlledStatus("employee-benefits"));
+            case "FAIR-VALUE":
+                return (ControlledCount("fair-value"), ControlledStatus("fair-value"));
             case "PPE":
             case "IPSAS-45-PPE":
                 return (notes.PropertyPlantEquipment.Count,
