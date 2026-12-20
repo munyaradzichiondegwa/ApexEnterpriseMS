@@ -136,8 +136,7 @@ public sealed record FairValueScheduleResult(decimal LevelOneTotal, decimal Leve
 public static class FrameworkSourceScheduleEngine
 {
     public static bool IsSupported(string framework, string topic, string treatmentCode) =>
-        framework == "IFRS" && topic == "financial-instruments" &&
-        treatmentCode == "ifrs.financial-instruments.ifrs9-ecl-provision-matrix";
+        FrameworkCreditLossModel.IsSupported(framework, topic, treatmentCode);
 
     public static void ValidateEclPolicyScenarios(IReadOnlyList<EclScenario> scenarios) =>
         _ = CalculateExpectedCreditLoss(
