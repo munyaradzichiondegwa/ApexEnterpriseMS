@@ -237,5 +237,98 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException($"The configured {description} account is missing, inactive, or has the wrong account type.");
             return accountId;
         }
+
+        /// <summary>
+        /// Transfers stock between two warehouses without changing company-wide quantity or GL value.
+        /// The paired movements and FIFO layer relocation are committed atomically. A transfer is a
+        /// location change, not a receipt or issue; it must never create COGS, GRNI or adjustment journals.
+        /// </summary>
+        public Task<(InventoryMovement Outbound, InventoryMovement Inbound, decimal UnitCost)> TransferAsync(
+            Guid companyId, Guid itemId, Guid sourceWarehouseId, Guid destinationWarehouseId,
+            decimal quantity, DateTime transferDate, CancellationToken ct = default)
+        {
+            if (sourceWarehouseId == Guid.Empty || destinationWarehouseId == Guid.Empty ||
+                sourceWarehouseId == destinationWarehouseId)
+                throw new InvalidOperationException("Select two different warehouses in the same company.");
+            if (quantity <= 0m || transferDate == default)
+                throw new InvalidOperationException("A valid transfer date and positive quantity are required.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", token);
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the inventory company.");
+
+                var item = await _db.InventoryItems.FirstOrDefaultAsync(
+                    x => x.Id == itemId && x.CompanyId == companyId && x.IsActive, token)
+                    ?? throw new InvalidOperationException("Active inventory item not found in this company.");
+                var warehouseIds = await _db.Warehouses.Where(x => x.CompanyId == companyId && x.IsActive &&
+                    (x.Id == sourceWarehouseId || x.Id == destinationWarehouseId)).Select(x => x.Id).ToListAsync(token);
+                if (warehouseIds.Count != 2)
+                    throw new InvalidOperationException("Both transfer warehouses must be active and belong to this company.");
+
+                var sourceQuantity = await _db.InventoryMovements
+                    .Where(x => x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                        x.WarehouseId == sourceWarehouseId)
+                    .Select(x => (decimal?)x.Quantity).SumAsync(token) ?? 0m;
+                if (sourceQuantity < quantity)
+                    throw new InvalidOperationException($"Insufficient stock in the source warehouse: available {sourceQuantity}, requested {quantity}.");
+
+                var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
+                    .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("Company functional currency is not configured.");
+
+                var transferReference = $"WH-TRANSFER-{Guid.NewGuid():N}";
+                var outbound = new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = sourceWarehouseId,
+                    MovementDate = transferDate, MovementType = MovementType.Transfer,
+                    Quantity = -quantity, UnitCost = item.AverageCost, Reference = transferReference + "-OUT"
+                };
+                var inbound = new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = destinationWarehouseId,
+                    MovementDate = transferDate, MovementType = MovementType.Transfer,
+                    Quantity = quantity, UnitCost = item.AverageCost, Reference = transferReference + "-IN"
+                };
+                decimal transferredValue = 0m;
+
+                if (item.ValuationMethod == ValuationMethod.FIFO)
+                {
+                    var layers = await _db.InventoryCostLayers.Where(x => x.CompanyId == companyId &&
+                        x.InventoryItemId == itemId && x.WarehouseId == sourceWarehouseId && x.RemainingQuantity > 0m)
+                        .OrderBy(x => x.ReceiptDate).ThenBy(x => x.CreatedAt).ToListAsync(token);
+                    var remaining = quantity;
+                    foreach (var layer in layers)
+                    {
+                        if (remaining <= 0m) break;
+                        var moved = Math.Min(layer.RemainingQuantity, remaining);
+                        layer.RemainingQuantity -= moved;
+                        transferredValue += moved * layer.UnitCost;
+                        _db.InventoryCostLayers.Add(new InventoryCostLayer
+                        {
+                            CompanyId = companyId, InventoryItemId = itemId, WarehouseId = destinationWarehouseId,
+                            ReceiptDate = transferDate, OriginalQuantity = moved, RemainingQuantity = moved,
+                            UnitCost = layer.UnitCost, SourceMovementId = inbound.Id
+                        });
+                        remaining -= moved;
+                    }
+                    if (remaining > 0m)
+                        throw new InvalidOperationException("The source warehouse FIFO layers do not support the recorded warehouse balance; reconcile inventory before transferring.");
+                }
+                else
+                {
+                    transferredValue = Math.Round(quantity * item.AverageCost, 6);
+                }
+
+                var unitCost = Math.Round(transferredValue / quantity, 6);
+                outbound.UnitCost = unitCost;
+                inbound.UnitCost = unitCost;
+                _db.InventoryMovements.AddRange(outbound, inbound);
+                await _db.SaveChangesAsync(token);
+                return (outbound, inbound, unitCost);
+            }, ct);
+        }
     }
 }
