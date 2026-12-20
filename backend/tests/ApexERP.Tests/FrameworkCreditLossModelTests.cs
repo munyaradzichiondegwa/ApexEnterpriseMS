@@ -38,16 +38,13 @@ public sealed class FrameworkCreditLossModelTests
         Assert.Equal("IFRS", FrameworkCreditLossModel.FrameworkForMethod("ifrs9-simplified-lifetime"));
         Assert.True(FrameworkCreditLossModel.IsSupported("IFRS", "financial-instruments", "ifrs9.credit-loss.general"));
         Assert.True(FrameworkCreditLossModel.IsSupported("IFRS", "financial-instruments", "ifrs9.credit-loss.simplified-lifetime"));
-        Assert.True(FrameworkCreditLossModel.IsSupported("IFRS", "financial-instruments",
+        Assert.True(FrameworkSourceScheduleEngine.IsEclProvisionMatrixSupported(
+            "IFRS", "financial-instruments", "ifrs.financial-instruments.ifrs9-ecl-provision-matrix"));
+        Assert.False(FrameworkCreditLossModel.IsSupported("IFRS", "financial-instruments",
             "ifrs.financial-instruments.ifrs9-ecl-provision-matrix"));
-        Assert.Equal("ifrs9-simplified-lifetime", FrameworkCreditLossModel.MethodFor("IFRS",
-            "ifrs.financial-instruments.ifrs9-ecl-provision-matrix"));
-        Assert.True(FrameworkAccountingRuleService.IsCreditLossPolicyMethodConsistent(
-            "IFRS", "financial-instruments", "ifrs.financial-instruments.ifrs9-ecl-provision-matrix",
-            "ifrs9-simplified-lifetime"));
         Assert.False(FrameworkAccountingRuleService.IsCreditLossPolicyMethodConsistent(
             "IFRS", "financial-instruments", "ifrs.financial-instruments.ifrs9-ecl-provision-matrix",
-            "ifrs9-general"));
+            "ifrs9-simplified-lifetime"));
         Assert.False(FrameworkAccountingRuleService.IsCreditLossPolicyMethodConsistent(
             "US_GAAP", "financial-instruments", "us-gaap.credit-loss.cecl-lifetime",
             "ifrs9-simplified-lifetime"));
