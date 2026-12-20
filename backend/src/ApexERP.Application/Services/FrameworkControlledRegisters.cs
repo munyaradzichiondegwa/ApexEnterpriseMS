@@ -270,9 +270,14 @@ public sealed partial class FrameworkAccountingRuleService
             new[] { register.CreatedBy, register.ReviewedBy.Value, register.ApprovedBy.Value, register.PublishedBy.Value }.Distinct().Count() != 4)
             throw new InvalidOperationException("Published company policy and independently approved source register required.");
         var d = register.Draft;
-        if (d.Kind == "credit-loss" && !FrameworkCreditLossModel.IsSupported(policy.FrameworkCode,
-            policy.TopicCode, policy.ExecutableTreatmentCode ?? ""))
-            throw new InvalidOperationException("The policy does not authorize this credit-loss treatment.");
+        if (d.Kind == "credit-loss")
+        {
+            var input = d.Payload.Deserialize<CreditLossRegisterInput>(JsonOptions)
+                ?? throw new InvalidOperationException("Missing credit-loss schedule.");
+            if (!IsCreditLossPolicyMethodConsistent(policy.FrameworkCode, policy.TopicCode,
+                policy.ExecutableTreatmentCode ?? "", input.Method))
+                throw new InvalidOperationException("The published policy does not authorize this credit-loss register method.");
+        }
         ValidateRegisterPayload(d);
         var basis = new ControlledScheduleRegister<SourceRegisterDraft>(company, d.PolicyId, d.Start, d.End,
             register.Status, register.CreatedBy, register.ApprovedBy.Value, d.SourceReference, d.LedgerReference, d);
