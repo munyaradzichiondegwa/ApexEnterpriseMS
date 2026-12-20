@@ -211,6 +211,72 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Downward_revaluation_without_prior_surplus_does_not_require_an_oci_equity_mapping()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var depreciationExpenseId = Guid.NewGuid();
+        var accumulatedDepreciationId = Guid.NewGuid();
+        var revaluationLossExpenseId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "P&L revaluation test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "PPE", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = depreciationExpenseId, CompanyId = companyId, Code = "6100", Name = "Depreciation", Type = GlAccountType.Expense, Currency = "USD" },
+                new GlAccount { Id = accumulatedDepreciationId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = revaluationLossExpenseId, CompanyId = companyId, Code = "6190", Name = "Revaluation loss", Type = GlAccountType.Expense, Currency = "USD" });
+            seed.CompanySettings.Add(new CompanySetting
+            {
+                CompanyId = companyId, Key = "fixed-assets.accounting.revaluationLossExpenseAccountId",
+                Value = revaluationLossExpenseId.ToString()
+            });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Non-revalued category",
+                AssetAccountId = assetAccountId, DepreciationExpenseAccountId = depreciationExpenseId,
+                AccumulatedDepreciationAccountId = accumulatedDepreciationId,
+                RevaluationSurplusEquityAccountId = null
+            });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = assetId, CompanyId = companyId, AssetNo = "PPE-LOSS-001", Name = "PPE without surplus",
+                CategoryId = categoryId, AcquisitionDate = new DateTime(2025, 1, 1),
+                AcquisitionCost = 100m, DepreciationMethod = DepreciationMethod.StraightLine,
+                UsefulLifeMonths = 120, ResidualValue = 0m, AccumulatedDepreciation = 0m,
+                CurrentNbv = 100m, CumulativeRevaluationSurplus = 0m, Status = AssetStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var audit = new AuditService(ctx);
+        var service = new FixedAssetService(ctx,
+            new GlPostingService(ctx, audit, new JournalControlOptions()));
+        await service.RevalueAsync(companyId, assetId, new DateTime(2026, 12, 15), 80m, "Valuation evidence");
+
+        var journal = await ctx.JournalEntries.Include(x => x.Lines).SingleAsync();
+        Assert.Equal(20m, journal.Lines.Where(x => x.GlAccountId == revaluationLossExpenseId).Sum(x => x.Debit));
+        Assert.Equal(20m, journal.Lines.Where(x => x.GlAccountId == assetAccountId).Sum(x => x.Credit));
+        Assert.DoesNotContain(journal.Lines, x => x.GlAccountId == Guid.Empty);
+    }
+
+    [PostgresFact]
     public async Task Timesheet_requires_employee_and_task_to_belong_to_the_same_company_and_project()
     {
         await using var db = await TestDb.CreateAsync();
