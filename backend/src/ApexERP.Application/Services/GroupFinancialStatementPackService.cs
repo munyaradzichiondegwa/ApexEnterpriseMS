@@ -262,6 +262,13 @@ public sealed class GroupFinancialStatementPackService
                         x.EffectiveFrom.Date <= start.Date && (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= end.Date));
                     if (policy == null) throw new InvalidOperationException("Effective source policy not found.");
                     var result = FrameworkAccountingRuleService.ExecutePublishedRegister(register, policy, entity.CompanyId, start, end);
+                    if (result is CreditLossModelResult)
+                    {
+                        var input = d.Payload.Deserialize<CreditLossRegisterInput>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
+                            ?? throw new InvalidOperationException("Missing credit-loss assessment.");
+                        var population = await _notes.GetReceivableCreditLossPopulationAsync(entity.CompanyId, policy.RuleId, end, ct);
+                        FrameworkCreditLossModel.RequirePostedPopulationMatch(input.Exposures, population.Exposures);
+                    }
                     var basis = d.Payload.Deserialize<CreditLossRegisterInput>(new JsonSerializerOptions(JsonSerializerDefaults.Web))?.Basis;
                     if (basis == null) throw new InvalidOperationException("Source schedule basis missing.");
                     if (!basis.Currency.Equals(entity.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
