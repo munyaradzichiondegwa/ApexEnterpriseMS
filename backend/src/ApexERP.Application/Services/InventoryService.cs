@@ -36,6 +36,11 @@ namespace ApexERP.Application.Services
                 var item = await _db.InventoryItems.FirstOrDefaultAsync(
                     i => i.Id == itemId && i.CompanyId == companyId && i.IsActive, token)
                     ?? throw new InvalidOperationException("Active inventory item not found in this company.");
+                var latestMovementDate = await _db.InventoryMovements.Where(x =>
+                    x.CompanyId == companyId && x.InventoryItemId == itemId)
+                    .Select(x => (DateTime?)x.MovementDate).MaxAsync(token);
+                if (latestMovementDate.HasValue && date.Date < latestMovementDate.Value.Date)
+                    throw new InvalidOperationException("An inventory receipt cannot be backdated before the latest item movement; reconcile the valuation sequence before posting.");
                 if (warehouseId.HasValue && !await _db.Warehouses.AnyAsync(
                     w => w.Id == warehouseId.Value && w.CompanyId == companyId && w.IsActive, token))
                     throw new InvalidOperationException("The selected warehouse is not active in this company.");
