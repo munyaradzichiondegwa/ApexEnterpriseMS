@@ -299,6 +299,69 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>Consumes the oldest remaining FIFO cost layers first and returns the total cost of the issue.</summary>
+        /// <summary>
+        /// Posts the GRNI/PPV difference when an AVCO supplier return removes inventory at its
+        /// current carrying average but the supplier credit reverses the original receipt price.
+        /// The stock issue journal remains valued at AVCO; this companion journal reconciles GRNI
+        /// to the original receipt amount without distorting the inventory asset.
+        /// </summary>
+        public Task<Guid?> PostSupplierReturnPriceVarianceAsync(Guid companyId, decimal quantity,
+            decimal receiptUnitCost, decimal inventoryCarryingUnitCost, DateTime postingDate,
+            string reference, Guid postedBy, Guid? costCentreId = null, Guid? projectId = null,
+            Guid? fundCentreId = null, Guid? grantId = null, CancellationToken ct = default)
+        {
+            if (companyId == Guid.Empty || quantity <= 0m || receiptUnitCost < 0m ||
+                inventoryCarryingUnitCost < 0m || postingDate == default ||
+                string.IsNullOrWhiteSpace(reference) || postedBy == Guid.Empty)
+                throw new InvalidOperationException("Supplier-return PPV requires valid company, quantity, costs, date, reference and posting user.");
+
+            var variance = Math.Round(quantity * (receiptUnitCost - inventoryCarryingUnitCost), 6,
+                MidpointRounding.AwayFromZero);
+            if (Math.Abs(variance) <= 0.000001m)
+                return Task.FromResult<Guid?>(null);
+
+            return _db.InTransactionAsync<Guid?>(async token =>
+            {
+                await _db.AcquireTransactionLockAsync("inventory:supplier-return-ppv:" +
+                    companyId.ToString("N") + ":" + reference, token);
+                var grniAccountId = await ResolveConfiguredAccountAsync(companyId,
+                    "inventory.accounting.grniAccountId", GlAccountType.Liability,
+                    "GRNI liability", token);
+                var ppvAccountId = await ResolveConfiguredAccountAsync(companyId,
+                    "inventory.accounting.purchasePriceVarianceAccountId", GlAccountType.Expense,
+                    "purchase price variance expense", token);
+                var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
+                    ?? throw new InvalidOperationException("Company not found for supplier-return PPV posting.");
+                var currency = company.FunctionalCurrency?.Trim().ToUpperInvariant();
+                if (string.IsNullOrWhiteSpace(currency))
+                    throw new InvalidOperationException("Company functional currency is required for supplier-return PPV posting.");
+
+                var amount = Math.Abs(variance);
+                var lines = variance > 0m
+                    ? new[]
+                    {
+                        new GlLineRequest(grniAccountId, amount, 0m, currency, 1m, costCentreId,
+                            "Supplier return reverses GRNI at original receipt price", fundCentreId, grantId,
+                            ProjectId: projectId),
+                        new GlLineRequest(ppvAccountId, 0m, amount, currency, 1m, costCentreId,
+                            "Favourable AVCO supplier-return purchase price variance", fundCentreId, grantId,
+                            ProjectId: projectId)
+                    }
+                    : new[]
+                    {
+                        new GlLineRequest(ppvAccountId, amount, 0m, currency, 1m, costCentreId,
+                            "Unfavourable AVCO supplier-return purchase price variance", fundCentreId, grantId,
+                            ProjectId: projectId),
+                        new GlLineRequest(grniAccountId, 0m, amount, currency, 1m, costCentreId,
+                            "Supplier return GRNI correction to original receipt price", fundCentreId, grantId,
+                            ProjectId: projectId)
+                    };
+                var journal = await _gl.PostAsync(companyId, postingDate, JournalSource.Procurement,
+                    "Supplier return AVCO purchase price variance", reference, lines, token, postedBy);
+                return (Guid?)journal.Id;
+            }, ct);
+        }
+
         private async Task<decimal> ConsumeFifoLayersAsync(Guid companyId, Guid itemId, Guid? warehouseId,
             decimal quantity, CancellationToken ct, IReadOnlyCollection<Guid>? sourceMovementIds = null)
         {
