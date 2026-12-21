@@ -42,7 +42,7 @@ namespace ApexERP.Application.Services
                     .Select(x => (DateTime?)x.MovementDate).MaxAsync(token);
                 if (latestMovementDate.HasValue && date.Date < latestMovementDate.Value.Date)
                     throw new InvalidOperationException("An inventory receipt cannot be backdated before the latest item movement; reconcile the valuation sequence before posting.");
-                if (item.RequiresLotTracking && string.IsNullOrWhiteSpace(lotNumber))
+                if ((item.RequiresLotTracking || item.RequiresExpiryTracking) && string.IsNullOrWhiteSpace(lotNumber))
                     throw new InvalidOperationException("This inventory item requires a lot number on every receipt.");
                 if (item.RequiresSerialTracking && (string.IsNullOrWhiteSpace(serialNumber) || quantity != 1m))
                     throw new InvalidOperationException("This inventory item requires one unique serial number per received unit.");
@@ -112,13 +112,16 @@ namespace ApexERP.Application.Services
                     }, token);
 
                 movement.JournalEntryId = journal.Id;
+                var normalizedLotNumber = string.IsNullOrWhiteSpace(lotNumber)
+                    ? (string.IsNullOrWhiteSpace(serialNumber) ? null : serialNumber.Trim())
+                    : lotNumber.Trim();
+                var normalizedSerialNumber = string.IsNullOrWhiteSpace(serialNumber) ? null : serialNumber.Trim();
                 if (traceBalanceId.HasValue)
                 {
                     var existingBalance = await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
                         x.Id == traceBalanceId.Value && x.CompanyId == companyId &&
                         x.InventoryItemId == itemId && x.WarehouseId == warehouseId &&
-                        x.LotNumber == (string.IsNullOrWhiteSpace(lotNumber) ? serialNumber!.Trim() : lotNumber.Trim()) &&
-                        x.SerialNumber == (string.IsNullOrWhiteSpace(serialNumber) ? null : serialNumber.Trim()) &&
+                        x.LotNumber == normalizedLotNumber && x.SerialNumber == normalizedSerialNumber &&
                         x.ExpiryDate == expiryDate?.Date, token)
                         ?? throw new InvalidOperationException("The selected traceability balance no longer matches the receipt identity.");
                     if (item.RequiresSerialTracking)
@@ -611,7 +614,7 @@ namespace ApexERP.Application.Services
                 }
                 if (item.RequiresSerialTracking && countedQuantity != 0m && countedQuantity != 1m)
                     throw new InvalidOperationException("Serial-tracked physical counts must be recorded one serial unit per count line.");
-                if (countedQuantity > 0m && item.RequiresLotTracking && string.IsNullOrWhiteSpace(resolvedLotNumber))
+                if (countedQuantity > 0m && (item.RequiresLotTracking || item.RequiresExpiryTracking) && string.IsNullOrWhiteSpace(resolvedLotNumber))
                     throw new InvalidOperationException("A positive lot-tracked physical count requires an identified lot number.");
                 if (countedQuantity > 0m && item.RequiresSerialTracking && string.IsNullOrWhiteSpace(resolvedSerialNumber))
                     throw new InvalidOperationException("A positive serial-tracked physical count requires an identified serial number.");
@@ -677,8 +680,8 @@ namespace ApexERP.Application.Services
                         var lotNumber = selectedLot?.LotNumber ?? line.CountedLotNumber;
                         var serialNumber = selectedLot?.SerialNumber ?? line.CountedSerialNumber;
                         var expiryDate = selectedLot?.ExpiryDate ?? line.CountedExpiryDate;
-                        if (item.RequiresLotTracking && string.IsNullOrWhiteSpace(lotNumber))
-                            throw new InvalidOperationException("A positive lot-tracked count variance requires an identified lot.");
+                        if ((item.RequiresLotTracking || item.RequiresExpiryTracking) && string.IsNullOrWhiteSpace(lotNumber))
+                            throw new InvalidOperationException("A positive lot- or expiry-tracked count variance requires an identified lot.");
                         if (item.RequiresSerialTracking && (string.IsNullOrWhiteSpace(serialNumber) || variance != 1m))
                             throw new InvalidOperationException("A positive serial-tracked count variance requires one uniquely identified serial unit.");
                         if (item.RequiresExpiryTracking && !expiryDate.HasValue)
