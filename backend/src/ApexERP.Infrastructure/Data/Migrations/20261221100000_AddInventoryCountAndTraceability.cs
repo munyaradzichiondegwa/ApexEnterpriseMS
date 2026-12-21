@@ -12,6 +12,9 @@ public sealed class AddInventoryCountAndTraceability : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.AddColumn<bool>(name: "RequiresLotTracking", table: "InventoryItems", type: "boolean", nullable: false, defaultValue: false);
+        migrationBuilder.AddColumn<bool>(name: "RequiresSerialTracking", table: "InventoryItems", type: "boolean", nullable: false, defaultValue: false);
+
         migrationBuilder.CreateTable(
             name: "InventoryLotBalances",
             columns: table => new
@@ -86,5 +89,7 @@ public sealed class AddInventoryCountAndTraceability : Migration
         migrationBuilder.DropTable(name: "InventoryCountLines");
         migrationBuilder.DropTable(name: "InventoryCounts");
         migrationBuilder.DropTable(name: "InventoryLotBalances");
+        migrationBuilder.DropColumn(name: "RequiresLotTracking", table: "InventoryItems");
+        migrationBuilder.DropColumn(name: "RequiresSerialTracking", table: "InventoryItems");
     }
 }
