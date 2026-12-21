@@ -122,6 +122,25 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 service.ApproveTimesheetAsync(companyId, timesheetId, preparerId));
         }
 
+        // A project schedule can change after submission; approval must revalidate it.
+        await using (var reschedule = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var project = await reschedule.Projects.SingleAsync(x => x.Id == projectId);
+            project.EndDate = new DateTime(2026, 12, 14);
+            await reschedule.SaveChangesAsync();
+        }
+        await using (var rejected = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var service = new ProjectService(rejected);
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ApproveTimesheetAsync(companyId, timesheetId, approverId));
+            Assert.Contains("open project's dates", error.Message);
+            Assert.False((await rejected.Timesheets.SingleAsync(x => x.Id == timesheetId)).IsApproved);
+            var project = await rejected.Projects.SingleAsync(x => x.Id == projectId);
+            project.EndDate = null;
+            await rejected.SaveChangesAsync();
+        }
+
         await using (var approve = db.NewContext(companyId, tenantId: tenantId))
         {
             approve.CurrentUserId = approverId;
