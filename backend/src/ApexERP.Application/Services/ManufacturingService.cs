@@ -27,6 +27,401 @@ namespace ApexERP.Application.Services
             _gl = gl;
         }
 
+        public async Task<ManufacturingWorkCentre> CreateWorkCentreAsync(Guid companyId, string code,
+            string name, decimal capacityHoursPerDay, decimal labourRatePerHour,
+            decimal overheadRatePerHour, Guid? costCentreId, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(name) ||
+                capacityHoursPerDay <= 0m || labourRatePerHour < 0m || overheadRatePerHour < 0m)
+                throw new InvalidOperationException("A work centre requires a code, name, positive daily capacity and non-negative labour/overhead rates.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                var normalizedCode = code.Trim().ToUpperInvariant();
+                if (await _db.ManufacturingWorkCentres.AnyAsync(x =>
+                    x.CompanyId == companyId && x.Code == normalizedCode, token))
+                    throw new InvalidOperationException("A work centre with this code already exists in the company.");
+                if (costCentreId.HasValue && !await _db.CostCentres.AnyAsync(x =>
+                    x.Id == costCentreId.Value && x.CompanyId == companyId && x.IsActive, token))
+                    throw new InvalidOperationException("The work-centre cost centre is not active in this company.");
+                var centre = new ManufacturingWorkCentre
+                {
+                    CompanyId = companyId, Code = normalizedCode, Name = name.Trim(),
+                    CapacityHoursPerDay = capacityHoursPerDay, LabourRatePerHour = labourRatePerHour,
+                    OverheadRatePerHour = overheadRatePerHour, CostCentreId = costCentreId, IsActive = true
+                };
+                _db.ManufacturingWorkCentres.Add(centre);
+                await _db.SaveChangesAsync(token);
+                return centre;
+            }, ct);
+        }
+
+        public async Task<WorkOrderRoutingOperation> ScheduleOperationAsync(Guid companyId, Guid workOrderId,
+            int sequence, Guid workCentreId, string operationName, decimal plannedSetupHours,
+            decimal plannedRunHours, DateTime scheduledStart, DateTime scheduledEnd,
+            CancellationToken ct = default)
+        {
+            if (sequence <= 0 || string.IsNullOrWhiteSpace(operationName) ||
+                plannedSetupHours < 0m || plannedRunHours < 0m ||
+                plannedSetupHours + plannedRunHours <= 0m || scheduledStart == default ||
+                scheduledEnd.Date < scheduledStart.Date)
+                throw new InvalidOperationException("A routing operation requires a sequence, name, positive planned hours and valid schedule dates.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + workOrderId.ToString("N"), token);
+                var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
+                    x.Id == workOrderId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Work order not found.");
+                if (wo.Status != WorkOrderStatus.Draft)
+                    throw new InvalidOperationException("Routing can only be scheduled while the work order is draft.");
+                if (wo.ScheduledStart.HasValue && scheduledStart.Date < wo.ScheduledStart.Value.Date ||
+                    wo.ScheduledEnd.HasValue && scheduledEnd.Date > wo.ScheduledEnd.Value.Date)
+                    throw new InvalidOperationException("The operation schedule must fall within the approved work-order window.");
+                var centre = await _db.ManufacturingWorkCentres.FirstOrDefaultAsync(x =>
+                    x.Id == workCentreId && x.CompanyId == companyId && x.IsActive, token)
+                    ?? throw new InvalidOperationException("The selected work centre is not active in this company.");
+                if (await _db.WorkOrderRoutingOperations.AnyAsync(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.Sequence == sequence, token))
+                    throw new InvalidOperationException("The work order already has an operation at this routing sequence.");
+
+                var existing = await _db.WorkOrderRoutingOperations.Where(x =>
+                    x.CompanyId == companyId && x.WorkCentreId == workCentreId &&
+                    (x.Status == "Planned" || x.Status == "InProgress") &&
+                    x.ScheduledStart.Date <= scheduledEnd.Date && x.ScheduledEnd.Date >= scheduledStart.Date)
+                    .ToListAsync(token);
+                var newDays = (scheduledEnd.Date - scheduledStart.Date).Days + 1;
+                var newHoursPerDay = (plannedSetupHours + plannedRunHours) / newDays;
+                for (var day = scheduledStart.Date; day <= scheduledEnd.Date; day = day.AddDays(1))
+                {
+                    var booked = existing.Where(x => x.ScheduledStart.Date <= day && x.ScheduledEnd.Date >= day)
+                        .Sum(x => (x.PlannedSetupHours + x.PlannedRunHours) /
+                            ((x.ScheduledEnd.Date - x.ScheduledStart.Date).Days + 1));
+                    if (booked + newHoursPerDay > centre.CapacityHoursPerDay + 0.000001m)
+                        throw new InvalidOperationException("The work centre is over capacity on " + day.ToString("yyyy-MM-dd") + "; revise the operation schedule.");
+                }
+
+                var operation = new WorkOrderRoutingOperation
+                {
+                    CompanyId = companyId, WorkOrderId = workOrderId, Sequence = sequence,
+                    WorkCentreId = workCentreId, OperationName = operationName.Trim(),
+                    PlannedSetupHours = plannedSetupHours, PlannedRunHours = plannedRunHours,
+                    ScheduledStart = scheduledStart, ScheduledEnd = scheduledEnd, Status = "Planned"
+                };
+                _db.WorkOrderRoutingOperations.Add(operation);
+                wo.RequiresRouting = true;
+                if (!wo.ScheduledStart.HasValue || scheduledStart < wo.ScheduledStart.Value) wo.ScheduledStart = scheduledStart;
+                if (!wo.ScheduledEnd.HasValue || scheduledEnd > wo.ScheduledEnd.Value) wo.ScheduledEnd = scheduledEnd;
+                await _db.SaveChangesAsync(token);
+                return operation;
+            }, ct);
+        }
+
+        public async Task<WorkOrderRoutingOperation> StartOperationAsync(Guid companyId, Guid operationId,
+            Guid operatorId, DateTime actualStart, CancellationToken ct = default)
+        {
+            if (operatorId == Guid.Empty || actualStart == default)
+                throw new InvalidOperationException("An operator and actual start date are required.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                var operation = await _db.WorkOrderRoutingOperations.FirstOrDefaultAsync(x =>
+                    x.Id == operationId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Work-order routing operation not found.");
+                await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + operation.WorkOrderId.ToString("N"), token);
+                var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
+                    x.Id == operation.WorkOrderId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Work order not found.");
+                if (wo.Status != WorkOrderStatus.InProgress || operation.Status != "Planned")
+                    throw new InvalidOperationException("Only a planned operation on an in-progress work order can start.");
+                var previous = await _db.WorkOrderRoutingOperations.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == wo.Id && x.Sequence < operation.Sequence)
+                    .ToListAsync(token);
+                if (previous.Any(x => x.Status != "Completed"))
+                    throw new InvalidOperationException("Routing operations must be completed in sequence.");
+                if (actualStart.Date < operation.ScheduledStart.Date)
+                    throw new InvalidOperationException("An operation cannot start before its scheduled start date.");
+                operation.OperatorId = operatorId;
+                operation.ActualStart = actualStart;
+                operation.Status = "InProgress";
+                await _db.SaveChangesAsync(token);
+                return operation;
+            }, ct);
+        }
+
+        public async Task<WorkOrderRoutingOperation> CompleteOperationAsync(Guid companyId, Guid operationId,
+            decimal actualHours, DateTime actualEnd, Guid completedBy, CancellationToken ct = default)
+        {
+            if (actualHours <= 0m || actualEnd == default || completedBy == Guid.Empty)
+                throw new InvalidOperationException("Operation completion requires positive actual hours, an end date and a completing user.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                var operation = await _db.WorkOrderRoutingOperations.FirstOrDefaultAsync(x =>
+                    x.Id == operationId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Work-order routing operation not found.");
+                await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + operation.WorkOrderId.ToString("N"), token);
+                if (operation.Status != "InProgress" || !operation.ActualStart.HasValue ||
+                    operation.OperatorId == completedBy || actualEnd < operation.ActualStart.Value)
+                    throw new InvalidOperationException("Only an in-progress operation may be completed by a user other than its operator.");
+                var centre = await _db.ManufacturingWorkCentres.FirstOrDefaultAsync(x =>
+                    x.Id == operation.WorkCentreId && x.CompanyId == companyId && x.IsActive, token)
+                    ?? throw new InvalidOperationException("The operation work centre is no longer active.");
+                operation.ActualHours = actualHours;
+                operation.LabourCost = Math.Round(actualHours * centre.LabourRatePerHour, 6);
+                operation.OverheadCost = Math.Round(actualHours * centre.OverheadRatePerHour, 6);
+                operation.ActualEnd = actualEnd;
+                operation.CompletedBy = completedBy;
+                operation.Status = "Completed";
+                await _db.SaveChangesAsync(token);
+                return operation;
+            }, ct);
+        }
+
+        public async Task<ManufacturingInspection> RecordInspectionAsync(Guid companyId, Guid workOrderId,
+            Guid? operationId, string inspectionType, decimal inspectedQuantity, decimal acceptedQuantity,
+            decimal rejectedQuantity, decimal reworkQuantity, DateTime inspectionDate, Guid inspectorId,
+            string? evidenceReference, CancellationToken ct = default)
+        {
+            var type = (inspectionType ?? string.Empty).Trim();
+            if (type is not ("InProcess" or "Final") || inspectedQuantity <= 0m ||
+                acceptedQuantity < 0m || rejectedQuantity < 0m || reworkQuantity < 0m ||
+                Math.Abs(acceptedQuantity + rejectedQuantity + reworkQuantity - inspectedQuantity) > 0.000001m ||
+                inspectionDate == default || inspectorId == Guid.Empty)
+                throw new InvalidOperationException("Inspection quantities must reconcile exactly and include a valid inspection type, date and inspector.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + workOrderId.ToString("N"), token);
+                var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
+                    x.Id == workOrderId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Work order not found.");
+                if (wo.Status != WorkOrderStatus.InProgress || !wo.RequiresRouting)
+                    throw new InvalidOperationException("Inspections require an in-progress routed work order.");
+                if (inspectedQuantity > wo.QtyToProduce || (wo.ActualStart.HasValue && inspectionDate.Date < wo.ActualStart.Value.Date))
+                    throw new InvalidOperationException("Inspection quantity or date falls outside the released work order.");
+                if (operationId.HasValue)
+                {
+                    var operation = await _db.WorkOrderRoutingOperations.FirstOrDefaultAsync(x =>
+                        x.Id == operationId.Value && x.CompanyId == companyId && x.WorkOrderId == workOrderId, token)
+                        ?? throw new InvalidOperationException("Inspection operation does not belong to this work order.");
+                    if (operation.OperatorId == inspectorId)
+                        throw new InvalidOperationException("The operation operator cannot independently inspect their own work.");
+                    if (type == "Final" && operation.Status != "Completed")
+                        throw new InvalidOperationException("Final inspection cannot reference an incomplete operation.");
+                }
+                if (type == "Final")
+                {
+                    var operations = await _db.WorkOrderRoutingOperations.Where(x =>
+                        x.CompanyId == companyId && x.WorkOrderId == workOrderId).ToListAsync(token);
+                    if (operations.Count == 0 || operations.Any(x => x.Status != "Completed"))
+                        throw new InvalidOperationException("Final inspection requires every routing operation to be completed.");
+                }
+                var inspection = new ManufacturingInspection
+                {
+                    CompanyId = companyId, WorkOrderId = workOrderId, OperationId = operationId,
+                    InspectionType = type, InspectedQuantity = inspectedQuantity,
+                    AcceptedQuantity = acceptedQuantity, RejectedQuantity = rejectedQuantity,
+                    ReworkQuantity = reworkQuantity, InspectionDate = inspectionDate,
+                    InspectorId = inspectorId,
+                    Result = reworkQuantity > 0m ? "ReworkRequired" : rejectedQuantity > 0m ? "Rejected" : "Accepted",
+                    EvidenceReference = evidenceReference
+                };
+                _db.ManufacturingInspections.Add(inspection);
+                await _db.SaveChangesAsync(token);
+                return inspection;
+            }, ct);
+        }
+
+        public async Task<ManufacturingScrapRecord> PrepareScrapAsync(Guid companyId, Guid workOrderId,
+            decimal quantity, string reasonCode, Guid preparedBy, CancellationToken ct = default)
+        {
+            if (quantity <= 0m || string.IsNullOrWhiteSpace(reasonCode) || preparedBy == Guid.Empty)
+                throw new InvalidOperationException("Scrap preparation requires a positive quantity, reason code and preparer.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + workOrderId.ToString("N"), token);
+                var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
+                    x.Id == workOrderId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Work order not found.");
+                if (wo.Status != WorkOrderStatus.InProgress || !wo.RequiresRouting)
+                    throw new InvalidOperationException("Scrap can only be recorded against an in-progress routed work order.");
+                var inspection = await _db.ManufacturingInspections.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.InspectionType == "Final")
+                    .OrderByDescending(x => x.InspectionDate).FirstOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("A final inspection is required before scrap can be prepared.");
+                var reservedScrap = await _db.ManufacturingScrapRecords.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.Status != "Rejected")
+                    .SumAsync(x => x.Quantity, token);
+                if (reservedScrap + quantity > inspection.RejectedQuantity)
+                    throw new InvalidOperationException("Prepared scrap quantity exceeds the latest final-inspection rejected quantity.");
+                var currentCost = wo.TotalMaterialCost + wo.TotalLabourCost + wo.TotalOverheadCost + wo.TotalReworkCost;
+                var unitCost = currentCost / wo.QtyToProduce;
+                var record = new ManufacturingScrapRecord
+                {
+                    CompanyId = companyId, WorkOrderId = workOrderId, Quantity = quantity,
+                    UnitCost = unitCost, ScrapCost = Math.Round(quantity * unitCost, 6),
+                    ReasonCode = reasonCode.Trim(), Status = "Draft", PreparedBy = preparedBy
+                };
+                _db.ManufacturingScrapRecords.Add(record);
+                await _db.SaveChangesAsync(token);
+                return record;
+            }, ct);
+        }
+
+        public async Task<ManufacturingScrapRecord> ApproveScrapAsync(Guid companyId, Guid scrapId,
+            Guid approvedBy, CancellationToken ct = default)
+        {
+            if (approvedBy == Guid.Empty) throw new InvalidOperationException("A scrap approver is required.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                var scrap = await _db.ManufacturingScrapRecords.FirstOrDefaultAsync(x =>
+                    x.Id == scrapId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Scrap record not found.");
+                await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + scrap.WorkOrderId.ToString("N"), token);
+                if (scrap.Status != "Draft" || scrap.PreparedBy == approvedBy)
+                    throw new InvalidOperationException("Only draft scrap may be approved by a user other than its preparer.");
+                scrap.Status = "Approved";
+                scrap.ApprovedBy = approvedBy;
+                await _db.SaveChangesAsync(token);
+                return scrap;
+            }, ct);
+        }
+
+        public async Task<ManufacturingScrapRecord> PostScrapAsync(Guid companyId, Guid scrapId,
+            Guid postedBy, DateTime postingDate, CancellationToken ct = default)
+        {
+            if (postedBy == Guid.Empty || postingDate == default)
+                throw new InvalidOperationException("A posting user and accounting date are required.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                var scrap = await _db.ManufacturingScrapRecords.FirstOrDefaultAsync(x =>
+                    x.Id == scrapId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Scrap record not found.");
+                await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + scrap.WorkOrderId.ToString("N"), token);
+                if (scrap.Status != "Approved" || scrap.PreparedBy == postedBy || scrap.ApprovedBy == postedBy)
+                    throw new InvalidOperationException("Approved scrap must be posted by a third, independent user.");
+                var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
+                    x.Id == scrap.WorkOrderId && x.CompanyId == companyId && x.Status == WorkOrderStatus.InProgress, token)
+                    ?? throw new InvalidOperationException("Scrap can only be posted while its work order is in progress.");
+                var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
+                    ?? throw new InvalidOperationException("Company not found.");
+                var wip = await ResolveConfiguredAccountAsync(companyId, "inventory.accounting.wipAccountId",
+                    GlAccountType.Asset, "work-in-progress asset", token);
+                var scrapExpense = await ResolveConfiguredAccountAsync(companyId,
+                    "manufacturing.accounting.scrapExpenseAccountId", GlAccountType.Expense, "manufacturing scrap expense", token);
+                var journal = await _gl.PostAsync(companyId, postingDate, JournalSource.Manufacturing,
+                    "Manufacturing scrap " + wo.WoNo, "MFG-SCRAP-" + scrap.Id.ToString("N"),
+                    new[]
+                    {
+                        new GlLineRequest(scrapExpense, scrap.ScrapCost, 0m, company.FunctionalCurrency, 1m,
+                            wo.CostCentreId, "Recognise production scrap", ProjectId: wo.ProjectId),
+                        new GlLineRequest(wip, 0m, scrap.ScrapCost, company.FunctionalCurrency, 1m,
+                            wo.CostCentreId, "Remove scrapped production cost from WIP", ProjectId: wo.ProjectId)
+                    }, token);
+                scrap.Status = "Posted";
+                scrap.PostedBy = postedBy;
+                scrap.PostedAt = DateTime.UtcNow;
+                scrap.JournalEntryId = journal.Id;
+                wo.TotalScrapQuantity += scrap.Quantity;
+                wo.TotalScrapCost += scrap.ScrapCost;
+                await _db.SaveChangesAsync(token);
+                return scrap;
+            }, ct);
+        }
+
+        public async Task<ManufacturingReworkRecord> PrepareReworkAsync(Guid companyId, Guid workOrderId,
+            Guid operationId, decimal quantity, decimal reworkCost, string reason, Guid preparedBy,
+            CancellationToken ct = default)
+        {
+            if (quantity <= 0m || reworkCost < 0m || string.IsNullOrWhiteSpace(reason) || preparedBy == Guid.Empty)
+                throw new InvalidOperationException("Rework preparation requires a positive quantity, non-negative cost, reason and preparer.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + workOrderId.ToString("N"), token);
+                var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
+                    x.Id == workOrderId && x.CompanyId == companyId && x.Status == WorkOrderStatus.InProgress, token)
+                    ?? throw new InvalidOperationException("Rework can only be prepared for an in-progress work order.");
+                var operation = await _db.WorkOrderRoutingOperations.FirstOrDefaultAsync(x =>
+                    x.Id == operationId && x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.Status == "Completed", token)
+                    ?? throw new InvalidOperationException("Rework must refer to a completed operation in this work order.");
+                var inspection = await _db.ManufacturingInspections.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.OperationId == operationId &&
+                    x.InspectionType == "InProcess")
+                    .OrderByDescending(x => x.InspectionDate).FirstOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("An in-process inspection is required before rework can be prepared.");
+                var reservedRework = await _db.ManufacturingReworkRecords.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.OperationId == operationId &&
+                    x.Status != "Rejected").SumAsync(x => x.Quantity, token);
+                if (reservedRework + quantity > inspection.ReworkQuantity)
+                    throw new InvalidOperationException("Prepared rework quantity exceeds the inspected rework quantity.");
+                var record = new ManufacturingReworkRecord
+                {
+                    CompanyId = companyId, WorkOrderId = workOrderId, OperationId = operation.Id,
+                    Quantity = quantity, ReworkCost = reworkCost, Reason = reason.Trim(),
+                    Status = "Draft", PreparedBy = preparedBy
+                };
+                _db.ManufacturingReworkRecords.Add(record);
+                await _db.SaveChangesAsync(token);
+                return record;
+            }, ct);
+        }
+
+        public async Task<ManufacturingReworkRecord> ApproveReworkAsync(Guid companyId, Guid reworkId,
+            Guid approvedBy, CancellationToken ct = default)
+        {
+            if (approvedBy == Guid.Empty) throw new InvalidOperationException("A rework approver is required.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                var record = await _db.ManufacturingReworkRecords.FirstOrDefaultAsync(x =>
+                    x.Id == reworkId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Rework record not found.");
+                await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + record.WorkOrderId.ToString("N"), token);
+                if (record.Status != "Draft" || record.PreparedBy == approvedBy)
+                    throw new InvalidOperationException("Only draft rework may be approved by a user other than its preparer.");
+                record.Status = "Approved";
+                record.ApprovedBy = approvedBy;
+                await _db.SaveChangesAsync(token);
+                return record;
+            }, ct);
+        }
+
+        public async Task<ManufacturingReworkRecord> PostReworkAsync(Guid companyId, Guid reworkId,
+            Guid postedBy, DateTime postingDate, CancellationToken ct = default)
+        {
+            if (postedBy == Guid.Empty || postingDate == default)
+                throw new InvalidOperationException("A posting user and accounting date are required.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                var record = await _db.ManufacturingReworkRecords.FirstOrDefaultAsync(x =>
+                    x.Id == reworkId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Rework record not found.");
+                await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + record.WorkOrderId.ToString("N"), token);
+                if (record.Status != "Approved" || record.PreparedBy == postedBy || record.ApprovedBy == postedBy)
+                    throw new InvalidOperationException("Approved rework must be posted by a third, independent user.");
+                var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
+                    x.Id == record.WorkOrderId && x.CompanyId == companyId && x.Status == WorkOrderStatus.InProgress, token)
+                    ?? throw new InvalidOperationException("Rework can only be posted while its work order is in progress.");
+                var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
+                    ?? throw new InvalidOperationException("Company not found.");
+                var wip = await ResolveConfiguredAccountAsync(companyId, "inventory.accounting.wipAccountId",
+                    GlAccountType.Asset, "work-in-progress asset", token);
+                var absorption = await ResolveConfiguredAccountAsync(companyId,
+                    "manufacturing.accounting.reworkAbsorptionAccountId", GlAccountType.Expense, "manufacturing rework absorption", token);
+                var journal = await _gl.PostAsync(companyId, postingDate, JournalSource.Manufacturing,
+                    "Manufacturing rework " + wo.WoNo, "MFG-REWORK-" + record.Id.ToString("N"),
+                    new[]
+                    {
+                        new GlLineRequest(wip, record.ReworkCost, 0m, company.FunctionalCurrency, 1m,
+                            wo.CostCentreId, "Capitalise approved rework into WIP", ProjectId: wo.ProjectId),
+                        new GlLineRequest(absorption, 0m, record.ReworkCost, company.FunctionalCurrency, 1m,
+                            wo.CostCentreId, "Apply rework absorption to WIP", ProjectId: wo.ProjectId)
+                    }, token);
+                record.Status = "Posted";
+                record.PostedBy = postedBy;
+                record.PostedAt = DateTime.UtcNow;
+                record.JournalEntryId = journal.Id;
+                wo.TotalReworkCost += record.ReworkCost;
+                await _db.SaveChangesAsync(token);
+                return record;
+            }, ct);
+        }
+
         public async Task<decimal> CalculateStandardUnitCostAsync(Guid companyId, Guid bomHeaderId, CancellationToken ct = default)
         {
             var bom = await _db.BomHeaders.Include(b => b.Lines)
