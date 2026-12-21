@@ -64,6 +64,7 @@ public sealed class AddInventoryCountAndTraceability : Migration
                 InventoryLotBalanceId = table.Column<Guid>(type: "uuid", nullable: true),
                 ExpectedQuantity = table.Column<decimal>(type: "numeric(20,6)", nullable: false),
                 CountedQuantity = table.Column<decimal>(type: "numeric(20,6)", nullable: false),
+                IsCounted = table.Column<bool>(type: "boolean", nullable: false),
                 UnitCost = table.Column<decimal>(type: "numeric(20,6)", nullable: false),
                 AdjustmentMovementId = table.Column<Guid>(type: "uuid", nullable: true),
                 CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
