@@ -101,6 +101,18 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
             Assert.Equal(60m, prepared.Sum(x => x.AllocatedRevaluationSurplus));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.PostComponentCostAllocationAsync(companyId, batchId, preparerId));
+            var laterRevaluation = new AssetRevaluation
+            {
+                CompanyId = companyId, FixedAssetId = parentId,
+                RevaluationDate = new DateTime(2026, 12, 20),
+                NbvBeforeRevaluation = 800m, FairValue = 900m, SurplusAmount = 100m
+            };
+            ctx.AssetRevaluations.Add(laterRevaluation);
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PostComponentCostAllocationAsync(companyId, batchId, posterId));
+            ctx.AssetRevaluations.Remove(laterRevaluation);
+            await ctx.SaveChangesAsync();
             var posted = await service.PostComponentCostAllocationAsync(companyId, batchId, posterId);
             Assert.All(posted, x => Assert.Equal("Posted", x.Status));
             Assert.All(posted, x => Assert.Equal(posterId, x.PostedBy));
