@@ -119,8 +119,16 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
 
         await using var ctx = db.NewContext(companyId, tenantId: tenantId);
         var service = new ProjectService(ctx);
-        await service.SubmitTimesheetAsync(companyId, employeeId, projectId, taskId,
+        var submitted = await service.SubmitTimesheetAsync(companyId, employeeId, projectId, taskId,
             new DateTime(2026, 12, 15), 3m, "Within task allowance", 20m);
+        var taskForBudgetChange = await ctx.ProjectTasks.SingleAsync(x => x.Id == taskId);
+        taskForBudgetChange.BudgetedHours = 2m;
+        await ctx.SaveChangesAsync();
+        var reducedBudgetApproval = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ApproveTimesheetAsync(companyId, submitted.Id, Guid.NewGuid()));
+        Assert.Contains("reduced below submitted timesheet commitments", reducedBudgetApproval.Message);
+        taskForBudgetChange.BudgetedHours = 4m;
+        await ctx.SaveChangesAsync();
         var overBudget = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.SubmitTimesheetAsync(companyId, employeeId, projectId, taskId,
                 new DateTime(2026, 12, 16), 2m, "Exceeds task allowance", 20m));
