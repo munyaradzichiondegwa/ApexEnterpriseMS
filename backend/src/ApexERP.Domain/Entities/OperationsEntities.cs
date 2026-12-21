@@ -242,6 +242,8 @@ namespace ApexERP.Domain.Entities
         public Guid PreparedBy { get; set; }
         public Guid? ApprovedBy { get; set; }
         public DateTime? ApprovedAt { get; set; }
+        public Guid? CompletedBy { get; set; }
+        public DateTime? CompletedAt { get; set; }
         public string? Notes { get; set; }
     }
 
