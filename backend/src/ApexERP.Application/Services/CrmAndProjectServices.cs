@@ -272,6 +272,39 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
+        public async Task<ProjectResourcePlan> CompleteResourcePlanAsync(Guid companyId, Guid planId,
+            decimal actualQuantity, decimal actualCost, Guid completedBy, CancellationToken ct = default)
+        {
+            if (actualQuantity < 0m || actualCost < 0m || completedBy == Guid.Empty)
+                throw new InvalidOperationException("Actual resource quantity and cost must be non-negative, with a completing user.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                var plan = await _db.ProjectResourcePlans.FirstOrDefaultAsync(x =>
+                    x.Id == planId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project resource plan not found.");
+                await _db.AcquireTransactionLockAsync("project-resource-plan:" + companyId.ToString("N") + ":" + plan.ProjectId.ToString("N"), token);
+                if (plan.Status != "Approved" || plan.ApprovedBy == completedBy)
+                    throw new InvalidOperationException("Only an approved resource plan may be completed by a user other than its approver.");
+                if (actualQuantity > plan.PlannedQuantity)
+                    throw new InvalidOperationException("Actual resource quantity exceeds the approved plan; replan and reapprove the overrun before completion.");
+                var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                    x.Id == plan.ProjectId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project not found.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                    throw new InvalidOperationException("A resource plan cannot be completed after project closure.");
+                var postedCosts = await _db.ProjectCostJournals.Where(x =>
+                    x.CompanyId == companyId && x.ProjectId == project.Id && x.Status == "Posted")
+                    .SumAsync(x => x.Amount, token);
+                if (project.Budget > 0m && postedCosts + actualCost > project.Budget)
+                    throw new InvalidOperationException("Actual resource cost would exceed the remaining project budget.");
+                plan.ActualQuantity = actualQuantity;
+                plan.ActualCost = actualCost;
+                plan.Status = "Completed";
+                await _db.SaveChangesAsync(token);
+                return plan;
+            }, ct);
+        }
+
         public async Task<ProjectMilestone> CreateMilestoneAsync(Guid companyId, Guid projectId,
             string name, string? description, DateTime dueDate, decimal amount, string currency,
             decimal exchangeRate, Guid revenueAccountId, Guid arControlAccountId,
