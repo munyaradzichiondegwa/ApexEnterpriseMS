@@ -147,6 +147,10 @@ namespace ApexERP.Application.Services
                     foreach (var asset in group)
                     {
                         await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{asset.Id:N}", token);
+                        var latestAssetEventDate = await GetLatestAssetEventDateAsync(
+                            companyId, asset.Id, asset.AcquisitionDate, token);
+                        if (periodDate.Date < latestAssetEventDate.Date)
+                            throw new InvalidOperationException($"Depreciation for asset {asset.AssetNo} cannot be backdated before its latest depreciation, revaluation or impairment event.");
                         var amount = CalculateMonthlyDepreciation(asset);
                         if (amount <= 0m) continue;
                         asset.AccumulatedDepreciation += amount;
@@ -213,14 +217,8 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("An asset with active components cannot be disposed; dispose or transfer every component through its controlled lifecycle first.");
                 if (disposalDate.Date < asset.AcquisitionDate.Date)
                     throw new InvalidOperationException("The disposal date cannot precede the acquisition date.");
-                var latestDepreciationDate = await _db.DepreciationEntries.Where(x =>
-                    x.CompanyId == companyId && x.FixedAssetId == assetId)
-                    .Select(x => (DateTime?)x.PeriodDate).MaxAsync(token);
-                var latestRevaluationDate = await _db.AssetRevaluations.Where(x =>
-                    x.CompanyId == companyId && x.FixedAssetId == assetId)
-                    .Select(x => (DateTime?)x.RevaluationDate).MaxAsync(token);
-                var latestAssetEventDate = new[] { latestDepreciationDate, latestRevaluationDate }
-                    .Where(x => x.HasValue).Select(x => x!.Value).DefaultIfEmpty(asset.AcquisitionDate).Max();
+                var latestAssetEventDate = await GetLatestAssetEventDateAsync(
+                    companyId, assetId, asset.AcquisitionDate, token);
                 if (disposalDate.Date < latestAssetEventDate.Date)
                     throw new InvalidOperationException("The disposal date cannot precede the asset's latest depreciation or revaluation event.");
 
@@ -372,6 +370,23 @@ namespace ApexERP.Application.Services
                 await _db.SaveChangesAsync(token);
                 return revaluation;
             }, ct);
+        }
+
+        private async Task<DateTime> GetLatestAssetEventDateAsync(
+            Guid companyId, Guid assetId, DateTime acquisitionDate, CancellationToken ct)
+        {
+            var latestDepreciationDate = await _db.DepreciationEntries.Where(x =>
+                x.CompanyId == companyId && x.FixedAssetId == assetId)
+                .Select(x => (DateTime?)x.PeriodDate).MaxAsync(ct);
+            var latestRevaluationDate = await _db.AssetRevaluations.Where(x =>
+                x.CompanyId == companyId && x.FixedAssetId == assetId)
+                .Select(x => (DateTime?)x.RevaluationDate).MaxAsync(ct);
+            var latestImpairmentDate = await _db.ImpairmentAssessments.Where(x =>
+                x.CompanyId == companyId && x.FixedAssetId == assetId && x.Status == "Posted")
+                .Select(x => (DateTime?)x.AssessmentDate).MaxAsync(ct);
+            return new[] { latestDepreciationDate, latestRevaluationDate, latestImpairmentDate }
+                .Where(x => x.HasValue).Select(x => x!.Value)
+                .DefaultIfEmpty(acquisitionDate).Max();
         }
 
     }
