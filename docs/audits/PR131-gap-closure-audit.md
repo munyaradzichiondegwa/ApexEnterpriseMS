@@ -57,3 +57,7 @@ No test result is inferred from code presence. Backend/PostgreSQL, frontend type
 - Fixed-asset depreciation rejects malformed carrying-value inputs and unsupported methods, and excludes assets not yet acquired as of the depreciation run date. PostgreSQL acceptance includes a future-dated asset that must remain unchanged.
 - Asset registration independently validates all three category ledger mappings, so service callers cannot bypass the API's account-type/company checks.
 - These additions remain unverified until the complete suite runs against the final head. Remaining inventory, manufacturing, procurement, asset and project capabilities listed above are not closed.
+
+- Project task due dates are now bounded by both project start and end dates; a PostgreSQL case rejects a task scheduled beyond project end without persisting it.
+- Purchase-order approval now revalidates linked project status and grant identity/active status, closing the gap between PO creation and approval. PostgreSQL acceptance proves a PO cannot be approved after its project is closed.
+- These controls strengthen the existing source lifecycle but do not implement the still-missing inventory count/traceability, production routing/quality, procurement returns/reversals, asset components/impairment or project billing/resource/closeout workflows.
