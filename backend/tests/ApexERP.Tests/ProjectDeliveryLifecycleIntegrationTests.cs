@@ -141,7 +141,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-DELIVERY",
                 Name = "Project delivery lifecycle", ManagerId = managerId,
                 StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31),
-                Budget = 1000m, Status = ProjectStatus.Active
+                Budget = 300m, Status = ProjectStatus.Active
             });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = debitAccountId, CompanyId = companyId, Code = "6200", Name = "Project labour cost", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
