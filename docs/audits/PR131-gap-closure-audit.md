@@ -61,3 +61,5 @@ No test result is inferred from code presence. Backend/PostgreSQL, frontend type
 - Project task due dates are now bounded by both project start and end dates; a PostgreSQL case rejects a task scheduled beyond project end without persisting it.
 - Purchase-order approval now revalidates linked project status and grant identity/active status, closing the gap between PO creation and approval. PostgreSQL acceptance proves a PO cannot be approved after its project is closed.
 - These controls strengthen the existing source lifecycle but do not implement the still-missing inventory count/traceability, production routing/quality, procurement returns/reversals, asset components/impairment or project billing/resource/closeout workflows.
+
+- Goods receipt now requires exact project-to-PO grant attribution (including the null case) and revalidates that the grant remains active at receipt. This prevents a PO carrying an unrelated grant from being received against a project whose grant was removed or changed after approval.
