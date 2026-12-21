@@ -77,6 +77,36 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Closed_projects_reject_task_creation_and_completion_changes()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var taskId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Closed project tenant" });
+            seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Closed project company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Manager" });
+            seed.Users.Add(new User { Id = managerId, CompanyId = companyId, Email = "closed-manager@example.test", PasswordHash = "test-hash", RoleId = roleId, FirstName = "Project", LastName = "Manager" });
+            seed.Projects.Add(new Project { Id = projectId, CompanyId = companyId, ProjectNo = "CLOSED-1", Name = "Closed project", ManagerId = managerId, StartDate = new DateTime(2026, 1, 1), Status = ProjectStatus.Completed });
+            seed.ProjectTasks.Add(new ProjectTask { Id = taskId, CompanyId = companyId, ProjectId = projectId, Name = "Existing task" });
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var service = new ProjectService(ctx);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateTaskAsync(companyId, projectId, "New task", null, null, 1m, null));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SetTaskCompletionAsync(companyId, projectId, taskId, true));
+        Assert.False((await ctx.ProjectTasks.SingleAsync(x => x.Id == taskId)).IsComplete);
+        Assert.Single(await ctx.ProjectTasks.ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task Project_timesheets_require_independent_approval_and_feed_budget_to_actual_cost()
     {
         await using var db = await TestDb.CreateAsync();
