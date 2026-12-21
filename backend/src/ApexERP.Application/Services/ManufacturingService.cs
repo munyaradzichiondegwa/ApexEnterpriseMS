@@ -659,6 +659,8 @@ namespace ApexERP.Application.Services
                 decimal unitCost;
                 if (wo.RequiresRouting)
                 {
+                    if (!completedBy.HasValue || completedBy.Value == Guid.Empty)
+                        throw new InvalidOperationException("Routed production completion requires an authenticated completing user for variance attestation.");
                     var operations = await _db.WorkOrderRoutingOperations.Where(x =>
                         x.CompanyId == companyId && x.WorkOrderId == wo.Id).OrderBy(x => x.Sequence).ToListAsync(token);
                     if (operations.Count == 0 || operations.Any(x => x.Status != "Completed"))
