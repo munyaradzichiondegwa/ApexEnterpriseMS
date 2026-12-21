@@ -12,6 +12,10 @@ public sealed class AddSupplierReturnsAndGrnReversals : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.AddColumn<Guid>(name: "InventoryMovementId", table: "GoodsReceiptLines", type: "uuid", nullable: true);
+        migrationBuilder.AddColumn<string>(name: "LotNumber", table: "GoodsReceiptLines", type: "text", nullable: true);
+        migrationBuilder.AddColumn<string>(name: "SerialNumber", table: "GoodsReceiptLines", type: "text", nullable: true);
+        migrationBuilder.AddColumn<DateTime>(name: "ExpiryDate", table: "GoodsReceiptLines", type: "timestamp with time zone", nullable: true);
         migrationBuilder.CreateTable(
             name: "SupplierReturns",
             columns: table => new
@@ -65,5 +69,9 @@ public sealed class AddSupplierReturnsAndGrnReversals : Migration
     {
         migrationBuilder.DropTable(name: "SupplierReturnLines");
         migrationBuilder.DropTable(name: "SupplierReturns");
+        migrationBuilder.DropColumn(name: "InventoryMovementId", table: "GoodsReceiptLines");
+        migrationBuilder.DropColumn(name: "LotNumber", table: "GoodsReceiptLines");
+        migrationBuilder.DropColumn(name: "SerialNumber", table: "GoodsReceiptLines");
+        migrationBuilder.DropColumn(name: "ExpiryDate", table: "GoodsReceiptLines");
     }
 }
