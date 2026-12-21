@@ -404,7 +404,7 @@ namespace ApexERP.Application.Services
                 var lots = await _db.InventoryLotBalances.Where(x =>
                     x.CompanyId == companyId && itemIds.Contains(x.InventoryItemId) &&
                     (!warehouseId.HasValue || x.WarehouseId == warehouseId) &&
-                    x.QuantityOnHand > 0m).ToListAsync(token);
+                    (x.QuantityOnHand > 0m || x.SerialNumber != null)).ToListAsync(token);
 
                 foreach (var item in items)
                 {
@@ -527,7 +527,22 @@ namespace ApexERP.Application.Services
                             x.Id == line.InventoryLotBalanceId.Value && x.CompanyId == companyId &&
                             x.InventoryItemId == line.InventoryItemId, token)
                             ?? throw new InvalidOperationException("The counted lot no longer exists in this company.");
-                        lot.QuantityOnHand = line.CountedQuantity;
+                        if (variance > 0m && string.IsNullOrWhiteSpace(lot.SerialNumber))
+                        {
+                            _db.InventoryLotBalances.Add(new InventoryLotBalance
+                            {
+                                CompanyId = companyId, InventoryItemId = lot.InventoryItemId,
+                                WarehouseId = lot.WarehouseId, LotNumber = lot.LotNumber,
+                                ExpiryDate = lot.ExpiryDate, QuantityOnHand = variance,
+                                UnitCost = lot.UnitCost, SourceMovementId = movement.Id
+                            });
+                        }
+                        else
+                        {
+                            lot.QuantityOnHand = line.CountedQuantity;
+                            if (variance > 0m && !string.IsNullOrWhiteSpace(lot.SerialNumber))
+                                lot.SourceMovementId = movement.Id;
+                        }
                     }
                     line.AdjustmentMovementId = movement.Id;
                 }
