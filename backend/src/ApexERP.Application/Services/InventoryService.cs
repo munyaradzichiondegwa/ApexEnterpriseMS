@@ -108,7 +108,7 @@ namespace ApexERP.Application.Services
         public Task<InventoryMovement> IssueAsync(Guid companyId, Guid itemId, Guid? warehouseId,
             decimal quantity, DateTime date, MovementType type, string? reference,
             Guid? costCentreId = null, CancellationToken ct = default, Guid? projectId = null,
-            Guid? fundCentreId = null, Guid? grantId = null)
+            Guid? fundCentreId = null, Guid? grantId = null, Guid? salesOrderId = null)
         {
             if (quantity <= 0m || date == default)
                 throw new InvalidOperationException("A valid issue date and positive issue quantity are required.");
@@ -124,6 +124,35 @@ namespace ApexERP.Application.Services
                     .Select(x => (DateTime?)x.MovementDate).MaxAsync(token);
                 if (latestMovementDate.HasValue && date.Date < latestMovementDate.Value.Date)
                     throw new InvalidOperationException("An inventory issue cannot be backdated before the latest item movement; reconcile the valuation sequence before posting.");
+                if (type == MovementType.Sale)
+                {
+                    if (!salesOrderId.HasValue)
+                        throw new InvalidOperationException("A sale issue must be linked to its confirmed or invoiced sales order.");
+                    var salesOrder = await _db.SalesOrders.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                        x.Id == salesOrderId.Value && x.CompanyId == companyId &&
+                        (x.Status == SalesOrderStatus.Confirmed || x.Status == SalesOrderStatus.Invoiced), token)
+                        ?? throw new InvalidOperationException("The linked sales order must remain confirmed or invoiced in this company.");
+                    var expectedReference = $"SO-FULFILL-{salesOrder.Id:N}-{itemId:N}";
+                    if (!string.Equals(reference, expectedReference, StringComparison.Ordinal))
+                        throw new InvalidOperationException("The sale movement reference must identify the exact sales-order and item fulfilment.");
+                    var orderedQuantity = salesOrder.Lines.Where(x => x.InventoryItemId == itemId).Sum(x => x.Quantity);
+                    var previouslyIssued = await _db.InventoryMovements.Where(x =>
+                        x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                        x.MovementType == MovementType.Sale && x.Reference == expectedReference)
+                        .SumAsync(x => (decimal?)(-x.Quantity), token) ?? 0m;
+                    if (orderedQuantity <= 0m || previouslyIssued + quantity > orderedQuantity)
+                        throw new InvalidOperationException("The sale issue exceeds the remaining quantity reserved by its sales order.");
+                }
+                else
+                {
+                    var reservedQuantity = await (from line in _db.SalesOrderLines
+                        join order in _db.SalesOrders on line.SalesOrderId equals order.Id
+                        where order.CompanyId == companyId && line.InventoryItemId == itemId &&
+                            (order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.Invoiced)
+                        select (decimal?)line.Quantity).SumAsync(token) ?? 0m;
+                    if (item.QuantityOnHand - reservedQuantity < quantity)
+                        throw new InvalidOperationException($"The issue would consume stock reserved for confirmed sales orders. On hand {item.QuantityOnHand}, reserved {reservedQuantity}, requested {quantity}.");
+                }
                 if (warehouseId.HasValue && !await _db.Warehouses.AnyAsync(
                     w => w.Id == warehouseId.Value && w.CompanyId == companyId && w.IsActive, token))
                     throw new InvalidOperationException("The selected warehouse is not active in this company.");
