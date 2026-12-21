@@ -460,7 +460,7 @@ namespace ApexERP.Application.Services
                         ?? throw new InvalidOperationException("The source timesheet must be approved and belong to this project.");
                     var plan = await _db.ProjectResourcePlans.Where(x =>
                         x.CompanyId == companyId && x.ProjectId == projectId && x.EmployeeId == timesheet.EmployeeId &&
-                        x.Status == "Approved" && x.StartDate <= timesheet.Date &&
+                        (x.Status == "Approved" || x.Status == "Completed") && x.StartDate <= timesheet.Date &&
                         (!x.EndDate.HasValue || x.EndDate.Value >= timesheet.Date))
                         .OrderByDescending(x => x.StartDate).FirstOrDefaultAsync(token);
                     if (plan == null || Math.Abs(timesheet.Hours * plan.PlannedUnitCost - amount) > 0.01m)
@@ -649,9 +649,29 @@ namespace ApexERP.Application.Services
             var unbilledMilestones = await _db.ProjectMilestones.Where(x => x.CompanyId == companyId &&
                 x.ProjectId == projectId && x.Status != "Billed" && x.Status != "Cancelled")
                 .Select(x => x.Id).ToListAsync(ct);
-            var unreconciledCosts = await _db.ProjectCostJournals.Where(x => x.CompanyId == companyId &&
+            var unreconciledCostJournals = await _db.ProjectCostJournals.Where(x => x.CompanyId == companyId &&
                 x.ProjectId == projectId && (x.Status != "Posted" || !x.JournalEntryId.HasValue))
                 .Select(x => x.Id).ToListAsync(ct);
+            var postedSources = await _db.ProjectCostJournals.Where(x => x.CompanyId == companyId &&
+                x.ProjectId == projectId && x.Status == "Posted")
+                .Select(x => new { x.SourceType, x.SourceId }).ToListAsync(ct);
+            var postedTimesheetIds = postedSources.Where(x => x.SourceType == "Timesheet").Select(x => x.SourceId).ToHashSet();
+            var unjournaledTimesheets = await _db.Timesheets.Where(x => x.CompanyId == companyId &&
+                x.ProjectId == projectId && x.IsApproved && !postedTimesheetIds.Contains(x.Id))
+                .Select(x => x.Id).ToListAsync(ct);
+            var postedMovementIds = postedSources.Where(x => x.SourceType == "InventoryMovement").Select(x => x.SourceId).ToHashSet();
+            var unjournaledMovements = await _db.InventoryMovements.Where(x => x.CompanyId == companyId &&
+                x.ProjectId == projectId && x.Quantity < 0m && !postedMovementIds.Contains(x.Id))
+                .Select(x => x.Id).ToListAsync(ct);
+            var projectPurchaseOrderIds = await _db.PurchaseOrders.Where(x =>
+                x.CompanyId == companyId && x.ProjectId == projectId).Select(x => x.Id).ToListAsync(ct);
+            var postedInvoiceIds = postedSources.Where(x => x.SourceType == "ApInvoice").Select(x => x.SourceId).ToHashSet();
+            var unjournaledInvoices = await _db.ApInvoices.Where(x => x.CompanyId == companyId &&
+                x.PurchaseOrderId.HasValue && projectPurchaseOrderIds.Contains(x.PurchaseOrderId.Value) &&
+                x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled && !postedInvoiceIds.Contains(x.Id))
+                .Select(x => x.Id).ToListAsync(ct);
+            var unreconciledCosts = unreconciledCostJournals.Concat(unjournaledTimesheets)
+                .Concat(unjournaledMovements).Concat(unjournaledInvoices).Distinct().ToList();
             var totalActualCost = await _db.ProjectCostJournals.Where(x => x.CompanyId == companyId &&
                 x.ProjectId == projectId && x.Status == "Posted").SumAsync(x => x.Amount, ct);
             var totalBilled = await _db.ProjectMilestones.Where(x => x.CompanyId == companyId &&
@@ -663,8 +683,11 @@ namespace ApexERP.Application.Services
                 ProjectId = projectId, GeneratedAt = DateTime.UtcNow,
                 OpenTasks = openTasks, UnapprovedTimesheets = unapprovedTimesheets,
                 OpenResourcePlans = openPlans, UnbilledMilestones = unbilledMilestones,
-                UnreconciledCostJournals = unreconciledCosts, TotalActualCost = totalActualCost,
-                TotalBilled = totalBilled, BlockerCount = blockerCount
+                UnreconciledCostJournals = unreconciledCostJournals,
+                UnjournaledTimesheets = unjournaledTimesheets,
+                UnjournaledInventoryMovements = unjournaledMovements,
+                UnjournaledApInvoices = unjournaledInvoices,
+                TotalActualCost = totalActualCost, TotalBilled = totalBilled, BlockerCount = blockerCount
             };
             return (openTasks.Count, unapprovedTimesheets.Count, openPlans.Count, unbilledMilestones.Count,
                 unreconciledCosts.Count, blockerCount, totalActualCost, totalBilled,
