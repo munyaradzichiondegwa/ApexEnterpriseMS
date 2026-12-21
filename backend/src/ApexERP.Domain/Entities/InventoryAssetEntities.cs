@@ -59,6 +59,10 @@ namespace ApexERP.Domain.Entities
         public decimal UnitCost { get; set; }
         public string? Reference { get; set; }
         public Guid? JournalEntryId { get; set; }
+        public Guid? CostCentreId { get; set; }
+        public Guid? ProjectId { get; set; }
+        public Guid? FundCentreId { get; set; }
+        public Guid? GrantId { get; set; }
     }
 
     public class AssetCategory : TenantEntity
