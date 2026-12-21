@@ -207,6 +207,33 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
             (await verify.SalesOrders.SingleAsync(x => x.Id == secondOrderId)).Status);
         Assert.Equal(5m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
         Assert.Equal(2, await verify.SalesOrders.CountAsync(x => x.CompanyId == companyId));
+
+        await using var reservationContext = db.NewContext(companyId, userId, tenantId);
+        var reservationAudit = new AuditService(reservationContext);
+        var reservationGl = new GlPostingService(reservationContext, reservationAudit, new JournalControlOptions());
+        var inventoryController = new InventoryController(reservationContext,
+            new InventoryService(reservationContext, reservationGl))
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                    {
+                        new Claim("sub", userId.ToString()),
+                        new Claim("company_id", companyId.ToString()),
+                        new Claim("tenant_id", tenantId.ToString()),
+                        new Claim("role", "Administrator")
+                    }, "inventory-reservation-test"))
+                }
+            }
+        };
+        var reservationResponse = Assert.IsType<OkObjectResult>(
+            await inventoryController.GetReservations(CancellationToken.None));
+        var reservation = ((System.Collections.IEnumerable)reservationResponse.Value!)
+            .Cast<object>().Single();
+        Assert.Equal(4m, reservation.GetType().GetProperty("ReservedQuantity")!.GetValue(reservation));
+        Assert.Equal(1m, reservation.GetType().GetProperty("AvailableQuantity")!.GetValue(reservation));
     }
 
     [PostgresFact]
