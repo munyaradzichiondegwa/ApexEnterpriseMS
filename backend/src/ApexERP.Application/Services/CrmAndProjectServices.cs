@@ -523,6 +523,48 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Project not found.");
                 if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
                     throw new InvalidOperationException("Project costs cannot be posted after project closure.");
+                if (record.SourceType == "InventoryMovement")
+                {
+                    var source = await _db.InventoryMovements.FirstOrDefaultAsync(x =>
+                        x.Id == record.SourceId && x.CompanyId == companyId && x.ProjectId == project.Id &&
+                        x.Quantity < 0m, token);
+                    if (source == null || Math.Abs(Math.Abs(source.Quantity * source.UnitCost) - record.Amount) > 0.01m)
+                        throw new InvalidOperationException("The project inventory source changed after cost-journal preparation.");
+                }
+                else if (record.SourceType == "ApInvoice")
+                {
+                    var source = await _db.ApInvoices.FirstOrDefaultAsync(x =>
+                        x.Id == record.SourceId && x.CompanyId == companyId &&
+                        x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled, token);
+                    var linkedPo = source?.PurchaseOrderId.HasValue == true
+                        ? await _db.PurchaseOrders.FirstOrDefaultAsync(x => x.Id == source.PurchaseOrderId.Value &&
+                            x.CompanyId == companyId && x.ProjectId == project.Id, token)
+                        : null;
+                    if (source == null || linkedPo == null || Math.Abs(source.Total - record.Amount) > 0.01m)
+                        throw new InvalidOperationException("The project AP invoice source changed after cost-journal preparation.");
+                }
+                else if (record.SourceType == "Timesheet")
+                {
+                    var timesheet = await _db.Timesheets.FirstOrDefaultAsync(x =>
+                        x.Id == record.SourceId && x.CompanyId == companyId && x.ProjectId == project.Id && x.IsApproved, token)
+                        ?? throw new InvalidOperationException("The project timesheet source is no longer approved.");
+                    var ratePlan = await _db.ProjectResourcePlans.Where(x =>
+                        x.CompanyId == companyId && x.ProjectId == project.Id && x.EmployeeId == timesheet.EmployeeId &&
+                        (x.Status == "Approved" || x.Status == "Completed") && x.StartDate <= timesheet.Date &&
+                        (!x.EndDate.HasValue || x.EndDate.Value >= timesheet.Date))
+                        .OrderByDescending(x => x.StartDate).FirstOrDefaultAsync(token);
+                    if (ratePlan == null || Math.Abs(timesheet.Hours * ratePlan.PlannedUnitCost - record.Amount) > 0.01m)
+                        throw new InvalidOperationException("The project timesheet cost rate changed after cost-journal preparation.");
+                }
+                else if (record.SourceType == "ResourcePlan")
+                {
+                    var plan = await _db.ProjectResourcePlans.FirstOrDefaultAsync(x =>
+                        x.Id == record.SourceId && x.CompanyId == companyId && x.ProjectId == project.Id &&
+                        x.Status == "Completed", token);
+                    if (plan == null || Math.Abs(plan.ActualCost - record.Amount) > 0.01m)
+                        throw new InvalidOperationException("The project resource-plan actual cost changed after cost-journal preparation.");
+                }
+
                 var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
                     ?? throw new InvalidOperationException("Company not found.");
                 var journal = await _gl.PostAsync(companyId, record.CostDate, JournalSource.Manual,
