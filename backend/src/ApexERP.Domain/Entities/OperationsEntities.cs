@@ -285,6 +285,7 @@ namespace ApexERP.Domain.Entities
         public decimal ReworkCost { get; set; }
         public decimal TotalVariance { get; set; }
         public Guid? JournalEntryId { get; set; }
+        public Guid? PostedBy { get; set; }
         public string Status { get; set; } = "Posted";
         public DateTime PostedAt { get; set; }
     }
