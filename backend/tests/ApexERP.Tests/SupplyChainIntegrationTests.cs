@@ -271,6 +271,66 @@ public sealed class SupplyChainIntegrationTests
         Assert.Equal(2, await verify.InventoryMovements.CountAsync(x => x.CompanyId == companyId));
     }
 
+
+    [PostgresFact]
+    public async Task AVCO_supplier_return_posts_GRNI_price_variance_and_reconciles_to_original_GRN_value()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId, ValuationMethod.AVCO);
+        var firstPo = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 10m);
+        GoodsReceipt firstReceipt;
+        SupplierReturn supplierReturn;
+
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var service = CreateSupplyChainService(ctx);
+            firstReceipt = await service.ReceiveGoodsAsync(companyId, firstPo.Id,
+                new DateTime(2026, 11, 28), null,
+                new[] { new GrnLineRequest(firstPo.Lines.Single().Id, seeded.ItemId, 10m, 5m) });
+
+            var secondPo = await service.CreatePurchaseOrderAsync(companyId, seeded.VendorId,
+                new DateTime(2026, 11, 27), null,
+                new[] { new PoLineRequest(seeded.ItemId, 10m, 7m) });
+            secondPo = await service.ApproveAsync(companyId, secondPo.Id, Guid.NewGuid());
+            await service.ReceiveGoodsAsync(companyId, secondPo.Id, new DateTime(2026, 11, 29), null,
+                new[] { new GrnLineRequest(secondPo.Lines.Single().Id, seeded.ItemId, 10m, 7m) });
+
+            var item = await ctx.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId);
+            Assert.Equal(20m, item.QuantityOnHand);
+            Assert.Equal(6m, item.AverageCost);
+
+            supplierReturn = await service.CreateSupplierReturnAsync(companyId, firstReceipt.Id,
+                new DateTime(2026, 11, 30), "Return at original receipt price", new[]
+                {
+                    new SupplierReturnLineRequest(firstReceipt.Lines.Single().Id, 3m)
+                }, Guid.NewGuid());
+            supplierReturn = await service.PostSupplierReturnAsync(companyId, supplierReturn.Id, Guid.NewGuid());
+
+            var reconciliation = await service.GetProcurementLifecycleReconciliationAsync(companyId, firstPo.Id);
+            Assert.True(reconciliation.Reconciled, string.Join(" | ", reconciliation.Exceptions));
+            Assert.Equal(35m, reconciliation.GoodsReceivedAmount);
+            Assert.Equal(35m, reconciliation.InventoryReceiptJournalAmount);
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var persistedItem = await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId);
+        Assert.Equal(17m, persistedItem.QuantityOnHand);
+        Assert.Equal(6m, persistedItem.AverageCost);
+        var returnLine = await verify.SupplierReturnLines.SingleAsync(x => x.SupplierReturnId == supplierReturn.Id);
+        Assert.True(returnLine.PriceVarianceJournalEntryId.HasValue);
+        var movement = await verify.InventoryMovements.SingleAsync(x => x.Id == returnLine.InventoryMovementId);
+        Assert.Equal(-3m, movement.Quantity);
+        Assert.Equal(6m, movement.UnitCost);
+        var varianceJournal = await verify.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == returnLine.PriceVarianceJournalEntryId.Value);
+        Assert.Equal(JournalStatus.Posted, varianceJournal.Status);
+        Assert.Equal(3m, varianceJournal.Lines.Sum(x => x.Debit));
+        Assert.Equal(3m, varianceJournal.Lines.Sum(x => x.Credit));
+        Assert.Contains(varianceJournal.Lines, x => x.Narrative.Contains("Unfavourable AVCO supplier-return"));
+    }
+
     [PostgresFact]
     public async Task Full_GRN_reversal_returns_all_unbilled_lines_and_reopens_the_PO_for_receipt()
     {
@@ -304,7 +364,7 @@ public sealed class SupplyChainIntegrationTests
     }
 
     private static async Task<(Guid TenantId, Guid VendorId, Guid ItemId, Guid OtherItemId)> SeedCompanyAsync(
-        TestDb db, Guid companyId)
+        TestDb db, Guid companyId, ValuationMethod valuationMethod = ValuationMethod.FIFO)
     {
         var tenantId = Guid.NewGuid();
         var vendorId = Guid.NewGuid();
@@ -313,6 +373,7 @@ public sealed class SupplyChainIntegrationTests
         var assetAccountId = Guid.NewGuid();
         var cogsAccountId = Guid.NewGuid();
         var grniAccountId = Guid.NewGuid();
+        var ppvAccountId = Guid.NewGuid();
 
         await using var seed = db.NewContext(companyId, tenantId: tenantId);
         seed.CustomerOrganisations.Add(new CustomerOrganisation
@@ -345,18 +406,22 @@ public sealed class SupplyChainIntegrationTests
             {
                 Id = grniAccountId, CompanyId = companyId,
                 Code = "2190", Name = "Goods Received Not Invoiced", Type = GlAccountType.Liability, Currency = "USD"
+            },
+            new GlAccount
+            {
+                Id = ppvAccountId, CompanyId = companyId,
+                Code = "5105", Name = "Purchase price variance", Type = GlAccountType.Expense, Currency = "USD"
             });
-        seed.CompanySettings.Add(new CompanySetting
-        {
-            CompanyId = companyId, Key = "inventory.accounting.grniAccountId", Value = grniAccountId.ToString()
-        });
+        seed.CompanySettings.AddRange(
+            new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.grniAccountId", Value = grniAccountId.ToString() },
+            new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.purchasePriceVarianceAccountId", Value = ppvAccountId.ToString() });
         seed.InventoryItems.AddRange(
             new InventoryItem
             {
                 Id = itemId, CompanyId = companyId,
                 Sku = "GRN-001", Name = "Primary item", UnitOfMeasure = "EA",
                 AssetAccountId = assetAccountId, CogsAccountId = cogsAccountId,
-                ValuationMethod = ValuationMethod.FIFO, QuantityOnHand = 0m
+                ValuationMethod = valuationMethod, QuantityOnHand = 0m
             },
             new InventoryItem
             {
