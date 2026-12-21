@@ -87,13 +87,13 @@ namespace ApexERP.Application.Services
 
                 // A retry after a successful conversion is idempotent: return the same invoice
                 // rather than reporting a misleading failure or creating a duplicate receivable.
-                if (order.Status == SalesOrderStatus.Invoiced && order.ArInvoiceId.HasValue)
+                if (order.ArInvoiceId.HasValue)
                     return await _db.ArInvoices.FirstOrDefaultAsync(i =>
                         i.Id == order.ArInvoiceId.Value && i.CompanyId == companyId, token)
-                        ?? throw new InvalidOperationException("The sales order is marked invoiced but its linked AR invoice is missing.");
+                        ?? throw new InvalidOperationException("The sales order has a linked AR invoice identifier but the invoice is missing.");
 
-                if (order.Status != SalesOrderStatus.Confirmed)
-                    throw new InvalidOperationException("Only confirmed sales orders can be invoiced.");
+                if (order.Status is not (SalesOrderStatus.Confirmed or SalesOrderStatus.Fulfilled))
+                    throw new InvalidOperationException("Only confirmed or fulfilled sales orders can be invoiced.");
 
                 var customer = await _db.Customers.FirstOrDefaultAsync(c =>
                     c.Id == order.CustomerId && c.CompanyId == companyId && c.IsActive, token)
