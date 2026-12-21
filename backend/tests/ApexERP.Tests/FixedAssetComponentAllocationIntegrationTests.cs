@@ -14,9 +14,12 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
-        var categoryId = Guid.NewGuid();
-        var assetAccountId = Guid.NewGuid();
-        var accumulatedDepreciationAccountId = Guid.NewGuid();
+        var parentCategoryId = Guid.NewGuid();
+        var componentCategoryId = Guid.NewGuid();
+        var parentAssetAccountId = Guid.NewGuid();
+        var parentAccumulatedDepreciationAccountId = Guid.NewGuid();
+        var componentAssetAccountId = Guid.NewGuid();
+        var componentAccumulatedDepreciationAccountId = Guid.NewGuid();
         var expenseAccountId = Guid.NewGuid();
         var parentId = Guid.NewGuid();
         var componentOneId = Guid.NewGuid();
@@ -38,22 +41,19 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                 Status = PeriodStatus.Open
             });
             seed.GlAccounts.AddRange(
-                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "Fixed assets", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
-                new GlAccount { Id = accumulatedDepreciationAccountId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = parentAssetAccountId, CompanyId = companyId, Code = "1500", Name = "Parent asset cost", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = parentAccumulatedDepreciationAccountId, CompanyId = companyId, Code = "1590", Name = "Parent accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = componentAssetAccountId, CompanyId = companyId, Code = "1510", Name = "Component asset cost", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = componentAccumulatedDepreciationAccountId, CompanyId = companyId, Code = "1591", Name = "Component accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
-            seed.AssetCategories.Add(new AssetCategory
-            {
-                Id = categoryId, CompanyId = companyId, Name = "Plant and equipment",
-                AssetAccountId = assetAccountId,
-                AccumulatedDepreciationAccountId = accumulatedDepreciationAccountId,
-                DepreciationExpenseAccountId = expenseAccountId,
-                DefaultUsefulLifeMonths = 120
-            });
+            seed.AssetCategories.AddRange(
+                new AssetCategory { Id = parentCategoryId, CompanyId = companyId, Name = "Plant and equipment", AssetAccountId = parentAssetAccountId, AccumulatedDepreciationAccountId = parentAccumulatedDepreciationAccountId, DepreciationExpenseAccountId = expenseAccountId, DefaultUsefulLifeMonths = 120 },
+                new AssetCategory { Id = componentCategoryId, CompanyId = companyId, Name = "Plant components", AssetAccountId = componentAssetAccountId, AccumulatedDepreciationAccountId = componentAccumulatedDepreciationAccountId, DepreciationExpenseAccountId = expenseAccountId, DefaultUsefulLifeMonths = 60 });
             seed.FixedAssets.AddRange(
                 new FixedAsset
                 {
                     Id = parentId, CompanyId = companyId, AssetNo = "FA-PARENT",
-                    Name = "Production line", CategoryId = categoryId,
+                    Name = "Production line", CategoryId = parentCategoryId,
                     AcquisitionDate = new DateTime(2024, 1, 1), AcquisitionCost = 1000m,
                     AccumulatedDepreciation = 200m, CurrentNbv = 800m,
                     DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 120,
@@ -62,7 +62,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                 new FixedAsset
                 {
                     Id = componentOneId, CompanyId = companyId, AssetNo = "FA-COMP-1",
-                    Name = "Motor component", CategoryId = categoryId,
+                    Name = "Motor component", CategoryId = componentCategoryId,
                     AcquisitionDate = new DateTime(2024, 1, 1), AcquisitionCost = 0m,
                     CurrentNbv = 0m, DepreciationMethod = DepreciationMethod.StraightLine,
                     UsefulLifeMonths = 60, ParentAssetId = parentId, Status = AssetStatus.Active
@@ -70,7 +70,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                 new FixedAsset
                 {
                     Id = componentTwoId, CompanyId = companyId, AssetNo = "FA-COMP-2",
-                    Name = "Control component", CategoryId = categoryId,
+                    Name = "Control component", CategoryId = componentCategoryId,
                     AcquisitionDate = new DateTime(2024, 1, 1), AcquisitionCost = 0m,
                     CurrentNbv = 0m, DepreciationMethod = DepreciationMethod.StraightLine,
                     UsefulLifeMonths = 48, ParentAssetId = parentId, Status = AssetStatus.Active
