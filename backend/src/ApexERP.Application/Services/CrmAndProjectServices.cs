@@ -238,39 +238,59 @@ namespace ApexERP.Application.Services
                 return task;
             }, ct);
 
-        public async Task<Timesheet> SubmitTimesheetAsync(Guid companyId, Guid employeeId, Guid projectId, Guid? taskId,
+        public Task<Timesheet> SubmitTimesheetAsync(Guid companyId, Guid employeeId, Guid projectId, Guid? taskId,
             DateTime date, decimal hours, string? description, decimal? billRate = null, CancellationToken ct = default)
         {
             if (date == default || hours <= 0m || hours > 24m || (billRate.HasValue && billRate.Value < 0m))
                 throw new InvalidOperationException("A valid date, hours between 0 and 24, and a non-negative hourly cost rate are required.");
 
-            if (!await _db.Employees.AnyAsync(e => e.Id == employeeId && e.CompanyId == companyId && e.IsActive, ct))
-                throw new InvalidOperationException("The employee must be active and belong to this company.");
-            var project = await _db.Projects.FirstOrDefaultAsync(p => p.Id == projectId && p.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("The project does not belong to this company.");
-            if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active) ||
-                date.Date < project.StartDate.Date ||
-                (project.EndDate.HasValue && date.Date > project.EndDate.Value.Date))
-                throw new InvalidOperationException("The timesheet date must fall within an open project's dates.");
-            if (taskId.HasValue && !await _db.ProjectTasks.AnyAsync(t =>
-                t.Id == taskId.Value && t.ProjectId == projectId && t.CompanyId == companyId, ct))
-                throw new InvalidOperationException("The selected task does not belong to this project and company.");
-
-            var ts = new Timesheet
+            return _db.InTransactionAsync(async token =>
             {
-                CompanyId = companyId,
-                EmployeeId = employeeId,
-                ProjectId = projectId,
-                TaskId = taskId,
-                Date = date,
-                Hours = hours,
-                Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
-                BillRate = billRate,
-                IsApproved = false
-            };
-            _db.Timesheets.Add(ts);
-            await _db.SaveChangesAsync(ct);
-            return ts;
+                if (taskId.HasValue)
+                    await _db.AcquireTransactionLockAsync($"project:task-hours:{companyId:N}:{taskId.Value:N}", token);
+                if (!await _db.Employees.AnyAsync(e => e.Id == employeeId && e.CompanyId == companyId && e.IsActive, token))
+                    throw new InvalidOperationException("The employee must be active and belong to this company.");
+                var project = await _db.Projects.FirstOrDefaultAsync(p => p.Id == projectId && p.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The project does not belong to this company.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active) ||
+                    date.Date < project.StartDate.Date ||
+                    (project.EndDate.HasValue && date.Date > project.EndDate.Value.Date))
+                    throw new InvalidOperationException("The timesheet date must fall within an open project's dates.");
+                if (taskId.HasValue)
+                {
+                    var task = await _db.ProjectTasks.FirstOrDefaultAsync(t =>
+                        t.Id == taskId.Value && t.ProjectId == projectId && t.CompanyId == companyId, token)
+                        ?? throw new InvalidOperationException("The selected task does not belong to this project and company.");
+                    if (task.IsComplete)
+                        throw new InvalidOperationException("Timesheets cannot be submitted against a completed project task.");
+                    if (task.DueDate.HasValue && date.Date > task.DueDate.Value.Date)
+                        throw new InvalidOperationException("The timesheet date cannot be after the assigned task due date.");
+                    if (task.BudgetedHours > 0m)
+                    {
+                        var alreadyReserved = await _db.Timesheets.Where(t =>
+                            t.CompanyId == companyId && t.ProjectId == projectId && t.TaskId == taskId.Value)
+                            .SumAsync(t => (decimal?)t.Hours, token) ?? 0m;
+                        if (alreadyReserved + hours > task.BudgetedHours)
+                            throw new InvalidOperationException($"The timesheet would exceed the task's budgeted hours. Remaining: {task.BudgetedHours - alreadyReserved:0.######}.");
+                    }
+                }
+
+                var ts = new Timesheet
+                {
+                    CompanyId = companyId,
+                    EmployeeId = employeeId,
+                    ProjectId = projectId,
+                    TaskId = taskId,
+                    Date = date,
+                    Hours = hours,
+                    Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
+                    BillRate = billRate,
+                    IsApproved = false
+                };
+                _db.Timesheets.Add(ts);
+                await _db.SaveChangesAsync(token);
+                return ts;
+            }, ct);
         }
 
         public Task<Timesheet> ApproveTimesheetAsync(Guid companyId, Guid timesheetId, Guid approvedBy, CancellationToken ct = default)
@@ -285,6 +305,15 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The timesheet has already been approved.");
                 if (ts.CreatedBy.HasValue && ts.CreatedBy.Value == approvedBy)
                     throw new InvalidOperationException("The timesheet preparer cannot approve their own submission.");
+                if (ts.TaskId.HasValue)
+                {
+                    await _db.AcquireTransactionLockAsync($"project:task-hours:{companyId:N}:{ts.TaskId.Value:N}", token);
+                    var task = await _db.ProjectTasks.FirstOrDefaultAsync(x =>
+                        x.Id == ts.TaskId.Value && x.ProjectId == ts.ProjectId && x.CompanyId == companyId, token);
+                    if (task == null || task.IsComplete ||
+                        (task.DueDate.HasValue && ts.Date.Date > task.DueDate.Value.Date))
+                        throw new InvalidOperationException("The timesheet task must remain open and valid for the recorded work date.");
+                }
                 var project = await _db.Projects.FirstOrDefaultAsync(x =>
                     x.Id == ts.ProjectId && x.CompanyId == companyId, token);
                 if (project == null || project.Status is not (ProjectStatus.Planning or ProjectStatus.Active) ||
