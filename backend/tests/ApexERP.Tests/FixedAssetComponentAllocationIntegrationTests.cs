@@ -57,7 +57,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                     Id = parentId, CompanyId = companyId, AssetNo = "FA-PARENT",
                     Name = "Production line", CategoryId = parentCategoryId,
                     AcquisitionDate = new DateTime(2024, 1, 1), AcquisitionCost = 1000m,
-                    AccumulatedDepreciation = 200m, CurrentNbv = 800m,
+                    AccumulatedDepreciation = 200m, CurrentNbv = 920m,
                     CumulativeRevaluationSurplus = 120m,
                     DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 120,
                     ResidualValue = 100m, Status = AssetStatus.Active
@@ -105,7 +105,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
             {
                 CompanyId = companyId, FixedAssetId = parentId,
                 RevaluationDate = new DateTime(2026, 12, 20),
-                NbvBeforeRevaluation = 800m, FairValue = 900m, SurplusAmount = 100m
+                NbvBeforeRevaluation = 920m, FairValue = 1020m, SurplusAmount = 100m
             };
             ctx.AssetRevaluations.Add(laterRevaluation);
             await ctx.SaveChangesAsync();
@@ -124,21 +124,21 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         var componentTwo = await verify.FixedAssets.SingleAsync(x => x.Id == componentTwoId);
         Assert.Equal(500m, parent.AcquisitionCost);
         Assert.Equal(100m, parent.AccumulatedDepreciation);
-        Assert.Equal(400m, parent.CurrentNbv);
+        Assert.Equal(460m, parent.CurrentNbv);
         Assert.Equal(60m, parent.CumulativeRevaluationSurplus);
         Assert.Equal(300m, componentOne.AcquisitionCost);
         Assert.Equal(60m, componentOne.AccumulatedDepreciation);
-        Assert.Equal(240m, componentOne.CurrentNbv);
+        Assert.Equal(276m, componentOne.CurrentNbv);
         Assert.Equal(36m, componentOne.CumulativeRevaluationSurplus);
         Assert.Equal(200m, componentTwo.AcquisitionCost);
         Assert.Equal(40m, componentTwo.AccumulatedDepreciation);
-        Assert.Equal(160m, componentTwo.CurrentNbv);
+        Assert.Equal(184m, componentTwo.CurrentNbv);
         Assert.Equal(24m, componentTwo.CumulativeRevaluationSurplus);
         var journal = await verify.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.Reference == "ASSET-COMPONENT-ALLOC-" + batchId.ToString("N"));
         Assert.Equal(JournalStatus.Posted, journal.Status);
         Assert.Equal(journal.Lines.Sum(x => x.Debit), journal.Lines.Sum(x => x.Credit));
-        Assert.Equal(660m, journal.Lines.Sum(x => x.Debit));
+        Assert.Equal(720m, journal.Lines.Sum(x => x.Debit));
         Assert.Equal(2, await verify.FixedAssetComponentAllocations.CountAsync(x => x.BatchId == batchId));
     }
 }
