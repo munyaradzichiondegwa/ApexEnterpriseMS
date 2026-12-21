@@ -1860,8 +1860,9 @@
       "migrationId": "20261221130000_AddProjectDeliveryLifecycle",
       "className": "AddProjectDeliveryLifecycle",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221130000_AddProjectDeliveryLifecycle.cs",
-      "sourceSha": "f8f7d4acb33447da5ecf21fcb9b1d47720422f91",
+      "sourceSha": "d5ef87ee476c41e50885068c507a3359f644f5ec",
       "operations": {
+        "AddColumn": 1,
         "CreateTable": 4,
         "CreateIndex": 6
       },
@@ -1879,7 +1880,9 @@
         "CreditAccountId",
         "IX_ProjectCostJournals_CompanyId_SourceType_SourceId",
         "CompletedBy",
-        "CompletedAt"
+        "CompletedAt",
+        "ArInvoiceLines",
+        "ProjectId"
       ]
     }
   ],
