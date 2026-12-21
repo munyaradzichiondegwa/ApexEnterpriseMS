@@ -174,7 +174,8 @@ namespace ApexERP.Application.Services
                     remainingSurplus -= expectedSurplus;
                     var component = components.Single(x => x.Id == allocation.ComponentAssetId);
                     if (component.CurrentNbv + allocation.AllocatedCost - allocation.AllocatedAccumulatedDepreciation <
-                        component.ResidualValue)
+                        component.ResidualValue || component.AccumulatedDepreciation + allocation.AllocatedAccumulatedDepreciation >
+                        component.AcquisitionCost + allocation.AllocatedCost - component.ResidualValue)
                         throw new InvalidOperationException("The component allocation would reduce carrying value below its residual value.");
                 }
 
