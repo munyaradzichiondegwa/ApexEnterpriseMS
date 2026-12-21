@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
+import SupplierReturnsWorkspace from "./SupplierReturnsWorkspace";
 
 type Vendor = { id: string; code: string; name: string; email?: string | null; currency: string; category?: string | null; isApproved: boolean; isBlacklisted: boolean; taxClearanceValidTo?: string | null; registrationValidTo?: string | null };
 type Item = { id: string; sku: string; name: string; unitOfMeasure: string; isActive: boolean };
@@ -20,7 +21,7 @@ export default function SupplyChainPage() {
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
   const [performance, setPerformance] = useState<VendorPerformance[]>([]);
-  const [tab, setTab] = useState<"orders" | "vendors" | "performance">("orders");
+  const [tab, setTab] = useState<"orders" | "vendors" | "performance" | "returns">("orders");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -122,7 +123,9 @@ export default function SupplyChainPage() {
       <div className="card"><div className="text-xs text-slate-500">Open purchase orders</div><div className="text-2xl font-semibold">{openOrders.length}</div></div>
       <div className="card"><div className="text-xs text-slate-500">Outstanding order value</div><div className="text-2xl font-semibold">{fmt(openOrders.reduce((s,p)=>s+p.total,0))}</div></div>
     </div>
-    <div className="flex gap-2 mb-5"><button className={tab==="orders"?"btn-primary":"btn-secondary"} onClick={()=>setTab("orders")}>Purchase orders & receipts</button><button className={tab==="vendors"?"btn-primary":"btn-secondary"} onClick={()=>setTab("vendors")}>Vendor register & eligibility</button></div>\n    <button className={tab==="performance"?"btn-primary mb-5":"btn-secondary mb-5"} onClick={()=>setTab("performance")}>Supplier performance</button>
+    <div className="flex gap-2 mb-5"><button className={tab==="orders"?"btn-primary":"btn-secondary"} onClick={()=>setTab("orders")}>Purchase orders & receipts</button><button className={tab==="vendors"?"btn-primary":"btn-secondary"} onClick={()=>setTab("vendors")}>Vendor register & eligibility</button><button className={tab==="returns"?"btn-primary":"btn-secondary"} onClick={()=>setTab("returns")}>Supplier returns / GRN reversals</button></div>\n    <button className={tab==="performance"?"btn-primary mb-5":"btn-secondary mb-5"} onClick={()=>setTab("performance")}>Supplier performance</button>
+
+    {tab === "returns" && <SupplierReturnsWorkspace />}
 
     {tab === "performance" && <section className="card overflow-x-auto">
       <h2 className="font-semibold mb-2">Supplier delivery and qualification measures</h2>
