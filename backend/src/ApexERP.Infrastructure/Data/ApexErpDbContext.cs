@@ -131,6 +131,10 @@ namespace ApexERP.Infrastructure.Data
         // Projects
         public DbSet<Project> Projects => Set<Project>();
         public DbSet<ProjectTask> ProjectTasks => Set<ProjectTask>();
+        public DbSet<ProjectResourcePlan> ProjectResourcePlans => Set<ProjectResourcePlan>();
+        public DbSet<ProjectMilestone> ProjectMilestones => Set<ProjectMilestone>();
+        public DbSet<ProjectCostJournal> ProjectCostJournals => Set<ProjectCostJournal>();
+        public DbSet<ProjectCloseout> ProjectCloseouts => Set<ProjectCloseout>();
         public DbSet<Timesheet> Timesheets => Set<Timesheet>();
 
         // FDMS fiscalisation
@@ -255,6 +259,11 @@ namespace ApexERP.Infrastructure.Data
                 .HasPrincipalKey(x => new { x.Id, x.CompanyId, x.ProjectId })
                 .OnDelete(DeleteBehavior.Restrict);
 
+            modelBuilder.Entity<ProjectResourcePlan>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.Status });
+            modelBuilder.Entity<ProjectMilestone>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.MilestoneNumber }).IsUnique();
+            modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.JournalEntryId }).IsUnique();
+            modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.CostDate });
+            modelBuilder.Entity<ProjectCloseout>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.Status });
             modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.BatchId, x.ComponentAssetId }).IsUnique();
             modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.ParentAssetId, x.Status });
             modelBuilder.Entity<SupplierReturn>().HasIndex(x => new { x.CompanyId, x.ReturnNumber }).IsUnique();
