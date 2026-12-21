@@ -10,6 +10,55 @@ namespace ApexERP.Tests;
 public sealed class InventoryWarehouseTransferIntegrationTests
 {
     [PostgresFact]
+    public async Task Inventory_receipts_and_issues_reject_backdating_before_the_latest_item_movement()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Inventory chronology acceptance",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "CHRONOLOGY-1",
+                Name = "Chronology item", QuantityOnHand = 5m, AverageCost = 10m,
+                ValuationMethod = ValuationMethod.AVCO
+            });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                CompanyId = companyId, InventoryItemId = itemId,
+                MovementDate = new DateTime(2026, 12, 20), MovementType = MovementType.GRN,
+                Quantity = 5m, UnitCost = 10m, Reference = "LATEST-RECEIPT"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var service = new InventoryService(ctx,
+                new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            var receipt = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ReceiveAsync(companyId, itemId, null, 2m, 11m,
+                    new DateTime(2026, 12, 19), MovementType.GRN, "BACKDATED-RECEIPT"));
+            Assert.Contains("receipt cannot be backdated", receipt.Message);
+            var issue = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.IssueAsync(companyId, itemId, null, 2m,
+                    new DateTime(2026, 12, 19), MovementType.Issue, "BACKDATED-ISSUE"));
+            Assert.Contains("issue cannot be backdated", issue.Message);
+        }
+
+        await using var verify = db.NewContext(companyId);
+        Assert.Equal(5m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+        Assert.Single(await verify.InventoryMovements.ToListAsync());
+        Assert.Empty(await verify.InventoryCostLayers.ToListAsync());
+        Assert.Empty(await verify.JournalEntries.ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task Fifo_transfer_moves_cost_layers_and_keeps_company_quantity_and_gl_unchanged()
     {
         await using var db = await TestDb.CreateAsync();
