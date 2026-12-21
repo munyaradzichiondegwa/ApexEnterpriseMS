@@ -775,6 +775,10 @@ public sealed class SupplyChainIntegrationTests
         var seeded = await SeedCompanyAsync(db, companyId);
         var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
             seeded.VendorId, seeded.ItemId, 10m);
+        Guid poLineId;
+        await using (var read = db.NewContext(companyId, tenantId: seeded.TenantId))
+            poLineId = await read.PurchaseOrderLines.Where(x => x.PurchaseOrderId == po.Id)
+                .Select(x => x.Id).SingleAsync();
 
         await using (var update = db.NewContext(companyId, tenantId: seeded.TenantId))
         {
@@ -789,7 +793,7 @@ public sealed class SupplyChainIntegrationTests
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 CreateSupplyChainService(ctx).ReceiveGoodsAsync(companyId, po.Id,
                     new DateTime(2026, 11, 28), null,
-                    new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 2m, 5m) }));
+                    new[] { new GrnLineRequest(poLineId, seeded.ItemId, 2m, 5m) }));
             Assert.Contains("blacklisted", error.Message);
         }
 
