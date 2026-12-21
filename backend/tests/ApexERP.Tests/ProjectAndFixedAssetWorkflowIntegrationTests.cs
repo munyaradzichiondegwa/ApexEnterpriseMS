@@ -845,6 +845,13 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         {
             var service = new FixedAssetService(dispose,
                 new GlPostingService(dispose, new AuditService(dispose), new JournalControlOptions()));
+            var backdatedRevaluation = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RevalueAsync(companyId, assetId, new DateTime(2026, 12, 19), 55m, "Independent valuer"));
+            Assert.Contains("latest depreciation or revaluation event", backdatedRevaluation.Message);
+            var backdatedDisposal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.DisposeAsync(companyId, assetId, new DateTime(2026, 12, 19), 50m,
+                    bankAccountId, lossAccountId));
+            Assert.Contains("latest depreciation or revaluation event", backdatedDisposal.Message);
             var invalid = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.DisposeAsync(companyId, assetId, new DateTime(2026, 12, 21), 60m,
                     bankAccountId, lossAccountId));
