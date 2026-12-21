@@ -5176,6 +5176,10 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid?>("CreatedBy")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime?>("ExpiryDate").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("InventoryMovementId").HasColumnType("uuid");
+                    b.Property<string>("LotNumber").HasColumnType("text");
+                    b.Property<string>("SerialNumber").HasColumnType("text");
                     b.Property<Guid>("GoodsReceiptId")
                         .HasColumnType("uuid");
 
