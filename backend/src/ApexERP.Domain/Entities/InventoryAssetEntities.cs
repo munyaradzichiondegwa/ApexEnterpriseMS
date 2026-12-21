@@ -120,4 +120,40 @@ namespace ApexERP.Domain.Entities
         public decimal NbvAfter { get; set; }
         public Guid? JournalEntryId { get; set; }
     }
+    
+    /// <summary>Traceable quantity and cost for a receipt lot or individually serialized unit.</summary>
+    public class InventoryLotBalance : TenantEntity
+    {
+        public Guid InventoryItemId { get; set; }
+        public Guid? WarehouseId { get; set; }
+        public string LotNumber { get; set; } = string.Empty;
+        public string? SerialNumber { get; set; }
+        public DateTime? ExpiryDate { get; set; }
+        public decimal QuantityOnHand { get; set; }
+        public decimal UnitCost { get; set; }
+        public Guid SourceMovementId { get; set; }
+    }
+
+    /// <summary>Controlled physical inventory count. Posted counts are immutable.</summary>
+    public class InventoryCount : TenantEntity
+    {
+        public string CountNumber { get; set; } = string.Empty;
+        public Guid? WarehouseId { get; set; }
+        public DateTime CountDate { get; set; }
+        public string Status { get; set; } = "Draft";
+        public Guid PreparedBy { get; set; }
+        public Guid? PostedBy { get; set; }
+        public DateTime? PostedAt { get; set; }
+    }
+
+    public class InventoryCountLine : TenantEntity
+    {
+        public Guid InventoryCountId { get; set; }
+        public Guid InventoryItemId { get; set; }
+        public Guid? InventoryLotBalanceId { get; set; }
+        public decimal ExpectedQuantity { get; set; }
+        public decimal CountedQuantity { get; set; }
+        public decimal UnitCost { get; set; }
+        public Guid? AdjustmentMovementId { get; set; }
+    }
 }
