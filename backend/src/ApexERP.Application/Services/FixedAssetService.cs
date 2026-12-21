@@ -128,6 +128,11 @@ namespace ApexERP.Application.Services
                     .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active &&
                         a.AcquisitionDate.Date <= periodDate.Date)
                     .OrderBy(a => a.CategoryId).ThenBy(a => a.AssetNo).ToListAsync(token);
+                var costCentreIds = assets.Where(a => a.CostCentreId.HasValue)
+                    .Select(a => a.CostCentreId!.Value).Distinct().ToList();
+                if (costCentreIds.Count > 0 && await _db.CostCentres.CountAsync(c =>
+                    c.CompanyId == companyId && costCentreIds.Contains(c.Id), token) != costCentreIds.Count)
+                    throw new InvalidOperationException("Every depreciated asset cost centre must remain valid in this company.");
                 var entries = new List<DepreciationEntry>();
 
                 foreach (var group in assets.GroupBy(a => a.CategoryId))
@@ -151,14 +156,22 @@ namespace ApexERP.Application.Services
                     }
 
                     if (categoryTotal <= 0m) continue;
+                    var depreciationLines = lineEntries.GroupBy(x => x.Asset.CostCentreId)
+                        .SelectMany(costCentreGroup =>
+                        {
+                            var costCentreTotal = costCentreGroup.Sum(x => x.Amount);
+                            return new[]
+                            {
+                                new GlLineRequest(category.DepreciationExpenseAccountId, costCentreTotal, 0,
+                                    functionalCurrency, 1m, costCentreGroup.Key, "Depreciation expense"),
+                                new GlLineRequest(category.AccumulatedDepreciationAccountId, 0, costCentreTotal,
+                                    functionalCurrency, 1m, costCentreGroup.Key, "Accumulated depreciation")
+                            };
+                        }).ToList();
                     var journal = await _gl.PostAsync(companyId, periodDate, JournalSource.Assets,
                         $"Depreciation - {category.Name} - {periodDate:yyyy-MM}",
                         $"DEPR-{periodDate:yyyyMM}-{category.Id.ToString()[..8]}",
-                        new[]
-                        {
-                            new GlLineRequest(category.DepreciationExpenseAccountId, categoryTotal, 0, functionalCurrency, 1m, null, "Depreciation expense"),
-                            new GlLineRequest(category.AccumulatedDepreciationAccountId, 0, categoryTotal, functionalCurrency, 1m, null, "Accumulated depreciation")
-                        }, token);
+                        depreciationLines, token);
 
                     foreach (var (asset, amount) in lineEntries)
                     {
