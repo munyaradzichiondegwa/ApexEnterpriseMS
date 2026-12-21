@@ -20,6 +20,7 @@ public sealed class InventoryCountIntegrationTests
         var lossId = Guid.NewGuid();
         var increaseItemId = Guid.NewGuid();
         var decreaseItemId = Guid.NewGuid();
+        var driftItemId = Guid.NewGuid();
         var preparerId = Guid.NewGuid();
         var counterId = Guid.NewGuid();
         var posterId = Guid.NewGuid();
@@ -61,6 +62,12 @@ public sealed class InventoryCountIntegrationTests
                     Id = decreaseItemId, CompanyId = companyId, Sku = "COUNT-DECREASE",
                     Name = "Count decrease", AssetAccountId = assetId, CogsAccountId = lossId,
                     QuantityOnHand = 5m, AverageCost = 3m, ValuationMethod = ValuationMethod.AVCO
+                },
+                new InventoryItem
+                {
+                    Id = driftItemId, CompanyId = companyId, Sku = "COUNT-DRIFT",
+                    Name = "Ledger drift item", AssetAccountId = assetId, CogsAccountId = lossId,
+                    QuantityOnHand = 99m, AverageCost = 4m, ValuationMethod = ValuationMethod.AVCO
                 });
             seed.InventoryMovements.AddRange(
                 new InventoryMovement
@@ -74,6 +81,12 @@ public sealed class InventoryCountIntegrationTests
                     CompanyId = companyId, InventoryItemId = decreaseItemId, WarehouseId = warehouseId,
                     MovementDate = new DateTime(2026, 12, 1), MovementType = MovementType.GRN,
                     Quantity = 5m, UnitCost = 3m
+                },
+                new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = driftItemId, WarehouseId = warehouseId,
+                    MovementDate = new DateTime(2026, 12, 1), MovementType = MovementType.GRN,
+                    Quantity = 2m, UnitCost = 4m
                 });
             await seed.SaveChangesAsync();
         }
@@ -83,12 +96,21 @@ public sealed class InventoryCountIntegrationTests
         {
             var service = new InventoryService(ctx,
                 new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateCountAsync(companyId, warehouseId, countDate, preparerId));
+            Assert.Contains("item-master quantity does not reconcile", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateCountAsync(companyId, warehouseId, countDate, preparerId))).Message);
+            var driftItem = await ctx.InventoryItems.SingleAsync(x => x.Id == driftItemId);
+            driftItem.QuantityOnHand = 2m;
+            await ctx.SaveChangesAsync();
+
             var count = await service.CreateCountAsync(companyId, warehouseId, countDate, preparerId);
             countId = count.Id;
             var lines = await ctx.InventoryCountLines.Where(x => x.InventoryCountId == countId).ToListAsync();
-            Assert.Equal(2, lines.Count);
+            Assert.Equal(3, lines.Count);
             Assert.Equal(10m, lines.Single(x => x.InventoryItemId == increaseItemId).ExpectedQuantity);
             Assert.Equal(5m, lines.Single(x => x.InventoryItemId == decreaseItemId).ExpectedQuantity);
+            Assert.Equal(2m, lines.Single(x => x.InventoryItemId == driftItemId).ExpectedQuantity);
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.PostCountAsync(companyId, countId, posterId));
@@ -99,6 +121,8 @@ public sealed class InventoryCountIntegrationTests
                 service.RecordCountAsync(companyId, countId, increase.Id, 12m, preparerId));
             await service.RecordCountAsync(companyId, countId, increase.Id, 12m, counterId);
             await service.RecordCountAsync(companyId, countId, decrease.Id, 4m, counterId);
+            await service.RecordCountAsync(companyId, countId,
+                lines.Single(x => x.InventoryItemId == driftItemId).Id, 2m, counterId);
             var posted = await service.PostCountAsync(companyId, countId, posterId);
             Assert.Equal("Posted", posted.Status);
             Assert.Equal(posterId, posted.PostedBy);
@@ -107,7 +131,7 @@ public sealed class InventoryCountIntegrationTests
         await using var verify = db.NewContext(companyId);
         Assert.Equal(12m, (await verify.InventoryItems.SingleAsync(x => x.Id == increaseItemId)).QuantityOnHand);
         Assert.Equal(4m, (await verify.InventoryItems.SingleAsync(x => x.Id == decreaseItemId)).QuantityOnHand);
-        Assert.Equal(4, await verify.InventoryMovements.CountAsync());
+        Assert.Equal(5, await verify.InventoryMovements.CountAsync());
         Assert.Equal(2, await verify.JournalEntries.CountAsync());
         Assert.All(await verify.InventoryCountLines.Where(x => x.InventoryCountId == countId).ToListAsync(),
             line => Assert.True(line.IsCounted));
