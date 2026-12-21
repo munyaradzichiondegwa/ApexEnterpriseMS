@@ -223,6 +223,9 @@ public sealed class ManufacturingExecutionIntegrationTests
             await service.ApproveReworkAsync(companyId, rework.Id, reworkApprover);
             await service.PostReworkAsync(companyId, rework.Id, reworkPoster, date);
 
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordInspectionAsync(companyId, workOrderId, null,
+                    "Final", 1m, 0.8m, 0.2m, 0m, date, operationCompleter, "QC-FINAL-SELF"));
             await service.RecordInspectionAsync(companyId, workOrderId, null,
                 "Final", 1m, 0.8m, 0.2m, 0m, date, finalInspector, "QC-FINAL-001");
             var scrap = await service.PrepareScrapAsync(companyId, workOrderId,
