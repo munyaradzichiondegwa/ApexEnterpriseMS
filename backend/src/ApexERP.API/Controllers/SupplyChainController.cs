@@ -277,6 +277,14 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
+        [HttpGet("goods-receipts")]
+        [HasPermission("supply-chain.read")]
+        public async Task<IActionResult> GetGoodsReceipts(CancellationToken ct) =>
+            Ok(await _db.GoodsReceipts.Include(x => x.Lines)
+                .Where(x => x.CompanyId == CompanyId)
+                .OrderByDescending(x => x.ReceiptDate).ThenByDescending(x => x.GrnNo)
+                .ToListAsync(ct));
+
         [HttpGet("supplier-returns")]
         [HasPermission("supply-chain.read")]
         public async Task<IActionResult> GetSupplierReturns(CancellationToken ct) =>
