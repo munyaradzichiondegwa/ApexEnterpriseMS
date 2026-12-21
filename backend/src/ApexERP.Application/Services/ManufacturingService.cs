@@ -168,10 +168,10 @@ namespace ApexERP.Application.Services
                 if (operation.Status != "InProgress" || !operation.ActualStart.HasValue ||
                     operation.OperatorId == completedBy || actualEnd < operation.ActualStart.Value)
                     throw new InvalidOperationException("Only an in-progress operation may be completed by a user other than its operator.");
-                var workOrder = await _db.WorkOrders.FirstOrDefaultAsync(x =>
+                if (!await _db.WorkOrders.AnyAsync(x =>
                     x.Id == operation.WorkOrderId && x.CompanyId == companyId &&
-                    x.Status == WorkOrderStatus.InProgress, token)
-                    ?? throw new InvalidOperationException("The routing operation's work order is no longer in progress.");
+                    x.Status == WorkOrderStatus.InProgress, token))
+                    throw new InvalidOperationException("The routing operation's work order is no longer in progress.");
                 if (actualEnd.Date > operation.ScheduledEnd.Date)
                     throw new InvalidOperationException("An operation cannot complete after its scheduled end date; revise the approved routing schedule first.");
                 var centre = await _db.ManufacturingWorkCentres.FirstOrDefaultAsync(x =>
