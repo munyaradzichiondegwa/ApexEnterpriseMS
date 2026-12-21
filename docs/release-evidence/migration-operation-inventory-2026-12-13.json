@@ -1874,9 +1874,9 @@
       "migrationId": "20261221140000_AddManufacturingExecutionAndQuality",
       "className": "AddManufacturingExecutionAndQuality",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221140000_AddManufacturingExecutionAndQuality.cs",
-      "sourceSha": "aa8ff7422977981f795f13d3daba512cc65707f4",
+      "sourceSha": "94a303f647ad6f7a03c9731e74571486c8aab104",
       "operations": {
-        "AddColumn": 6,
+        "AddColumn": 7,
         "CreateTable": 6,
         "CreateIndex": 6
       },
@@ -1899,7 +1899,8 @@
         "IX_ManufacturingInspections_CompanyId_WorkOrderId_InspectionType_InspectionDate",
         "IX_ManufacturingScrapRecords_CompanyId_WorkOrderId_Status",
         "IX_ManufacturingReworkRecords_CompanyId_WorkOrderId_Status",
-        "IX_ManufacturingVariances_CompanyId_WorkOrderId"
+        "IX_ManufacturingVariances_CompanyId_WorkOrderId",
+        "PostedBy"
       ]
     }
   ],
