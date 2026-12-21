@@ -107,6 +107,8 @@ namespace ApexERP.Domain.Entities
         public decimal UnitCost { get; set; }
         public Guid? InventoryMovementId { get; set; }
         public Guid? JournalEntryId { get; set; }
+        /// <summary>Separate GRNI-to-PPV journal for AVCO returns where carrying cost differs from receipt price.</summary>
+        public Guid? PriceVarianceJournalEntryId { get; set; }
     }
 
     // ---------- CRM & Sales ----------
