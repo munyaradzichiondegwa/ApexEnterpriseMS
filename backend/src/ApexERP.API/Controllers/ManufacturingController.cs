@@ -9,7 +9,7 @@ namespace ApexERP.API.Controllers
 {
     public record CreateBomLineRequest(Guid ComponentItemId, decimal QtyPerUnit, string UnitOfMeasure, decimal ScrapFactor);
     public record CreateBomRequest(Guid FinishedItemId, DateTime EffectiveDate, decimal StandardBatchQty, List<CreateBomLineRequest> Lines);
-    public record CreateWorkOrderRequest(Guid BomHeaderId, decimal QtyToProduce, DateTime? ScheduledStart, DateTime? ScheduledEnd, Guid? CostCentreId, Guid? ProjectId = null);
+    public record CreateWorkOrderRequest(Guid BomHeaderId, decimal QtyToProduce, DateTime? ScheduledStart, DateTime? ScheduledEnd, Guid? CostCentreId, Guid? ProjectId = null, Guid? WarehouseId = null);
     public record CompleteWorkOrderRequest(decimal QtyProduced, decimal LabourCost, decimal OverheadCost, DateTime Date);
 
     [Route("api/v1/manufacturing")]
@@ -140,6 +140,9 @@ namespace ApexERP.API.Controllers
             if (req.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(
                 c => c.Id == req.CostCentreId.Value && c.CompanyId == CompanyId, ct))
                 return BadRequest(new { error = "The selected cost centre does not belong to this company." });
+            if (req.WarehouseId.HasValue && !await _db.Warehouses.AnyAsync(
+                w => w.Id == req.WarehouseId.Value && w.CompanyId == CompanyId && w.IsActive, ct))
+                return BadRequest(new { error = "Select an active warehouse belonging to this company." });
             if (req.ProjectId.HasValue)
             {
                 var project = await _db.Projects.FirstOrDefaultAsync(
@@ -179,6 +182,7 @@ namespace ApexERP.API.Controllers
                     ScheduledEnd = req.ScheduledEnd,
                     CostCentreId = req.CostCentreId,
                     ProjectId = req.ProjectId,
+                    WarehouseId = req.WarehouseId,
                     Status = WorkOrderStatus.Draft
                 };
                 _db.WorkOrders.Add(created);
