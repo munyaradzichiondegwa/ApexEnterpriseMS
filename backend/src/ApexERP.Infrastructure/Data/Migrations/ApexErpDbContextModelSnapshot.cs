@@ -5957,6 +5957,8 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<bool>("IsCounted").HasColumnType("boolean");
                     b.Property<Guid?>("CountedBy").HasColumnType("uuid");
                     b.Property<DateTime?>("CountedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CountedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("CountedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid>("InventoryCountId").HasColumnType("uuid");
                     b.Property<Guid?>("InventoryLotBalanceId").HasColumnType("uuid");
                     b.Property<Guid>("InventoryItemId").HasColumnType("uuid");
