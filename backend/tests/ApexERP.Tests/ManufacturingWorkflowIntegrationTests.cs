@@ -233,6 +233,74 @@ public sealed class ManufacturingWorkflowIntegrationTests
         Assert.Contains("Recorded WIP/configuration exceptions", result.Explanation, StringComparison.Ordinal);
     }
 
+    [PostgresFact]
+    public async Task Work_order_completion_rejects_partial_output_until_scrap_rework_and_residual_wip_are_supported()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.InProgress);
+
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateService(ctx).CompleteAsync(scenario.CompanyId, scenario.WorkOrderId,
+                    0.5m, 5m, 3m, new DateTime(2026, 12, 16)));
+            Assert.Contains("Partial production closeout is not supported", error.Message);
+            Assert.Empty(await ctx.InventoryMovements.ToListAsync());
+            Assert.Empty(await ctx.JournalEntries.ToListAsync());
+        }
+
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var order = await verify.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+        Assert.Equal(WorkOrderStatus.InProgress, order.Status);
+        Assert.Equal(0m, order.QtyProduced);
+        Assert.Equal(0m, order.TotalLabourCost);
+        Assert.Equal(0m, order.TotalOverheadCost);
+        Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(x => x.Id == scenario.FinishedItemId)).QuantityOnHand);
+    }
+
+    [PostgresFact]
+    public async Task Work_order_release_and_completion_reject_dates_outside_the_approved_schedule()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+        await using (var setup = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var order = await setup.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+            order.ScheduledStart = new DateTime(2026, 12, 15);
+            order.ScheduledEnd = new DateTime(2026, 12, 16);
+            await setup.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateService(ctx).ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 17)));
+            Assert.Contains("scheduled production end date", error.Message);
+            Assert.Empty(await ctx.InventoryMovements.ToListAsync());
+            Assert.Empty(await ctx.JournalEntries.ToListAsync());
+        }
+
+        await using (var setup = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var order = await setup.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+            order.Status = WorkOrderStatus.InProgress;
+            order.ActualStart = new DateTime(2026, 12, 15);
+            await setup.SaveChangesAsync();
+        }
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateService(ctx).CompleteAsync(scenario.CompanyId, scenario.WorkOrderId,
+                    1m, 0m, 0m, new DateTime(2026, 12, 17)));
+            Assert.Contains("approved scheduled end date", error.Message);
+            Assert.Empty(await ctx.InventoryMovements.ToListAsync());
+            Assert.Empty(await ctx.JournalEntries.ToListAsync());
+        }
+
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        Assert.Equal(WorkOrderStatus.InProgress, (await verify.WorkOrders.SingleAsync()).Status);
+    }
+
     private static ManufacturingService CreateService(ApexErpDbContext db)
     {
         var audit = new AuditService(db);
