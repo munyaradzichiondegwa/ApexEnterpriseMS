@@ -674,6 +674,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var assetAccountId = Guid.NewGuid();
         var surplusAccountId = Guid.NewGuid();
         var lossAccountId = Guid.NewGuid();
+        var bankAccountId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
@@ -688,7 +689,8 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "Revalued asset", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = surplusAccountId, CompanyId = companyId, Code = "3200", Name = "Revaluation surplus", Type = GlAccountType.Equity, Currency = "USD", IsActive = true, IsPostable = true },
-                new GlAccount { Id = lossAccountId, CompanyId = companyId, Code = "6500", Name = "Revaluation loss", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+                new GlAccount { Id = lossAccountId, CompanyId = companyId, Code = "6500", Name = "Revaluation loss", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = bankAccountId, CompanyId = companyId, Code = "1100", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
             seed.CompanySettings.Add(new CompanySetting
             {
                 CompanyId = companyId, Key = "fixed-assets.revaluationLossAccountId", Value = lossAccountId.ToString("D")
@@ -732,6 +734,20 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         Assert.Equal(50m, journal.Lines.Where(x => x.GlAccountId == assetAccountId).Sum(x => x.Credit));
         Assert.Equal(50m, journal.Lines.Sum(x => x.Debit));
         Assert.Equal(50m, journal.Lines.Sum(x => x.Credit));
+
+        // Disposal must remove the revalued gross carrying amount, not historical acquisition cost.
+        await using (var dispose = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var service = new FixedAssetService(dispose,
+                new GlPostingService(dispose, new AuditService(dispose), new JournalControlOptions()));
+            await service.DisposeAsync(companyId, assetId, new DateTime(2026, 12, 21), 50m,
+                bankAccountId, lossAccountId);
+        }
+        await using var disposalCheck = db.NewContext(companyId, tenantId: tenantId);
+        var disposal = await disposalCheck.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Reference == "FA-REVAL-01" && x.Id != journal.Id);
+        Assert.Equal(50m, disposal.Lines.Where(x => x.GlAccountId == assetAccountId).Sum(x => x.Credit));
+        Assert.Equal(disposal.Lines.Sum(x => x.Debit), disposal.Lines.Sum(x => x.Credit));
     }
 
     [PostgresFact]
