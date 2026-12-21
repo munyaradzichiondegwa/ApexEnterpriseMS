@@ -120,7 +120,7 @@ namespace ApexERP.API.Controllers
                     if (items.Count != itemIds.Count)
                         throw new InvalidOperationException("Every reserved sales-order item must remain active in this company.");
                     var reserved = await _db.SalesOrderLines.Where(line =>
-                        line.CompanyId == CompanyId && itemIds.Contains(line.InventoryItemId) &&
+                        itemIds.Contains(line.InventoryItemId) &&
                         _db.SalesOrders.Any(order => order.CompanyId == CompanyId &&
                             order.Id == line.SalesOrderId &&
                             (order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.Invoiced)))
