@@ -61,12 +61,18 @@ public sealed class AddSupplierReturnsAndGrnReversals : Migration
 
         migrationBuilder.CreateIndex(name: "IX_SupplierReturns_CompanyId_ReturnNumber",
             table: "SupplierReturns", columns: new[] { "CompanyId", "ReturnNumber" }, unique: true);
+        migrationBuilder.CreateIndex(name: "IX_SupplierReturnLines_SupplierReturnId",
+            table: "SupplierReturnLines", column: "SupplierReturnId");
         migrationBuilder.CreateIndex(name: "IX_SupplierReturnLines_CompanyId_SupplierReturnId_GoodsReceiptLineId",
-            table: "SupplierReturnLines", columns: new[] { "CompanyId", "SupplierReturnId", "GoodsReceiptLineId" });
+            table: "SupplierReturnLines", columns: new[] { "CompanyId", "SupplierReturnId", "GoodsReceiptLineId" }, unique: true);
+        migrationBuilder.AddForeignKey(name: "FK_SupplierReturnLines_SupplierReturns_SupplierReturnId",
+            table: "SupplierReturnLines", column: "SupplierReturnId",
+            principalTable: "SupplierReturns", principalColumn: "Id", onDelete: ReferentialAction.Restrict);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.DropForeignKey(name: "FK_SupplierReturnLines_SupplierReturns_SupplierReturnId", table: "SupplierReturnLines");
         migrationBuilder.DropTable(name: "SupplierReturnLines");
         migrationBuilder.DropTable(name: "SupplierReturns");
         migrationBuilder.DropColumn(name: "InventoryMovementId", table: "GoodsReceiptLines");
