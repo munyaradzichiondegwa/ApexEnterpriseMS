@@ -223,7 +223,7 @@ namespace ApexERP.Application.Services
                             "manufacturing overhead absorption", token);
                         lines.Add(new GlLineRequest(wipAccountId, overheadCost, 0m, company.FunctionalCurrency,
                             1m, wo.CostCentreId, "Absorb manufacturing overhead into WIP",
-                            ProjectId: wo.ProjectId));
+                            ProjectId: wo.ProjectId, GrantId: completionGrantId));
                         lines.Add(new GlLineRequest(overheadAbsorptionAccountId, 0m, overheadCost, company.FunctionalCurrency,
                             1m, wo.CostCentreId, "Apply manufacturing overhead to WIP",
                             ProjectId: wo.ProjectId, GrantId: completionGrantId));
