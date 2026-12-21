@@ -99,6 +99,8 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The work order BOM does not belong to this company.");
                 if (bom.Status != BomStatus.Active)
                     throw new InvalidOperationException("Only an active bill of materials can be released to production.");
+                if (date.Date < bom.EffectiveDate.Date)
+                    throw new InvalidOperationException("A work order cannot be released before its BOM effective date.");
                 if (bom.StandardBatchQty <= 0m || bom.Lines.Count == 0 ||
                     bom.Lines.Any(l => l.QtyPerUnit <= 0m || l.ScrapFactor < 0m))
                     throw new InvalidOperationException("The bill of materials has invalid batch or component quantities.");
