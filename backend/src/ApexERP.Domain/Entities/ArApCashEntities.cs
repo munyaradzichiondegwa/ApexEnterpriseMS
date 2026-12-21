@@ -68,6 +68,7 @@ namespace ApexERP.Domain.Entities
         public decimal LineTotal { get; set; }
         public Guid GlAccountId { get; set; } // income account (required at posting time)
         public Guid? CostCentreId { get; set; }
+        public Guid? ProjectId { get; set; }
     }
 
     public class ArReceipt : TenantEntity
