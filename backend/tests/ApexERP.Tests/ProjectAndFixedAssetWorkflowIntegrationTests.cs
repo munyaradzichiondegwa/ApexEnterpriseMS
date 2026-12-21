@@ -293,7 +293,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 Id = companyId, TenantId = tenantId, Name = "Closeout company",
                 BaseCurrency = "USD", FunctionalCurrency = "USD"
             });
-            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project manager", Permissions = "projects.read,projects.write" });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project manager", PermissionsJson = "[\"projects.read\",\"projects.write\"]" });
             seed.Users.Add(new User
             {
                 Id = managerId, CompanyId = companyId, Email = "closeout-manager@example.test",
@@ -341,7 +341,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 Id = companyId, TenantId = tenantId, Name = "WIP closeout company",
                 BaseCurrency = "USD", FunctionalCurrency = "USD"
             });
-            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project manager", Permissions = "projects.read,projects.write" });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project manager", PermissionsJson = "[\"projects.read\",\"projects.write\"]" });
             seed.Users.Add(new User
             {
                 Id = managerId, CompanyId = companyId, Email = "wip-closeout-manager@example.test",
@@ -405,7 +405,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 Id = companyId, TenantId = tenantId, Name = "Blocked closeout company",
                 BaseCurrency = "USD", FunctionalCurrency = "USD"
             });
-            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project manager", Permissions = "projects.read,projects.write" });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project manager", PermissionsJson = "[\"projects.read\",\"projects.write\"]" });
             seed.Users.Add(new User
             {
                 Id = managerId, CompanyId = companyId, Email = "blocked-closeout-manager@example.test",
