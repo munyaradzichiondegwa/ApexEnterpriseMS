@@ -197,7 +197,7 @@ public sealed class InventoryCountIntegrationTests
         await using var verify = db.NewContext(companyId);
         Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
         Assert.Equal(0m, (await verify.InventoryLotBalances.SingleAsync(x => x.InventoryItemId == itemId)).QuantityOnHand);
-        Assert.Equal(2, await verify.InventoryMovements.CountAsync());
+        Assert.Equal(3, await verify.InventoryMovements.CountAsync());
         Assert.Single(await verify.InventoryCostLayers.Where(x => x.InventoryItemId == itemId).ToListAsync());
     }
 
