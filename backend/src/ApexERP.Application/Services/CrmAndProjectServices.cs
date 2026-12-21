@@ -732,9 +732,26 @@ namespace ApexERP.Application.Services
                     verifiedPostedJournalIds.Contains(x.JournalEntryId.Value))
                 .Select(x => new { x.SourceType, x.SourceId }).ToList();
             var postedTimesheetIds = postedSources.Where(x => x.SourceType == "Timesheet").Select(x => x.SourceId).ToHashSet();
+            var postedResourcePlanIds = postedSources.Where(x => x.SourceType == "ResourcePlan").Select(x => x.SourceId).ToHashSet();
             var unjournaledTimesheets = await _db.Timesheets.Where(x => x.CompanyId == companyId &&
                 x.ProjectId == projectId && x.IsApproved && !postedTimesheetIds.Contains(x.Id))
                 .Select(x => x.Id).ToListAsync(ct);
+            var completedPlans = await _db.ProjectResourcePlans.Where(x =>
+                x.CompanyId == companyId && x.ProjectId == projectId && x.Status == "Completed" && x.ActualCost > 0m)
+                .ToListAsync(ct);
+            var unjournaledResourcePlans = new List<Guid>();
+            foreach (var plan in completedPlans.Where(x => !postedResourcePlanIds.Contains(x.Id)))
+            {
+                var planTimesheetIds = await _db.Timesheets.Where(x =>
+                    x.CompanyId == companyId && x.ProjectId == projectId && x.EmployeeId == plan.EmployeeId &&
+                    x.IsApproved && x.Date >= plan.StartDate && (!plan.EndDate.HasValue || x.Date <= plan.EndDate.Value))
+                    .Select(x => x.Id).ToListAsync(ct);
+                var timesheetCost = postedSources.Where(x => x.SourceType == "Timesheet" &&
+                    planTimesheetIds.Contains(x.SourceId)).Sum(x => x.Amount);
+                if (planTimesheetIds.Count == 0 || planTimesheetIds.Any(x => !postedTimesheetIds.Contains(x)) ||
+                    Math.Abs(timesheetCost - plan.ActualCost) > 0.01m)
+                    unjournaledResourcePlans.Add(plan.Id);
+            }
             var postedMovementIds = postedSources.Where(x => x.SourceType == "InventoryMovement").Select(x => x.SourceId).ToHashSet();
             var unjournaledMovements = await _db.InventoryMovements.Where(x => x.CompanyId == companyId &&
                 x.ProjectId == projectId && x.Quantity < 0m && !postedMovementIds.Contains(x.Id))
@@ -764,6 +781,7 @@ namespace ApexERP.Application.Services
                 UnjournaledTimesheets = unjournaledTimesheets,
                 UnjournaledInventoryMovements = unjournaledMovements,
                 UnjournaledApInvoices = unjournaledInvoices,
+                UnjournaledResourcePlans = unjournaledResourcePlans,
                 TotalActualCost = totalActualCost, TotalBilled = totalBilled, BlockerCount = blockerCount
             };
             return (openTasks.Count, unapprovedTimesheets.Count, openPlans.Count, unbilledMilestones.Count,
