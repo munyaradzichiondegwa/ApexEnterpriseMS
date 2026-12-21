@@ -64,23 +64,6 @@ namespace ApexERP.Application.Services
                     x => x.Id == grantId.Value && x.CompanyId == companyId, token))
                     throw new InvalidOperationException("The selected grant does not belong to this company.");
 
-                var traceBalances = new List<InventoryLotBalance>();
-                if (item.RequiresLotTracking && string.IsNullOrWhiteSpace(lotNumber))
-                    throw new InvalidOperationException("This inventory item requires a lot number on every issue.");
-                if (item.RequiresSerialTracking && (string.IsNullOrWhiteSpace(serialNumber) || quantity != 1m))
-                    throw new InvalidOperationException("This inventory item requires one exact serial number per issued unit.");
-                if (!string.IsNullOrWhiteSpace(lotNumber) || !string.IsNullOrWhiteSpace(serialNumber))
-                {
-                    var traceQuery = _db.InventoryLotBalances.Where(x => x.CompanyId == companyId &&
-                        x.InventoryItemId == itemId && x.WarehouseId == warehouseId && x.QuantityOnHand > 0m);
-                    if (!string.IsNullOrWhiteSpace(lotNumber))
-                        traceQuery = traceQuery.Where(x => x.LotNumber == lotNumber.Trim());
-                    if (!string.IsNullOrWhiteSpace(serialNumber))
-                        traceQuery = traceQuery.Where(x => x.SerialNumber == serialNumber.Trim());
-                    traceBalances = await traceQuery.OrderBy(x => x.ExpiryDate).ThenBy(x => x.CreatedAt).ToListAsync(token);
-                    if (traceBalances.Sum(x => x.QuantityOnHand) < quantity)
-                        throw new InvalidOperationException("The selected lot or serial does not have sufficient traceable quantity in this warehouse.");
-                }
                 if (_db.CurrentCompanyId != companyId)
                     throw new InvalidOperationException("The active company context does not match the inventory movement company.");
                 var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
@@ -231,6 +214,23 @@ namespace ApexERP.Application.Services
                 if (availableInSelectedLocation < quantity)
                     throw new InvalidOperationException($"Insufficient stock in the selected warehouse or unassigned location for {item.Sku}: available {availableInSelectedLocation}, requested {quantity}.");
 
+                var traceBalances = new List<InventoryLotBalance>();
+                if (item.RequiresLotTracking && string.IsNullOrWhiteSpace(lotNumber))
+                    throw new InvalidOperationException("This inventory item requires a lot number on every issue.");
+                if (item.RequiresSerialTracking && (string.IsNullOrWhiteSpace(serialNumber) || quantity != 1m))
+                    throw new InvalidOperationException("This inventory item requires one exact serial number per issued unit.");
+                if (!string.IsNullOrWhiteSpace(lotNumber) || !string.IsNullOrWhiteSpace(serialNumber))
+                {
+                    var traceQuery = _db.InventoryLotBalances.Where(x => x.CompanyId == companyId &&
+                        x.InventoryItemId == itemId && x.WarehouseId == warehouseId && x.QuantityOnHand > 0m);
+                    if (!string.IsNullOrWhiteSpace(lotNumber))
+                        traceQuery = traceQuery.Where(x => x.LotNumber == lotNumber.Trim());
+                    if (!string.IsNullOrWhiteSpace(serialNumber))
+                        traceQuery = traceQuery.Where(x => x.SerialNumber == serialNumber.Trim());
+                    traceBalances = await traceQuery.OrderBy(x => x.ExpiryDate).ThenBy(x => x.CreatedAt).ToListAsync(token);
+                    if (traceBalances.Sum(x => x.QuantityOnHand) < quantity)
+                        throw new InvalidOperationException("The selected lot or serial does not have sufficient traceable quantity in this warehouse.");
+                }
                 if (_db.CurrentCompanyId != companyId)
                     throw new InvalidOperationException("The active company context does not match the inventory movement company.");
                 var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
