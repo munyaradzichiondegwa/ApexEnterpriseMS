@@ -1,0 +1,125 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class FixedAssetComponentAllocationIntegrationTests
+{
+    [PostgresFact]
+    public async Task Component_cost_allocation_transfers_gross_cost_and_accumulated_depreciation_with_segregation()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var accumulatedDepreciationAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var parentId = Guid.NewGuid();
+        var componentOneId = Guid.NewGuid();
+        var componentTwoId = Guid.NewGuid();
+        var preparerId = Guid.NewGuid();
+        var posterId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Component allocation acceptance",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "Fixed assets", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = accumulatedDepreciationAccountId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Plant and equipment",
+                AssetAccountId = assetAccountId,
+                AccumulatedDepreciationAccountId = accumulatedDepreciationAccountId,
+                DepreciationExpenseAccountId = expenseAccountId,
+                DefaultUsefulLifeMonths = 120
+            });
+            seed.FixedAssets.AddRange(
+                new FixedAsset
+                {
+                    Id = parentId, CompanyId = companyId, AssetNo = "FA-PARENT",
+                    Name = "Production line", CategoryId = categoryId,
+                    AcquisitionDate = new DateTime(2024, 1, 1), AcquisitionCost = 1000m,
+                    AccumulatedDepreciation = 200m, CurrentNbv = 800m,
+                    DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 120,
+                    ResidualValue = 100m, Status = AssetStatus.Active
+                },
+                new FixedAsset
+                {
+                    Id = componentOneId, CompanyId = companyId, AssetNo = "FA-COMP-1",
+                    Name = "Motor component", CategoryId = categoryId,
+                    AcquisitionDate = new DateTime(2024, 1, 1), AcquisitionCost = 0m,
+                    CurrentNbv = 0m, DepreciationMethod = DepreciationMethod.StraightLine,
+                    UsefulLifeMonths = 60, ParentAssetId = parentId, Status = AssetStatus.Active
+                },
+                new FixedAsset
+                {
+                    Id = componentTwoId, CompanyId = companyId, AssetNo = "FA-COMP-2",
+                    Name = "Control component", CategoryId = categoryId,
+                    AcquisitionDate = new DateTime(2024, 1, 1), AcquisitionCost = 0m,
+                    CurrentNbv = 0m, DepreciationMethod = DepreciationMethod.StraightLine,
+                    UsefulLifeMonths = 48, ParentAssetId = parentId, Status = AssetStatus.Active
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        Guid batchId;
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var service = new FixedAssetService(ctx,
+                new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            batchId = await service.PrepareComponentCostAllocationAsync(companyId, parentId,
+                new DateTime(2026, 12, 15), "Allocate separately depreciated components",
+                new[]
+                {
+                    new AssetComponentAllocationRequest(componentOneId, 300m),
+                    new AssetComponentAllocationRequest(componentTwoId, 200m)
+                }, preparerId);
+
+            var prepared = await ctx.FixedAssetComponentAllocations.Where(x => x.BatchId == batchId).ToListAsync();
+            Assert.Equal(2, prepared.Count);
+            Assert.All(prepared, x => Assert.Equal("Draft", x.Status));
+            Assert.Equal(100m, prepared.Sum(x => x.AllocatedAccumulatedDepreciation));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PostComponentCostAllocationAsync(companyId, batchId, preparerId));
+            var posted = await service.PostComponentCostAllocationAsync(companyId, batchId, posterId);
+            Assert.All(posted, x => Assert.Equal("Posted", x.Status));
+            Assert.All(posted, x => Assert.Equal(posterId, x.PostedBy));
+        }
+
+        await using var verify = db.NewContext(companyId);
+        var parent = await verify.FixedAssets.SingleAsync(x => x.Id == parentId);
+        var componentOne = await verify.FixedAssets.SingleAsync(x => x.Id == componentOneId);
+        var componentTwo = await verify.FixedAssets.SingleAsync(x => x.Id == componentTwoId);
+        Assert.Equal(500m, parent.AcquisitionCost);
+        Assert.Equal(100m, parent.AccumulatedDepreciation);
+        Assert.Equal(400m, parent.CurrentNbv);
+        Assert.Equal(300m, componentOne.AcquisitionCost);
+        Assert.Equal(60m, componentOne.AccumulatedDepreciation);
+        Assert.Equal(240m, componentOne.CurrentNbv);
+        Assert.Equal(200m, componentTwo.AcquisitionCost);
+        Assert.Equal(40m, componentTwo.AccumulatedDepreciation);
+        Assert.Equal(160m, componentTwo.CurrentNbv);
+        var journal = await verify.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Reference == "ASSET-COMPONENT-ALLOC-" + batchId.ToString("N"));
+        Assert.Equal(JournalStatus.Posted, journal.Status);
+        Assert.Equal(journal.Lines.Sum(x => x.Debit), journal.Lines.Sum(x => x.Credit));
+        Assert.Equal(600m, journal.Lines.Sum(x => x.Debit));
+        Assert.Equal(2, await verify.FixedAssetComponentAllocations.CountAsync(x => x.BatchId == batchId));
+    }
+}
