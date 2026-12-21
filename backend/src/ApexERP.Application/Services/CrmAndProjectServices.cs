@@ -424,14 +424,17 @@ namespace ApexERP.Application.Services
                 amount <= 0m || debitAccountId == Guid.Empty || creditAccountId == Guid.Empty || preparedBy == Guid.Empty ||
                 debitAccountId == creditAccountId)
                 throw new InvalidOperationException("A source, date, positive amount, distinct posting accounts and preparer are required.");
+            var normalizedSource = sourceType.Trim();
             return await _db.InTransactionAsync(async token =>
             {
-                await _db.AcquireTransactionLockAsync("project-cost-source:" + companyId.ToString("N") + ":" + sourceType + ":" + sourceId.ToString("N"), token);
+                await _db.AcquireTransactionLockAsync("project-cost-source:" + companyId.ToString("N") + ":" + normalizedSource + ":" + sourceId.ToString("N"), token);
+                if (await _db.ProjectCostJournals.AnyAsync(x => x.CompanyId == companyId &&
+                    x.SourceType == normalizedSource && x.SourceId == sourceId, token))
+                    throw new InvalidOperationException("This source already has a project-cost journal record; duplicate allocation is blocked. Correct it through a controlled reversal before preparing a replacement.");
                 var project = await _db.Projects.FirstOrDefaultAsync(x => x.Id == projectId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project not found in this company.");
                 if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
                     throw new InvalidOperationException("Project costs cannot be prepared for a closed project.");
-                var normalizedSource = sourceType.Trim();
                 if (normalizedSource == "InventoryMovement")
                 {
                     var movement = await _db.InventoryMovements.FirstOrDefaultAsync(x =>
@@ -511,6 +514,10 @@ namespace ApexERP.Application.Services
                     record.SourceType + ":" + record.SourceId.ToString("N"), token);
                 if (record.Status != "Draft" || record.PreparedBy == postedBy || record.JournalEntryId.HasValue)
                     throw new InvalidOperationException("Only a draft project cost journal may be posted by a user other than its preparer.");
+                if (await _db.ProjectCostJournals.AnyAsync(x => x.CompanyId == companyId &&
+                    x.Id != record.Id && x.SourceType == record.SourceType && x.SourceId == record.SourceId &&
+                    x.Status == "Posted", token))
+                    throw new InvalidOperationException("Another project-cost journal has already posted this source; duplicate posting is blocked.");
                 var project = await _db.Projects.FirstOrDefaultAsync(x =>
                     x.Id == record.ProjectId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project not found.");
