@@ -235,7 +235,7 @@ namespace ApexERP.Application.Services
                     traceBalances = await traceQuery.OrderBy(x => x.ExpiryDate).ThenBy(x => x.CreatedAt).ToListAsync(token);
                     // Expired traceable stock may be returned to the supplier or written off through
                     // an adjustment, but it must never enter saleable goods or production WIP.
-                    if (type is MovementType.Sale or MovementType.ProductionIssue &&
+                    if ((type is MovementType.Sale or MovementType.ProductionIssue) &&
                         traceBalances.Any(x => x.ExpiryDate.HasValue && x.ExpiryDate.Value.Date < date.Date))
                         throw new InvalidOperationException("Expired lot stock cannot be issued to sales or production.");
                     if (traceBalances.Sum(x => x.QuantityOnHand) < quantity)
