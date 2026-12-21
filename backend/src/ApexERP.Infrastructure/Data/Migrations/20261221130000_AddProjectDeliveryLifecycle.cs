@@ -85,6 +85,8 @@ public sealed class AddProjectDeliveryLifecycle : Migration
                 CompanyId = table.Column<Guid>(type: "uuid", nullable: false),
                 ProjectId = table.Column<Guid>(type: "uuid", nullable: false),
                 JournalEntryId = table.Column<Guid>(type: "uuid", nullable: false),
+                DebitAccountId = table.Column<Guid>(type: "uuid", nullable: false),
+                CreditAccountId = table.Column<Guid>(type: "uuid", nullable: false),
                 SourceType = table.Column<string>(type: "text", nullable: false),
                 SourceId = table.Column<Guid>(type: "uuid", nullable: false),
                 CostDate = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
@@ -129,8 +131,6 @@ public sealed class AddProjectDeliveryLifecycle : Migration
             },
             constraints: table => table.PrimaryKey("PK_ProjectCloseouts", x => x.Id));
 
-        migrationBuilder.AddColumn<Guid>(name: "DebitAccountId", table: "ProjectCostJournals", type: "uuid", nullable: false, defaultValue: Guid.Empty);
-        migrationBuilder.AddColumn<Guid>(name: "CreditAccountId", table: "ProjectCostJournals", type: "uuid", nullable: false, defaultValue: Guid.Empty);
         migrationBuilder.CreateIndex(name: "IX_ProjectCostJournals_CompanyId_SourceType_SourceId",
             table: "ProjectCostJournals", columns: new[] { "CompanyId", "SourceType", "SourceId" }, unique: true);
         migrationBuilder.CreateIndex(name: "IX_ProjectResourcePlans_CompanyId_ProjectId_Status",
