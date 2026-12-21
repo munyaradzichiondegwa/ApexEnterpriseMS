@@ -574,8 +574,10 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Only in-progress work orders can be completed.");
                 if (qtyProduced <= 0m || qtyProduced > wo.QtyToProduce || labourCost < 0m || overheadCost < 0m || date == default)
                     throw new InvalidOperationException("Completion requires a positive produced quantity not exceeding the released work-order quantity, non-negative labour and overhead costs, and a valid completion date.");
-                if (Math.Abs(qtyProduced - wo.QtyToProduce) > 0.000001m)
-                    throw new InvalidOperationException("Partial production closeout is not supported until scrap, rework and residual WIP are recorded separately; the completed quantity must equal the released quantity.");
+                if (!wo.RequiresRouting && Math.Abs(qtyProduced - wo.QtyToProduce) > 0.000001m)
+                    throw new InvalidOperationException("Legacy work orders without controlled routing must complete the full released quantity.");
+                if (wo.RequiresRouting && qtyProduced > wo.QtyToProduce)
+                    throw new InvalidOperationException("Accepted finished quantity cannot exceed the released work-order quantity.");
                 if (wo.ScheduledEnd.HasValue && date.Date > wo.ScheduledEnd.Value.Date)
                     throw new InvalidOperationException("The actual completion date exceeds the approved scheduled end date; revise and approve the schedule before completing production.");
                 if (wo.ScheduledStart.HasValue && date.Date < wo.ScheduledStart.Value.Date)
