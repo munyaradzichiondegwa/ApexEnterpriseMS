@@ -47,7 +47,7 @@ public sealed class InventoryWarehouseTransferIntegrationTests
             Assert.Contains("receipt cannot be backdated", receipt.Message);
             var issue = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.IssueAsync(companyId, itemId, null, 2m,
-                    new DateTime(2026, 12, 19), MovementType.Issue, "BACKDATED-ISSUE"));
+                    new DateTime(2026, 12, 19), MovementType.Sale, "BACKDATED-ISSUE"));
             Assert.Contains("issue cannot be backdated", issue.Message);
         }
 
