@@ -274,6 +274,7 @@ namespace ApexERP.Application.Services
             Guid companyId, Guid purchaseOrderId, CancellationToken ct = default)
         {
             const decimal tolerance = 0.01m;
+            const decimal quantityTolerance = 0.000001m;
             var exceptions = new HashSet<string>(StringComparer.Ordinal);
             var po = await _db.PurchaseOrders.Include(x => x.Lines)
                 .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == purchaseOrderId, ct)
@@ -346,11 +347,11 @@ namespace ApexERP.Application.Services
                 if (line.QuantityOrdered <= 0m || line.UnitCost < 0m ||
                     Math.Abs(line.LineTotal - line.QuantityOrdered * line.UnitCost) > tolerance)
                     exceptions.Add($"Purchase-order line {line.Id} has invalid quantity, unit cost or extended line value.");
-                if (line.QuantityReceived < 0m || line.QuantityReceived - line.QuantityOrdered > tolerance)
+                if (line.QuantityReceived < 0m || line.QuantityReceived - line.QuantityOrdered > quantityTolerance)
                     exceptions.Add($"Purchase-order line {line.Id} has a received quantity outside its ordered quantity.");
                 var receiptQuantity = receipts.SelectMany(x => x.Lines)
                     .Where(x => x.PurchaseOrderLineId == line.Id).Sum(x => x.QuantityReceived);
-                if (Math.Abs(receiptQuantity - line.QuantityReceived) > tolerance)
+                if (Math.Abs(receiptQuantity - line.QuantityReceived) > quantityTolerance)
                     exceptions.Add($"Purchase-order line {line.Id} received quantity does not reconcile to its goods-receipt lines.");
             }
             var expectedPoStatus = po.Lines.All(x => x.QuantityReceived >= x.QuantityOrdered)
@@ -359,7 +360,7 @@ namespace ApexERP.Application.Services
                     ? PurchaseOrderStatus.Partial
                     : po.Status is PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial
                         ? PurchaseOrderStatus.Approved : po.Status;
-            if (po.Status is PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial or PurchaseOrderStatus.Fulfilled &&
+            if ((po.Status is PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial or PurchaseOrderStatus.Fulfilled) &&
                 po.Status != expectedPoStatus)
                 exceptions.Add("Purchase-order lifecycle status does not reconcile to cumulative goods-receipt quantities.");
 
@@ -377,7 +378,7 @@ namespace ApexERP.Application.Services
                 foreach (var expected in expectedReceiptByItem)
                 {
                     var actual = actualReceiptByItem.GetValueOrDefault(expected.Key);
-                    if (Math.Abs(expected.Value - actual) > tolerance)
+                    if (Math.Abs(expected.Value - actual) > quantityTolerance)
                         exceptions.Add($"GRN {receipt.GrnNo} item {expected.Key} quantity does not reconcile to its inventory movements.");
                 }
                 foreach (var unexpected in actualReceiptByItem.Keys.Except(expectedReceiptByItem.Keys))
@@ -436,7 +437,7 @@ namespace ApexERP.Application.Services
             foreach (var invoiced in invoicedQuantityByItem)
             {
                 var received = receivedQuantityByItem.GetValueOrDefault(invoiced.Key);
-                if (invoiced.Value - received > tolerance)
+                if (invoiced.Value - received > quantityTolerance)
                     exceptions.Add($"Posted AP invoice quantity for inventory item {invoiced.Key} exceeds the cumulative goods-received quantity.");
             }
             if (goodsReceivedAmount > tolerance &&
