@@ -228,8 +228,16 @@ namespace ApexERP.Application.Services
                 var postedCosts = await _db.ProjectCostJournals.Where(x =>
                     x.CompanyId == companyId && x.ProjectId == projectId && x.Status == "Posted")
                     .SumAsync(x => x.Amount, token);
+                var postedResourcePlanIds = await _db.ProjectCostJournals.Where(x =>
+                    x.CompanyId == companyId && x.ProjectId == projectId &&
+                    x.SourceType == "ResourcePlan" && x.Status == "Posted")
+                    .Select(x => x.SourceId).ToListAsync(token);
+                var completedUnjournaledPlanCosts = await _db.ProjectResourcePlans.Where(x =>
+                    x.CompanyId == companyId && x.ProjectId == projectId && x.Status == "Completed" &&
+                    x.ActualCost > 0m && !postedResourcePlanIds.Contains(x.Id))
+                    .SumAsync(x => x.ActualCost, token);
                 var plannedCost = plannedQuantity * plannedUnitCost;
-                if (project.Budget > 0m && existingPlans + postedCosts + plannedCost > project.Budget)
+                if (project.Budget > 0m && existingPlans + postedCosts + completedUnjournaledPlanCosts + plannedCost > project.Budget)
                     throw new InvalidOperationException("The resource plan would exceed the remaining project budget.");
 
                 var plan = new ProjectResourcePlan
@@ -299,7 +307,15 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.ProjectId == project.Id && x.Id != plan.Id &&
                     (x.Status == "Draft" || x.Status == "Approved"))
                     .SumAsync(x => x.PlannedQuantity * x.PlannedUnitCost, token);
-                if (project.Budget > 0m && postedCosts + otherApprovedPlans + actualCost > project.Budget)
+                var postedResourcePlanIds = await _db.ProjectCostJournals.Where(x =>
+                    x.CompanyId == companyId && x.ProjectId == project.Id &&
+                    x.SourceType == "ResourcePlan" && x.Status == "Posted")
+                    .Select(x => x.SourceId).ToListAsync(token);
+                var completedUnjournaledPlanCosts = await _db.ProjectResourcePlans.Where(x =>
+                    x.CompanyId == companyId && x.ProjectId == project.Id && x.Id != plan.Id &&
+                    x.Status == "Completed" && x.ActualCost > 0m && !postedResourcePlanIds.Contains(x.Id))
+                    .SumAsync(x => x.ActualCost, token);
+                if (project.Budget > 0m && postedCosts + otherApprovedPlans + completedUnjournaledPlanCosts + actualCost > project.Budget)
                     throw new InvalidOperationException("Actual resource cost would exceed the remaining project budget.");
                 plan.ActualQuantity = actualQuantity;
                 plan.ActualCost = actualCost;
@@ -729,6 +745,12 @@ namespace ApexERP.Application.Services
             var unjournaledMovements = await _db.InventoryMovements.Where(x => x.CompanyId == companyId &&
                 x.ProjectId == projectId && x.Quantity < 0m && !postedMovementIds.Contains(x.Id))
                 .Select(x => x.Id).ToListAsync(ct);
+            var postedResourcePlanIds = postedSources.Where(x => x.SourceType == "ResourcePlan")
+                .Select(x => x.SourceId).ToHashSet();
+            var unjournaledResourcePlans = await _db.ProjectResourcePlans.Where(x =>
+                x.CompanyId == companyId && x.ProjectId == projectId && x.Status == "Completed" &&
+                x.ActualCost > 0m && !postedResourcePlanIds.Contains(x.Id))
+                .Select(x => x.Id).ToListAsync(ct);
             var projectPurchaseOrderIds = await _db.PurchaseOrders.Where(x =>
                 x.CompanyId == companyId && x.ProjectId == projectId).Select(x => x.Id).ToListAsync(ct);
             var postedInvoiceIds = postedSources.Where(x => x.SourceType == "ApInvoice").Select(x => x.SourceId).ToHashSet();
@@ -737,7 +759,8 @@ namespace ApexERP.Application.Services
                 x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled && !postedInvoiceIds.Contains(x.Id))
                 .Select(x => x.Id).ToListAsync(ct);
             var unreconciledCosts = unreconciledCostJournals.Concat(unjournaledTimesheets)
-                .Concat(unjournaledMovements).Concat(unjournaledInvoices).Distinct().ToList();
+                .Concat(unjournaledMovements).Concat(unjournaledInvoices)
+                .Concat(unjournaledResourcePlans).Distinct().ToList();
             var totalActualCost = await _db.ProjectCostJournals.Where(x => x.CompanyId == companyId &&
                 x.ProjectId == projectId && x.Status == "Posted").SumAsync(x => x.Amount, ct);
             var totalBilled = await _db.ProjectMilestones.Where(x => x.CompanyId == companyId &&
@@ -753,6 +776,7 @@ namespace ApexERP.Application.Services
                 UnjournaledTimesheets = unjournaledTimesheets,
                 UnjournaledInventoryMovements = unjournaledMovements,
                 UnjournaledApInvoices = unjournaledInvoices,
+                UnjournaledCompletedResourcePlans = unjournaledResourcePlans,
                 TotalActualCost = totalActualCost, TotalBilled = totalBilled, BlockerCount = blockerCount
             };
             return (openTasks.Count, unapprovedTimesheets.Count, openPlans.Count, unbilledMilestones.Count,
