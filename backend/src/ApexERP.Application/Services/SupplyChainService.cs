@@ -276,6 +276,184 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
+        public record SupplierReturnLineRequest(Guid GoodsReceiptLineId, decimal Quantity);
+
+        public Task<SupplierReturn> CreateSupplierReturnAsync(Guid companyId, Guid goodsReceiptId,
+            DateTime returnDate, string reason, IEnumerable<SupplierReturnLineRequest>? requestedLines,
+            Guid preparedBy, bool isFullGrnReversal = false, CancellationToken ct = default)
+        {
+            if (returnDate == default || preparedBy == Guid.Empty || string.IsNullOrWhiteSpace(reason))
+                throw new InvalidOperationException("A return date, reason and preparer are required.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                var receipt = await _db.GoodsReceipts.Include(x => x.Lines)
+                    .FirstOrDefaultAsync(x => x.Id == goodsReceiptId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Goods receipt not found in this company.");
+                await _db.AcquireTransactionLockAsync("purchase-order:" + companyId.ToString("N") + ":" + receipt.PurchaseOrderId.ToString("N"), token);
+                var po = await _db.PurchaseOrders.Include(x => x.Lines)
+                    .FirstOrDefaultAsync(x => x.Id == receipt.PurchaseOrderId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The goods receipt purchase order was not found in this company.");
+                if (returnDate.Date < receipt.ReceiptDate.Date)
+                    throw new InvalidOperationException("A supplier return cannot be backdated before its source goods receipt.");
+
+                var receiptIds = await _db.GoodsReceipts.Where(x =>
+                    x.CompanyId == companyId && x.PurchaseOrderId == po.Id).Select(x => x.Id).ToListAsync(token);
+                var allReceiptLines = await _db.GoodsReceiptLines.Where(x => receiptIds.Contains(x.GoodsReceiptId)).ToListAsync(token);
+                var returnHeaders = await _db.SupplierReturns.Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == po.Id &&
+                        (x.Status == "Draft" || x.Status == "Posted")).ToListAsync(token);
+                var invoices = await _db.ApInvoices.Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == po.Id &&
+                        x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled).ToListAsync(token);
+
+                var lineRequests = requestedLines?.ToList() ?? new List<SupplierReturnLineRequest>();
+                if (isFullGrnReversal)
+                {
+                    lineRequests = new List<SupplierReturnLineRequest>();
+                    foreach (var receiptLine in receipt.Lines)
+                    {
+                        var poLine = po.Lines.First(x => x.Id == receiptLine.PurchaseOrderLineId);
+                        var invoiced = invoices.SelectMany(x => x.Lines)
+                            .Where(x => x.InventoryItemId == poLine.InventoryItemId).Sum(x => x.Quantity);
+                        if (invoiced > 0m)
+                            throw new InvalidOperationException("A full GRN reversal is blocked while any quantity on the purchase order has been invoiced; reverse or credit the AP invoice through its controlled workflow first.");
+                        var alreadyReturned = returnHeaders.SelectMany(x => x.Lines)
+                            .Where(x => x.GoodsReceiptLineId == receiptLine.Id).Sum(x => x.Quantity);
+                        var remaining = receiptLine.QuantityReceived - alreadyReturned;
+                        if (remaining > 0m) lineRequests.Add(new SupplierReturnLineRequest(receiptLine.Id, remaining));
+                    }
+                }
+                if (lineRequests.Count == 0 || lineRequests.Any(x => x.GoodsReceiptLineId == Guid.Empty || x.Quantity <= 0m) ||
+                    lineRequests.Select(x => x.GoodsReceiptLineId).Distinct().Count() != lineRequests.Count)
+                    throw new InvalidOperationException("A supplier return must contain unique goods-receipt lines with positive quantities.");
+
+                var header = new SupplierReturn
+                {
+                    CompanyId = companyId,
+                    ReturnNumber = "SR-" + returnDate.ToString("yyyyMMdd") + "-" +
+                        ((await _db.SupplierReturns.CountAsync(x => x.CompanyId == companyId &&
+                            x.ReturnNumber.StartsWith("SR-" + returnDate.ToString("yyyyMMdd") + "-"), token)) + 1).ToString("D4"),
+                    GoodsReceiptId = receipt.Id,
+                    PurchaseOrderId = po.Id,
+                    ReturnDate = returnDate,
+                    Reason = reason.Trim(),
+                    Status = "Draft",
+                    IsFullGrnReversal = isFullGrnReversal,
+                    PreparedBy = preparedBy
+                };
+
+                foreach (var request in lineRequests)
+                {
+                    var receiptLine = receipt.Lines.FirstOrDefault(x => x.Id == request.GoodsReceiptLineId)
+                        ?? throw new InvalidOperationException("A return line must belong to the selected goods receipt.");
+                    var poLine = po.Lines.FirstOrDefault(x => x.Id == receiptLine.PurchaseOrderLineId)
+                        ?? throw new InvalidOperationException("The source purchase-order line no longer exists.");
+                    var priorReceiptReturns = returnHeaders.SelectMany(x => x.Lines)
+                        .Where(x => x.GoodsReceiptLineId == receiptLine.Id).Sum(x => x.Quantity);
+                    if (request.Quantity > receiptLine.QuantityReceived - priorReceiptReturns)
+                        throw new InvalidOperationException("The return quantity exceeds the unreturned quantity on its goods-receipt line.");
+                    var invoiced = invoices.SelectMany(x => x.Lines)
+                        .Where(x => x.InventoryItemId == poLine.InventoryItemId).Sum(x => x.Quantity);
+                    var draftReturnsForPoLine = returnHeaders.Where(x => x.Status == "Draft")
+                        .SelectMany(x => x.Lines)
+                        .Where(x => allReceiptLines.Any(r => r.Id == x.GoodsReceiptLineId &&
+                            r.PurchaseOrderLineId == poLine.Id)).Sum(x => x.Quantity);
+                    var availableUnbilled = poLine.QuantityReceived - invoiced - draftReturnsForPoLine;
+                    if (request.Quantity > availableUnbilled)
+                        throw new InvalidOperationException("The return quantity exceeds the unbilled, net-received quantity remaining on the purchase-order line.");
+                    header.Lines.Add(new SupplierReturnLine
+                    {
+                        CompanyId = companyId, GoodsReceiptLineId = receiptLine.Id,
+                        InventoryItemId = receiptLine.InventoryItemId, Quantity = request.Quantity,
+                        UnitCost = receiptLine.UnitCost
+                    });
+                }
+
+                _db.SupplierReturns.Add(header);
+                await _db.SaveChangesAsync(token);
+                return header;
+            }, ct);
+        }
+
+        public Task<SupplierReturn> PostSupplierReturnAsync(Guid companyId, Guid supplierReturnId,
+            Guid postedBy, CancellationToken ct = default)
+        {
+            if (postedBy == Guid.Empty)
+                throw new InvalidOperationException("A posting user is required.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                var header = await _db.SupplierReturns.Include(x => x.Lines)
+                    .FirstOrDefaultAsync(x => x.Id == supplierReturnId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Supplier return not found.");
+                await _db.AcquireTransactionLockAsync("purchase-order:" + companyId.ToString("N") + ":" + header.PurchaseOrderId.ToString("N"), token);
+                if (header.Status != "Draft")
+                    throw new InvalidOperationException("Only a draft supplier return can be posted.");
+                if (header.PreparedBy == postedBy)
+                    throw new InvalidOperationException("The supplier-return preparer cannot post their own return.");
+
+                var receipt = await _db.GoodsReceipts.Include(x => x.Lines)
+                    .FirstOrDefaultAsync(x => x.Id == header.GoodsReceiptId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The source goods receipt no longer exists.");
+                var po = await _db.PurchaseOrders.Include(x => x.Lines)
+                    .FirstOrDefaultAsync(x => x.Id == header.PurchaseOrderId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The source purchase order no longer exists.");
+                var receiptIds = await _db.GoodsReceipts.Where(x =>
+                    x.CompanyId == companyId && x.PurchaseOrderId == po.Id).Select(x => x.Id).ToListAsync(token);
+                var allReceiptLines = await _db.GoodsReceiptLines.Where(x => receiptIds.Contains(x.GoodsReceiptId)).ToListAsync(token);
+                var otherReturns = await _db.SupplierReturns.Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == po.Id &&
+                        x.Id != header.Id && (x.Status == "Draft" || x.Status == "Posted")).ToListAsync(token);
+                var invoices = await _db.ApInvoices.Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == po.Id &&
+                        x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled).ToListAsync(token);
+
+                foreach (var line in header.Lines)
+                {
+                    var receiptLine = receipt.Lines.FirstOrDefault(x => x.Id == line.GoodsReceiptLineId)
+                        ?? throw new InvalidOperationException("A supplier-return line no longer belongs to its source receipt.");
+                    var poLine = po.Lines.FirstOrDefault(x => x.Id == receiptLine.PurchaseOrderLineId)
+                        ?? throw new InvalidOperationException("The source purchase-order line no longer exists.");
+                    var priorReceiptReturns = otherReturns.SelectMany(x => x.Lines)
+                        .Where(x => x.GoodsReceiptLineId == receiptLine.Id).Sum(x => x.Quantity);
+                    if (line.Quantity > receiptLine.QuantityReceived - priorReceiptReturns)
+                        throw new InvalidOperationException("The supplier return exceeds the remaining quantity on its goods-receipt line.");
+                    var invoiced = invoices.SelectMany(x => x.Lines)
+                        .Where(x => x.InventoryItemId == poLine.InventoryItemId).Sum(x => x.Quantity);
+                    var otherDraftReturnsForPoLine = otherReturns.Where(x => x.Status == "Draft")
+                        .SelectMany(x => x.Lines)
+                        .Where(x => allReceiptLines.Any(r => r.Id == x.GoodsReceiptLineId &&
+                            r.PurchaseOrderLineId == poLine.Id)).Sum(x => x.Quantity);
+                    if (line.Quantity > poLine.QuantityReceived - invoiced - otherDraftReturnsForPoLine)
+                        throw new InvalidOperationException("The return quantity is no longer available after AP invoice and concurrent return matching.");
+
+                    var item = await _db.InventoryItems.FirstOrDefaultAsync(x =>
+                        x.Id == line.InventoryItemId && x.CompanyId == companyId && x.IsActive, token)
+                        ?? throw new InvalidOperationException("The returned inventory item is no longer active in this company.");
+                    if (!receiptLine.InventoryMovementId.HasValue)
+                        throw new InvalidOperationException("The source GRN line has no linked inventory movement; this legacy receipt must be reconciled before it can be returned.");
+                    var movement = await _inventory.IssueAsync(companyId, line.InventoryItemId,
+                        receipt.WarehouseId, line.Quantity, header.ReturnDate, MovementType.SupplierReturn,
+                        "SR-" + header.ReturnNumber + "-" + line.Id.ToString("N"), ct: token,
+                        lotNumber: receiptLine.LotNumber, serialNumber: receiptLine.SerialNumber);
+                    line.InventoryMovementId = movement.Id;
+                    line.JournalEntryId = movement.JournalEntryId;
+                    poLine.QuantityReceived -= line.Quantity;
+                }
+
+                po.Status = po.Lines.All(x => x.QuantityReceived >= x.QuantityOrdered)
+                    ? PurchaseOrderStatus.Fulfilled
+                    : po.Lines.Any(x => x.QuantityReceived > 0m)
+                        ? PurchaseOrderStatus.Partial : PurchaseOrderStatus.Approved;
+                header.Status = "Posted";
+                header.PostedBy = postedBy;
+                header.PostedAt = DateTime.UtcNow;
+                await _db.SaveChangesAsync(token);
+                return header;
+            }, ct);
+        }
+
         public async Task<ProcurementLifecycleReconciliation> GetProcurementLifecycleReconciliationAsync(
             Guid companyId, Guid purchaseOrderId, CancellationToken ct = default)
         {
