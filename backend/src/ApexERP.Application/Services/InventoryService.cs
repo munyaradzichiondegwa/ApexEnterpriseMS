@@ -46,6 +46,10 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("This inventory item requires a lot number on every receipt.");
                 if (item.RequiresSerialTracking && (string.IsNullOrWhiteSpace(serialNumber) || quantity != 1m))
                     throw new InvalidOperationException("This inventory item requires one unique serial number per received unit.");
+                if (item.RequiresExpiryTracking && !expiryDate.HasValue)
+                    throw new InvalidOperationException("This inventory item requires an expiry date on every receipt.");
+                if (item.RequiresExpiryTracking && string.IsNullOrWhiteSpace(lotNumber) && string.IsNullOrWhiteSpace(serialNumber))
+                    throw new InvalidOperationException("Expiry-tracked inventory requires a lot or serial identity on every receipt.");
                 if (!string.IsNullOrWhiteSpace(serialNumber) && await _db.InventoryLotBalances.AnyAsync(x =>
                     x.CompanyId == companyId && x.InventoryItemId == itemId && x.SerialNumber == serialNumber.Trim(), token))
                     throw new InvalidOperationException("The serial number has already been recorded for this inventory item.");
@@ -108,7 +112,7 @@ namespace ApexERP.Application.Services
                     }, token);
 
                 movement.JournalEntryId = journal.Id;
-                if (!string.IsNullOrWhiteSpace(lotNumber) || !string.IsNullOrWhiteSpace(serialNumber))
+                if (!string.IsNullOrWhiteSpace(lotNumber) || !string.IsNullOrWhiteSpace(serialNumber) || item.RequiresExpiryTracking)
                 {
                     _db.InventoryLotBalances.Add(new InventoryLotBalance
                     {
@@ -220,7 +224,10 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("This inventory item requires a lot number on every issue.");
                 if (item.RequiresSerialTracking && (string.IsNullOrWhiteSpace(serialNumber) || quantity != 1m))
                     throw new InvalidOperationException("This inventory item requires one exact serial number per issued unit.");
-                if (!string.IsNullOrWhiteSpace(lotNumber) || !string.IsNullOrWhiteSpace(serialNumber))
+                if (item.RequiresExpiryTracking && string.IsNullOrWhiteSpace(lotNumber) &&
+                    string.IsNullOrWhiteSpace(serialNumber) && !traceBalanceId.HasValue)
+                    throw new InvalidOperationException("Expiry-tracked inventory issues must identify the exact lot or serial balance.");
+                if (!string.IsNullOrWhiteSpace(lotNumber) || !string.IsNullOrWhiteSpace(serialNumber) || traceBalanceId.HasValue)
                 {
                     var traceQuery = _db.InventoryLotBalances.Where(x => x.CompanyId == companyId &&
                         x.InventoryItemId == itemId && x.WarehouseId == warehouseId && x.QuantityOnHand > 0m);
@@ -238,6 +245,8 @@ namespace ApexERP.Application.Services
                     if ((type is MovementType.Sale or MovementType.ProductionIssue) &&
                         traceBalances.Any(x => x.ExpiryDate.HasValue && x.ExpiryDate.Value.Date < date.Date))
                         throw new InvalidOperationException("Expired lot stock cannot be issued to sales or production.");
+                    if (item.RequiresExpiryTracking && traceBalances.Any(x => !x.ExpiryDate.HasValue))
+                        throw new InvalidOperationException("Expiry-tracked inventory contains a traceability balance without an expiry date; reconcile it before issuing stock.");
                     if (traceBalances.Sum(x => x.QuantityOnHand) < quantity)
                         throw new InvalidOperationException("The selected lot or serial does not have sufficient traceable quantity in this warehouse.");
                 }
