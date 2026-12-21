@@ -36,8 +36,8 @@ public sealed class ProjectTaskDependencyIntegrationTests
             seed.Employees.Add(new Employee
             {
                 Id = Guid.NewGuid(), CompanyId = companyId, EmployeeNo = "EMP-TASK-01",
-                FirstName = "Timesheet", LastName = "Worker", Email = "task-worker@example.test",
-                HireDate = new DateTime(2025, 1, 1), IsActive = true
+                FirstName = "Timesheet", LastName = "Worker",
+                StartDate = new DateTime(2025, 1, 1), BasicSalary = 100m, IsActive = true
             });
             seed.Projects.Add(new Project
             {
