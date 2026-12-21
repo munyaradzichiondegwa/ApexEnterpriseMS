@@ -295,7 +295,11 @@ namespace ApexERP.Application.Services
                 var postedCosts = await _db.ProjectCostJournals.Where(x =>
                     x.CompanyId == companyId && x.ProjectId == project.Id && x.Status == "Posted")
                     .SumAsync(x => x.Amount, token);
-                if (project.Budget > 0m && postedCosts + actualCost > project.Budget)
+                var otherApprovedPlans = await _db.ProjectResourcePlans.Where(x =>
+                    x.CompanyId == companyId && x.ProjectId == project.Id && x.Id != plan.Id &&
+                    (x.Status == "Draft" || x.Status == "Approved"))
+                    .SumAsync(x => x.PlannedQuantity * x.PlannedUnitCost, token);
+                if (project.Budget > 0m && postedCosts + otherApprovedPlans + actualCost > project.Budget)
                     throw new InvalidOperationException("Actual resource cost would exceed the remaining project budget.");
                 plan.ActualQuantity = actualQuantity;
                 plan.ActualCost = actualCost;
@@ -462,8 +466,17 @@ namespace ApexERP.Application.Services
                     if (plan == null || Math.Abs(timesheet.Hours * plan.PlannedUnitCost - amount) > 0.01m)
                         throw new InvalidOperationException("Timesheet cost must match an approved employee resource plan rate for the timesheet date.");
                 }
+                else if (normalizedSource == "ResourcePlan")
+                {
+                    var plan = await _db.ProjectResourcePlans.FirstOrDefaultAsync(x =>
+                        x.Id == sourceId && x.CompanyId == companyId && x.ProjectId == projectId &&
+                        x.Status == "Completed", token)
+                        ?? throw new InvalidOperationException("The source resource plan must be completed and belong to this project.");
+                    if (Math.Abs(plan.ActualCost - amount) > 0.01m || amount <= 0m)
+                        throw new InvalidOperationException("Project resource-plan cost journal must equal the completed plan's actual cost.");
+                }
                 else
-                    throw new InvalidOperationException("Project cost journals support only project-linked InventoryMovement, AP invoice and approved Timesheet sources.");
+                    throw new InvalidOperationException("Project cost journals support only project-linked InventoryMovement, AP invoice, approved Timesheet and completed ResourcePlan sources.");
 
                 var accounts = await _db.GlAccounts.Where(x => x.CompanyId == companyId &&
                     (x.Id == debitAccountId || x.Id == creditAccountId) && x.IsActive && x.IsPostable)
