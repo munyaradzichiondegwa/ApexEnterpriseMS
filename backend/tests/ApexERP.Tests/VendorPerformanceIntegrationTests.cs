@@ -170,6 +170,6 @@ public sealed class VendorPerformanceIntegrationTests
         Assert.Equal(2, type.GetProperty("OnTimeEligibleReceiptCount")!.GetValue(supplier));
         Assert.Equal(1, type.GetProperty("OnTimeReceiptCount")!.GetValue(supplier));
         Assert.Equal(50m, type.GetProperty("OnTimeReceiptRatePct")!.GetValue(supplier));
-        Assert.False((bool)type.GetProperty("QualityInspectionEvidenceComplete")!.GetValue(supplier)!);
+        Assert.Contains("Incomplete", (string)type.GetProperty("QualityPerformanceStatus")!.GetValue(supplier)!);
     }
 }
