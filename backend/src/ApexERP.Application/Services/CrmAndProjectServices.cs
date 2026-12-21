@@ -295,11 +295,21 @@ namespace ApexERP.Application.Services
                 var postedCosts = await _db.ProjectCostJournals.Where(x =>
                     x.CompanyId == companyId && x.ProjectId == project.Id && x.Status == "Posted")
                     .SumAsync(x => x.Amount, token);
+                var planTimesheetIds = await _db.Timesheets.Where(x =>
+                    x.CompanyId == companyId && x.ProjectId == project.Id && x.EmployeeId == plan.EmployeeId &&
+                    x.IsApproved && x.Date >= plan.StartDate && (!plan.EndDate.HasValue || x.Date <= plan.EndDate.Value))
+                    .Select(x => x.Id).ToListAsync(token);
+                var alreadyPostedPlanTimesheetCost = await _db.ProjectCostJournals.Where(x =>
+                    x.CompanyId == companyId && x.ProjectId == project.Id && x.Status == "Posted" &&
+                    x.SourceType == "Timesheet" && planTimesheetIds.Contains(x.SourceId))
+                    .SumAsync(x => x.Amount, token);
                 var otherApprovedPlans = await _db.ProjectResourcePlans.Where(x =>
                     x.CompanyId == companyId && x.ProjectId == project.Id && x.Id != plan.Id &&
                     (x.Status == "Draft" || x.Status == "Approved"))
                     .SumAsync(x => x.PlannedQuantity * x.PlannedUnitCost, token);
-                if (project.Budget > 0m && postedCosts + otherApprovedPlans + actualCost > project.Budget)
+                var budgetConsumed = postedCosts - alreadyPostedPlanTimesheetCost +
+                    Math.Max(actualCost, alreadyPostedPlanTimesheetCost) + otherApprovedPlans;
+                if (project.Budget > 0m && budgetConsumed > project.Budget)
                     throw new InvalidOperationException("Actual resource cost would exceed the remaining project budget.");
                 plan.ActualQuantity = actualQuantity;
                 plan.ActualCost = actualCost;
