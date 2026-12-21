@@ -231,9 +231,12 @@ namespace ApexERP.API.Controllers
                         CompanyId, id, req.IncomeAccountId, req.VatControlAccountId, token);
                     if (!wasAlreadyInvoiced)
                     {
+                        var resultingStatus = await _db.SalesOrders.Where(o =>
+                            o.Id == id && o.CompanyId == CompanyId)
+                            .Select(o => o.Status).SingleAsync(token);
                         _audit.Record(CompanyId, UserId, "CRM.SalesOrderInvoiced", "CRM", nameof(SalesOrder),
-                            id, new { status = SalesOrderStatus.Confirmed.ToString() },
-                            new { status = SalesOrderStatus.Invoiced.ToString(), invoiceId = invoice.Id });
+                            id, new { status = "NotInvoiced" },
+                            new { status = resultingStatus.ToString(), invoiceId = invoice.Id });
                         await _db.SaveChangesAsync(token);
                     }
                     return invoice;
