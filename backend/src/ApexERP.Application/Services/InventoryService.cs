@@ -598,6 +598,8 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The inventory item is not active in this company.");
                 if (!item.RequiresLotTracking && !item.RequiresSerialTracking && !item.RequiresExpiryTracking)
                     throw new InvalidOperationException("Additional count lines are reserved for lot-, serial- or expiry-tracked items.");
+                if (!item.RequiresLotTracking && !item.RequiresExpiryTracking && normalizedLot != null)
+                    throw new InvalidOperationException("A lot number cannot be added to an item that is not lot- or expiry-tracked.");
                 if ((item.RequiresLotTracking || item.RequiresExpiryTracking) && string.IsNullOrWhiteSpace(normalizedLot))
                     throw new InvalidOperationException("A lot number is required for this tracked item.");
                 if (item.RequiresSerialTracking && string.IsNullOrWhiteSpace(normalizedSerial))
