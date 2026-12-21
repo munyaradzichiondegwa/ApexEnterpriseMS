@@ -128,7 +128,7 @@ namespace ApexERP.API.Controllers
                 .Join(_db.InventoryItems, line => line.InventoryItemId, item => item.Id,
                     (line, item) => new { line.Id, line.InventoryItemId, item.Sku, item.Name,
                         line.InventoryLotBalanceId, line.ExpectedQuantity, line.CountedQuantity,
-                        line.IsCounted, line.CountedLotNumber, line.CountedSerialNumber, line.CountedExpiryDate,
+                        line.IsCounted, line.CountedBy, line.CountedAt, line.CountedLotNumber, line.CountedSerialNumber, line.CountedExpiryDate,
                         Variance = line.IsCounted ? line.CountedQuantity - line.ExpectedQuantity : (decimal?)null,
                         line.UnitCost, line.AdjustmentMovementId })
                 .OrderBy(x => x.Sku).ThenBy(x => x.Id).ToListAsync(ct);
