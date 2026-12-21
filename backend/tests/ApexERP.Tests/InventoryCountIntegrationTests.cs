@@ -112,4 +112,76 @@ public sealed class InventoryCountIntegrationTests
         Assert.All(await verify.InventoryCountLines.Where(x => x.InventoryCountId == countId).ToListAsync(),
             line => Assert.True(line.IsCounted));
     }
+    [PostgresFact]
+    public async Task Serial_tracked_receipts_and_issues_preserve_exact_lot_identity_and_reject_reuse()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var grniId = Guid.NewGuid();
+        var lossId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 20);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Serial traceability acceptance",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = grniId, CompanyId = companyId, Code = "2100", Name = "GRNI", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = lossId, CompanyId = companyId, Code = "5100", Name = "Inventory loss", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.CompanySettings.AddRange(
+                new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.grniAccountId", Value = grniId.ToString() },
+                new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.adjustmentLossAccountId", Value = lossId.ToString() });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "SERIAL-01", Name = "Serialized device",
+                AssetAccountId = assetId, CogsAccountId = lossId,
+                ValuationMethod = ValuationMethod.FIFO, RequiresLotTracking = true,
+                RequiresSerialTracking = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var service = new InventoryService(ctx,
+                new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            var receipt = await service.ReceiveAsync(companyId, itemId, null, 1m, 15m,
+                date, MovementType.GRN, "SERIAL-RECEIPT", lotNumber: "LOT-A",
+                serialNumber: "SER-0001", expiryDate: new DateTime(2027, 12, 31));
+            var lot = await ctx.InventoryLotBalances.SingleAsync(x => x.InventoryItemId == itemId);
+            Assert.Equal(receipt.Id, lot.SourceMovementId);
+            Assert.Equal("SER-0001", lot.SerialNumber);
+            Assert.Equal(1m, lot.QuantityOnHand);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ReceiveAsync(companyId, itemId, null, 1m, 15m, date,
+                    MovementType.GRN, "DUPLICATE-SERIAL", lotNumber: "LOT-A",
+                    serialNumber: "SER-0001"));
+
+            var issue = await service.IssueAsync(companyId, itemId, null, 1m, date,
+                MovementType.Adjustment, "SERIAL-ISSUE", lotNumber: "LOT-A",
+                serialNumber: "SER-0001");
+            Assert.Equal(-1m, issue.Quantity);
+            Assert.Equal(0m, lot.QuantityOnHand);
+        }
+
+        await using var verify = db.NewContext(companyId);
+        Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+        Assert.Equal(0m, (await verify.InventoryLotBalances.SingleAsync(x => x.InventoryItemId == itemId)).QuantityOnHand);
+        Assert.Equal(2, await verify.InventoryMovements.CountAsync());
+        Assert.Single(await verify.InventoryCostLayers.Where(x => x.InventoryItemId == itemId).ToListAsync());
+    }
+
 }
