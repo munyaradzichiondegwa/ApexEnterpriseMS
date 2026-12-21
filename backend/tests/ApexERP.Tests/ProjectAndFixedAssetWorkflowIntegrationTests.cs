@@ -82,6 +82,65 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Task_timesheets_reserve_budgeted_hours_and_reject_completed_or_late_work()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var taskId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Task hours tenant" });
+            seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Task hours company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Manager" });
+            seed.Users.Add(new User { Id = managerId, CompanyId = companyId, Email = "task-hours-manager@example.test", PasswordHash = "test-hash", RoleId = roleId, FirstName = "Task", LastName = "Manager" });
+            seed.Employees.Add(new Employee
+            {
+                Id = employeeId, CompanyId = companyId, EmployeeNo = "TASK-HOURS-1",
+                FirstName = "Task", LastName = "Worker", StartDate = new DateTime(2026, 1, 1), BasicSalary = 100m
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "TASK-HOURS-PROJ",
+                Name = "Task hours project", ManagerId = managerId,
+                StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31), Budget = 1000m
+            });
+            seed.ProjectTasks.Add(new ProjectTask
+            {
+                Id = taskId, CompanyId = companyId, ProjectId = projectId,
+                Name = "Capped task", DueDate = new DateTime(2026, 12, 20), BudgetedHours = 4m
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var service = new ProjectService(ctx);
+        await service.SubmitTimesheetAsync(companyId, employeeId, projectId, taskId,
+            new DateTime(2026, 12, 15), 3m, "Within task allowance", 20m);
+        var overBudget = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SubmitTimesheetAsync(companyId, employeeId, projectId, taskId,
+                new DateTime(2026, 12, 16), 2m, "Exceeds task allowance", 20m));
+        Assert.Contains("budgeted hours", overBudget.Message);
+        var late = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SubmitTimesheetAsync(companyId, employeeId, projectId, taskId,
+                new DateTime(2026, 12, 21), 1m, "After task due date", 20m));
+        Assert.Contains("due date", late.Message);
+
+        var task = await ctx.ProjectTasks.SingleAsync(x => x.Id == taskId);
+        task.IsComplete = true;
+        await ctx.SaveChangesAsync();
+        var closedTask = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SubmitTimesheetAsync(companyId, employeeId, projectId, taskId,
+                new DateTime(2026, 12, 17), 1m, "After task completion", 20m));
+        Assert.Contains("completed project task", closedTask.Message);
+        Assert.Single(await ctx.Timesheets.ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task Closed_projects_reject_task_creation_and_completion_changes()
     {
         await using var db = await TestDb.CreateAsync();
