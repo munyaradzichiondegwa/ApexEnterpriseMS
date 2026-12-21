@@ -871,6 +871,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var assetId = Guid.NewGuid();
         var categoryId = Guid.NewGuid();
         var assetAccountId = Guid.NewGuid();
+        var accumulatedAccountId = Guid.NewGuid();
         var surplusAccountId = Guid.NewGuid();
         var lossAccountId = Guid.NewGuid();
         var bankAccountId = Guid.NewGuid();
@@ -887,6 +888,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "Revalued asset", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = accumulatedAccountId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = surplusAccountId, CompanyId = companyId, Code = "3200", Name = "Revaluation surplus", Type = GlAccountType.Equity, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = lossAccountId, CompanyId = companyId, Code = "6500", Name = "Revaluation loss", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = bankAccountId, CompanyId = companyId, Code = "1100", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
@@ -898,7 +900,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             {
                 Id = categoryId, CompanyId = companyId, Name = "Revalued class",
                 AssetAccountId = assetAccountId, DepreciationExpenseAccountId = lossAccountId,
-                AccumulatedDepreciationAccountId = assetAccountId,
+                AccumulatedDepreciationAccountId = accumulatedAccountId,
                 RevaluationSurplusEquityAccountId = surplusAccountId
             });
             seed.FixedAssets.Add(new FixedAsset
