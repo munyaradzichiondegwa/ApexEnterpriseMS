@@ -2124,3 +2124,5 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Goods receipt revalidates current supplier approval/blacklist state and statutory evidence validity on the receipt date; PostgreSQL rollback acceptance added.
 
 - Depreciation journals now retain each asset's cost-centre attribution and revalidate cost-centre ownership before posting; PostgreSQL coverage added.
+
+- Posted impairment is included in fixed-asset event chronology; depreciation, revaluation and disposal reject backdating before impairment. PostgreSQL acceptance added.
