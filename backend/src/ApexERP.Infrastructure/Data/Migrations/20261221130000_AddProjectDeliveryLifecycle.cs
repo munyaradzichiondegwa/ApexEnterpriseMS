@@ -129,6 +129,10 @@ public sealed class AddProjectDeliveryLifecycle : Migration
             },
             constraints: table => table.PrimaryKey("PK_ProjectCloseouts", x => x.Id));
 
+        migrationBuilder.AddColumn<Guid>(name: "DebitAccountId", table: "ProjectCostJournals", type: "uuid", nullable: false, defaultValue: Guid.Empty);
+        migrationBuilder.AddColumn<Guid>(name: "CreditAccountId", table: "ProjectCostJournals", type: "uuid", nullable: false, defaultValue: Guid.Empty);
+        migrationBuilder.CreateIndex(name: "IX_ProjectCostJournals_CompanyId_SourceType_SourceId",
+            table: "ProjectCostJournals", columns: new[] { "CompanyId", "SourceType", "SourceId" }, unique: true);
         migrationBuilder.CreateIndex(name: "IX_ProjectResourcePlans_CompanyId_ProjectId_Status",
             table: "ProjectResourcePlans", columns: new[] { "CompanyId", "ProjectId", "Status" });
         migrationBuilder.CreateIndex(name: "IX_ProjectMilestones_CompanyId_ProjectId_MilestoneNumber",
