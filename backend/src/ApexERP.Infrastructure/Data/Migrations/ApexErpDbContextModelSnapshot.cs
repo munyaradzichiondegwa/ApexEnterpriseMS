@@ -7022,9 +7022,9 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
             modelBuilder.Entity("ApexERP.Domain.Entities.ProjectResourcePlan", b =>
                 {
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
-                    b.Property<Guid>("CompanyId")
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
                     b.Property<Guid?>("CompletedBy").HasColumnType("uuid");
-                    b.Property<DateTime?>("CompletedAt").HasColumnType("timestamp with time zone");.HasColumnType("uuid");
+                    b.Property<DateTime?>("CompletedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("EmployeeId").HasColumnType("uuid");
                     b.Property<DateTime?>("EndDate").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("InventoryItemId").HasColumnType("uuid");
@@ -7093,9 +7093,9 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<DateTime>("CostDate").HasColumnType("timestamp with time zone");
                     b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
-                    b.Property<Guid?>("JournalEntryId")
+                    b.Property<Guid?>("JournalEntryId").HasColumnType("uuid");
                     b.Property<Guid>("DebitAccountId").HasColumnType("uuid");
-                    b.Property<Guid>("CreditAccountId").HasColumnType("uuid");.HasColumnType("uuid");
+                    b.Property<Guid>("CreditAccountId").HasColumnType("uuid");
                     b.Property<decimal>("Amount").HasColumnType("numeric(20,6)");
                     b.Property<Guid?>("PostedBy").HasColumnType("uuid");
                     b.Property<DateTime?>("PostedAt").HasColumnType("timestamp with time zone");
