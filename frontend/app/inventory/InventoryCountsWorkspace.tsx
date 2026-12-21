@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api, extractErrorMessage } from "@/lib/api";
 
 type Warehouse = { id: string; code: string; name: string; isActive: boolean };
+type InventoryItem = { id: string; sku: string; name: string; requiresLotTracking: boolean; requiresSerialTracking: boolean; requiresExpiryTracking: boolean };
 type Count = { id: string; countNumber: string; warehouseId: string; countDate: string; status: string; preparedBy: string; postedBy?: string | null };
 type CountLine = {
   id: string; inventoryItemId: string; sku: string; name: string; inventoryLotBalanceId?: string | null;
@@ -18,6 +19,7 @@ const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { maximumFra
 
 export default function InventoryCountsWorkspace({ onPosted }: { onPosted: () => void }) {
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const [items, setItems] = useState<InventoryItem[]>([]);
   const [counts, setCounts] = useState<Count[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [detail, setDetail] = useState<CountDetail | null>(null);
@@ -27,11 +29,15 @@ export default function InventoryCountsWorkspace({ onPosted }: { onPosted: () =>
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [newLine, setNewLine] = useState({ inventoryItemId: "", lot: "", serial: "", expiry: "" });
 
   async function loadCounts(preferredId?: string) {
-    const [w, c] = await Promise.all([api.get("/inventory/warehouses"), api.get("/inventory/counts")]);
+    const [w, c, i] = await Promise.all([
+      api.get("/inventory/warehouses"), api.get("/inventory/counts"), api.get("/inventory/items")
+    ]);
     setWarehouses(w.data);
     setCounts(c.data);
+    setItems(i.data);
     const nextId = preferredId || selectedId || c.data[0]?.id || "";
     setSelectedId(nextId);
     if (nextId) await loadCount(nextId);
@@ -64,6 +70,21 @@ export default function InventoryCountsWorkspace({ onPosted }: { onPosted: () =>
       await loadCounts(response.data.id);
     }, "Physical count opened. Record each line independently before posting.");
   }
+  async function addTraceLine(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedId || !newLine.inventoryItemId) return;
+    await run(async () => {
+      await api.post("/inventory/counts/" + selectedId + "/lines", {
+        inventoryItemId: newLine.inventoryItemId,
+        lotNumber: newLine.lot || null,
+        serialNumber: newLine.serial || null,
+        expiryDate: newLine.expiry || null
+      });
+      setNewLine({ inventoryItemId: "", lot: "", serial: "", expiry: "" });
+      await loadCount(selectedId);
+    }, "Additional lot or serial identity added to the physical count.");
+  }
+
   async function recordLine(line: CountLine) {
     const value = captures[line.id] || { quantity: "", lot: "", serial: "", expiry: "" };
     if (value.quantity === "") { setError("Enter the physically counted quantity before saving this line."); return; }
@@ -126,6 +147,17 @@ export default function InventoryCountsWorkspace({ onPosted }: { onPosted: () =>
               </div>;
             })}
           </div>
+          {detail.count.status==="Draft" && <form onSubmit={addTraceLine} className="rounded border border-dashed p-3 mt-4 space-y-2">
+            <h3 className="font-medium text-sm">Add a newly discovered lot or serial</h3>
+            <p className="text-xs text-slate-500">Use this when the physical count finds a tracked identity that was not present in the opening ledger snapshot. Existing serials in another warehouse must be transferred, not added as new stock.</p>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+              <div className="md:col-span-1"><label className="label">Tracked item</label><select className="input" required value={newLine.inventoryItemId} onChange={e=>setNewLine({inventoryItemId:e.target.value,lot:"",serial:"",expiry:""})}><option value="">Select item</option>{items.filter(x=>x.requiresLotTracking||x.requiresSerialTracking||x.requiresExpiryTracking).map(x=><option key={x.id} value={x.id}>{x.sku} — {x.name}</option>)}</select></div>
+              <div><label className="label">Lot number</label><input className="input" value={newLine.lot} onChange={e=>setNewLine(v=>({...v,lot:e.target.value}))}/></div>
+              <div><label className="label">Serial number</label><input className="input" value={newLine.serial} onChange={e=>setNewLine(v=>({...v,serial:e.target.value}))}/></div>
+              <div><label className="label">Expiry date</label><input className="input" type="date" value={newLine.expiry} onChange={e=>setNewLine(v=>({...v,expiry:e.target.value}))}/></div>
+            </div>
+            <button className="btn-secondary" disabled={busy||!newLine.inventoryItemId}>Add traceability line</button>
+          </form>}
           {detail.count.status==="Draft" && <div className="flex justify-end mt-4"><button className="btn-primary" disabled={busy || !detail.lines.length || detail.lines.some(x=>!x.isCounted)} onClick={()=>void postCount()}>Post physical count</button></div>}
         </>}
         {!detail && <p className="text-sm text-slate-500 py-5">Select a count or open a new physical count.</p>}
