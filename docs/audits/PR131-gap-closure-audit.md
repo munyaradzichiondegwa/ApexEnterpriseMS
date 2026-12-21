@@ -81,3 +81,6 @@ No test result is inferred from code presence. Backend/PostgreSQL, frontend type
 - Monthly depreciation now groups journal lines by each asset's cost centre within the category journal, preserving dimensional attribution across multiple assets. Cost-centre references are revalidated before posting; PostgreSQL acceptance verifies both depreciation lines retain the asset cost centre.
 
 - Fixed-asset event sequencing now treats posted IAS 36 impairment as part of the asset's event chronology. Monthly depreciation, revaluation and disposal cannot be backdated ahead of a posted impairment; PostgreSQL acceptance verifies the depreciation guard.
+
+- Sales reservations now protect stock beyond order confirmation: non-sale inventory issues cannot consume quantities committed to confirmed/invoiced orders. Sales issues require the exact company order and item reference and cannot exceed that order's remaining line quantity.
+- Added atomic sales-order fulfilment with item-level locks, warehouse selection, stock issue/COGS posting and reservation release. Fulfilled orders can still be invoiced, and invoice retries remain idempotent. CRM and Inventory workspaces expose fulfilment and reserved/available balances. PostgreSQL acceptance covers overcommit prevention, non-sale issue protection, fulfilment, stock decrement and reservation release.
