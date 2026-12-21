@@ -474,18 +474,18 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var decrease = await service.RevalueAsync(companyId, assetId, new DateTime(2026, 12, 10), 50m, "Independent valuer");
         Assert.Equal(-150m, decrease.SurplusAmount);
         Assert.Equal(0m, (await ctx.FixedAssets.SingleAsync(x => x.Id == assetId)).CumulativeRevaluationSurplus);
-        var firstJournal = await ctx.JournalEntries.Include(x => x.Lines).OrderBy(x => x.JournalDate).SingleAsync();
+        var firstJournal = await ctx.JournalEntries.Include(x => x.Lines).OrderBy(x => x.EntryDate).SingleAsync();
         Assert.Equal(100m, firstJournal.Lines.Where(x => x.GlAccountId == reserveAccountId).Sum(x => x.BaseDebit));
         Assert.Equal(50m, firstJournal.Lines.Where(x => x.GlAccountId == expenseAccountId).Sum(x => x.BaseDebit));
         Assert.Equal(150m, firstJournal.Lines.Sum(x => x.BaseCredit));
 
         await service.RevalueAsync(companyId, assetId, new DateTime(2026, 12, 11), 80m, "Independent valuer");
-        var secondJournal = await ctx.JournalEntries.Include(x => x.Lines).OrderBy(x => x.JournalDate).Skip(1).SingleAsync();
+        var secondJournal = await ctx.JournalEntries.Include(x => x.Lines).OrderBy(x => x.EntryDate).Skip(1).SingleAsync();
         Assert.Equal(30m, secondJournal.Lines.Where(x => x.GlAccountId == expenseAccountId).Sum(x => x.BaseCredit));
         Assert.Equal(0m, secondJournal.Lines.Where(x => x.GlAccountId == reserveAccountId).Sum(x => x.BaseCredit));
 
         await service.RevalueAsync(companyId, assetId, new DateTime(2026, 12, 12), 200m, "Independent valuer");
-        var thirdJournal = await ctx.JournalEntries.Include(x => x.Lines).OrderBy(x => x.JournalDate).Skip(2).SingleAsync();
+        var thirdJournal = await ctx.JournalEntries.Include(x => x.Lines).OrderBy(x => x.EntryDate).Skip(2).SingleAsync();
         Assert.Equal(20m, thirdJournal.Lines.Where(x => x.GlAccountId == expenseAccountId).Sum(x => x.BaseCredit));
         Assert.Equal(100m, thirdJournal.Lines.Where(x => x.GlAccountId == reserveAccountId).Sum(x => x.BaseCredit));
         Assert.Equal(100m, (await ctx.FixedAssets.SingleAsync(x => x.Id == assetId)).CumulativeRevaluationSurplus);
@@ -493,7 +493,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             Assert.Equal(journal.Lines.Sum(x => x.BaseDebit), journal.Lines.Sum(x => x.BaseCredit)));
 
         await service.RevalueAsync(companyId, legacyAssetId, new DateTime(2026, 12, 13), 80m, "Independent valuer");
-        var legacyCorrection = await ctx.JournalEntries.Include(x => x.Lines).OrderBy(x => x.JournalDate).LastAsync();
+        var legacyCorrection = await ctx.JournalEntries.Include(x => x.Lines).OrderBy(x => x.EntryDate).LastAsync();
         Assert.Equal(50m, legacyCorrection.Lines.Where(x => x.GlAccountId == reserveAccountId).Sum(x => x.BaseCredit));
         Assert.Equal(20m, legacyCorrection.Lines.Where(x => x.GlAccountId == expenseAccountId).Sum(x => x.BaseDebit));
         Assert.Equal(0m, (await ctx.FixedAssets.SingleAsync(x => x.Id == legacyAssetId)).CumulativeRevaluationSurplus);
