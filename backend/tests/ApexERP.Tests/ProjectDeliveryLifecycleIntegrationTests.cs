@@ -180,6 +180,10 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             var postedCost = await service.PostProjectCostJournalAsync(companyId, costJournalId, journalPoster);
             Assert.Equal("Posted", postedCost.Status);
             Assert.NotNull(postedCost.JournalEntryId);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PrepareProjectCostJournalAsync(companyId, projectId,
+                    "Timesheet", timesheetId, new DateTime(2026, 12, 10), 200m,
+                    debitAccountId, creditAccountId, preparedBy));
 
             var completedPlan = await service.CompleteResourcePlanAsync(companyId, planId, 10m, 200m, completedBy);
             Assert.Equal("Completed", completedPlan.Status);
