@@ -121,6 +121,8 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The parent asset is no longer eligible for component allocation.");
                 var totalCost = allocations.Sum(x => x.AllocatedCost);
                 var totalAccumulatedDepreciation = allocations.Sum(x => x.AllocatedAccumulatedDepreciation);
+                if (parent.AcquisitionCost <= 0m)
+                    throw new InvalidOperationException("The parent asset has no remaining gross acquisition cost to allocate.");
                 var expectedAccumulatedDepreciation = Math.Round(
                     parent.AccumulatedDepreciation * totalCost / parent.AcquisitionCost, 2,
                     MidpointRounding.AwayFromZero);
