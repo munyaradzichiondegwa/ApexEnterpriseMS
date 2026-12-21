@@ -318,7 +318,7 @@ namespace ApexERP.Application.Services
         private static JournalSource MapSource(MovementType type) => type switch
         {
             MovementType.ProductionIssue or MovementType.ProductionReceipt => JournalSource.Manufacturing,
-            MovementType.GRN => JournalSource.Procurement,
+            MovementType.GRN or MovementType.SupplierReturn => JournalSource.Procurement,
             _ => JournalSource.Inventory
         };
 
@@ -326,7 +326,7 @@ namespace ApexERP.Application.Services
         {
             return type switch
             {
-                MovementType.GRN => ResolveConfiguredAccountAsync(companyId, "inventory.accounting.grniAccountId", GlAccountType.Liability, "GRNI liability", ct),
+                MovementType.GRN or MovementType.SupplierReturn => ResolveConfiguredAccountAsync(companyId, "inventory.accounting.grniAccountId", GlAccountType.Liability, "GRNI liability", ct),
                 MovementType.ProductionReceipt => ResolveConfiguredAccountAsync(companyId, "inventory.accounting.wipAccountId", GlAccountType.Asset, "work-in-progress asset", ct),
                 MovementType.Adjustment => ResolveConfiguredAccountAsync(companyId, "inventory.accounting.adjustmentGainAccountId", GlAccountType.Income, "inventory adjustment gain", ct),
                 MovementType.Transfer => throw new InvalidOperationException("Use the controlled stock-transfer workflow; transfer postings cannot be inferred from a single receipt."),
@@ -340,6 +340,7 @@ namespace ApexERP.Application.Services
             {
                 MovementType.ProductionIssue => ResolveConfiguredAccountAsync(companyId, "inventory.accounting.wipAccountId", GlAccountType.Asset, "work-in-progress asset", ct),
                 MovementType.Adjustment => ResolveConfiguredAccountAsync(companyId, "inventory.accounting.adjustmentLossAccountId", GlAccountType.Expense, "inventory adjustment loss", ct),
+                MovementType.SupplierReturn => ResolveConfiguredAccountAsync(companyId, "inventory.accounting.grniAccountId", GlAccountType.Liability, "GRNI liability", ct),
                 MovementType.Transfer => throw new InvalidOperationException("Use the controlled stock-transfer workflow; transfer postings cannot be inferred from a single issue."),
                 _ => Task.FromResult(item.CogsAccountId)
             };
