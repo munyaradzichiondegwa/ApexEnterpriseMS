@@ -12,6 +12,7 @@ namespace ApexERP.API.Controllers
     public record TransferStockRequest(Guid ItemId, Guid SourceWarehouseId, Guid DestinationWarehouseId, decimal Quantity, DateTime TransferDate);
     public record InventoryAccountingSettingsRequest(Guid GrniAccountId, Guid WipAccountId, Guid AdjustmentGainAccountId, Guid AdjustmentLossAccountId, Guid PurchasePriceVarianceAccountId);
     public record CreateInventoryCountRequest(Guid? WarehouseId, DateTime CountDate);
+    public record AddInventoryCountLineRequest(Guid InventoryItemId, string? LotNumber = null, string? SerialNumber = null, DateTime? ExpiryDate = null);
     public record RecordInventoryCountLineRequest(decimal CountedQuantity, string? CountedLotNumber = null, string? CountedSerialNumber = null, DateTime? CountedExpiryDate = null);
 
     [Route("api/v1/inventory")]
@@ -143,6 +144,19 @@ namespace ApexERP.API.Controllers
                 var count = await _inventory.CreateCountAsync(CompanyId, req.WarehouseId,
                     req.CountDate, UserId, ct);
                 return CreatedAtAction(nameof(GetCount), new { countId = count.Id }, count);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("counts/{countId}/lines")]
+        public async Task<IActionResult> AddCountLine(Guid countId,
+            AddInventoryCountLineRequest req, CancellationToken ct)
+        {
+            try
+            {
+                var line = await _inventory.AddCountLineAsync(CompanyId, countId,
+                    req.InventoryItemId, UserId, req.LotNumber, req.SerialNumber, req.ExpiryDate, ct);
+                return CreatedAtAction(nameof(GetCount), new { countId }, line);
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
