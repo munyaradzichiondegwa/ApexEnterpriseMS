@@ -186,6 +186,17 @@ namespace ApexERP.Application.Services
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("Company functional currency is not configured.");
                 var gainLoss = proceeds - asset.CurrentNbv;
+                if (proceeds > 0m && !await _db.GlAccounts.AnyAsync(a =>
+                    a.Id == bankOrReceivableAccountId && a.CompanyId == companyId &&
+                    a.IsActive && a.IsPostable && a.Type == GlAccountType.Asset, token))
+                    throw new InvalidOperationException("Disposal proceeds require an active, postable same-company asset account.");
+                if (gainLoss != 0m)
+                {
+                    var expectedType = gainLoss > 0m ? GlAccountType.Income : GlAccountType.Expense;
+                    if (!await _db.GlAccounts.AnyAsync(a => a.Id == gainLossOnDisposalAccountId &&
+                        a.CompanyId == companyId && a.IsActive && a.IsPostable && a.Type == expectedType, token))
+                        throw new InvalidOperationException("The disposal gain or loss account must be active, postable and of the appropriate type in this company.");
+                }
 
                 var glLines = new List<GlLineRequest>
                 {
