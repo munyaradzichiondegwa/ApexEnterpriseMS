@@ -83,7 +83,7 @@ export default function ManufacturingPage() {
         qtyProduced: Number(completion.qtyProduced), labourCost: Number(completion.labourCost), overheadCost: Number(completion.overheadCost), date: completion.date
       });
       setCompletion(v => ({ ...v, orderId: "", qtyProduced: 1, labourCost: 0, overheadCost: 0, date: today() }));
-    }, "Production completed. Finished goods were received at actual cost and posted to the ledger.");
+    }, "Production completed. Finished goods were received and WIP, scrap, rework and production variance were posted and reconciled.");
   }
   const inProgress = orders.filter(o => o.status === "InProgress");
   const activeBoms = boms.filter(b => b.status === "Active");
