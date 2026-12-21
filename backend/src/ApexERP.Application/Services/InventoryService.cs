@@ -606,13 +606,11 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("A serial number cannot be added to an item that is not serial-tracked.");
                 if (item.RequiresExpiryTracking && !normalizedExpiry.HasValue)
                     throw new InvalidOperationException("An expiry date is required for this tracked item.");
-                if (!item.RequiresExpiryTracking && normalizedExpiry.HasValue)
-                    throw new InvalidOperationException("An expiry date cannot be added to an item that is not expiry-tracked.");
 
                 var matchingLots = await _db.InventoryLotBalances.Where(x =>
                     x.CompanyId == companyId && x.InventoryItemId == inventoryItemId &&
                     x.LotNumber == normalizedLot && x.SerialNumber == normalizedSerial).ToListAsync(token);
-                if (item.RequiresExpiryTracking && matchingLots.Any(x => x.ExpiryDate?.Date != normalizedExpiry))
+                if (normalizedExpiry.HasValue && matchingLots.Any(x => x.ExpiryDate?.Date != normalizedExpiry))
                     throw new InvalidOperationException("The counted expiry date does not match the existing identity of this lot.");
                 if (item.RequiresSerialTracking && matchingLots.Any(x => x.WarehouseId != count.WarehouseId))
                     throw new InvalidOperationException("This serial already exists in another warehouse; use a controlled warehouse transfer rather than counting it as new stock.");
