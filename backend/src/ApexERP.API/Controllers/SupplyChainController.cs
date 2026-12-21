@@ -11,6 +11,7 @@ namespace ApexERP.API.Controllers
 {
     public record CreatePoRequest(Guid VendorId, DateTime IssueDate, DateTime? ExpectedDelivery, List<PoLineRequest> Lines, Guid? FundCentreId, Guid? GrantId, Guid? ProjectId = null);
     public record ReceiveGoodsRequest(DateTime ReceiptDate, Guid? WarehouseId, List<GrnLineRequest> Lines);
+    public record CreateSupplierReturnRequest(DateTime ReturnDate, string Reason, List<SupplierReturnLineRequest>? Lines, bool IsFullGrnReversal = false);
 
     [Route("api/v1/supply-chain")]
     public class SupplyChainController : ApiControllerBase
@@ -274,6 +275,62 @@ namespace ApexERP.API.Controllers
                 return Ok(grn);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("supplier-returns")]
+        [HasPermission("supply-chain.read")]
+        public async Task<IActionResult> GetSupplierReturns(CancellationToken ct) =>
+            Ok(await _db.SupplierReturns.Include(x => x.Lines)
+                .Where(x => x.CompanyId == CompanyId)
+                .OrderByDescending(x => x.ReturnDate).ThenByDescending(x => x.ReturnNumber).ToListAsync(ct));
+
+        [HttpGet("supplier-returns/{id}")]
+        [HasPermission("supply-chain.read")]
+        public async Task<IActionResult> GetSupplierReturn(Guid id, CancellationToken ct)
+        {
+            var result = await _db.SupplierReturns.Include(x => x.Lines)
+                .FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, ct);
+            return result == null ? NotFound() : Ok(result);
+        }
+
+        [HttpPost("goods-receipts/{id}/returns")]
+        [HasPermission("supply-chain.write")]
+        public async Task<IActionResult> CreateSupplierReturn(Guid id, CreateSupplierReturnRequest request,
+            CancellationToken ct)
+        {
+            try
+            {
+                var result = await _sc.CreateSupplierReturnAsync(CompanyId, id, request.ReturnDate,
+                    request.Reason, request.Lines, UserId, request.IsFullGrnReversal, ct);
+                _audit.Record(CompanyId, UserId, "SupplierReturn.Created", "Procurement",
+                    nameof(SupplierReturn), result.Id, before: null,
+                    after: new { result.ReturnNumber, result.GoodsReceiptId, result.PurchaseOrderId,
+                        result.IsFullGrnReversal, result.Status, LineCount = result.Lines.Count });
+                await _db.SaveChangesAsync(ct);
+                return CreatedAtAction(nameof(GetSupplierReturn), new { id = result.Id }, result);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("supplier-returns/{id}/post")]
+        [HasPermission("supply-chain.write")]
+        public async Task<IActionResult> PostSupplierReturn(Guid id, CancellationToken ct)
+        {
+            try
+            {
+                var before = await _db.SupplierReturns.FirstOrDefaultAsync(x =>
+                    x.Id == id && x.CompanyId == CompanyId, ct);
+                if (before == null) return NotFound();
+                var result = await _sc.PostSupplierReturnAsync(CompanyId, id, UserId, ct);
+                _audit.Record(CompanyId, UserId, "SupplierReturn.Posted", "Procurement",
+                    nameof(SupplierReturn), result.Id,
+                    before: new { before.Status, before.PostedBy, before.PostedAt },
+                    after: new { result.Status, result.PostedBy, result.PostedAt,
+                        MovementCount = result.Lines.Count(x => x.InventoryMovementId.HasValue) });
+                await _db.SaveChangesAsync(ct);
+                return Ok(result);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpPost("purchase-orders/{id}/cancel")]
