@@ -777,6 +777,91 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
 
 
     [PostgresFact]
+    public async Task Impairment_posting_uses_functional_currency_and_reverses_revaluation_surplus_before_expense()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var assessmentId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var accumulatedAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var surplusAccountId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Impairment tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Impairment company",
+                BaseCurrency = "EUR", FunctionalCurrency = "EUR"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "Fixed assets", Type = GlAccountType.Asset, Currency = "EUR", IsActive = true, IsPostable = true },
+                new GlAccount { Id = accumulatedAccountId, CompanyId = companyId, Code = "1590", Name = "Accumulated impairment", Type = GlAccountType.Asset, Currency = "EUR", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6500", Name = "Impairment expense", Type = GlAccountType.Expense, Currency = "EUR", IsActive = true, IsPostable = true },
+                new GlAccount { Id = surplusAccountId, CompanyId = companyId, Code = "3200", Name = "Revaluation surplus", Type = GlAccountType.Equity, Currency = "EUR", IsActive = true, IsPostable = true });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Impairment class",
+                AssetAccountId = assetAccountId, DepreciationExpenseAccountId = expenseAccountId,
+                AccumulatedDepreciationAccountId = accumulatedAccountId,
+                RevaluationSurplusEquityAccountId = surplusAccountId
+            });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = assetId, CompanyId = companyId, AssetNo = "FA-IMP-01", Name = "Impairment test asset",
+                CategoryId = categoryId, AcquisitionDate = new DateTime(2025, 1, 1),
+                AcquisitionCost = 100m, DepreciationMethod = DepreciationMethod.StraightLine,
+                UsefulLifeMonths = 120, ResidualValue = 0m, CurrentNbv = 100m,
+                CumulativeRevaluationSurplus = 30m, Status = AssetStatus.Active
+            });
+            seed.ImpairmentAssessments.Add(new ImpairmentAssessment
+            {
+                Id = assessmentId, CompanyId = companyId, FixedAssetId = assetId,
+                AssessmentDate = new DateTime(2026, 12, 20), CarryingAmount = 100m,
+                FairValueLessCostsToSell = 40m, ValueInUse = 40m, DiscountRatePct = 10m,
+                RecoverableAmount = 40m, ImpairmentLoss = 60m,
+                Indicators = "External market decline", Assumptions = "Independent valuation and discounted cash flows",
+                Status = "Approved", ImpairmentLossAccountId = expenseAccountId
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var audit = new AuditService(ctx);
+            var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+            var governance = new GovernanceService(ctx, audit, new SettingsService(ctx));
+            var service = new ImpairmentService(ctx, gl, governance, audit);
+            var posted = await service.PostAsync(companyId, assessmentId, Guid.NewGuid());
+            Assert.Equal("Posted", posted.Status);
+            Assert.NotNull(posted.JournalEntryId);
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: tenantId);
+        var asset = await verify.FixedAssets.SingleAsync(x => x.Id == assetId);
+        Assert.Equal(40m, asset.CurrentNbv);
+        Assert.Equal(60m, asset.AccumulatedDepreciation);
+        Assert.Equal(0m, asset.CumulativeRevaluationSurplus);
+        var journal = await verify.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == assessmentId || x.Reference == $"IMP-{assessmentId.ToString("N")[..8]}");
+        Assert.Equal(30m, journal.Lines.Where(x => x.GlAccountId == surplusAccountId).Sum(x => x.Debit));
+        Assert.Equal(30m, journal.Lines.Where(x => x.GlAccountId == expenseAccountId).Sum(x => x.Debit));
+        Assert.Equal(60m, journal.Lines.Where(x => x.GlAccountId == accumulatedAccountId).Sum(x => x.Credit));
+        Assert.All(journal.Lines, line => Assert.Equal("EUR", line.Currency));
+        Assert.Equal(journal.Lines.Sum(x => x.Debit), journal.Lines.Sum(x => x.Credit));
+    }
+
+    [PostgresFact]
     public async Task Revaluation_decrease_reverses_remaining_oci_surplus_before_recognising_excess_loss_in_profit_or_loss()
     {
         await using var db = await TestDb.CreateAsync();
