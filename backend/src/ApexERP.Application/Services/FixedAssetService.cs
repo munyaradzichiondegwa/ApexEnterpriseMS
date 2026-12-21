@@ -47,7 +47,8 @@ namespace ApexERP.Application.Services
                 if (allocationDate.Date < parent.AcquisitionDate.Date)
                     throw new InvalidOperationException("A component cost allocation cannot precede the parent asset acquisition date.");
                 var totalCost = requests.Sum(x => x.AllocatedCost);
-                if (totalCost <= 0m || parent.AcquisitionCost - totalCost < parent.ResidualValue ||
+                if (parent.AcquisitionCost <= 0m || parent.CurrentNbv < 0m || parent.ResidualValue < 0m ||
+                    totalCost <= 0m || parent.AcquisitionCost - totalCost < parent.ResidualValue ||
                     parent.CurrentNbv < totalCost - parent.AccumulatedDepreciation * totalCost / parent.AcquisitionCost)
                     throw new InvalidOperationException("The requested component cost exceeds the parent's remaining depreciable cost or carrying amount.");
 
