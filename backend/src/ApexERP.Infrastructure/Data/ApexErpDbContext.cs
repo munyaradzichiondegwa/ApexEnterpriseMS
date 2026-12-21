@@ -114,6 +114,8 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<PurchaseOrderLine> PurchaseOrderLines => Set<PurchaseOrderLine>();
         public DbSet<GoodsReceipt> GoodsReceipts => Set<GoodsReceipt>();
         public DbSet<GoodsReceiptLine> GoodsReceiptLines => Set<GoodsReceiptLine>();
+        public DbSet<SupplierReturn> SupplierReturns => Set<SupplierReturn>();
+        public DbSet<SupplierReturnLine> SupplierReturnLines => Set<SupplierReturnLine>();
 
         // CRM & Sales
         public DbSet<CrmLead> CrmLeads => Set<CrmLead>();
@@ -252,6 +254,8 @@ namespace ApexERP.Infrastructure.Data
                 .HasPrincipalKey(x => new { x.Id, x.CompanyId, x.ProjectId })
                 .OnDelete(DeleteBehavior.Restrict);
 
+            modelBuilder.Entity<SupplierReturn>().HasIndex(x => new { x.CompanyId, x.ReturnNumber }).IsUnique();
+            modelBuilder.Entity<SupplierReturnLine>().HasIndex(x => new { x.CompanyId, x.SupplierReturnId, x.GoodsReceiptLineId });
             modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.WarehouseId, x.LotNumber });
             modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.SerialNumber }).IsUnique().HasFilter("\"SerialNumber\" IS NOT NULL");
             modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.ExpiryDate });
