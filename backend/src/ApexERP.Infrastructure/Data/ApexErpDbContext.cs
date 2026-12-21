@@ -94,6 +94,9 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<InventoryItem> InventoryItems => Set<InventoryItem>();
         public DbSet<InventoryCostLayer> InventoryCostLayers => Set<InventoryCostLayer>();
         public DbSet<InventoryMovement> InventoryMovements => Set<InventoryMovement>();
+        public DbSet<InventoryLotBalance> InventoryLotBalances => Set<InventoryLotBalance>();
+        public DbSet<InventoryCount> InventoryCounts => Set<InventoryCount>();
+        public DbSet<InventoryCountLine> InventoryCountLines => Set<InventoryCountLine>();
         public DbSet<AssetCategory> AssetCategories => Set<AssetCategory>();
         public DbSet<FixedAsset> FixedAssets => Set<FixedAsset>();
         public DbSet<DepreciationEntry> DepreciationEntries => Set<DepreciationEntry>();
@@ -248,6 +251,11 @@ namespace ApexERP.Infrastructure.Data
                 .HasForeignKey(x => new { x.PredecessorTaskId, x.CompanyId, x.ProjectId })
                 .HasPrincipalKey(x => new { x.Id, x.CompanyId, x.ProjectId })
                 .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.WarehouseId, x.LotNumber, x.SerialNumber }).IsUnique();
+            modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.ExpiryDate });
+            modelBuilder.Entity<InventoryCount>().HasIndex(x => new { x.CompanyId, x.CountNumber }).IsUnique();
+            modelBuilder.Entity<InventoryCountLine>().HasIndex(x => new { x.CompanyId, x.InventoryCountId, x.InventoryItemId, x.InventoryLotBalanceId }).IsUnique();
 
             modelBuilder.Entity<WorkOrder>()
                 .HasOne<Warehouse>()
