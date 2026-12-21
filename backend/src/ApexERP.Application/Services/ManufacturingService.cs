@@ -214,7 +214,7 @@ namespace ApexERP.Application.Services
                             ProjectId: wo.ProjectId, GrantId: completionGrantId));
                         lines.Add(new GlLineRequest(labourAbsorptionAccountId, 0m, labourCost, company.FunctionalCurrency,
                             1m, wo.CostCentreId, "Apply direct manufacturing labour to WIP",
-                            ProjectId: wo.ProjectId));
+                            ProjectId: wo.ProjectId, GrantId: completionGrantId));
                     }
                     if (overheadCost > 0m)
                     {
@@ -226,7 +226,7 @@ namespace ApexERP.Application.Services
                             ProjectId: wo.ProjectId));
                         lines.Add(new GlLineRequest(overheadAbsorptionAccountId, 0m, overheadCost, company.FunctionalCurrency,
                             1m, wo.CostCentreId, "Apply manufacturing overhead to WIP",
-                            ProjectId: wo.ProjectId));
+                            ProjectId: wo.ProjectId, GrantId: completionGrantId));
                     }
                     await _gl.PostAsync(companyId, date, JournalSource.Manufacturing,
                         $"Manufacturing labour and overhead absorption: {wo.WoNo}",
