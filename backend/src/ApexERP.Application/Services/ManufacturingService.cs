@@ -479,6 +479,20 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("A work order cannot be released before its scheduled production start date.");
                 if (wo.ScheduledEnd.HasValue && date.Date > wo.ScheduledEnd.Value.Date)
                     throw new InvalidOperationException("A work order cannot be released after its scheduled production end date; revise and approve the schedule first.");
+                if (wo.RequiresRouting)
+                {
+                    var route = await _db.WorkOrderRoutingOperations.Where(x =>
+                        x.CompanyId == companyId && x.WorkOrderId == wo.Id).OrderBy(x => x.Sequence).ToListAsync(token);
+                    if (route.Count == 0 || route.Any(x => x.Status != "Planned") ||
+                        route.Select(x => x.Sequence).Distinct().Count() != route.Count)
+                        throw new InvalidOperationException("A routed work order requires a complete, uniquely sequenced set of planned operations before release.");
+                    var centreIds = route.Select(x => x.WorkCentreId).Distinct().ToList();
+                    var activeCentres = await _db.ManufacturingWorkCentres.CountAsync(x =>
+                        x.CompanyId == companyId && x.IsActive && centreIds.Contains(x.Id), token);
+                    if (activeCentres != centreIds.Count)
+                        throw new InvalidOperationException("Every routed operation must use an active work centre in this company.");
+                }
+
                 Guid? projectGrantId = null;
                 if (wo.ProjectId.HasValue)
                 {
