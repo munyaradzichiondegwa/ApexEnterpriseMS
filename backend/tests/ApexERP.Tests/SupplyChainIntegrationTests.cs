@@ -262,7 +262,8 @@ public sealed class SupplyChainIntegrationTests
         var journal = await verify.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.Id == returnLine.JournalEntryId);
         Assert.Equal(JournalStatus.Posted, journal.Status);
-        Assert.Equal(15m, journal.Lines.Where(x => x.GlAccountId == Guid.Empty).Sum(x => x.Debit));
+        Assert.Equal(15m, journal.Lines.Sum(x => x.Debit));
+        Assert.Equal(15m, journal.Lines.Sum(x => x.Credit));
         Assert.Equal(2, await verify.InventoryMovements.CountAsync(x => x.CompanyId == companyId));
     }
 
