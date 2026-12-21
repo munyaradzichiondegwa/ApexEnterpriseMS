@@ -95,6 +95,7 @@ namespace ApexERP.Domain.Entities
         public Guid PreparedBy { get; set; }
         public Guid? PostedBy { get; set; }
         public DateTime? PostedAt { get; set; }
+        public ICollection<SupplierReturnLine> Lines { get; set; } = new List<SupplierReturnLine>();
     }
 
     public class SupplierReturnLine : TenantEntity
