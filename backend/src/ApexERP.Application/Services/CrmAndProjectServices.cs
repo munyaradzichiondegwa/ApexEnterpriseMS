@@ -714,7 +714,7 @@ namespace ApexERP.Application.Services
                 .Select(x => x.Id).ToListAsync(ct);
             var projectCostJournals = await _db.ProjectCostJournals.Where(x =>
                 x.CompanyId == companyId && x.ProjectId == projectId)
-                .Select(x => new { x.Id, x.Status, x.JournalEntryId, x.SourceType, x.SourceId })
+                .Select(x => new { x.Id, x.Status, x.JournalEntryId, x.SourceType, x.SourceId, x.Amount })
                 .ToListAsync(ct);
             var linkedJournalIds = projectCostJournals.Where(x => x.JournalEntryId.HasValue)
                 .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
@@ -730,7 +730,7 @@ namespace ApexERP.Application.Services
             var postedSources = projectCostJournals
                 .Where(x => x.Status == "Posted" && x.JournalEntryId.HasValue &&
                     verifiedPostedJournalIds.Contains(x.JournalEntryId.Value))
-                .Select(x => new { x.SourceType, x.SourceId }).ToList();
+                .Select(x => new { x.SourceType, x.SourceId, x.Amount }).ToList();
             var postedTimesheetIds = postedSources.Where(x => x.SourceType == "Timesheet").Select(x => x.SourceId).ToHashSet();
             var postedResourcePlanIds = postedSources.Where(x => x.SourceType == "ResourcePlan").Select(x => x.SourceId).ToHashSet();
             var unjournaledTimesheets = await _db.Timesheets.Where(x => x.CompanyId == companyId &&
