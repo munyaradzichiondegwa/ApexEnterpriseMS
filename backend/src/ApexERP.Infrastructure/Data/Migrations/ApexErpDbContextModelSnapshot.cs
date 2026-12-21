@@ -5854,6 +5854,69 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.ToTable("InventoryItems");
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.InventoryLotBalance", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("ExpiryDate").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("InventoryItemId").HasColumnType("uuid");
+                    b.Property<string>("LotNumber").IsRequired().HasColumnType("text");
+                    b.Property<decimal>("QuantityOnHand").HasColumnType("numeric(20,6)");
+                    b.Property<Guid?>("SerialNumber").HasColumnType("text");
+                    b.Property<Guid>("SourceMovementId").HasColumnType("uuid");
+                    b.Property<decimal>("UnitCost").HasColumnType("numeric(20,6)");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("WarehouseId").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "InventoryItemId", "WarehouseId", "LotNumber").IsUnique().HasFilter("\"SerialNumber\" IS NULL");
+                    b.HasIndex("CompanyId", "InventoryItemId", "WarehouseId", "SerialNumber").IsUnique().HasFilter("\"SerialNumber\" IS NOT NULL");
+                    b.HasIndex("CompanyId", "InventoryItemId", "ExpiryDate");
+                    b.ToTable("InventoryLotBalances");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.InventoryCount", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<DateTime>("CountDate").HasColumnType("timestamp with time zone");
+                    b.Property<string>("CountNumber").IsRequired().HasColumnType("text");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("PostedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("PostedBy").HasColumnType("uuid");
+                    b.Property<Guid>("PreparedBy").HasColumnType("uuid");
+                    b.Property<string>("Status").IsRequired().HasColumnType("text");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("WarehouseId").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "CountNumber").IsUnique();
+                    b.ToTable("InventoryCounts");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.InventoryCountLine", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid?>("AdjustmentMovementId").HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<decimal>("CountedQuantity").HasColumnType("numeric(20,6)");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<decimal>("ExpectedQuantity").HasColumnType("numeric(20,6)");
+                    b.Property<Guid>("InventoryCountId").HasColumnType("uuid");
+                    b.Property<Guid?>("InventoryLotBalanceId").HasColumnType("uuid");
+                    b.Property<Guid>("InventoryItemId").HasColumnType("uuid");
+                    b.Property<decimal>("UnitCost").HasColumnType("numeric(20,6)");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "InventoryCountId", "InventoryItemId", "InventoryLotBalanceId");
+                    b.ToTable("InventoryCountLines");
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.InventoryMovement", b =>
                 {
                     b.Property<Guid>("Id")
