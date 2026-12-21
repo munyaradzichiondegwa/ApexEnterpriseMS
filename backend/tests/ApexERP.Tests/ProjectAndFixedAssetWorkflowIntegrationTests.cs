@@ -909,15 +909,6 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 ResidualValue = 0m, CurrentNbv = 100m, CumulativeRevaluationSurplus = 30m,
                 Status = AssetStatus.Active
             });
-            seed.FixedAssets.Add(new FixedAsset
-            {
-                Id = Guid.NewGuid(), CompanyId = companyId, AssetNo = "FA-REVAL-01-C1",
-                Name = "Component asset", CategoryId = categoryId,
-                AcquisitionDate = new DateTime(2025, 1, 1), AcquisitionCost = 10m,
-                DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 120,
-                ResidualValue = 0m, CurrentNbv = 10m, ParentAssetId = assetId,
-                Status = AssetStatus.Active
-            });
             await seed.SaveChangesAsync();
         }
 
@@ -925,6 +916,10 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         {
             var service = new FixedAssetService(ctx,
                 new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            var component = await service.RegisterAssetAsync(companyId, "FA-REVAL-01-C1",
+                "Component asset", categoryId, new DateTime(2025, 1, 1), 10m,
+                DepreciationMethod.StraightLine, 120, 0m, null, default, assetId);
+            Assert.Equal(assetId, component.ParentAssetId);
             var revaluation = await service.RevalueAsync(companyId, assetId,
                 new DateTime(2026, 12, 20), 50m, "Independent valuer");
             Assert.Equal(-50m, revaluation.SurplusAmount);
