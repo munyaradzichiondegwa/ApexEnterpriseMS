@@ -388,6 +388,7 @@ namespace ApexERP.Application.Services
             if (_ar == null) throw new InvalidOperationException("The accounts-receivable service is unavailable.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireTransactionLockAsync("project-milestone-bill:" + companyId.ToString("N") + ":" + milestoneId.ToString("N"), token);
                 var milestone = await _db.ProjectMilestones.FirstOrDefaultAsync(x =>
                     x.Id == milestoneId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project milestone not found.");
@@ -547,6 +548,9 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Project not found in this company.");
                 if (project.Status == ProjectStatus.Completed)
                     throw new InvalidOperationException("The project is already completed.");
+                if (await _db.ProjectCloseouts.AnyAsync(x => x.CompanyId == companyId &&
+                    x.ProjectId == projectId && (x.Status == "Draft" || x.Status == "Blocked" || x.Status == "Approved"), token))
+                    throw new InvalidOperationException("An open project closeout batch already exists; refresh or resolve that batch before preparing another.");
                 var evidence = await BuildProjectCloseoutEvidenceAsync(companyId, projectId, token);
                 var closeout = new ProjectCloseout
                 {
