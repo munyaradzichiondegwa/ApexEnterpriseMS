@@ -10,6 +10,7 @@ type Asset = { id: string; assetNo: string; name: string; categoryId: string; ac
 type Account = { id: string; code: string; name: string; type: string; isActive: boolean };
 type CostCentre = { id: string; code: string; name: string };
 type Depreciation = { id: string; periodDate: string; amount: number; nbvAfter: number; journalEntryId?: string | null };
+type ComponentAllocation = { id: string; batchId: string; parentAssetId: string; componentAssetId: string; allocatedCost: number; allocatedAccumulatedDepreciation: number; allocatedRevaluationSurplus: number; allocationDate: string; status: string; journalEntryId?: string | null };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -20,7 +21,7 @@ export default function FixedAssetsPage() {
   const [costCentres,setCostCentres]=useState<CostCentre[]>([]);
   const [selectedAssetId,setSelectedAssetId]=useState("");
   const [schedule,setSchedule]=useState<Depreciation[]>([]);
-  const [tab,setTab]=useState<"assets"|"categories"|"depreciation"|"disposal"|"revaluation">("assets");
+  const [tab,setTab]=useState<"assets"|"categories"|"depreciation"|"disposal"|"revaluation"|"component-allocation">("assets");
   const [error,setError]=useState<string|null>(null);
   const [message,setMessage]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
@@ -30,6 +31,12 @@ export default function FixedAssetsPage() {
   const [disposal,setDisposal]=useState({assetId:"",date:today(),proceeds:0,bankAccountId:"",gainLossAccountId:""});
   const [revaluation,setRevaluation]=useState({assetId:"",date:today(),fairValue:0,valuerName:""});
   const [revaluationLossAccountId,setRevaluationLossAccountId]=useState("");
+  const [allocationParentId,setAllocationParentId]=useState("");
+  const [allocationDate,setAllocationDate]=useState(today());
+  const [allocationReason,setAllocationReason]=useState("");
+  const [allocationAmounts,setAllocationAmounts]=useState<Record<string,number>>({});
+  const [allocationBatchId,setAllocationBatchId]=useState("");
+  const [allocationRecords,setAllocationRecords]=useState<ComponentAllocation[]>([]);
 
   async function load(){
     setError(null);
@@ -45,6 +52,33 @@ export default function FixedAssetsPage() {
     try{const response=await api.get("/fixed-assets/accounting-settings/revaluation-loss");setRevaluationLossAccountId(response.data.accountId||"");}catch{setRevaluationLossAccountId("");}
     try{const response=await api.get("/gl/cost-centres");setCostCentres(response.data);}catch{setCostCentres([]);}
   }
+  async function loadAllocation(batchId:string){
+    if(!batchId){setAllocationRecords([]);return;}
+    try{setAllocationRecords((await api.get("/fixed-assets/component-allocations/"+batchId)).data);}
+    catch(e){setError(extractErrorMessage(e));}
+  }
+  async function prepareComponentAllocation(e:React.FormEvent){
+    e.preventDefault();
+    const components=assets.filter(a=>a.parentAssetId===allocationParentId&&a.status==="Active");
+    const allocations=components.map(a=>({componentAssetId:a.id,allocatedCost:Number(allocationAmounts[a.id]||0)}))
+      .filter(x=>x.allocatedCost>0);
+    if(!allocations.length){setError("Enter a positive cost allocation for at least one active component.");return;}
+    await run(async()=>{
+      const response=await api.post("/fixed-assets/component-allocations",{
+        parentAssetId:allocationParentId,allocationDate,reason:allocationReason,allocations
+      });
+      setAllocationBatchId(response.data.batchId);
+      await loadAllocation(response.data.batchId);
+    },"Component allocation batch prepared. Independent posting approval is required.");
+  }
+  async function postComponentAllocation(){
+    if(!allocationBatchId)return;
+    await run(async()=>{
+      await api.post("/fixed-assets/component-allocations/"+allocationBatchId+"/post");
+      await loadAllocation(allocationBatchId);
+    },"Component acquisition cost, accumulated depreciation and revaluation surplus allocated and posted.");
+  }
+
   async function loadSchedule(id:string){
     if(!id){setSchedule([]);return;}
     try{setSchedule((await api.get("/fixed-assets/assets/"+id+"/depreciation-schedule")).data);}catch(e){setError(extractErrorMessage(e));}
@@ -98,7 +132,7 @@ export default function FixedAssetsPage() {
       <div className="card"><div className="text-xs text-slate-500">Gross acquisition cost</div><div className="text-2xl font-semibold">{fmt(assets.reduce((s,a)=>s+a.acquisitionCost,0))}</div></div>
       <div className="card"><div className="text-xs text-slate-500">Net book value</div><div className="text-2xl font-semibold">{fmt(activeAssets.reduce((s,a)=>s+a.currentNbv,0))}</div></div>
     </div>
-    <div className="flex flex-wrap gap-2 mb-5">{([["assets","Asset register"],["categories","Categories & accounts"],["depreciation","Depreciation"],["disposal","Disposals"],["revaluation","Revaluation"]] as const).map(([k,l])=><button key={k} className={tab===k?"btn-primary":"btn-secondary"} onClick={()=>setTab(k)}>{l}</button>)}</div>
+    <div className="flex flex-wrap gap-2 mb-5">{([["assets","Asset register"],["categories","Categories & accounts"],["depreciation","Depreciation"],["component-allocation","Component allocation"],["disposal","Disposals"],["revaluation","Revaluation"]] as const).map(([k,l])=><button key={k} className={tab===k?"btn-primary":"btn-secondary"} onClick={()=>setTab(k)}>{l}</button>)}</div>
 
     {tab==="assets"&&<div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Asset register</h2><table className="table-base"><thead><tr><th>Asset</th><th>Category</th><th>Acquisition cost</th><th>Accumulated depreciation</th><th>NBV</th><th>Status</th><th>Schedule</th></tr></thead><tbody>
@@ -137,6 +171,31 @@ export default function FixedAssetsPage() {
       </section>
     </div>}
 
+
+    {tab==="component-allocation"&&<div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+      <form onSubmit={prepareComponentAllocation} className="card space-y-3 h-fit">
+        <h2 className="font-semibold">Prepare component cost allocation</h2>
+        <p className="text-sm text-slate-500">Allocate parent asset cost to separately depreciated child components. Accumulated depreciation and cumulative revaluation surplus are transferred proportionally by the accounting service.</p>
+        <div><label className="label">Parent asset</label><select className="input" required value={allocationParentId} onChange={e=>{setAllocationParentId(e.target.value);setAllocationAmounts({});setAllocationBatchId("");setAllocationRecords([]);}}><option value="">Select parent asset</option>{activeAssets.filter(a=>!a.parentAssetId).map(a=><option key={a.id} value={a.id}>{a.assetNo} — {a.name}</option>)}</select></div>
+        <div><label className="label">Allocation date</label><input className="input" type="date" required value={allocationDate} onChange={e=>setAllocationDate(e.target.value)}/></div>
+        <div><label className="label">Reason / supporting reference</label><input className="input" required value={allocationReason} onChange={e=>setAllocationReason(e.target.value)}/></div>
+        <div className="border-t pt-3 space-y-3">
+          {assets.filter(a=>a.parentAssetId===allocationParentId&&a.status==="Active").map(a=><div key={a.id} className="space-y-1"><div className="text-sm font-medium">{a.assetNo} — {a.name}</div><div className="text-xs text-slate-500">Existing cost {fmt(a.acquisitionCost)} · accumulated {fmt(a.accumulatedDepreciation)} · NBV {fmt(a.currentNbv)}</div><input className="input" type="number" min="0" step="0.01" placeholder="Cost allocated to this component" disabled={!!allocationBatchId} value={allocationAmounts[a.id]??0} onChange={e=>setAllocationAmounts(v=>({...v,[a.id]:Number(e.target.value)}))}/></div>)}
+          {!assets.some(a=>a.parentAssetId===allocationParentId&&a.status==="Active")&&<p className="text-sm text-amber-700">No active child components are registered under this parent asset.</p>}
+        </div>
+        <div className="text-sm flex justify-between border-t pt-3"><span>Total allocated gross cost</span><strong>{fmt(assets.filter(a=>a.parentAssetId===allocationParentId&&a.status==="Active").reduce((sum,a)=>sum+(allocationAmounts[a.id]||0),0))}</strong></div>
+        <button className="btn-primary w-full" disabled={busy||!!allocationBatchId||!allocationParentId||!assets.some(a=>a.parentAssetId===allocationParentId&&a.status==="Active")}>Prepare allocation batch</button>
+        {allocationBatchId&&<p className="text-xs text-slate-500">Batch {allocationBatchId.slice(0,8)} is prepared. Posting requires a different user.</p>}
+      </form>
+      <section className="xl:col-span-2 card overflow-x-auto">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3"><h2 className="font-semibold">Prepared component allocation</h2>{allocationRecords.some(x=>x.status==="Draft")&&<button className="btn-primary" disabled={busy} onClick={()=>void postComponentAllocation()}>Post allocation batch</button>}</div>
+        <table className="table-base"><thead><tr><th>Component</th><th>Gross cost</th><th>Accumulated depreciation</th><th>Revaluation surplus</th><th>Status</th><th>Journal</th></tr></thead><tbody>
+          {allocationRecords.map(x=><tr key={x.id}><td>{assets.find(a=>a.id===x.componentAssetId)?.assetNo||x.componentAssetId.slice(0,8)}</td><td className="text-right">{fmt(x.allocatedCost)}</td><td className="text-right">{fmt(x.allocatedAccumulatedDepreciation)}</td><td className="text-right">{fmt(x.allocatedRevaluationSurplus)}</td><td>{x.status}</td><td className="font-mono text-xs">{x.journalEntryId?.slice(0,8)||"—"}</td></tr>)}
+        </tbody></table>
+        {!allocationRecords.length&&<p className="text-sm text-slate-500 py-4">Prepare a batch to review its gross cost, depreciation and revaluation-surplus allocation before posting.</p>}
+        <p className="text-xs text-slate-500 mt-3">Posting revalidates asset lifecycle dates and requires configured, active Equity accounts when revaluation surplus is transferred. Do not backdate before depreciation, revaluation or impairment.</p>
+      </section>
+    </div>}
 
     {tab==="revaluation"&&<div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="card overflow-x-auto"><h2 className="font-semibold mb-3">Assets eligible for revaluation</h2><table className="table-base"><thead><tr><th>Asset</th><th>Category</th><th>Current NBV</th><th>Revaluation reserve</th></tr></thead><tbody>{revaluableAssets.map(a=>{const category=categories.find(c=>c.id===a.categoryId);return <tr key={a.id} className={revaluation.assetId===a.id?"bg-brand-50":""}><td><button className="text-left" onClick={()=>setRevaluation(v=>({...v,assetId:a.id}))}><div className="font-mono text-xs">{a.assetNo}</div><div>{a.name}</div></button></td><td>{category?.name||"—"}</td><td className="text-right">{fmt(a.currentNbv)}</td><td>{category?.revaluationSurplusEquityAccountId?"Configured":"Not configured"}</td></tr>})}</tbody></table></section>
