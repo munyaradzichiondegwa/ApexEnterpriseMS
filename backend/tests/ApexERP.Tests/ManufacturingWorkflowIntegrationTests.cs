@@ -338,14 +338,14 @@ public sealed class ManufacturingWorkflowIntegrationTests
                 1m, 5m, 3m, new DateTime(2026, 12, 16));
         }
 
-        await using (var corrupt = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        // Posted journal lines are intentionally immutable. Simulate source-to-ledger
+        // dimensional drift by changing the operational work-order attribution instead;
+        // reconciliation must detect that the immutable posted journals no longer agree.
+        await using (var drift = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
         {
-            var journal = await corrupt.JournalEntries.Include(x => x.Lines)
-                .SingleAsync(x => x.Reference == $"MFG-ABSORB-WO-2026-00001");
-            var overheadWip = journal.Lines.Single(x =>
-                x.Narrative == "Absorb manufacturing overhead into WIP");
-            overheadWip.ProjectId = null;
-            await corrupt.SaveChangesAsync();
+            var order = await drift.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+            order.ProjectId = null;
+            await drift.SaveChangesAsync();
         }
 
         await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
