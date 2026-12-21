@@ -20,7 +20,8 @@ namespace ApexERP.Application.Services
 
         public Task<FixedAsset> RegisterAssetAsync(Guid companyId, string assetNo, string name, Guid categoryId,
             DateTime acquisitionDate, decimal acquisitionCost, DepreciationMethod method, int usefulLifeMonths,
-            decimal residualValue, Guid? costCentreId, CancellationToken ct = default)
+            decimal residualValue, Guid? costCentreId, CancellationToken ct = default,
+            Guid? parentAssetId = null)
         {
             if (string.IsNullOrWhiteSpace(assetNo) || string.IsNullOrWhiteSpace(name))
                 throw new InvalidOperationException("An asset number and name are required.");
@@ -35,6 +36,11 @@ namespace ApexERP.Application.Services
                 var category = await _db.AssetCategories.FirstOrDefaultAsync(c =>
                     c.Id == categoryId && c.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The asset category does not belong to this company.");
+                if (parentAssetId == Guid.Empty)
+                    throw new InvalidOperationException("A component parent asset must be a valid identifier.");
+                if (parentAssetId.HasValue && !await _db.FixedAssets.AnyAsync(a =>
+                    a.Id == parentAssetId.Value && a.CompanyId == companyId && a.Status == AssetStatus.Active, token))
+                    throw new InvalidOperationException("A component must reference an active parent asset in this company.");
                 var requiredAccounts = await _db.GlAccounts.Where(a =>
                     a.CompanyId == companyId && a.IsActive && a.IsPostable &&
                     new[] { category.AssetAccountId, category.DepreciationExpenseAccountId,
@@ -64,7 +70,8 @@ namespace ApexERP.Application.Services
                     AccumulatedDepreciation = 0m,
                     CurrentNbv = acquisitionCost,
                     Status = AssetStatus.Active,
-                    CostCentreId = costCentreId
+                    CostCentreId = costCentreId,
+                    ParentAssetId = parentAssetId
                 };
                 _db.FixedAssets.Add(asset);
                 await _db.SaveChangesAsync(token);
