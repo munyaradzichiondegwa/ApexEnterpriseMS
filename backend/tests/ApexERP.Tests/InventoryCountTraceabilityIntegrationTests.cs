@@ -17,6 +17,7 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         var tenantId = Guid.NewGuid();
         var warehouseId = Guid.NewGuid();
         var assetAccountId = Guid.NewGuid();
+        var cogsAccountId = Guid.NewGuid();
         var gainAccountId = Guid.NewGuid();
         var lotItemId = Guid.NewGuid();
         var serialItemId = Guid.NewGuid();
@@ -46,6 +47,7 @@ public sealed class InventoryCountTraceabilityIntegrationTests
             });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = cogsAccountId, CompanyId = companyId, Code = "5100", Name = "Cost of sales", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = gainAccountId, CompanyId = companyId, Code = "4900", Name = "Inventory adjustment gain", Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true });
             seed.CompanySettings.Add(new CompanySetting
             {
@@ -62,7 +64,7 @@ public sealed class InventoryCountTraceabilityIntegrationTests
                 {
                     Id = lotItemId, CompanyId = companyId, Sku = "COUNT-LOT",
                     Name = "Expiry tracked lot item", AssetAccountId = assetAccountId,
-                    CogsAccountId = gainAccountId, QuantityOnHand = 1m, AverageCost = 5m,
+                    CogsAccountId = cogsAccountId, QuantityOnHand = 1m, AverageCost = 5m,
                     ValuationMethod = ValuationMethod.AVCO, IsActive = true,
                     RequiresLotTracking = true, RequiresExpiryTracking = true
                 },
@@ -70,7 +72,7 @@ public sealed class InventoryCountTraceabilityIntegrationTests
                 {
                     Id = serialItemId, CompanyId = companyId, Sku = "COUNT-SERIAL",
                     Name = "Serial tracked item", AssetAccountId = assetAccountId,
-                    CogsAccountId = gainAccountId, QuantityOnHand = 1m, AverageCost = 7m,
+                    CogsAccountId = cogsAccountId, QuantityOnHand = 1m, AverageCost = 7m,
                     ValuationMethod = ValuationMethod.AVCO, IsActive = true,
                     RequiresSerialTracking = true
                 });
