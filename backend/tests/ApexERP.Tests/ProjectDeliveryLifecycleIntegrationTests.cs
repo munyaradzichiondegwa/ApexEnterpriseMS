@@ -77,9 +77,10 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         }
 
         await using var verify = db.NewContext(companyId);
+        var savedMilestone = await verify.ProjectMilestones.SingleAsync(x => x.Id == milestoneId);
         var invoice = await verify.ArInvoices.Include(x => x.Lines)
-            .SingleAsync(x => x.Id == (await verify.ProjectMilestones.SingleAsync(x => x.Id == milestoneId)).InvoiceId);
-        Assert.Equal(ArInvoiceStatus.Posted, invoice.Status);
+            .SingleAsync(x => x.Id == savedMilestone.InvoiceId);
+        Assert.Equal(InvoiceStatus.Posted, invoice.Status);
         Assert.Equal(projectId, invoice.Lines.Single().ProjectId);
         var journal = await verify.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.Id == invoice.JournalEntryId);
