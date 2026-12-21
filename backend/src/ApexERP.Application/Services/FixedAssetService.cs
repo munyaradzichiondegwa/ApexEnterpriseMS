@@ -195,6 +195,9 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Asset not found.");
                 if (asset.Status != AssetStatus.Active)
                     throw new InvalidOperationException("Asset is already disposed.");
+                if (await _db.FixedAssets.AnyAsync(child => child.CompanyId == companyId &&
+                    child.ParentAssetId == assetId && child.Status == AssetStatus.Active, token))
+                    throw new InvalidOperationException("An asset with active components cannot be disposed; dispose or transfer every component through its controlled lifecycle first.");
                 if (disposalDate.Date < asset.AcquisitionDate.Date)
                     throw new InvalidOperationException("The disposal date cannot precede the acquisition date.");
                 var latestDepreciationDate = await _db.DepreciationEntries.Where(x =>
