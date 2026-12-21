@@ -223,6 +223,9 @@ namespace ApexERP.Application.Services
                 var task = await _db.ProjectTasks.FirstOrDefaultAsync(x =>
                     x.Id == taskId && x.ProjectId == projectId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Task not found in this project and company.");
+                // Share the exact task-hours lock used by timesheet submission and approval.
+                // This makes the pending-timesheet closeout check atomic with new submissions.
+                await _db.AcquireTransactionLockAsync($"project:task-hours:{companyId:N}:{task.Id:N}", token);
                 if (!await _db.Projects.AnyAsync(x => x.Id == projectId && x.CompanyId == companyId &&
                     (x.Status == ProjectStatus.Planning || x.Status == ProjectStatus.Active), token))
                     throw new InvalidOperationException("Tasks cannot be changed on a closed project.");
