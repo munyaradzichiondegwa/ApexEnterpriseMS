@@ -247,6 +247,10 @@ public sealed class SupplyChainIntegrationTests
                 service.PostSupplierReturnAsync(companyId, supplierReturn.Id, supplierReturn.PreparedBy));
             supplierReturn = await service.PostSupplierReturnAsync(companyId, supplierReturn.Id, Guid.NewGuid());
             Assert.Equal("Posted", supplierReturn.Status);
+            var reconciliation = await service.GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
+            Assert.True(reconciliation.Reconciled, string.Join(" | ", reconciliation.Exceptions));
+            Assert.Equal(35m, reconciliation.GoodsReceivedAmount);
+            Assert.Equal(35m, reconciliation.InventoryReceiptJournalAmount);
         }
 
         await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
