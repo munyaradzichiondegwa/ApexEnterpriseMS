@@ -377,6 +377,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var accumulatedDepreciationAccountId = Guid.NewGuid();
         var expenseAccountId = Guid.NewGuid();
         var categoryId = Guid.NewGuid();
+        var costCentreId = Guid.NewGuid();
         var assetId = Guid.NewGuid();
         var futureAssetId = Guid.NewGuid();
 
@@ -388,6 +389,10 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             {
                 CompanyId = companyId, Year = 2026, PeriodNo = 12,
                 StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
+            });
+            seed.CostCentres.Add(new CostCentre
+            {
+                Id = costCentreId, CompanyId = companyId, Code = "FA-OPS", Name = "Asset operations"
             });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "Property and equipment", Type = GlAccountType.Asset, Currency = "USD" },
@@ -407,7 +412,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                     CategoryId = categoryId, AcquisitionDate = new DateTime(2026, 1, 1),
                     AcquisitionCost = 1200m, DepreciationMethod = DepreciationMethod.StraightLine,
                     UsefulLifeMonths = 12, ResidualValue = 0m, AccumulatedDepreciation = 0m,
-                    CurrentNbv = 1200m, Status = AssetStatus.Active
+                    CurrentNbv = 1200m, Status = AssetStatus.Active, CostCentreId = costCentreId
                 },
                 new FixedAsset
                 {
@@ -442,7 +447,8 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         Assert.Equal(1100m, (await verify.FixedAssets.SingleAsync(a => a.Id == assetId)).CurrentNbv);
         Assert.Equal(2400m, (await verify.FixedAssets.SingleAsync(a => a.Id == futureAssetId)).CurrentNbv);
         Assert.Single(await verify.DepreciationEntries.ToListAsync());
-        Assert.Single(await verify.JournalEntries.ToListAsync());
+        var depreciationJournal = await verify.JournalEntries.Include(x => x.Lines).SingleAsync();
+        Assert.All(depreciationJournal.Lines, line => Assert.Equal(costCentreId, line.CostCentreId));
     }
 
     [PostgresFact]
