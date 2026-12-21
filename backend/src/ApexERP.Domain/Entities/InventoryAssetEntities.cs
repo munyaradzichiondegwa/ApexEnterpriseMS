@@ -108,6 +108,8 @@ namespace ApexERP.Domain.Entities
         public Guid ComponentAssetId { get; set; }
         public decimal AllocatedCost { get; set; }
         public decimal AllocatedAccumulatedDepreciation { get; set; }
+        /// <summary>Asset-specific revaluation surplus transferred with the component's carrying value.</summary>
+        public decimal AllocatedRevaluationSurplus { get; set; }
         public DateTime AllocationDate { get; set; }
         public string Reason { get; set; } = string.Empty;
         public string Status { get; set; } = "Draft";
