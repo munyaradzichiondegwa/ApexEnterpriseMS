@@ -2114,3 +2114,5 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Project task dates are constrained to the approved project schedule; PO approval rechecks project and grant eligibility after order creation. PostgreSQL regression coverage has been added; outcomes remain unverified pending exact-head CI.
 
 - Goods receipt now revalidates exact project/PO grant identity and active grant status, including removal/change cases.
+
+- Project task timesheets now reserve budgeted hours and revalidate them at approval; fixed-asset event chronology and cost-centre posting, inventory movement chronology, and manufacturing schedule enforcement have been hardened. New PostgreSQL acceptance tests are pending exact-head CI.
