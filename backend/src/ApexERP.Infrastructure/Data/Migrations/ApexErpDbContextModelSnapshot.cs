@@ -5870,6 +5870,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
                     b.Property<bool>("RequiresLotTracking").HasColumnType("boolean");
                     b.Property<bool>("RequiresSerialTracking").HasColumnType("boolean");
+                    b.Property<bool>("RequiresExpiryTracking").HasColumnType("boolean");
                     b.Property<string>("Sku")
                         .IsRequired()
                         .HasColumnType("text");
