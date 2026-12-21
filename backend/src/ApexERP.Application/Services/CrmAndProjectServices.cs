@@ -313,6 +313,14 @@ namespace ApexERP.Application.Services
                     if (task == null || task.IsComplete ||
                         (task.DueDate.HasValue && ts.Date.Date > task.DueDate.Value.Date))
                         throw new InvalidOperationException("The timesheet task must remain open and valid for the recorded work date.");
+                    if (task.BudgetedHours > 0m)
+                    {
+                        var reservedTaskHours = await _db.Timesheets.Where(x =>
+                            x.CompanyId == companyId && x.ProjectId == ts.ProjectId && x.TaskId == task.Id)
+                            .SumAsync(x => (decimal?)x.Hours, token) ?? 0m;
+                        if (reservedTaskHours > task.BudgetedHours)
+                            throw new InvalidOperationException("The task's approved budgeted hours were reduced below submitted timesheet commitments; reconcile the task allocation before approval.");
+                    }
                 }
                 var project = await _db.Projects.FirstOrDefaultAsync(x =>
                     x.Id == ts.ProjectId && x.CompanyId == companyId, token);
