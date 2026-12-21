@@ -438,6 +438,15 @@ public sealed class ManufacturingWorkflowIntegrationTests
         {
             var wo = await setup.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
             wo.RequiresRouting = true;
+            var labourAccountId = Guid.NewGuid();
+            var overheadAccountId = Guid.NewGuid();
+            setup.GlAccounts.AddRange(
+                new GlAccount { Id = labourAccountId, CompanyId = scenario.CompanyId, Code = "5110", Name = "Labour absorption", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = overheadAccountId, CompanyId = scenario.CompanyId, Code = "5120", Name = "Overhead absorption", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            var labourSetting = await setup.CompanySettings.SingleAsync(x => x.CompanyId == scenario.CompanyId && x.Key == "manufacturing.accounting.labourAbsorptionAccountId");
+            var overheadSetting = await setup.CompanySettings.SingleAsync(x => x.CompanyId == scenario.CompanyId && x.Key == "manufacturing.accounting.overheadAbsorptionAccountId");
+            labourSetting.Value = labourAccountId.ToString();
+            overheadSetting.Value = overheadAccountId.ToString();
             setup.CompanySettings.AddRange(
                 new CompanySetting { CompanyId = scenario.CompanyId, Key = "manufacturing.accounting.scrapExpenseAccountId", Value = scenario.ExpenseAccountId.ToString() },
                 new CompanySetting { CompanyId = scenario.CompanyId, Key = "manufacturing.accounting.reworkAbsorptionAccountId", Value = scenario.ExpenseAccountId.ToString() },
