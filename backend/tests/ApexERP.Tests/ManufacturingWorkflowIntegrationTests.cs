@@ -34,6 +34,30 @@ public sealed class ManufacturingWorkflowIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Work_order_release_rejects_a_bom_before_its_effective_date_without_mutation()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+        await using (var setup = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var bom = await setup.BomHeaders.SingleAsync(x => x.CompanyId == scenario.CompanyId);
+            bom.EffectiveDate = new DateTime(2026, 12, 17);
+            await setup.SaveChangesAsync();
+        }
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateService(ctx).ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 16)));
+            Assert.Contains("BOM effective date", error.Message);
+        }
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        Assert.Empty(await verify.InventoryMovements.ToListAsync());
+        Assert.Empty(await verify.JournalEntries.ToListAsync());
+        Assert.Equal(WorkOrderStatus.Draft, (await verify.WorkOrders.SingleAsync()).Status);
+        Assert.Equal(10m, (await verify.InventoryItems.SingleAsync(x => x.Id == scenario.FirstComponentId)).QuantityOnHand);
+    }
+
+    [PostgresFact]
     public async Task Work_order_completion_rejects_zero_output_and_negative_conversion_costs_without_mutation()
     {
         await using var db = await TestDb.CreateAsync();
