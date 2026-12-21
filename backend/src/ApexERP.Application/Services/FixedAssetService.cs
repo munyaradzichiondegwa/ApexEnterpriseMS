@@ -155,6 +155,17 @@ namespace ApexERP.Application.Services
                     x.Status != AssetStatus.Active || x.ParentAssetId != parentAssetId))
                     throw new InvalidOperationException("Every allocation target must remain an active component of the parent asset.");
 
+                var allocationDate = allocations[0].AllocationDate;
+                if (allocations.Any(x => x.AllocationDate != allocationDate))
+                    throw new InvalidOperationException("All component allocations in a batch must use one accounting date.");
+                foreach (var asset in components.Append(parent))
+                {
+                    var latestAssetEvent = await GetLatestAssetEventDateAsync(
+                        companyId, asset.Id, asset.AcquisitionDate, token);
+                    if (allocationDate.Date < latestAssetEvent.Date)
+                        throw new InvalidOperationException("Component allocation cannot be backdated before depreciation, revaluation or impairment for asset " + asset.AssetNo + ".");
+                }
+
                 var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
                     ?? throw new InvalidOperationException("Company not found.");
                 var glLines = new List<GlLineRequest>();
@@ -208,9 +219,6 @@ namespace ApexERP.Application.Services
                     }
                 }
 
-                var allocationDate = allocations[0].AllocationDate;
-                if (allocations.Any(x => x.AllocationDate != allocationDate))
-                    throw new InvalidOperationException("All component allocations in a batch must use one accounting date.");
                 var journal = await _gl.PostAsync(companyId, allocationDate, JournalSource.Assets,
                     "Fixed-asset component cost allocation " + batchId.ToString("N"),
                     "ASSET-COMPONENT-ALLOC-" + batchId.ToString("N"), glLines, token);
