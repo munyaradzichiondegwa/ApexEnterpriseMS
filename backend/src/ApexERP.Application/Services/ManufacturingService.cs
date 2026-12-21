@@ -209,6 +209,8 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Inspections require an in-progress routed work order.");
                 if (inspectedQuantity > wo.QtyToProduce || (wo.ActualStart.HasValue && inspectionDate.Date < wo.ActualStart.Value.Date))
                     throw new InvalidOperationException("Inspection quantity or date falls outside the released work order.");
+                if (type == "InProcess" && !operationId.HasValue)
+                    throw new InvalidOperationException("An in-process inspection must identify the completed routing operation being inspected.");
                 if (operationId.HasValue)
                 {
                     var operation = await _db.WorkOrderRoutingOperations.FirstOrDefaultAsync(x =>
@@ -225,6 +227,8 @@ namespace ApexERP.Application.Services
                         x.CompanyId == companyId && x.WorkOrderId == workOrderId).ToListAsync(token);
                     if (operations.Count == 0 || operations.Any(x => x.Status != "Completed"))
                         throw new InvalidOperationException("Final inspection requires every routing operation to be completed.");
+                    if (operations.Any(x => x.OperatorId == inspectorId))
+                        throw new InvalidOperationException("A routing operator cannot independently perform final inspection of their own work.");
                 }
                 var inspection = new ManufacturingInspection
                 {
@@ -669,6 +673,17 @@ namespace ApexERP.Application.Services
                     if (reworkRecords.Any(x => x.Status != "Posted") ||
                         Math.Abs(reworkRecords.Sum(x => x.ReworkCost) - wo.TotalReworkCost) > 0.01m)
                         throw new InvalidOperationException("All rework must be approved and posted before work-order completion.");
+                    var inProcessInspections = await _db.ManufacturingInspections.Where(x =>
+                        x.CompanyId == companyId && x.WorkOrderId == wo.Id && x.InspectionType == "InProcess")
+                        .ToListAsync(token);
+                    foreach (var inspectionGroup in inProcessInspections.GroupBy(x => x.OperationId))
+                    {
+                        var latestInspection = inspectionGroup.OrderByDescending(x => x.InspectionDate).First();
+                        var completedReworkQuantity = reworkRecords.Where(x =>
+                            x.OperationId == latestInspection.OperationId && x.Status == "Posted").Sum(x => x.Quantity);
+                        if (Math.Abs(completedReworkQuantity - latestInspection.ReworkQuantity) > 0.000001m)
+                            throw new InvalidOperationException("Posted rework quantity must reconcile to the latest in-process inspection for each operation.");
+                    }
 
                     var standardMaterialPlan = await CalculateStandardUnitCostAsync(companyId, bom.Id, token) * wo.QtyToProduce;
                     var centreIds = operations.Select(x => x.WorkCentreId).Distinct().ToList();
