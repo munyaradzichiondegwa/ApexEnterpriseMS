@@ -230,6 +230,10 @@ namespace ApexERP.Application.Services
                     !await _db.ProjectTasks.AnyAsync(x => x.Id == task.PredecessorTaskId.Value &&
                         x.CompanyId == companyId && x.ProjectId == projectId && x.IsComplete, token))
                     throw new InvalidOperationException("Complete the predecessor task before completing this task.");
+                if (isComplete && await _db.Timesheets.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ProjectId == projectId &&
+                    x.TaskId == task.Id && !x.IsApproved, token))
+                    throw new InvalidOperationException("A task cannot be completed while submitted timesheets remain unapproved; resolve the pending time evidence first.");
                 if (!isComplete && await _db.ProjectTasks.AnyAsync(x =>
                     x.CompanyId == companyId && x.ProjectId == projectId &&
                     x.PredecessorTaskId == task.Id && x.IsComplete, token))
