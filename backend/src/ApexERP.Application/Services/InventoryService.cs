@@ -150,7 +150,12 @@ namespace ApexERP.Application.Services
                         where order.CompanyId == companyId && line.InventoryItemId == itemId &&
                             (order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.Invoiced)
                         select (decimal?)line.Quantity).SumAsync(token) ?? 0m;
-                    if (item.QuantityOnHand - reservedQuantity < quantity)
+                    // Distinguish a genuine reservation conflict from ordinary stock shortage.
+                    // When physical stock itself is insufficient, let the stock validation below
+                    // report that condition; reservation protection applies only when stock exists
+                    // but some of it is committed to confirmed/invoiced sales orders.
+                    if (reservedQuantity > 0m && item.QuantityOnHand >= quantity &&
+                        item.QuantityOnHand - reservedQuantity < quantity)
                         throw new InvalidOperationException($"The issue would consume stock reserved for confirmed sales orders. On hand {item.QuantityOnHand}, reserved {reservedQuantity}, requested {quantity}.");
                 }
                 if (warehouseId.HasValue && !await _db.Warehouses.AnyAsync(
