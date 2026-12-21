@@ -2122,3 +2122,5 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Inventory reservations now take effect atomically at sales-order confirmation; confirmed/invoiced order quantities are deducted from available stock, with item-level transaction locks and PostgreSQL overcommitment acceptance.
 
 - Goods receipt revalidates current supplier approval/blacklist state and statutory evidence validity on the receipt date; PostgreSQL rollback acceptance added.
+
+- Depreciation journals now retain each asset's cost-centre attribution and revalidate cost-centre ownership before posting; PostgreSQL coverage added.
