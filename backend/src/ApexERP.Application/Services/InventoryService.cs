@@ -26,7 +26,7 @@ namespace ApexERP.Application.Services
             decimal quantity, decimal unitCost, DateTime date, MovementType type, string? reference,
             Guid? costCentreId = null, CancellationToken ct = default, Guid? projectId = null,
             Guid? fundCentreId = null, Guid? grantId = null, string? lotNumber = null,
-            string? serialNumber = null, DateTime? expiryDate = null)
+            string? serialNumber = null, DateTime? expiryDate = null, Guid? traceBalanceId = null)
         {
             if (quantity <= 0m || unitCost < 0m || date == default)
                 throw new InvalidOperationException("A valid receipt date, positive quantity and non-negative unit cost are required.");
@@ -112,7 +112,25 @@ namespace ApexERP.Application.Services
                     }, token);
 
                 movement.JournalEntryId = journal.Id;
-                if (!string.IsNullOrWhiteSpace(lotNumber) || !string.IsNullOrWhiteSpace(serialNumber) || item.RequiresExpiryTracking)
+                if (traceBalanceId.HasValue)
+                {
+                    var existingBalance = await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
+                        x.Id == traceBalanceId.Value && x.CompanyId == companyId &&
+                        x.InventoryItemId == itemId && x.WarehouseId == warehouseId &&
+                        x.LotNumber == (string.IsNullOrWhiteSpace(lotNumber) ? serialNumber!.Trim() : lotNumber.Trim()) &&
+                        x.SerialNumber == (string.IsNullOrWhiteSpace(serialNumber) ? null : serialNumber.Trim()) &&
+                        x.ExpiryDate == expiryDate?.Date, token)
+                        ?? throw new InvalidOperationException("The selected traceability balance no longer matches the receipt identity.");
+                    if (item.RequiresSerialTracking)
+                        throw new InvalidOperationException("A serial-tracked receipt cannot increase an existing serial balance.");
+                    var previousQuantity = existingBalance.QuantityOnHand;
+                    var newQuantity = previousQuantity + quantity;
+                    existingBalance.UnitCost = newQuantity > 0m
+                        ? Math.Round((previousQuantity * existingBalance.UnitCost + quantity * unitCost) / newQuantity, 6)
+                        : unitCost;
+                    existingBalance.QuantityOnHand = newQuantity;
+                }
+                else if (!string.IsNullOrWhiteSpace(lotNumber) || !string.IsNullOrWhiteSpace(serialNumber) || item.RequiresExpiryTracking)
                 {
                     _db.InventoryLotBalances.Add(new InventoryLotBalance
                     {
