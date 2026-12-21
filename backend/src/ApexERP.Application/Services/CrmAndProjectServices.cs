@@ -178,6 +178,8 @@ namespace ApexERP.Application.Services
             var project = await _db.Projects.FirstOrDefaultAsync(x =>
                 x.Id == projectId && x.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Project not found in this company.");
+            if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                throw new InvalidOperationException("Tasks cannot be created on a closed project.");
             if (assignedTo.HasValue && !await _db.Users.AnyAsync(x =>
                 x.Id == assignedTo.Value && x.CompanyId == companyId && x.IsActive, ct))
                 throw new InvalidOperationException("The task assignee must be an active user in this company.");
@@ -215,6 +217,9 @@ namespace ApexERP.Application.Services
                 var task = await _db.ProjectTasks.FirstOrDefaultAsync(x =>
                     x.Id == taskId && x.ProjectId == projectId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Task not found in this project and company.");
+                if (!await _db.Projects.AnyAsync(x => x.Id == projectId && x.CompanyId == companyId &&
+                    (x.Status == ProjectStatus.Planning || x.Status == ProjectStatus.Active), token))
+                    throw new InvalidOperationException("Tasks cannot be changed on a closed project.");
                 if (isComplete && task.PredecessorTaskId.HasValue &&
                     !await _db.ProjectTasks.AnyAsync(x => x.Id == task.PredecessorTaskId.Value &&
                         x.CompanyId == companyId && x.ProjectId == projectId && x.IsComplete, token))
