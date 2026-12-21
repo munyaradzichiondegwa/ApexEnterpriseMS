@@ -306,6 +306,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var expenseAccountId = Guid.NewGuid();
         var categoryId = Guid.NewGuid();
         var assetId = Guid.NewGuid();
+        var futureAssetId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
@@ -327,14 +328,23 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 AssetAccountId = assetAccountId, DepreciationExpenseAccountId = expenseAccountId,
                 AccumulatedDepreciationAccountId = accumulatedDepreciationAccountId
             });
-            seed.FixedAssets.Add(new FixedAsset
-            {
-                Id = assetId, CompanyId = companyId, AssetNo = "FA-001", Name = "Test equipment",
-                CategoryId = categoryId, AcquisitionDate = new DateTime(2026, 1, 1),
-                AcquisitionCost = 1200m, DepreciationMethod = DepreciationMethod.StraightLine,
-                UsefulLifeMonths = 12, ResidualValue = 0m, AccumulatedDepreciation = 0m,
-                CurrentNbv = 1200m, Status = AssetStatus.Active
-            });
+            seed.FixedAssets.AddRange(
+                new FixedAsset
+                {
+                    Id = assetId, CompanyId = companyId, AssetNo = "FA-001", Name = "Test equipment",
+                    CategoryId = categoryId, AcquisitionDate = new DateTime(2026, 1, 1),
+                    AcquisitionCost = 1200m, DepreciationMethod = DepreciationMethod.StraightLine,
+                    UsefulLifeMonths = 12, ResidualValue = 0m, AccumulatedDepreciation = 0m,
+                    CurrentNbv = 1200m, Status = AssetStatus.Active
+                },
+                new FixedAsset
+                {
+                    Id = futureAssetId, CompanyId = companyId, AssetNo = "FA-FUTURE", Name = "Not yet acquired",
+                    CategoryId = categoryId, AcquisitionDate = new DateTime(2026, 12, 15),
+                    AcquisitionCost = 2400m, DepreciationMethod = DepreciationMethod.StraightLine,
+                    UsefulLifeMonths = 24, ResidualValue = 0m, AccumulatedDepreciation = 0m,
+                    CurrentNbv = 2400m, Status = AssetStatus.Active
+                });
             await seed.SaveChangesAsync();
         }
 
@@ -358,6 +368,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
 
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
         Assert.Equal(1100m, (await verify.FixedAssets.SingleAsync(a => a.Id == assetId)).CurrentNbv);
+        Assert.Equal(2400m, (await verify.FixedAssets.SingleAsync(a => a.Id == futureAssetId)).CurrentNbv);
         Assert.Single(await verify.DepreciationEntries.ToListAsync());
         Assert.Single(await verify.JournalEntries.ToListAsync());
     }
