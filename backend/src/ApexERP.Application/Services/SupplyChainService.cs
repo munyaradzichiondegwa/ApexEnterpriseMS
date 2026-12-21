@@ -435,16 +435,22 @@ namespace ApexERP.Application.Services
                         ?? throw new InvalidOperationException("The returned inventory item is no longer active in this company.");
                     if (!receiptLine.InventoryMovementId.HasValue)
                         throw new InvalidOperationException("The source GRN line has no linked inventory movement; this legacy receipt must be reconciled before it can be returned.");
-                    if (item.ValuationMethod == ValuationMethod.AVCO &&
-                        Math.Abs(item.AverageCost - line.UnitCost) > 0.000001m)
-                        throw new InvalidOperationException("An AVCO supplier return with a receipt-price variance requires a controlled purchase-price-variance journal before it can be posted.");
                     var movement = await _inventory.IssueAsync(companyId, line.InventoryItemId,
                         receipt.WarehouseId, line.Quantity, header.ReturnDate, MovementType.SupplierReturn,
                         "SR-" + header.ReturnNumber + "-" + line.Id.ToString("N"), ct: token,
+                        projectId: po.ProjectId, fundCentreId: po.FundCentreId, grantId: po.GrantId,
                         lotNumber: receiptLine.LotNumber, serialNumber: receiptLine.SerialNumber,
                         sourceMovementId: receiptLine.InventoryMovementId);
                     line.InventoryMovementId = movement.Id;
                     line.JournalEntryId = movement.JournalEntryId;
+                    if (item.ValuationMethod == ValuationMethod.AVCO)
+                    {
+                        line.PriceVarianceJournalEntryId = await _inventory.PostSupplierReturnPriceVarianceAsync(
+                            companyId, line.Quantity, line.UnitCost, movement.UnitCost,
+                            header.ReturnDate, "SRPPV-" + line.Id.ToString("N"), postedBy,
+                            projectId: po.ProjectId, fundCentreId: po.FundCentreId, grantId: po.GrantId,
+                            ct: token);
+                    }
                     poLine.QuantityReceived -= line.Quantity;
                 }
 
