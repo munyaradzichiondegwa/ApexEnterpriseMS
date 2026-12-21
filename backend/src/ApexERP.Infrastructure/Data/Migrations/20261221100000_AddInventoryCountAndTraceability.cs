@@ -78,7 +78,7 @@ public sealed class AddInventoryCountAndTraceability : Migration
             constraints: table => table.PrimaryKey("PK_InventoryCountLines", x => x.Id));
 
         migrationBuilder.CreateIndex(name: "IX_InventoryLotBalances_CompanyId_InventoryItemId_WarehouseId_LotNumber", table: "InventoryLotBalances", columns: new[] { "CompanyId", "InventoryItemId", "WarehouseId", "LotNumber" });
-        migrationBuilder.CreateIndex(name: "IX_InventoryLotBalances_CompanyId_InventoryItemId_WarehouseId_SerialNumber", table: "InventoryLotBalances", columns: new[] { "CompanyId", "InventoryItemId", "WarehouseId", "SerialNumber" }, unique: true, filter: "\"SerialNumber\" IS NOT NULL");
+        migrationBuilder.CreateIndex(name: "IX_InventoryLotBalances_CompanyId_InventoryItemId_WarehouseId_SerialNumber", table: "InventoryLotBalances", columns: new[] { "CompanyId", "InventoryItemId", "SerialNumber" }, unique: true, filter: "\"SerialNumber\" IS NOT NULL");
         migrationBuilder.CreateIndex(name: "IX_InventoryLotBalances_CompanyId_InventoryItemId_ExpiryDate", table: "InventoryLotBalances", columns: new[] { "CompanyId", "InventoryItemId", "ExpiryDate" });
         migrationBuilder.CreateIndex(name: "IX_InventoryCounts_CompanyId_CountNumber", table: "InventoryCounts", columns: new[] { "CompanyId", "CountNumber" }, unique: true);
         migrationBuilder.CreateIndex(name: "IX_InventoryCountLines_CompanyId_InventoryCountId_InventoryItemId_InventoryLotBalanceId", table: "InventoryCountLines", columns: new[] { "CompanyId", "InventoryCountId", "InventoryItemId", "InventoryLotBalanceId" });
