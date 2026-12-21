@@ -6,7 +6,7 @@ import { api, extractErrorMessage } from "@/lib/api";
 type Item = { id: string; sku: string; name: string };
 type ReceiptLine = { id: string; inventoryItemId: string; quantityReceived: number; unitCost: number; lotNumber?: string | null; serialNumber?: string | null; expiryDate?: string | null };
 type Receipt = { id: string; grnNo: string; purchaseOrderId: string; receiptDate: string; warehouseId?: string | null; lines: ReceiptLine[] };
-type ReturnLine = { id: string; goodsReceiptLineId: string; inventoryItemId: string; quantity: number; unitCost: number; inventoryMovementId?: string | null };
+type ReturnLine = { id: string; goodsReceiptLineId: string; inventoryItemId: string; quantity: number; unitCost: number; inventoryMovementId?: string | null; journalEntryId?: string | null; priceVarianceJournalEntryId?: string | null };
 type SupplierReturn = { id: string; returnNumber: string; goodsReceiptId: string; purchaseOrderId: string; returnDate: string; reason: string; status: string; isFullGrnReversal: boolean; lines: ReturnLine[] };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
@@ -57,7 +57,7 @@ export default function SupplierReturnsWorkspace() {
   }
   async function postReturn(id: string) {
     await run(async () => { await api.post("/supply-chain/supplier-returns/" + id + "/post", {}); },
-      "Supplier return posted. Inventory, FIFO/AVCO valuation, GRNI and PO receipt quantities were updated atomically.");
+      "Supplier return posted. Inventory, FIFO/AVCO valuation, GRNI, any AVCO price variance and PO receipt quantities were updated atomically.");
   }
 
   return <div className="space-y-4">
@@ -66,8 +66,8 @@ export default function SupplierReturnsWorkspace() {
     <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
       <section className="card xl:col-span-2 overflow-x-auto">
         <h2 className="font-semibold mb-3">Supplier returns and GRN reversals</h2>
-        <table className="table-base"><thead><tr><th>Return</th><th>Source GRN</th><th>Date</th><th>Type</th><th>Lines</th><th>Status</th><th>Action</th></tr></thead><tbody>
-          {returns.map(x => <tr key={x.id}><td className="font-mono text-xs">{x.returnNumber}</td><td className="font-mono text-xs">{receipts.find(r=>r.id===x.goodsReceiptId)?.grnNo || x.goodsReceiptId.slice(0,8)}</td><td>{x.returnDate.slice(0,10)}</td><td>{x.isFullGrnReversal?"Full GRN reversal":"Partial return"}</td><td className="text-right">{x.lines.length}</td><td>{x.status}</td><td>{x.status==="Draft"&&<button className="btn-secondary text-xs" disabled={busy} onClick={()=>void postReturn(x.id)}>Post</button>}</td></tr>)}
+        <table className="table-base"><thead><tr><th>Return</th><th>Source GRN</th><th>Date</th><th>Type</th><th>Lines</th><th>AVCO PPV journals</th><th>Status</th><th>Action</th></tr></thead><tbody>
+          {returns.map(x => <tr key={x.id}><td className="font-mono text-xs">{x.returnNumber}</td><td className="font-mono text-xs">{receipts.find(r=>r.id===x.goodsReceiptId)?.grnNo || x.goodsReceiptId.slice(0,8)}</td><td>{x.returnDate.slice(0,10)}</td><td>{x.isFullGrnReversal?"Full GRN reversal":"Partial return"}</td><td className="text-right">{x.lines.length}</td><td>{x.lines.filter(line=>line.priceVarianceJournalEntryId).length ? x.lines.filter(line=>line.priceVarianceJournalEntryId).length+" posted" : "—"}</td><td>{x.status}</td><td>{x.status==="Draft"&&<button className="btn-secondary text-xs" disabled={busy} onClick={()=>void postReturn(x.id)}>Post</button>}</td></tr>)}
         </tbody></table>
         {!returns.length && <p className="text-sm text-slate-500 py-4">No supplier returns have been prepared.</p>}
       </section>
