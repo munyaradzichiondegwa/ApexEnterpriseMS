@@ -79,15 +79,45 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
-        public async Task<ImpairmentAssessment> ApproveAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default)
-        {
-            var a = await Load(companyId, id, ct);
-            if (a.Status != "Draft") throw new InvalidOperationException("Only draft assessments can be approved.");
-            await RequireApprovalAsync(companyId, approver, "Impairment", a.ImpairmentLoss, a.CreatedBy, ct);
-            a.Status = "Approved"; a.ApprovedBy = approver;
-            Audit.Record(companyId, approver, "Impairment.Approved", "FixedAssets", nameof(ImpairmentAssessment), a.Id, null, new { a.ImpairmentLoss });
-            await Db.SaveChangesAsync(ct); return a;
-        }
+        public Task<ImpairmentAssessment> ApproveAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default) =>
+            Db.InTransactionAsync(async token =>
+            {
+                var assessment = await Load(companyId, id, token);
+                if (assessment.Status != "Draft")
+                    throw new InvalidOperationException("Only draft assessments can be approved.");
+                if (approver == Guid.Empty || assessment.CreatedBy == approver)
+                    throw new InvalidOperationException("The impairment preparer cannot approve their own assessment.");
+                await Db.AcquireTransactionLockAsync(
+                    $"fixed-assets:asset:{companyId:N}:{assessment.FixedAssetId:N}", token);
+                var asset = await Db.FixedAssets.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == assessment.FixedAssetId, token)
+                    ?? throw new InvalidOperationException("The assessed asset no longer belongs to this company.");
+                if (asset.Status != AssetStatus.Active || asset.CurrentNbv != assessment.CarryingAmount)
+                    throw new InvalidOperationException("The asset status or carrying amount changed after assessment; reassess before approval.");
+                var latestDepreciationDate = await Db.DepreciationEntries.Where(x =>
+                    x.CompanyId == companyId && x.FixedAssetId == asset.Id)
+                    .Select(x => (DateTime?)x.PeriodDate).MaxAsync(token);
+                var latestRevaluationDate = await Db.AssetRevaluations.Where(x =>
+                    x.CompanyId == companyId && x.FixedAssetId == asset.Id)
+                    .Select(x => (DateTime?)x.RevaluationDate).MaxAsync(token);
+                var latestImpairmentDate = await Db.ImpairmentAssessments.Where(x =>
+                    x.CompanyId == companyId && x.FixedAssetId == asset.Id &&
+                    x.Status == "Posted" && x.Id != assessment.Id)
+                    .Select(x => (DateTime?)x.AssessmentDate).MaxAsync(token);
+                var latestEventDate = new[] { latestDepreciationDate, latestRevaluationDate, latestImpairmentDate }
+                    .Where(x => x.HasValue).Select(x => x!.Value).DefaultIfEmpty(asset.AcquisitionDate).Max();
+                if (assessment.AssessmentDate.Date < latestEventDate.Date)
+                    throw new InvalidOperationException("The impairment assessment is stale; reassess after the latest asset event before approval.");
+                await RequireApprovalAsync(companyId, approver, "Impairment",
+                    assessment.ImpairmentLoss, assessment.CreatedBy, token);
+                assessment.Status = "Approved";
+                assessment.ApprovedBy = approver;
+                Audit.Record(companyId, approver, "Impairment.Approved", "FixedAssets",
+                    nameof(ImpairmentAssessment), assessment.Id, null,
+                    new { assessment.ImpairmentLoss, assessment.CarryingAmount });
+                await Db.SaveChangesAsync(token);
+                return assessment;
+            }, ct);
 
         public Task<ImpairmentAssessment> PostAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
