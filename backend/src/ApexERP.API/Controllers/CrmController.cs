@@ -106,10 +106,37 @@ namespace ApexERP.API.Controllers
                 var order = await _db.InTransactionAsync(async token =>
                 {
                     await _db.AcquireTransactionLockAsync($"sales-order-state:{CompanyId:N}:{id:N}", token);
-                    var current = await _db.SalesOrders.FirstOrDefaultAsync(o => o.Id == id && o.CompanyId == CompanyId, token);
+                    var current = await _db.SalesOrders.Include(o => o.Lines)
+                        .FirstOrDefaultAsync(o => o.Id == id && o.CompanyId == CompanyId, token);
                     if (current == null) return null;
                     if (current.Status != SalesOrderStatus.Draft)
                         throw new InvalidOperationException("Only draft sales orders can be confirmed.");
+                    var itemIds = current.Lines.Select(line => line.InventoryItemId).Distinct().OrderBy(itemId => itemId).ToList();
+                    foreach (var itemId in itemIds)
+                        await _db.AcquireTransactionLockAsync($"inventory:item:{CompanyId:N}:{itemId:N}", token);
+                    var items = await _db.InventoryItems.Where(item =>
+                        item.CompanyId == CompanyId && item.IsActive && itemIds.Contains(item.Id))
+                        .ToDictionaryAsync(item => item.Id, token);
+                    if (items.Count != itemIds.Count)
+                        throw new InvalidOperationException("Every reserved sales-order item must remain active in this company.");
+                    var reserved = await _db.SalesOrderLines.Where(line =>
+                        line.CompanyId == CompanyId && itemIds.Contains(line.InventoryItemId) &&
+                        _db.SalesOrders.Any(order => order.CompanyId == CompanyId &&
+                            order.Id == line.SalesOrderId &&
+                            (order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.Invoiced)))
+                        .GroupBy(line => line.InventoryItemId)
+                        .Select(group => new { ItemId = group.Key, Quantity = group.Sum(line => line.Quantity) })
+                        .ToListAsync(token);
+                    var reservedByItem = reserved.ToDictionary(row => row.ItemId, row => row.Quantity);
+                    foreach (var requested in current.Lines.GroupBy(line => line.InventoryItemId))
+                    {
+                        var alreadyReserved = reservedByItem.TryGetValue(requested.Key, out var quantity)
+                            ? quantity : 0m;
+                        var available = items[requested.Key].QuantityOnHand - alreadyReserved;
+                        var requestedQuantity = requested.Sum(line => line.Quantity);
+                        if (requestedQuantity > available)
+                            throw new InvalidOperationException($"Insufficient unreserved stock for {items[requested.Key].Sku}: on hand {items[requested.Key].QuantityOnHand}, already reserved {alreadyReserved}, requested {requestedQuantity}.");
+                    }
                     var previousStatus = current.Status;
                     current.Status = SalesOrderStatus.Confirmed;
                     _audit.Record(CompanyId, UserId, "CRM.SalesOrderConfirmed", "CRM", nameof(SalesOrder),
