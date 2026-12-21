@@ -5274,6 +5274,15 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.ToTable("Grants");
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.SupplierReturnLine", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.SupplierReturn", null)
+                        .WithMany("Lines")
+                        .HasForeignKey("SupplierReturnId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.GrantBudgetLine", b =>
                 {
                     b.Property<Guid>("Id")
@@ -8129,6 +8138,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasKey("Id");
                     b.HasIndex("CompanyId", "ReturnNumber").IsUnique();
                     b.ToTable("SupplierReturns");
+                    b.Navigation("Lines");
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.SupplierReturnLine", b =>
@@ -8147,7 +8157,8 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
-                    b.HasIndex("CompanyId", "SupplierReturnId", "GoodsReceiptLineId");
+                    b.HasIndex("SupplierReturnId");
+                    b.HasIndex("CompanyId", "SupplierReturnId", "GoodsReceiptLineId").IsUnique();
                     b.ToTable("SupplierReturnLines");
                 });
 
