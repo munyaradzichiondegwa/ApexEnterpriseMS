@@ -12,6 +12,7 @@ public sealed class AddProjectDeliveryLifecycle : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.AddColumn<Guid>(name: "ProjectId", table: "ArInvoiceLines", type: "uuid", nullable: true);
         migrationBuilder.CreateTable(
             name: "ProjectResourcePlans",
             columns: table => new
@@ -149,6 +150,7 @@ public sealed class AddProjectDeliveryLifecycle : Migration
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.DropColumn(name: "ProjectId", table: "ArInvoiceLines");
         migrationBuilder.DropTable(name: "ProjectCloseouts");
         migrationBuilder.DropTable(name: "ProjectCostJournals");
         migrationBuilder.DropTable(name: "ProjectMilestones");
