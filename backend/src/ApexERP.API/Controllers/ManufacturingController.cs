@@ -9,19 +9,34 @@ namespace ApexERP.API.Controllers
 {
     public record CreateBomLineRequest(Guid ComponentItemId, decimal QtyPerUnit, string UnitOfMeasure, decimal ScrapFactor);
     public record CreateBomRequest(Guid FinishedItemId, DateTime EffectiveDate, decimal StandardBatchQty, List<CreateBomLineRequest> Lines);
-    public record CreateWorkOrderRequest(Guid BomHeaderId, decimal QtyToProduce, DateTime? ScheduledStart, DateTime? ScheduledEnd, Guid? CostCentreId, Guid? ProjectId = null, Guid? WarehouseId = null);
+    public record CreateWorkOrderRequest(Guid BomHeaderId, decimal QtyToProduce, DateTime? ScheduledStart, DateTime? ScheduledEnd, Guid? CostCentreId, Guid? ProjectId = null, Guid? WarehouseId = null, bool RequiresRouting = false);
     public record CompleteWorkOrderRequest(decimal QtyProduced, decimal LabourCost, decimal OverheadCost, DateTime Date);
+    public record CreateWorkCentreRequest(string Code, string Name, decimal CapacityHoursPerDay,
+        decimal LabourRatePerHour, decimal OverheadRatePerHour, Guid? CostCentreId);
+    public record ScheduleRoutingOperationRequest(int Sequence, Guid WorkCentreId, string OperationName,
+        decimal PlannedSetupHours, decimal PlannedRunHours, DateTime ScheduledStart, DateTime ScheduledEnd);
+    public record StartRoutingOperationRequest(DateTime ActualStart);
+    public record CompleteRoutingOperationRequest(decimal ActualHours, DateTime ActualEnd);
+    public record RecordManufacturingInspectionRequest(Guid? OperationId, string InspectionType,
+        decimal InspectedQuantity, decimal AcceptedQuantity, decimal RejectedQuantity, decimal ReworkQuantity,
+        DateTime InspectionDate, string? EvidenceReference);
+    public record PrepareManufacturingScrapRequest(decimal Quantity, string ReasonCode);
+    public record PostManufacturingScrapRequest(DateTime PostingDate);
+    public record PrepareManufacturingReworkRequest(Guid OperationId, decimal Quantity, decimal ReworkCost, string Reason);
+    public record PostManufacturingReworkRequest(DateTime PostingDate);
 
     [Route("api/v1/manufacturing")]
     public class ManufacturingController : ApiControllerBase
     {
         private readonly ApexErpDbContext _db;
         private readonly ManufacturingService _mfg;
+        private readonly AuditService _audit;
 
-        public ManufacturingController(ApexErpDbContext db, ManufacturingService mfg)
+        public ManufacturingController(ApexErpDbContext db, ManufacturingService mfg, AuditService audit)
         {
             _db = db;
             _mfg = mfg;
+            _audit = audit;
         }
 
         [HttpGet("boms")]
@@ -218,5 +233,231 @@ namespace ApexERP.API.Controllers
             try { return Ok(await _mfg.GetWipReconciliationAsync(CompanyId, id, ct)); }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
+
+        [HttpGet("work-centres")]
+        public async Task<IActionResult> GetWorkCentres(CancellationToken ct) =>
+            Ok(await _db.ManufacturingWorkCentres.Where(x => x.CompanyId == CompanyId)
+                .OrderBy(x => x.Code).ToListAsync(ct));
+
+        [HttpPost("work-centres")]
+        public async Task<IActionResult> CreateWorkCentre(CreateWorkCentreRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var centre = await _mfg.CreateWorkCentreAsync(CompanyId, request.Code, request.Name,
+                    request.CapacityHoursPerDay, request.LabourRatePerHour, request.OverheadRatePerHour,
+                    request.CostCentreId, ct);
+                _audit.Record(CompanyId, UserId, "Manufacturing.WorkCentreCreated", "Manufacturing",
+                    nameof(ManufacturingWorkCentre), centre.Id, before: null,
+                    after: new { centre.Code, centre.CapacityHoursPerDay, centre.LabourRatePerHour, centre.OverheadRatePerHour });
+                await _db.SaveChangesAsync(ct);
+                return Ok(centre);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpGet("work-orders/{workOrderId:guid}/routing")]
+        public async Task<IActionResult> GetRouting(Guid workOrderId, CancellationToken ct)
+        {
+            var operations = await _db.WorkOrderRoutingOperations.Where(x =>
+                x.CompanyId == CompanyId && x.WorkOrderId == workOrderId).OrderBy(x => x.Sequence).ToListAsync(ct);
+            return Ok(operations);
+        }
+
+        [HttpPost("work-orders/{workOrderId:guid}/routing")]
+        public async Task<IActionResult> ScheduleOperation(Guid workOrderId,
+            ScheduleRoutingOperationRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var operation = await _mfg.ScheduleOperationAsync(CompanyId, workOrderId,
+                    request.Sequence, request.WorkCentreId, request.OperationName,
+                    request.PlannedSetupHours, request.PlannedRunHours,
+                    request.ScheduledStart, request.ScheduledEnd, ct);
+                _audit.Record(CompanyId, UserId, "Manufacturing.OperationScheduled", "Manufacturing",
+                    nameof(WorkOrderRoutingOperation), operation.Id, before: null,
+                    after: new { operation.WorkOrderId, operation.Sequence, operation.WorkCentreId,
+                        operation.PlannedSetupHours, operation.PlannedRunHours, operation.Status });
+                await _db.SaveChangesAsync(ct);
+                return Ok(operation);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("routing-operations/{operationId:guid}/start")]
+        public async Task<IActionResult> StartOperation(Guid operationId, StartRoutingOperationRequest request,
+            CancellationToken ct)
+        {
+            try
+            {
+                var operation = await _mfg.StartOperationAsync(CompanyId, operationId, UserId, request.ActualStart, ct);
+                _audit.Record(CompanyId, UserId, "Manufacturing.OperationStarted", "Manufacturing",
+                    nameof(WorkOrderRoutingOperation), operation.Id, before: new { Status = "Planned" },
+                    after: new { operation.Status, operation.OperatorId, operation.ActualStart });
+                await _db.SaveChangesAsync(ct);
+                return Ok(operation);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("routing-operations/{operationId:guid}/complete")]
+        public async Task<IActionResult> CompleteOperation(Guid operationId,
+            CompleteRoutingOperationRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var operation = await _mfg.CompleteOperationAsync(CompanyId, operationId,
+                    request.ActualHours, request.ActualEnd, UserId, ct);
+                _audit.Record(CompanyId, UserId, "Manufacturing.OperationCompleted", "Manufacturing",
+                    nameof(WorkOrderRoutingOperation), operation.Id, before: new { Status = "InProgress" },
+                    after: new { operation.Status, operation.ActualHours, operation.LabourCost,
+                        operation.OverheadCost, operation.CompletedBy });
+                await _db.SaveChangesAsync(ct);
+                return Ok(operation);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpGet("work-orders/{workOrderId:guid}/inspections")]
+        public async Task<IActionResult> GetInspections(Guid workOrderId, CancellationToken ct) =>
+            Ok(await _db.ManufacturingInspections.Where(x =>
+                x.CompanyId == CompanyId && x.WorkOrderId == workOrderId)
+                .OrderBy(x => x.InspectionDate).ToListAsync(ct));
+
+        [HttpPost("work-orders/{workOrderId:guid}/inspections")]
+        public async Task<IActionResult> RecordInspection(Guid workOrderId,
+            RecordManufacturingInspectionRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var inspection = await _mfg.RecordInspectionAsync(CompanyId, workOrderId,
+                    request.OperationId, request.InspectionType, request.InspectedQuantity,
+                    request.AcceptedQuantity, request.RejectedQuantity, request.ReworkQuantity,
+                    request.InspectionDate, UserId, request.EvidenceReference, ct);
+                _audit.Record(CompanyId, UserId, "Manufacturing.InspectionRecorded", "Manufacturing",
+                    nameof(ManufacturingInspection), inspection.Id, before: null,
+                    after: new { inspection.WorkOrderId, inspection.InspectionType, inspection.InspectedQuantity,
+                        inspection.AcceptedQuantity, inspection.RejectedQuantity, inspection.ReworkQuantity,
+                        inspection.Result });
+                await _db.SaveChangesAsync(ct);
+                return Ok(inspection);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpGet("work-orders/{workOrderId:guid}/scrap")]
+        public async Task<IActionResult> GetScrap(Guid workOrderId, CancellationToken ct) =>
+            Ok(await _db.ManufacturingScrapRecords.Where(x =>
+                x.CompanyId == CompanyId && x.WorkOrderId == workOrderId).OrderBy(x => x.CreatedAt).ToListAsync(ct));
+
+        [HttpPost("work-orders/{workOrderId:guid}/scrap")]
+        public async Task<IActionResult> PrepareScrap(Guid workOrderId,
+            PrepareManufacturingScrapRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var scrap = await _mfg.PrepareScrapAsync(CompanyId, workOrderId,
+                    request.Quantity, request.ReasonCode, UserId, ct);
+                _audit.Record(CompanyId, UserId, "Manufacturing.ScrapPrepared", "Manufacturing",
+                    nameof(ManufacturingScrapRecord), scrap.Id, before: null,
+                    after: new { scrap.WorkOrderId, scrap.Quantity, scrap.ScrapCost, scrap.ReasonCode });
+                await _db.SaveChangesAsync(ct);
+                return Ok(scrap);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("scrap/{scrapId:guid}/approve")]
+        public async Task<IActionResult> ApproveScrap(Guid scrapId, CancellationToken ct)
+        {
+            try
+            {
+                var scrap = await _mfg.ApproveScrapAsync(CompanyId, scrapId, UserId, ct);
+                _audit.Record(CompanyId, UserId, "Manufacturing.ScrapApproved", "Manufacturing",
+                    nameof(ManufacturingScrapRecord), scrap.Id, before: new { Status = "Draft" },
+                    after: new { scrap.Status, scrap.ApprovedBy });
+                await _db.SaveChangesAsync(ct);
+                return Ok(scrap);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("scrap/{scrapId:guid}/post")]
+        public async Task<IActionResult> PostScrap(Guid scrapId, PostManufacturingScrapRequest request,
+            CancellationToken ct)
+        {
+            try
+            {
+                var scrap = await _mfg.PostScrapAsync(CompanyId, scrapId, UserId, request.PostingDate, ct);
+                _audit.Record(CompanyId, UserId, "Manufacturing.ScrapPosted", "Manufacturing",
+                    nameof(ManufacturingScrapRecord), scrap.Id, before: new { Status = "Approved" },
+                    after: new { scrap.Status, scrap.ScrapCost, scrap.JournalEntryId });
+                await _db.SaveChangesAsync(ct);
+                return Ok(scrap);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpGet("work-orders/{workOrderId:guid}/rework")]
+        public async Task<IActionResult> GetRework(Guid workOrderId, CancellationToken ct) =>
+            Ok(await _db.ManufacturingReworkRecords.Where(x =>
+                x.CompanyId == CompanyId && x.WorkOrderId == workOrderId).OrderBy(x => x.CreatedAt).ToListAsync(ct));
+
+        [HttpPost("work-orders/{workOrderId:guid}/rework")]
+        public async Task<IActionResult> PrepareRework(Guid workOrderId,
+            PrepareManufacturingReworkRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var rework = await _mfg.PrepareReworkAsync(CompanyId, workOrderId,
+                    request.OperationId, request.Quantity, request.ReworkCost, request.Reason, UserId, ct);
+                _audit.Record(CompanyId, UserId, "Manufacturing.ReworkPrepared", "Manufacturing",
+                    nameof(ManufacturingReworkRecord), rework.Id, before: null,
+                    after: new { rework.WorkOrderId, rework.OperationId, rework.Quantity, rework.ReworkCost });
+                await _db.SaveChangesAsync(ct);
+                return Ok(rework);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("rework/{reworkId:guid}/approve")]
+        public async Task<IActionResult> ApproveRework(Guid reworkId, CancellationToken ct)
+        {
+            try
+            {
+                var rework = await _mfg.ApproveReworkAsync(CompanyId, reworkId, UserId, ct);
+                _audit.Record(CompanyId, UserId, "Manufacturing.ReworkApproved", "Manufacturing",
+                    nameof(ManufacturingReworkRecord), rework.Id, before: new { Status = "Draft" },
+                    after: new { rework.Status, rework.ApprovedBy });
+                await _db.SaveChangesAsync(ct);
+                return Ok(rework);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("rework/{reworkId:guid}/post")]
+        public async Task<IActionResult> PostRework(Guid reworkId, PostManufacturingReworkRequest request,
+            CancellationToken ct)
+        {
+            try
+            {
+                var rework = await _mfg.PostReworkAsync(CompanyId, reworkId, UserId, request.PostingDate, ct);
+                _audit.Record(CompanyId, UserId, "Manufacturing.ReworkPosted", "Manufacturing",
+                    nameof(ManufacturingReworkRecord), rework.Id, before: new { Status = "Approved" },
+                    after: new { rework.Status, rework.ReworkCost, rework.JournalEntryId });
+                await _db.SaveChangesAsync(ct);
+                return Ok(rework);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpGet("work-orders/{workOrderId:guid}/variance")]
+        public async Task<IActionResult> GetProductionVariance(Guid workOrderId, CancellationToken ct)
+        {
+            var variance = await _db.ManufacturingVariances.FirstOrDefaultAsync(x =>
+                x.CompanyId == CompanyId && x.WorkOrderId == workOrderId, ct);
+            return variance == null ? NotFound() : Ok(variance);
+        }
+
     }
 }
