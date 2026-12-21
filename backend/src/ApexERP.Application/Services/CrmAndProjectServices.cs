@@ -95,6 +95,7 @@ namespace ApexERP.Application.Services
                 if (order.Status is not (SalesOrderStatus.Confirmed or SalesOrderStatus.Fulfilled))
                     throw new InvalidOperationException("Only confirmed or fulfilled sales orders can be invoiced.");
 
+                var wasFulfilled = order.Status == SalesOrderStatus.Fulfilled;
                 var customer = await _db.Customers.FirstOrDefaultAsync(c =>
                     c.Id == order.CustomerId && c.CompanyId == companyId && c.IsActive, token)
                     ?? throw new InvalidOperationException("The sales-order customer must remain active and belong to this company.");
@@ -143,7 +144,7 @@ namespace ApexERP.Application.Services
                 var invoice = await _ar.CreateInvoiceAsync(companyId, order.CustomerId, order.OrderDate,
                     invoiceCurrency, fxRate, lineRequests, vatControlAccountId, null, token);
                 order.ArInvoiceId = invoice.Id;
-                order.Status = SalesOrderStatus.Invoiced;
+                order.Status = wasFulfilled ? SalesOrderStatus.Fulfilled : SalesOrderStatus.Invoiced;
                 await _db.SaveChangesAsync(token);
                 return invoice;
             }, ct);
