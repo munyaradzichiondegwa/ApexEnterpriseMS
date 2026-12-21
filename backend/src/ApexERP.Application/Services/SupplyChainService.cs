@@ -450,7 +450,10 @@ namespace ApexERP.Application.Services
                     var movement = await _inventory.IssueAsync(companyId, line.InventoryItemId,
                         receipt.WarehouseId, line.Quantity, header.ReturnDate, MovementType.SupplierReturn,
                         "SR-" + header.ReturnNumber + "-" + line.Id.ToString("N"), ct: token,
-                        projectId: po.ProjectId, fundCentreId: po.FundCentreId, grantId: po.GrantId,
+                        costCentreId: sourceGrnMovement.CostCentreId,
+                        projectId: sourceGrnMovement.ProjectId,
+                        fundCentreId: sourceGrnMovement.FundCentreId,
+                        grantId: sourceGrnMovement.GrantId,
                         lotNumber: receiptLine.LotNumber, serialNumber: receiptLine.SerialNumber,
                         sourceMovementId: receiptLine.InventoryMovementId);
                     line.InventoryMovementId = movement.Id;
@@ -460,7 +463,10 @@ namespace ApexERP.Application.Services
                         line.PriceVarianceJournalEntryId = await _inventory.PostSupplierReturnPriceVarianceAsync(
                             companyId, line.Quantity, line.UnitCost, movement.UnitCost,
                             header.ReturnDate, "SRPPV-" + line.Id.ToString("N"), postedBy,
-                            projectId: po.ProjectId, fundCentreId: po.FundCentreId, grantId: po.GrantId,
+                            costCentreId: sourceGrnMovement.CostCentreId,
+                            projectId: sourceGrnMovement.ProjectId,
+                            fundCentreId: sourceGrnMovement.FundCentreId,
+                            grantId: sourceGrnMovement.GrantId,
                             ct: token);
                     }
                     poLine.QuantityReceived -= line.Quantity;
