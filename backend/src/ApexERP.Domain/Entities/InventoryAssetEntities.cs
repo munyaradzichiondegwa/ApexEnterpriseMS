@@ -33,6 +33,8 @@ namespace ApexERP.Domain.Entities
         public bool IsManufactured { get; set; } // true if this item is a BOM finished good
         public bool RequiresLotTracking { get; set; }
         public bool RequiresSerialTracking { get; set; }
+        /// <summary>Expiry-dated inventory must carry an expiry date on receipt, count and issue.</summary>
+        public bool RequiresExpiryTracking { get; set; }
     }
 
     /// <summary>Individual FIFO cost layer. One row per receipt while quantity remains > 0.</summary>
