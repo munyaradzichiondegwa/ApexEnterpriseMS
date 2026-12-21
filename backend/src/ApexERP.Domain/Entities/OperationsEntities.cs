@@ -77,6 +77,33 @@ namespace ApexERP.Domain.Entities
         public decimal UnitCost { get; set; }
     }
 
+    // ---------- Supplier returns and GRN reversals ----------
+
+    public class SupplierReturn : TenantEntity
+    {
+        public string ReturnNumber { get; set; } = string.Empty;
+        public Guid GoodsReceiptId { get; set; }
+        public Guid PurchaseOrderId { get; set; }
+        public DateTime ReturnDate { get; set; }
+        public string Reason { get; set; } = string.Empty;
+        public string Status { get; set; } = "Draft";
+        public bool IsFullGrnReversal { get; set; }
+        public Guid PreparedBy { get; set; }
+        public Guid? PostedBy { get; set; }
+        public DateTime? PostedAt { get; set; }
+    }
+
+    public class SupplierReturnLine : TenantEntity
+    {
+        public Guid SupplierReturnId { get; set; }
+        public Guid GoodsReceiptLineId { get; set; }
+        public Guid InventoryItemId { get; set; }
+        public decimal Quantity { get; set; }
+        public decimal UnitCost { get; set; }
+        public Guid? InventoryMovementId { get; set; }
+        public Guid? JournalEntryId { get; set; }
+    }
+
     // ---------- CRM & Sales ----------
 
     public class CrmLead : TenantEntity
