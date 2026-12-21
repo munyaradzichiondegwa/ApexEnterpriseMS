@@ -82,6 +82,15 @@ namespace ApexERP.Application.Services
                 if (await _db.WorkOrderRoutingOperations.AnyAsync(x =>
                     x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.Sequence == sequence, token))
                     throw new InvalidOperationException("The work order already has an operation at this routing sequence.");
+                var earlierOperations = await _db.WorkOrderRoutingOperations.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.Sequence < sequence)
+                    .ToListAsync(token);
+                var laterOperations = await _db.WorkOrderRoutingOperations.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.Sequence > sequence)
+                    .ToListAsync(token);
+                if (earlierOperations.Any(x => x.ScheduledEnd > scheduledStart) ||
+                    laterOperations.Any(x => scheduledEnd > x.ScheduledStart))
+                    throw new InvalidOperationException("Routing operation schedules must follow the approved operation sequence without overlap.");
 
                 var newDays = (scheduledEnd.Date - scheduledStart.Date).Days + 1;
                 var newHoursPerDay = (plannedSetupHours + plannedRunHours) / newDays;
@@ -234,8 +243,8 @@ namespace ApexERP.Application.Services
                         x.CompanyId == companyId && x.WorkOrderId == workOrderId).ToListAsync(token);
                     if (operations.Count == 0 || operations.Any(x => x.Status != "Completed"))
                         throw new InvalidOperationException("Final inspection requires every routing operation to be completed.");
-                    if (operations.Any(x => x.OperatorId == inspectorId))
-                        throw new InvalidOperationException("A routing operator cannot independently perform final inspection of their own work.");
+                    if (operations.Any(x => x.OperatorId == inspectorId || x.CompletedBy == inspectorId))
+                        throw new InvalidOperationException("A routing operator or operation completer cannot independently perform final inspection.");
                 }
                 var inspection = new ManufacturingInspection
                 {
