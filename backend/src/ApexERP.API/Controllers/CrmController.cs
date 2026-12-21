@@ -11,6 +11,7 @@ namespace ApexERP.API.Controllers
         string? Source, decimal ValueEstimate, string? Notes);
     public record CreateSalesOrderRequest(Guid CustomerId, DateTime OrderDate, List<SalesOrderLineRequest> Lines);
     public record ConvertToInvoiceRequest(Guid IncomeAccountId, Guid VatControlAccountId);
+    public record FulfillSalesOrderRequest(Guid? WarehouseId, DateTime FulfillmentDate);
 
     [Route("api/v1/crm")]
     public class CrmController : ApiControllerBase
@@ -18,12 +19,15 @@ namespace ApexERP.API.Controllers
         private readonly ApexErpDbContext _db;
         private readonly CrmService _crm;
         private readonly AuditService _audit;
+        private readonly InventoryService? _inventory;
 
-        public CrmController(ApexErpDbContext db, CrmService crm, AuditService audit)
+        public CrmController(ApexErpDbContext db, CrmService crm, AuditService audit,
+            InventoryService? inventory = null)
         {
             _db = db;
             _crm = crm;
             _audit = audit;
+            _inventory = inventory;
         }
 
         [HttpGet("leads")]
@@ -154,6 +158,65 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
+        [HttpPost("sales-orders/{id}/fulfill")]
+        public async Task<IActionResult> FulfillSalesOrder(Guid id, FulfillSalesOrderRequest req,
+            CancellationToken ct)
+        {
+            if (_inventory == null)
+                return StatusCode(503, new { error = "Inventory fulfilment is not configured." });
+            try
+            {
+                var order = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"sales-order-state:{CompanyId:N}:{id:N}", token);
+                    var current = await _db.SalesOrders.Include(x => x.Lines)
+                        .FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, token);
+                    if (current == null) return null;
+                    if (current.Status == SalesOrderStatus.Fulfilled) return current;
+                    if (current.Status is not (SalesOrderStatus.Confirmed or SalesOrderStatus.Invoiced))
+                        throw new InvalidOperationException("Only confirmed or invoiced sales orders can be fulfilled.");
+                    if (req.FulfillmentDate == default || req.FulfillmentDate.Date < current.OrderDate.Date)
+                        throw new InvalidOperationException("The fulfilment date must be valid and cannot precede the sales-order date.");
+                    if (req.WarehouseId.HasValue && !await _db.Warehouses.AnyAsync(x =>
+                        x.Id == req.WarehouseId.Value && x.CompanyId == CompanyId && x.IsActive, token))
+                        throw new InvalidOperationException("The selected fulfilment warehouse must be active in this company.");
+
+                    var itemGroups = current.Lines.GroupBy(x => x.InventoryItemId)
+                        .OrderBy(group => group.Key).ToList();
+                    if (itemGroups.Count == 0)
+                        throw new InvalidOperationException("A sales order without item lines cannot be fulfilled.");
+                    foreach (var group in itemGroups)
+                        await _db.AcquireTransactionLockAsync($"inventory:item:{CompanyId:N}:{group.Key:N}", token);
+
+                    foreach (var group in itemGroups)
+                    {
+                        var reference = $"SO-FULFILL-{current.Id:N}-{group.Key:N}";
+                        var alreadyIssued = await _db.InventoryMovements.Where(x =>
+                            x.CompanyId == CompanyId && x.InventoryItemId == group.Key &&
+                            x.MovementType == MovementType.Sale && x.Reference == reference)
+                            .SumAsync(x => (decimal?)(-x.Quantity), token) ?? 0m;
+                        var remaining = group.Sum(x => x.Quantity) - alreadyIssued;
+                        if (remaining < 0m)
+                            throw new InvalidOperationException("Existing sale movements exceed the sales-order item quantity; reconcile fulfilment before retrying.");
+                        if (remaining > 0m)
+                            await _inventory.IssueAsync(CompanyId, group.Key, req.WarehouseId,
+                                remaining, req.FulfillmentDate, MovementType.Sale, reference,
+                                null, token, salesOrderId: current.Id);
+                    }
+
+                    var previousStatus = current.Status;
+                    current.Status = SalesOrderStatus.Fulfilled;
+                    _audit.Record(CompanyId, UserId, "CRM.SalesOrderFulfilled", "CRM",
+                        nameof(SalesOrder), current.Id, new { status = previousStatus },
+                        new { status = current.Status, req.FulfillmentDate, req.WarehouseId });
+                    await _db.SaveChangesAsync(token);
+                    return current;
+                }, ct);
+                return order == null ? NotFound() : Ok(order);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
         [HttpPost("sales-orders/{id}/invoice")]
         public async Task<IActionResult> ConvertToInvoice(Guid id, ConvertToInvoiceRequest req)
         {
@@ -163,8 +226,7 @@ namespace ApexERP.API.Controllers
                 {
                     await _db.AcquireTransactionLockAsync($"sales-order-invoice:{CompanyId:N}:{id:N}", token);
                     var wasAlreadyInvoiced = await _db.SalesOrders.AnyAsync(o =>
-                        o.Id == id && o.CompanyId == CompanyId &&
-                        o.Status == SalesOrderStatus.Invoiced && o.ArInvoiceId != null, token);
+                        o.Id == id && o.CompanyId == CompanyId && o.ArInvoiceId != null, token);
                     var invoice = await _crm.ConvertToInvoiceAsync(
                         CompanyId, id, req.IncomeAccountId, req.VatControlAccountId, token);
                     if (!wasAlreadyInvoiced)
