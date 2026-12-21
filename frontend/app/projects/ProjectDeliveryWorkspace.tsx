@@ -1,0 +1,145 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { api, extractErrorMessage } from "@/lib/api";
+
+type Account = { id: string; code: string; name: string; type: string; isActive: boolean };
+type ResourcePlan = { id: string; resourceType: string; resourceName: string; plannedQuantity: number; plannedUnitCost: number; actualQuantity: number; actualCost: number; status: string };
+type Milestone = { id: string; milestoneNumber: string; name: string; dueDate: string; amount: number; currency: string; status: string };
+type CostJournal = { id: string; sourceType: string; sourceId: string; costDate: string; amount: number; status: string; journalEntryId?: string | null };
+type Closeout = { id: string; status: string; openTaskCount: number; unapprovedTimesheetCount: number; openResourcePlanCount: number; unbilledMilestoneCount: number; unreconciledCostCount: number; totalActualCost: number; totalBilled: number };
+
+export default function ProjectDeliveryWorkspace({ projectId }: { projectId: string }) {
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [plans, setPlans] = useState<ResourcePlan[]>([]);
+  const [milestones, setMilestones] = useState<Milestone[]>([]);
+  const [journals, setJournals] = useState<CostJournal[]>([]);
+  const [closeouts, setCloseouts] = useState<Closeout[]>([]);
+  const [resource, setResource] = useState({ type: "Employee", name: "", sourceId: "", warehouseId: "", unit: "Hours", quantity: 1, unitCost: 0, startDate: new Date().toISOString().slice(0,10), endDate: "", notes: "" });
+  const [milestone, setMilestone] = useState({ name: "", dueDate: new Date().toISOString().slice(0,10), amount: 0, currency: "USD", exchangeRate: 1, revenue: "", ar: "", vatControl: "", vatOutput: "" });
+  const [cost, setCost] = useState({ sourceType: "Timesheet", sourceId: "", date: new Date().toISOString().slice(0,10), amount: 0, debit: "", credit: "" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  async function load() {
+    const [a,p,m,j,c] = await Promise.all([
+      api.get("/gl/accounts"), api.get("/projects/"+projectId+"/resource-plans"),
+      api.get("/projects/"+projectId+"/milestones"), api.get("/projects/"+projectId+"/cost-journals"),
+      api.get("/projects/"+projectId+"/closeouts")
+    ]);
+    setAccounts(a.data.filter((x:Account)=>x.isActive)); setPlans(p.data); setMilestones(m.data); setJournals(j.data); setCloseouts(c.data);
+  }
+  useEffect(()=>{void load().catch(e=>setError(extractErrorMessage(e)));},[projectId]);
+  async function run(action:()=>Promise<void>,success:string){
+    setBusy(true);setError(null);setMessage(null);
+    try{await action();await load();setMessage(success);}
+    catch(e){setError(extractErrorMessage(e));}
+    finally{setBusy(false);}
+  }
+  async function createResource(e:React.FormEvent){
+    e.preventDefault();
+    await run(async()=>{
+      await api.post("/projects/"+projectId+"/resource-plans",{
+        resourceType:resource.type,resourceName:resource.name,
+        employeeId:resource.type==="Employee"?resource.sourceId:null,
+        inventoryItemId:resource.type==="InventoryItem"?resource.sourceId:null,
+        vendorId:resource.type==="Vendor"?resource.sourceId:null,
+        warehouseId:resource.warehouseId||null,unitOfMeasure:resource.unit,
+        plannedQuantity:Number(resource.quantity),plannedUnitCost:Number(resource.unitCost),
+        startDate:resource.startDate,endDate:resource.endDate||null,notes:resource.notes||null
+      });
+      setResource(v=>({...v,name:"",sourceId:"",quantity:1,unitCost:0,notes:""}));
+    },"Project resource plan prepared for approval.");
+  }
+  async function approvePlan(id:string){await run(async()=>{await api.post("/projects/resource-plans/"+id+"/approve",{});},"Resource plan approved.");}
+  async function completePlan(p:ResourcePlan){
+    await run(async()=>{await api.post("/projects/resource-plans/"+p.id+"/complete",{actualQuantity:p.plannedQuantity,actualCost:p.plannedQuantity*p.plannedUnitCost});},"Resource plan completed. Post the corresponding source cost journal before project closeout.");
+  }
+  async function createMilestone(e:React.FormEvent){
+    e.preventDefault();
+    await run(async()=>{
+      await api.post("/projects/"+projectId+"/milestones",{
+        name:milestone.name,description:null,dueDate:milestone.dueDate,amount:Number(milestone.amount),
+        currency:milestone.currency,exchangeRate:Number(milestone.exchangeRate),
+        revenueAccountId:milestone.revenue,arControlAccountId:milestone.ar,
+        vatControlAccountId:milestone.vatControl,vatOutputAccountId:milestone.vatOutput,taxCodeId:null
+      });
+      setMilestone(v=>({...v,name:"",amount:0}));
+    },"Project milestone prepared for independent approval.");
+  }
+  async function milestoneAction(id:string,action:"approve"|"bill"){
+    await run(async()=>{await api.post("/projects/milestones/"+id+"/"+action,{});},action==="approve"?"Milestone approved.":"Milestone invoiced through accounts receivable.");
+  }
+  async function createCost(e:React.FormEvent){
+    e.preventDefault();
+    await run(async()=>{
+      await api.post("/projects/"+projectId+"/cost-journals",{
+        sourceType:cost.sourceType,sourceId:cost.sourceId,costDate:cost.date,amount:Number(cost.amount),
+        debitAccountId:cost.debit,creditAccountId:cost.credit
+      });
+      setCost(v=>({...v,sourceId:"",amount:0}));
+    },"Project cost journal prepared for independent posting.");
+  }
+  async function postCost(id:string){await run(async()=>{await api.post("/projects/cost-journals/"+id+"/post",{});},"Project cost journal posted to the general ledger.");}
+  async function prepareCloseout(){await run(async()=>{await api.post("/projects/"+projectId+"/closeouts",{notes:null});},"Project closeout evidence refreshed.");}
+  async function closeoutAction(id:string,action:"approve"|"close"){
+    await run(async()=>{await api.post("/projects/closeouts/"+id+"/"+action,{});},action==="approve"?"Closeout evidence revalidated for approval.":"Project closed after independent approval and final reconciliation.");
+  }
+  const byType=(type:string)=>accounts.filter(x=>x.type===type);
+  return <div className="space-y-4">
+    {error&&<div role="alert" className="rounded bg-red-50 p-3 text-sm text-red-700">{error}</div>}
+    {message&&<div role="status" className="rounded bg-emerald-50 p-3 text-sm text-emerald-800">{message}</div>}
+    <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+      <section className="card space-y-3">
+        <h3 className="font-semibold">Resource plans</h3>
+        <form onSubmit={createResource} className="grid grid-cols-2 gap-2">
+          <div><label className="label">Resource type</label><select className="input" value={resource.type} onChange={e=>setResource(v=>({...v,type:e.target.value,sourceId:""}))}><option>Employee</option><option>InventoryItem</option><option>Vendor</option></select></div>
+          <div><label className="label">Resource name</label><input className="input" required value={resource.name} onChange={e=>setResource(v=>({...v,name:e.target.value}))}/></div>
+          <div className="col-span-2"><label className="label">{resource.type} ID</label><input className="input" required value={resource.sourceId} onChange={e=>setResource(v=>({...v,sourceId:e.target.value}))}/></div>
+          <div><label className="label">Unit</label><input className="input" required value={resource.unit} onChange={e=>setResource(v=>({...v,unit:e.target.value}))}/></div>
+          <div><label className="label">Warehouse ID (optional)</label><input className="input" value={resource.warehouseId} onChange={e=>setResource(v=>({...v,warehouseId:e.target.value}))}/></div>
+          <div><label className="label">Planned quantity</label><input className="input" type="number" min="0.000001" step="0.001" value={resource.quantity} onChange={e=>setResource(v=>({...v,quantity:Number(e.target.value)}))}/></div>
+          <div><label className="label">Planned unit cost</label><input className="input" type="number" min="0" step="0.01" value={resource.unitCost} onChange={e=>setResource(v=>({...v,unitCost:Number(e.target.value)}))}/></div>
+          <div><label className="label">Start</label><input className="input" type="date" value={resource.startDate} onChange={e=>setResource(v=>({...v,startDate:e.target.value}))}/></div>
+          <div><label className="label">End</label><input className="input" type="date" value={resource.endDate} onChange={e=>setResource(v=>({...v,endDate:e.target.value}))}/></div>
+          <button className="btn-primary col-span-2" disabled={busy}>Prepare resource plan</button>
+        </form>
+        <div className="space-y-2">{plans.map(p=><div key={p.id} className="rounded border p-2 text-sm flex flex-wrap justify-between gap-2"><span><strong>{p.resourceName}</strong> · {p.status} · planned {p.plannedQuantity} × {p.plannedUnitCost} · actual {p.actualCost}</span><span className="flex gap-2">{p.status==="Draft"&&<button className="btn-secondary text-xs" disabled={busy} onClick={()=>void approvePlan(p.id)}>Approve</button>}{p.status==="Approved"&&<button className="btn-secondary text-xs" disabled={busy} onClick={()=>void completePlan(p)}>Complete</button>}</span></div>)}</div>
+      </section>
+      <section className="card space-y-3">
+        <h3 className="font-semibold">Milestone billing</h3>
+        <form onSubmit={createMilestone} className="grid grid-cols-2 gap-2">
+          <div className="col-span-2"><label className="label">Milestone name</label><input className="input" required value={milestone.name} onChange={e=>setMilestone(v=>({...v,name:e.target.value}))}/></div>
+          <div><label className="label">Due date</label><input className="input" type="date" required value={milestone.dueDate} onChange={e=>setMilestone(v=>({...v,dueDate:e.target.value}))}/></div>
+          <div><label className="label">Amount</label><input className="input" type="number" min="0.01" step="0.01" required value={milestone.amount} onChange={e=>setMilestone(v=>({...v,amount:Number(e.target.value)}))}/></div>
+          <div><label className="label">Currency</label><input className="input" required value={milestone.currency} onChange={e=>setMilestone(v=>({...v,currency:e.target.value.toUpperCase()}))}/></div>
+          <div><label className="label">Exchange rate</label><input className="input" type="number" min="0.000001" step="0.000001" value={milestone.exchangeRate} onChange={e=>setMilestone(v=>({...v,exchangeRate:Number(e.target.value)}))}/></div>
+          <div><label className="label">Revenue account</label><select className="input" required value={milestone.revenue} onChange={e=>setMilestone(v=>({...v,revenue:e.target.value}))}><option value="">Select</option>{byType("Income").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+          <div><label className="label">AR control</label><select className="input" required value={milestone.ar} onChange={e=>setMilestone(v=>({...v,ar:e.target.value}))}><option value="">Select</option>{byType("Asset").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+          <div><label className="label">VAT control</label><select className="input" required value={milestone.vatControl} onChange={e=>setMilestone(v=>({...v,vatControl:e.target.value}))}><option value="">Select</option>{byType("Liability").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+          <div><label className="label">VAT output</label><select className="input" required value={milestone.vatOutput} onChange={e=>setMilestone(v=>({...v,vatOutput:e.target.value}))}><option value="">Select</option>{byType("Liability").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+          <button className="btn-primary col-span-2" disabled={busy}>Prepare milestone</button>
+        </form>
+        <div className="space-y-2">{milestones.map(m=><div key={m.id} className="rounded border p-2 text-sm flex flex-wrap justify-between gap-2"><span><strong>{m.milestoneNumber}</strong> · {m.name} · {m.currency} {m.amount} · {m.status}</span><span className="flex gap-2">{m.status==="Draft"&&<button className="btn-secondary text-xs" disabled={busy} onClick={()=>void milestoneAction(m.id,"approve")}>Approve</button>}{m.status==="Approved"&&<button className="btn-secondary text-xs" disabled={busy} onClick={()=>void milestoneAction(m.id,"bill")}>Bill</button>}</span></div>)}</div>
+      </section>
+      <section className="card space-y-3">
+        <h3 className="font-semibold">Project cost journals</h3>
+        <form onSubmit={createCost} className="grid grid-cols-2 gap-2">
+          <div><label className="label">Source type</label><select className="input" value={cost.sourceType} onChange={e=>setCost(v=>({...v,sourceType:e.target.value}))}><option>Timesheet</option><option>InventoryMovement</option><option>ApInvoice</option><option>ResourcePlan</option></select></div>
+          <div><label className="label">Source record ID</label><input className="input" required value={cost.sourceId} onChange={e=>setCost(v=>({...v,sourceId:e.target.value}))}/></div>
+          <div><label className="label">Cost date</label><input className="input" type="date" value={cost.date} onChange={e=>setCost(v=>({...v,date:e.target.value}))}/></div>
+          <div><label className="label">Amount</label><input className="input" type="number" min="0.01" step="0.01" value={cost.amount} onChange={e=>setCost(v=>({...v,amount:Number(e.target.value)}))}/></div>
+          <div><label className="label">Debit account</label><select className="input" required value={cost.debit} onChange={e=>setCost(v=>({...v,debit:e.target.value}))}><option value="">Select</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+          <div><label className="label">Credit account</label><select className="input" required value={cost.credit} onChange={e=>setCost(v=>({...v,credit:e.target.value}))}><option value="">Select</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+          <button className="btn-primary col-span-2" disabled={busy}>Prepare cost journal</button>
+        </form>
+        <div className="space-y-2">{journals.map(j=><div key={j.id} className="rounded border p-2 text-sm flex flex-wrap justify-between gap-2"><span>{j.sourceType} · {j.amount} · {j.status}</span>{j.status==="Draft"&&<button className="btn-secondary text-xs" disabled={busy} onClick={()=>void postCost(j.id)}>Post</button>}</div>)}</div>
+      </section>
+      <section className="card space-y-3">
+        <h3 className="font-semibold">Project closeout</h3>
+        <button className="btn-primary" disabled={busy} onClick={()=>void prepareCloseout()}>Prepare / refresh closeout evidence</button>
+        <div className="space-y-2">{closeouts.map(c=><div key={c.id} className="rounded border p-3 text-sm space-y-2"><div className="flex justify-between"><strong>{c.status}</strong><span>Actual cost {c.totalActualCost} · billed {c.totalBilled}</span></div><div className="text-xs text-slate-500">Open tasks {c.openTaskCount} · unapproved timesheets {c.unapprovedTimesheetCount} · open resource plans {c.openResourcePlanCount} · unbilled milestones {c.unbilledMilestoneCount} · unreconciled costs {c.unreconciledCostCount}</div><div className="flex gap-2">{(c.status==="Draft"||c.status==="Blocked")&&<button className="btn-secondary text-xs" disabled={busy} onClick={()=>void closeoutAction(c.id,"approve")}>Approve</button>}{c.status==="Approved"&&<button className="btn-primary text-xs" disabled={busy} onClick={()=>void closeoutAction(c.id,"close")}>Close project</button>}</div></div>)}</div>
+      </section>
+    </div>
+  </div>;
+}
