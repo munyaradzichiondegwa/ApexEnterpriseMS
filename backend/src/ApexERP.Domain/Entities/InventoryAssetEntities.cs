@@ -153,6 +153,7 @@ namespace ApexERP.Domain.Entities
         public Guid? InventoryLotBalanceId { get; set; }
         public decimal ExpectedQuantity { get; set; }
         public decimal CountedQuantity { get; set; }
+        public bool IsCounted { get; set; }
         public decimal UnitCost { get; set; }
         public Guid? AdjustmentMovementId { get; set; }
     }
