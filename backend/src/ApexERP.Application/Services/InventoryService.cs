@@ -25,7 +25,8 @@ namespace ApexERP.Application.Services
         public Task<InventoryMovement> ReceiveAsync(Guid companyId, Guid itemId, Guid? warehouseId,
             decimal quantity, decimal unitCost, DateTime date, MovementType type, string? reference,
             Guid? costCentreId = null, CancellationToken ct = default, Guid? projectId = null,
-            Guid? fundCentreId = null, Guid? grantId = null)
+            Guid? fundCentreId = null, Guid? grantId = null, string? lotNumber = null,
+            string? serialNumber = null, DateTime? expiryDate = null)
         {
             if (quantity <= 0m || unitCost < 0m || date == default)
                 throw new InvalidOperationException("A valid receipt date, positive quantity and non-negative unit cost are required.");
@@ -41,6 +42,15 @@ namespace ApexERP.Application.Services
                     .Select(x => (DateTime?)x.MovementDate).MaxAsync(token);
                 if (latestMovementDate.HasValue && date.Date < latestMovementDate.Value.Date)
                     throw new InvalidOperationException("An inventory receipt cannot be backdated before the latest item movement; reconcile the valuation sequence before posting.");
+                if (item.RequiresLotTracking && string.IsNullOrWhiteSpace(lotNumber))
+                    throw new InvalidOperationException("This inventory item requires a lot number on every receipt.");
+                if (item.RequiresSerialTracking && (string.IsNullOrWhiteSpace(serialNumber) || quantity != 1m))
+                    throw new InvalidOperationException("This inventory item requires one unique serial number per received unit.");
+                if (!string.IsNullOrWhiteSpace(serialNumber) && await _db.InventoryLotBalances.AnyAsync(x =>
+                    x.CompanyId == companyId && x.InventoryItemId == itemId && x.SerialNumber == serialNumber.Trim(), token))
+                    throw new InvalidOperationException("The serial number has already been recorded for this inventory item.");
+                if (expiryDate.HasValue && expiryDate.Value.Date < date.Date)
+                    throw new InvalidOperationException("A lot expiry date cannot precede its receipt date.");
                 if (warehouseId.HasValue && !await _db.Warehouses.AnyAsync(
                     w => w.Id == warehouseId.Value && w.CompanyId == companyId && w.IsActive, token))
                     throw new InvalidOperationException("The selected warehouse is not active in this company.");
@@ -54,6 +64,23 @@ namespace ApexERP.Application.Services
                     x => x.Id == grantId.Value && x.CompanyId == companyId, token))
                     throw new InvalidOperationException("The selected grant does not belong to this company.");
 
+                var traceBalances = new List<InventoryLotBalance>();
+                if (item.RequiresLotTracking && string.IsNullOrWhiteSpace(lotNumber))
+                    throw new InvalidOperationException("This inventory item requires a lot number on every issue.");
+                if (item.RequiresSerialTracking && (string.IsNullOrWhiteSpace(serialNumber) || quantity != 1m))
+                    throw new InvalidOperationException("This inventory item requires one exact serial number per issued unit.");
+                if (!string.IsNullOrWhiteSpace(lotNumber) || !string.IsNullOrWhiteSpace(serialNumber))
+                {
+                    var traceQuery = _db.InventoryLotBalances.Where(x => x.CompanyId == companyId &&
+                        x.InventoryItemId == itemId && x.WarehouseId == warehouseId && x.QuantityOnHand > 0m);
+                    if (!string.IsNullOrWhiteSpace(lotNumber))
+                        traceQuery = traceQuery.Where(x => x.LotNumber == lotNumber.Trim());
+                    if (!string.IsNullOrWhiteSpace(serialNumber))
+                        traceQuery = traceQuery.Where(x => x.SerialNumber == serialNumber.Trim());
+                    traceBalances = await traceQuery.OrderBy(x => x.ExpiryDate).ThenBy(x => x.CreatedAt).ToListAsync(token);
+                    if (traceBalances.Sum(x => x.QuantityOnHand) < quantity)
+                        throw new InvalidOperationException("The selected lot or serial does not have sufficient traceable quantity in this warehouse.");
+                }
                 if (_db.CurrentCompanyId != companyId)
                     throw new InvalidOperationException("The active company context does not match the inventory movement company.");
                 var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
@@ -98,6 +125,17 @@ namespace ApexERP.Application.Services
                     }, token);
 
                 movement.JournalEntryId = journal.Id;
+                if (!string.IsNullOrWhiteSpace(lotNumber) || !string.IsNullOrWhiteSpace(serialNumber))
+                {
+                    _db.InventoryLotBalances.Add(new InventoryLotBalance
+                    {
+                        CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                        LotNumber = string.IsNullOrWhiteSpace(lotNumber) ? serialNumber!.Trim() : lotNumber.Trim(),
+                        SerialNumber = string.IsNullOrWhiteSpace(serialNumber) ? null : serialNumber.Trim(),
+                        ExpiryDate = expiryDate?.Date, QuantityOnHand = quantity, UnitCost = unitCost,
+                        SourceMovementId = movement.Id
+                    });
+                }
                 await _db.SaveChangesAsync(token);
                 return movement;
             }, ct);
@@ -108,7 +146,8 @@ namespace ApexERP.Application.Services
         public Task<InventoryMovement> IssueAsync(Guid companyId, Guid itemId, Guid? warehouseId,
             decimal quantity, DateTime date, MovementType type, string? reference,
             Guid? costCentreId = null, CancellationToken ct = default, Guid? projectId = null,
-            Guid? fundCentreId = null, Guid? grantId = null, Guid? salesOrderId = null)
+            Guid? fundCentreId = null, Guid? grantId = null, Guid? salesOrderId = null,
+            string? lotNumber = null, string? serialNumber = null)
         {
             if (quantity <= 0m || date == default)
                 throw new InvalidOperationException("A valid issue date and positive issue quantity are required.");
@@ -203,6 +242,14 @@ namespace ApexERP.Application.Services
                     ? await ConsumeFifoLayersAsync(companyId, itemId, warehouseId, quantity, token)
                     : Math.Round(quantity * item.AverageCost, 6);
                 item.QuantityOnHand -= quantity;
+                var traceRemaining = quantity;
+                foreach (var traceBalance in traceBalances)
+                {
+                    if (traceRemaining <= 0m) break;
+                    var consumed = Math.Min(traceBalance.QuantityOnHand, traceRemaining);
+                    traceBalance.QuantityOnHand -= consumed;
+                    traceRemaining -= consumed;
+                }
 
                 var movement = new InventoryMovement
                 {
