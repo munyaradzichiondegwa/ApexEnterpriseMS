@@ -183,6 +183,13 @@ namespace ApexERP.Application.Services
                 operation.ActualEnd = actualEnd;
                 operation.CompletedBy = completedBy;
                 operation.Status = "Completed";
+                var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
+                    x.Id == operation.WorkOrderId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Work order not found.");
+                var completedOperations = await _db.WorkOrderRoutingOperations.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == wo.Id).ToListAsync(token);
+                wo.TotalLabourCost = completedOperations.Sum(x => x.LabourCost);
+                wo.TotalOverheadCost = completedOperations.Sum(x => x.OverheadCost);
                 await _db.SaveChangesAsync(token);
                 return operation;
             }, ct);
