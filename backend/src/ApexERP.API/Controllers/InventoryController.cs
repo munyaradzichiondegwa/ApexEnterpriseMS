@@ -193,42 +193,79 @@ namespace ApexERP.API.Controllers
 
             var warehouses = await _db.Warehouses.Where(x => x.CompanyId == CompanyId && x.IsActive)
                 .OrderBy(x => x.Code).Select(x => new { x.Id, x.Code, x.Name }).ToListAsync(ct);
-            var quantities = await _db.InventoryMovements.Where(x => x.CompanyId == CompanyId &&
-                    x.InventoryItemId == itemId && x.WarehouseId != null)
+            var movementLocations = await _db.InventoryMovements.Where(x =>
+                    x.CompanyId == CompanyId && x.InventoryItemId == itemId)
                 .GroupBy(x => x.WarehouseId)
-                .Select(g => new { WarehouseId = g.Key!.Value, Quantity = g.Sum(x => x.Quantity) })
-                .ToDictionaryAsync(x => x.WarehouseId, x => x.Quantity, ct);
+                .Select(g => new { WarehouseId = g.Key, Quantity = g.Sum(x => x.Quantity) })
+                .ToListAsync(ct);
 
-            var fifoValues = item.ValuationMethod == ValuationMethod.FIFO
+
+            var layerLocations = item.ValuationMethod == ValuationMethod.FIFO
                 ? await _db.InventoryCostLayers.Where(x => x.CompanyId == CompanyId &&
-                        x.InventoryItemId == itemId && x.WarehouseId != null && x.RemainingQuantity > 0m)
+                        x.InventoryItemId == itemId)
                     .GroupBy(x => x.WarehouseId)
-                    .Select(g => new { WarehouseId = g.Key!.Value,
+                    .Select(g => new { WarehouseId = g.Key, Quantity = g.Sum(x => x.RemainingQuantity),
                         Value = g.Sum(x => x.RemainingQuantity * x.UnitCost) })
-                    .ToDictionaryAsync(x => x.WarehouseId, x => x.Value, ct)
-                : new Dictionary<Guid, decimal>();
-
+                    .ToListAsync(ct)
+                : new List<dynamic>();
+            var movementByLocation = movementLocations.ToDictionary(x => x.WarehouseId, x => x.Quantity);
+            var layerByLocation = layerLocations.ToDictionary(x => (Guid?)x.WarehouseId,
+                x => (Quantity: (decimal)x.Quantity, Value: (decimal)x.Value));
             var rows = warehouses.Select(w =>
             {
-                var quantity = quantities.GetValueOrDefault(w.Id);
+                var quantity = movementByLocation.GetValueOrDefault(w.Id);
+                var layer = layerByLocation.GetValueOrDefault(w.Id);
                 var value = item.ValuationMethod == ValuationMethod.FIFO
-                    ? fifoValues.GetValueOrDefault(w.Id)
+                    ? layer.Value
                     : Math.Round(quantity * item.AverageCost, 6);
-                return new { w.Id, w.Code, w.Name, QuantityOnHand = quantity,
-                    InventoryValue = value, AverageUnitCost = quantity == 0m ? 0m : Math.Round(value / quantity, 6) };
+                return new
+                {
+                    w.Id, w.Code, w.Name, QuantityOnHand = quantity,
+                    InventoryValue = value,
+                    AverageUnitCost = quantity == 0m ? 0m : Math.Round(value / quantity, 6),
+                    FifoLayerQuantity = item.ValuationMethod == ValuationMethod.FIFO ? layer.Quantity : (decimal?)null,
+                    FifoLayerQuantityDifference = item.ValuationMethod == ValuationMethod.FIFO
+                        ? quantity - layer.Quantity : (decimal?)null,
+                    HasNegativeBalance = quantity < 0m,
+                    FifoLayersReconciled = item.ValuationMethod != ValuationMethod.FIFO ||
+                        Math.Abs(quantity - layer.Quantity) <= 0.000001m
+                };
             }).ToList();
 
-            var unassigned = await _db.InventoryMovements.Where(x => x.CompanyId == CompanyId &&
-                    x.InventoryItemId == itemId && x.WarehouseId == null)
-                .Select(x => (decimal?)x.Quantity).SumAsync(ct) ?? 0m;
-            var totalMovementQuantity = rows.Sum(x => x.QuantityOnHand) + unassigned;
+            var unassigned = movementByLocation.GetValueOrDefault(null);
+            var unassignedLayer = layerByLocation.GetValueOrDefault(null);
+            var totalMovementQuantity = movementLocations.Sum(x => x.Quantity);
+            var totalLayerQuantity = layerLocations.Sum(x => (decimal)x.Quantity);
+            var negativeLocations = movementLocations.Where(x => x.Quantity < 0m)
+                .Select(x => new { warehouseId = x.WarehouseId, quantity = x.Quantity }).ToList();
+            var reservedQuantity = await (from line in _db.SalesOrderLines
+                join order in _db.SalesOrders on line.SalesOrderId equals order.Id
+                where order.CompanyId == CompanyId && line.InventoryItemId == itemId &&
+                    (order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.Invoiced)
+                select (decimal?)line.Quantity).SumAsync(ct) ?? 0m;
+            var quantityReconciled = Math.Abs(totalMovementQuantity - item.QuantityOnHand) <= 0.000001m;
+            var fifoLayersReconciled = item.ValuationMethod != ValuationMethod.FIFO ||
+                Math.Abs(totalLayerQuantity - totalMovementQuantity) <= 0.000001m;
+            var noNegativeLocations = negativeLocations.Count == 0;
+            var reservationsCovered = reservedQuantity <= item.QuantityOnHand;
             return Ok(new
             {
                 itemId, item.Sku, item.ValuationMethod, item.QuantityOnHand,
                 warehouseBalances = rows,
                 unassignedQuantity = unassigned,
+                unassignedFifoLayerQuantity = item.ValuationMethod == ValuationMethod.FIFO
+                    ? unassignedLayer.Quantity : (decimal?)null,
                 warehouseLedgerQuantity = totalMovementQuantity,
-                quantityReconciled = totalMovementQuantity == item.QuantityOnHand
+                fifoLayerQuantity = item.ValuationMethod == ValuationMethod.FIFO ? totalLayerQuantity : (decimal?)null,
+                reservedQuantity,
+                availableToPromise = item.QuantityOnHand - reservedQuantity,
+                quantityReconciled,
+                fifoLayersReconciled,
+                noNegativeLocations,
+                reservationsCovered,
+                negativeLocations,
+                integrityPassed = quantityReconciled && fifoLayersReconciled &&
+                    noNegativeLocations && reservationsCovered
             });
         }
 
