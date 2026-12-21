@@ -7014,7 +7014,9 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
             modelBuilder.Entity("ApexERP.Domain.Entities.ProjectResourcePlan", b =>
                 {
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
-                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId")
+                    b.Property<Guid?>("CompletedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("CompletedAt").HasColumnType("timestamp with time zone");.HasColumnType("uuid");
                     b.Property<Guid?>("EmployeeId").HasColumnType("uuid");
                     b.Property<DateTime?>("EndDate").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("InventoryItemId").HasColumnType("uuid");
