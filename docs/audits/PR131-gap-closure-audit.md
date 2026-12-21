@@ -77,3 +77,5 @@ No test result is inferred from code presence. Backend/PostgreSQL, frontend type
 - Sales-order confirmation now reserves inventory atomically using the existing order lifecycle. It serializes reservations against inventory movements and other confirmations, calculates unreserved stock from confirmed/invoiced orders, revalidates active customer/items, and fails closed on overcommitment. Draft orders do not reserve stock. A PostgreSQL test verifies the second order cannot confirm when the first consumes the available balance.
 
 - Goods receipt now revalidates supplier approval, blacklist state, tax-clearance validity and registration validity against the receipt date, preventing a supplier's eligibility change after PO approval from being ignored. Added a PostgreSQL rollback acceptance.
+
+- Monthly depreciation now groups journal lines by each asset's cost centre within the category journal, preserving dimensional attribution across multiple assets. Cost-centre references are revalidated before posting; PostgreSQL acceptance verifies both depreciation lines retain the asset cost centre.
