@@ -258,7 +258,13 @@ namespace ApexERP.Application.Services
                     .SumAsync(x => x.Quantity, token);
                 if (reservedScrap + quantity > inspection.RejectedQuantity)
                     throw new InvalidOperationException("Prepared scrap quantity exceeds the latest final-inspection rejected quantity.");
-                var currentCost = wo.TotalMaterialCost + wo.TotalLabourCost + wo.TotalOverheadCost + wo.TotalReworkCost;
+                var routedOperations = await _db.WorkOrderRoutingOperations.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.Status == "Completed")
+                    .ToListAsync(token);
+                var conversionCost = wo.RequiresRouting
+                    ? routedOperations.Sum(x => x.LabourCost + x.OverheadCost)
+                    : wo.TotalLabourCost + wo.TotalOverheadCost;
+                var currentCost = wo.TotalMaterialCost + conversionCost + wo.TotalReworkCost;
                 if (currentCost <= 0m)
                     throw new InvalidOperationException("Scrap cannot be valued until positive work-in-progress cost has been accumulated.");
                 var unitCost = currentCost / wo.QtyToProduce;
