@@ -831,7 +831,8 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 FairValueLessCostsToSell = 40m, ValueInUse = 40m, DiscountRatePct = 10m,
                 RecoverableAmount = 40m, ImpairmentLoss = 60m,
                 Indicators = "External market decline", Assumptions = "Independent valuation and discounted cash flows",
-                Status = "Approved", ImpairmentLossAccountId = expenseAccountId
+                Status = "Approved", ApprovedBy = Guid.NewGuid(),
+                CreatedBy = Guid.NewGuid(), ImpairmentLossAccountId = expenseAccountId
             });
             await seed.SaveChangesAsync();
         }
