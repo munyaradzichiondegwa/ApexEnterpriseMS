@@ -823,6 +823,15 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 ResidualValue = 0m, CurrentNbv = 100m, CumulativeRevaluationSurplus = 30m,
                 Status = AssetStatus.Active
             });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = Guid.NewGuid(), CompanyId = companyId, AssetNo = "FA-REVAL-01-C1",
+                Name = "Component asset", CategoryId = categoryId,
+                AcquisitionDate = new DateTime(2025, 1, 1), AcquisitionCost = 10m,
+                DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 120,
+                ResidualValue = 0m, CurrentNbv = 10m, ParentAssetId = assetId,
+                Status = AssetStatus.Active
+            });
             await seed.SaveChangesAsync();
         }
 
@@ -853,6 +862,13 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         {
             var service = new FixedAssetService(dispose,
                 new GlPostingService(dispose, new AuditService(dispose), new JournalControlOptions()));
+            var parentWithActiveComponent = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.DisposeAsync(companyId, assetId, new DateTime(2026, 12, 21), 50m,
+                    bankAccountId, lossAccountId));
+            Assert.Contains("active components", parentWithActiveComponent.Message);
+            var component = await dispose.FixedAssets.SingleAsync(x => x.ParentAssetId == assetId);
+            await service.DisposeAsync(companyId, component.Id, new DateTime(2026, 12, 21), 10m,
+                bankAccountId, lossAccountId);
             var backdatedRevaluation = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RevalueAsync(companyId, assetId, new DateTime(2026, 12, 19), 55m, "Independent valuer"));
             Assert.Contains("latest depreciation or revaluation event", backdatedRevaluation.Message);
