@@ -468,7 +468,8 @@ namespace ApexERP.Application.Services
         }
 
         public Task<InventoryCountLine> RecordCountAsync(Guid companyId, Guid countId, Guid lineId,
-            decimal countedQuantity, Guid recordedBy, CancellationToken ct = default)
+            decimal countedQuantity, Guid recordedBy, CancellationToken ct = default,
+            string? countedLotNumber = null, string? countedSerialNumber = null, DateTime? countedExpiryDate = null)
         {
             if (countedQuantity < 0m || recordedBy == Guid.Empty)
                 throw new InvalidOperationException("A non-negative physical quantity and recorder are required.");
@@ -485,7 +486,50 @@ namespace ApexERP.Application.Services
                 var line = await _db.InventoryCountLines.FirstOrDefaultAsync(x =>
                     x.Id == lineId && x.CompanyId == companyId && x.InventoryCountId == countId, token)
                     ?? throw new InvalidOperationException("Inventory count line not found in this count.");
+                var item = await _db.InventoryItems.FirstOrDefaultAsync(x =>
+                    x.Id == line.InventoryItemId && x.CompanyId == companyId && x.IsActive, token)
+                    ?? throw new InvalidOperationException("Counted inventory item is no longer active in this company.");
+                var existingLot = line.InventoryLotBalanceId.HasValue
+                    ? await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
+                        x.Id == line.InventoryLotBalanceId.Value && x.CompanyId == companyId &&
+                        x.InventoryItemId == line.InventoryItemId, token)
+                    : null;
+                if (line.InventoryLotBalanceId.HasValue && existingLot == null)
+                    throw new InvalidOperationException("The count line's traceability balance no longer exists.");
+                var resolvedLotNumber = countedLotNumber?.Trim();
+                var resolvedSerialNumber = countedSerialNumber?.Trim();
+                var resolvedExpiryDate = countedExpiryDate?.Date;
+                if (existingLot != null)
+                {
+                    if (resolvedLotNumber != null && resolvedLotNumber != existingLot.LotNumber)
+                        throw new InvalidOperationException("The counted lot number cannot change the lot identity on an existing count line.");
+                    if (resolvedSerialNumber != null && resolvedSerialNumber != existingLot.SerialNumber)
+                        throw new InvalidOperationException("The counted serial number cannot change the serial identity on an existing count line.");
+                    if (resolvedExpiryDate.HasValue && resolvedExpiryDate != existingLot.ExpiryDate?.Date)
+                        throw new InvalidOperationException("The counted expiry date cannot change the expiry identity on an existing count line.");
+                    resolvedLotNumber ??= existingLot.LotNumber;
+                    resolvedSerialNumber ??= existingLot.SerialNumber;
+                    resolvedExpiryDate ??= existingLot.ExpiryDate?.Date;
+                }
+                if (item.RequiresSerialTracking && countedQuantity > 1m)
+                    throw new InvalidOperationException("Serial-tracked physical counts must be recorded one serial unit per count line.");
+                if (countedQuantity > 0m && item.RequiresLotTracking && string.IsNullOrWhiteSpace(resolvedLotNumber))
+                    throw new InvalidOperationException("A positive lot-tracked physical count requires an identified lot number.");
+                if (countedQuantity > 0m && item.RequiresSerialTracking && string.IsNullOrWhiteSpace(resolvedSerialNumber))
+                    throw new InvalidOperationException("A positive serial-tracked physical count requires an identified serial number.");
+                if (countedQuantity > 0m && item.RequiresExpiryTracking && !resolvedExpiryDate.HasValue)
+                    throw new InvalidOperationException("A positive expiry-tracked physical count requires an expiry date.");
+                if (resolvedExpiryDate.HasValue && resolvedExpiryDate.Value.Date < count.CountDate.Date)
+                    throw new InvalidOperationException("The counted lot expiry date precedes the physical count date.");
+                if (item.RequiresSerialTracking && countedQuantity > 0m && existingLot == null &&
+                    await _db.InventoryLotBalances.AnyAsync(x => x.CompanyId == companyId &&
+                        x.InventoryItemId == item.Id && x.SerialNumber == resolvedSerialNumber, token))
+                    throw new InvalidOperationException("The counted serial number already exists in this company's inventory traceability ledger.");
+
                 line.CountedQuantity = countedQuantity;
+                line.CountedLotNumber = resolvedLotNumber;
+                line.CountedSerialNumber = resolvedSerialNumber;
+                line.CountedExpiryDate = resolvedExpiryDate;
                 line.IsCounted = true;
                 await _db.SaveChangesAsync(token);
                 return line;
