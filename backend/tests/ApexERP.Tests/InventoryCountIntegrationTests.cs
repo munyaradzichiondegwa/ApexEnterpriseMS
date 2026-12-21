@@ -96,10 +96,9 @@ public sealed class InventoryCountIntegrationTests
         {
             var service = new InventoryService(ctx,
                 new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            var driftError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CreateCountAsync(companyId, warehouseId, countDate, preparerId));
-            Assert.Contains("item-master quantity does not reconcile", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                service.CreateCountAsync(companyId, warehouseId, countDate, preparerId))).Message);
+            Assert.Contains("item-master quantity does not reconcile", driftError.Message);
             var driftItem = await ctx.InventoryItems.SingleAsync(x => x.Id == driftItemId);
             driftItem.QuantityOnHand = 2m;
             await ctx.SaveChangesAsync();
