@@ -130,7 +130,7 @@ namespace ApexERP.Application.Services
             decimal quantity, DateTime date, MovementType type, string? reference,
             Guid? costCentreId = null, CancellationToken ct = default, Guid? projectId = null,
             Guid? fundCentreId = null, Guid? grantId = null, Guid? salesOrderId = null,
-            string? lotNumber = null, string? serialNumber = null)
+            string? lotNumber = null, string? serialNumber = null, Guid? traceBalanceId = null)
         {
             if (quantity <= 0m || date == default)
                 throw new InvalidOperationException("A valid issue date and positive issue quantity are required.");
@@ -227,6 +227,8 @@ namespace ApexERP.Application.Services
                         traceQuery = traceQuery.Where(x => x.LotNumber == lotNumber.Trim());
                     if (!string.IsNullOrWhiteSpace(serialNumber))
                         traceQuery = traceQuery.Where(x => x.SerialNumber == serialNumber.Trim());
+                    if (traceBalanceId.HasValue)
+                        traceQuery = traceQuery.Where(x => x.Id == traceBalanceId.Value);
                     traceBalances = await traceQuery.OrderBy(x => x.ExpiryDate).ThenBy(x => x.CreatedAt).ToListAsync(token);
                     if (traceBalances.Sum(x => x.QuantityOnHand) < quantity)
                         throw new InvalidOperationException("The selected lot or serial does not have sufficient traceable quantity in this warehouse.");
@@ -503,6 +505,8 @@ namespace ApexERP.Application.Services
                     InventoryMovement movement;
                     if (variance > 0m)
                     {
+                        if (item.RequiresLotTracking || item.RequiresSerialTracking || line.InventoryLotBalanceId.HasValue)
+                            throw new InvalidOperationException("A positive variance for traceable stock must first be identified through a controlled lot/serial receipt; an unidentified count variance cannot create traceability records.");
                         movement = await ReceiveAsync(companyId, item.Id, count.WarehouseId,
                             variance, line.UnitCost, count.CountDate, MovementType.Adjustment,
                             reference, ct: token);
@@ -518,7 +522,7 @@ namespace ApexERP.Application.Services
                         movement = await IssueAsync(companyId, item.Id, count.WarehouseId,
                             -variance, count.CountDate, MovementType.Adjustment,
                             reference, ct: token, lotNumber: selectedLot?.LotNumber,
-                            serialNumber: selectedLot?.SerialNumber);
+                            serialNumber: selectedLot?.SerialNumber, traceBalanceId: selectedLot?.Id);
                     }
 
                     if (line.InventoryLotBalanceId.HasValue)
