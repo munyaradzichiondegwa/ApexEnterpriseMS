@@ -300,6 +300,8 @@ namespace ApexERP.Application.Services
                 plan.ActualQuantity = actualQuantity;
                 plan.ActualCost = actualCost;
                 plan.Status = "Completed";
+                plan.CompletedBy = completedBy;
+                plan.CompletedAt = DateTime.UtcNow;
                 await _db.SaveChangesAsync(token);
                 return plan;
             }, ct);
