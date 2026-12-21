@@ -12,6 +12,8 @@ export default function CrmPage() {
   const [customers, setCustomers] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
+  const [warehouses, setWarehouses] = useState<any[]>([]);
+  const [fulfillmentWarehouseId, setFulfillmentWarehouseId] = useState("");
   const [orderForm, setOrderForm] = useState({ customerId: "", orderDate: new Date().toISOString().slice(0, 10), inventoryItemId: "", quantity: 1, unitPrice: 0 });
   const [invoiceAccounts, setInvoiceAccounts] = useState({ incomeAccountId: "", vatControlAccountId: "" });
   const [tab, setTab] = useState<"leads" | "orders">("leads");
@@ -24,6 +26,7 @@ export default function CrmPage() {
     api.get("/ar/customers").then((r) => setCustomers(r.data)).catch(() => {});
     api.get("/inventory/items").then((r) => setItems(r.data.filter((x: any) => x.isActive))).catch(() => {});
     api.get("/gl/accounts").then((r) => setAccounts(r.data.filter((x: any) => x.isActive))).catch(() => {});
+    api.get("/inventory/warehouses").then((r) => setWarehouses(r.data.filter((x: any) => x.isActive))).catch(() => {});
   }
   useEffect(load, []);
 
@@ -54,6 +57,16 @@ export default function CrmPage() {
     catch (err) { setError(extractErrorMessage(err)); }
   }
 
+  async function fulfillOrder(id: string) {
+    try {
+      await api.post(`/crm/sales-orders/${id}/fulfill`, {
+        warehouseId: fulfillmentWarehouseId || null,
+        fulfillmentDate: new Date().toISOString().slice(0, 10)
+      });
+      setError(null); load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
   async function invoiceOrder(id: string) {
     if (!invoiceAccounts.incomeAccountId || !invoiceAccounts.vatControlAccountId) {
       setError("Select an Income account and VAT control account before invoicing."); return;
@@ -67,7 +80,7 @@ export default function CrmPage() {
   return (
     <AppShell>
       <h1 className="text-2xl font-bold mb-1">CRM & Sales</h1>
-      <p className="text-slate-500 mb-6">Lead pipeline and sales orders converting to AR invoices.</p>
+      <p className="text-slate-500 mb-6">Lead pipeline, stock-reserved sales orders, fulfilment and AR invoicing.</p>
       <div className="flex gap-2 mb-6">
         {(["leads", "orders"] as const).map((t) => (<button key={t} className={tab === t ? "btn-primary" : "btn-secondary"} onClick={() => setTab(t)}>{t === "leads" ? "Leads" : "Sales Orders"}</button>))}
       </div>
@@ -113,13 +126,16 @@ export default function CrmPage() {
                   <td>{o.status}</td><td className="text-right">{Number(o.total).toFixed(2)}</td>
                   <td className="space-x-2">
                     {o.status === "Draft" && <button className="btn-secondary text-xs" onClick={() => confirmOrder(o.id)}>Confirm</button>}
-                    {o.status === "Confirmed" && <button className="btn-primary text-xs" onClick={() => invoiceOrder(o.id)}>Create AR invoice</button>}
-                    {o.status === "Invoiced" && <span className="text-xs text-green-700">Invoice linked</span>}
+                    {(o.status === "Confirmed" || o.status === "Invoiced") && <button className="btn-secondary text-xs" onClick={() => fulfillOrder(o.id)}>Fulfil stock</button>}
+                    {(o.status === "Confirmed" || o.status === "Fulfilled") && !o.arInvoiceId && <button className="btn-primary text-xs" onClick={() => invoiceOrder(o.id)}>Create AR invoice</button>}
+                    {o.arInvoiceId && <span className="text-xs text-green-700">Invoice linked</span>}
+                    {o.status === "Fulfilled" && !o.arInvoiceId && <span className="text-xs text-slate-500">Stock fulfilled</span>}
                   </td>
                 </tr>
               ))}</tbody>
             </table>
             {!orders.length && <p className="text-sm text-slate-500 py-4">No sales orders have been created.</p>}
+            <div className="mt-5 border-t pt-4 max-w-md"><label className="label">Fulfilment warehouse</label><select className="input" value={fulfillmentWarehouseId} onChange={e=>setFulfillmentWarehouseId(e.target.value)}><option value="">Unassigned / general stock</option>{warehouses.map(w=><option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select><p className="text-xs text-slate-500 mt-1">The selected warehouse is used for sales issues; unassigned stock is used when no warehouse is selected.</p></div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-5 border-t pt-4">
               <div><label className="label">Sales income account</label><select className="input" value={invoiceAccounts.incomeAccountId} onChange={e => setInvoiceAccounts({...invoiceAccounts,incomeAccountId:e.target.value})}><option value="">Select Income account</option>{accounts.filter(a=>a.type==="Income").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
               <div><label className="label">VAT output control account</label><select className="input" value={invoiceAccounts.vatControlAccountId} onChange={e => setInvoiceAccounts({...invoiceAccounts,vatControlAccountId:e.target.value})}><option value="">Select Liability account</option>{accounts.filter(a=>a.type==="Liability").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
