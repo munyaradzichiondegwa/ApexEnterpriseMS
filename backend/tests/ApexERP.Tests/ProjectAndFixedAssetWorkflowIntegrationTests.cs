@@ -48,7 +48,8 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             seed.Projects.Add(new Project
             {
                 Id = projectA, CompanyId = companyA, ProjectNo = "PRJ-A", Name = "Project A",
-                ManagerId = managerA, StartDate = new DateTime(2026, 1, 1), Budget = 1000m
+                ManagerId = managerA, StartDate = new DateTime(2026, 1, 1),
+                EndDate = new DateTime(2026, 12, 31), Budget = 1000m
             });
             seed.Projects.Add(new Project
             {
@@ -73,7 +74,11 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.SubmitTimesheetAsync(companyA, employeeA, projectA, null,
                 new DateTime(2025, 12, 31), 2m, "Before project start", 20m));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateTaskAsync(companyA, projectA, "Beyond project end", null,
+                new DateTime(2027, 1, 1), 2m, null));
         Assert.Empty(await ctx.Timesheets.ToListAsync());
+        Assert.Empty(await ctx.ProjectTasks.Where(x => x.ProjectId == projectA).ToListAsync());
     }
 
     [PostgresFact]
