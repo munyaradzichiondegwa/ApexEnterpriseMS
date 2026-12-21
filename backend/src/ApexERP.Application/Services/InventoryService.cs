@@ -228,6 +228,8 @@ namespace ApexERP.Application.Services
                         traceQuery = traceQuery.Where(x => x.LotNumber == lotNumber.Trim());
                     if (!string.IsNullOrWhiteSpace(serialNumber))
                         traceQuery = traceQuery.Where(x => x.SerialNumber == serialNumber.Trim());
+                    if (sourceMovementId.HasValue)
+                        traceQuery = traceQuery.Where(x => x.SourceMovementId == sourceMovementId.Value);
                     if (traceBalanceId.HasValue)
                         traceQuery = traceQuery.Where(x => x.Id == traceBalanceId.Value);
                     traceBalances = await traceQuery.OrderBy(x => x.ExpiryDate).ThenBy(x => x.CreatedAt).ToListAsync(token);
