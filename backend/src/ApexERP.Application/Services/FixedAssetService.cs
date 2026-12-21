@@ -63,9 +63,15 @@ namespace ApexERP.Application.Services
                     MidpointRounding.AwayFromZero);
                 if (totalAccumulatedDepreciation < 0m || totalAccumulatedDepreciation > parent.AccumulatedDepreciation)
                     throw new InvalidOperationException("The component allocation produces an invalid accumulated-depreciation transfer.");
+                if (parent.CumulativeRevaluationSurplus < 0m)
+                    throw new InvalidOperationException("The parent asset has an invalid negative cumulative revaluation surplus.");
+                var totalRevaluationSurplus = Math.Round(
+                    parent.CumulativeRevaluationSurplus * totalCost / parent.AcquisitionCost, 2,
+                    MidpointRounding.AwayFromZero);
 
                 var batchId = Guid.NewGuid();
                 var remainingAccumulatedDepreciation = totalAccumulatedDepreciation;
+                var remainingRevaluationSurplus = totalRevaluationSurplus;
                 var orderedRequests = requests.OrderBy(x => x.ComponentAssetId).ToList();
                 for (var index = 0; index < orderedRequests.Count; index++)
                 {
@@ -75,7 +81,12 @@ namespace ApexERP.Application.Services
                         ? remainingAccumulatedDepreciation
                         : Math.Round(totalAccumulatedDepreciation * request.AllocatedCost / totalCost, 2,
                             MidpointRounding.AwayFromZero);
+                    var allocatedRevaluationSurplus = index == orderedRequests.Count - 1
+                        ? remainingRevaluationSurplus
+                        : Math.Round(totalRevaluationSurplus * request.AllocatedCost / totalCost, 2,
+                            MidpointRounding.AwayFromZero);
                     remainingAccumulatedDepreciation -= allocatedAccumulatedDepreciation;
+                    remainingRevaluationSurplus -= allocatedRevaluationSurplus;
                     if (component.AccumulatedDepreciation + allocatedAccumulatedDepreciation >
                         component.AcquisitionCost + request.AllocatedCost - component.ResidualValue)
                         throw new InvalidOperationException("A component's allocated accumulated depreciation would exceed its depreciable cost.");
@@ -84,6 +95,7 @@ namespace ApexERP.Application.Services
                         CompanyId = companyId, BatchId = batchId, ParentAssetId = parentAssetId,
                         ComponentAssetId = component.Id, AllocatedCost = request.AllocatedCost,
                         AllocatedAccumulatedDepreciation = allocatedAccumulatedDepreciation,
+                        AllocatedRevaluationSurplus = allocatedRevaluationSurplus,
                         AllocationDate = allocationDate, Reason = reason.Trim(), Status = "Draft",
                         PreparedBy = preparedBy, PreparedAt = DateTime.UtcNow
                     });
@@ -126,10 +138,15 @@ namespace ApexERP.Application.Services
                 var expectedAccumulatedDepreciation = Math.Round(
                     parent.AccumulatedDepreciation * totalCost / parent.AcquisitionCost, 2,
                     MidpointRounding.AwayFromZero);
+                var expectedRevaluationSurplus = Math.Round(
+                    parent.CumulativeRevaluationSurplus * totalCost / parent.AcquisitionCost, 2,
+                    MidpointRounding.AwayFromZero);
                 if (Math.Abs(expectedAccumulatedDepreciation - totalAccumulatedDepreciation) > 0.01m ||
+                    Math.Abs(expectedRevaluationSurplus - allocations.Sum(x => x.AllocatedRevaluationSurplus)) > 0.01m ||
                     parent.AcquisitionCost - totalCost < parent.ResidualValue ||
-                    parent.CurrentNbv < totalCost - totalAccumulatedDepreciation)
-                    throw new InvalidOperationException("The parent asset's cost or depreciation changed after preparation; prepare a new allocation batch.");
+                    parent.CurrentNbv < totalCost - totalAccumulatedDepreciation ||
+                    parent.CumulativeRevaluationSurplus < totalRevaluationSurplus)
+                    throw new InvalidOperationException("The parent asset's cost, depreciation or revaluation surplus changed after preparation; prepare a new allocation batch.");
 
                 var componentIds = allocations.Select(x => x.ComponentAssetId).ToList();
                 var components = await _db.FixedAssets.Include(x => x.Category)
@@ -165,6 +182,31 @@ namespace ApexERP.Application.Services
                             "Transfer accumulated depreciation to component " + component.AssetNo));
                     }
                 }
+                var totalRevaluationSurplus = allocations.Sum(x => x.AllocatedRevaluationSurplus);
+                if (totalRevaluationSurplus > 0m)
+                {
+                    var parentEquityAccountId = parent.Category!.RevaluationSurplusEquityAccountId;
+                    if (!parentEquityAccountId.HasValue || !await _db.GlAccounts.AnyAsync(x =>
+                        x.CompanyId == companyId && x.Id == parentEquityAccountId.Value &&
+                        x.IsActive && x.IsPostable && x.Type == GlAccountType.Equity, token))
+                        throw new InvalidOperationException("The parent asset requires an active, postable revaluation-surplus Equity account before component allocation.");
+                    glLines.Add(new GlLineRequest(parentEquityAccountId.Value, totalRevaluationSurplus, 0m,
+                        company.FunctionalCurrency, 1m, parent.CostCentreId,
+                        "Transfer parent revaluation surplus to component assets"));
+                    foreach (var allocation in allocations.Where(x => x.AllocatedRevaluationSurplus > 0m))
+                    {
+                        var component = components.Single(x => x.Id == allocation.ComponentAssetId);
+                        var componentEquityAccountId = component.Category!.RevaluationSurplusEquityAccountId;
+                        if (!componentEquityAccountId.HasValue || !await _db.GlAccounts.AnyAsync(x =>
+                            x.CompanyId == companyId && x.Id == componentEquityAccountId.Value &&
+                            x.IsActive && x.IsPostable && x.Type == GlAccountType.Equity, token))
+                            throw new InvalidOperationException("Every component category requires an active, postable revaluation-surplus Equity account.");
+                        glLines.Add(new GlLineRequest(componentEquityAccountId.Value, 0m,
+                            allocation.AllocatedRevaluationSurplus, company.FunctionalCurrency, 1m,
+                            component.CostCentreId ?? parent.CostCentreId,
+                            "Transfer revaluation surplus to component " + component.AssetNo));
+                    }
+                }
 
                 var allocationDate = allocations[0].AllocationDate;
                 if (allocations.Any(x => x.AllocationDate != allocationDate))
@@ -176,12 +218,14 @@ namespace ApexERP.Application.Services
                 parent.AcquisitionCost -= totalCost;
                 parent.AccumulatedDepreciation -= totalAccumulatedDepreciation;
                 parent.CurrentNbv -= totalCost - totalAccumulatedDepreciation;
+                parent.CumulativeRevaluationSurplus -= totalRevaluationSurplus;
                 foreach (var allocation in allocations)
                 {
                     var component = components.Single(x => x.Id == allocation.ComponentAssetId);
                     component.AcquisitionCost += allocation.AllocatedCost;
                     component.AccumulatedDepreciation += allocation.AllocatedAccumulatedDepreciation;
                     component.CurrentNbv += allocation.AllocatedCost - allocation.AllocatedAccumulatedDepreciation;
+                    component.CumulativeRevaluationSurplus += allocation.AllocatedRevaluationSurplus;
                     allocation.Status = "Posted";
                     allocation.PostedBy = postedBy;
                     allocation.PostedAt = DateTime.UtcNow;
