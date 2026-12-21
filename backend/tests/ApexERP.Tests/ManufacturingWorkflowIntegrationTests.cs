@@ -34,6 +34,32 @@ public sealed class ManufacturingWorkflowIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Work_order_release_rejects_a_start_before_its_scheduled_production_date()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+        await using (var setup = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var workOrder = await setup.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+            workOrder.ScheduledStart = new DateTime(2026, 12, 17);
+            workOrder.ScheduledEnd = new DateTime(2026, 12, 20);
+            await setup.SaveChangesAsync();
+        }
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateService(ctx).ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 16)));
+            Assert.Contains("scheduled production start date", error.Message);
+        }
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        Assert.Empty(await verify.InventoryMovements.ToListAsync());
+        Assert.Empty(await verify.JournalEntries.ToListAsync());
+        Assert.Equal(WorkOrderStatus.Draft, (await verify.WorkOrders.SingleAsync()).Status);
+        Assert.Equal(10m, (await verify.InventoryItems.SingleAsync(x => x.Id == scenario.FirstComponentId)).QuantityOnHand);
+        Assert.Equal(10m, (await verify.InventoryItems.SingleAsync(x => x.Id == scenario.SecondComponentId)).QuantityOnHand);
+    }
+
+    [PostgresFact]
     public async Task Work_order_release_rejects_a_bom_before_its_effective_date_without_mutation()
     {
         await using var db = await TestDb.CreateAsync();
