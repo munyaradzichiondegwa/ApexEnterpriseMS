@@ -398,7 +398,7 @@ namespace ApexERP.Application.Services
                 var invoice = await _ar.CreateInvoiceAsync(companyId, project.ClientId.Value,
                     milestone.DueDate, milestone.Currency, milestone.ExchangeRate,
                     new[] { new ArInvoiceLineRequest(milestone.Name, 1m, milestone.Amount,
-                        milestone.TaxCodeId, milestone.RevenueAccountId, project.CostCentreId) },
+                        milestone.TaxCodeId, milestone.RevenueAccountId, project.CostCentreId, project.Id) },
                     milestone.VatControlAccountId, project.GrantId, token);
                 await _ar.PostInvoiceAsync(companyId, invoice.Id, milestone.ArControlAccountId,
                     milestone.VatOutputAccountId, token);
