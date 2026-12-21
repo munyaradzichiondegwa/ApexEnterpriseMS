@@ -181,6 +181,14 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Purchase order not found.");
                 if (po.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial))
                     throw new InvalidOperationException("Only approved purchase orders can receive goods.");
+                var vendor = await _db.Vendors.FirstOrDefaultAsync(v =>
+                    v.Id == po.VendorId && v.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The purchase-order vendor no longer belongs to this company.");
+                if (!vendor.IsApproved || vendor.IsBlacklisted)
+                    throw new InvalidOperationException("Goods cannot be received from a vendor that is no longer approved or has been blacklisted.");
+                if (!vendor.TaxClearanceValidTo.HasValue || vendor.TaxClearanceValidTo.Value.Date < receiptDate.Date ||
+                    !vendor.RegistrationValidTo.HasValue || vendor.RegistrationValidTo.Value.Date < receiptDate.Date)
+                    throw new InvalidOperationException("Vendor tax-clearance and registration evidence must be valid on the goods-receipt date.");
                 if (_db.CurrentCompanyId != companyId)
                     throw new InvalidOperationException("The active company context does not match the purchase order company.");
                 var company = await _db.Companies.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == companyId, token)
