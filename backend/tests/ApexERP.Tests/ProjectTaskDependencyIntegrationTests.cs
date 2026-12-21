@@ -33,6 +33,12 @@ public sealed class ProjectTaskDependencyIntegrationTests
                 Id = managerId, CompanyId = companyId, Email = "task-dependency-manager@example.test",
                 PasswordHash = "test-hash", RoleId = roleId, FirstName = "Task", LastName = "Manager", IsActive = true
             });
+            seed.Employees.Add(new Employee
+            {
+                Id = Guid.NewGuid(), CompanyId = companyId, EmployeeNo = "EMP-TASK-01",
+                FirstName = "Timesheet", LastName = "Worker", Email = "task-worker@example.test",
+                HireDate = new DateTime(2025, 1, 1), IsActive = true
+            });
             seed.Projects.Add(new Project
             {
                 Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-DEPENDENCY",
@@ -52,6 +58,9 @@ public sealed class ProjectTaskDependencyIntegrationTests
                 null, new DateTime(2026, 12, 10), 8m, null);
             var dependent = await service.CreateTaskAsync(companyId, projectId, "Start implementation",
                 null, new DateTime(2026, 12, 20), 24m, predecessor.Id);
+            var employeeId = await ctx.Employees.Select(x => x.Id).SingleAsync();
+            var pendingTimesheet = await service.SubmitTimesheetAsync(companyId, employeeId, projectId,
+                predecessor.Id, new DateTime(2026, 12, 9), 2m, "Design work");
             predecessorId = predecessor.Id;
             dependentId = dependent.Id;
 
@@ -59,6 +68,10 @@ public sealed class ProjectTaskDependencyIntegrationTests
                 service.SetTaskCompletionAsync(companyId, projectId, dependentId, true));
             Assert.Contains("predecessor task", blocked.Message);
 
+            var pendingTimeBlocked = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.SetTaskCompletionAsync(companyId, projectId, predecessorId, true));
+            Assert.Contains("submitted timesheets remain unapproved", pendingTimeBlocked.Message);
+            await service.ApproveTimesheetAsync(companyId, pendingTimesheet.Id, managerId);
             await service.SetTaskCompletionAsync(companyId, projectId, predecessorId, true);
             await service.SetTaskCompletionAsync(companyId, projectId, dependentId, true);
 
