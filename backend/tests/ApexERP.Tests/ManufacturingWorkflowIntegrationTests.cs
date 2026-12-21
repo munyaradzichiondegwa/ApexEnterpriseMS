@@ -454,6 +454,19 @@ public sealed class ManufacturingWorkflowIntegrationTests
                 1, centre.Id, "Assembly", 1m, 1m,
                 new DateTime(2026, 12, 15), new DateTime(2026, 12, 15));
             operationId = operation.Id;
+            var competingWorkOrderId = Guid.NewGuid();
+            ctx.WorkOrders.Add(new WorkOrder
+            {
+                Id = competingWorkOrderId, CompanyId = scenario.CompanyId,
+                WoNo = "WO-CAPACITY-OVERFLOW", BomHeaderId = (await ctx.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId)).BomHeaderId,
+                QtyToProduce = 1m, Status = WorkOrderStatus.Draft
+            });
+            await ctx.SaveChangesAsync();
+            var capacityError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ScheduleOperationAsync(scenario.CompanyId, competingWorkOrderId, 1,
+                    centre.Id, "Overflow operation", 0m, 7m,
+                    new DateTime(2026, 12, 15), new DateTime(2026, 12, 15)));
+            Assert.Contains("over capacity", capacityError.Message);
             await service.ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 15));
             await service.StartOperationAsync(scenario.CompanyId, operationId, operatorId,
                 new DateTime(2026, 12, 15));
@@ -482,8 +495,8 @@ public sealed class ManufacturingWorkflowIntegrationTests
                 new DateTime(2026, 12, 15));
             var reconciliation = await service.GetWipReconciliationAsync(scenario.CompanyId, scenario.WorkOrderId);
             Assert.True(reconciliation.Reconciled, string.Join(" | ", reconciliation.Exceptions));
-            Assert.Equal(0m, reconciliation.ExpectedWip, 0.000001m);
-            Assert.Equal(0m, reconciliation.LedgerWip, 0.000001m);
+            Assert.Equal(0m, reconciliation.ExpectedWip);
+            Assert.Equal(0m, reconciliation.LedgerWip);
         }
 
         await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
