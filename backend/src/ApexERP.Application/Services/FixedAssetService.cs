@@ -155,6 +155,28 @@ namespace ApexERP.Application.Services
                 if (components.Count != allocations.Count || components.Any(x =>
                     x.Status != AssetStatus.Active || x.ParentAssetId != parentAssetId))
                     throw new InvalidOperationException("Every allocation target must remain an active component of the parent asset.");
+                var remainingDepreciation = totalAccumulatedDepreciation;
+                var remainingSurplus = allocations.Sum(x => x.AllocatedRevaluationSurplus);
+                foreach (var allocation in allocations)
+                {
+                    var expectedDepreciation = allocation == allocations[^1]
+                        ? remainingDepreciation
+                        : Math.Round(totalAccumulatedDepreciation * allocation.AllocatedCost / totalCost, 2,
+                            MidpointRounding.AwayFromZero);
+                    var expectedSurplus = allocation == allocations[^1]
+                        ? remainingSurplus
+                        : Math.Round(allocations.Sum(x => x.AllocatedRevaluationSurplus) *
+                            allocation.AllocatedCost / totalCost, 2, MidpointRounding.AwayFromZero);
+                    if (Math.Abs(expectedDepreciation - allocation.AllocatedAccumulatedDepreciation) > 0.01m ||
+                        Math.Abs(expectedSurplus - allocation.AllocatedRevaluationSurplus) > 0.01m)
+                        throw new InvalidOperationException("Component depreciation and revaluation-surplus allocations must follow the approved proportional allocation schedule.");
+                    remainingDepreciation -= expectedDepreciation;
+                    remainingSurplus -= expectedSurplus;
+                    var component = components.Single(x => x.Id == allocation.ComponentAssetId);
+                    if (component.CurrentNbv + allocation.AllocatedCost - allocation.AllocatedAccumulatedDepreciation <
+                        component.ResidualValue)
+                        throw new InvalidOperationException("The component allocation would reduce carrying value below its residual value.");
+                }
 
                 var allocationDate = allocations[0].AllocationDate;
                 if (allocations.Any(x => x.AllocationDate != allocationDate))
