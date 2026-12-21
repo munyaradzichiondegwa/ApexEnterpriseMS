@@ -49,7 +49,7 @@ namespace ApexERP.Application.Services
                 if (!string.IsNullOrWhiteSpace(serialNumber) && await _db.InventoryLotBalances.AnyAsync(x =>
                     x.CompanyId == companyId && x.InventoryItemId == itemId && x.SerialNumber == serialNumber.Trim(), token))
                     throw new InvalidOperationException("The serial number has already been recorded for this inventory item.");
-                if (expiryDate.HasValue && expiryDate.Value.Date < date.Date)
+                if (expiryDate.HasValue && expiryDate.Value.Date < date.Date && type != MovementType.Adjustment)
                     throw new InvalidOperationException("A lot expiry date cannot precede its receipt date.");
                 if (warehouseId.HasValue && !await _db.Warehouses.AnyAsync(
                     w => w.Id == warehouseId.Value && w.CompanyId == companyId && w.IsActive, token))
@@ -236,7 +236,7 @@ namespace ApexERP.Application.Services
                     // Expired traceable stock may be returned to the supplier or written off through
                     // an adjustment, but it must never enter saleable goods or production WIP.
                     if ((type is MovementType.Sale or MovementType.ProductionIssue) &&
-                        traceBalances.Any(x => x.ExpiryDate.HasValue && x.ExpiryDate.Value.Date < date.Date))
+                        movementType != MovementType.Adjustment && traceBalances.Any(x => x.ExpiryDate.HasValue && x.ExpiryDate.Value.Date < date.Date))
                         throw new InvalidOperationException("Expired lot stock cannot be issued to sales or production.");
                     if (traceBalances.Sum(x => x.QuantityOnHand) < quantity)
                         throw new InvalidOperationException("The selected lot or serial does not have sufficient traceable quantity in this warehouse.");
@@ -511,7 +511,7 @@ namespace ApexERP.Application.Services
                     resolvedSerialNumber ??= existingLot.SerialNumber;
                     resolvedExpiryDate ??= existingLot.ExpiryDate?.Date;
                 }
-                if (item.RequiresSerialTracking && countedQuantity > 1m)
+                if (item.RequiresSerialTracking && countedQuantity != 0m && countedQuantity != 1m)
                     throw new InvalidOperationException("Serial-tracked physical counts must be recorded one serial unit per count line.");
                 if (countedQuantity > 0m && item.RequiresLotTracking && string.IsNullOrWhiteSpace(resolvedLotNumber))
                     throw new InvalidOperationException("A positive lot-tracked physical count requires an identified lot number.");
@@ -519,8 +519,6 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("A positive serial-tracked physical count requires an identified serial number.");
                 if (countedQuantity > 0m && item.RequiresExpiryTracking && !resolvedExpiryDate.HasValue)
                     throw new InvalidOperationException("A positive expiry-tracked physical count requires an expiry date.");
-                if (resolvedExpiryDate.HasValue && resolvedExpiryDate.Value.Date < count.CountDate.Date)
-                    throw new InvalidOperationException("The counted lot expiry date precedes the physical count date.");
                 if (item.RequiresSerialTracking && countedQuantity > 0m && existingLot == null &&
                     await _db.InventoryLotBalances.AnyAsync(x => x.CompanyId == companyId &&
                         x.InventoryItemId == item.Id && x.SerialNumber == resolvedSerialNumber, token))
