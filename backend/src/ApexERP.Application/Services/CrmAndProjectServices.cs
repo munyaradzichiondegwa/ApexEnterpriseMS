@@ -653,12 +653,25 @@ namespace ApexERP.Application.Services
             var unbilledMilestones = await _db.ProjectMilestones.Where(x => x.CompanyId == companyId &&
                 x.ProjectId == projectId && x.Status != "Billed" && x.Status != "Cancelled")
                 .Select(x => x.Id).ToListAsync(ct);
-            var unreconciledCostJournals = await _db.ProjectCostJournals.Where(x => x.CompanyId == companyId &&
-                x.ProjectId == projectId && (x.Status != "Posted" || !x.JournalEntryId.HasValue))
-                .Select(x => x.Id).ToListAsync(ct);
-            var postedSources = await _db.ProjectCostJournals.Where(x => x.CompanyId == companyId &&
-                x.ProjectId == projectId && x.Status == "Posted")
-                .Select(x => new { x.SourceType, x.SourceId }).ToListAsync(ct);
+            var projectCostJournals = await _db.ProjectCostJournals.Where(x =>
+                x.CompanyId == companyId && x.ProjectId == projectId)
+                .Select(x => new { x.Id, x.Status, x.JournalEntryId, x.SourceType, x.SourceId })
+                .ToListAsync(ct);
+            var linkedJournalIds = projectCostJournals.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+            var verifiedPostedJournalIds = linkedJournalIds.Count == 0
+                ? new HashSet<Guid>()
+                : (await _db.JournalEntries.Where(x => x.CompanyId == companyId &&
+                    linkedJournalIds.Contains(x.Id) && x.Status == JournalStatus.Posted &&
+                    x.ReversalOfId == null).Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+            var unreconciledCostJournals = projectCostJournals
+                .Where(x => x.Status != "Posted" || !x.JournalEntryId.HasValue ||
+                    !verifiedPostedJournalIds.Contains(x.JournalEntryId.Value))
+                .Select(x => x.Id).ToList();
+            var postedSources = projectCostJournals
+                .Where(x => x.Status == "Posted" && x.JournalEntryId.HasValue &&
+                    verifiedPostedJournalIds.Contains(x.JournalEntryId.Value))
+                .Select(x => new { x.SourceType, x.SourceId }).ToList();
             var postedTimesheetIds = postedSources.Where(x => x.SourceType == "Timesheet").Select(x => x.SourceId).ToHashSet();
             var unjournaledTimesheets = await _db.Timesheets.Where(x => x.CompanyId == companyId &&
                 x.ProjectId == projectId && x.IsApproved && !postedTimesheetIds.Contains(x.Id))
