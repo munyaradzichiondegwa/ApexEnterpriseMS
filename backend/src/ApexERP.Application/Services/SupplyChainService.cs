@@ -443,9 +443,10 @@ namespace ApexERP.Application.Services
                         x.InventoryItemId == receiptLine.InventoryItemId &&
                         x.MovementType == MovementType.GRN && x.Reference == receipt.GrnNo, token)
                         ?? throw new InvalidOperationException("The source GRN movement is missing or does not match the receipt line.");
-                    if (sourceGrnMovement.Quantity < line.Quantity ||
+                    if (Math.Abs(sourceGrnMovement.Quantity - receiptLine.QuantityReceived) > 0.000001m ||
+                        sourceGrnMovement.WarehouseId != receipt.WarehouseId ||
                         Math.Abs(sourceGrnMovement.UnitCost - receiptLine.UnitCost) > 0.000001m)
-                        throw new InvalidOperationException("The source GRN movement quantity or original unit cost does not reconcile to the receipt line.");
+                        throw new InvalidOperationException("The source GRN movement quantity, warehouse or original unit cost does not reconcile to the receipt line.");
                     var movement = await _inventory.IssueAsync(companyId, line.InventoryItemId,
                         receipt.WarehouseId, line.Quantity, header.ReturnDate, MovementType.SupplierReturn,
                         "SR-" + header.ReturnNumber + "-" + line.Id.ToString("N"), ct: token,
