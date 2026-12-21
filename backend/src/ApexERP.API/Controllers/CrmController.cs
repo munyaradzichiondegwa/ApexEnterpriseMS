@@ -225,6 +225,9 @@ namespace ApexERP.API.Controllers
                 var invoice = await _db.InTransactionAsync(async token =>
                 {
                     await _db.AcquireTransactionLockAsync($"sales-order-invoice:{CompanyId:N}:{id:N}", token);
+                    var previousStatus = await _db.SalesOrders.Where(o =>
+                        o.Id == id && o.CompanyId == CompanyId)
+                        .Select(o => (SalesOrderStatus?)o.Status).FirstOrDefaultAsync(token);
                     var wasAlreadyInvoiced = await _db.SalesOrders.AnyAsync(o =>
                         o.Id == id && o.CompanyId == CompanyId && o.ArInvoiceId != null, token);
                     var invoice = await _crm.ConvertToInvoiceAsync(
@@ -235,7 +238,7 @@ namespace ApexERP.API.Controllers
                             o.Id == id && o.CompanyId == CompanyId)
                             .Select(o => o.Status).SingleAsync(token);
                         _audit.Record(CompanyId, UserId, "CRM.SalesOrderInvoiced", "CRM", nameof(SalesOrder),
-                            id, new { status = "NotInvoiced" },
+                            id, new { status = previousStatus?.ToString() ?? "Unknown" },
                             new { status = resultingStatus.ToString(), invoiceId = invoice.Id });
                         await _db.SaveChangesAsync(token);
                     }
