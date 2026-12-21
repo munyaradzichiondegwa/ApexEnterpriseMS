@@ -99,6 +99,7 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<InventoryCountLine> InventoryCountLines => Set<InventoryCountLine>();
         public DbSet<AssetCategory> AssetCategories => Set<AssetCategory>();
         public DbSet<FixedAsset> FixedAssets => Set<FixedAsset>();
+        public DbSet<FixedAssetComponentAllocation> FixedAssetComponentAllocations => Set<FixedAssetComponentAllocation>();
         public DbSet<DepreciationEntry> DepreciationEntries => Set<DepreciationEntry>();
 
         // HR / Payroll
@@ -254,6 +255,8 @@ namespace ApexERP.Infrastructure.Data
                 .HasPrincipalKey(x => new { x.Id, x.CompanyId, x.ProjectId })
                 .OnDelete(DeleteBehavior.Restrict);
 
+            modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.BatchId, x.ComponentAssetId }).IsUnique();
+            modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.ParentAssetId, x.Status });
             modelBuilder.Entity<SupplierReturn>().HasIndex(x => new { x.CompanyId, x.ReturnNumber }).IsUnique();
             modelBuilder.Entity<SupplierReturnLine>().HasIndex(x => new { x.CompanyId, x.SupplierReturnId, x.GoodsReceiptLineId }).IsUnique();
             modelBuilder.Entity<SupplierReturn>().HasMany(x => x.Lines).WithOne()
