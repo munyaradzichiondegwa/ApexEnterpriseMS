@@ -255,7 +255,9 @@ namespace ApexERP.Infrastructure.Data
                 .OnDelete(DeleteBehavior.Restrict);
 
             modelBuilder.Entity<SupplierReturn>().HasIndex(x => new { x.CompanyId, x.ReturnNumber }).IsUnique();
-            modelBuilder.Entity<SupplierReturnLine>().HasIndex(x => new { x.CompanyId, x.SupplierReturnId, x.GoodsReceiptLineId });
+            modelBuilder.Entity<SupplierReturnLine>().HasIndex(x => new { x.CompanyId, x.SupplierReturnId, x.GoodsReceiptLineId }).IsUnique();
+            modelBuilder.Entity<SupplierReturn>().HasMany(x => x.Lines).WithOne()
+                .HasForeignKey(x => x.SupplierReturnId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.WarehouseId, x.LotNumber });
             modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.SerialNumber }).IsUnique().HasFilter("\"SerialNumber\" IS NOT NULL");
             modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.ExpiryDate });
