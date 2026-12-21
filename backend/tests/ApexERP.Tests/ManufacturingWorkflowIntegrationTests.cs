@@ -419,6 +419,89 @@ public sealed class ManufacturingWorkflowIntegrationTests
         Assert.Equal(-1m, issues.Single(x => x.InventoryItemId == scenario.SecondComponentId).Quantity);
     }
 
+    [PostgresFact]
+    public async Task Routed_work_order_reconciles_capacity_inspection_rework_scrap_and_standard_cost_variance()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+        var operatorId = Guid.NewGuid();
+        var inspectorId = Guid.NewGuid();
+        var reworkPreparer = Guid.NewGuid();
+        var reworkApprover = Guid.NewGuid();
+        var reworkPoster = Guid.NewGuid();
+        var scrapPreparer = Guid.NewGuid();
+        var scrapApprover = Guid.NewGuid();
+        var scrapPoster = Guid.NewGuid();
+        Guid operationId;
+
+        await using (var setup = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var wo = await setup.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+            wo.RequiresRouting = true;
+            setup.CompanySettings.AddRange(
+                new CompanySetting { CompanyId = scenario.CompanyId, Key = "manufacturing.accounting.scrapExpenseAccountId", Value = scenario.ExpenseAccountId.ToString() },
+                new CompanySetting { CompanyId = scenario.CompanyId, Key = "manufacturing.accounting.reworkAbsorptionAccountId", Value = scenario.ExpenseAccountId.ToString() },
+                new CompanySetting { CompanyId = scenario.CompanyId, Key = "manufacturing.accounting.productionVarianceAccountId", Value = scenario.ExpenseAccountId.ToString() });
+            await setup.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var service = CreateService(ctx);
+            var centre = await service.CreateWorkCentreAsync(scenario.CompanyId, "WC-01",
+                "Assembly cell", 8m, 10m, 5m, null);
+            var operation = await service.ScheduleOperationAsync(scenario.CompanyId, scenario.WorkOrderId,
+                1, centre.Id, "Assembly", 1m, 1m,
+                new DateTime(2026, 12, 15), new DateTime(2026, 12, 15));
+            operationId = operation.Id;
+            await service.ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 15));
+            await service.StartOperationAsync(scenario.CompanyId, operationId, operatorId,
+                new DateTime(2026, 12, 15));
+            await service.CompleteOperationAsync(scenario.CompanyId, operationId, 3m,
+                new DateTime(2026, 12, 15), Guid.NewGuid());
+
+            var inProcess = await service.RecordInspectionAsync(scenario.CompanyId, scenario.WorkOrderId,
+                operationId, "InProcess", 1m, 0m, 0m, 1m,
+                new DateTime(2026, 12, 15), inspectorId, "inspection://in-process/01");
+            Assert.Equal("ReworkRequired", inProcess.Result);
+            var rework = await service.PrepareReworkAsync(scenario.CompanyId, scenario.WorkOrderId,
+                operationId, 1m, 5m, "Correct assembly alignment", reworkPreparer);
+            await service.ApproveReworkAsync(scenario.CompanyId, rework.Id, reworkApprover);
+            await service.PostReworkAsync(scenario.CompanyId, rework.Id, reworkPoster, new DateTime(2026, 12, 15));
+
+            var finalInspection = await service.RecordInspectionAsync(scenario.CompanyId, scenario.WorkOrderId,
+                null, "Final", 1m, 0.5m, 0.5m, 0m,
+                new DateTime(2026, 12, 15), Guid.NewGuid(), "inspection://final/01");
+            Assert.Equal("Rejected", finalInspection.Result);
+            var scrap = await service.PrepareScrapAsync(scenario.CompanyId, scenario.WorkOrderId,
+                0.5m, "FINAL-QUALITY-REJECT", scrapPreparer);
+            await service.ApproveScrapAsync(scenario.CompanyId, scrap.Id, scrapApprover);
+            await service.PostScrapAsync(scenario.CompanyId, scrap.Id, scrapPoster, new DateTime(2026, 12, 15));
+
+            await service.CompleteAsync(scenario.CompanyId, scenario.WorkOrderId, 0.5m, 30m, 15m,
+                new DateTime(2026, 12, 15));
+            var reconciliation = await service.GetWipReconciliationAsync(scenario.CompanyId, scenario.WorkOrderId);
+            Assert.True(reconciliation.Reconciled, string.Join(" | ", reconciliation.Exceptions));
+            Assert.Equal(0m, reconciliation.ExpectedWip, 0.000001m);
+            Assert.Equal(0m, reconciliation.LedgerWip, 0.000001m);
+        }
+
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var completed = await verify.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+        Assert.Equal(WorkOrderStatus.Completed, completed.Status);
+        Assert.Equal(0.5m, completed.QtyProduced);
+        Assert.Equal(0.5m, completed.TotalScrapQuantity);
+        Assert.Equal(5m, completed.TotalReworkCost);
+        Assert.Equal(27.5m, completed.TotalScrapCost);
+        Assert.Equal(10m, completed.ProductionVariance);
+        var variance = await verify.ManufacturingVariances.SingleAsync(x => x.WorkOrderId == scenario.WorkOrderId);
+        Assert.Equal(10m, variance.TotalVariance);
+        Assert.NotNull(variance.JournalEntryId);
+        Assert.Equal("Posted", (await verify.ManufacturingScrapRecords.SingleAsync()).Status);
+        Assert.Equal("Posted", (await verify.ManufacturingReworkRecords.SingleAsync()).Status);
+        Assert.Equal(0.5m, (await verify.InventoryItems.SingleAsync(x => x.Id == scenario.FinishedItemId)).QuantityOnHand);
+    }
+
     private static async Task<Scenario> SeedScenarioAsync(TestDb db, decimal secondComponentQuantity, WorkOrderStatus workOrderStatus)
     {
         var companyId = Guid.NewGuid();
