@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 79,
-  "migrationIdCount": 80,
+  "sourceFileCount": 80,
+  "migrationIdCount": 81,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1824,6 +1824,21 @@
         "ExpiryDate",
         "FK_SupplierReturnLines_SupplierReturns_SupplierReturnId",
         "IX_SupplierReturnLines_SupplierReturnId"
+      ]
+    },
+    {
+      "migrationId": "20261221120000_AddFixedAssetComponentAllocations",
+      "className": "AddFixedAssetComponentAllocations",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221120000_AddFixedAssetComponentAllocations.cs",
+      "sourceSha": "72326e88ae44710ce4d2fe0e67339516675618eb",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 2
+      },
+      "referencedIdentifiers": [
+        "FixedAssetComponentAllocations",
+        "IX_FixedAssetComponentAllocations_CompanyId_BatchId_ComponentAssetId",
+        "IX_FixedAssetComponentAllocations_CompanyId_ParentAssetId_Status"
       ]
     }
   ],
