@@ -113,6 +113,34 @@ namespace ApexERP.API.Controllers
         [HttpGet("items")]
         public async Task<IActionResult> GetItems() => Ok(await _db.InventoryItems.Where(i => i.CompanyId == CompanyId).ToListAsync());
 
+        [HttpGet("items/reservations")]
+        public async Task<IActionResult> GetReservations(CancellationToken ct)
+        {
+            var reserved = await (from line in _db.SalesOrderLines
+                join order in _db.SalesOrders on line.SalesOrderId equals order.Id
+                where order.CompanyId == CompanyId &&
+                    (order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.Invoiced)
+                group line by line.InventoryItemId into grouped
+                select new { ItemId = grouped.Key, ReservedQuantity = grouped.Sum(line => line.Quantity) })
+                .ToListAsync(ct);
+            var reservedByItem = reserved.ToDictionary(x => x.ItemId, x => x.ReservedQuantity);
+            var items = await _db.InventoryItems.Where(item =>
+                item.CompanyId == CompanyId && item.IsActive)
+                .OrderBy(item => item.Sku)
+                .Select(item => new { item.Id, item.Sku, item.Name, item.UnitOfMeasure, item.QuantityOnHand })
+                .ToListAsync(ct);
+            return Ok(items.Select(item =>
+            {
+                var reservedQuantity = reservedByItem.TryGetValue(item.Id, out var quantity) ? quantity : 0m;
+                return new
+                {
+                    item.Id, item.Sku, item.Name, item.UnitOfMeasure, item.QuantityOnHand,
+                    ReservedQuantity = reservedQuantity,
+                    AvailableQuantity = item.QuantityOnHand - reservedQuantity
+                };
+            }));
+        }
+
         [HttpGet("items/low-stock")]
         public async Task<IActionResult> GetLowStock() =>
             Ok(await _db.InventoryItems.Where(i => i.CompanyId == CompanyId && i.IsActive && i.QuantityOnHand <= i.ReorderLevel).ToListAsync());
