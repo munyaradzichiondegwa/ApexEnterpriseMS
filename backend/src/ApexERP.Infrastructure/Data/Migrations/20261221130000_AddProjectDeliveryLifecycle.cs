@@ -36,6 +36,8 @@ public sealed class AddProjectDeliveryLifecycle : Migration
                 PreparedBy = table.Column<Guid>(type: "uuid", nullable: false),
                 ApprovedBy = table.Column<Guid>(type: "uuid", nullable: true),
                 ApprovedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                CompletedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                CompletedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
                 Notes = table.Column<string>(type: "text", nullable: true),
                 CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
                 CreatedBy = table.Column<Guid>(type: "uuid", nullable: true),
