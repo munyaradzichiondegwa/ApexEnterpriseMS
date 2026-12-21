@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import RelatedWorkflowLink from "@/components/RelatedWorkflowLink";
+import InventoryCountsWorkspace from "./InventoryCountsWorkspace";
 import { api, extractErrorMessage } from "@/lib/api";
 
 type Item = { id: string; sku: string; name: string; unitOfMeasure: string; quantityOnHand: number; averageCost: number; valuationMethod: string; reorderLevel: number; reorderQuantity: number; isActive: boolean; isManufactured: boolean };
@@ -26,7 +27,7 @@ export default function InventoryPage() {
   const [movements, setMovements] = useState<Movement[]>([]);
   const [warehouseBalances, setWarehouseBalances] = useState<WarehouseBalance[]>([]);
   const [transferForm, setTransferForm] = useState({ itemId: "", sourceWarehouseId: "", destinationWarehouseId: "", quantity: 1, transferDate: today() });
-  const [tab, setTab] = useState<"items" | "movements" | "transfers" | "warehouses" | "reorder" | "accounting">("items");
+  const [tab, setTab] = useState<"items" | "movements" | "transfers" | "warehouses" | "reorder" | "accounting" | "counts">("items");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -128,7 +129,9 @@ export default function InventoryPage() {
       <div className="card"><div className="text-xs text-slate-500">Reorder alerts</div><div className="text-2xl font-semibold">{lowStock.length}</div></div>
       <div className="card"><div className="text-xs text-slate-500">Indicative book value</div><div className="text-2xl font-semibold">{fmt(bookValue)}</div></div>
     </div>
-    <div className="flex flex-wrap gap-2 mb-5">{([["items","Items & balances"],["movements","Stock movements"],["transfers","Warehouse transfers"],["warehouses","Warehouses"],["reorder","Reorder alerts"],["accounting","Accounting setup"]] as const).map(([k,l]) => <button key={k} className={tab === k ? "btn-primary" : "btn-secondary"} onClick={() => setTab(k)}>{l}</button>)}</div>
+    <div className="flex flex-wrap gap-2 mb-5">{([["items","Items & balances"],["movements","Stock movements"],["transfers","Warehouse transfers"],["counts","Physical counts"],["warehouses","Warehouses"],["reorder","Reorder alerts"],["accounting","Accounting setup"]] as const).map(([k,l]) => <button key={k} className={tab === k ? "btn-primary" : "btn-secondary"} onClick={() => setTab(k)}>{l}</button>)}</div>
+
+    {tab === "counts" && <InventoryCountsWorkspace onPosted={() => { void load(); }} />}
 
     {tab === "items" && <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Item register and available stock</h2><table className="table-base"><thead><tr><th>SKU / Item</th><th>On hand</th><th>Reserved</th><th>Available</th><th>Average cost</th><th>Method</th><th>Reorder at</th><th>Class</th></tr></thead><tbody>
