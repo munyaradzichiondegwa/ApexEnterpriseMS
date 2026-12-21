@@ -158,6 +158,7 @@ public sealed class AddManufacturingExecutionAndQuality : Migration
                 ReworkCost = table.Column<decimal>(type: "numeric(20,6)", nullable: false),
                 TotalVariance = table.Column<decimal>(type: "numeric(20,6)", nullable: false),
                 JournalEntryId = table.Column<Guid>(type: "uuid", nullable: true),
+                PostedBy = table.Column<Guid>(type: "uuid", nullable: true),
                 Status = table.Column<string>(type: "text", nullable: false),
                 PostedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
                 CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
