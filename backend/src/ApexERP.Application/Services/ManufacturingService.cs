@@ -681,7 +681,8 @@ namespace ApexERP.Application.Services
                         Math.Abs(inspection.RejectedQuantity - scrapQuantity) > 0.000001m ||
                         inspection.ReworkQuantity != 0m ||
                         Math.Abs(qtyProduced + scrapQuantity - wo.QtyToProduce) > 0.000001m ||
-                        Math.Abs(scrapCost - wo.TotalScrapCost) > 0.01m)
+                        Math.Abs(scrapCost - wo.TotalScrapCost) > 0.01m ||
+                        Math.Abs(scrapQuantity - wo.TotalScrapQuantity) > 0.000001m)
                         throw new InvalidOperationException("Final inspection, accepted output and posted scrap must reconcile to the released production quantity.");
 
                     var reworkRecords = await _db.ManufacturingReworkRecords.Where(x =>
