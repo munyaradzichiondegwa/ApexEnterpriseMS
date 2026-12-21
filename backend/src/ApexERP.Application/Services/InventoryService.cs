@@ -307,6 +307,176 @@ namespace ApexERP.Application.Services
         /// The paired movements and FIFO layer relocation are committed atomically. A transfer is a
         /// location change, not a receipt or issue; it must never create COGS, GRNI or adjustment journals.
         /// </summary>
+        public Task<InventoryCount> CreateCountAsync(Guid companyId, Guid? warehouseId, DateTime countDate,
+            Guid preparedBy, CancellationToken ct = default)
+        {
+            if (countDate == default || preparedBy == Guid.Empty)
+                throw new InvalidOperationException("A valid count date and preparer are required.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"inventory:count-number:{companyId:N}:{countDate:yyyyMMdd}", token);
+                if (warehouseId.HasValue && !await _db.Warehouses.AnyAsync(x =>
+                    x.Id == warehouseId.Value && x.CompanyId == companyId && x.IsActive, token))
+                    throw new InvalidOperationException("The count warehouse must be active and belong to this company.");
+
+                var prefix = $"IC-{countDate:yyyyMMdd}-";
+                var sequence = await _db.InventoryCounts.CountAsync(x =>
+                    x.CompanyId == companyId && x.CountNumber.StartsWith(prefix), token) + 1;
+                var count = new InventoryCount
+                {
+                    CompanyId = companyId,
+                    CountNumber = $"{prefix}{sequence:D4}",
+                    WarehouseId = warehouseId,
+                    CountDate = countDate,
+                    Status = "Draft",
+                    PreparedBy = preparedBy
+                };
+
+                var items = await _db.InventoryItems.Where(x =>
+                    x.CompanyId == companyId && x.IsActive).OrderBy(x => x.Sku).ToListAsync(token);
+                var itemIds = items.Select(x => x.Id).ToList();
+                var movements = await _db.InventoryMovements.Where(x =>
+                    x.CompanyId == companyId && itemIds.Contains(x.InventoryItemId) &&
+                    x.MovementDate <= countDate &&
+                    (!warehouseId.HasValue || x.WarehouseId == warehouseId))
+                    .ToListAsync(token);
+                var futureMovement = await _db.InventoryMovements.AnyAsync(x =>
+                    x.CompanyId == companyId && itemIds.Contains(x.InventoryItemId) &&
+                    x.MovementDate > countDate &&
+                    (!warehouseId.HasValue || x.WarehouseId == warehouseId), token);
+                if (futureMovement)
+                    throw new InvalidOperationException("The count date precedes an already-posted inventory movement. Reconcile the movement chronology before opening this count.");
+
+                var lots = await _db.InventoryLotBalances.Where(x =>
+                    x.CompanyId == companyId && itemIds.Contains(x.InventoryItemId) &&
+                    (!warehouseId.HasValue || x.WarehouseId == warehouseId) &&
+                    x.QuantityOnHand > 0m).ToListAsync(token);
+
+                foreach (var item in items)
+                {
+                    var expected = movements.Where(x => x.InventoryItemId == item.Id).Sum(x => x.Quantity);
+                    if (expected < 0m)
+                        throw new InvalidOperationException($"The movement ledger is negative for item {item.Sku}; reconcile it before counting.");
+                    var itemLots = lots.Where(x => x.InventoryItemId == item.Id).ToList();
+                    var lotQuantity = itemLots.Sum(x => x.QuantityOnHand);
+                    if (lotQuantity > expected)
+                        throw new InvalidOperationException($"Tracked lot quantity exceeds the movement ledger for item {item.Sku}; reconcile traceability before counting.");
+
+                    foreach (var lot in itemLots)
+                    {
+                        countLineAdd(count, item.Id, lot.Id, lot.QuantityOnHand, lot.UnitCost);
+                    }
+
+                    var untrackedQuantity = expected - lotQuantity;
+                    if (untrackedQuantity > 0m || itemLots.Count == 0)
+                        countLineAdd(count, item.Id, null, untrackedQuantity, item.AverageCost);
+                }
+
+                _db.InventoryCounts.Add(count);
+                await _db.SaveChangesAsync(token);
+                return count;
+
+                void countLineAdd(InventoryCount header, Guid itemId, Guid? lotId, decimal quantity, decimal unitCost)
+                {
+                    _db.InventoryCountLines.Add(new InventoryCountLine
+                    {
+                        CompanyId = companyId, InventoryCountId = header.Id,
+                        InventoryItemId = itemId, InventoryLotBalanceId = lotId,
+                        ExpectedQuantity = quantity, CountedQuantity = 0m,
+                        UnitCost = unitCost, IsCounted = false
+                    });
+                }
+            }, ct);
+        }
+
+        public Task<InventoryCountLine> RecordCountAsync(Guid companyId, Guid countId, Guid lineId,
+            decimal countedQuantity, Guid recordedBy, CancellationToken ct = default)
+        {
+            if (countedQuantity < 0m || recordedBy == Guid.Empty)
+                throw new InvalidOperationException("A non-negative physical quantity and recorder are required.");
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"inventory:count:{companyId:N}:{countId:N}", token);
+                var count = await _db.InventoryCounts.FirstOrDefaultAsync(x =>
+                    x.Id == countId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Inventory count not found.");
+                if (count.Status != "Draft")
+                    throw new InvalidOperationException("Only draft inventory counts can be changed.");
+                if (count.PreparedBy == recordedBy)
+                    throw new InvalidOperationException("The count preparer cannot record or attest the physical count.");
+                var line = await _db.InventoryCountLines.FirstOrDefaultAsync(x =>
+                    x.Id == lineId && x.CompanyId == companyId && x.InventoryCountId == countId, token)
+                    ?? throw new InvalidOperationException("Inventory count line not found in this count.");
+                line.CountedQuantity = countedQuantity;
+                line.IsCounted = true;
+                await _db.SaveChangesAsync(token);
+                return line;
+            }, ct);
+        }
+
+        public Task<InventoryCount> PostCountAsync(Guid companyId, Guid countId, Guid postedBy,
+            CancellationToken ct = default)
+        {
+            if (postedBy == Guid.Empty)
+                throw new InvalidOperationException("A posting user is required.");
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"inventory:count:{companyId:N}:{countId:N}", token);
+                var count = await _db.InventoryCounts.FirstOrDefaultAsync(x =>
+                    x.Id == countId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Inventory count not found.");
+                if (count.Status != "Draft")
+                    throw new InvalidOperationException("Only a draft inventory count can be posted.");
+                if (count.PreparedBy == postedBy)
+                    throw new InvalidOperationException("The count preparer cannot post their own inventory count.");
+                var lines = await _db.InventoryCountLines.Where(x =>
+                    x.CompanyId == companyId && x.InventoryCountId == countId)
+                    .OrderBy(x => x.InventoryItemId).ThenBy(x => x.Id).ToListAsync(token);
+                if (lines.Count == 0 || lines.Any(x => !x.IsCounted))
+                    throw new InvalidOperationException("Every inventory count line must have an independently recorded physical quantity before posting.");
+
+                foreach (var line in lines)
+                {
+                    var variance = line.CountedQuantity - line.ExpectedQuantity;
+                    if (variance == 0m) continue;
+                    var item = await _db.InventoryItems.FirstOrDefaultAsync(x =>
+                        x.Id == line.InventoryItemId && x.CompanyId == companyId && x.IsActive, token)
+                        ?? throw new InvalidOperationException("A counted inventory item is no longer active in this company.");
+                    var reference = $"INV-COUNT-{count.Id:N}-{line.Id:N}";
+                    InventoryMovement movement;
+                    if (variance > 0m)
+                    {
+                        movement = await ReceiveAsync(companyId, item.Id, count.WarehouseId,
+                            variance, line.UnitCost, count.CountDate, MovementType.Adjustment,
+                            reference, ct: token);
+                    }
+                    else
+                    {
+                        movement = await IssueAsync(companyId, item.Id, count.WarehouseId,
+                            -variance, count.CountDate, MovementType.Adjustment,
+                            reference, ct: token);
+                    }
+
+                    if (line.InventoryLotBalanceId.HasValue)
+                    {
+                        var lot = await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
+                            x.Id == line.InventoryLotBalanceId.Value && x.CompanyId == companyId &&
+                            x.InventoryItemId == line.InventoryItemId, token)
+                            ?? throw new InvalidOperationException("The counted lot no longer exists in this company.");
+                        lot.QuantityOnHand = line.CountedQuantity;
+                    }
+                    line.AdjustmentMovementId = movement.Id;
+                }
+
+                count.Status = "Posted";
+                count.PostedBy = postedBy;
+                count.PostedAt = DateTime.UtcNow;
+                await _db.SaveChangesAsync(token);
+                return count;
+            }, ct);
+        }
+
         public Task<(InventoryMovement Outbound, InventoryMovement Inbound, decimal UnitCost)> TransferAsync(
             Guid companyId, Guid itemId, Guid sourceWarehouseId, Guid destinationWarehouseId,
             decimal quantity, DateTime transferDate, CancellationToken ct = default)
