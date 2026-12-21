@@ -148,6 +148,7 @@ public sealed class InventoryCountIntegrationTests
         var lotItemId = Guid.NewGuid();
         var serialItemId = Guid.NewGuid();
         var sourceMovementId = Guid.NewGuid();
+        var expiredMovementId = Guid.NewGuid();
         var countDate = new DateTime(2026, 12, 20);
         var expiryDate = new DateTime(2027, 6, 30);
         var preparerId = Guid.NewGuid();
@@ -182,7 +183,7 @@ public sealed class InventoryCountIntegrationTests
                 new InventoryItem
                 {
                     Id = lotItemId, CompanyId = companyId, Sku = "LOT-COUNT", Name = "Lot tracked stock",
-                    AssetAccountId = assetId, CogsAccountId = lossId, QuantityOnHand = 5m,
+                    AssetAccountId = assetId, CogsAccountId = lossId, QuantityOnHand = 7m,
                     AverageCost = 4m, ValuationMethod = ValuationMethod.AVCO, IsActive = true,
                     RequiresLotTracking = true, RequiresExpiryTracking = true
                 },
@@ -200,12 +201,26 @@ public sealed class InventoryCountIntegrationTests
                 MovementType = MovementType.GRN, Quantity = 5m, UnitCost = 4m,
                 LotNumber = "LOT-A", ExpiryDate = expiryDate
             });
-            seed.InventoryLotBalances.Add(new InventoryLotBalance
+            seed.InventoryMovements.Add(new InventoryMovement
             {
-                CompanyId = companyId, InventoryItemId = lotItemId, WarehouseId = warehouseId,
-                LotNumber = "LOT-A", ExpiryDate = expiryDate, QuantityOnHand = 5m,
-                UnitCost = 4m, SourceMovementId = sourceMovementId
+                Id = expiredMovementId, CompanyId = companyId, InventoryItemId = lotItemId,
+                WarehouseId = warehouseId, MovementDate = new DateTime(2026, 11, 1),
+                MovementType = MovementType.GRN, Quantity = 2m, UnitCost = 4m,
+                LotNumber = "LOT-EXPIRED", ExpiryDate = new DateTime(2026, 11, 30)
             });
+            seed.InventoryLotBalances.AddRange(
+                new InventoryLotBalance
+                {
+                    CompanyId = companyId, InventoryItemId = lotItemId, WarehouseId = warehouseId,
+                    LotNumber = "LOT-A", ExpiryDate = expiryDate, QuantityOnHand = 5m,
+                    UnitCost = 4m, SourceMovementId = sourceMovementId
+                },
+                new InventoryLotBalance
+                {
+                    CompanyId = companyId, InventoryItemId = lotItemId, WarehouseId = warehouseId,
+                    LotNumber = "LOT-EXPIRED", ExpiryDate = new DateTime(2026, 11, 30),
+                    QuantityOnHand = 2m, UnitCost = 4m, SourceMovementId = expiredMovementId
+                });
             await seed.SaveChangesAsync();
         }
 
@@ -217,9 +232,15 @@ public sealed class InventoryCountIntegrationTests
             var count = await service.CreateCountAsync(companyId, warehouseId, countDate, preparerId);
             countId = count.Id;
             var lines = await ctx.InventoryCountLines.Where(x => x.InventoryCountId == countId).ToListAsync();
-            var lotLine = lines.Single(x => x.InventoryItemId == lotItemId);
+            var lotAId = await ctx.InventoryLotBalances.Where(x => x.CompanyId == companyId &&
+                x.InventoryItemId == lotItemId && x.LotNumber == "LOT-A").Select(x => x.Id).SingleAsync();
+            var expiredLotId = await ctx.InventoryLotBalances.Where(x => x.CompanyId == companyId &&
+                x.InventoryItemId == lotItemId && x.LotNumber == "LOT-EXPIRED").Select(x => x.Id).SingleAsync();
+            var lotLine = lines.Single(x => x.InventoryItemId == lotItemId && x.InventoryLotBalanceId == lotAId);
+            var expiredLine = lines.Single(x => x.InventoryItemId == lotItemId && x.InventoryLotBalanceId == expiredLotId);
             var serialLine = lines.Single(x => x.InventoryItemId == serialItemId);
             await service.RecordCountAsync(companyId, countId, lotLine.Id, 7m, counterId);
+            await service.RecordCountAsync(companyId, countId, expiredLine.Id, 1m, counterId);
             await service.RecordCountAsync(companyId, countId, serialLine.Id, 1m, counterId,
                 countedLotNumber: "LOT-SERIAL", countedSerialNumber: "SN-COUNT-0001",
                 countedExpiryDate: expiryDate);
@@ -227,16 +248,17 @@ public sealed class InventoryCountIntegrationTests
         }
 
         await using var verify = db.NewContext(companyId);
-        Assert.Equal(7m, (await verify.InventoryItems.SingleAsync(x => x.Id == lotItemId)).QuantityOnHand);
+        Assert.Equal(8m, (await verify.InventoryItems.SingleAsync(x => x.Id == lotItemId)).QuantityOnHand);
         Assert.Equal(1m, (await verify.InventoryItems.SingleAsync(x => x.Id == serialItemId)).QuantityOnHand);
         var lotBalances = await verify.InventoryLotBalances.Where(x => x.InventoryItemId == lotItemId).ToListAsync();
-        Assert.Equal(7m, lotBalances.Sum(x => x.QuantityOnHand));
+        Assert.Equal(8m, lotBalances.Sum(x => x.QuantityOnHand));
+        Assert.Equal(1m, lotBalances.Single(x => x.LotNumber == "LOT-EXPIRED").QuantityOnHand);
         Assert.Contains(lotBalances, x => x.LotNumber == "LOT-A" && x.ExpiryDate == expiryDate);
         var serialBalance = await verify.InventoryLotBalances.SingleAsync(x => x.InventoryItemId == serialItemId);
         Assert.Equal("SN-COUNT-0001", serialBalance.SerialNumber);
         Assert.Equal("LOT-SERIAL", serialBalance.LotNumber);
         Assert.Equal(expiryDate, serialBalance.ExpiryDate);
-        Assert.Equal(2, await verify.InventoryMovements.CountAsync(x => x.MovementType == MovementType.Adjustment));
+        Assert.Equal(3, await verify.InventoryMovements.CountAsync(x => x.MovementType == MovementType.Adjustment));
         Assert.Equal("Posted", (await verify.InventoryCounts.SingleAsync(x => x.Id == countId)).Status);
     }
 
