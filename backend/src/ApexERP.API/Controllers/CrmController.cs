@@ -175,6 +175,9 @@ namespace ApexERP.API.Controllers
                     if (current.Status == SalesOrderStatus.Fulfilled) return current;
                     if (current.Status is not (SalesOrderStatus.Confirmed or SalesOrderStatus.Invoiced))
                         throw new InvalidOperationException("Only confirmed or invoiced sales orders can be fulfilled.");
+                    if (!await _db.Customers.AnyAsync(customer =>
+                        customer.Id == current.CustomerId && customer.CompanyId == CompanyId && customer.IsActive, token))
+                        throw new InvalidOperationException("The sales-order customer must remain active in this company at fulfilment.");
                     if (req.FulfillmentDate == default || req.FulfillmentDate.Date < current.OrderDate.Date)
                         throw new InvalidOperationException("The fulfilment date must be valid and cannot precede the sales-order date.");
                     if (req.WarehouseId.HasValue && !await _db.Warehouses.AnyAsync(x =>
