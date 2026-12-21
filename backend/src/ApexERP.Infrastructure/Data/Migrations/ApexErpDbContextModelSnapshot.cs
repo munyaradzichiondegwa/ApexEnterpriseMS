@@ -8693,6 +8693,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
                     b.Property<Guid?>("JournalEntryId").HasColumnType("uuid");
+                    b.Property<Guid?>("PostedBy").HasColumnType("uuid");
                     b.Property<decimal>("ReworkCost").HasColumnType("numeric(20,6)");
                     b.Property<decimal>("ScrapCost").HasColumnType("numeric(20,6)");
                     b.Property<DateTime>("PostedAt").HasColumnType("timestamp with time zone");
