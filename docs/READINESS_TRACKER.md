@@ -2112,3 +2112,5 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - **Verification status: pending.** The prior workflow run was cancelled when later commits superseded its head. GitHub returned no workflow runs for the latest commit at the time of this update. No backend, PostgreSQL, frontend, migration, browser or production pass is claimed. Run the full required suite on the exact final commit before merge.
 
 - Project task dates are constrained to the approved project schedule; PO approval rechecks project and grant eligibility after order creation. PostgreSQL regression coverage has been added; outcomes remain unverified pending exact-head CI.
+
+- Goods receipt now revalidates exact project/PO grant identity and active grant status, including removal/change cases.
