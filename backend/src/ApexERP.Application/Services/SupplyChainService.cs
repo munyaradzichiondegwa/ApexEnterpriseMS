@@ -468,11 +468,15 @@ namespace ApexERP.Application.Services
                 .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == purchaseOrderId)
                 .OrderBy(x => x.ReceiptDate).ThenBy(x => x.GrnNo).ToListAsync(ct);
             var receiptReferences = receipts.Select(x => x.GrnNo).ToList();
-            var movements = receiptReferences.Count == 0
-                ? new List<InventoryMovement>()
-                : await _db.InventoryMovements.Where(x => x.CompanyId == companyId &&
-                    x.MovementType == MovementType.GRN && x.Reference != null &&
-                    receiptReferences.Contains(x.Reference)).ToListAsync(ct);
+            var supplierReturns = await _db.SupplierReturns.Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == purchaseOrderId && x.Status == "Posted")
+                .OrderBy(x => x.ReturnDate).ThenBy(x => x.ReturnNumber).ToListAsync(ct);
+            var returnMovementIds = supplierReturns.SelectMany(x => x.Lines)
+                .Where(x => x.InventoryMovementId.HasValue).Select(x => x.InventoryMovementId!.Value).ToList();
+            var movements = await _db.InventoryMovements.Where(x => x.CompanyId == companyId &&
+                ((x.MovementType == MovementType.GRN && x.Reference != null && receiptReferences.Contains(x.Reference)) ||
+                 (x.MovementType == MovementType.SupplierReturn && returnMovementIds.Contains(x.Id))))
+                .ToListAsync(ct);
 
             var invoices = await _db.ApInvoices.Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == purchaseOrderId)
@@ -533,10 +537,15 @@ namespace ApexERP.Application.Services
                     exceptions.Add($"Purchase-order line {line.Id} has invalid quantity, unit cost or extended line value.");
                 if (line.QuantityReceived < 0m || line.QuantityReceived - line.QuantityOrdered > quantityTolerance)
                     exceptions.Add($"Purchase-order line {line.Id} has a received quantity outside its ordered quantity.");
-                var receiptQuantity = receipts.SelectMany(x => x.Lines)
+                var grossReceiptQuantity = receipts.SelectMany(x => x.Lines)
                     .Where(x => x.PurchaseOrderLineId == line.Id).Sum(x => x.QuantityReceived);
+                var returnedQuantity = supplierReturns.SelectMany(x => x.Lines)
+                    .Where(x => receipts.SelectMany(r => r.Lines).Any(r =>
+                        r.Id == x.GoodsReceiptLineId && r.PurchaseOrderLineId == line.Id))
+                    .Sum(x => x.Quantity);
+                var receiptQuantity = grossReceiptQuantity - returnedQuantity;
                 if (Math.Abs(receiptQuantity - line.QuantityReceived) > quantityTolerance)
-                    exceptions.Add($"Purchase-order line {line.Id} received quantity does not reconcile to its goods-receipt lines.");
+                    exceptions.Add("Purchase-order line " + line.Id + " net received quantity does not reconcile to goods receipts less posted supplier returns.");
             }
             var expectedPoStatus = po.Lines.All(x => x.QuantityReceived >= x.QuantityOrdered)
                 ? PurchaseOrderStatus.Fulfilled
@@ -548,8 +557,11 @@ namespace ApexERP.Application.Services
                 po.Status != expectedPoStatus)
                 exceptions.Add("Purchase-order lifecycle status does not reconcile to cumulative goods-receipt quantities.");
 
-            var goodsReceivedAmount = receipts.SelectMany(x => x.Lines)
+            var grossGoodsReceivedAmount = receipts.SelectMany(x => x.Lines)
                 .Sum(x => x.QuantityReceived * x.UnitCost);
+            var postedSupplierReturnAmount = supplierReturns.SelectMany(x => x.Lines)
+                .Sum(x => x.Quantity * x.UnitCost);
+            var goodsReceivedAmount = grossGoodsReceivedAmount - postedSupplierReturnAmount;
             decimal inventoryReceiptJournalAmount = 0m;
             foreach (var receipt in receipts)
             {
@@ -581,6 +593,31 @@ namespace ApexERP.Application.Services
                 inventoryReceiptJournalAmount += postedMovementValue;
                 if (Math.Abs(receiptValue - postedMovementValue) > tolerance)
                     exceptions.Add($"GRN {receipt.GrnNo} receipt value does not reconcile to its posted inventory journal movements.");
+            }
+
+            foreach (var supplierReturn in supplierReturns)
+            {
+                foreach (var returnLine in supplierReturn.Lines)
+                {
+                    var movement = returnLine.InventoryMovementId.HasValue
+                        ? movements.FirstOrDefault(x => x.Id == returnLine.InventoryMovementId.Value)
+                        : null;
+                    if (movement == null || movement.MovementType != MovementType.SupplierReturn ||
+                        Math.Abs(movement.Quantity + returnLine.Quantity) > quantityTolerance)
+                    {
+                        exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " line " + returnLine.Id + " has no matching negative inventory movement.");
+                        continue;
+                    }
+                    var status = JournalStatus(movement.JournalEntryId);
+                    if (status == "Posted")
+                        inventoryReceiptJournalAmount += movement.Quantity * movement.UnitCost;
+                    else
+                        exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " movement " + movement.Id + " has no posted GRNI reversal journal.");
+                    var postedReturnValue = -movement.Quantity * movement.UnitCost;
+                    var expectedReturnValue = returnLine.Quantity * returnLine.UnitCost;
+                    if (Math.Abs(expectedReturnValue - postedReturnValue) > tolerance)
+                        exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " line " + returnLine.Id + " value does not reconcile to its inventory movement.");
+                }
             }
 
             var postedInvoices = new List<ApInvoice>();
