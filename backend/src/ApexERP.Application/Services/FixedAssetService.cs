@@ -191,7 +191,7 @@ namespace ApexERP.Application.Services
                 {
                     new(category.AccumulatedDepreciationAccountId, asset.AccumulatedDepreciation, 0, functionalCurrency, 1m, null, "Clear accumulated depreciation"),
                     new(bankOrReceivableAccountId, proceeds, 0, functionalCurrency, 1m, null, "Disposal proceeds"),
-                    new(category.AssetAccountId, 0, asset.AcquisitionCost, functionalCurrency, 1m, null, "Remove asset at cost")
+                    new(category.AssetAccountId, 0, asset.CurrentNbv + asset.AccumulatedDepreciation, functionalCurrency, 1m, null, "Remove gross carrying amount")
                 };
 
                 if (gainLoss > 0m)
@@ -212,11 +212,8 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
-        /// <summary>IAS 16 revaluation model: restates an asset to fair value. An increase is
-        /// recognised in Other Comprehensive Income (Revaluation Surplus equity account); this
-        /// implementation does not yet handle the reversal-through-P&amp;L case for a decrease below
-        /// a prior surplus (a refinement for a future pass -- flagged here rather than silently
-        /// mishandled) and simply posts the OCI side for any surplus amount, positive or negative.</summary>
+        /// <summary>Revalue to fair value, reversing available asset-specific OCI surplus
+        /// before recognising any excess decrease in profit or loss.</summary>
         public Task<AssetRevaluation> RevalueAsync(Guid companyId, Guid assetId, DateTime revaluationDate,
             decimal fairValue, string? valuerName, CancellationToken ct = default)
         {
@@ -231,6 +228,8 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Asset not found.");
                 if (asset.Status != AssetStatus.Active)
                     throw new InvalidOperationException("Cannot revalue a disposed asset.");
+                if (revaluationDate.Date < asset.AcquisitionDate.Date)
+                    throw new InvalidOperationException("The revaluation date cannot precede acquisition.");
                 var category = asset.Category
                     ?? throw new InvalidOperationException("The asset category is missing.");
                 if (category.CompanyId != companyId)
