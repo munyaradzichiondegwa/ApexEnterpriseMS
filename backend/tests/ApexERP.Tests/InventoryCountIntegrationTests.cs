@@ -142,14 +142,22 @@ public sealed class InventoryCountIntegrationTests
                 new GlAccount { Id = lossId, CompanyId = companyId, Code = "5100", Name = "Inventory loss", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
             seed.CompanySettings.AddRange(
                 new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.grniAccountId", Value = grniId.ToString() },
-                new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.adjustmentLossAccountId", Value = lossId.ToString() });
-            seed.InventoryItems.Add(new InventoryItem
-            {
-                Id = itemId, CompanyId = companyId, Sku = "SERIAL-01", Name = "Serialized device",
-                AssetAccountId = assetId, CogsAccountId = lossId,
-                ValuationMethod = ValuationMethod.FIFO, RequiresLotTracking = true,
-                RequiresSerialTracking = true
-            });
+                new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.adjustmentLossAccountId", Value = lossId.ToString() },
+                new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.wipAccountId", Value = assetId.ToString() });
+            seed.InventoryItems.AddRange(
+                new InventoryItem
+                {
+                    Id = itemId, CompanyId = companyId, Sku = "SERIAL-01", Name = "Serialized device",
+                    AssetAccountId = assetId, CogsAccountId = lossId,
+                    ValuationMethod = ValuationMethod.FIFO, RequiresLotTracking = true,
+                    RequiresSerialTracking = true
+                },
+                new InventoryItem
+                {
+                    Id = Guid.NewGuid(), CompanyId = companyId, Sku = "EXPIRED-LOT-01", Name = "Expired lot-controlled material",
+                    AssetAccountId = assetId, CogsAccountId = lossId,
+                    ValuationMethod = ValuationMethod.FIFO, RequiresLotTracking = true
+                });
             await seed.SaveChangesAsync();
         }
 
@@ -175,6 +183,15 @@ public sealed class InventoryCountIntegrationTests
                 serialNumber: "SER-0001");
             Assert.Equal(-1m, issue.Quantity);
             Assert.Equal(0m, lot.QuantityOnHand);
+
+            var expiredItem = await ctx.InventoryItems.SingleAsync(x => x.Sku == "EXPIRED-LOT-01");
+            await service.ReceiveAsync(companyId, expiredItem.Id, null, 3m, 4m,
+                new DateTime(2026, 12, 1), MovementType.GRN, "EXPIRED-LOT-RECEIPT",
+                lotNumber: "LOT-EXPIRED", expiryDate: new DateTime(2026, 12, 15));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.IssueAsync(companyId, expiredItem.Id, null, 1m, date,
+                    MovementType.ProductionIssue, "EXPIRED-PRODUCTION-ISSUE",
+                    lotNumber: "LOT-EXPIRED"));
         }
 
         await using var verify = db.NewContext(companyId);
