@@ -498,6 +498,7 @@ namespace ApexERP.Application.Services
                 .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == purchaseOrderId)
                 .OrderBy(x => x.ReceiptDate).ThenBy(x => x.GrnNo).ToListAsync(ct);
             var receiptReferences = receipts.Select(x => x.GrnNo).ToList();
+            var receiptLineById = receipts.SelectMany(x => x.Lines).ToDictionary(x => x.Id);
             var supplierReturns = await _db.SupplierReturns.Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == purchaseOrderId && x.Status == "Posted")
                 .OrderBy(x => x.ReturnDate).ThenBy(x => x.ReturnNumber).ToListAsync(ct);
@@ -646,7 +647,12 @@ namespace ApexERP.Application.Services
                         inventoryReceiptJournalAmount += movement.Quantity * movement.UnitCost;
                     else
                         exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " movement " + movement.Id + " has no matching posted GRNI reversal journal link.");
-                    if (!movementById.TryGetValue(receiptLine.InventoryMovementId!.Value, out var originalGrnMovement) ||
+                    var sourceReceiptLine = receiptLineById.GetValueOrDefault(returnLine.GoodsReceiptLineId);
+                    InventoryMovement? originalGrnMovement = null;
+                    if (sourceReceiptLine?.InventoryMovementId.HasValue == true &&
+                        movementById.TryGetValue(sourceReceiptLine.InventoryMovementId.Value, out var sourceMovement))
+                        originalGrnMovement = sourceMovement;
+                    if (originalGrnMovement == null ||
                         movement.CostCentreId != originalGrnMovement.CostCentreId ||
                         movement.ProjectId != originalGrnMovement.ProjectId ||
                         movement.FundCentreId != originalGrnMovement.FundCentreId ||
