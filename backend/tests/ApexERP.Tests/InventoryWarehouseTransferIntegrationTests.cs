@@ -288,7 +288,7 @@ public sealed class InventoryWarehouseTransferIntegrationTests
                 new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.IssueAsync(companyId, itemId, requestedWarehouseId, 1m,
-                    new DateTime(2026, 12, 20), MovementType.Sale, "WRONG-WAREHOUSE"));
+                    new DateTime(2026, 12, 20), MovementType.Adjustment, "WRONG-WAREHOUSE"));
             Assert.Contains("selected warehouse", error.Message);
         }
 
