@@ -5864,7 +5864,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid>("InventoryItemId").HasColumnType("uuid");
                     b.Property<string>("LotNumber").IsRequired().HasColumnType("text");
                     b.Property<decimal>("QuantityOnHand").HasColumnType("numeric(20,6)");
-                    b.Property<Guid?>("SerialNumber").HasColumnType("text");
+                    b.Property<string>("SerialNumber").HasColumnType("text");
                     b.Property<Guid>("SourceMovementId").HasColumnType("uuid");
                     b.Property<decimal>("UnitCost").HasColumnType("numeric(20,6)");
                     b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
@@ -5885,7 +5885,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<string>("CountNumber").IsRequired().HasColumnType("text");
                     b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
-                    b.Property<Guid?>("PostedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("PostedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("PostedBy").HasColumnType("uuid");
                     b.Property<Guid>("PreparedBy").HasColumnType("uuid");
                     b.Property<string>("Status").IsRequired().HasColumnType("text");
