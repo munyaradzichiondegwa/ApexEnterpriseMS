@@ -272,7 +272,7 @@ namespace ApexERP.Domain.Entities
     public class ProjectCostJournal : TenantEntity
     {
         public Guid ProjectId { get; set; }
-        public Guid JournalEntryId { get; set; }
+        public Guid? JournalEntryId { get; set; }
         public Guid DebitAccountId { get; set; }
         public Guid CreditAccountId { get; set; }
         public string SourceType { get; set; } = string.Empty;
@@ -281,8 +281,8 @@ namespace ApexERP.Domain.Entities
         public decimal Amount { get; set; }
         public string Status { get; set; } = "Posted";
         public Guid PreparedBy { get; set; }
-        public Guid PostedBy { get; set; }
-        public DateTime PostedAt { get; set; }
+        public Guid? PostedBy { get; set; }
+        public DateTime? PostedAt { get; set; }
     }
 
     public class ProjectCloseout : TenantEntity
