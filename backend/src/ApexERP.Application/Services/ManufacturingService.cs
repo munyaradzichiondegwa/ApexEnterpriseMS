@@ -359,15 +359,6 @@ namespace ApexERP.Application.Services
                         x.Id == projectGrantId.Value && x.CompanyId == companyId && x.Status == GrantStatus.Active, token))
                         throw new InvalidOperationException("The work-order project grant is no longer active.");
                 }
-                Guid? projectGrantId = null;
-                if (wo.ProjectId.HasValue)
-                {
-                    projectGrantId = await _db.Projects.Where(x =>
-                        x.Id == wo.ProjectId.Value && x.CompanyId == companyId).Select(x => x.GrantId).FirstOrDefaultAsync(token);
-                    if (projectGrantId.HasValue && !await _db.Grants.AnyAsync(x =>
-                        x.Id == projectGrantId.Value && x.CompanyId == companyId && x.Status == GrantStatus.Active, token))
-                        throw new InvalidOperationException("The work-order project grant is no longer active.");
-                }
                 var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
                     ?? throw new InvalidOperationException("Company not found.");
                 var wip = await ResolveConfiguredAccountAsync(companyId, "inventory.accounting.wipAccountId",
@@ -466,6 +457,15 @@ namespace ApexERP.Application.Services
                 var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
                     x.Id == record.WorkOrderId && x.CompanyId == companyId && x.Status == WorkOrderStatus.InProgress, token)
                     ?? throw new InvalidOperationException("Rework can only be posted while its work order is in progress.");
+                Guid? projectGrantId = null;
+                if (wo.ProjectId.HasValue)
+                {
+                    projectGrantId = await _db.Projects.Where(x =>
+                        x.Id == wo.ProjectId.Value && x.CompanyId == companyId).Select(x => x.GrantId).FirstOrDefaultAsync(token);
+                    if (projectGrantId.HasValue && !await _db.Grants.AnyAsync(x =>
+                        x.Id == projectGrantId.Value && x.CompanyId == companyId && x.Status == GrantStatus.Active, token))
+                        throw new InvalidOperationException("The work-order project grant is no longer active.");
+                }
                 var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
                     ?? throw new InvalidOperationException("Company not found.");
                 var wip = await ResolveConfiguredAccountAsync(companyId, "inventory.accounting.wipAccountId",
@@ -477,7 +477,7 @@ namespace ApexERP.Application.Services
                     new[]
                     {
                         new GlLineRequest(wip, record.ReworkCost, 0m, company.FunctionalCurrency, 1m,
-                            wo.CostCentreId, "Capitalise approved rework into WIP", ProjectId: wo.ProjectId),
+                            wo.CostCentreId, "Capitalise approved rework into WIP", ProjectId: wo.ProjectId, GrantId: projectGrantId),
                         new GlLineRequest(absorption, 0m, record.ReworkCost, company.FunctionalCurrency, 1m,
                             wo.CostCentreId, "Apply rework absorption to WIP", ProjectId: wo.ProjectId)
                     }, token);
