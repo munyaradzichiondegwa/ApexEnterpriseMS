@@ -5874,7 +5874,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid?>("WarehouseId").HasColumnType("uuid");
                     b.HasKey("Id");
                     b.HasIndex("CompanyId", "InventoryItemId", "WarehouseId", "LotNumber");
-                    b.HasIndex("CompanyId", "InventoryItemId", "WarehouseId", "SerialNumber").IsUnique().HasFilter("\"SerialNumber\" IS NOT NULL");
+                    b.HasIndex("CompanyId", "InventoryItemId", "SerialNumber").IsUnique().HasFilter("\"SerialNumber\" IS NOT NULL");
                     b.HasIndex("CompanyId", "InventoryItemId", "ExpiryDate");
                     b.ToTable("InventoryLotBalances");
                 });
