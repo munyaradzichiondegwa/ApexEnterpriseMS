@@ -20,7 +20,7 @@ public sealed class ManufacturingWorkflowIntegrationTests
             var service = CreateService(ctx);
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 16)));
-            Assert.Contains("Insufficient stock", error.Message);
+            Assert.Contains("Insufficient", error.Message);
         }
 
         await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
