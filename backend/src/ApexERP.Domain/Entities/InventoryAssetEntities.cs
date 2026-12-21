@@ -178,6 +178,8 @@ namespace ApexERP.Domain.Entities
         public decimal ExpectedQuantity { get; set; }
         public decimal CountedQuantity { get; set; }
         public bool IsCounted { get; set; }
+        public Guid? CountedBy { get; set; }
+        public DateTime? CountedAt { get; set; }
         public decimal UnitCost { get; set; }
         public string? CountedLotNumber { get; set; }
         public string? CountedSerialNumber { get; set; }
