@@ -83,13 +83,19 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.Sequence == sequence, token))
                     throw new InvalidOperationException("The work order already has an operation at this routing sequence.");
 
-                var existing = await _db.WorkOrderRoutingOperations.Where(x =>
-                    x.CompanyId == companyId && x.WorkCentreId == workCentreId &&
-                    (x.Status == "Planned" || x.Status == "InProgress") &&
-                    x.ScheduledStart.Date <= scheduledEnd.Date && x.ScheduledEnd.Date >= scheduledStart.Date)
-                    .ToListAsync(token);
                 var newDays = (scheduledEnd.Date - scheduledStart.Date).Days + 1;
                 var newHoursPerDay = (plannedSetupHours + plannedRunHours) / newDays;
+                // Serialize every centre/day reservation before reading current bookings. A
+                // work-order lock alone cannot prevent two different orders overbooking one centre.
+                for (var day = scheduledStart.Date; day <= scheduledEnd.Date; day = day.AddDays(1))
+                    await _db.AcquireTransactionLockAsync("manufacturing:capacity:" + companyId.ToString("N") +
+                        ":" + workCentreId.ToString("N") + ":" + day.ToString("yyyyMMdd"), token);
+
+                var existing = await _db.WorkOrderRoutingOperations.Where(x =>
+                    x.CompanyId == companyId && x.WorkCentreId == workCentreId &&
+                    (x.Status == "Planned" || x.Status == "InProgress" || x.Status == "Completed") &&
+                    x.ScheduledStart.Date <= scheduledEnd.Date && x.ScheduledEnd.Date >= scheduledStart.Date)
+                    .ToListAsync(token);
                 for (var day = scheduledStart.Date; day <= scheduledEnd.Date; day = day.AddDays(1))
                 {
                     var booked = existing.Where(x => x.ScheduledStart.Date <= day && x.ScheduledEnd.Date >= day)
@@ -138,6 +144,8 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Routing operations must be completed in sequence.");
                 if (actualStart.Date < operation.ScheduledStart.Date)
                     throw new InvalidOperationException("An operation cannot start before its scheduled start date.");
+                if (actualStart.Date > operation.ScheduledEnd.Date)
+                    throw new InvalidOperationException("An operation cannot start after its scheduled end date; revise the approved routing schedule first.");
                 operation.OperatorId = operatorId;
                 operation.ActualStart = actualStart;
                 operation.Status = "InProgress";
@@ -160,6 +168,12 @@ namespace ApexERP.Application.Services
                 if (operation.Status != "InProgress" || !operation.ActualStart.HasValue ||
                     operation.OperatorId == completedBy || actualEnd < operation.ActualStart.Value)
                     throw new InvalidOperationException("Only an in-progress operation may be completed by a user other than its operator.");
+                var workOrder = await _db.WorkOrders.FirstOrDefaultAsync(x =>
+                    x.Id == operation.WorkOrderId && x.CompanyId == companyId &&
+                    x.Status == WorkOrderStatus.InProgress, token)
+                    ?? throw new InvalidOperationException("The routing operation's work order is no longer in progress.");
+                if (actualEnd.Date > operation.ScheduledEnd.Date)
+                    throw new InvalidOperationException("An operation cannot complete after its scheduled end date; revise the approved routing schedule first.");
                 var centre = await _db.ManufacturingWorkCentres.FirstOrDefaultAsync(x =>
                     x.Id == operation.WorkCentreId && x.CompanyId == companyId && x.IsActive, token)
                     ?? throw new InvalidOperationException("The operation work centre is no longer active.");
