@@ -7,6 +7,7 @@ import { api, extractErrorMessage } from "@/lib/api";
 
 type Item = { id: string; sku: string; name: string; unitOfMeasure: string; quantityOnHand: number; averageCost: number; valuationMethod: string; reorderLevel: number; reorderQuantity: number; isActive: boolean; isManufactured: boolean };
 type Warehouse = { id: string; code: string; name: string; location?: string | null; isActive: boolean };
+type Reservation = { id: string; sku: string; name: string; unitOfMeasure: string; quantityOnHand: number; reservedQuantity: number; availableQuantity: number };
 type Account = { id: string; code: string; name: string; type: string; isActive: boolean };
 type Movement = { id: string; movementDate: string; movementType: string; quantity: number; unitCost: number; reference?: string | null; journalEntryId?: string | null };
 type WarehouseBalance = { id: string; code: string; name: string; quantityOnHand: number; inventoryValue: number; averageUnitCost: number };
@@ -20,6 +21,7 @@ export default function InventoryPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accounting, setAccounting] = useState<AccountingSettings>({grniAccountId:"",wipAccountId:"",adjustmentGainAccountId:"",adjustmentLossAccountId:"",purchasePriceVarianceAccountId:""});
   const [lowStock, setLowStock] = useState<Item[]>([]);
+  const [reservations, setReservations] = useState<Reservation[]>([]);
   const [selected, setSelected] = useState("");
   const [movements, setMovements] = useState<Movement[]>([]);
   const [warehouseBalances, setWarehouseBalances] = useState<WarehouseBalance[]>([]);
@@ -35,8 +37,8 @@ export default function InventoryPage() {
   async function load() {
     setError(null);
     try {
-      const [i, w, l] = await Promise.all([api.get("/inventory/items"), api.get("/inventory/warehouses"), api.get("/inventory/items/low-stock")]);
-      setItems(i.data); setWarehouses(w.data); setLowStock(l.data);
+      const [i, w, l, r] = await Promise.all([api.get("/inventory/items"), api.get("/inventory/warehouses"), api.get("/inventory/items/low-stock"), api.get("/inventory/items/reservations")]);
+      setItems(i.data); setWarehouses(w.data); setLowStock(l.data); setReservations(r.data);
       try {
         const a = await api.get("/gl/accounts");
         setAccounts(a.data.filter((x: Account) => x.isActive));
@@ -129,8 +131,8 @@ export default function InventoryPage() {
     <div className="flex flex-wrap gap-2 mb-5">{([["items","Items & balances"],["movements","Stock movements"],["transfers","Warehouse transfers"],["warehouses","Warehouses"],["reorder","Reorder alerts"],["accounting","Accounting setup"]] as const).map(([k,l]) => <button key={k} className={tab === k ? "btn-primary" : "btn-secondary"} onClick={() => setTab(k)}>{l}</button>)}</div>
 
     {tab === "items" && <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-      <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Item register and stock position</h2><table className="table-base"><thead><tr><th>SKU / Item</th><th>On hand</th><th>Average cost</th><th>Method</th><th>Reorder at</th><th>Class</th></tr></thead><tbody>
-        {items.map(i => <tr key={i.id} className={i.quantityOnHand <= i.reorderLevel ? "bg-amber-50" : ""}><td><div className="font-mono text-xs">{i.sku}</div><div className="font-medium">{i.name}</div><div className="text-xs text-slate-500">{i.unitOfMeasure}</div></td><td className="text-right">{fmt(i.quantityOnHand)}</td><td className="text-right">{fmt(i.averageCost)}</td><td>{i.valuationMethod}</td><td className="text-right">{fmt(i.reorderLevel)}</td><td>{i.isManufactured ? "Manufactured" : "Purchased"}</td></tr>)}
+      <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Item register and available stock</h2><table className="table-base"><thead><tr><th>SKU / Item</th><th>On hand</th><th>Reserved</th><th>Available</th><th>Average cost</th><th>Method</th><th>Reorder at</th><th>Class</th></tr></thead><tbody>
+        {items.map(i => {const reservation=reservations.find(r=>r.id===i.id);const available=reservation?.availableQuantity??i.quantityOnHand;return <tr key={i.id} className={available <= i.reorderLevel ? "bg-amber-50" : ""}><td><div className="font-mono text-xs">{i.sku}</div><div className="font-medium">{i.name}</div><div className="text-xs text-slate-500">{i.unitOfMeasure}</div></td><td className="text-right">{fmt(i.quantityOnHand)}</td><td className="text-right">{fmt(reservation?.reservedQuantity??0)}</td><td className="text-right font-medium">{fmt(available)}</td><td className="text-right">{fmt(i.averageCost)}</td><td>{i.valuationMethod}</td><td className="text-right">{fmt(i.reorderLevel)}</td><td>{i.isManufactured ? "Manufactured" : "Purchased"}</td></tr>})}
       </tbody></table>{!items.length && <p className="text-sm text-slate-500 py-4">No inventory items registered.</p>}</section>
       <form onSubmit={createItem} className="card space-y-3 h-fit"><h2 className="font-semibold">Register item</h2>
         <div><label className="label">SKU</label><input className="input" required value={itemForm.sku} onChange={e => setItemForm({...itemForm,sku:e.target.value})}/></div>
