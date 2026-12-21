@@ -200,14 +200,12 @@ namespace ApexERP.API.Controllers
                 .ToListAsync(ct);
 
 
-            var layerLocations = item.ValuationMethod == ValuationMethod.FIFO
-                ? await _db.InventoryCostLayers.Where(x => x.CompanyId == CompanyId &&
-                        x.InventoryItemId == itemId)
-                    .GroupBy(x => x.WarehouseId)
-                    .Select(g => new { WarehouseId = g.Key, Quantity = g.Sum(x => x.RemainingQuantity),
-                        Value = g.Sum(x => x.RemainingQuantity * x.UnitCost) })
-                    .ToListAsync(ct)
-                : new List<dynamic>();
+            var layerLocations = await _db.InventoryCostLayers.Where(x =>
+                    x.CompanyId == CompanyId && x.InventoryItemId == itemId)
+                .GroupBy(x => x.WarehouseId)
+                .Select(g => new { WarehouseId = g.Key, Quantity = g.Sum(x => x.RemainingQuantity),
+                    Value = g.Sum(x => x.RemainingQuantity * x.UnitCost) })
+                .ToListAsync(ct);
             var movementByLocation = movementLocations.ToDictionary(x => x.WarehouseId, x => x.Quantity);
             var layerByLocation = layerLocations.ToDictionary(x => (Guid?)x.WarehouseId,
                 x => (Quantity: (decimal)x.Quantity, Value: (decimal)x.Value));
