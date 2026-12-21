@@ -185,6 +185,106 @@ namespace ApexERP.Domain.Entities
         public decimal TotalMaterialCost { get; set; }
         public decimal TotalLabourCost { get; set; }
         public decimal TotalOverheadCost { get; set; }
+        public bool RequiresRouting { get; set; }
+        public decimal TotalReworkCost { get; set; }
+        public decimal TotalScrapCost { get; set; }
+        public decimal TotalScrapQuantity { get; set; }
+        public decimal StandardProductionCost { get; set; }
+        public decimal ProductionVariance { get; set; }
+    }
+
+    public class ManufacturingWorkCentre : TenantEntity
+    {
+        public string Code { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public decimal CapacityHoursPerDay { get; set; }
+        public decimal LabourRatePerHour { get; set; }
+        public decimal OverheadRatePerHour { get; set; }
+        public Guid? CostCentreId { get; set; }
+        public bool IsActive { get; set; } = true;
+    }
+
+    public class WorkOrderRoutingOperation : TenantEntity
+    {
+        public Guid WorkOrderId { get; set; }
+        public int Sequence { get; set; }
+        public Guid WorkCentreId { get; set; }
+        public string OperationName { get; set; } = string.Empty;
+        public decimal PlannedSetupHours { get; set; }
+        public decimal PlannedRunHours { get; set; }
+        public decimal ActualHours { get; set; }
+        public DateTime ScheduledStart { get; set; }
+        public DateTime ScheduledEnd { get; set; }
+        public DateTime? ActualStart { get; set; }
+        public DateTime? ActualEnd { get; set; }
+        public Guid? OperatorId { get; set; }
+        public Guid? CompletedBy { get; set; }
+        public string Status { get; set; } = "Planned";
+        public decimal LabourCost { get; set; }
+        public decimal OverheadCost { get; set; }
+    }
+
+    public class ManufacturingInspection : TenantEntity
+    {
+        public Guid WorkOrderId { get; set; }
+        public Guid? OperationId { get; set; }
+        public string InspectionType { get; set; } = "Final";
+        public decimal InspectedQuantity { get; set; }
+        public decimal AcceptedQuantity { get; set; }
+        public decimal RejectedQuantity { get; set; }
+        public decimal ReworkQuantity { get; set; }
+        public DateTime InspectionDate { get; set; }
+        public Guid InspectorId { get; set; }
+        public string Result { get; set; } = string.Empty;
+        public string? EvidenceReference { get; set; }
+    }
+
+    public class ManufacturingScrapRecord : TenantEntity
+    {
+        public Guid WorkOrderId { get; set; }
+        public Guid? OperationId { get; set; }
+        public decimal Quantity { get; set; }
+        public decimal UnitCost { get; set; }
+        public decimal ScrapCost { get; set; }
+        public string ReasonCode { get; set; } = string.Empty;
+        public string Status { get; set; } = "Draft";
+        public Guid PreparedBy { get; set; }
+        public Guid? ApprovedBy { get; set; }
+        public Guid? PostedBy { get; set; }
+        public DateTime? PostedAt { get; set; }
+        public Guid? JournalEntryId { get; set; }
+    }
+
+    public class ManufacturingReworkRecord : TenantEntity
+    {
+        public Guid WorkOrderId { get; set; }
+        public Guid OperationId { get; set; }
+        public decimal Quantity { get; set; }
+        public decimal ReworkCost { get; set; }
+        public string Reason { get; set; } = string.Empty;
+        public string Status { get; set; } = "Draft";
+        public Guid PreparedBy { get; set; }
+        public Guid? ApprovedBy { get; set; }
+        public Guid? PostedBy { get; set; }
+        public DateTime? PostedAt { get; set; }
+        public Guid? JournalEntryId { get; set; }
+    }
+
+    public class ManufacturingVariance : TenantEntity
+    {
+        public Guid WorkOrderId { get; set; }
+        public decimal StandardMaterialCost { get; set; }
+        public decimal ActualMaterialCost { get; set; }
+        public decimal StandardLabourCost { get; set; }
+        public decimal ActualLabourCost { get; set; }
+        public decimal StandardOverheadCost { get; set; }
+        public decimal ActualOverheadCost { get; set; }
+        public decimal ScrapCost { get; set; }
+        public decimal ReworkCost { get; set; }
+        public decimal TotalVariance { get; set; }
+        public Guid? JournalEntryId { get; set; }
+        public string Status { get; set; } = "Posted";
+        public DateTime PostedAt { get; set; }
     }
 
     // ---------- Project Management ----------
