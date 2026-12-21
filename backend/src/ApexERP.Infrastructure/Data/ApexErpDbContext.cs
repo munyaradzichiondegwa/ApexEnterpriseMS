@@ -127,6 +127,12 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<BomHeader> BomHeaders => Set<BomHeader>();
         public DbSet<BomLine> BomLines => Set<BomLine>();
         public DbSet<WorkOrder> WorkOrders => Set<WorkOrder>();
+        public DbSet<ManufacturingWorkCentre> ManufacturingWorkCentres => Set<ManufacturingWorkCentre>();
+        public DbSet<WorkOrderRoutingOperation> WorkOrderRoutingOperations => Set<WorkOrderRoutingOperation>();
+        public DbSet<ManufacturingInspection> ManufacturingInspections => Set<ManufacturingInspection>();
+        public DbSet<ManufacturingScrapRecord> ManufacturingScrapRecords => Set<ManufacturingScrapRecord>();
+        public DbSet<ManufacturingReworkRecord> ManufacturingReworkRecords => Set<ManufacturingReworkRecord>();
+        public DbSet<ManufacturingVariance> ManufacturingVariances => Set<ManufacturingVariance>();
 
         // Projects
         public DbSet<Project> Projects => Set<Project>();
@@ -259,6 +265,12 @@ namespace ApexERP.Infrastructure.Data
                 .HasPrincipalKey(x => new { x.Id, x.CompanyId, x.ProjectId })
                 .OnDelete(DeleteBehavior.Restrict);
 
+            modelBuilder.Entity<ManufacturingWorkCentre>().HasIndex(x => new { x.CompanyId, x.Code }).IsUnique();
+            modelBuilder.Entity<WorkOrderRoutingOperation>().HasIndex(x => new { x.CompanyId, x.WorkOrderId, x.Sequence }).IsUnique();
+            modelBuilder.Entity<ManufacturingInspection>().HasIndex(x => new { x.CompanyId, x.WorkOrderId, x.InspectionType, x.InspectionDate });
+            modelBuilder.Entity<ManufacturingScrapRecord>().HasIndex(x => new { x.CompanyId, x.WorkOrderId, x.Status });
+            modelBuilder.Entity<ManufacturingReworkRecord>().HasIndex(x => new { x.CompanyId, x.WorkOrderId, x.Status });
+            modelBuilder.Entity<ManufacturingVariance>().HasIndex(x => new { x.CompanyId, x.WorkOrderId }).IsUnique();
             modelBuilder.Entity<ProjectResourcePlan>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.Status });
             modelBuilder.Entity<ProjectMilestone>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.MilestoneNumber }).IsUnique();
             modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.JournalEntryId }).IsUnique();
