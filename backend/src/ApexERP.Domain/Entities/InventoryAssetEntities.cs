@@ -177,6 +177,9 @@ namespace ApexERP.Domain.Entities
         public decimal CountedQuantity { get; set; }
         public bool IsCounted { get; set; }
         public decimal UnitCost { get; set; }
+        public string? CountedLotNumber { get; set; }
+        public string? CountedSerialNumber { get; set; }
+        public DateTime? CountedExpiryDate { get; set; }
         public Guid? AdjustmentMovementId { get; set; }
     }
 }
