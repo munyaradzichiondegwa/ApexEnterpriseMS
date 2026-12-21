@@ -185,6 +185,9 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("The task assignee must be an active user in this company.");
             if (dueDate.HasValue && dueDate.Value.Date < project.StartDate.Date)
                 throw new InvalidOperationException("The task due date cannot precede the project start date.");
+            if (dueDate.HasValue && project.EndDate.HasValue &&
+                dueDate.Value.Date > project.EndDate.Value.Date)
+                throw new InvalidOperationException("The task due date cannot exceed the project end date.");
 
             if (predecessorTaskId.HasValue)
             {
@@ -192,6 +195,8 @@ namespace ApexERP.Application.Services
                     x.Id == predecessorTaskId.Value && x.CompanyId == companyId &&
                     x.ProjectId == projectId, ct)
                     ?? throw new InvalidOperationException("The predecessor task must belong to the same project and company.");
+                if (predecessorTaskId == Guid.Empty)
+                    throw new InvalidOperationException("A valid predecessor task is required.");
                 if (dueDate.HasValue && predecessor.DueDate.HasValue &&
                     dueDate.Value.Date < predecessor.DueDate.Value.Date)
                     throw new InvalidOperationException("A dependent task cannot be due before its predecessor.");
