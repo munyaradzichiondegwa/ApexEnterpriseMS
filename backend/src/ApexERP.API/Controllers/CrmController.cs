@@ -111,6 +111,11 @@ namespace ApexERP.API.Controllers
                     if (current == null) return null;
                     if (current.Status != SalesOrderStatus.Draft)
                         throw new InvalidOperationException("Only draft sales orders can be confirmed.");
+                    if (current.Lines.Count == 0)
+                        throw new InvalidOperationException("A sales order without item lines cannot be confirmed.");
+                    if (!await _db.Customers.AnyAsync(customer =>
+                        customer.Id == current.CustomerId && customer.CompanyId == CompanyId && customer.IsActive, token))
+                        throw new InvalidOperationException("The sales-order customer must remain active in this company at confirmation.");
                     var itemIds = current.Lines.Select(line => line.InventoryItemId).Distinct().OrderBy(itemId => itemId).ToList();
                     foreach (var itemId in itemIds)
                         await _db.AcquireTransactionLockAsync($"inventory:item:{CompanyId:N}:{itemId:N}", token);
