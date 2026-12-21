@@ -740,6 +740,10 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         {
             var service = new FixedAssetService(dispose,
                 new GlPostingService(dispose, new AuditService(dispose), new JournalControlOptions()));
+            var invalid = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.DisposeAsync(companyId, assetId, new DateTime(2026, 12, 21), 60m,
+                    bankAccountId, lossAccountId));
+            Assert.Contains("disposal gain or loss account", invalid.Message);
             await service.DisposeAsync(companyId, assetId, new DateTime(2026, 12, 21), 50m,
                 bankAccountId, lossAccountId);
         }
