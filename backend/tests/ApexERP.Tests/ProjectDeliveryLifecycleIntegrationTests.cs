@@ -185,6 +185,23 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             Assert.Equal("Completed", completedPlan.Status);
             Assert.Equal(200m, completedPlan.ActualCost);
 
+            var orphanedPostedCost = new ProjectCostJournal
+            {
+                CompanyId = companyId, ProjectId = projectId, SourceType = "Timesheet",
+                SourceId = Guid.NewGuid(), CostDate = new DateTime(2026, 12, 10),
+                Amount = 1m, DebitAccountId = debitAccountId, CreditAccountId = creditAccountId,
+                Status = "Posted", PreparedBy = preparedBy, PostedBy = journalPoster,
+                PostedAt = DateTime.UtcNow, JournalEntryId = Guid.NewGuid()
+            };
+            ctx.ProjectCostJournals.Add(orphanedPostedCost);
+            await ctx.SaveChangesAsync();
+            var blockedCloseout = await service.PrepareProjectCloseoutAsync(companyId, projectId, closeoutPreparer);
+            Assert.Equal("Blocked", blockedCloseout.Status);
+            Assert.Equal(1, blockedCloseout.UnreconciledCostCount);
+            ctx.ProjectCloseouts.Remove(blockedCloseout);
+            ctx.ProjectCostJournals.Remove(orphanedPostedCost);
+            await ctx.SaveChangesAsync();
+
             var closeout = await service.PrepareProjectCloseoutAsync(companyId, projectId, closeoutPreparer);
             closeoutId = closeout.Id;
             Assert.Equal("Draft", closeout.Status);
