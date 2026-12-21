@@ -649,7 +649,7 @@ namespace ApexERP.Application.Services
                         exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " movement " + movement.Id + " has no matching posted GRNI reversal journal link.");
                     var sourceReceiptLine = receiptLineById.GetValueOrDefault(returnLine.GoodsReceiptLineId);
                     InventoryMovement? originalGrnMovement = null;
-                    if (sourceReceiptLine?.InventoryMovementId.HasValue == true &&
+                    if (sourceReceiptLine != null && sourceReceiptLine.InventoryMovementId.HasValue &&
                         movementById.TryGetValue(sourceReceiptLine.InventoryMovementId.Value, out var sourceMovement))
                         originalGrnMovement = sourceMovement;
                     if (originalGrnMovement == null ||
