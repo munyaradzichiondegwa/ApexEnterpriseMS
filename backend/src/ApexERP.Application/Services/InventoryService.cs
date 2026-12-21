@@ -599,6 +599,8 @@ namespace ApexERP.Application.Services
                 line.CountedQuantity = countedQuantity;
                 line.CountedBy = recordedBy;
                 line.CountedAt = DateTime.UtcNow;
+                line.CountedBy = recordedBy;
+                line.CountedAt = DateTime.UtcNow;
                 line.CountedLotNumber = resolvedLotNumber;
                 line.CountedSerialNumber = resolvedSerialNumber;
                 line.CountedExpiryDate = resolvedExpiryDate;
