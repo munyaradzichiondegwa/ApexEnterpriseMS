@@ -39,6 +39,8 @@ namespace ApexERP.Application.Services
             if (bom.Lines.Any(l => l.QtyPerUnit <= 0m || l.ScrapFactor < 0m))
                 throw new InvalidOperationException("BOM component quantities must be positive and scrap factors cannot be negative.");
 
+            if (bom.Lines.Any(l => l.ComponentItemId == bom.FinishedItemId))
+                throw new InvalidOperationException("A BOM cannot consume its own finished item.");
             var componentIds = bom.Lines.Select(l => l.ComponentItemId).Distinct().ToList();
             var components = await _db.InventoryItems
                 .Where(i => i.CompanyId == companyId && i.IsActive && componentIds.Contains(i.Id))
@@ -81,7 +83,7 @@ namespace ApexERP.Application.Services
                     var project = await _db.Projects.FirstOrDefaultAsync(
                         p => p.Id == wo.ProjectId.Value && p.CompanyId == companyId, token)
                         ?? throw new InvalidOperationException("The work order project does not belong to this company.");
-                    if (date.Date < project.StartDate.Date || (project.EndDate.HasValue && date.Date > project.EndDate.Value.Date))
+                    if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active) || date.Date < project.StartDate.Date || (project.EndDate.HasValue && date.Date > project.EndDate.Value.Date))
                         throw new InvalidOperationException("The work order release date is outside the linked project's active period.");
                     if (project.CostCentreId.HasValue && project.CostCentreId != wo.CostCentreId)
                         throw new InvalidOperationException("The work order cost centre no longer matches its linked project.");
@@ -101,6 +103,8 @@ namespace ApexERP.Application.Services
                     bom.Lines.Any(l => l.QtyPerUnit <= 0m || l.ScrapFactor < 0m))
                     throw new InvalidOperationException("The bill of materials has invalid batch or component quantities.");
 
+                if (bom.Lines.Any(l => l.ComponentItemId == bom.FinishedItemId))
+                    throw new InvalidOperationException("A BOM cannot consume its own finished item.");
                 var componentIds = bom.Lines.Select(l => l.ComponentItemId).Distinct().ToList();
                 var activeComponentCount = await _db.InventoryItems.CountAsync(
                     i => i.CompanyId == companyId && i.IsActive && componentIds.Contains(i.Id), token);
@@ -160,7 +164,7 @@ namespace ApexERP.Application.Services
                     var project = await _db.Projects.FirstOrDefaultAsync(x =>
                         x.Id == wo.ProjectId.Value && x.CompanyId == companyId, token)
                         ?? throw new InvalidOperationException("The work-order project no longer belongs to this company.");
-                    if (date.Date < project.StartDate.Date ||
+                    if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active) || date.Date < project.StartDate.Date ||
                         (project.EndDate.HasValue && date.Date > project.EndDate.Value.Date) ||
                         (project.CostCentreId.HasValue && project.CostCentreId != wo.CostCentreId))
                         throw new InvalidOperationException("The work-order project is not valid for the completion date or configured cost centre.");
