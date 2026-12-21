@@ -107,6 +107,7 @@ export default function InventoryCountsWorkspace({ onPosted }: { onPosted: () =>
     }, "Physical count posted. Inventory adjustments and GL entries were committed atomically.");
   }
 
+  const selectedNewLineItem = items.find(x => x.id === newLine.inventoryItemId);
   return <div className="space-y-4">
     {error && <div role="alert" className="rounded bg-red-50 p-3 text-sm text-red-700">{error}</div>}
     {message && <div role="status" className="rounded bg-emerald-50 p-3 text-sm text-emerald-800">{message}</div>}
@@ -152,9 +153,9 @@ export default function InventoryCountsWorkspace({ onPosted }: { onPosted: () =>
             <p className="text-xs text-slate-500">Use this when the physical count finds a tracked identity that was not present in the opening ledger snapshot. Existing serials in another warehouse must be transferred, not added as new stock.</p>
             <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
               <div className="md:col-span-1"><label className="label">Tracked item</label><select className="input" required value={newLine.inventoryItemId} onChange={e=>setNewLine({inventoryItemId:e.target.value,lot:"",serial:"",expiry:""})}><option value="">Select item</option>{items.filter(x=>x.requiresLotTracking||x.requiresSerialTracking||x.requiresExpiryTracking).map(x=><option key={x.id} value={x.id}>{x.sku} — {x.name}</option>)}</select></div>
-              <div><label className="label">Lot number</label><input className="input" value={newLine.lot} onChange={e=>setNewLine(v=>({...v,lot:e.target.value}))}/></div>
-              <div><label className="label">Serial number</label><input className="input" value={newLine.serial} onChange={e=>setNewLine(v=>({...v,serial:e.target.value}))}/></div>
-              <div><label className="label">Expiry date</label><input className="input" type="date" value={newLine.expiry} onChange={e=>setNewLine(v=>({...v,expiry:e.target.value}))}/></div>
+              <div><label className="label">Lot number</label><input className="input" required={!!selectedNewLineItem&&(selectedNewLineItem.requiresLotTracking||selectedNewLineItem.requiresExpiryTracking)} value={newLine.lot} onChange={e=>setNewLine(v=>({...v,lot:e.target.value}))}/></div>
+              <div><label className="label">Serial number</label><input className="input" required={!!selectedNewLineItem?.requiresSerialTracking} value={newLine.serial} onChange={e=>setNewLine(v=>({...v,serial:e.target.value}))}/></div>
+              <div><label className="label">Expiry date</label><input className="input" type="date" required={!!selectedNewLineItem?.requiresExpiryTracking} value={newLine.expiry} onChange={e=>setNewLine(v=>({...v,expiry:e.target.value}))}/></div>
             </div>
             <button className="btn-secondary" disabled={busy||!newLine.inventoryItemId}>Add traceability line</button>
           </form>}
