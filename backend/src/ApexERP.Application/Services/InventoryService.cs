@@ -597,6 +597,8 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The counted serial number already exists in this company's inventory traceability ledger.");
 
                 line.CountedQuantity = countedQuantity;
+                line.CountedBy = recordedBy;
+                line.CountedAt = DateTime.UtcNow;
                 line.CountedLotNumber = resolvedLotNumber;
                 line.CountedSerialNumber = resolvedSerialNumber;
                 line.CountedExpiryDate = resolvedExpiryDate;
