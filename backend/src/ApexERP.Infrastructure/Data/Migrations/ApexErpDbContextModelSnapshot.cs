@@ -4049,7 +4049,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid>("ParentAssetId").HasColumnType("uuid");
                     b.Property<DateTime>("PreparedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid>("PreparedBy").HasColumnType("uuid");
-                    b.Property<Guid?>("PostedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("PostedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("PostedBy").HasColumnType("uuid");
                     b.Property<string>("Reason").IsRequired().HasColumnType("text");
                     b.Property<string>("Status").IsRequired().HasColumnType("text");
