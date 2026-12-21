@@ -1805,11 +1805,12 @@
       "migrationId": "20261221110000_AddSupplierReturnsAndGrnReversals",
       "className": "AddSupplierReturnsAndGrnReversals",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221110000_AddSupplierReturnsAndGrnReversals.cs",
-      "sourceSha": "c55ab9788de08a73c3c7cfda2b7b8815fb0104dc",
+      "sourceSha": "29043ed4cb3f7b19437485899ec9f1fbfc8476e3",
       "operations": {
+        "AddColumn": 4,
         "CreateTable": 2,
-        "CreateIndex": 2,
-        "AddColumn": 4
+        "CreateIndex": 3,
+        "AddForeignKey": 1
       },
       "referencedIdentifiers": [
         "SupplierReturns",
@@ -1820,7 +1821,9 @@
         "InventoryMovementId",
         "LotNumber",
         "SerialNumber",
-        "ExpiryDate"
+        "ExpiryDate",
+        "FK_SupplierReturnLines_SupplierReturns_SupplierReturnId",
+        "IX_SupplierReturnLines_SupplierReturnId"
       ]
     }
   ],
