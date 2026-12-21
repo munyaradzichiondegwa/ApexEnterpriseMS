@@ -39,6 +39,12 @@ namespace ApexERP.API.Controllers
                 return Conflict(new { error = "The project number already exists in this company." });
             if (p.EndDate.HasValue && p.EndDate.Value.Date < p.StartDate.Date)
                 return BadRequest(new { error = "The project end date cannot precede its start date." });
+            if (p.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x =>
+                x.Id == p.CostCentreId.Value && x.CompanyId == CompanyId, ct))
+                return BadRequest(new { error = "The project cost centre must belong to this company." });
+            if (p.GrantId.HasValue && !await _db.Grants.AnyAsync(x =>
+                x.Id == p.GrantId.Value && x.CompanyId == CompanyId && x.Status == GrantStatus.Active, ct))
+                return BadRequest(new { error = "The project grant must be active and belong to this company." });
 
             p.CompanyId = CompanyId;
             p.ProjectNo = p.ProjectNo.Trim();
