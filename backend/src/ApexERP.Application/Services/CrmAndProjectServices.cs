@@ -275,6 +275,15 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The timesheet has already been approved.");
                 if (ts.CreatedBy.HasValue && ts.CreatedBy.Value == approvedBy)
                     throw new InvalidOperationException("The timesheet preparer cannot approve their own submission.");
+                var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                    x.Id == ts.ProjectId && x.CompanyId == companyId, token);
+                if (project == null || project.Status is not (ProjectStatus.Planning or ProjectStatus.Active) ||
+                    ts.Date.Date < project.StartDate.Date ||
+                    (project.EndDate.HasValue && ts.Date.Date > project.EndDate.Value.Date))
+                    throw new InvalidOperationException("The timesheet cannot be approved outside an open project's dates.");
+                if (!await _db.Employees.AnyAsync(x =>
+                    x.Id == ts.EmployeeId && x.CompanyId == companyId && x.IsActive, token))
+                    throw new InvalidOperationException("The timesheet employee must still be active in this company.");
                 ts.IsApproved = true;
                 ts.ApprovedBy = approvedBy;
                 await _db.SaveChangesAsync(token);
