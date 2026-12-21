@@ -132,8 +132,10 @@ public sealed class InventoryCountIntegrationTests
         Assert.Equal(4m, (await verify.InventoryItems.SingleAsync(x => x.Id == decreaseItemId)).QuantityOnHand);
         Assert.Equal(5, await verify.InventoryMovements.CountAsync());
         Assert.Equal(2, await verify.JournalEntries.CountAsync());
-        Assert.All(await verify.InventoryCountLines.Where(x => x.InventoryCountId == countId).ToListAsync(),
-            line => Assert.True(line.IsCounted));
+        var recordedLines = await verify.InventoryCountLines.Where(x => x.InventoryCountId == countId).ToListAsync();
+        Assert.All(recordedLines, line => Assert.True(line.IsCounted));
+        Assert.All(recordedLines, line => Assert.Equal(counterId, line.CountedBy));
+        Assert.All(recordedLines, line => Assert.NotNull(line.CountedAt));
     }
     [PostgresFact]
     public async Task Physical_count_positive_variances_create_identified_lot_and_serial_balances()
