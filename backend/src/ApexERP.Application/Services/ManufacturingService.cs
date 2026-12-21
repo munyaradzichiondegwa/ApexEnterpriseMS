@@ -863,11 +863,22 @@ namespace ApexERP.Application.Services
                 .OrderBy(x => x.MovementDate).ThenBy(x => x.CreatedAt).ToListAsync(ct);
             var movementJournalIds = movements.Where(x => x.JournalEntryId.HasValue)
                 .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
-            var absorptionReference = $"MFG-ABSORB-{workOrder.WoNo}";
+            var scrapRecords = await _db.ManufacturingScrapRecords.Where(x =>
+                x.CompanyId == companyId && x.WorkOrderId == workOrderId).ToListAsync(ct);
+            var reworkRecords = await _db.ManufacturingReworkRecords.Where(x =>
+                x.CompanyId == companyId && x.WorkOrderId == workOrderId).ToListAsync(ct);
+            var productionVariance = await _db.ManufacturingVariances.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.WorkOrderId == workOrderId, ct);
+            var controlJournalIds = scrapRecords.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value)
+                .Concat(reworkRecords.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Concat(productionVariance?.JournalEntryId.HasValue == true
+                    ? new[] { productionVariance.JournalEntryId.Value } : Array.Empty<Guid>())
+                .Distinct().ToList();
+            var absorptionReference = "MFG-ABSORB-" + workOrder.WoNo;
             var journals = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
                 x.CompanyId == companyId && x.Source == JournalSource.Manufacturing &&
                 (x.Reference == workOrder.WoNo || x.Reference == absorptionReference ||
-                 movementJournalIds.Contains(x.Id))).ToListAsync(ct);
+                 movementJournalIds.Contains(x.Id) || controlJournalIds.Contains(x.Id))).ToListAsync(ct);
 
             decimal materialIssues = 0m;
             decimal finishedGoodsReceived = 0m;
@@ -924,7 +935,57 @@ namespace ApexERP.Application.Services
             if (Math.Abs(materialIssues - workOrder.TotalMaterialCost) > 0.000001m)
                 exceptions.Add("Material issue movements do not reconcile to the work-order material cost.");
 
-            if (workOrder.Status == WorkOrderStatus.Completed)
+            var postedScrapCost = scrapRecords.Where(x => x.Status == "Posted").Sum(x => x.ScrapCost);
+            var postedReworkCost = reworkRecords.Where(x => x.Status == "Posted").Sum(x => x.ReworkCost);
+            if (scrapRecords.Any(x => x.Status != "Posted" || !x.JournalEntryId.HasValue) ||
+                Math.Abs(postedScrapCost - workOrder.TotalScrapCost) > 0.000001m ||
+                Math.Abs(scrapRecords.Where(x => x.Status == "Posted").Sum(x => x.Quantity) - workOrder.TotalScrapQuantity) > 0.000001m)
+                exceptions.Add("Manufacturing scrap records, approvals and WIP write-off journals do not reconcile to the work order.");
+            if (reworkRecords.Any(x => x.Status != "Posted" || !x.JournalEntryId.HasValue) ||
+                Math.Abs(postedReworkCost - workOrder.TotalReworkCost) > 0.000001m)
+                exceptions.Add("Manufacturing rework records and WIP absorption journals do not reconcile to the work order.");
+
+            foreach (var scrap in scrapRecords.Where(x => x.Status == "Posted"))
+            {
+                var journal = journals.FirstOrDefault(x => x.Id == scrap.JournalEntryId);
+                if (journal == null || journal.Status != JournalStatus.Posted ||
+                    Math.Abs(journal.Lines.Where(x => x.GlAccountId == wipAccountId).Sum(x => x.Debit - x.Credit) + scrap.ScrapCost) > 0.000001m)
+                    exceptions.Add("Scrap record " + scrap.Id + " has no matching posted WIP credit journal.");
+            }
+            foreach (var rework in reworkRecords.Where(x => x.Status == "Posted"))
+            {
+                var journal = journals.FirstOrDefault(x => x.Id == rework.JournalEntryId);
+                if (journal == null || journal.Status != JournalStatus.Posted ||
+                    Math.Abs(journal.Lines.Where(x => x.GlAccountId == wipAccountId).Sum(x => x.Debit - x.Credit) - rework.ReworkCost) > 0.000001m)
+                    exceptions.Add("Rework record " + rework.Id + " has no matching posted WIP debit journal.");
+            }
+            if (workOrder.RequiresRouting && workOrder.Status == WorkOrderStatus.Completed)
+            {
+                if (productionVariance == null ||
+                    Math.Abs(productionVariance.TotalVariance - workOrder.ProductionVariance) > 0.000001m)
+                    exceptions.Add("The completed routed work order has no matching standard-cost production variance record.");
+                else if (Math.Abs(productionVariance.TotalVariance) > 0.000001m)
+                {
+                    var varianceJournal = productionVariance.JournalEntryId.HasValue
+                        ? journals.FirstOrDefault(x => x.Id == productionVariance.JournalEntryId.Value) : null;
+                    if (varianceJournal == null || varianceJournal.Status != JournalStatus.Posted ||
+                        Math.Abs(varianceJournal.Lines.Where(x => x.GlAccountId == wipAccountId)
+                            .Sum(x => x.Debit - x.Credit) + productionVariance.TotalVariance) > 0.000001m)
+                        exceptions.Add("Production variance does not reconcile to its posted WIP adjustment journal.");
+                }
+                var operations = await _db.WorkOrderRoutingOperations.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == workOrderId).ToListAsync(ct);
+                if (operations.Count == 0 || operations.Any(x => x.Status != "Completed"))
+                    exceptions.Add("The completed routed work order has incomplete routing operations.");
+                var finalInspection = await _db.ManufacturingInspections.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.InspectionType == "Final")
+                    .OrderByDescending(x => x.InspectionDate).FirstOrDefaultAsync(ct);
+                if (finalInspection == null || Math.Abs(finalInspection.AcceptedQuantity - workOrder.QtyProduced) > 0.000001m ||
+                    Math.Abs(finalInspection.RejectedQuantity - workOrder.TotalScrapQuantity) > 0.000001m ||
+                    finalInspection.ReworkQuantity != 0m)
+                    exceptions.Add("Final inspection quantities do not reconcile to accepted output and scrap.");
+            }
+            else if (workOrder.Status == WorkOrderStatus.Completed)
             {
                 if (Math.Abs(movements.Where(x => x.MovementType == MovementType.ProductionReceipt)
                     .Sum(x => x.Quantity) - workOrder.QtyProduced) > 0.000001m)
@@ -939,7 +1000,8 @@ namespace ApexERP.Application.Services
             }
 
             var expectedWip = Math.Round(materialIssues + workOrder.TotalLabourCost +
-                workOrder.TotalOverheadCost - finishedGoodsReceived, 6);
+                workOrder.TotalOverheadCost + postedReworkCost - postedScrapCost -
+                (workOrder.RequiresRouting ? workOrder.ProductionVariance : 0m) - finishedGoodsReceived, 6);
             var ledgerWip = Math.Round(journals.SelectMany(x => x.Lines)
                 .Where(x => x.GlAccountId == wipAccountId).Sum(x => x.Debit - x.Credit), 6);
             var variance = Math.Round(ledgerWip - expectedWip, 6);
