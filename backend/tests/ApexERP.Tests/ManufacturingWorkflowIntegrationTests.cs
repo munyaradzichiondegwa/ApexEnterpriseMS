@@ -432,6 +432,7 @@ public sealed class ManufacturingWorkflowIntegrationTests
         var scrapPreparer = Guid.NewGuid();
         var scrapApprover = Guid.NewGuid();
         var scrapPoster = Guid.NewGuid();
+        var completionUserId = Guid.NewGuid();
         Guid operationId;
 
         await using (var setup = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
@@ -501,7 +502,7 @@ public sealed class ManufacturingWorkflowIntegrationTests
             await service.PostScrapAsync(scenario.CompanyId, scrap.Id, scrapPoster, new DateTime(2026, 12, 15));
 
             await service.CompleteAsync(scenario.CompanyId, scenario.WorkOrderId, 0.5m, 30m, 15m,
-                new DateTime(2026, 12, 15));
+                new DateTime(2026, 12, 15), CancellationToken.None, completionUserId);
             var reconciliation = await service.GetWipReconciliationAsync(scenario.CompanyId, scenario.WorkOrderId);
             Assert.True(reconciliation.Reconciled, string.Join(" | ", reconciliation.Exceptions));
             Assert.Equal(0m, reconciliation.ExpectedWip);
@@ -518,6 +519,7 @@ public sealed class ManufacturingWorkflowIntegrationTests
         Assert.Equal(10m, completed.ProductionVariance);
         var variance = await verify.ManufacturingVariances.SingleAsync(x => x.WorkOrderId == scenario.WorkOrderId);
         Assert.Equal(10m, variance.TotalVariance);
+        Assert.Equal(completionUserId, variance.PostedBy);
         Assert.NotNull(variance.JournalEntryId);
         Assert.Equal("Posted", (await verify.ManufacturingScrapRecords.SingleAsync()).Status);
         Assert.Equal("Posted", (await verify.ManufacturingReworkRecords.SingleAsync()).Status);
