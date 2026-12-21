@@ -51,3 +51,9 @@ No test result is inferred from code presence. Backend/PostgreSQL, frontend type
 - Goods receipts revalidate linked project status and grant attribution before posting.
 - Asset disposal validates proceeds and gain/loss account types, company ownership and posting eligibility; rejection is exercised before a valid disposal.
 - These are targeted controls, not completion of the remaining module workflows. Exact-head CI and the outstanding scope remain open.
+
+- Project creation now validates optional cost-centre ownership and requires any linked grant to be active in the same company.
+- Work-order planning validates linked project state, schedule bounds, grant status and BOM effective date; release repeats the BOM effective-date check inside the manufacturing transaction.
+- Fixed-asset depreciation rejects malformed carrying-value inputs and unsupported methods, and excludes assets not yet acquired as of the depreciation run date. PostgreSQL acceptance includes a future-dated asset that must remain unchanged.
+- Asset registration independently validates all three category ledger mappings, so service callers cannot bypass the API's account-type/company checks.
+- These additions remain unverified until the complete suite runs against the final head. Remaining inventory, manufacturing, procurement, asset and project capabilities listed above are not closed.
