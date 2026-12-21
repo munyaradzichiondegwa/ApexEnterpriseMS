@@ -2142,6 +2142,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("ProjectId").HasColumnType("uuid");
                     b.Property<Guid>("GlAccountId")
                         .HasColumnType("uuid");
                     
