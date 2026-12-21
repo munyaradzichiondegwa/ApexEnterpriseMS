@@ -45,3 +45,9 @@ No test result is inferred from code presence. Backend/PostgreSQL, frontend type
 - Fixed-asset disposal removes gross carrying value (net book value plus accumulated depreciation), rather than historical acquisition cost, after revaluation. Revaluation dates cannot precede acquisition. A PostgreSQL test exercises disposal following revaluation.
 - #145 has passed its own CI, but its divergent changes are not proof of #144 compatibility. Reconcile the overlapping inventory valuation policy and run the combined exact-head suite before merging.
 - Full remaining scope remains open: inventory count/reservation/lot/serial/expiry; production routing/capacity/quality/scrap/rework/variance; supplier evidence/returns/GRN reversal/match exceptions; asset components/impairment/reconciliation; project resources/milestone billing/cost journals/closeout. No completion or production release is claimed.
+
+## Further hardening (verification pending)
+- Project tasks cannot be created or changed after project completion or cancellation; PostgreSQL acceptance covers closed-project rejection.
+- Goods receipts revalidate linked project status and grant attribution before posting.
+- Asset disposal validates proceeds and gain/loss account types, company ownership and posting eligibility; rejection is exercised before a valid disposal.
+- These are targeted controls, not completion of the remaining module workflows. Exact-head CI and the outstanding scope remain open.
