@@ -4040,6 +4040,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
                     b.Property<decimal>("AllocatedAccumulatedDepreciation").HasColumnType("numeric(20,6)");
                     b.Property<decimal>("AllocatedCost").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("AllocatedRevaluationSurplus").HasColumnType("numeric(20,6)");
                     b.Property<DateTime>("AllocationDate").HasColumnType("timestamp with time zone");
                     b.Property<Guid>("BatchId").HasColumnType("uuid");
                     b.Property<Guid>("CompanyId").HasColumnType("uuid");
