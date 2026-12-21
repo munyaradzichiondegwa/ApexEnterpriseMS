@@ -5826,6 +5826,8 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid?>("SalesAccountId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("RequiresLotTracking").HasColumnType("boolean");
+                    b.Property<bool>("RequiresSerialTracking").HasColumnType("boolean");
                     b.Property<string>("Sku")
                         .IsRequired()
                         .HasColumnType("text");
@@ -5871,7 +5873,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.Property<Guid?>("WarehouseId").HasColumnType("uuid");
                     b.HasKey("Id");
-                    b.HasIndex("CompanyId", "InventoryItemId", "WarehouseId", "LotNumber").IsUnique().HasFilter("\"SerialNumber\" IS NULL");
+                    b.HasIndex("CompanyId", "InventoryItemId", "WarehouseId", "LotNumber");
                     b.HasIndex("CompanyId", "InventoryItemId", "WarehouseId", "SerialNumber").IsUnique().HasFilter("\"SerialNumber\" IS NOT NULL");
                     b.HasIndex("CompanyId", "InventoryItemId", "ExpiryDate");
                     b.ToTable("InventoryLotBalances");
