@@ -132,6 +132,8 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
         var customerId = Guid.NewGuid();
         var itemId = Guid.NewGuid();
         var userId = Guid.NewGuid();
+        var inventoryAssetId = Guid.NewGuid();
+        var cogsAccountId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
@@ -146,10 +148,20 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
                 Id = customerId, CompanyId = companyId, Code = "RESERVE-CUSTOMER",
                 Name = "Reservation customer", Currency = "USD", IsActive = true
             });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = inventoryAssetId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = cogsAccountId, CompanyId = companyId, Code = "5100", Name = "Cost of sales", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
             seed.InventoryItems.Add(new InventoryItem
             {
                 Id = itemId, CompanyId = companyId, Sku = "RESERVE-ITEM",
-                Name = "Reservable item", QuantityOnHand = 5m, AverageCost = 10m, IsActive = true
+                Name = "Reservable item", QuantityOnHand = 5m, AverageCost = 10m, IsActive = true,
+                AssetAccountId = inventoryAssetId, CogsAccountId = cogsAccountId, ValuationMethod = ValuationMethod.AVCO
             });
             await seed.SaveChangesAsync();
         }
@@ -174,7 +186,8 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
             await using var request = db.NewContext(companyId, userId, tenantId);
             var audit = new AuditService(request);
             var gl = new GlPostingService(request, audit, new JournalControlOptions());
-            var controller = new CrmController(request, new CrmService(request, new ArService(request, gl)), audit)
+            var inventory = new InventoryService(request, gl);
+            var controller = new CrmController(request, new CrmService(request, new ArService(request, gl)), audit, inventory)
             {
                 ControllerContext = new ControllerContext
                 {
@@ -195,17 +208,59 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
 
         var firstResponse = await ConfirmAsync(firstOrderId);
         Assert.IsType<OkObjectResult>(firstResponse);
+
+        await using (var reservedIssueContext = db.NewContext(companyId, userId, tenantId))
+        {
+            var reservedIssueAudit = new AuditService(reservedIssueContext);
+            var reservedIssueGl = new GlPostingService(reservedIssueContext, reservedIssueAudit, new JournalControlOptions());
+            var reservedIssue = new InventoryService(reservedIssueContext, reservedIssueGl);
+            var blocked = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                reservedIssue.IssueAsync(companyId, itemId, null, 2m, new DateTime(2026, 12, 21),
+                    MovementType.Adjustment, "NON-SALES-ISSUE"));
+            Assert.Contains("reserved for confirmed sales orders", blocked.Message);
+        }
+
+        await using (var fulfilmentContext = db.NewContext(companyId, userId, tenantId))
+        {
+            var fulfilmentAudit = new AuditService(fulfilmentContext);
+            var fulfilmentGl = new GlPostingService(fulfilmentContext, fulfilmentAudit, new JournalControlOptions());
+            var fulfilmentInventory = new InventoryService(fulfilmentContext, fulfilmentGl);
+            var fulfilmentController = new CrmController(fulfilmentContext,
+                new CrmService(fulfilmentContext, new ArService(fulfilmentContext, fulfilmentGl)),
+                fulfilmentAudit, fulfilmentInventory)
+            {
+                ControllerContext = new ControllerContext
+                {
+                    HttpContext = new DefaultHttpContext
+                    {
+                        User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                        {
+                            new Claim("sub", userId.ToString()),
+                            new Claim("company_id", companyId.ToString()),
+                            new Claim("tenant_id", tenantId.ToString()),
+                            new Claim("role", "Administrator")
+                        }, "sales-fulfilment-test"))
+                    }
+                }
+            };
+            var fulfilled = await fulfilmentController.FulfillSalesOrder(firstOrderId,
+                new FulfillSalesOrderRequest(null, new DateTime(2026, 12, 21)), CancellationToken.None);
+            Assert.IsType<OkObjectResult>(fulfilled);
+        }
+
         var secondResponse = await ConfirmAsync(secondOrderId);
         var conflict = Assert.IsType<ConflictObjectResult>(secondResponse);
         Assert.Contains("Insufficient unreserved stock", conflict.Value!.GetType()
             .GetProperty("error")!.GetValue(conflict.Value)!.ToString());
 
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
-        Assert.Equal(SalesOrderStatus.Confirmed,
+        Assert.Equal(SalesOrderStatus.Fulfilled,
             (await verify.SalesOrders.SingleAsync(x => x.Id == firstOrderId)).Status);
         Assert.Equal(SalesOrderStatus.Draft,
             (await verify.SalesOrders.SingleAsync(x => x.Id == secondOrderId)).Status);
-        Assert.Equal(5m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+        Assert.Equal(1m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+        Assert.Single(await verify.InventoryMovements.Where(x => x.MovementType == MovementType.Sale).ToListAsync());
+        Assert.Single(await verify.JournalEntries.ToListAsync());
         Assert.Equal(2, await verify.SalesOrders.CountAsync(x => x.CompanyId == companyId));
 
         await using var reservationContext = db.NewContext(companyId, userId, tenantId);
@@ -232,7 +287,7 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
             await inventoryController.GetReservations(CancellationToken.None));
         var reservation = ((System.Collections.IEnumerable)reservationResponse.Value!)
             .Cast<object>().Single();
-        Assert.Equal(4m, reservation.GetType().GetProperty("ReservedQuantity")!.GetValue(reservation));
+        Assert.Equal(0m, reservation.GetType().GetProperty("ReservedQuantity")!.GetValue(reservation));
         Assert.Equal(1m, reservation.GetType().GetProperty("AvailableQuantity")!.GetValue(reservation));
     }
 
