@@ -33,3 +33,9 @@ The candidate's InventoryController, FixedAssetsController, FixedAssetService, I
 ## Not yet accepted
 
 No test result is inferred from code presence. Backend/PostgreSQL, frontend typecheck/build/tests, migration drift/clean install, tenant/RLS and browser workflows must all pass on the exact PR head. Any compile/runtime failure must be corrected and rerun before merge. Remaining scope above stays open and must not be represented as complete.
+
+## Subsequent hardening (verification pending)
+- FIFO issue ordering now breaks receipt-date ties deterministically; warehouse transfers preserve the original receipt date rather than resetting inventory age.
+- Timesheet approval revalidates the project's open status and date range and the employee's active company membership. PostgreSQL acceptance includes a project schedule change between submission and approval.
+- The overlapping #145 branch is divergent. Its warehouse-specific AVCO proposal must not be cherry-picked blindly: receipt costing on this branch currently maintains a company-wide moving average. The costing policy and reconciliation must be validated together before integration.
+- Earlier CI runs were superseded by subsequent commits; exact-head verification remains mandatory.
