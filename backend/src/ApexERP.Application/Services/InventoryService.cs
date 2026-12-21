@@ -78,7 +78,8 @@ namespace ApexERP.Application.Services
                 var movement = new InventoryMovement
                 {
                     CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
-                    MovementDate = date, MovementType = type, Quantity = quantity, UnitCost = unitCost, Reference = reference
+                    MovementDate = date, MovementType = type, Quantity = quantity, UnitCost = unitCost, Reference = reference,
+                    CostCentreId = costCentreId, ProjectId = projectId, FundCentreId = fundCentreId, GrantId = grantId
                 };
                 _db.InventoryMovements.Add(movement);
 
@@ -116,13 +117,14 @@ namespace ApexERP.Application.Services
                     ? (string.IsNullOrWhiteSpace(serialNumber) ? null : serialNumber.Trim())
                     : lotNumber.Trim();
                 var normalizedSerialNumber = string.IsNullOrWhiteSpace(serialNumber) ? null : serialNumber.Trim();
+                var normalizedExpiryDate = expiryDate?.Date;
                 if (traceBalanceId.HasValue)
                 {
                     var existingBalance = await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
                         x.Id == traceBalanceId.Value && x.CompanyId == companyId &&
                         x.InventoryItemId == itemId && x.WarehouseId == warehouseId &&
                         x.LotNumber == normalizedLotNumber && x.SerialNumber == normalizedSerialNumber &&
-                        x.ExpiryDate == expiryDate?.Date, token)
+                        x.ExpiryDate == normalizedExpiryDate, token)
                         ?? throw new InvalidOperationException("The selected traceability balance no longer matches the receipt identity.");
                     if (item.RequiresSerialTracking)
                         throw new InvalidOperationException("A serial-tracked receipt cannot increase an existing serial balance.");
@@ -300,7 +302,8 @@ namespace ApexERP.Application.Services
                 {
                     CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
                     MovementDate = date, MovementType = type, Quantity = -quantity,
-                    UnitCost = Math.Round(costOfIssue / quantity, 6), Reference = reference
+                    UnitCost = Math.Round(costOfIssue / quantity, 6), Reference = reference,
+                    CostCentreId = costCentreId, ProjectId = projectId, FundCentreId = fundCentreId, GrantId = grantId
                 };
                 _db.InventoryMovements.Add(movement);
 
