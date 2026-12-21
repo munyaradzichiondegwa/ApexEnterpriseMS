@@ -69,6 +69,11 @@ namespace ApexERP.Application.Services
         {
             if (asset.UsefulLifeMonths <= 0)
                 throw new InvalidOperationException($"Asset {asset.AssetNo} has an invalid useful life.");
+            if (!Enum.IsDefined(typeof(DepreciationMethod), asset.DepreciationMethod))
+                throw new InvalidOperationException($"Asset {asset.AssetNo} has an unsupported depreciation method.");
+            if (asset.AcquisitionDate == default || asset.ResidualValue < 0m ||
+                asset.CurrentNbv < 0m || asset.CurrentNbv < asset.ResidualValue)
+                throw new InvalidOperationException($"Asset {asset.AssetNo} has invalid carrying-value or acquisition data.");
             if (asset.Status != AssetStatus.Active || asset.CurrentNbv <= asset.ResidualValue) return 0m;
 
             decimal charge = asset.DepreciationMethod switch
@@ -103,7 +108,8 @@ namespace ApexERP.Application.Services
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("Company functional currency is not configured.");
                 var assets = await _db.FixedAssets.Include(a => a.Category)
-                    .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active)
+                    .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active &&
+                        a.AcquisitionDate.Date <= periodDate.Date)
                     .OrderBy(a => a.CategoryId).ThenBy(a => a.AssetNo).ToListAsync(token);
                 var entries = new List<DepreciationEntry>();
 
