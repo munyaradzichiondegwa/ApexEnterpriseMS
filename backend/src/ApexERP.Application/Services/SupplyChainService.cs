@@ -224,6 +224,10 @@ namespace ApexERP.Application.Services
                         var project = await _db.Projects.FirstOrDefaultAsync(
                             p => p.Id == po.ProjectId.Value && p.CompanyId == companyId, token)
                             ?? throw new InvalidOperationException("The purchase-order project no longer belongs to this company.");
+                        if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                            throw new InvalidOperationException("Goods cannot be received against a closed project; resolve the outstanding commitment before closeout.");
+                        if (project.GrantId.HasValue && po.GrantId != project.GrantId)
+                            throw new InvalidOperationException("The purchase-order grant no longer matches the linked project.");
                         projectCostCentreId = project.CostCentreId;
                     }
                     await _inventory.ReceiveAsync(companyId, lr.InventoryItemId, warehouseId, lr.QuantityReceived,
