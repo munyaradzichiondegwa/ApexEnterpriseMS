@@ -190,6 +190,16 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Asset is already disposed.");
                 if (disposalDate.Date < asset.AcquisitionDate.Date)
                     throw new InvalidOperationException("The disposal date cannot precede the acquisition date.");
+                var latestDepreciationDate = await _db.DepreciationEntries.Where(x =>
+                    x.CompanyId == companyId && x.FixedAssetId == assetId)
+                    .Select(x => (DateTime?)x.PeriodDate).MaxAsync(token);
+                var latestRevaluationDate = await _db.AssetRevaluations.Where(x =>
+                    x.CompanyId == companyId && x.FixedAssetId == assetId)
+                    .Select(x => (DateTime?)x.RevaluationDate).MaxAsync(token);
+                var latestAssetEventDate = new[] { latestDepreciationDate, latestRevaluationDate }
+                    .Where(x => x.HasValue).Select(x => x!.Value).DefaultIfEmpty(asset.AcquisitionDate).Max();
+                if (disposalDate.Date < latestAssetEventDate.Date)
+                    throw new InvalidOperationException("The disposal date cannot precede the asset's latest depreciation or revaluation event.");
 
                 var category = asset.Category
                     ?? throw new InvalidOperationException("The asset category is missing.");
@@ -216,15 +226,15 @@ namespace ApexERP.Application.Services
 
                 var glLines = new List<GlLineRequest>
                 {
-                    new(category.AccumulatedDepreciationAccountId, asset.AccumulatedDepreciation, 0, functionalCurrency, 1m, null, "Clear accumulated depreciation"),
-                    new(bankOrReceivableAccountId, proceeds, 0, functionalCurrency, 1m, null, "Disposal proceeds"),
-                    new(category.AssetAccountId, 0, asset.CurrentNbv + asset.AccumulatedDepreciation, functionalCurrency, 1m, null, "Remove gross carrying amount")
+                    new(category.AccumulatedDepreciationAccountId, asset.AccumulatedDepreciation, 0, functionalCurrency, 1m, asset.CostCentreId, "Clear accumulated depreciation"),
+                    new(bankOrReceivableAccountId, proceeds, 0, functionalCurrency, 1m, asset.CostCentreId, "Disposal proceeds"),
+                    new(category.AssetAccountId, 0, asset.CurrentNbv + asset.AccumulatedDepreciation, functionalCurrency, 1m, asset.CostCentreId, "Remove gross carrying amount")
                 };
 
                 if (gainLoss > 0m)
-                    glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, 0, gainLoss, functionalCurrency, 1m, null, "Gain on disposal"));
+                    glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, 0, gainLoss, functionalCurrency, 1m, asset.CostCentreId, "Gain on disposal"));
                 else if (gainLoss < 0m)
-                    glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, -gainLoss, 0, functionalCurrency, 1m, null, "Loss on disposal"));
+                    glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, -gainLoss, 0, functionalCurrency, 1m, asset.CostCentreId, "Loss on disposal"));
 
                 await _gl.PostAsync(companyId, disposalDate, JournalSource.Assets,
                     $"Disposal of {asset.AssetNo}", asset.AssetNo, glLines, token);
@@ -257,6 +267,18 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Cannot revalue a disposed asset.");
                 if (revaluationDate.Date < asset.AcquisitionDate.Date)
                     throw new InvalidOperationException("The revaluation date cannot precede acquisition.");
+                var latestDepreciationDate = await _db.DepreciationEntries.Where(x =>
+                    x.CompanyId == companyId && x.FixedAssetId == assetId)
+                    .Select(x => (DateTime?)x.PeriodDate).MaxAsync(token);
+                var latestRevaluationDate = await _db.AssetRevaluations.Where(x =>
+                    x.CompanyId == companyId && x.FixedAssetId == assetId)
+                    .Select(x => (DateTime?)x.RevaluationDate).MaxAsync(token);
+                var latestAssetEventDate = new[] { latestDepreciationDate, latestRevaluationDate }
+                    .Where(x => x.HasValue).Select(x => x!.Value).DefaultIfEmpty(asset.AcquisitionDate).Max();
+                if (revaluationDate.Date < latestAssetEventDate.Date)
+                    throw new InvalidOperationException("The revaluation date cannot precede the asset's latest depreciation or revaluation event.");
+                if (asset.CumulativeRevaluationSurplus < 0m)
+                    throw new InvalidOperationException("The asset has an invalid negative cumulative revaluation surplus; reconcile its valuation history before revaluation.");
                 var category = asset.Category
                     ?? throw new InvalidOperationException("The asset category is missing.");
                 if (category.CompanyId != companyId)
@@ -279,8 +301,8 @@ namespace ApexERP.Application.Services
                         $"Revaluation of {asset.AssetNo}", asset.AssetNo,
                         new[]
                         {
-                            new GlLineRequest(category.AssetAccountId, surplus, 0m, functionalCurrency, 1m, null, "Revaluation increase"),
-                            new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, 0m, surplus, functionalCurrency, 1m, null, "Revaluation surplus (OCI)")
+                            new GlLineRequest(category.AssetAccountId, surplus, 0m, functionalCurrency, 1m, asset.CostCentreId, "Revaluation increase"),
+                            new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, 0m, surplus, functionalCurrency, 1m, asset.CostCentreId, "Revaluation surplus (OCI)")
                         }, token);
                     asset.CumulativeRevaluationSurplus += surplus;
                 }
@@ -292,7 +314,7 @@ namespace ApexERP.Application.Services
                     var lines = new List<GlLineRequest>();
                     if (ociReversal > 0m)
                         lines.Add(new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value,
-                            ociReversal, 0m, functionalCurrency, 1m, null, "Reverse prior revaluation surplus (OCI)"));
+                            ociReversal, 0m, functionalCurrency, 1m, asset.CostCentreId, "Reverse prior revaluation surplus (OCI)"));
                     if (profitOrLoss > 0m)
                     {
                         var lossSetting = await _db.CompanySettings.FirstOrDefaultAsync(x =>
@@ -302,10 +324,10 @@ namespace ApexERP.Application.Services
                                 x.IsActive && x.IsPostable && x.Type == GlAccountType.Expense, token))
                             throw new InvalidOperationException("Configure an active, postable same-company Expense account at fixed-assets.revaluationLossAccountId before recognising a revaluation decrease beyond the asset's remaining revaluation surplus.");
                         lines.Add(new GlLineRequest(lossAccountId, profitOrLoss, 0m, functionalCurrency,
-                            1m, null, "Revaluation decrease recognised in profit or loss"));
+                            1m, asset.CostCentreId, "Revaluation decrease recognised in profit or loss"));
                     }
                     lines.Add(new GlLineRequest(category.AssetAccountId, 0m, decrease,
-                        functionalCurrency, 1m, null, "Revaluation decrease"));
+                        functionalCurrency, 1m, asset.CostCentreId, "Revaluation decrease"));
                     journal = await _gl.PostAsync(companyId, revaluationDate, JournalSource.Assets,
                         $"Revaluation of {asset.AssetNo}", asset.AssetNo, lines, token);
                     asset.CumulativeRevaluationSurplus = Math.Max(0m, asset.CumulativeRevaluationSurplus - ociReversal);
