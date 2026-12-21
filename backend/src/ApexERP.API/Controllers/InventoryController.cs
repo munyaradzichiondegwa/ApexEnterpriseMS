@@ -12,7 +12,7 @@ namespace ApexERP.API.Controllers
     public record TransferStockRequest(Guid ItemId, Guid SourceWarehouseId, Guid DestinationWarehouseId, decimal Quantity, DateTime TransferDate);
     public record InventoryAccountingSettingsRequest(Guid GrniAccountId, Guid WipAccountId, Guid AdjustmentGainAccountId, Guid AdjustmentLossAccountId, Guid PurchasePriceVarianceAccountId);
     public record CreateInventoryCountRequest(Guid? WarehouseId, DateTime CountDate);
-    public record RecordInventoryCountLineRequest(decimal CountedQuantity);
+    public record RecordInventoryCountLineRequest(decimal CountedQuantity, string? CountedLotNumber = null, string? CountedSerialNumber = null, DateTime? CountedExpiryDate = null);
 
     [Route("api/v1/inventory")]
     public class InventoryController : ApiControllerBase
@@ -128,7 +128,8 @@ namespace ApexERP.API.Controllers
                 .Join(_db.InventoryItems, line => line.InventoryItemId, item => item.Id,
                     (line, item) => new { line.Id, line.InventoryItemId, item.Sku, item.Name,
                         line.InventoryLotBalanceId, line.ExpectedQuantity, line.CountedQuantity,
-                        line.IsCounted, Variance = line.IsCounted ? line.CountedQuantity - line.ExpectedQuantity : (decimal?)null,
+                        line.IsCounted, line.CountedLotNumber, line.CountedSerialNumber, line.CountedExpiryDate,
+                        Variance = line.IsCounted ? line.CountedQuantity - line.ExpectedQuantity : (decimal?)null,
                         line.UnitCost, line.AdjustmentMovementId })
                 .OrderBy(x => x.Sku).ThenBy(x => x.Id).ToListAsync(ct);
             return Ok(new { Count = count, Lines = lines });
@@ -153,7 +154,7 @@ namespace ApexERP.API.Controllers
             try
             {
                 return Ok(await _inventory.RecordCountAsync(CompanyId, countId, lineId,
-                    req.CountedQuantity, UserId, ct));
+                    req.CountedQuantity, UserId, ct, req.CountedLotNumber, req.CountedSerialNumber, req.CountedExpiryDate));
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
