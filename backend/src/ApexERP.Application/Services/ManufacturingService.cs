@@ -76,6 +76,7 @@ namespace ApexERP.Application.Services
                 if (wo.ScheduledStart.HasValue && scheduledStart.Date < wo.ScheduledStart.Value.Date ||
                     wo.ScheduledEnd.HasValue && scheduledEnd.Date > wo.ScheduledEnd.Value.Date)
                     throw new InvalidOperationException("The operation schedule must fall within the approved work-order window.");
+                await _db.AcquireTransactionLockAsync("manufacturing:work-centre:" + companyId.ToString("N") + ":" + workCentreId.ToString("N"), token);
                 var centre = await _db.ManufacturingWorkCentres.FirstOrDefaultAsync(x =>
                     x.Id == workCentreId && x.CompanyId == companyId && x.IsActive, token)
                     ?? throw new InvalidOperationException("The selected work centre is not active in this company.");
