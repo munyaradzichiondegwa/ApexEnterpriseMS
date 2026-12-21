@@ -2118,3 +2118,5 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Project task timesheets now reserve budgeted hours and revalidate them at approval; fixed-asset event chronology and cost-centre posting, inventory movement chronology, and manufacturing schedule enforcement have been hardened. New PostgreSQL acceptance tests are pending exact-head CI.
 
 - Fixed-asset components are now registerable through the API/workspace, and parent disposal is blocked while active components remain. IAS 36 impairment posting now revalidates carrying amount and chronology, uses functional currency, reverses revaluation surplus through OCI first, and enforces independent preparation/approval/posting. PostgreSQL acceptance is pending exact-head CI.
+
+- Inventory reservations now take effect atomically at sales-order confirmation; confirmed/invoiced order quantities are deducted from available stock, with item-level transaction locks and PostgreSQL overcommitment acceptance.
