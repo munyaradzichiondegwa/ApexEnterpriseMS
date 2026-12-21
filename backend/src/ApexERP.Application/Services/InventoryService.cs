@@ -566,50 +566,38 @@ namespace ApexERP.Application.Services
                         ?? throw new InvalidOperationException("A counted inventory item is no longer active in this company.");
                     var reference = $"INV-COUNT-{count.Id:N}-{line.Id:N}";
                     InventoryMovement movement;
+                    var selectedLot = line.InventoryLotBalanceId.HasValue
+                        ? await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
+                            x.Id == line.InventoryLotBalanceId.Value && x.CompanyId == companyId &&
+                            x.InventoryItemId == line.InventoryItemId, token)
+                            ?? throw new InvalidOperationException("The counted lot no longer exists in this company.")
+                        : null;
                     if (variance > 0m)
                     {
-                        if (item.RequiresLotTracking || item.RequiresSerialTracking || line.InventoryLotBalanceId.HasValue)
-                            throw new InvalidOperationException("A positive variance for traceable stock must first be identified through a controlled lot/serial receipt; an unidentified count variance cannot create traceability records.");
+                        var lotNumber = selectedLot?.LotNumber ?? line.CountedLotNumber;
+                        var serialNumber = selectedLot?.SerialNumber ?? line.CountedSerialNumber;
+                        var expiryDate = selectedLot?.ExpiryDate ?? line.CountedExpiryDate;
+                        if (item.RequiresLotTracking && string.IsNullOrWhiteSpace(lotNumber))
+                            throw new InvalidOperationException("A positive lot-tracked count variance requires an identified lot.");
+                        if (item.RequiresSerialTracking && (string.IsNullOrWhiteSpace(serialNumber) || variance != 1m))
+                            throw new InvalidOperationException("A positive serial-tracked count variance requires one uniquely identified serial unit.");
+                        if (item.RequiresExpiryTracking && !expiryDate.HasValue)
+                            throw new InvalidOperationException("A positive expiry-tracked count variance requires a known expiry date.");
                         movement = await ReceiveAsync(companyId, item.Id, count.WarehouseId,
                             variance, line.UnitCost, count.CountDate, MovementType.Adjustment,
-                            reference, ct: token);
+                            reference, ct: token, lotNumber: lotNumber,
+                            serialNumber: serialNumber, expiryDate: expiryDate);
                     }
                     else
                     {
-                        var selectedLot = line.InventoryLotBalanceId.HasValue
-                            ? await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
-                                x.Id == line.InventoryLotBalanceId.Value && x.CompanyId == companyId &&
-                                x.InventoryItemId == line.InventoryItemId, token)
-                                ?? throw new InvalidOperationException("The counted lot no longer exists in this company.")
-                            : null;
+                        if ((item.RequiresLotTracking || item.RequiresSerialTracking) && selectedLot == null)
+                            throw new InvalidOperationException("A negative traceable-stock count variance must identify the exact lot or serial balance being reduced.");
                         movement = await IssueAsync(companyId, item.Id, count.WarehouseId,
                             -variance, count.CountDate, MovementType.Adjustment,
                             reference, ct: token, lotNumber: selectedLot?.LotNumber,
                             serialNumber: selectedLot?.SerialNumber, traceBalanceId: selectedLot?.Id);
-                    }
-
-                    if (line.InventoryLotBalanceId.HasValue)
-                    {
-                        var lot = await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
-                            x.Id == line.InventoryLotBalanceId.Value && x.CompanyId == companyId &&
-                            x.InventoryItemId == line.InventoryItemId, token)
-                            ?? throw new InvalidOperationException("The counted lot no longer exists in this company.");
-                        if (variance > 0m && string.IsNullOrWhiteSpace(lot.SerialNumber))
-                        {
-                            _db.InventoryLotBalances.Add(new InventoryLotBalance
-                            {
-                                CompanyId = companyId, InventoryItemId = lot.InventoryItemId,
-                                WarehouseId = lot.WarehouseId, LotNumber = lot.LotNumber,
-                                ExpiryDate = lot.ExpiryDate, QuantityOnHand = variance,
-                                UnitCost = lot.UnitCost, SourceMovementId = movement.Id
-                            });
-                        }
-                        else
-                        {
-                            lot.QuantityOnHand = line.CountedQuantity;
-                            if (variance > 0m && !string.IsNullOrWhiteSpace(lot.SerialNumber))
-                                lot.SourceMovementId = movement.Id;
-                        }
+                        if (selectedLot != null)
+                            selectedLot.QuantityOnHand = line.CountedQuantity;
                     }
                     line.AdjustmentMovementId = movement.Id;
                 }
