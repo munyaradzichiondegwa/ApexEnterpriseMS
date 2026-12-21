@@ -284,7 +284,8 @@ public sealed class InventoryCountIntegrationTests
                 {
                     Id = Guid.NewGuid(), CompanyId = companyId, Sku = "EXPIRED-LOT-01", Name = "Expired lot-controlled material",
                     AssetAccountId = assetId, CogsAccountId = lossId,
-                    ValuationMethod = ValuationMethod.FIFO, RequiresLotTracking = true
+                    ValuationMethod = ValuationMethod.FIFO, RequiresLotTracking = true,
+                    RequiresExpiryTracking = true
                 });
             await seed.SaveChangesAsync();
         }
@@ -313,6 +314,9 @@ public sealed class InventoryCountIntegrationTests
             Assert.Equal(0m, lot.QuantityOnHand);
 
             var expiredItem = await ctx.InventoryItems.SingleAsync(x => x.Sku == "EXPIRED-LOT-01");
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ReceiveAsync(companyId, expiredItem.Id, null, 3m, 4m,
+                    new DateTime(2026, 12, 1), MovementType.GRN, "MISSING-EXPIRY", lotNumber: "LOT-MISSING"));
             await service.ReceiveAsync(companyId, expiredItem.Id, null, 3m, 4m,
                 new DateTime(2026, 12, 1), MovementType.GRN, "EXPIRED-LOT-RECEIPT",
                 lotNumber: "LOT-EXPIRED", expiryDate: new DateTime(2026, 12, 15));
