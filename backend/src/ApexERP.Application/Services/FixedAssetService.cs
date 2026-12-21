@@ -32,8 +32,18 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
-                if (!await _db.AssetCategories.AnyAsync(c => c.Id == categoryId && c.CompanyId == companyId, token))
-                    throw new InvalidOperationException("The asset category does not belong to this company.");
+                var category = await _db.AssetCategories.FirstOrDefaultAsync(c =>
+                    c.Id == categoryId && c.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The asset category does not belong to this company.");
+                var requiredAccounts = await _db.GlAccounts.Where(a =>
+                    a.CompanyId == companyId && a.IsActive && a.IsPostable &&
+                    new[] { category.AssetAccountId, category.DepreciationExpenseAccountId,
+                        category.AccumulatedDepreciationAccountId }.Contains(a.Id)).ToListAsync(token);
+                if (requiredAccounts.Count != 3 ||
+                    !requiredAccounts.Any(a => a.Id == category.AssetAccountId && a.Type == GlAccountType.Asset) ||
+                    !requiredAccounts.Any(a => a.Id == category.DepreciationExpenseAccountId && a.Type == GlAccountType.Expense) ||
+                    !requiredAccounts.Any(a => a.Id == category.AccumulatedDepreciationAccountId && a.Type == GlAccountType.Asset))
+                    throw new InvalidOperationException("The asset category must have active, postable same-company Asset, Expense and accumulated-depreciation Asset accounts.");
                 if (costCentreId.HasValue && !await _db.CostCentres.AnyAsync(c =>
                     c.Id == costCentreId.Value && c.CompanyId == companyId, token))
                     throw new InvalidOperationException("The cost centre does not belong to this company.");
