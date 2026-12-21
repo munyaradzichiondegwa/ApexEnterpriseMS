@@ -1805,16 +1805,22 @@
       "migrationId": "20261221110000_AddSupplierReturnsAndGrnReversals",
       "className": "AddSupplierReturnsAndGrnReversals",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221110000_AddSupplierReturnsAndGrnReversals.cs",
-      "sourceSha": "30c869db5c01bf49f185ae7773a606e666ba4325",
+      "sourceSha": "c55ab9788de08a73c3c7cfda2b7b8815fb0104dc",
       "operations": {
         "CreateTable": 2,
-        "CreateIndex": 2
+        "CreateIndex": 2,
+        "AddColumn": 4
       },
       "referencedIdentifiers": [
         "SupplierReturns",
         "SupplierReturnLines",
         "IX_SupplierReturns_CompanyId_ReturnNumber",
-        "IX_SupplierReturnLines_CompanyId_SupplierReturnId_GoodsReceiptLineId"
+        "IX_SupplierReturnLines_CompanyId_SupplierReturnId_GoodsReceiptLineId",
+        "GoodsReceiptLines",
+        "InventoryMovementId",
+        "LotNumber",
+        "SerialNumber",
+        "ExpiryDate"
       ]
     }
   ],
