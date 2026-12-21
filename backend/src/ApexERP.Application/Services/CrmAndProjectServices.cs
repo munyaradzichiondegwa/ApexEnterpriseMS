@@ -157,6 +157,7 @@ namespace ApexERP.Application.Services
     {
         private readonly ApexErpDbContext _db;
         private readonly GlPostingService? _gl;
+        private readonly ArService? _ar;
 
         // The one-argument constructor keeps read-only project reporting callers lightweight.
         public ProjectService(ApexErpDbContext db)
@@ -168,6 +169,458 @@ namespace ApexERP.Application.Services
         {
             _db = db;
             _gl = gl;
+        }
+
+        public ProjectService(ApexErpDbContext db, GlPostingService gl, ArService ar)
+        {
+            _db = db;
+            _gl = gl;
+            _ar = ar;
+        }
+
+        public async Task<ProjectResourcePlan> CreateResourcePlanAsync(Guid companyId, Guid projectId,
+            string resourceType, string resourceName, Guid? employeeId, Guid? inventoryItemId, Guid? vendorId,
+            Guid? warehouseId, string unitOfMeasure, decimal plannedQuantity, decimal plannedUnitCost,
+            DateTime startDate, DateTime? endDate, Guid preparedBy, string? notes = null,
+            CancellationToken ct = default)
+        {
+            var normalizedType = (resourceType ?? string.Empty).Trim();
+            if (preparedBy == Guid.Empty || string.IsNullOrWhiteSpace(resourceName) ||
+                string.IsNullOrWhiteSpace(unitOfMeasure) || plannedQuantity <= 0m || plannedUnitCost < 0m ||
+                startDate == default || (endDate.HasValue && endDate.Value.Date < startDate.Date))
+                throw new InvalidOperationException("A resource name, unit, positive quantity, non-negative unit cost, valid dates and preparer are required.");
+            var targetCount = (employeeId.HasValue ? 1 : 0) + (inventoryItemId.HasValue ? 1 : 0) + (vendorId.HasValue ? 1 : 0);
+            if (targetCount != 1 ||
+                (normalizedType == "Employee" && !employeeId.HasValue) ||
+                (normalizedType == "InventoryItem" && !inventoryItemId.HasValue) ||
+                (normalizedType == "Vendor" && !vendorId.HasValue) ||
+                normalizedType is not ("Employee" or "InventoryItem" or "Vendor"))
+                throw new InvalidOperationException("A resource plan must identify exactly one company-owned Employee, InventoryItem or Vendor matching its resource type.");
+
+            return await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync("project-resource-plan:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
+                var project = await _db.Projects.FirstOrDefaultAsync(x => x.Id == projectId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project not found in this company.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                    throw new InvalidOperationException("Resource plans cannot be created for a closed or completed project.");
+                if (startDate.Date < project.StartDate.Date || (project.EndDate.HasValue &&
+                    (startDate.Date > project.EndDate.Value.Date || (endDate.HasValue && endDate.Value.Date > project.EndDate.Value.Date))))
+                    throw new InvalidOperationException("Resource plan dates must fall within the project delivery window.");
+
+                if (employeeId.HasValue && !await _db.Employees.AnyAsync(x =>
+                    x.Id == employeeId.Value && x.CompanyId == companyId, token))
+                    throw new InvalidOperationException("The planned employee does not belong to this company.");
+                if (inventoryItemId.HasValue && !await _db.InventoryItems.AnyAsync(x =>
+                    x.Id == inventoryItemId.Value && x.CompanyId == companyId && x.IsActive, token))
+                    throw new InvalidOperationException("The planned inventory item is not active in this company.");
+                if (vendorId.HasValue && !await _db.Vendors.AnyAsync(x =>
+                    x.Id == vendorId.Value && x.CompanyId == companyId && x.IsActive, token))
+                    throw new InvalidOperationException("The planned vendor is not active in this company.");
+                if (warehouseId.HasValue && !await _db.Warehouses.AnyAsync(x =>
+                    x.Id == warehouseId.Value && x.CompanyId == companyId && x.IsActive, token))
+                    throw new InvalidOperationException("The resource warehouse is not active in this company.");
+
+                var existingPlans = await _db.ProjectResourcePlans.Where(x =>
+                    x.CompanyId == companyId && x.ProjectId == projectId &&
+                    (x.Status == "Draft" || x.Status == "Approved"))
+                    .SumAsync(x => x.PlannedQuantity * x.PlannedUnitCost, token);
+                var postedCosts = await _db.ProjectCostJournals.Where(x =>
+                    x.CompanyId == companyId && x.ProjectId == projectId && x.Status == "Posted")
+                    .SumAsync(x => x.Amount, token);
+                var plannedCost = plannedQuantity * plannedUnitCost;
+                if (project.Budget > 0m && existingPlans + postedCosts + plannedCost > project.Budget)
+                    throw new InvalidOperationException("The resource plan would exceed the remaining project budget.");
+
+                var plan = new ProjectResourcePlan
+                {
+                    CompanyId = companyId, ProjectId = projectId, ResourceType = normalizedType,
+                    ResourceName = resourceName.Trim(), EmployeeId = employeeId, InventoryItemId = inventoryItemId,
+                    VendorId = vendorId, WarehouseId = warehouseId, UnitOfMeasure = unitOfMeasure.Trim(),
+                    PlannedQuantity = plannedQuantity, PlannedUnitCost = plannedUnitCost,
+                    StartDate = startDate, EndDate = endDate, Status = "Draft",
+                    PreparedBy = preparedBy, Notes = notes
+                };
+                _db.ProjectResourcePlans.Add(plan);
+                await _db.SaveChangesAsync(token);
+                return plan;
+            }, ct);
+        }
+
+        public async Task<ProjectResourcePlan> ApproveResourcePlanAsync(Guid companyId, Guid planId,
+            Guid approvedBy, CancellationToken ct = default)
+        {
+            if (approvedBy == Guid.Empty) throw new InvalidOperationException("An approving user is required.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                var plan = await _db.ProjectResourcePlans.FirstOrDefaultAsync(x =>
+                    x.Id == planId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project resource plan not found.");
+                await _db.AcquireTransactionLockAsync("project-resource-plan:" + companyId.ToString("N") + ":" + plan.ProjectId.ToString("N"), token);
+                if (plan.Status != "Draft" || plan.PreparedBy == approvedBy)
+                    throw new InvalidOperationException("Only a draft resource plan may be approved by a user other than its preparer.");
+                var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                    x.Id == plan.ProjectId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project not found.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                    throw new InvalidOperationException("A resource plan cannot be approved for a closed project.");
+                plan.Status = "Approved";
+                plan.ApprovedBy = approvedBy;
+                plan.ApprovedAt = DateTime.UtcNow;
+                await _db.SaveChangesAsync(token);
+                return plan;
+            }, ct);
+        }
+
+        public async Task<ProjectMilestone> CreateMilestoneAsync(Guid companyId, Guid projectId,
+            string name, string? description, DateTime dueDate, decimal amount, string currency,
+            decimal exchangeRate, Guid revenueAccountId, Guid arControlAccountId,
+            Guid vatControlAccountId, Guid vatOutputAccountId, Guid? taxCodeId,
+            Guid preparedBy, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(name) || dueDate == default || amount <= 0m ||
+                string.IsNullOrWhiteSpace(currency) || exchangeRate <= 0m || preparedBy == Guid.Empty)
+                throw new InvalidOperationException("A milestone name, due date, positive amount, currency, exchange rate and preparer are required.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync("project-milestone:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
+                var project = await _db.Projects.FirstOrDefaultAsync(x => x.Id == projectId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project not found in this company.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active) || !project.ClientId.HasValue)
+                    throw new InvalidOperationException("A milestone requires an open project linked to a customer.");
+                if (dueDate.Date < project.StartDate.Date || (project.EndDate.HasValue && dueDate.Date > project.EndDate.Value.Date))
+                    throw new InvalidOperationException("The milestone due date must fall within the project delivery window.");
+                var accounts = await _db.GlAccounts.Where(x => x.CompanyId == companyId &&
+                    new[] { revenueAccountId, arControlAccountId, vatControlAccountId, vatOutputAccountId }.Contains(x.Id) &&
+                    x.IsActive && x.IsPostable).Select(x => x.Id).ToListAsync(token);
+                if (accounts.Count != 4)
+                    throw new InvalidOperationException("All milestone revenue, AR control, VAT control and VAT output accounts must be active and postable in this company.");
+                if (taxCodeId.HasValue && !await _db.TaxCodes.AnyAsync(x =>
+                    x.Id == taxCodeId.Value && x.CompanyId == companyId && x.IsActive &&
+                    x.Type == TaxType.VAT && x.EffectiveFrom.Date <= dueDate.Date &&
+                    (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= dueDate.Date), token))
+                    throw new InvalidOperationException("The milestone tax code must be an active VAT code effective on the billing date.");
+                var sequence = await _db.ProjectMilestones.CountAsync(x =>
+                    x.CompanyId == companyId && x.ProjectId == projectId, token) + 1;
+                var milestone = new ProjectMilestone
+                {
+                    CompanyId = companyId, ProjectId = projectId,
+                    MilestoneNumber = "MS-" + project.ProjectNo + "-" + sequence.ToString("D3"),
+                    Name = name.Trim(), Description = description, DueDate = dueDate,
+                    Amount = amount, Currency = currency.Trim().ToUpperInvariant(),
+                    ExchangeRate = exchangeRate, RevenueAccountId = revenueAccountId,
+                    ArControlAccountId = arControlAccountId, VatControlAccountId = vatControlAccountId,
+                    VatOutputAccountId = vatOutputAccountId, TaxCodeId = taxCodeId,
+                    Status = "Draft", PreparedBy = preparedBy
+                };
+                _db.ProjectMilestones.Add(milestone);
+                await _db.SaveChangesAsync(token);
+                return milestone;
+            }, ct);
+        }
+
+        public async Task<ProjectMilestone> ApproveMilestoneAsync(Guid companyId, Guid milestoneId,
+            Guid approvedBy, CancellationToken ct = default)
+        {
+            if (approvedBy == Guid.Empty) throw new InvalidOperationException("An approving user is required.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                var milestone = await _db.ProjectMilestones.FirstOrDefaultAsync(x =>
+                    x.Id == milestoneId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project milestone not found.");
+                if (milestone.Status != "Draft" || milestone.PreparedBy == approvedBy)
+                    throw new InvalidOperationException("Only a draft milestone may be approved by a user other than its preparer.");
+                var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                    x.Id == milestone.ProjectId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project not found.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                    throw new InvalidOperationException("Milestones cannot be approved for a closed project.");
+                milestone.Status = "Approved";
+                milestone.ApprovedBy = approvedBy;
+                milestone.ApprovedAt = DateTime.UtcNow;
+                await _db.SaveChangesAsync(token);
+                return milestone;
+            }, ct);
+        }
+
+        public async Task<ProjectMilestone> BillMilestoneAsync(Guid companyId, Guid milestoneId,
+            Guid billedBy, CancellationToken ct = default)
+        {
+            if (_ar == null) throw new InvalidOperationException("The accounts-receivable service is unavailable.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                var milestone = await _db.ProjectMilestones.FirstOrDefaultAsync(x =>
+                    x.Id == milestoneId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project milestone not found.");
+                if (milestone.Status != "Approved" || milestone.InvoiceId.HasValue ||
+                    milestone.ApprovedBy == billedBy || billedBy == Guid.Empty)
+                    throw new InvalidOperationException("Only an approved, unbilled milestone may be billed by a user other than its approver.");
+                var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                    x.Id == milestone.ProjectId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project not found.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active) || !project.ClientId.HasValue)
+                    throw new InvalidOperationException("The project must remain open and linked to a customer before milestone billing.");
+                var invoice = await _ar.CreateInvoiceAsync(companyId, project.ClientId.Value,
+                    milestone.DueDate, milestone.Currency, milestone.ExchangeRate,
+                    new[] { new ArInvoiceLineRequest(milestone.Name, 1m, milestone.Amount,
+                        milestone.TaxCodeId, milestone.RevenueAccountId, project.CostCentreId) },
+                    milestone.VatControlAccountId, project.GrantId, token);
+                await _ar.PostInvoiceAsync(companyId, invoice.Id, milestone.ArControlAccountId,
+                    milestone.VatOutputAccountId, token);
+                milestone.InvoiceId = invoice.Id;
+                milestone.Status = "Billed";
+                milestone.BilledBy = billedBy;
+                milestone.BilledAt = DateTime.UtcNow;
+                await _db.SaveChangesAsync(token);
+                return milestone;
+            }, ct);
+        }
+
+        public async Task<ProjectCostJournal> PrepareProjectCostJournalAsync(Guid companyId, Guid projectId,
+            string sourceType, Guid sourceId, DateTime costDate, decimal amount,
+            Guid debitAccountId, Guid creditAccountId, Guid preparedBy, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(sourceType) || sourceId == Guid.Empty || costDate == default ||
+                amount <= 0m || debitAccountId == Guid.Empty || creditAccountId == Guid.Empty || preparedBy == Guid.Empty ||
+                debitAccountId == creditAccountId)
+                throw new InvalidOperationException("A source, date, positive amount, distinct posting accounts and preparer are required.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync("project-cost-source:" + companyId.ToString("N") + ":" + sourceType + ":" + sourceId.ToString("N"), token);
+                var project = await _db.Projects.FirstOrDefaultAsync(x => x.Id == projectId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project not found in this company.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                    throw new InvalidOperationException("Project costs cannot be prepared for a closed project.");
+                var normalizedSource = sourceType.Trim();
+                if (normalizedSource == "InventoryMovement")
+                {
+                    var movement = await _db.InventoryMovements.FirstOrDefaultAsync(x =>
+                        x.Id == sourceId && x.CompanyId == companyId && x.ProjectId == projectId, token)
+                        ?? throw new InvalidOperationException("The source inventory movement is not linked to this project.");
+                    var expected = Math.Abs(movement.Quantity * movement.UnitCost);
+                    if (Math.Abs(expected - amount) > 0.01m || movement.Quantity >= 0m)
+                        throw new InvalidOperationException("Project inventory cost must equal the value of a negative project-linked inventory movement.");
+                }
+                else if (normalizedSource == "ApInvoice")
+                {
+                    var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x =>
+                        x.Id == sourceId && x.CompanyId == companyId && x.Status != InvoiceStatus.Draft &&
+                        x.Status != InvoiceStatus.Cancelled, token)
+                        ?? throw new InvalidOperationException("The source AP invoice must be posted and company-owned.");
+                    var linkedPo = invoice.PurchaseOrderId.HasValue
+                        ? await _db.PurchaseOrders.FirstOrDefaultAsync(x => x.Id == invoice.PurchaseOrderId.Value &&
+                            x.CompanyId == companyId && x.ProjectId == projectId, token)
+                        : null;
+                    if (linkedPo == null || Math.Abs(invoice.Total - amount) > 0.01m)
+                        throw new InvalidOperationException("The AP invoice must belong to a purchase order for this project and match its posted amount.");
+                }
+                else if (normalizedSource == "Timesheet")
+                {
+                    var timesheet = await _db.Timesheets.FirstOrDefaultAsync(x =>
+                        x.Id == sourceId && x.CompanyId == companyId && x.ProjectId == projectId && x.IsApproved, token)
+                        ?? throw new InvalidOperationException("The source timesheet must be approved and belong to this project.");
+                    var plan = await _db.ProjectResourcePlans.Where(x =>
+                        x.CompanyId == companyId && x.ProjectId == projectId && x.EmployeeId == timesheet.EmployeeId &&
+                        x.Status == "Approved" && x.StartDate <= timesheet.Date &&
+                        (!x.EndDate.HasValue || x.EndDate.Value >= timesheet.Date))
+                        .OrderByDescending(x => x.StartDate).FirstOrDefaultAsync(token);
+                    if (plan == null || Math.Abs(timesheet.Hours * plan.PlannedUnitCost - amount) > 0.01m)
+                        throw new InvalidOperationException("Timesheet cost must match an approved employee resource plan rate for the timesheet date.");
+                }
+                else
+                    throw new InvalidOperationException("Project cost journals support only project-linked InventoryMovement, AP invoice and approved Timesheet sources.");
+
+                var accounts = await _db.GlAccounts.Where(x => x.CompanyId == companyId &&
+                    (x.Id == debitAccountId || x.Id == creditAccountId) && x.IsActive && x.IsPostable)
+                    .Select(x => x.Id).ToListAsync(token);
+                if (accounts.Count != 2)
+                    throw new InvalidOperationException("Both project cost posting accounts must be active and postable in this company.");
+                var record = new ProjectCostJournal
+                {
+                    CompanyId = companyId, ProjectId = projectId, SourceType = normalizedSource,
+                    SourceId = sourceId, CostDate = costDate, Amount = amount,
+                    DebitAccountId = debitAccountId, CreditAccountId = creditAccountId,
+                    Status = "Draft", PreparedBy = preparedBy
+                };
+                _db.ProjectCostJournals.Add(record);
+                await _db.SaveChangesAsync(token);
+                return record;
+            }, ct);
+        }
+
+        public async Task<ProjectCostJournal> PostProjectCostJournalAsync(Guid companyId, Guid costJournalId,
+            Guid postedBy, CancellationToken ct = default)
+        {
+            if (_gl == null) throw new InvalidOperationException("The general-ledger posting service is unavailable.");
+            if (postedBy == Guid.Empty) throw new InvalidOperationException("A posting user is required.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                var record = await _db.ProjectCostJournals.FirstOrDefaultAsync(x =>
+                    x.Id == costJournalId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project cost journal not found.");
+                await _db.AcquireTransactionLockAsync("project-cost-source:" + companyId.ToString("N") + ":" +
+                    record.SourceType + ":" + record.SourceId.ToString("N"), token);
+                if (record.Status != "Draft" || record.PreparedBy == postedBy || record.JournalEntryId.HasValue)
+                    throw new InvalidOperationException("Only a draft project cost journal may be posted by a user other than its preparer.");
+                var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                    x.Id == record.ProjectId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project not found.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                    throw new InvalidOperationException("Project costs cannot be posted after project closure.");
+                var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
+                    ?? throw new InvalidOperationException("Company not found.");
+                var journal = await _gl.PostAsync(companyId, record.CostDate, JournalSource.Manual,
+                    "Project cost journal " + record.SourceType + " " + record.SourceId.ToString("N"),
+                    "PROJECT-COST-" + record.Id.ToString("N"),
+                    new[]
+                    {
+                        new GlLineRequest(record.DebitAccountId, record.Amount, 0m, company.FunctionalCurrency,
+                            1m, project.CostCentreId, "Project cost debit", ProjectId: project.Id),
+                        new GlLineRequest(record.CreditAccountId, 0m, record.Amount, company.FunctionalCurrency,
+                            1m, project.CostCentreId, "Project cost credit", ProjectId: project.Id)
+                    }, token);
+                record.JournalEntryId = journal.Id;
+                record.Status = "Posted";
+                record.PostedBy = postedBy;
+                record.PostedAt = DateTime.UtcNow;
+                await _db.SaveChangesAsync(token);
+                return record;
+            }, ct);
+        }
+
+        public async Task<ProjectCloseout> PrepareProjectCloseoutAsync(Guid companyId, Guid projectId,
+            Guid preparedBy, string? notes = null, CancellationToken ct = default)
+        {
+            if (preparedBy == Guid.Empty) throw new InvalidOperationException("A closeout preparer is required.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
+                var project = await _db.Projects.FirstOrDefaultAsync(x => x.Id == projectId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project not found in this company.");
+                if (project.Status == ProjectStatus.Completed)
+                    throw new InvalidOperationException("The project is already completed.");
+                var evidence = await BuildProjectCloseoutEvidenceAsync(companyId, projectId, token);
+                var closeout = new ProjectCloseout
+                {
+                    CompanyId = companyId, ProjectId = projectId, Status = evidence.BlockerCount == 0 ? "Draft" : "Blocked",
+                    PreparedBy = preparedBy, PreparedAt = DateTime.UtcNow,
+                    OpenTaskCount = evidence.OpenTaskCount, UnapprovedTimesheetCount = evidence.UnapprovedTimesheetCount,
+                    OpenResourcePlanCount = evidence.OpenResourcePlanCount, UnbilledMilestoneCount = evidence.UnbilledMilestoneCount,
+                    UnreconciledCostCount = evidence.UnreconciledCostCount, TotalActualCost = evidence.TotalActualCost,
+                    TotalBilled = evidence.TotalBilled, EvidenceJson = evidence.Json, Notes = notes
+                };
+                _db.ProjectCloseouts.Add(closeout);
+                await _db.SaveChangesAsync(token);
+                return closeout;
+            }, ct);
+        }
+
+        public async Task<ProjectCloseout> ApproveProjectCloseoutAsync(Guid companyId, Guid closeoutId,
+            Guid approvedBy, CancellationToken ct = default)
+        {
+            if (approvedBy == Guid.Empty) throw new InvalidOperationException("A closeout approver is required.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                var closeout = await _db.ProjectCloseouts.FirstOrDefaultAsync(x =>
+                    x.Id == closeoutId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project closeout not found.");
+                await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + closeout.ProjectId.ToString("N"), token);
+                if (closeout.Status is not ("Draft" or "Blocked") || closeout.PreparedBy == approvedBy)
+                    throw new InvalidOperationException("Only a draft closeout may be approved by a user other than its preparer.");
+                var evidence = await BuildProjectCloseoutEvidenceAsync(companyId, closeout.ProjectId, token);
+                closeout.OpenTaskCount = evidence.OpenTaskCount;
+                closeout.UnapprovedTimesheetCount = evidence.UnapprovedTimesheetCount;
+                closeout.OpenResourcePlanCount = evidence.OpenResourcePlanCount;
+                closeout.UnbilledMilestoneCount = evidence.UnbilledMilestoneCount;
+                closeout.UnreconciledCostCount = evidence.UnreconciledCostCount;
+                closeout.TotalActualCost = evidence.TotalActualCost;
+                closeout.TotalBilled = evidence.TotalBilled;
+                closeout.EvidenceJson = evidence.Json;
+                if (evidence.BlockerCount > 0)
+                {
+                    closeout.Status = "Blocked";
+                    await _db.SaveChangesAsync(token);
+                    return closeout;
+                }
+                closeout.Status = "Approved";
+                closeout.ApprovedBy = approvedBy;
+                closeout.ApprovedAt = DateTime.UtcNow;
+                await _db.SaveChangesAsync(token);
+                return closeout;
+            }, ct);
+        }
+
+        public async Task<ProjectCloseout> CloseProjectAsync(Guid companyId, Guid closeoutId,
+            Guid closedBy, CancellationToken ct = default)
+        {
+            if (closedBy == Guid.Empty) throw new InvalidOperationException("A project closer is required.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                var closeout = await _db.ProjectCloseouts.FirstOrDefaultAsync(x =>
+                    x.Id == closeoutId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project closeout not found.");
+                await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + closeout.ProjectId.ToString("N"), token);
+                if (closeout.Status != "Approved" || closeout.PreparedBy == closedBy || closeout.ApprovedBy == closedBy)
+                    throw new InvalidOperationException("Only an approved closeout may be closed by a third, independent user.");
+                var evidence = await BuildProjectCloseoutEvidenceAsync(companyId, closeout.ProjectId, token);
+                if (evidence.BlockerCount > 0)
+                    throw new InvalidOperationException("Project closeout blockers reappeared after approval; refresh the closeout evidence and resolve them before closing.");
+                var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                    x.Id == closeout.ProjectId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project not found.");
+                if (project.Status == ProjectStatus.Completed)
+                    throw new InvalidOperationException("The project is already completed.");
+                project.Status = ProjectStatus.Completed;
+                closeout.Status = "Closed";
+                closeout.ClosedAt = DateTime.UtcNow;
+                closeout.EvidenceJson = evidence.Json;
+                closeout.OpenTaskCount = evidence.OpenTaskCount;
+                closeout.UnapprovedTimesheetCount = evidence.UnapprovedTimesheetCount;
+                closeout.OpenResourcePlanCount = evidence.OpenResourcePlanCount;
+                closeout.UnbilledMilestoneCount = evidence.UnbilledMilestoneCount;
+                closeout.UnreconciledCostCount = evidence.UnreconciledCostCount;
+                closeout.TotalActualCost = evidence.TotalActualCost;
+                closeout.TotalBilled = evidence.TotalBilled;
+                await _db.SaveChangesAsync(token);
+                return closeout;
+            }, ct);
+        }
+
+        private async Task<(int OpenTaskCount, int UnapprovedTimesheetCount, int OpenResourcePlanCount,
+            int UnbilledMilestoneCount, int UnreconciledCostCount, int BlockerCount,
+            decimal TotalActualCost, decimal TotalBilled, string Json)> BuildProjectCloseoutEvidenceAsync(
+                Guid companyId, Guid projectId, CancellationToken ct)
+        {
+            var openTasks = await _db.ProjectTasks.Where(x => x.CompanyId == companyId &&
+                x.ProjectId == projectId && !x.IsComplete).Select(x => new { x.Id, x.Name }).ToListAsync(ct);
+            var unapprovedTimesheets = await _db.Timesheets.Where(x => x.CompanyId == companyId &&
+                x.ProjectId == projectId && !x.IsApproved).Select(x => x.Id).ToListAsync(ct);
+            var openPlans = await _db.ProjectResourcePlans.Where(x => x.CompanyId == companyId &&
+                x.ProjectId == projectId && (x.Status == "Draft" || x.Status == "Approved"))
+                .Select(x => x.Id).ToListAsync(ct);
+            var unbilledMilestones = await _db.ProjectMilestones.Where(x => x.CompanyId == companyId &&
+                x.ProjectId == projectId && x.Status != "Billed" && x.Status != "Cancelled")
+                .Select(x => x.Id).ToListAsync(ct);
+            var unreconciledCosts = await _db.ProjectCostJournals.Where(x => x.CompanyId == companyId &&
+                x.ProjectId == projectId && (x.Status != "Posted" || !x.JournalEntryId.HasValue))
+                .Select(x => x.Id).ToListAsync(ct);
+            var totalActualCost = await _db.ProjectCostJournals.Where(x => x.CompanyId == companyId &&
+                x.ProjectId == projectId && x.Status == "Posted").SumAsync(x => x.Amount, ct);
+            var totalBilled = await _db.ProjectMilestones.Where(x => x.CompanyId == companyId &&
+                x.ProjectId == projectId && x.Status == "Billed").SumAsync(x => x.Amount, ct);
+            var blockerCount = openTasks.Count + unapprovedTimesheets.Count + openPlans.Count +
+                unbilledMilestones.Count + unreconciledCosts.Count;
+            var payload = new
+            {
+                ProjectId = projectId, GeneratedAt = DateTime.UtcNow,
+                OpenTasks = openTasks, UnapprovedTimesheets = unapprovedTimesheets,
+                OpenResourcePlans = openPlans, UnbilledMilestones = unbilledMilestones,
+                UnreconciledCostJournals = unreconciledCosts, TotalActualCost = totalActualCost,
+                TotalBilled = totalBilled, BlockerCount = blockerCount
+            };
+            return (openTasks.Count, unapprovedTimesheets.Count, openPlans.Count, unbilledMilestones.Count,
+                unreconciledCosts.Count, blockerCount, totalActualCost, totalBilled,
+                System.Text.Json.JsonSerializer.Serialize(payload));
         }
 
         public async Task<ProjectTask> CreateTaskAsync(Guid companyId, Guid projectId, string name,
