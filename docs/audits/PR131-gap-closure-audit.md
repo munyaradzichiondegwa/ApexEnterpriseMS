@@ -63,3 +63,9 @@ No test result is inferred from code presence. Backend/PostgreSQL, frontend type
 - These controls strengthen the existing source lifecycle but do not implement the still-missing inventory count/traceability, production routing/quality, procurement returns/reversals, asset components/impairment or project billing/resource/closeout workflows.
 
 - Goods receipt now requires exact project-to-PO grant attribution (including the null case) and revalidates that the grant remains active at receipt. This prevents a PO carrying an unrelated grant from being received against a project whose grant was removed or changed after approval.
+
+- Project task time is now a controlled resource: timesheet submission serializes per task, rejects completed/late tasks, and reserves submitted (including pending approval) hours against the task budget. Approval rechecks the task lifecycle and budget so later budget reductions cannot silently validate excess commitments.
+- Fixed-asset disposal and revaluation are chronologically sequenced against the latest asset depreciation/revaluation event. Their GL lines now preserve the asset cost-centre attribution rather than dropping it.
+- Inventory receipts and issues now reject dates earlier than the latest movement for the item, matching the existing transfer chronology guard and preventing retroactive FIFO/AVCO sequence changes.
+- Manufacturing release now rejects a release date before the scheduled start and validates persisted schedule integrity; completion cannot predate the scheduled start.
+- PostgreSQL acceptance added for project task-hour reservations/budget reductions, inventory backdating, manufacturing scheduled release, and fixed-asset backdated revaluation/disposal. These are additions awaiting exact-head CI execution; they are not marked as passed.
