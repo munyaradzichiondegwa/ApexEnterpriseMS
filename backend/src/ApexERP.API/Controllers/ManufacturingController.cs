@@ -222,7 +222,7 @@ namespace ApexERP.API.Controllers
         {
             try
             {
-                var wo = await _mfg.CompleteAsync(CompanyId, id, req.QtyProduced, req.LabourCost, req.OverheadCost, req.Date, ct);
+                var wo = await _mfg.CompleteAsync(CompanyId, id, req.QtyProduced, req.LabourCost, req.OverheadCost, req.Date, ct, UserId);
                 return Ok(wo);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
