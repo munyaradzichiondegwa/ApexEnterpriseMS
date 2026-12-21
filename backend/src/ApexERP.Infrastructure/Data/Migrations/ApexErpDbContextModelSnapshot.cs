@@ -7011,6 +7011,124 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.ToTable("Projects");
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.ProjectResourcePlan", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid?>("EmployeeId").HasColumnType("uuid");
+                    b.Property<DateTime?>("EndDate").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("InventoryItemId").HasColumnType("uuid");
+                    b.Property<string>("Notes").HasColumnType("text");
+                    b.Property<Guid>("PreparedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("ApprovedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("ApprovedAt").HasColumnType("timestamp with time zone");
+                    b.Property<decimal>("ActualCost").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("ActualQuantity").HasColumnType("numeric(20,6)");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid>("ProjectId").HasColumnType("uuid");
+                    b.Property<string>("ResourceName").IsRequired().HasColumnType("text");
+                    b.Property<string>("ResourceType").IsRequired().HasColumnType("text");
+                    b.Property<decimal>("PlannedQuantity").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("PlannedUnitCost").HasColumnType("numeric(20,6)");
+                    b.Property<DateTime>("StartDate").HasColumnType("timestamp with time zone");
+                    b.Property<string>("Status").IsRequired().HasColumnType("text");
+                    b.Property<string>("UnitOfMeasure").IsRequired().HasColumnType("text");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("VendorId").HasColumnType("uuid");
+                    b.Property<Guid?>("WarehouseId").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "ProjectId", "Status");
+                    b.ToTable("ProjectResourcePlans");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ProjectMilestone", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<decimal>("Amount").HasColumnType("numeric(20,6)");
+                    b.Property<Guid>("ArControlAccountId").HasColumnType("uuid");
+                    b.Property<DateTime?>("ApprovedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("ApprovedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("BilledBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("BilledAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("InvoiceId").HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<string>("Currency").IsRequired().HasColumnType("text");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<string>("Description").HasColumnType("text");
+                    b.Property<DateTime>("DueDate").HasColumnType("timestamp with time zone");
+                    b.Property<decimal>("ExchangeRate").HasColumnType("numeric(20,6)");
+                    b.Property<string>("MilestoneNumber").IsRequired().HasColumnType("text");
+                    b.Property<string>("Name").IsRequired().HasColumnType("text");
+                    b.Property<Guid>("PreparedBy").HasColumnType("uuid");
+                    b.Property<Guid>("ProjectId").HasColumnType("uuid");
+                    b.Property<Guid>("RevenueAccountId").HasColumnType("uuid");
+                    b.Property<string>("Status").IsRequired().HasColumnType("text");
+                    b.Property<Guid?>("TaxCodeId").HasColumnType("uuid");
+                    b.Property<Guid>("VatControlAccountId").HasColumnType("uuid");
+                    b.Property<Guid>("VatOutputAccountId").HasColumnType("uuid");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "ProjectId", "MilestoneNumber").IsUnique();
+                    b.ToTable("ProjectMilestones");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ProjectCostJournal", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<DateTime>("CostDate").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid>("JournalEntryId").HasColumnType("uuid");
+                    b.Property<decimal>("Amount").HasColumnType("numeric(20,6)");
+                    b.Property<Guid>("PostedBy").HasColumnType("uuid");
+                    b.Property<DateTime>("PostedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("PreparedBy").HasColumnType("uuid");
+                    b.Property<Guid>("ProjectId").HasColumnType("uuid");
+                    b.Property<Guid>("SourceId").HasColumnType("uuid");
+                    b.Property<string>("SourceType").IsRequired().HasColumnType("text");
+                    b.Property<string>("Status").IsRequired().HasColumnType("text");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "JournalEntryId").IsUnique();
+                    b.HasIndex("CompanyId", "ProjectId", "CostDate");
+                    b.ToTable("ProjectCostJournals");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ProjectCloseout", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<DateTime?>("ApprovedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("ApprovedBy").HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("ClosedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("EvidenceJson").IsRequired().HasColumnType("text");
+                    b.Property<int>("OpenTaskCount").HasColumnType("integer");
+                    b.Property<int>("UnapprovedTimesheetCount").HasColumnType("integer");
+                    b.Property<int>("OpenResourcePlanCount").HasColumnType("integer");
+                    b.Property<int>("UnbilledMilestoneCount").HasColumnType("integer");
+                    b.Property<int>("UnreconciledCostCount").HasColumnType("integer");
+                    b.Property<decimal>("TotalActualCost").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("TotalBilled").HasColumnType("numeric(20,6)");
+                    b.Property<string>("Notes").HasColumnType("text");
+                    b.Property<DateTime>("PreparedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("PreparedBy").HasColumnType("uuid");
+                    b.Property<Guid>("ProjectId").HasColumnType("uuid");
+                    b.Property<string>("Status").IsRequired().HasColumnType("text");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "ProjectId", "Status");
+                    b.ToTable("ProjectCloseouts");
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.ProjectTask", b =>
                 {
                     b.Property<Guid>("Id")
