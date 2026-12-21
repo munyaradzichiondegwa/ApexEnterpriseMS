@@ -854,6 +854,15 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             Assert.NotNull(posted.JournalEntryId);
         }
 
+        await using (var staleDepreciation = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var fixedAssets = new FixedAssetService(staleDepreciation,
+                new GlPostingService(staleDepreciation, new AuditService(staleDepreciation), new JournalControlOptions()));
+            var stale = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                fixedAssets.RunMonthlyDepreciationAsync(companyId, new DateTime(2026, 12, 19)));
+            Assert.Contains("latest depreciation, revaluation or impairment event", stale.Message);
+        }
+
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
         var asset = await verify.FixedAssets.SingleAsync(x => x.Id == assetId);
         Assert.Equal(40m, asset.CurrentNbv);
