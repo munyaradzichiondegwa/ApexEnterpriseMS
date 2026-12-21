@@ -31,6 +31,8 @@ namespace ApexERP.Domain.Entities
         public decimal StandardSalesPrice { get; set; }
         public bool IsActive { get; set; } = true;
         public bool IsManufactured { get; set; } // true if this item is a BOM finished good
+        public bool RequiresLotTracking { get; set; }
+        public bool RequiresSerialTracking { get; set; }
     }
 
     /// <summary>Individual FIFO cost layer. One row per receipt while quantity remains > 0.</summary>
