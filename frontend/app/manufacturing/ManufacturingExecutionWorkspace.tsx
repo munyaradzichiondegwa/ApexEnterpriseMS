@@ -21,6 +21,7 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
   const [selectedOrderId, setSelectedOrderId] = useState("");
   const [workCentres, setWorkCentres] = useState<WorkCentre[]>([]);
   const [operations, setOperations] = useState<Operation[]>([]);
+  const [actualHoursByOperation, setActualHoursByOperation] = useState<Record<string, number>>({});
   const [inspections, setInspections] = useState<Inspection[]>([]);
   const [scrapRecords, setScrapRecords] = useState<Scrap[]>([]);
   const [reworkRecords, setReworkRecords] = useState<Rework[]>([]);
@@ -52,6 +53,8 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
         api.get("/manufacturing/work-orders/" + orderId + "/wip-reconciliation")
       ]);
       setOperations(routeResponse.data as Operation[]);
+      setActualHoursByOperation(Object.fromEntries((routeResponse.data as Operation[]).map(x =>
+        [x.id, x.actualHours > 0 ? x.actualHours : x.plannedSetupHours + x.plannedRunHours])));
       setInspections(inspectionResponse.data as Inspection[]);
       setScrapRecords(scrapResponse.data as Scrap[]);
       setReworkRecords(reworkResponse.data as Rework[]);
@@ -176,6 +179,7 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
 
       <form onSubmit={scheduleOperation} className="card space-y-3 h-fit">
         <h3 className="font-semibold">Routing and finite capacity</h3>
+        <p className="text-xs text-slate-500">Starting and completing an operation, and final inspection, are separated by user identity for independent control.</p>
         <div className="grid grid-cols-2 gap-2">
           <div><label className="label">Sequence</label><input className="input" type="number" min="1" step="1" required value={operationForm.sequence} onChange={e => setOperationForm(v => ({ ...v, sequence: Number(e.target.value) }))} /></div>
           <div><label className="label">Work centre</label><select className="input" required value={operationForm.workCentreId} onChange={e => setOperationForm(v => ({ ...v, workCentreId: e.target.value }))}><option value="">Select centre</option>{workCentres.map(x => <option key={x.id} value={x.id}>{x.code}</option>)}</select></div>
@@ -195,7 +199,7 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
             <div className="font-medium">{x.sequence}. {x.operationName} · {x.status}</div>
             <div className="text-xs text-slate-500">{workCentres.find(w => w.id === x.workCentreId)?.code || "Work centre"} · {fmt(x.plannedSetupHours + x.plannedRunHours)} planned hours · {new Date(x.scheduledStart).toLocaleDateString()} – {new Date(x.scheduledEnd).toLocaleDateString()}</div>
             {x.status === "Planned" && <button type="button" className="btn-secondary text-xs mt-2" disabled={busy} onClick={() => void run(() => api.post("/manufacturing/routing-operations/" + x.id + "/start", { actualStart: today() }), "Operation started.")}>Start operation</button>}
-            {x.status === "InProgress" && <button type="button" className="btn-secondary text-xs mt-2" disabled={busy} onClick={() => void run(() => api.post("/manufacturing/routing-operations/" + x.id + "/complete", { actualHours: x.plannedSetupHours + x.plannedRunHours, actualEnd: today() }), "Operation completed and conversion costs accumulated.")}>Complete operation</button>}
+            {x.status === "InProgress" && <div className="flex items-end gap-2 mt-2"><div className="w-28"><label className="label">Actual hours</label><input className="input text-xs" type="number" min="0.01" step="0.01" value={actualHoursByOperation[x.id] ?? x.plannedSetupHours + x.plannedRunHours} onChange={e => setActualHoursByOperation(v => ({ ...v, [x.id]: Number(e.target.value) }))} /></div><button type="button" className="btn-secondary text-xs" disabled={busy} onClick={() => void run(() => api.post("/manufacturing/routing-operations/" + x.id + "/complete", { actualHours: actualHoursByOperation[x.id] ?? x.plannedSetupHours + x.plannedRunHours, actualEnd: today() }), "Operation completed and conversion costs accumulated.")}>Complete operation</button></div>}
           </div>)}
           {!operations.length && <p className="text-xs text-slate-500">No routing operations scheduled for this work order.</p>}
         </div>
