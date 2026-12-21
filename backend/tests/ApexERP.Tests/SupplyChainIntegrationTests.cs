@@ -768,6 +768,40 @@ public sealed class SupplyChainIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Goods_receipt_rejects_a_supplier_blacklisted_after_purchase_order_approval()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 10m);
+
+        await using (var update = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var vendor = await update.Vendors.SingleAsync(x => x.Id == seeded.VendorId);
+            vendor.IsBlacklisted = true;
+            vendor.BlacklistedReason = "New adverse supplier finding";
+            await update.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateSupplyChainService(ctx).ReceiveGoodsAsync(companyId, po.Id,
+                    new DateTime(2026, 11, 28), null,
+                    new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 2m, 5m) }));
+            Assert.Contains("blacklisted", error.Message);
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
+        Assert.Equal(PurchaseOrderStatus.Approved, (await verify.PurchaseOrders.SingleAsync(x => x.Id == po.Id)).Status);
+        Assert.Empty(await verify.GoodsReceipts.ToListAsync());
+        Assert.Empty(await verify.InventoryMovements.ToListAsync());
+        Assert.Empty(await verify.JournalEntries.ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task Goods_receipt_rejects_a_warehouse_outside_the_company()
     {
         await using var db = await TestDb.CreateAsync();
