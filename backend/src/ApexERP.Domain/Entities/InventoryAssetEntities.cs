@@ -100,6 +100,24 @@ namespace ApexERP.Domain.Entities
         public decimal CumulativeRevaluationSurplus { get; set; }
     }
 
+    /// <summary>Append-only evidence for a controlled parent-to-component asset cost transfer.</summary>
+    public class FixedAssetComponentAllocation : TenantEntity
+    {
+        public Guid BatchId { get; set; }
+        public Guid ParentAssetId { get; set; }
+        public Guid ComponentAssetId { get; set; }
+        public decimal AllocatedCost { get; set; }
+        public decimal AllocatedAccumulatedDepreciation { get; set; }
+        public DateTime AllocationDate { get; set; }
+        public string Reason { get; set; } = string.Empty;
+        public string Status { get; set; } = "Draft";
+        public Guid PreparedBy { get; set; }
+        public DateTime PreparedAt { get; set; }
+        public Guid? PostedBy { get; set; }
+        public DateTime? PostedAt { get; set; }
+        public Guid? JournalEntryId { get; set; }
+    }
+
     /// <summary>An IAS 16 revaluation event: restates an asset to fair value, recognising the
     /// increase in Other Comprehensive Income (Revaluation Surplus), feeding both the OCI section
     /// of the Income Statement and the Statement of Changes in Equity.</summary>
