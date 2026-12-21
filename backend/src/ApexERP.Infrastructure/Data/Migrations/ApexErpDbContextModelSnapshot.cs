@@ -5946,10 +5946,10 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                 {
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
                     b.Property<Guid?>("AdjustmentMovementId").HasColumnType("uuid");
-                    b.Property<Guid>("CompanyId")
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
                     b.Property<string>("CountedLotNumber").HasColumnType("text");
                     b.Property<string>("CountedSerialNumber").HasColumnType("text");
-                    b.Property<DateTime?>("CountedExpiryDate").HasColumnType("timestamp with time zone");.HasColumnType("uuid");
+                    b.Property<DateTime?>("CountedExpiryDate").HasColumnType("timestamp with time zone");
                     b.Property<decimal>("CountedQuantity").HasColumnType("numeric(20,6)");
                     b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
