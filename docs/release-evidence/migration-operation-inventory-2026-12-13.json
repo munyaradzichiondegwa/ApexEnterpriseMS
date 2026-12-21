@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 78,
-  "migrationIdCount": 79,
+  "sourceFileCount": 79,
+  "migrationIdCount": 80,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1799,6 +1799,22 @@
         "IX_InventoryLotBalances_CompanyId_InventoryItemId_ExpiryDate",
         "IX_InventoryCounts_CompanyId_CountNumber",
         "IX_InventoryCountLines_CompanyId_InventoryCountId_InventoryItemId_InventoryLotBalanceId"
+      ]
+    },
+    {
+      "migrationId": "20261221110000_AddSupplierReturnsAndGrnReversals",
+      "className": "AddSupplierReturnsAndGrnReversals",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221110000_AddSupplierReturnsAndGrnReversals.cs",
+      "sourceSha": "30c869db5c01bf49f185ae7773a606e666ba4325",
+      "operations": {
+        "CreateTable": 2,
+        "CreateIndex": 2
+      },
+      "referencedIdentifiers": [
+        "SupplierReturns",
+        "SupplierReturnLines",
+        "IX_SupplierReturns_CompanyId_ReturnNumber",
+        "IX_SupplierReturnLines_CompanyId_SupplierReturnId_GoodsReceiptLineId"
       ]
     }
   ],
