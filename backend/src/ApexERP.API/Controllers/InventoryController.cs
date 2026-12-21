@@ -11,6 +11,8 @@ namespace ApexERP.API.Controllers
     public record IssueStockRequest(Guid ItemId, Guid? WarehouseId, decimal Quantity, DateTime Date, string? Reference, Guid? CostCentreId);
     public record TransferStockRequest(Guid ItemId, Guid SourceWarehouseId, Guid DestinationWarehouseId, decimal Quantity, DateTime TransferDate);
     public record InventoryAccountingSettingsRequest(Guid GrniAccountId, Guid WipAccountId, Guid AdjustmentGainAccountId, Guid AdjustmentLossAccountId, Guid PurchasePriceVarianceAccountId);
+    public record CreateInventoryCountRequest(Guid? WarehouseId, DateTime CountDate);
+    public record RecordInventoryCountLineRequest(decimal CountedQuantity);
 
     [Route("api/v1/inventory")]
     public class InventoryController : ApiControllerBase
@@ -108,6 +110,62 @@ namespace ApexERP.API.Controllers
             _db.Warehouses.Add(w);
             await _db.SaveChangesAsync(ct);
             return Ok(w);
+        }
+
+        [HttpGet("counts")]
+        public async Task<IActionResult> GetCounts(CancellationToken ct) =>
+            Ok(await _db.InventoryCounts.Where(x => x.CompanyId == CompanyId)
+                .OrderByDescending(x => x.CountDate).ThenByDescending(x => x.CountNumber).ToListAsync(ct));
+
+        [HttpGet("counts/{countId}")]
+        public async Task<IActionResult> GetCount(Guid countId, CancellationToken ct)
+        {
+            var count = await _db.InventoryCounts.FirstOrDefaultAsync(x =>
+                x.Id == countId && x.CompanyId == CompanyId, ct);
+            if (count == null) return NotFound(new { error = "Inventory count not found." });
+            var lines = await _db.InventoryCountLines.Where(x =>
+                x.InventoryCountId == countId && x.CompanyId == CompanyId)
+                .Join(_db.InventoryItems, line => line.InventoryItemId, item => item.Id,
+                    (line, item) => new { line.Id, line.InventoryItemId, item.Sku, item.Name,
+                        line.InventoryLotBalanceId, line.ExpectedQuantity, line.CountedQuantity,
+                        line.IsCounted, Variance = line.IsCounted ? line.CountedQuantity - line.ExpectedQuantity : (decimal?)null,
+                        line.UnitCost, line.AdjustmentMovementId })
+                .OrderBy(x => x.Sku).ThenBy(x => x.Id).ToListAsync(ct);
+            return Ok(new { Count = count, Lines = lines });
+        }
+
+        [HttpPost("counts")]
+        public async Task<IActionResult> CreateCount(CreateInventoryCountRequest req, CancellationToken ct)
+        {
+            try
+            {
+                var count = await _inventory.CreateCountAsync(CompanyId, req.WarehouseId,
+                    req.CountDate, UserId, ct);
+                return CreatedAtAction(nameof(GetCount), new { countId = count.Id }, count);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPut("counts/{countId}/lines/{lineId}")]
+        public async Task<IActionResult> RecordCountLine(Guid countId, Guid lineId,
+            RecordInventoryCountLineRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _inventory.RecordCountAsync(CompanyId, countId, lineId,
+                    req.CountedQuantity, UserId, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("counts/{countId}/post")]
+        public async Task<IActionResult> PostCount(Guid countId, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _inventory.PostCountAsync(CompanyId, countId, UserId, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpGet("items")]
