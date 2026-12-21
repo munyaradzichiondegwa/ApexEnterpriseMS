@@ -10,6 +10,85 @@ namespace ApexERP.Tests;
 public sealed class ProjectDeliveryLifecycleIntegrationTests
 {
     [PostgresFact]
+    public async Task Approved_project_milestone_bills_through_AR_with_project_tagged_revenue()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var category = new[]
+        {
+            (Id: Guid.NewGuid(), Code: "1100", Name: "Accounts receivable", Type: GlAccountType.Asset),
+            (Id: Guid.NewGuid(), Code: "2100", Name: "VAT control", Type: GlAccountType.Liability),
+            (Id: Guid.NewGuid(), Code: "2200", Name: "VAT output", Type: GlAccountType.Liability),
+            (Id: Guid.NewGuid(), Code: "4100", Name: "Project revenue", Type: GlAccountType.Income)
+        };
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Milestone billing company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.Customers.Add(new Customer
+            {
+                Id = customerId, CompanyId = companyId, Code = "C-MILESTONE",
+                Name = "Milestone customer", Currency = "USD", CreditLimit = 10000m, IsActive = true
+            });
+            foreach (var account in category)
+                seed.GlAccounts.Add(new GlAccount
+                {
+                    Id = account.Id, CompanyId = companyId, Code = account.Code, Name = account.Name,
+                    Type = account.Type, Currency = "USD", IsActive = true, IsPostable = true
+                });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-MILESTONE",
+                Name = "Milestone billing project", ClientId = customerId,
+                StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31),
+                Budget = 10000m, Status = ProjectStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        Guid milestoneId;
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+            var ar = new ArService(ctx, gl);
+            var service = new ProjectService(ctx, gl, ar);
+            var milestone = await service.CreateMilestoneAsync(companyId, projectId,
+                "Design acceptance", "Approved design deliverables", new DateTime(2026, 12, 15),
+                2500m, "USD", 1m, category[3].Id, category[0].Id, category[1].Id,
+                category[2].Id, null, Guid.NewGuid());
+            milestoneId = milestone.Id;
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ApproveMilestoneAsync(companyId, milestoneId, milestone.PreparedBy));
+            await service.ApproveMilestoneAsync(companyId, milestoneId, Guid.NewGuid());
+            milestone = await service.BillMilestoneAsync(companyId, milestoneId, Guid.NewGuid());
+            Assert.Equal("Billed", milestone.Status);
+            Assert.NotNull(milestone.InvoiceId);
+        }
+
+        await using var verify = db.NewContext(companyId);
+        var invoice = await verify.ArInvoices.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == (await verify.ProjectMilestones.SingleAsync(x => x.Id == milestoneId)).InvoiceId);
+        Assert.Equal(ArInvoiceStatus.Posted, invoice.Status);
+        Assert.Equal(projectId, invoice.Lines.Single().ProjectId);
+        var journal = await verify.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == invoice.JournalEntryId);
+        Assert.Contains(journal.Lines, x => x.ProjectId == projectId && x.GlAccountId == category[3].Id);
+        Assert.Equal(2500m, journal.Lines.Sum(x => x.Debit));
+        Assert.Equal(2500m, journal.Lines.Sum(x => x.Credit));
+    }
+
+    [PostgresFact]
     public async Task Resource_plan_cost_journal_and_three_party_project_closeout_are_controlled()
     {
         await using var db = await TestDb.CreateAsync();
