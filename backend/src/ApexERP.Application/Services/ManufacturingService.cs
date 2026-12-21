@@ -107,13 +107,17 @@ namespace ApexERP.Application.Services
                 if (activeComponentCount != componentIds.Count)
                     throw new InvalidOperationException("Every BOM component must be active and belong to this company.");
 
+                if (wo.WarehouseId.HasValue && !await _db.Warehouses.AnyAsync(w =>
+                    w.Id == wo.WarehouseId.Value && w.CompanyId == companyId && w.IsActive, token))
+                    throw new InvalidOperationException("The work-order warehouse must be active and belong to this company.");
+
                 var scaleFactor = wo.QtyToProduce / bom.StandardBatchQty;
                 decimal totalMaterialCost = 0m;
 
                 foreach (var line in bom.Lines)
                 {
                     var requiredQty = Math.Round(line.QtyPerUnit * (1m + line.ScrapFactor) * scaleFactor, 6);
-                    var movement = await _inventory.IssueAsync(companyId, line.ComponentItemId, null, requiredQty, date,
+                    var movement = await _inventory.IssueAsync(companyId, line.ComponentItemId, wo.WarehouseId, requiredQty, date,
                         MovementType.ProductionIssue, wo.WoNo, wo.CostCentreId, token, wo.ProjectId, grantId: projectGrantId);
                     totalMaterialCost += Math.Abs(movement.Quantity) * movement.UnitCost;
                 }
@@ -170,6 +174,10 @@ namespace ApexERP.Application.Services
                         token))
                         throw new InvalidOperationException("The work-order project grant is no longer active in this company.");
                 }
+                if (wo.WarehouseId.HasValue && !await _db.Warehouses.AnyAsync(w =>
+                    w.Id == wo.WarehouseId.Value && w.CompanyId == companyId && w.IsActive, token))
+                    throw new InvalidOperationException("The work-order warehouse must be active and belong to this company.");
+
                 var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
                     ?? throw new InvalidOperationException("Company not found.");
                 if (string.IsNullOrWhiteSpace(company.FunctionalCurrency))
@@ -214,7 +222,7 @@ namespace ApexERP.Application.Services
                         $"MFG-ABSORB-{wo.WoNo}", lines, token);
                 }
 
-                await _inventory.ReceiveAsync(companyId, finishedItem.Id, null, qtyProduced, unitCost, date,
+                await _inventory.ReceiveAsync(companyId, finishedItem.Id, wo.WarehouseId, qtyProduced, unitCost, date,
                     MovementType.ProductionReceipt, wo.WoNo, wo.CostCentreId, token, wo.ProjectId, grantId: completionGrantId);
 
                 wo.TotalLabourCost = labourCost;
