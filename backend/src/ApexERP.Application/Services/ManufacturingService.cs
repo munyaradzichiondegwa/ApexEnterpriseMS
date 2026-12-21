@@ -372,7 +372,7 @@ namespace ApexERP.Application.Services
                         new GlLineRequest(scrapExpense, scrap.ScrapCost, 0m, company.FunctionalCurrency, 1m,
                             wo.CostCentreId, "Recognise production scrap", ProjectId: wo.ProjectId, GrantId: projectGrantId),
                         new GlLineRequest(wip, 0m, scrap.ScrapCost, company.FunctionalCurrency, 1m,
-                            wo.CostCentreId, "Remove scrapped production cost from WIP", ProjectId: wo.ProjectId)
+                            wo.CostCentreId, "Remove scrapped production cost from WIP", ProjectId: wo.ProjectId, GrantId: projectGrantId)
                     }, token);
                 scrap.Status = "Posted";
                 scrap.PostedBy = postedBy;
@@ -479,7 +479,7 @@ namespace ApexERP.Application.Services
                         new GlLineRequest(wip, record.ReworkCost, 0m, company.FunctionalCurrency, 1m,
                             wo.CostCentreId, "Capitalise approved rework into WIP", ProjectId: wo.ProjectId, GrantId: projectGrantId),
                         new GlLineRequest(absorption, 0m, record.ReworkCost, company.FunctionalCurrency, 1m,
-                            wo.CostCentreId, "Apply rework absorption to WIP", ProjectId: wo.ProjectId)
+                            wo.CostCentreId, "Apply rework absorption to WIP", ProjectId: wo.ProjectId, GrantId: projectGrantId)
                     }, token);
                 record.Status = "Posted";
                 record.PostedBy = postedBy;
