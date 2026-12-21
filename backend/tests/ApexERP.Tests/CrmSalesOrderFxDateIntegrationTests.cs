@@ -134,6 +134,8 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
         var userId = Guid.NewGuid();
         var inventoryAssetId = Guid.NewGuid();
         var cogsAccountId = Guid.NewGuid();
+        var incomeAccountId = Guid.NewGuid();
+        var vatControlAccountId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
@@ -156,7 +158,9 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
             });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = inventoryAssetId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
-                new GlAccount { Id = cogsAccountId, CompanyId = companyId, Code = "5100", Name = "Cost of sales", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+                new GlAccount { Id = cogsAccountId, CompanyId = companyId, Code = "5100", Name = "Cost of sales", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = incomeAccountId, CompanyId = companyId, Code = "4000", Name = "Sales", Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = vatControlAccountId, CompanyId = companyId, Code = "2100", Name = "VAT output", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
             seed.InventoryItems.Add(new InventoryItem
             {
                 Id = itemId, CompanyId = companyId, Sku = "RESERVE-ITEM",
@@ -246,6 +250,9 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
             var fulfilled = await fulfilmentController.FulfillSalesOrder(firstOrderId,
                 new FulfillSalesOrderRequest(null, new DateTime(2026, 12, 21)), CancellationToken.None);
             Assert.IsType<OkObjectResult>(fulfilled);
+            var invoice = await fulfilmentController.ConvertToInvoice(firstOrderId,
+                new ConvertToInvoiceRequest(incomeAccountId, vatControlAccountId));
+            Assert.IsType<OkObjectResult>(invoice);
         }
 
         var secondResponse = await ConfirmAsync(secondOrderId);
@@ -254,8 +261,10 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
             .GetProperty("error")!.GetValue(conflict.Value)!.ToString());
 
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
-        Assert.Equal(SalesOrderStatus.Fulfilled,
-            (await verify.SalesOrders.SingleAsync(x => x.Id == firstOrderId)).Status);
+        var fulfilledOrder = await verify.SalesOrders.SingleAsync(x => x.Id == firstOrderId);
+        Assert.Equal(SalesOrderStatus.Fulfilled, fulfilledOrder.Status);
+        Assert.NotNull(fulfilledOrder.ArInvoiceId);
+        Assert.Single(await verify.ArInvoices.Where(x => x.Id == fulfilledOrder.ArInvoiceId).ToListAsync());
         Assert.Equal(SalesOrderStatus.Draft,
             (await verify.SalesOrders.SingleAsync(x => x.Id == secondOrderId)).Status);
         Assert.Equal(1m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
