@@ -2126,3 +2126,5 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Depreciation journals now retain each asset's cost-centre attribution and revalidate cost-centre ownership before posting; PostgreSQL coverage added.
 
 - Posted impairment is included in fixed-asset event chronology; depreciation, revaluation and disposal reject backdating before impairment. PostgreSQL acceptance added.
+
+- Confirmed sales stock is protected from unrelated adjustment/production issues. Sales-order fulfilment now posts controlled item issues atomically, releases reservations and remains compatible with subsequent AR invoicing; CRM workspace exposes the fulfilment action and warehouse selection. PostgreSQL acceptance added.
