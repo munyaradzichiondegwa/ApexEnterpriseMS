@@ -646,6 +646,12 @@ namespace ApexERP.Application.Services
                         inventoryReceiptJournalAmount += movement.Quantity * movement.UnitCost;
                     else
                         exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " movement " + movement.Id + " has no matching posted GRNI reversal journal link.");
+                    if (!movementById.TryGetValue(receiptLine.InventoryMovementId!.Value, out var originalGrnMovement) ||
+                        movement.CostCentreId != originalGrnMovement.CostCentreId ||
+                        movement.ProjectId != originalGrnMovement.ProjectId ||
+                        movement.FundCentreId != originalGrnMovement.FundCentreId ||
+                        movement.GrantId != originalGrnMovement.GrantId)
+                        exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " movement " + movement.Id + " does not preserve the source GRN financial dimensions.");
 
                     var ppvAmount = Math.Round(returnLine.Quantity * (returnLine.UnitCost - movement.UnitCost), 6,
                         MidpointRounding.AwayFromZero);
@@ -656,8 +662,12 @@ namespace ApexERP.Application.Services
                             !journalById.TryGetValue(returnLine.PriceVarianceJournalEntryId.Value, out var ppvJournal) ||
                             ppvJournal.Source != JournalSource.Procurement ||
                             Math.Abs(ppvJournal.Lines.Sum(x => x.Debit) - Math.Abs(ppvAmount)) > tolerance ||
-                            Math.Abs(ppvJournal.Lines.Sum(x => x.Credit) - Math.Abs(ppvAmount)) > tolerance)
-                            exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " line " + returnLine.Id + " has an unposted or incorrect AVCO purchase-price-variance journal.");
+                            Math.Abs(ppvJournal.Lines.Sum(x => x.Credit) - Math.Abs(ppvAmount)) > tolerance ||
+                            ppvJournal.Lines.Any(x => x.CostCentreId != originalGrnMovement?.CostCentreId ||
+                                x.ProjectId != originalGrnMovement?.ProjectId ||
+                                x.FundCentreId != originalGrnMovement?.FundCentreId ||
+                                x.GrantId != originalGrnMovement?.GrantId))
+                            exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " line " + returnLine.Id + " has an unposted, incorrect or dimensionally inconsistent AVCO purchase-price-variance journal.");
                         inventoryReceiptJournalAmount -= ppvAmount;
                     }
                     else if (returnLine.PriceVarianceJournalEntryId.HasValue)
