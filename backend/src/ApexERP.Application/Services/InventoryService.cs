@@ -686,7 +686,7 @@ namespace ApexERP.Application.Services
                         movement = await ReceiveAsync(companyId, item.Id, count.WarehouseId,
                             variance, line.UnitCost, count.CountDate, MovementType.Adjustment,
                             reference, ct: token, lotNumber: lotNumber,
-                            serialNumber: serialNumber, expiryDate: expiryDate);
+                            serialNumber: serialNumber, expiryDate: expiryDate, traceBalanceId: selectedLot?.Id);
                     }
                     else
                     {
