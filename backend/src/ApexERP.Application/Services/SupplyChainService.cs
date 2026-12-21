@@ -343,6 +343,7 @@ namespace ApexERP.Application.Services
                     PreparedBy = preparedBy
                 };
 
+                var pendingReturnByPoLine = new Dictionary<Guid, decimal>();
                 foreach (var request in lineRequests)
                 {
                     var receiptLine = receipt.Lines.FirstOrDefault(x => x.Id == request.GoodsReceiptLineId)
@@ -359,9 +360,10 @@ namespace ApexERP.Application.Services
                         .SelectMany(x => x.Lines)
                         .Where(x => allReceiptLines.Any(r => r.Id == x.GoodsReceiptLineId &&
                             r.PurchaseOrderLineId == poLine.Id)).Sum(x => x.Quantity);
-                    var availableUnbilled = poLine.QuantityReceived - invoiced - draftReturnsForPoLine;
+                    var availableUnbilled = poLine.QuantityReceived - invoiced - draftReturnsForPoLine - pendingReturnByPoLine.GetValueOrDefault(poLine.Id);
                     if (request.Quantity > availableUnbilled)
                         throw new InvalidOperationException("The return quantity exceeds the unbilled, net-received quantity remaining on the purchase-order line.");
+                    pendingReturnByPoLine[poLine.Id] = pendingReturnByPoLine.GetValueOrDefault(poLine.Id) + request.Quantity;
                     header.Lines.Add(new SupplierReturnLine
                     {
                         CompanyId = companyId, GoodsReceiptLineId = receiptLine.Id,
