@@ -2128,3 +2128,5 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Posted impairment is included in fixed-asset event chronology; depreciation, revaluation and disposal reject backdating before impairment. PostgreSQL acceptance added.
 
 - Confirmed sales stock is protected from unrelated adjustment/production issues. Sales-order fulfilment now posts controlled item issues atomically, releases reservations and remains compatible with subsequent AR invoicing; CRM workspace exposes the fulfilment action and warehouse selection. PostgreSQL acceptance added.
+
+- Sales fulfilment now atomically issues reserved quantities, posts COGS, decrements inventory and releases reservations; fulfilled orders remain eligible for AR invoicing. CRM workspace includes warehouse selection and fulfilment action.
