@@ -404,15 +404,16 @@ namespace ApexERP.Application.Services
                 var items = await _db.InventoryItems.Where(x =>
                     x.CompanyId == companyId && x.IsActive).OrderBy(x => x.Sku).ToListAsync(token);
                 var itemIds = items.Select(x => x.Id).ToList();
-                var movements = await _db.InventoryMovements.Where(x =>
+                var companyMovements = await _db.InventoryMovements.Where(x =>
                     x.CompanyId == companyId && itemIds.Contains(x.InventoryItemId) &&
-                    x.MovementDate <= countDate &&
-                    (!warehouseId.HasValue || x.WarehouseId == warehouseId))
-                    .ToListAsync(token);
+                    x.MovementDate <= countDate).ToListAsync(token);
+                var movements = companyMovements.Where(x =>
+                    !warehouseId.HasValue || x.WarehouseId == warehouseId.Value).ToList();
+                // A count is a point-in-time snapshot. Any later movement for one of the items,
+                // including another warehouse, makes the item-master total incomparable to this date.
                 var futureMovement = await _db.InventoryMovements.AnyAsync(x =>
                     x.CompanyId == companyId && itemIds.Contains(x.InventoryItemId) &&
-                    x.MovementDate > countDate &&
-                    (!warehouseId.HasValue || x.WarehouseId == warehouseId), token);
+                    x.MovementDate > countDate, token);
                 if (futureMovement)
                     throw new InvalidOperationException("The count date precedes an already-posted inventory movement. Reconcile the movement chronology before opening this count.");
 
@@ -423,6 +424,11 @@ namespace ApexERP.Application.Services
 
                 foreach (var item in items)
                 {
+                    var companyLedgerQuantity = companyMovements.Where(x => x.InventoryItemId == item.Id).Sum(x => x.Quantity);
+                    if (companyLedgerQuantity < 0m)
+                        throw new InvalidOperationException($"The company movement ledger is negative for item {item.Sku}; reconcile it before counting.");
+                    if (Math.Abs(companyLedgerQuantity - item.QuantityOnHand) > 0.000001m)
+                        throw new InvalidOperationException($"The item-master quantity does not reconcile to the company movement ledger for {item.Sku}; reconcile stock before opening a physical count.");
                     var expected = movements.Where(x => x.InventoryItemId == item.Id).Sum(x => x.Quantity);
                     if (expected < 0m)
                         throw new InvalidOperationException($"The movement ledger is negative for item {item.Sku}; reconcile it before counting.");
