@@ -76,7 +76,7 @@ export default function FixedAssetsPage() {
   }
   async function saveRevaluationSettings(e:React.FormEvent){
     e.preventDefault();
-    await run(async()=>{await api.put("/fixed-assets/revaluation-settings",{revaluationLossExpenseAccountId});},"Revaluation loss and reversal account mapping saved.");
+    await run(async()=>{await api.put("/fixed-assets/revaluation-settings",{revaluationLossExpenseAccountId:revaluationExpenseAccountId});},"Revaluation loss and reversal account mapping saved.");
   }
   async function revalueAsset(e:React.FormEvent){
     e.preventDefault();
