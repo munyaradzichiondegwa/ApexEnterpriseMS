@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 82,
-  "migrationIdCount": 83,
+  "sourceFileCount": 83,
+  "migrationIdCount": 84,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1883,6 +1883,38 @@
         "CompletedAt",
         "ArInvoiceLines",
         "ProjectId"
+      ]
+    },
+    {
+      "migrationId": "20261221140000_AddManufacturingExecutionAndQuality",
+      "className": "AddManufacturingExecutionAndQuality",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221140000_AddManufacturingExecutionAndQuality.cs",
+      "sourceSha": "aa8ff7422977981f795f13d3daba512cc65707f4",
+      "operations": {
+        "AddColumn": 6,
+        "CreateTable": 6,
+        "CreateIndex": 6
+      },
+      "referencedIdentifiers": [
+        "WorkOrders",
+        "RequiresRouting",
+        "TotalReworkCost",
+        "TotalScrapCost",
+        "TotalScrapQuantity",
+        "StandardProductionCost",
+        "ProductionVariance",
+        "ManufacturingWorkCentres",
+        "WorkOrderRoutingOperations",
+        "ManufacturingInspections",
+        "ManufacturingScrapRecords",
+        "ManufacturingReworkRecords",
+        "ManufacturingVariances",
+        "IX_ManufacturingWorkCentres_CompanyId_Code",
+        "IX_WorkOrderRoutingOperations_CompanyId_WorkOrderId_Sequence",
+        "IX_ManufacturingInspections_CompanyId_WorkOrderId_InspectionType_InspectionDate",
+        "IX_ManufacturingScrapRecords_CompanyId_WorkOrderId_Status",
+        "IX_ManufacturingReworkRecords_CompanyId_WorkOrderId_Status",
+        "IX_ManufacturingVariances_CompanyId_WorkOrderId"
       ]
     }
   ],
