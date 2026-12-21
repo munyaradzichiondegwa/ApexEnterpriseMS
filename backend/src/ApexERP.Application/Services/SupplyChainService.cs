@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 namespace ApexERP.Application.Services
 {
     public record PoLineRequest(Guid InventoryItemId, decimal Quantity, decimal UnitCost);
-    public record GrnLineRequest(Guid PurchaseOrderLineId, Guid InventoryItemId, decimal QuantityReceived, decimal UnitCost);
+    public record GrnLineRequest(Guid PurchaseOrderLineId, Guid InventoryItemId, decimal QuantityReceived, decimal UnitCost, string? LotNumber = null, string? SerialNumber = null, DateTime? ExpiryDate = null);
 
     /// <summary>PRD Module 11 (Supply Chain & Procurement): PO creation and approval, goods receipt
     /// (which increases inventory via InventoryService and posts a GRN accrual to the GL), feeding
@@ -231,13 +231,17 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException($"Receiving {lr.QuantityReceived} exceeds remaining ordered quantity {remainingQty}.");
 
                     poLine.QuantityReceived += lr.QuantityReceived;
-                    grn.Lines.Add(new GoodsReceiptLine
+                    var receiptLine = new GoodsReceiptLine
                     {
                         PurchaseOrderLineId = poLine.Id,
                         InventoryItemId = lr.InventoryItemId,
                         QuantityReceived = lr.QuantityReceived,
-                        UnitCost = lr.UnitCost
-                    });
+                        UnitCost = lr.UnitCost,
+                        LotNumber = string.IsNullOrWhiteSpace(lr.LotNumber) ? null : lr.LotNumber.Trim(),
+                        SerialNumber = string.IsNullOrWhiteSpace(lr.SerialNumber) ? null : lr.SerialNumber.Trim(),
+                        ExpiryDate = lr.ExpiryDate?.Date
+                    };
+                    grn.Lines.Add(receiptLine);
 
                     Guid? projectCostCentreId = null;
                     if (po.ProjectId.HasValue)
@@ -255,9 +259,11 @@ namespace ApexERP.Application.Services
                             throw new InvalidOperationException("The linked project grant must remain active at goods receipt.");
                         projectCostCentreId = project.CostCentreId;
                     }
-                    await _inventory.ReceiveAsync(companyId, lr.InventoryItemId, warehouseId, lr.QuantityReceived,
+                    var movement = await _inventory.ReceiveAsync(companyId, lr.InventoryItemId, warehouseId, lr.QuantityReceived,
                         lr.UnitCost, receiptDate, MovementType.GRN, grnNo, projectCostCentreId, token,
-                        po.ProjectId, po.FundCentreId, po.GrantId);
+                        po.ProjectId, po.FundCentreId, po.GrantId,
+                        lotNumber: lr.LotNumber, serialNumber: lr.SerialNumber, expiryDate: lr.ExpiryDate);
+                    receiptLine.InventoryMovementId = movement.Id;
                 }
 
                 po.Status = po.Lines.All(l => l.QuantityReceived >= l.QuantityOrdered)
