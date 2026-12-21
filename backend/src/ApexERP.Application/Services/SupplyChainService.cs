@@ -74,8 +74,8 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The selected project does not belong to this company.");
                 if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
                     throw new InvalidOperationException("A procurement commitment cannot be created for a completed or cancelled project.");
-                if (project.GrantId.HasValue && grantId.HasValue && project.GrantId != grantId)
-                    throw new InvalidOperationException("The purchase-order grant must match the selected project's linked grant.");
+                if (grantId.HasValue && project.GrantId != grantId)
+                    throw new InvalidOperationException("A project-linked purchase order cannot use a grant different from the project's configured grant.");
                 grantId ??= project.GrantId;
             }
             var poCurrency = (vendor.Currency ?? string.Empty).Trim().ToUpperInvariant();
