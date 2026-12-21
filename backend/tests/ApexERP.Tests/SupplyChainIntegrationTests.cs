@@ -47,7 +47,9 @@ public sealed class SupplyChainIntegrationTests
             });
             seed.Vendors.Add(new Vendor
             {
-                Id = vendorId, CompanyId = companyId, Code = "GRN-V1", Name = "GRN Test Vendor"
+                Id = vendorId, CompanyId = companyId, Code = "GRN-V1", Name = "GRN Test Vendor",
+                IsApproved = true, TaxClearanceValidTo = new DateTime(2027, 12, 31),
+                RegistrationValidTo = new DateTime(2027, 12, 31)
             });
             seed.GlAccounts.AddRange(
                 new GlAccount
@@ -425,7 +427,9 @@ public sealed class SupplyChainIntegrationTests
             seed.Vendors.Add(new Vendor
             {
                 Id = vendorId, CompanyId = companyId, Code = "VEN-AP-01",
-                Name = "AP commitment vendor"
+                Name = "AP commitment vendor", IsApproved = true,
+                TaxClearanceValidTo = new DateTime(2027, 12, 31),
+                RegistrationValidTo = new DateTime(2027, 12, 31)
             });
             seed.GlAccounts.AddRange(
                 new GlAccount
