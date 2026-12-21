@@ -607,6 +607,18 @@ namespace ApexERP.Application.Services
                 if (item.RequiresExpiryTracking && !normalizedExpiry.HasValue)
                     throw new InvalidOperationException("An expiry date is required for this tracked item.");
 
+                if (item.RequiresSerialTracking)
+                {
+                    var serialBalance = await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.InventoryItemId == inventoryItemId &&
+                        x.SerialNumber == normalizedSerial, token);
+                    if (serialBalance != null &&
+                        (serialBalance.WarehouseId != count.WarehouseId ||
+                         serialBalance.LotNumber != (normalizedLot ?? string.Empty) ||
+                         (normalizedExpiry.HasValue && serialBalance.ExpiryDate?.Date != normalizedExpiry)))
+                        throw new InvalidOperationException("The serial already exists with a different warehouse, lot or expiry identity; use a controlled transfer or correct the scanned identity.");
+                }
+
                 var matchingLots = await _db.InventoryLotBalances.Where(x =>
                     x.CompanyId == companyId && x.InventoryItemId == inventoryItemId &&
                     (normalizedLot == null || x.LotNumber == normalizedLot) &&
