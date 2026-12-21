@@ -19,7 +19,6 @@ public sealed class ManufacturingExecutionIntegrationTests
         var bomId = Guid.NewGuid();
         var firstWorkOrderId = Guid.NewGuid();
         var secondWorkOrderId = Guid.NewGuid();
-        var workCentreId = Guid.NewGuid();
         var scheduledDate = new DateTime(2026, 12, 21);
 
         await using (var seed = db.NewContext(null))
@@ -69,7 +68,6 @@ public sealed class ManufacturingExecutionIntegrationTests
 
         var centre = await firstService.CreateWorkCentreAsync(companyId, "WC-CAP-01",
             "Capacity constrained centre", 8m, 25m, 10m, null);
-        Assert.Equal(workCentreId == Guid.Empty ? centre.Id : centre.Id, centre.Id);
 
         async Task<bool> TryReserve(ManufacturingService service, Guid workOrderId)
         {
