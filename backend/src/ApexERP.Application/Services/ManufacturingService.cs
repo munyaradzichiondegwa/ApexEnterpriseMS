@@ -313,6 +313,7 @@ namespace ApexERP.Application.Services
                 exceptions.Add("Work-order validation failed: the lifecycle status is not recognised.");
             if (workOrder.Status == WorkOrderStatus.InProgress && workOrder.ActualStart == null)
                 exceptions.Add("Work-order validation failed: an in-progress order has no actual release/start date.");
+            Guid? expectedProjectGrantId = null;
             if (workOrder.ProjectId.HasValue)
             {
                 var project = await _db.Projects.AsNoTracking().FirstOrDefaultAsync(x =>
@@ -321,6 +322,7 @@ namespace ApexERP.Application.Services
                     exceptions.Add("Work-order validation failed: the linked project is missing or belongs to another company.");
                 else
                 {
+                    expectedProjectGrantId = project.GrantId;
                     var releaseDate = workOrder.ActualStart ?? workOrder.CreatedAt;
                     if (releaseDate.Date < project.StartDate.Date ||
                         project.EndDate.HasValue && releaseDate.Date > project.EndDate.Value.Date ||
@@ -378,6 +380,11 @@ namespace ApexERP.Application.Services
             }
 
             var absorptionJournals = journals.Where(x => x.Reference == absorptionReference).ToList();
+            foreach (var line in journals.SelectMany(x => x.Lines))
+            {
+                if (line.ProjectId != workOrder.ProjectId || line.GrantId != expectedProjectGrantId)
+                    exceptions.Add($"Manufacturing journal line {line.Id:D} does not preserve the work order's project and grant dimensions.");
+            }
             if ((workOrder.TotalLabourCost > 0m || workOrder.TotalOverheadCost > 0m) &&
                 absorptionJournals.Count == 0)
                 exceptions.Add("Work-order labour/overhead costs have no linked manufacturing absorption journal.");
