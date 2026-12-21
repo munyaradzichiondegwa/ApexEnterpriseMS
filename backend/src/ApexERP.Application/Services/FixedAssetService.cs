@@ -69,8 +69,9 @@ namespace ApexERP.Application.Services
                     parent.CumulativeRevaluationSurplus * totalCost / parent.AcquisitionCost, 2,
                     MidpointRounding.AwayFromZero);
                 var carryingValueToTransfer = totalCost - totalAccumulatedDepreciation + totalRevaluationSurplus;
-                if (parent.CurrentNbv + 0.01m < carryingValueToTransfer)
-                    throw new InvalidOperationException("The parent's current carrying amount cannot support the requested cost, depreciation and revaluation-surplus transfer.");
+                if (parent.CurrentNbv + 0.01m < carryingValueToTransfer ||
+                    parent.CurrentNbv - carryingValueToTransfer < parent.ResidualValue - 0.01m)
+                    throw new InvalidOperationException("The parent's current carrying amount cannot support the requested transfer while preserving its residual value.");
 
                 var batchId = Guid.NewGuid();
                 var remainingAccumulatedDepreciation = totalAccumulatedDepreciation;
@@ -150,6 +151,8 @@ namespace ApexERP.Application.Services
                     Math.Abs(expectedRevaluationSurplus - allocations.Sum(x => x.AllocatedRevaluationSurplus)) > 0.01m ||
                     parent.AcquisitionCost - totalCost < parent.ResidualValue ||
                     parent.CurrentNbv + 0.01m < totalCost - totalAccumulatedDepreciation + totalRevaluationSurplus ||
+                    parent.CurrentNbv - (totalCost - totalAccumulatedDepreciation + totalRevaluationSurplus) <
+                        parent.ResidualValue - 0.01m ||
                     parent.CumulativeRevaluationSurplus < totalRevaluationSurplus)
                     throw new InvalidOperationException("The parent asset's cost, depreciation or revaluation surplus changed after preparation; prepare a new allocation batch.");
 
