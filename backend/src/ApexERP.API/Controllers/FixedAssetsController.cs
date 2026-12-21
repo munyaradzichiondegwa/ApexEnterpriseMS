@@ -15,17 +15,20 @@ namespace ApexERP.API.Controllers
     public record DisposeAssetRequest(DateTime DisposalDate, decimal Proceeds, Guid BankOrReceivableAccountId, Guid GainLossAccountId);
     public record RunDepreciationRequest(DateTime PeriodDate);
     public record RevaluationLossAccountRequest(Guid AccountId);
+    public record PrepareComponentAllocationRequest(Guid ParentAssetId, DateTime AllocationDate, string Reason, List<AssetComponentAllocationRequest> Allocations);
 
     [Route("api/v1/fixed-assets")]
     public class FixedAssetsController : ApiControllerBase
     {
         private readonly ApexErpDbContext _db;
         private readonly FixedAssetService _assets;
+        private readonly AuditService _audit;
 
-        public FixedAssetsController(ApexErpDbContext db, FixedAssetService assets)
+        public FixedAssetsController(ApexErpDbContext db, FixedAssetService assets, AuditService audit)
         {
             _db = db;
             _assets = assets;
+            _audit = audit;
         }
 
         [HttpGet("categories")]
@@ -117,6 +120,55 @@ namespace ApexERP.API.Controllers
                 return NotFound();
             return Ok(await _db.DepreciationEntries.Where(d => d.CompanyId == CompanyId && d.FixedAssetId == id)
                 .OrderBy(d => d.PeriodDate).ToListAsync(ct));
+        }
+
+        [HttpGet("component-allocations/{batchId}")]
+        [HasPermission(Permissions.FixedAssetsRead)]
+        public async Task<IActionResult> GetComponentAllocation(Guid batchId, CancellationToken ct)
+        {
+            var allocations = await _db.FixedAssetComponentAllocations
+                .Where(x => x.CompanyId == CompanyId && x.BatchId == batchId)
+                .OrderBy(x => x.ComponentAssetId).ToListAsync(ct);
+            return allocations.Count == 0 ? NotFound() : Ok(allocations);
+        }
+
+        [HttpPost("component-allocations")]
+        [HasPermission(Permissions.FixedAssetsWrite)]
+        public async Task<IActionResult> PrepareComponentAllocation(PrepareComponentAllocationRequest request,
+            CancellationToken ct)
+        {
+            try
+            {
+                var batchId = await _assets.PrepareComponentCostAllocationAsync(CompanyId,
+                    request.ParentAssetId, request.AllocationDate, request.Reason,
+                    request.Allocations, UserId, ct);
+                _audit.Record(CompanyId, UserId, "FixedAsset.ComponentAllocationPrepared",
+                    "FixedAssets", nameof(FixedAssetComponentAllocation), batchId,
+                    before: null, after: new { request.ParentAssetId, request.AllocationDate,
+                        request.Reason, ComponentCount = request.Allocations.Count });
+                await _db.SaveChangesAsync(ct);
+                return CreatedAtAction(nameof(GetComponentAllocation), new { batchId }, new { batchId });
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("component-allocations/{batchId}/post")]
+        [HasPermission(Permissions.FixedAssetsWrite)]
+        public async Task<IActionResult> PostComponentAllocation(Guid batchId, CancellationToken ct)
+        {
+            try
+            {
+                var result = await _assets.PostComponentCostAllocationAsync(CompanyId, batchId, UserId, ct);
+                var journalId = result.Select(x => x.JournalEntryId).FirstOrDefault(x => x.HasValue);
+                _audit.Record(CompanyId, UserId, "FixedAsset.ComponentAllocationPosted",
+                    "FixedAssets", nameof(FixedAssetComponentAllocation), batchId,
+                    before: new { Status = "Draft" },
+                    after: new { Status = "Posted", JournalEntryId = journalId,
+                        ComponentCount = result.Count });
+                await _db.SaveChangesAsync(ct);
+                return Ok(result);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpPost("run-depreciation")]
