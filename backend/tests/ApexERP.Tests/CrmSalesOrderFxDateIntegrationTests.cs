@@ -124,6 +124,92 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Sales_order_confirmation_reserves_stock_and_blocks_overcommitment()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Sales reservation tenant", IsActive = true });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Sales reservation company",
+                FunctionalCurrency = "USD", BaseCurrency = "USD", IsActive = true
+            });
+            seed.Customers.Add(new Customer
+            {
+                Id = customerId, CompanyId = companyId, Code = "RESERVE-CUSTOMER",
+                Name = "Reservation customer", Currency = "USD", IsActive = true
+            });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "RESERVE-ITEM",
+                Name = "Reservable item", QuantityOnHand = 5m, AverageCost = 10m, IsActive = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        Guid firstOrderId;
+        Guid secondOrderId;
+        await using (var create = db.NewContext(companyId, userId, tenantId))
+        {
+            var audit = new AuditService(create);
+            var gl = new GlPostingService(create, audit, new JournalControlOptions());
+            var crm = new CrmService(create, new ArService(create, gl));
+            var first = await crm.CreateSalesOrderAsync(companyId, customerId, new DateTime(2026, 12, 20),
+                new[] { new SalesOrderLineRequest(itemId, 4m, 20m) });
+            var second = await crm.CreateSalesOrderAsync(companyId, customerId, new DateTime(2026, 12, 20),
+                new[] { new SalesOrderLineRequest(itemId, 2m, 20m) });
+            firstOrderId = first.Id;
+            secondOrderId = second.Id;
+        }
+
+        async Task<IActionResult> ConfirmAsync(Guid orderId)
+        {
+            await using var request = db.NewContext(companyId, userId, tenantId);
+            var audit = new AuditService(request);
+            var gl = new GlPostingService(request, audit, new JournalControlOptions());
+            var controller = new CrmController(request, new CrmService(request, new ArService(request, gl)), audit)
+            {
+                ControllerContext = new ControllerContext
+                {
+                    HttpContext = new DefaultHttpContext
+                    {
+                        User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                        {
+                            new Claim("sub", userId.ToString()),
+                            new Claim("company_id", companyId.ToString()),
+                            new Claim("tenant_id", tenantId.ToString()),
+                            new Claim("role", "Administrator")
+                        }, "sales-reservation-test"))
+                    }
+                }
+            };
+            return await controller.ConfirmSalesOrder(orderId);
+        }
+
+        var firstResponse = await ConfirmAsync(firstOrderId);
+        Assert.IsType<OkObjectResult>(firstResponse);
+        var secondResponse = await ConfirmAsync(secondOrderId);
+        var conflict = Assert.IsType<ConflictObjectResult>(secondResponse);
+        Assert.Contains("Insufficient unreserved stock", conflict.Value!.GetType()
+            .GetProperty("error")!.GetValue(conflict.Value)!.ToString());
+
+        await using var verify = db.NewContext(companyId, tenantId: tenantId);
+        Assert.Equal(SalesOrderStatus.Confirmed,
+            (await verify.SalesOrders.SingleAsync(x => x.Id == firstOrderId)).Status);
+        Assert.Equal(SalesOrderStatus.Draft,
+            (await verify.SalesOrders.SingleAsync(x => x.Id == secondOrderId)).Status);
+        Assert.Equal(5m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+        Assert.Equal(2, await verify.SalesOrders.CountAsync(x => x.CompanyId == companyId));
+    }
+
+    [PostgresFact]
     public async Task CRM_lead_creation_is_server_scoped_validated_and_audited()
     {
         await using var db = await TestDb.CreateAsync();
