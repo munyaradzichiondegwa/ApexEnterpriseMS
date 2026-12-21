@@ -196,6 +196,7 @@ namespace ApexERP.API.Controllers
                     CostCentreId = req.CostCentreId,
                     WarehouseId = req.WarehouseId,
                     ProjectId = req.ProjectId,
+                    RequiresRouting = req.RequiresRouting,
                     Status = WorkOrderStatus.Draft
                 };
                 _db.WorkOrders.Add(created);
