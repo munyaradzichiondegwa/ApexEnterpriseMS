@@ -236,8 +236,12 @@ namespace ApexERP.Application.Services
 
             if (!await _db.Employees.AnyAsync(e => e.Id == employeeId && e.CompanyId == companyId && e.IsActive, ct))
                 throw new InvalidOperationException("The employee must be active and belong to this company.");
-            if (!await _db.Projects.AnyAsync(p => p.Id == projectId && p.CompanyId == companyId, ct))
-                throw new InvalidOperationException("The project does not belong to this company.");
+            var project = await _db.Projects.FirstOrDefaultAsync(p => p.Id == projectId && p.CompanyId == companyId, ct)
+                ?? throw new InvalidOperationException("The project does not belong to this company.");
+            if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active) ||
+                date.Date < project.StartDate.Date ||
+                (project.EndDate.HasValue && date.Date > project.EndDate.Value.Date))
+                throw new InvalidOperationException("The timesheet date must fall within an open project's dates.");
             if (taskId.HasValue && !await _db.ProjectTasks.AnyAsync(t =>
                 t.Id == taskId.Value && t.ProjectId == projectId && t.CompanyId == companyId, ct))
                 throw new InvalidOperationException("The selected task does not belong to this project and company.");
