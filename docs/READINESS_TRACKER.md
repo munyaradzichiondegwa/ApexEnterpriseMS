@@ -2102,3 +2102,11 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Exact-head backend/PostgreSQL and policy-governance acceptance remain pending.
 
 - Policy-difference closure now acquires the same per-company advisory locks used by policy transitions, in deterministic company order, before re-reading group consistency. It rejects closure if the compared entity population changed while the case was being resolved.
+
+
+### Integrated operations module hardening — 21 December 2026
+- Project creation validates same-company cost-centre attribution and active grant linkage. Project task mutations are blocked after close/cancellation, and goods receipt revalidates the linked project's state and grant attribution.
+- Manufacturing planning validates linked project state, project schedule boundaries, active grant status and BOM effective date. Work-order release independently enforces the BOM effective date within its transaction.
+- Fixed-asset registration validates active, postable, correctly typed category ledger accounts. Disposal validates the proceeds and gain/loss accounts. Depreciation rejects unsupported methods and invalid carrying-value inputs, and excludes assets not yet acquired at the run date.
+- PostgreSQL regression coverage was added for closed-project task mutation, disposal account rejection, future-dated asset exclusion and BOM effective-date release rejection.
+- **Verification status: pending.** The prior workflow run was cancelled when later commits superseded its head. GitHub returned no workflow runs for the latest commit at the time of this update. No backend, PostgreSQL, frontend, migration, browser or production pass is claimed. Run the full required suite on the exact final commit before merge.
