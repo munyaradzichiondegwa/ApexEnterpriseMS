@@ -5,6 +5,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.Application.Services
 {
+    public record AssetComponentAllocationRequest(Guid ComponentAssetId, decimal AllocatedCost);
+
     /// <summary>PRD Module 7 (Fixed Assets): asset register, straight-line and reducing-balance
     /// depreciation, monthly batch depreciation run, and disposal accounting.</summary>
     public class FixedAssetService
@@ -16,6 +18,176 @@ namespace ApexERP.Application.Services
         {
             _db = db;
             _gl = gl;
+        }
+
+        public Task<Guid> PrepareComponentCostAllocationAsync(Guid companyId, Guid parentAssetId,
+            DateTime allocationDate, string reason, IEnumerable<AssetComponentAllocationRequest> requestedAllocations,
+            Guid preparedBy, CancellationToken ct = default)
+        {
+            var requests = requestedAllocations?.ToList()
+                ?? throw new ArgumentNullException(nameof(requestedAllocations));
+            if (allocationDate == default || string.IsNullOrWhiteSpace(reason) || preparedBy == Guid.Empty ||
+                requests.Count == 0 || requests.Any(x => x.ComponentAssetId == Guid.Empty || x.AllocatedCost <= 0m) ||
+                requests.Select(x => x.ComponentAssetId).Distinct().Count() != requests.Count)
+                throw new InvalidOperationException("A valid date, reason, preparer and unique positive component allocations are required.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync("fixed-asset-component-allocation:" +
+                    companyId.ToString("N") + ":" + parentAssetId.ToString("N"), token);
+                if (await _db.FixedAssetComponentAllocations.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ParentAssetId == parentAssetId && x.Status == "Draft", token))
+                    throw new InvalidOperationException("This parent asset already has an open component allocation batch.");
+
+                var parent = await _db.FixedAssets.Include(x => x.Category).FirstOrDefaultAsync(x =>
+                    x.Id == parentAssetId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The parent asset does not belong to this company.");
+                if (parent.Status != AssetStatus.Active || parent.ParentAssetId.HasValue)
+                    throw new InvalidOperationException("Only an active top-level asset can transfer acquisition cost to its components.");
+                if (allocationDate.Date < parent.AcquisitionDate.Date)
+                    throw new InvalidOperationException("A component cost allocation cannot precede the parent asset acquisition date.");
+                var totalCost = requests.Sum(x => x.AllocatedCost);
+                if (totalCost <= 0m || parent.AcquisitionCost - totalCost < parent.ResidualValue ||
+                    parent.CurrentNbv < totalCost - parent.AccumulatedDepreciation * totalCost / parent.AcquisitionCost)
+                    throw new InvalidOperationException("The requested component cost exceeds the parent's remaining depreciable cost or carrying amount.");
+
+                var componentIds = requests.Select(x => x.ComponentAssetId).ToList();
+                var components = await _db.FixedAssets.Include(x => x.Category)
+                    .Where(x => x.CompanyId == companyId && componentIds.Contains(x.Id)).ToListAsync(token);
+                if (components.Count != requests.Count || components.Any(x =>
+                    x.Status != AssetStatus.Active || x.ParentAssetId != parentAssetId))
+                    throw new InvalidOperationException("Every allocation target must be an active component of the selected parent asset.");
+
+                var totalAccumulatedDepreciation = Math.Round(
+                    parent.AccumulatedDepreciation * totalCost / parent.AcquisitionCost, 2,
+                    MidpointRounding.AwayFromZero);
+                if (totalAccumulatedDepreciation < 0m || totalAccumulatedDepreciation > parent.AccumulatedDepreciation)
+                    throw new InvalidOperationException("The component allocation produces an invalid accumulated-depreciation transfer.");
+
+                var batchId = Guid.NewGuid();
+                var remainingAccumulatedDepreciation = totalAccumulatedDepreciation;
+                var orderedRequests = requests.OrderBy(x => x.ComponentAssetId).ToList();
+                for (var index = 0; index < orderedRequests.Count; index++)
+                {
+                    var request = orderedRequests[index];
+                    var component = components.Single(x => x.Id == request.ComponentAssetId);
+                    var allocatedAccumulatedDepreciation = index == orderedRequests.Count - 1
+                        ? remainingAccumulatedDepreciation
+                        : Math.Round(totalAccumulatedDepreciation * request.AllocatedCost / totalCost, 2,
+                            MidpointRounding.AwayFromZero);
+                    remainingAccumulatedDepreciation -= allocatedAccumulatedDepreciation;
+                    if (component.AccumulatedDepreciation + allocatedAccumulatedDepreciation >
+                        component.AcquisitionCost + request.AllocatedCost - component.ResidualValue)
+                        throw new InvalidOperationException("A component's allocated accumulated depreciation would exceed its depreciable cost.");
+                    _db.FixedAssetComponentAllocations.Add(new FixedAssetComponentAllocation
+                    {
+                        CompanyId = companyId, BatchId = batchId, ParentAssetId = parentAssetId,
+                        ComponentAssetId = component.Id, AllocatedCost = request.AllocatedCost,
+                        AllocatedAccumulatedDepreciation = allocatedAccumulatedDepreciation,
+                        AllocationDate = allocationDate, Reason = reason.Trim(), Status = "Draft",
+                        PreparedBy = preparedBy, PreparedAt = DateTime.UtcNow
+                    });
+                }
+
+                await _db.SaveChangesAsync(token);
+                return batchId;
+            }, ct);
+        }
+
+        public Task<IReadOnlyList<FixedAssetComponentAllocation>> PostComponentCostAllocationAsync(
+            Guid companyId, Guid batchId, Guid postedBy, CancellationToken ct = default)
+        {
+            if (postedBy == Guid.Empty)
+                throw new InvalidOperationException("An independent posting user is required.");
+            return _db.InTransactionAsync<IReadOnlyList<FixedAssetComponentAllocation>>(async token =>
+            {
+                var allocations = await _db.FixedAssetComponentAllocations.Where(x =>
+                    x.CompanyId == companyId && x.BatchId == batchId).OrderBy(x => x.ComponentAssetId).ToListAsync(token);
+                if (allocations.Count == 0 || allocations.Any(x => x.Status != "Draft"))
+                    throw new InvalidOperationException("Only a complete, unposted component allocation batch can be posted.");
+                var preparedBy = allocations[0].PreparedBy;
+                if (allocations.Any(x => x.PreparedBy != preparedBy) || preparedBy == postedBy)
+                    throw new InvalidOperationException("The component allocation preparer cannot post the batch.");
+                var parentAssetId = allocations[0].ParentAssetId;
+                if (allocations.Any(x => x.ParentAssetId != parentAssetId))
+                    throw new InvalidOperationException("A component allocation batch cannot span multiple parent assets.");
+
+                await _db.AcquireTransactionLockAsync("fixed-asset-component-allocation:" +
+                    companyId.ToString("N") + ":" + parentAssetId.ToString("N"), token);
+                var parent = await _db.FixedAssets.Include(x => x.Category).FirstOrDefaultAsync(x =>
+                    x.Id == parentAssetId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The parent asset no longer exists in this company.");
+                if (parent.Status != AssetStatus.Active || parent.ParentAssetId.HasValue)
+                    throw new InvalidOperationException("The parent asset is no longer eligible for component allocation.");
+                var totalCost = allocations.Sum(x => x.AllocatedCost);
+                var totalAccumulatedDepreciation = allocations.Sum(x => x.AllocatedAccumulatedDepreciation);
+                var expectedAccumulatedDepreciation = Math.Round(
+                    parent.AccumulatedDepreciation * totalCost / parent.AcquisitionCost, 2,
+                    MidpointRounding.AwayFromZero);
+                if (Math.Abs(expectedAccumulatedDepreciation - totalAccumulatedDepreciation) > 0.01m ||
+                    parent.AcquisitionCost - totalCost < parent.ResidualValue ||
+                    parent.CurrentNbv < totalCost - totalAccumulatedDepreciation)
+                    throw new InvalidOperationException("The parent asset's cost or depreciation changed after preparation; prepare a new allocation batch.");
+
+                var componentIds = allocations.Select(x => x.ComponentAssetId).ToList();
+                var components = await _db.FixedAssets.Include(x => x.Category)
+                    .Where(x => x.CompanyId == companyId && componentIds.Contains(x.Id)).ToListAsync(token);
+                if (components.Count != allocations.Count || components.Any(x =>
+                    x.Status != AssetStatus.Active || x.ParentAssetId != parentAssetId))
+                    throw new InvalidOperationException("Every allocation target must remain an active component of the parent asset.");
+
+                var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
+                    ?? throw new InvalidOperationException("Company not found.");
+                var glLines = new List<GlLineRequest>();
+                foreach (var allocation in allocations)
+                {
+                    var component = components.Single(x => x.Id == allocation.ComponentAssetId);
+                    glLines.Add(new GlLineRequest(component.Category!.AssetAccountId, allocation.AllocatedCost, 0m,
+                        company.FunctionalCurrency, 1m, component.CostCentreId ?? parent.CostCentreId,
+                        "Transfer acquisition cost to component " + component.AssetNo));
+                }
+                glLines.Add(new GlLineRequest(parent.Category!.AssetAccountId, 0m, totalCost,
+                    company.FunctionalCurrency, 1m, parent.CostCentreId,
+                    "Transfer acquisition cost from parent " + parent.AssetNo));
+                if (totalAccumulatedDepreciation > 0m)
+                {
+                    glLines.Add(new GlLineRequest(parent.Category.AccumulatedDepreciationAccountId,
+                        totalAccumulatedDepreciation, 0m, company.FunctionalCurrency, 1m,
+                        parent.CostCentreId, "Transfer parent accumulated depreciation"));
+                    foreach (var allocation in allocations.Where(x => x.AllocatedAccumulatedDepreciation > 0m))
+                    {
+                        var component = components.Single(x => x.Id == allocation.ComponentAssetId);
+                        glLines.Add(new GlLineRequest(component.Category!.AccumulatedDepreciationAccountId, 0m,
+                            allocation.AllocatedAccumulatedDepreciation, company.FunctionalCurrency, 1m,
+                            component.CostCentreId ?? parent.CostCentreId,
+                            "Transfer accumulated depreciation to component " + component.AssetNo));
+                    }
+                }
+
+                var allocationDate = allocations[0].AllocationDate;
+                if (allocations.Any(x => x.AllocationDate != allocationDate))
+                    throw new InvalidOperationException("All component allocations in a batch must use one accounting date.");
+                var journal = await _gl.PostAsync(companyId, allocationDate, JournalSource.Assets,
+                    "Fixed-asset component cost allocation " + batchId.ToString("N"),
+                    "ASSET-COMPONENT-ALLOC-" + batchId.ToString("N"), glLines, token);
+
+                parent.AcquisitionCost -= totalCost;
+                parent.AccumulatedDepreciation -= totalAccumulatedDepreciation;
+                parent.CurrentNbv -= totalCost - totalAccumulatedDepreciation;
+                foreach (var allocation in allocations)
+                {
+                    var component = components.Single(x => x.Id == allocation.ComponentAssetId);
+                    component.AcquisitionCost += allocation.AllocatedCost;
+                    component.AccumulatedDepreciation += allocation.AllocatedAccumulatedDepreciation;
+                    component.CurrentNbv += allocation.AllocatedCost - allocation.AllocatedAccumulatedDepreciation;
+                    allocation.Status = "Posted";
+                    allocation.PostedBy = postedBy;
+                    allocation.PostedAt = DateTime.UtcNow;
+                    allocation.JournalEntryId = journal.Id;
+                }
+                await _db.SaveChangesAsync(token);
+                return allocations;
+            }, ct);
         }
 
         public Task<FixedAsset> RegisterAssetAsync(Guid companyId, string assetNo, string name, Guid categoryId,
