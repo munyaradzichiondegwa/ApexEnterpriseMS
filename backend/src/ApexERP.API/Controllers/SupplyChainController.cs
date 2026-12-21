@@ -55,6 +55,12 @@ namespace ApexERP.API.Controllers
             var receipts = await _db.GoodsReceipts.Include(g => g.Lines)
                 .Where(g => g.CompanyId == CompanyId && g.ReceiptDate <= date)
                 .ToListAsync(ct);
+            var receiptLineIds = receipts.SelectMany(x => x.Lines).Select(x => x.Id).ToList();
+            var acceptanceEvidence = receiptLineIds.Count == 0
+                ? new List<PublicSectorGoodsReceiptAcceptance>()
+                : await _db.PublicSectorGoodsReceiptAcceptances.Where(x =>
+                    x.CompanyId == CompanyId && receiptLineIds.Contains(x.GoodsReceiptLineId)).ToListAsync(ct);
+            var acceptanceByLine = acceptanceEvidence.ToDictionary(x => x.GoodsReceiptLineId);
             var orderById = orders.ToDictionary(x => x.Id);
             var receivedByPoLine = receipts.SelectMany(x => x.Lines)
                 .GroupBy(x => x.PurchaseOrderLineId)
@@ -66,6 +72,14 @@ namespace ApexERP.API.Controllers
                 var vendorOrderIds = vendorOrders.Select(x => x.Id).ToHashSet();
                 var vendorReceipts = receipts.Where(x => vendorOrderIds.Contains(x.PurchaseOrderId)).ToList();
                 var orderedLines = vendorOrders.SelectMany(x => x.Lines).ToList();
+                var vendorReceiptLines = vendorReceipts.SelectMany(x => x.Lines).ToList();
+                var acceptedReceiptLines = vendorReceiptLines
+                    .Where(x => acceptanceByLine.ContainsKey(x.Id)).ToList();
+                var acceptedQuantity = acceptedReceiptLines.Sum(x => acceptanceByLine[x.Id].AcceptedQuantity);
+                var rejectedQuantity = acceptedReceiptLines.Sum(x => acceptanceByLine[x.Id].RejectedQuantity);
+                var acceptedReceiptQuantity = acceptedQuantity + rejectedQuantity;
+                var acceptanceCoveragePct = vendorReceiptLines.Count == 0 ? (decimal?)null :
+                    Math.Round((decimal)acceptedReceiptLines.Count / vendorReceiptLines.Count * 100m, 2);
                 var orderedQuantity = orderedLines.Sum(x => x.QuantityOrdered);
                 var receivedQuantity = orderedLines.Sum(x => receivedByPoLine.GetValueOrDefault(x.Id));
                 var onTimeEligible = vendorReceipts.Where(x =>
@@ -99,8 +113,20 @@ namespace ApexERP.API.Controllers
                     OnTimeReceiptCount = onTimeReceipts,
                     OnTimeReceiptRatePct = onTimeEligible.Count == 0 ? (decimal?)null :
                         Math.Round((decimal)onTimeReceipts / onTimeEligible.Count * 100m, 2),
-                    QualityInspectionEvidenceComplete = false,
-                    QualityPerformanceStatus = "Not measured: receipt-level inspection and accepted/rejected quantity evidence are not yet integrated."
+                    IndependentAcceptanceEvidenceLineCount = acceptedReceiptLines.Count,
+                    ReceiptLineCount = vendorReceiptLines.Count,
+                    IndependentAcceptanceEvidenceCoveragePct = acceptanceCoveragePct,
+                    IndependentAcceptanceEvidenceComplete = vendorReceiptLines.Count > 0 &&
+                        acceptedReceiptLines.Count == vendorReceiptLines.Count,
+                    AcceptedQuantity = acceptedQuantity,
+                    RejectedQuantity = rejectedQuantity,
+                    RejectionRatePct = acceptedReceiptQuantity == 0m ? (decimal?)null :
+                        Math.Round(rejectedQuantity / acceptedReceiptQuantity * 100m, 2),
+                    QualityPerformanceStatus = vendorReceiptLines.Count == 0
+                        ? "Not measured: no goods-receipt lines exist in the selected period."
+                        : acceptedReceiptLines.Count != vendorReceiptLines.Count
+                            ? "Incomplete: independent receipt acceptance evidence is missing for one or more lines."
+                            : "Measured from independently recorded accepted and rejected receipt quantities; this is not a weighted supplier quality score."
                 };
             }).ToList();
 
