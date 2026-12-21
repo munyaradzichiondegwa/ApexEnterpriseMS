@@ -97,4 +97,166 @@ public sealed class ManufacturingExecutionIntegrationTests
         Assert.Equal(6m, reservations.Sum(x => x.PlannedSetupHours + x.PlannedRunHours));
         Assert.True(reservations.Sum(x => x.PlannedSetupHours + x.PlannedRunHours) <= centre.CapacityHoursPerDay);
     }
+
+    [PostgresFact]
+    public async Task Routed_production_posts_rework_scrap_and_standard_cost_variance_before_finished_goods()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var wipAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var firstComponentId = Guid.NewGuid();
+        var secondComponentId = Guid.NewGuid();
+        var finishedItemId = Guid.NewGuid();
+        var bomId = Guid.NewGuid();
+        var workOrderId = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 20);
+        var operatorId = Guid.NewGuid();
+        var operationCompleter = Guid.NewGuid();
+        var inProcessInspector = Guid.NewGuid();
+        var reworkPreparer = Guid.NewGuid();
+        var reworkApprover = Guid.NewGuid();
+        var reworkPoster = Guid.NewGuid();
+        var finalInspector = Guid.NewGuid();
+        var scrapPreparer = Guid.NewGuid();
+        var scrapApprover = Guid.NewGuid();
+        var scrapPoster = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "Routed production tenant"
+            });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Routed production company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = wipAccountId, CompanyId = companyId, Code = "1310", Name = "Work in progress", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "5100", Name = "Manufacturing expense and variance", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.CompanySettings.AddRange(
+                new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.wipAccountId", Value = wipAccountId.ToString() },
+                new CompanySetting { CompanyId = companyId, Key = "manufacturing.accounting.labourAbsorptionAccountId", Value = expenseAccountId.ToString() },
+                new CompanySetting { CompanyId = companyId, Key = "manufacturing.accounting.overheadAbsorptionAccountId", Value = expenseAccountId.ToString() },
+                new CompanySetting { CompanyId = companyId, Key = "manufacturing.accounting.reworkAbsorptionAccountId", Value = expenseAccountId.ToString() },
+                new CompanySetting { CompanyId = companyId, Key = "manufacturing.accounting.scrapExpenseAccountId", Value = expenseAccountId.ToString() },
+                new CompanySetting { CompanyId = companyId, Key = "manufacturing.accounting.productionVarianceAccountId", Value = expenseAccountId.ToString() });
+            seed.InventoryItems.AddRange(
+                new InventoryItem
+                {
+                    Id = firstComponentId, CompanyId = companyId, Sku = "ROUTED-COMP-1",
+                    Name = "Routed component one", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId,
+                    QuantityOnHand = 10m, AverageCost = 2m, ValuationMethod = ValuationMethod.AVCO, IsActive = true
+                },
+                new InventoryItem
+                {
+                    Id = secondComponentId, CompanyId = companyId, Sku = "ROUTED-COMP-2",
+                    Name = "Routed component two", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId,
+                    QuantityOnHand = 10m, AverageCost = 3m, ValuationMethod = ValuationMethod.AVCO, IsActive = true
+                },
+                new InventoryItem
+                {
+                    Id = finishedItemId, CompanyId = companyId, Sku = "ROUTED-FG",
+                    Name = "Routed finished good", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId,
+                    QuantityOnHand = 0m, AverageCost = 0m, ValuationMethod = ValuationMethod.AVCO,
+                    IsActive = true, IsManufactured = true
+                });
+            seed.BomHeaders.Add(new BomHeader
+            {
+                Id = bomId, CompanyId = companyId, FinishedItemId = finishedItemId,
+                EffectiveDate = new DateTime(2026, 12, 1), StandardBatchQty = 1m, Status = BomStatus.Active,
+                Lines = new List<BomLine>
+                {
+                    new() { ComponentItemId = firstComponentId, QtyPerUnit = 1m, UnitOfMeasure = "EA", ScrapFactor = 0m },
+                    new() { ComponentItemId = secondComponentId, QtyPerUnit = 1m, UnitOfMeasure = "EA", ScrapFactor = 0m }
+                }
+            });
+            seed.WorkOrders.Add(new WorkOrder
+            {
+                Id = workOrderId, CompanyId = companyId, WoNo = "WO-ROUTED-001",
+                BomHeaderId = bomId, QtyToProduce = 1m, Status = WorkOrderStatus.Draft
+            });
+            seed.InventoryMovements.AddRange(
+                new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = firstComponentId,
+                    MovementDate = new DateTime(2026, 12, 1), MovementType = MovementType.GRN,
+                    Quantity = 10m, UnitCost = 2m, Reference = "ROUTED-OPENING-1"
+                },
+                new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = secondComponentId,
+                    MovementDate = new DateTime(2026, 12, 1), MovementType = MovementType.GRN,
+                    Quantity = 10m, UnitCost = 3m, Reference = "ROUTED-OPENING-2"
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+            var inventory = new InventoryService(ctx, gl);
+            var service = new ManufacturingService(ctx, inventory, gl);
+            var centre = await service.CreateWorkCentreAsync(companyId, "ROUTED-WC-01",
+                "Routed production centre", 8m, 10m, 5m, null);
+            var operation = await service.ScheduleOperationAsync(companyId, workOrderId, 1,
+                centre.Id, "Assembly and test", 0m, 1m, date, date);
+            await service.ReleaseAsync(companyId, workOrderId, date);
+            await service.StartOperationAsync(companyId, operation.Id, operatorId, date);
+            await service.CompleteOperationAsync(companyId, operation.Id, 1m, date, operationCompleter);
+
+            await service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
+                "InProcess", 1m, 0m, 0m, 1m, date, inProcessInspector, "QC-INPROCESS-001");
+            var rework = await service.PrepareReworkAsync(companyId, workOrderId,
+                operation.Id, 1m, 2m, "Rework one rejected assembly", reworkPreparer);
+            await service.ApproveReworkAsync(companyId, rework.Id, reworkApprover);
+            await service.PostReworkAsync(companyId, rework.Id, reworkPoster, date);
+
+            await service.RecordInspectionAsync(companyId, workOrderId, null,
+                "Final", 1m, 0.8m, 0.2m, 0m, date, finalInspector, "QC-FINAL-001");
+            var scrap = await service.PrepareScrapAsync(companyId, workOrderId,
+                0.2m, "NON_RECOVERABLE_REJECT", scrapPreparer);
+            Assert.Equal(4.4m, scrap.ScrapCost);
+            await service.ApproveScrapAsync(companyId, scrap.Id, scrapApprover);
+            await service.PostScrapAsync(companyId, scrap.Id, scrapPoster, date);
+
+            var completed = await service.CompleteAsync(companyId, workOrderId,
+                0.8m, 10m, 5m, date);
+            Assert.Equal(WorkOrderStatus.Completed, completed.Status);
+            Assert.Equal(0.8m, completed.QtyProduced);
+            Assert.Equal(0.2m, completed.TotalScrapQuantity);
+            Assert.Equal(4.4m, completed.TotalScrapCost);
+            Assert.Equal(2m, completed.TotalReworkCost);
+            Assert.Equal(16m, completed.StandardProductionCost);
+            Assert.Equal(1.6m, completed.ProductionVariance);
+
+            var reconciliation = await service.GetWipReconciliationAsync(companyId, workOrderId);
+            Assert.True(reconciliation.Reconciled, string.Join("; ", reconciliation.Exceptions));
+            Assert.Equal(5m, reconciliation.MaterialIssues);
+            Assert.Equal(10m, reconciliation.LabourAbsorbed);
+            Assert.Equal(5m, reconciliation.OverheadAbsorbed);
+            Assert.Equal(16m, reconciliation.FinishedGoodsReceived);
+            Assert.Equal(0m, reconciliation.ExpectedWip);
+            Assert.Equal(0m, reconciliation.LedgerWip);
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: tenantId);
+        var finished = await verify.InventoryItems.SingleAsync(x => x.Id == finishedItemId);
+        Assert.Equal(0.8m, finished.QuantityOnHand);
+        Assert.Equal(20m, finished.AverageCost);
+        Assert.Equal(1, await verify.ManufacturingVariances.CountAsync(x => x.WorkOrderId == workOrderId));
+        Assert.Equal(JournalStatus.Posted, (await verify.ManufacturingVariances.SingleAsync(x => x.WorkOrderId == workOrderId)).JournalEntryId.HasValue
+            ? JournalStatus.Posted : JournalStatus.Draft);
+    }
 }
