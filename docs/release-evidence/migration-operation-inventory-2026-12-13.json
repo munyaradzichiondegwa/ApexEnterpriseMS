@@ -1860,7 +1860,7 @@
       "migrationId": "20261221130000_AddProjectDeliveryLifecycle",
       "className": "AddProjectDeliveryLifecycle",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221130000_AddProjectDeliveryLifecycle.cs",
-      "sourceSha": "4b1016af299c44c0c36f08668e4a0e18787a288f",
+      "sourceSha": "449843d56957460594dfaa3ee51504792f8d01b2",
       "operations": {
         "CreateTable": 4,
         "CreateIndex": 6
