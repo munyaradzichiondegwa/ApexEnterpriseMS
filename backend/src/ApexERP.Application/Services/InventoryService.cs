@@ -406,14 +406,14 @@ namespace ApexERP.Application.Services
                 var itemIds = items.Select(x => x.Id).ToList();
                 var companyMovements = await _db.InventoryMovements.Where(x =>
                     x.CompanyId == companyId && itemIds.Contains(x.InventoryItemId) &&
-                    x.MovementDate <= countDate).ToListAsync(token);
+                    x.MovementDate.Date <= countDate.Date).ToListAsync(token);
                 var movements = companyMovements.Where(x =>
                     !warehouseId.HasValue || x.WarehouseId == warehouseId.Value).ToList();
                 // A count is a point-in-time snapshot. Any later movement for one of the items,
                 // including another warehouse, makes the item-master total incomparable to this date.
                 var futureMovement = await _db.InventoryMovements.AnyAsync(x =>
                     x.CompanyId == companyId && itemIds.Contains(x.InventoryItemId) &&
-                    x.MovementDate > countDate, token);
+                    x.MovementDate.Date > countDate.Date, token);
                 if (futureMovement)
                     throw new InvalidOperationException("The count date precedes an already-posted inventory movement. Reconcile the movement chronology before opening this count.");
 
