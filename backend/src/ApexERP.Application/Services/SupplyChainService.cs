@@ -135,6 +135,19 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The vendor must remain approved, unblacklisted and document-compliant at purchase-order approval.");
                 if (string.IsNullOrWhiteSpace(po.Currency))
                     throw new InvalidOperationException("This legacy purchase order has no verified currency. Reconcile its contractual denomination before approval.");
+                if (po.ProjectId.HasValue)
+                {
+                    var project = await _db.Projects.FirstOrDefaultAsync(p =>
+                        p.Id == po.ProjectId.Value && p.CompanyId == companyId, token)
+                        ?? throw new InvalidOperationException("The linked project no longer belongs to this company.");
+                    if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                        throw new InvalidOperationException("A purchase order cannot be approved against a closed project.");
+                    if (project.GrantId != po.GrantId)
+                        throw new InvalidOperationException("The purchase-order grant attribution no longer matches the linked project.");
+                }
+                if (po.GrantId.HasValue && !await _db.Grants.AnyAsync(g =>
+                    g.Id == po.GrantId.Value && g.CompanyId == companyId && g.Status == GrantStatus.Active, token))
+                    throw new InvalidOperationException("The purchase-order grant must remain active in this company at approval.");
                 if (po.FundCentreId.HasValue)
                 {
                     var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, token)
