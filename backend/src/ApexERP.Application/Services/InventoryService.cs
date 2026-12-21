@@ -407,6 +407,9 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException($"The movement ledger is negative for item {item.Sku}; reconcile it before counting.");
                     var itemLots = lots.Where(x => x.InventoryItemId == item.Id).ToList();
                     var lotQuantity = itemLots.Sum(x => x.QuantityOnHand);
+                    if ((item.RequiresLotTracking || item.RequiresSerialTracking) &&
+                        expected > 0m && Math.Abs(lotQuantity - expected) > 0.000001m)
+                        throw new InvalidOperationException("Tracked lot/serial quantity does not reconcile to the movement ledger; reconcile traceability before counting.");
                     if (lotQuantity > expected)
                         throw new InvalidOperationException($"Tracked lot quantity exceeds the movement ledger for item {item.Sku}; reconcile traceability before counting.");
 
@@ -500,9 +503,16 @@ namespace ApexERP.Application.Services
                     }
                     else
                     {
+                        var selectedLot = line.InventoryLotBalanceId.HasValue
+                            ? await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
+                                x.Id == line.InventoryLotBalanceId.Value && x.CompanyId == companyId &&
+                                x.InventoryItemId == line.InventoryItemId, token)
+                                ?? throw new InvalidOperationException("The counted lot no longer exists in this company.")
+                            : null;
                         movement = await IssueAsync(companyId, item.Id, count.WarehouseId,
                             -variance, count.CountDate, MovementType.Adjustment,
-                            reference, ct: token);
+                            reference, ct: token, lotNumber: selectedLot?.LotNumber,
+                            serialNumber: selectedLot?.SerialNumber);
                     }
 
                     if (line.InventoryLotBalanceId.HasValue)
