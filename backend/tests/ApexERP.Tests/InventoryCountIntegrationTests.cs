@@ -136,6 +136,111 @@ public sealed class InventoryCountIntegrationTests
             line => Assert.True(line.IsCounted));
     }
     [PostgresFact]
+    public async Task Physical_count_positive_variances_create_identified_lot_and_serial_balances()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var gainId = Guid.NewGuid();
+        var lossId = Guid.NewGuid();
+        var grniId = Guid.NewGuid();
+        var lotItemId = Guid.NewGuid();
+        var serialItemId = Guid.NewGuid();
+        var sourceMovementId = Guid.NewGuid();
+        var countDate = new DateTime(2026, 12, 20);
+        var expiryDate = new DateTime(2027, 6, 30);
+        var preparerId = Guid.NewGuid();
+        var counterId = Guid.NewGuid();
+        var posterId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Traceable count variance company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = gainId, CompanyId = companyId, Code = "4100", Name = "Count gain", Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = lossId, CompanyId = companyId, Code = "5100", Name = "Count loss", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = grniId, CompanyId = companyId, Code = "2100", Name = "GRNI", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.CompanySettings.AddRange(
+                new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.adjustmentGainAccountId", Value = gainId.ToString() },
+                new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.adjustmentLossAccountId", Value = lossId.ToString() },
+                new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.grniAccountId", Value = grniId.ToString() },
+                new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.wipAccountId", Value = assetId.ToString() });
+            seed.Warehouses.Add(new Warehouse { Id = warehouseId, CompanyId = companyId, Code = "TRACE-COUNT", Name = "Traceable count warehouse", IsActive = true });
+            seed.InventoryItems.AddRange(
+                new InventoryItem
+                {
+                    Id = lotItemId, CompanyId = companyId, Sku = "LOT-COUNT", Name = "Lot tracked stock",
+                    AssetAccountId = assetId, CogsAccountId = lossId, QuantityOnHand = 5m,
+                    AverageCost = 4m, ValuationMethod = ValuationMethod.AVCO, IsActive = true,
+                    RequiresLotTracking = true, RequiresExpiryTracking = true
+                },
+                new InventoryItem
+                {
+                    Id = serialItemId, CompanyId = companyId, Sku = "SERIAL-COUNT", Name = "Serial tracked stock",
+                    AssetAccountId = assetId, CogsAccountId = lossId, QuantityOnHand = 0m,
+                    AverageCost = 10m, ValuationMethod = ValuationMethod.FIFO, IsActive = true,
+                    RequiresLotTracking = true, RequiresSerialTracking = true, RequiresExpiryTracking = true
+                });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                Id = sourceMovementId, CompanyId = companyId, InventoryItemId = lotItemId,
+                WarehouseId = warehouseId, MovementDate = new DateTime(2026, 12, 1),
+                MovementType = MovementType.GRN, Quantity = 5m, UnitCost = 4m,
+                LotNumber = "LOT-A", ExpiryDate = expiryDate
+            });
+            seed.InventoryLotBalances.Add(new InventoryLotBalance
+            {
+                CompanyId = companyId, InventoryItemId = lotItemId, WarehouseId = warehouseId,
+                LotNumber = "LOT-A", ExpiryDate = expiryDate, QuantityOnHand = 5m,
+                UnitCost = 4m, SourceMovementId = sourceMovementId
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        Guid countId;
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var service = new InventoryService(ctx,
+                new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            var count = await service.CreateCountAsync(companyId, warehouseId, countDate, preparerId);
+            countId = count.Id;
+            var lines = await ctx.InventoryCountLines.Where(x => x.InventoryCountId == countId).ToListAsync();
+            var lotLine = lines.Single(x => x.InventoryItemId == lotItemId);
+            var serialLine = lines.Single(x => x.InventoryItemId == serialItemId);
+            await service.RecordCountAsync(companyId, countId, lotLine.Id, 7m, counterId);
+            await service.RecordCountAsync(companyId, countId, serialLine.Id, 1m, counterId,
+                countedLotNumber: "LOT-SERIAL", countedSerialNumber: "SN-COUNT-0001",
+                countedExpiryDate: expiryDate);
+            await service.PostCountAsync(companyId, countId, posterId);
+        }
+
+        await using var verify = db.NewContext(companyId);
+        Assert.Equal(7m, (await verify.InventoryItems.SingleAsync(x => x.Id == lotItemId)).QuantityOnHand);
+        Assert.Equal(1m, (await verify.InventoryItems.SingleAsync(x => x.Id == serialItemId)).QuantityOnHand);
+        var lotBalances = await verify.InventoryLotBalances.Where(x => x.InventoryItemId == lotItemId).ToListAsync();
+        Assert.Equal(7m, lotBalances.Sum(x => x.QuantityOnHand));
+        Assert.Contains(lotBalances, x => x.LotNumber == "LOT-A" && x.ExpiryDate == expiryDate);
+        var serialBalance = await verify.InventoryLotBalances.SingleAsync(x => x.InventoryItemId == serialItemId);
+        Assert.Equal("SN-COUNT-0001", serialBalance.SerialNumber);
+        Assert.Equal("LOT-SERIAL", serialBalance.LotNumber);
+        Assert.Equal(expiryDate, serialBalance.ExpiryDate);
+        Assert.Equal(2, await verify.InventoryMovements.CountAsync(x => x.MovementType == MovementType.Adjustment));
+        Assert.Equal("Posted", (await verify.InventoryCounts.SingleAsync(x => x.Id == countId)).Status);
+    }
+
+    [PostgresFact]
     public async Task Serial_tracked_receipts_and_issues_preserve_exact_lot_identity_and_reject_reuse()
     {
         await using var db = await TestDb.CreateAsync();
