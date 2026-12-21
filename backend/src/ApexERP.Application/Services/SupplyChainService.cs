@@ -436,7 +436,8 @@ namespace ApexERP.Application.Services
                     var movement = await _inventory.IssueAsync(companyId, line.InventoryItemId,
                         receipt.WarehouseId, line.Quantity, header.ReturnDate, MovementType.SupplierReturn,
                         "SR-" + header.ReturnNumber + "-" + line.Id.ToString("N"), ct: token,
-                        lotNumber: receiptLine.LotNumber, serialNumber: receiptLine.SerialNumber);
+                        lotNumber: receiptLine.LotNumber, serialNumber: receiptLine.SerialNumber,
+                        sourceMovementId: receiptLine.InventoryMovementId);
                     line.InventoryMovementId = movement.Id;
                     line.JournalEntryId = movement.JournalEntryId;
                     poLine.QuantityReceived -= line.Quantity;
