@@ -82,6 +82,8 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The persisted work-order schedule is invalid; scheduled end precedes scheduled start.");
                 if (wo.ScheduledStart.HasValue && date.Date < wo.ScheduledStart.Value.Date)
                     throw new InvalidOperationException("A work order cannot be released before its scheduled production start date.");
+                if (wo.ScheduledEnd.HasValue && date.Date > wo.ScheduledEnd.Value.Date)
+                    throw new InvalidOperationException("A work order cannot be released after its scheduled production end date; revise and approve the schedule first.");
                 Guid? projectGrantId = null;
                 if (wo.ProjectId.HasValue)
                 {
@@ -155,6 +157,10 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Only in-progress work orders can be completed.");
                 if (qtyProduced <= 0m || qtyProduced > wo.QtyToProduce || labourCost < 0m || overheadCost < 0m || date == default)
                     throw new InvalidOperationException("Completion requires a positive produced quantity not exceeding the released work-order quantity, non-negative labour and overhead costs, and a valid completion date.");
+                if (Math.Abs(qtyProduced - wo.QtyToProduce) > 0.000001m)
+                    throw new InvalidOperationException("Partial production closeout is not supported until scrap, rework and residual WIP are recorded separately; the completed quantity must equal the released quantity.");
+                if (wo.ScheduledEnd.HasValue && date.Date > wo.ScheduledEnd.Value.Date)
+                    throw new InvalidOperationException("The actual completion date exceeds the approved scheduled end date; revise and approve the schedule before completing production.");
                 if (wo.ScheduledStart.HasValue && date.Date < wo.ScheduledStart.Value.Date)
                     throw new InvalidOperationException("The actual production completion date cannot precede the scheduled start date.");
                 if (wo.ActualStart.HasValue && date.Date < wo.ActualStart.Value.Date)
