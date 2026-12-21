@@ -206,13 +206,15 @@ namespace ApexERP.API.Controllers
                 .Select(g => new { WarehouseId = g.Key, Quantity = g.Sum(x => x.RemainingQuantity),
                     Value = g.Sum(x => x.RemainingQuantity * x.UnitCost) })
                 .ToListAsync(ct);
-            var movementByLocation = movementLocations.ToDictionary(x => x.WarehouseId, x => x.Quantity);
-            var layerByLocation = layerLocations.ToDictionary(x => (Guid?)x.WarehouseId,
+            static string LocationKey(Guid? warehouseId) =>
+                warehouseId.HasValue ? warehouseId.Value.ToString("N") : "UNASSIGNED";
+            var movementByLocation = movementLocations.ToDictionary(x => LocationKey(x.WarehouseId), x => x.Quantity);
+            var layerByLocation = layerLocations.ToDictionary(x => LocationKey(x.WarehouseId),
                 x => (Quantity: (decimal)x.Quantity, Value: (decimal)x.Value));
             var rows = warehouses.Select(w =>
             {
-                var quantity = movementByLocation.GetValueOrDefault(w.Id);
-                var layer = layerByLocation.GetValueOrDefault(w.Id);
+                var quantity = movementByLocation.GetValueOrDefault(LocationKey(w.Id));
+                var layer = layerByLocation.GetValueOrDefault(LocationKey(w.Id));
                 var value = item.ValuationMethod == ValuationMethod.FIFO
                     ? layer.Value
                     : Math.Round(quantity * item.AverageCost, 6);
@@ -230,8 +232,8 @@ namespace ApexERP.API.Controllers
                 };
             }).ToList();
 
-            var unassigned = movementByLocation.GetValueOrDefault(null);
-            var unassignedLayer = layerByLocation.GetValueOrDefault(null);
+            var unassigned = movementByLocation.GetValueOrDefault(LocationKey(null));
+            var unassignedLayer = layerByLocation.GetValueOrDefault(LocationKey(null));
             var totalMovementQuantity = movementLocations.Sum(x => x.Quantity);
             var totalLayerQuantity = layerLocations.Sum(x => (decimal)x.Quantity);
             var negativeLocations = movementLocations.Where(x => x.Quantity < 0m)
