@@ -239,7 +239,8 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Company functional currency is not configured.");
 
                 var costOfIssue = item.ValuationMethod == ValuationMethod.FIFO
-                    ? await ConsumeFifoLayersAsync(companyId, itemId, warehouseId, quantity, token)
+                    ? await ConsumeFifoLayersAsync(companyId, itemId, warehouseId, quantity, token,
+                        traceBalances.Count == 0 ? null : traceBalances.Select(x => x.SourceMovementId).Distinct().ToList())
                     : Math.Round(quantity * item.AverageCost, 6);
                 item.QuantityOnHand -= quantity;
                 var traceRemaining = quantity;
@@ -275,10 +276,15 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>Consumes the oldest remaining FIFO cost layers first and returns the total cost of the issue.</summary>
-        private async Task<decimal> ConsumeFifoLayersAsync(Guid companyId, Guid itemId, Guid? warehouseId, decimal quantity, CancellationToken ct)
+        private async Task<decimal> ConsumeFifoLayersAsync(Guid companyId, Guid itemId, Guid? warehouseId,
+            decimal quantity, CancellationToken ct, IReadOnlyCollection<Guid>? sourceMovementIds = null)
         {
-            var layers = await _db.InventoryCostLayers
-                .Where(l => l.CompanyId == companyId && l.InventoryItemId == itemId && l.WarehouseId == warehouseId && l.RemainingQuantity > 0)
+            var query = _db.InventoryCostLayers
+                .Where(l => l.CompanyId == companyId && l.InventoryItemId == itemId &&
+                    l.WarehouseId == warehouseId && l.RemainingQuantity > 0);
+            if (sourceMovementIds != null)
+                query = query.Where(l => sourceMovementIds.Contains(l.SourceMovementId));
+            var layers = await query
                 .OrderBy(l => l.ReceiptDate).ThenBy(l => l.CreatedAt).ThenBy(l => l.Id)
                 .ToListAsync(ct);
 
