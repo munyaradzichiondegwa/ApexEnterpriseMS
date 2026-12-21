@@ -301,6 +301,61 @@ public sealed class ManufacturingWorkflowIntegrationTests
         Assert.Equal(WorkOrderStatus.InProgress, (await verify.WorkOrders.SingleAsync()).Status);
     }
 
+    [PostgresFact]
+    public async Task Wip_reconciliation_flags_project_dimension_drift_in_manufacturing_source_journals()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+        var projectId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+
+        await using (var setup = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            setup.Roles.Add(new Role { Id = roleId, CompanyId = scenario.CompanyId, Name = "Manufacturing project manager" });
+            setup.Users.Add(new User
+            {
+                Id = managerId, CompanyId = scenario.CompanyId, RoleId = roleId,
+                Email = $"manufacturing-project-{managerId:N}@example.test", PasswordHash = "test-hash",
+                FirstName = "Manufacturing", LastName = "Manager", IsActive = true
+            });
+            setup.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = scenario.CompanyId, ProjectNo = $"MFG-PRJ-{projectId:N}",
+                Name = "Manufacturing dimension acceptance", ManagerId = managerId,
+                StartDate = new DateTime(2026, 12, 1), Budget = 1000m, Status = ProjectStatus.Active
+            });
+            var order = await setup.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+            order.ProjectId = projectId;
+            await setup.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var service = CreateService(ctx);
+            await service.ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 15));
+            await service.CompleteAsync(scenario.CompanyId, scenario.WorkOrderId,
+                1m, 5m, 3m, new DateTime(2026, 12, 16));
+        }
+
+        await using (var corrupt = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var journal = await corrupt.JournalEntries.Include(x => x.Lines)
+                .SingleAsync(x => x.Reference == $"MFG-ABSORB-WO-2026-00001");
+            var overheadWip = journal.Lines.Single(x =>
+                x.Narrative == "Absorb manufacturing overhead into WIP");
+            overheadWip.ProjectId = null;
+            await corrupt.SaveChangesAsync();
+        }
+
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var reconciliation = await CreateService(verify).GetWipReconciliationAsync(
+            scenario.CompanyId, scenario.WorkOrderId);
+        Assert.False(reconciliation.Reconciled);
+        Assert.Contains(reconciliation.Exceptions, issue =>
+            issue.Contains("project and grant dimensions", StringComparison.Ordinal));
+    }
+
     private static ManufacturingService CreateService(ApexErpDbContext db)
     {
         var audit = new AuditService(db);
