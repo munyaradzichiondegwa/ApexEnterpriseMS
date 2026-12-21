@@ -259,6 +259,8 @@ namespace ApexERP.Application.Services
                 if (reservedScrap + quantity > inspection.RejectedQuantity)
                     throw new InvalidOperationException("Prepared scrap quantity exceeds the latest final-inspection rejected quantity.");
                 var currentCost = wo.TotalMaterialCost + wo.TotalLabourCost + wo.TotalOverheadCost + wo.TotalReworkCost;
+                if (currentCost <= 0m)
+                    throw new InvalidOperationException("Scrap cannot be valued until positive work-in-progress cost has been accumulated.");
                 var unitCost = currentCost / wo.QtyToProduce;
                 var record = new ManufacturingScrapRecord
                 {
@@ -337,7 +339,7 @@ namespace ApexERP.Application.Services
             Guid operationId, decimal quantity, decimal reworkCost, string reason, Guid preparedBy,
             CancellationToken ct = default)
         {
-            if (quantity <= 0m || reworkCost < 0m || string.IsNullOrWhiteSpace(reason) || preparedBy == Guid.Empty)
+            if (quantity <= 0m || reworkCost <= 0m || string.IsNullOrWhiteSpace(reason) || preparedBy == Guid.Empty)
                 throw new InvalidOperationException("Rework preparation requires a positive quantity, non-negative cost, reason and preparer.");
             return await _db.InTransactionAsync(async token =>
             {
