@@ -476,11 +476,19 @@ namespace ApexERP.Application.Services
                 var items = await _db.InventoryItems.Where(x =>
                     x.CompanyId == companyId && x.IsActive).OrderBy(x => x.Sku).ToListAsync(token);
                 var itemIds = items.Select(x => x.Id).ToList();
-                var companyMovements = await _db.InventoryMovements.Where(x =>
+                var companyLedgerTotals = await _db.InventoryMovements.Where(x =>
                     x.CompanyId == companyId && itemIds.Contains(x.InventoryItemId) &&
-                    x.MovementDate.Date <= countDate.Date).ToListAsync(token);
-                var movements = companyMovements.Where(x =>
-                    !warehouseId.HasValue || x.WarehouseId == warehouseId.Value).ToList();
+                    x.MovementDate.Date <= countDate.Date)
+                    .GroupBy(x => x.InventoryItemId)
+                    .Select(g => new { ItemId = g.Key, Quantity = g.Sum(x => x.Quantity) })
+                    .ToDictionaryAsync(x => x.ItemId, x => x.Quantity, token);
+                var warehouseLedgerTotals = await _db.InventoryMovements.Where(x =>
+                    x.CompanyId == companyId && itemIds.Contains(x.InventoryItemId) &&
+                    x.MovementDate.Date <= countDate.Date &&
+                    (!warehouseId.HasValue || x.WarehouseId == warehouseId.Value))
+                    .GroupBy(x => x.InventoryItemId)
+                    .Select(g => new { ItemId = g.Key, Quantity = g.Sum(x => x.Quantity) })
+                    .ToDictionaryAsync(x => x.ItemId, x => x.Quantity, token);
                 // A count is a point-in-time snapshot. Any later movement for one of the items,
                 // including another warehouse, makes the item-master total incomparable to this date.
                 var futureMovement = await _db.InventoryMovements.AnyAsync(x =>
@@ -496,12 +504,12 @@ namespace ApexERP.Application.Services
 
                 foreach (var item in items)
                 {
-                    var companyLedgerQuantity = companyMovements.Where(x => x.InventoryItemId == item.Id).Sum(x => x.Quantity);
+                    var companyLedgerQuantity = companyLedgerTotals.GetValueOrDefault(item.Id);
                     if (companyLedgerQuantity < 0m)
                         throw new InvalidOperationException($"The company movement ledger is negative for item {item.Sku}; reconcile it before counting.");
                     if (Math.Abs(companyLedgerQuantity - item.QuantityOnHand) > 0.000001m)
                         throw new InvalidOperationException($"The item-master quantity does not reconcile to the company movement ledger for {item.Sku}; reconcile stock before opening a physical count.");
-                    var expected = movements.Where(x => x.InventoryItemId == item.Id).Sum(x => x.Quantity);
+                    var expected = warehouseLedgerTotals.GetValueOrDefault(item.Id);
                     if (expected < 0m)
                         throw new InvalidOperationException($"The movement ledger is negative for item {item.Sku}; reconcile it before counting.");
                     var itemLots = lots.Where(x => x.InventoryItemId == item.Id).ToList();
