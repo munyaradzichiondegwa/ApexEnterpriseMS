@@ -365,8 +365,8 @@ namespace ApexERP.Application.Services
         public Task<InventoryCount> CreateCountAsync(Guid companyId, Guid? warehouseId, DateTime countDate,
             Guid preparedBy, CancellationToken ct = default)
         {
-            if (countDate == default || preparedBy == Guid.Empty)
-                throw new InvalidOperationException("A valid count date and preparer are required.");
+            if (countDate == default || preparedBy == Guid.Empty || !warehouseId.HasValue)
+                throw new InvalidOperationException("A valid count date, warehouse and preparer are required.");
 
             return _db.InTransactionAsync(async token =>
             {
