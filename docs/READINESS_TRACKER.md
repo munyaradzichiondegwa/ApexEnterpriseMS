@@ -2135,3 +2135,8 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Work-order release and completion are now constrained to the approved schedule window. Schedule overruns require an explicit schedule revision before production can proceed.
 - Work-order completion now requires produced quantity to equal released quantity. Partial closeout is blocked because scrap, rework, rejected output and residual WIP are not yet represented as independently controlled production records; silently transferring all WIP to a smaller finished quantity would misstate the production cost roll-forward.
 - PostgreSQL acceptance was added for partial-output rollback and schedule-overrun rejection. Exact-head CI is pending; this is a control boundary, not completion of routing, finite capacity, inspection, scrap/rework or production variance functionality.
+
+### Inventory and project closeout control additions — 21 December 2026
+- Warehouse-balance diagnostics now report movement-ledger versus item-master quantities, per-location negative balances, FIFO layer quantities by location and in total, and sales reservation coverage. This improves exception discovery but does not represent a completed physical count, lot/serial register or expiry workflow.
+- Project task completion now fails closed while submitted timesheets remain unapproved. The PostgreSQL task dependency acceptance test exercises the pending-timesheet block and independent approval before closeout.
+- Manufacturing overhead WIP and absorption journal lines both carry the project grant dimension; exact-head acceptance remains pending.
