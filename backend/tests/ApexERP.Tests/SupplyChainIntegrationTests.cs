@@ -219,6 +219,85 @@ public sealed class SupplyChainIntegrationTests
         Assert.Empty(await ctx.PurchaseOrders.ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task Supplier_return_posts_exact_GRN_FIFO_reversal_and_reduces_net_PO_receipt()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 10m);
+        GoodsReceipt receipt;
+        SupplierReturn supplierReturn;
+        var receiptDate = new DateTime(2026, 11, 28);
+
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var service = CreateSupplyChainService(ctx);
+            receipt = await service.ReceiveGoodsAsync(companyId, po.Id, receiptDate, null,
+                new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 10m, 5m) });
+            Assert.NotNull(receipt.Lines.Single().InventoryMovementId);
+            supplierReturn = await service.CreateSupplierReturnAsync(companyId, receipt.Id,
+                new DateTime(2026, 11, 29), "Damaged packaging", new[]
+                {
+                    new SupplierReturnLineRequest(receipt.Lines.Single().Id, 3m)
+                }, Guid.NewGuid());
+            Assert.Equal("Draft", supplierReturn.Status);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PostSupplierReturnAsync(companyId, supplierReturn.Id, supplierReturn.PreparedBy));
+            supplierReturn = await service.PostSupplierReturnAsync(companyId, supplierReturn.Id, Guid.NewGuid());
+            Assert.Equal("Posted", supplierReturn.Status);
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var persistedPo = await verify.PurchaseOrders.Include(x => x.Lines).SingleAsync(x => x.Id == po.Id);
+        Assert.Equal(7m, persistedPo.Lines.Single().QuantityReceived);
+        Assert.Equal(PurchaseOrderStatus.Partial, persistedPo.Status);
+        Assert.Equal(7m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
+        var returnLine = await verify.SupplierReturnLines.SingleAsync(x => x.SupplierReturnId == supplierReturn.Id);
+        var movement = await verify.InventoryMovements.SingleAsync(x => x.Id == returnLine.InventoryMovementId);
+        Assert.Equal(MovementType.SupplierReturn, movement.MovementType);
+        Assert.Equal(-3m, movement.Quantity);
+        Assert.Equal(5m, movement.UnitCost);
+        var journal = await verify.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == returnLine.JournalEntryId);
+        Assert.Equal(JournalStatus.Posted, journal.Status);
+        Assert.Equal(15m, journal.Lines.Where(x => x.GlAccountId == Guid.Empty).Sum(x => x.Debit));
+        Assert.Equal(2, await verify.InventoryMovements.CountAsync(x => x.CompanyId == companyId));
+    }
+
+    [PostgresFact]
+    public async Task Full_GRN_reversal_returns_all_unbilled_lines_and_reopens_the_PO_for_receipt()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 4m);
+        SupplierReturn supplierReturn;
+
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var service = CreateSupplyChainService(ctx);
+            var receipt = await service.ReceiveGoodsAsync(companyId, po.Id,
+                new DateTime(2026, 11, 28), null,
+                new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 4m, 5m) });
+            supplierReturn = await service.CreateSupplierReturnAsync(companyId, receipt.Id,
+                new DateTime(2026, 11, 29), "Full receipt reversal", null,
+                Guid.NewGuid(), isFullGrnReversal: true);
+            Assert.True(supplierReturn.IsFullGrnReversal);
+            Assert.Equal(4m, supplierReturn.Lines.Sum(x => x.Quantity));
+            supplierReturn = await service.PostSupplierReturnAsync(companyId, supplierReturn.Id, Guid.NewGuid());
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var persistedPo = await verify.PurchaseOrders.Include(x => x.Lines).SingleAsync(x => x.Id == po.Id);
+        Assert.Equal(0m, persistedPo.Lines.Single().QuantityReceived);
+        Assert.Equal(PurchaseOrderStatus.Approved, persistedPo.Status);
+        Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
+        Assert.Equal("Posted", (await verify.SupplierReturns.SingleAsync(x => x.Id == supplierReturn.Id)).Status);
+    }
+
     private static async Task<(Guid TenantId, Guid VendorId, Guid ItemId, Guid OtherItemId)> SeedCompanyAsync(
         TestDb db, Guid companyId)
     {
