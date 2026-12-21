@@ -14,28 +14,69 @@ namespace ApexERP.Application.Services
     {
         public ImpairmentService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, AuditService audit) : base(db, gl, gov, audit) { }
 
-        public async Task<ImpairmentAssessment> AssessAsync(Guid companyId, Guid assetId, DateTime date, decimal fairValueLessCostsToSell,
+        public Task<ImpairmentAssessment> AssessAsync(Guid companyId, Guid assetId, DateTime date, decimal fairValueLessCostsToSell,
             IReadOnlyList<decimal>? annualCashFlows, decimal? valueInUseOverride, decimal discountRatePct, string indicators, string assumptions,
             Guid lossAccountId, Guid userId, CancellationToken ct = default)
         {
-            if (string.IsNullOrWhiteSpace(indicators)) throw new InvalidOperationException("Record the impairment indicators that triggered the assessment.");
-            if (string.IsNullOrWhiteSpace(assumptions)) throw new InvalidOperationException("Record the assumptions used (cash flows, discount rate, fair-value source).");
-            var asset = await Db.FixedAssets.FirstOrDefaultAsync(a => a.Id == assetId && a.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Asset not found.");
-            if (asset.Status != AssetStatus.Active) throw new InvalidOperationException("Only active assets can be assessed.");
-            await EnsureAccountsAsync(companyId, ct, lossAccountId);
+            if (date == default || fairValueLessCostsToSell < 0m ||
+                (valueInUseOverride.HasValue && valueInUseOverride.Value < 0m) ||
+                discountRatePct <= -100m || userId == Guid.Empty)
+                throw new InvalidOperationException("A valid assessment date, non-negative valuation inputs and authenticated preparer are required.");
+            if (string.IsNullOrWhiteSpace(indicators))
+                throw new InvalidOperationException("Record the impairment indicators that triggered the assessment.");
+            if (string.IsNullOrWhiteSpace(assumptions))
+                throw new InvalidOperationException("Record the assumptions used (cash flows, discount rate, fair-value source).");
 
-            var viu = valueInUseOverride ?? (annualCashFlows is { Count: > 0 } ? ValuationRules.PresentValue(annualCashFlows, discountRatePct) : 0m);
-            var (recoverable, loss) = ValuationRules.Impairment(asset.CurrentNbv, fairValueLessCostsToSell, viu);
-            var a = new ImpairmentAssessment
+            return Db.InTransactionAsync(async token =>
             {
-                CompanyId = companyId, FixedAssetId = assetId, AssessmentDate = date.Date, CarryingAmount = asset.CurrentNbv, FairValueLessCostsToSell = fairValueLessCostsToSell,
-                ValueInUse = viu, DiscountRatePct = discountRatePct, RecoverableAmount = recoverable, ImpairmentLoss = loss, Indicators = indicators, Assumptions = assumptions,
-                ImpairmentLossAccountId = lossAccountId, CreatedBy = userId
-            };
-            Db.ImpairmentAssessments.Add(a);
-            Audit.Record(companyId, userId, "Impairment.Assessed", "FixedAssets", nameof(ImpairmentAssessment), a.Id, null, new { assetId, loss, recoverable });
-            await Db.SaveChangesAsync(ct);
-            return a;
+                await Db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{assetId:N}", token);
+                var asset = await Db.FixedAssets.FirstOrDefaultAsync(a =>
+                    a.Id == assetId && a.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Asset not found.");
+                if (asset.Status != AssetStatus.Active)
+                    throw new InvalidOperationException("Only active assets can be assessed.");
+                if (date.Date < asset.AcquisitionDate.Date)
+                    throw new InvalidOperationException("The impairment assessment date cannot precede acquisition.");
+                var latestDepreciationDate = await Db.DepreciationEntries.Where(x =>
+                    x.CompanyId == companyId && x.FixedAssetId == assetId)
+                    .Select(x => (DateTime?)x.PeriodDate).MaxAsync(token);
+                var latestRevaluationDate = await Db.AssetRevaluations.Where(x =>
+                    x.CompanyId == companyId && x.FixedAssetId == assetId)
+                    .Select(x => (DateTime?)x.RevaluationDate).MaxAsync(token);
+                var latestImpairmentDate = await Db.ImpairmentAssessments.Where(x =>
+                    x.CompanyId == companyId && x.FixedAssetId == assetId && x.Status == "Posted")
+                    .Select(x => (DateTime?)x.AssessmentDate).MaxAsync(token);
+                var latestEventDate = new[] { latestDepreciationDate, latestRevaluationDate, latestImpairmentDate }
+                    .Where(x => x.HasValue).Select(x => x!.Value).DefaultIfEmpty(asset.AcquisitionDate).Max();
+                if (date.Date < latestEventDate.Date)
+                    throw new InvalidOperationException("The impairment assessment date cannot precede the asset's latest depreciation, revaluation or impairment event.");
+                if (await Db.ImpairmentAssessments.AnyAsync(x => x.CompanyId == companyId &&
+                    x.FixedAssetId == assetId && (x.Status == "Draft" || x.Status == "Approved"), token))
+                    throw new InvalidOperationException("Resolve the existing draft or approved impairment assessment before creating another assessment for this asset.");
+
+                var lossAccount = await Db.GlAccounts.FirstOrDefaultAsync(x =>
+                    x.Id == lossAccountId && x.CompanyId == companyId && x.IsActive &&
+                    x.IsPostable && x.Type == GlAccountType.Expense, token)
+                    ?? throw new InvalidOperationException("The impairment loss account must be an active, postable same-company Expense account.");
+                var viu = valueInUseOverride ??
+                    (annualCashFlows is { Count: > 0 } ? ValuationRules.PresentValue(annualCashFlows, discountRatePct) : 0m);
+                if (viu < 0m)
+                    throw new InvalidOperationException("The calculated value in use cannot be negative.");
+                var (recoverable, loss) = ValuationRules.Impairment(asset.CurrentNbv, fairValueLessCostsToSell, viu);
+                var assessment = new ImpairmentAssessment
+                {
+                    CompanyId = companyId, FixedAssetId = assetId, AssessmentDate = date.Date,
+                    CarryingAmount = asset.CurrentNbv, FairValueLessCostsToSell = fairValueLessCostsToSell,
+                    ValueInUse = viu, DiscountRatePct = discountRatePct, RecoverableAmount = recoverable,
+                    ImpairmentLoss = loss, Indicators = indicators.Trim(), Assumptions = assumptions.Trim(),
+                    ImpairmentLossAccountId = lossAccount.Id, CreatedBy = userId
+                };
+                Db.ImpairmentAssessments.Add(assessment);
+                Audit.Record(companyId, userId, "Impairment.Assessed", "FixedAssets",
+                    nameof(ImpairmentAssessment), assessment.Id, null, new { assetId, loss, recoverable });
+                await Db.SaveChangesAsync(token);
+                return assessment;
+            }, ct);
         }
 
         public async Task<ImpairmentAssessment> ApproveAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default)
