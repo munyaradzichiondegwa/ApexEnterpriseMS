@@ -7083,7 +7083,9 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<DateTime>("CostDate").HasColumnType("timestamp with time zone");
                     b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
-                    b.Property<Guid>("JournalEntryId").HasColumnType("uuid");
+                    b.Property<Guid>("JournalEntryId")
+                    b.Property<Guid>("DebitAccountId").HasColumnType("uuid");
+                    b.Property<Guid>("CreditAccountId").HasColumnType("uuid");.HasColumnType("uuid");
                     b.Property<decimal>("Amount").HasColumnType("numeric(20,6)");
                     b.Property<Guid>("PostedBy").HasColumnType("uuid");
                     b.Property<DateTime>("PostedAt").HasColumnType("timestamp with time zone");
@@ -7096,6 +7098,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
                     b.HasIndex("CompanyId", "JournalEntryId").IsUnique();
+                    b.HasIndex("CompanyId", "SourceType", "SourceId").IsUnique();
                     b.HasIndex("CompanyId", "ProjectId", "CostDate");
                     b.ToTable("ProjectCostJournals");
                 });
