@@ -604,7 +604,8 @@ namespace ApexERP.Application.Services
         /// production quantities/costs never create a zero-value or partial production receipt.
         /// </summary>
         public Task<WorkOrder> CompleteAsync(Guid companyId, Guid workOrderId, decimal qtyProduced,
-            decimal labourCost, decimal overheadCost, DateTime date, CancellationToken ct = default)
+            decimal labourCost, decimal overheadCost, DateTime date, CancellationToken ct = default,
+            Guid? completedBy = null)
         {
             return _db.InTransactionAsync(async token =>
             {
@@ -757,7 +758,7 @@ namespace ApexERP.Application.Services
                         StandardLabourCost = standardLabour, ActualLabourCost = Math.Round(labourCost * acceptedRatio, 6),
                         StandardOverheadCost = standardOverhead, ActualOverheadCost = Math.Round(overheadCost * acceptedRatio, 6),
                         ScrapCost = scrapCost, ReworkCost = wo.TotalReworkCost,
-                        TotalVariance = variance, JournalEntryId = varianceJournalId,
+                        TotalVariance = variance, JournalEntryId = varianceJournalId, PostedBy = completedBy,
                         Status = "Posted", PostedAt = DateTime.UtcNow
                     });
                     wo.StandardProductionCost = standardFinishedGoodsCost;
