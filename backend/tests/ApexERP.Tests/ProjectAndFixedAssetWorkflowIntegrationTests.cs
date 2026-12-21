@@ -70,6 +70,9 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.SubmitTimesheetAsync(companyA, employeeA, projectA, taskB,
                 new DateTime(2026, 12, 15), 2m, "Foreign task", 20m));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SubmitTimesheetAsync(companyA, employeeA, projectA, null,
+                new DateTime(2025, 12, 31), 2m, "Before project start", 20m));
         Assert.Empty(await ctx.Timesheets.ToListAsync());
     }
 
