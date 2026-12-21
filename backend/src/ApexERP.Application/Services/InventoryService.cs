@@ -609,7 +609,8 @@ namespace ApexERP.Application.Services
 
                 var matchingLots = await _db.InventoryLotBalances.Where(x =>
                     x.CompanyId == companyId && x.InventoryItemId == inventoryItemId &&
-                    x.LotNumber == normalizedLot && x.SerialNumber == normalizedSerial).ToListAsync(token);
+                    (normalizedLot == null || x.LotNumber == normalizedLot) &&
+                    (normalizedSerial == null || x.SerialNumber == normalizedSerial)).ToListAsync(token);
                 if (normalizedExpiry.HasValue && matchingLots.Any(x => x.ExpiryDate?.Date != normalizedExpiry))
                     throw new InvalidOperationException("The counted expiry date does not match the existing identity of this lot.");
                 if (item.RequiresSerialTracking && matchingLots.Any(x => x.WarehouseId != count.WarehouseId))
