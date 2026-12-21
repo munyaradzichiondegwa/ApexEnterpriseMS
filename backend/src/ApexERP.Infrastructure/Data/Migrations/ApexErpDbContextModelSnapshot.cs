@@ -8729,6 +8729,24 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid?>("WarehouseId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("RequiresRouting")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("TotalReworkCost")
+                        .HasColumnType("numeric(20,6)");
+
+                    b.Property<decimal>("TotalScrapCost")
+                        .HasColumnType("numeric(20,6)");
+
+                    b.Property<decimal>("TotalScrapQuantity")
+                        .HasColumnType("numeric(20,6)");
+
+                    b.Property<decimal>("StandardProductionCost")
+                        .HasColumnType("numeric(20,6)");
+
+                    b.Property<decimal>("ProductionVariance")
+                        .HasColumnType("numeric(20,6)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
