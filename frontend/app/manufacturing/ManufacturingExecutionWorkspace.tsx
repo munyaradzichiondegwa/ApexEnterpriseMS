@@ -10,6 +10,7 @@ type Inspection = { id: string; inspectionType: string; inspectedQuantity: numbe
 type Scrap = { id: string; quantity: number; scrapCost: number; reasonCode: string; status: string };
 type Rework = { id: string; operationId: string; quantity: number; reworkCost: number; reason: string; status: string };
 type Variance = { standardMaterialCost: number; actualMaterialCost: number; standardLabourCost: number; actualLabourCost: number; standardOverheadCost: number; actualOverheadCost: number; scrapCost: number; reworkCost: number; totalVariance: number; status: string; journalEntryId?: string | null };
+type Reconciliation = { functionalCurrency: string; materialIssues: number; labourAbsorbed: number; overheadAbsorbed: number; finishedGoodsReceived: number; expectedWip: number; ledgerWip: number; variance: number; reconciled: boolean; exceptions: string[] };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (value: number) => Number(value ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -24,6 +25,7 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
   const [scrapRecords, setScrapRecords] = useState<Scrap[]>([]);
   const [reworkRecords, setReworkRecords] = useState<Rework[]>([]);
   const [variance, setVariance] = useState<Variance | null>(null);
+  const [reconciliation, setReconciliation] = useState<Reconciliation | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -39,19 +41,21 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
       const centreResponse = await api.get("/manufacturing/work-centres");
       setWorkCentres(centreResponse.data as WorkCentre[]);
       if (!orderId) {
-        setOperations([]); setInspections([]); setScrapRecords([]); setReworkRecords([]); setVariance(null);
+        setOperations([]); setInspections([]); setScrapRecords([]); setReworkRecords([]); setVariance(null); setReconciliation(null);
         return;
       }
-      const [routeResponse, inspectionResponse, scrapResponse, reworkResponse] = await Promise.all([
+      const [routeResponse, inspectionResponse, scrapResponse, reworkResponse, reconciliationResponse] = await Promise.all([
         api.get("/manufacturing/work-orders/" + orderId + "/routing"),
         api.get("/manufacturing/work-orders/" + orderId + "/inspections"),
         api.get("/manufacturing/work-orders/" + orderId + "/scrap"),
-        api.get("/manufacturing/work-orders/" + orderId + "/rework")
+        api.get("/manufacturing/work-orders/" + orderId + "/rework"),
+        api.get("/manufacturing/work-orders/" + orderId + "/wip-reconciliation")
       ]);
       setOperations(routeResponse.data as Operation[]);
       setInspections(inspectionResponse.data as Inspection[]);
       setScrapRecords(scrapResponse.data as Scrap[]);
       setReworkRecords(reworkResponse.data as Rework[]);
+      setReconciliation(reconciliationResponse.data as Reconciliation);
       try {
         const varianceResponse = await api.get("/manufacturing/work-orders/" + orderId + "/variance");
         setVariance(varianceResponse.data as Variance);
@@ -242,6 +246,22 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
           {!scrapRecords.length && <p className="text-xs text-slate-500">No scrap records.</p>}
         </div>
       </form>
+
+      <section className="card space-y-3">
+        <h3 className="font-semibold">WIP reconciliation</h3>
+        {reconciliation ? <>
+          <div className="grid grid-cols-2 gap-3 text-sm">
+            <div><div className="text-xs text-slate-500">Material issues</div><div className="font-medium">{fmt(reconciliation.materialIssues)} {reconciliation.functionalCurrency}</div></div>
+            <div><div className="text-xs text-slate-500">Labour absorbed</div><div className="font-medium">{fmt(reconciliation.labourAbsorbed)}</div></div>
+            <div><div className="text-xs text-slate-500">Overhead absorbed</div><div className="font-medium">{fmt(reconciliation.overheadAbsorbed)}</div></div>
+            <div><div className="text-xs text-slate-500">Finished goods received</div><div className="font-medium">{fmt(reconciliation.finishedGoodsReceived)}</div></div>
+            <div><div className="text-xs text-slate-500">Expected WIP</div><div className="font-medium">{fmt(reconciliation.expectedWip)}</div></div>
+            <div><div className="text-xs text-slate-500">Ledger WIP</div><div className="font-medium">{fmt(reconciliation.ledgerWip)}</div></div>
+          </div>
+          <div className="text-sm font-medium">{reconciliation.reconciled ? "Source and GL WIP reconcile" : "WIP reconciliation exceptions"}</div>
+          {reconciliation.exceptions.map((x, i) => <p key={i} className="text-xs text-red-700">{x}</p>)}
+        </> : <p className="text-sm text-slate-500">WIP reconciliation is unavailable.</p>}
+      </section>
 
       <section className="card space-y-3">
         <h3 className="font-semibold">Production cost variance</h3>
