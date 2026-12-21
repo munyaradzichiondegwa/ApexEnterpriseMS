@@ -77,6 +77,11 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Only draft work orders can be released.");
                 if (wo.QtyToProduce <= 0m || date == default)
                     throw new InvalidOperationException("A work order requires a positive production quantity and a valid release date.");
+                if (wo.ScheduledStart.HasValue && wo.ScheduledEnd.HasValue &&
+                    wo.ScheduledEnd.Value.Date < wo.ScheduledStart.Value.Date)
+                    throw new InvalidOperationException("The persisted work-order schedule is invalid; scheduled end precedes scheduled start.");
+                if (wo.ScheduledStart.HasValue && date.Date < wo.ScheduledStart.Value.Date)
+                    throw new InvalidOperationException("A work order cannot be released before its scheduled production start date.");
                 Guid? projectGrantId = null;
                 if (wo.ProjectId.HasValue)
                 {
@@ -150,6 +155,8 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Only in-progress work orders can be completed.");
                 if (qtyProduced <= 0m || qtyProduced > wo.QtyToProduce || labourCost < 0m || overheadCost < 0m || date == default)
                     throw new InvalidOperationException("Completion requires a positive produced quantity not exceeding the released work-order quantity, non-negative labour and overhead costs, and a valid completion date.");
+                if (wo.ScheduledStart.HasValue && date.Date < wo.ScheduledStart.Value.Date)
+                    throw new InvalidOperationException("The actual production completion date cannot precede the scheduled start date.");
                 if (wo.ActualStart.HasValue && date.Date < wo.ActualStart.Value.Date)
                     throw new InvalidOperationException("The completion date cannot precede the actual production start date.");
 
