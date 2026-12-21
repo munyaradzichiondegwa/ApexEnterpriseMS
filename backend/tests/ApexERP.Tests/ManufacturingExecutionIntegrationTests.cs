@@ -256,7 +256,9 @@ public sealed class ManufacturingExecutionIntegrationTests
         Assert.Equal(0.8m, finished.QuantityOnHand);
         Assert.Equal(20m, finished.AverageCost);
         Assert.Equal(1, await verify.ManufacturingVariances.CountAsync(x => x.WorkOrderId == workOrderId));
-        Assert.Equal(JournalStatus.Posted, (await verify.ManufacturingVariances.SingleAsync(x => x.WorkOrderId == workOrderId)).JournalEntryId.HasValue
-            ? JournalStatus.Posted : JournalStatus.Draft);
+        var varianceRecord = await verify.ManufacturingVariances.SingleAsync(x => x.WorkOrderId == workOrderId);
+        Assert.True(varianceRecord.JournalEntryId.HasValue);
+        var varianceJournal = await verify.JournalEntries.SingleAsync(x => x.Id == varianceRecord.JournalEntryId.Value);
+        Assert.Equal(JournalStatus.Posted, varianceJournal.Status);
     }
 }
