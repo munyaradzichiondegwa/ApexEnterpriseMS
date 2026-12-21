@@ -273,6 +273,8 @@ namespace ApexERP.Domain.Entities
     {
         public Guid ProjectId { get; set; }
         public Guid JournalEntryId { get; set; }
+        public Guid DebitAccountId { get; set; }
+        public Guid CreditAccountId { get; set; }
         public string SourceType { get; set; } = string.Empty;
         public Guid SourceId { get; set; }
         public DateTime CostDate { get; set; }
