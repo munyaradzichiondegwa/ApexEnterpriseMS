@@ -109,9 +109,9 @@ public sealed class VendorPerformanceIntegrationTests
         Assert.Equal(8m, type.GetProperty("ReceivedQuantity")!.GetValue(supplier));
         Assert.Equal(2m, type.GetProperty("OutstandingQuantity")!.GetValue(supplier));
         Assert.Equal(80m, type.GetProperty("FulfilmentRatePct")!.GetValue(supplier));
-        Assert.Equal(1, type.GetProperty("OnTimeEligibleReceiptCount")!.GetValue(supplier));
+        Assert.Equal(2, type.GetProperty("OnTimeEligibleReceiptCount")!.GetValue(supplier));
         Assert.Equal(1, type.GetProperty("OnTimeReceiptCount")!.GetValue(supplier));
-        Assert.Equal(100m, type.GetProperty("OnTimeReceiptRatePct")!.GetValue(supplier));
+        Assert.Equal(50m, type.GetProperty("OnTimeReceiptRatePct")!.GetValue(supplier));
         Assert.False((bool)type.GetProperty("QualityInspectionEvidenceComplete")!.GetValue(supplier)!);
     }
 }
