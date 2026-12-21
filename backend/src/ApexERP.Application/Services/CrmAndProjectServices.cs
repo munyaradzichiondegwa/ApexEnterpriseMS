@@ -215,7 +215,7 @@ namespace ApexERP.Application.Services
                     x.Id == inventoryItemId.Value && x.CompanyId == companyId && x.IsActive, token))
                     throw new InvalidOperationException("The planned inventory item is not active in this company.");
                 if (vendorId.HasValue && !await _db.Vendors.AnyAsync(x =>
-                    x.Id == vendorId.Value && x.CompanyId == companyId && x.IsActive, token))
+                    x.Id == vendorId.Value && x.CompanyId == companyId && x.IsApproved && !x.IsBlacklisted, token))
                     throw new InvalidOperationException("The planned vendor is not active in this company.");
                 if (warehouseId.HasValue && !await _db.Warehouses.AnyAsync(x =>
                     x.Id == warehouseId.Value && x.CompanyId == companyId && x.IsActive, token))
