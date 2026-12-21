@@ -1229,7 +1229,7 @@ namespace ApexERP.Application.Services
 
                 foreach (var asset in allTaggedAssets.Where(a => !scannedAssetIds.Contains(a.Id)))
                 {
-                    batch.Scans.Add(new AssetVerificationScan
+                    _db.AssetVerificationScans.Add(new AssetVerificationScan
                     {
                         AssetVerificationBatchId = batch.Id,
                         FixedAssetId = asset.Id,
