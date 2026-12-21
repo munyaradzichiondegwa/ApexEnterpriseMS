@@ -130,7 +130,8 @@ namespace ApexERP.Application.Services
             decimal quantity, DateTime date, MovementType type, string? reference,
             Guid? costCentreId = null, CancellationToken ct = default, Guid? projectId = null,
             Guid? fundCentreId = null, Guid? grantId = null, Guid? salesOrderId = null,
-            string? lotNumber = null, string? serialNumber = null, Guid? traceBalanceId = null)
+            string? lotNumber = null, string? serialNumber = null, Guid? traceBalanceId = null,
+            Guid? sourceMovementId = null)
         {
             if (quantity <= 0m || date == default)
                 throw new InvalidOperationException("A valid issue date and positive issue quantity are required.");
@@ -240,9 +241,13 @@ namespace ApexERP.Application.Services
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("Company functional currency is not configured.");
 
+                if (type == MovementType.SupplierReturn && !sourceMovementId.HasValue)
+                    throw new InvalidOperationException("A supplier return must reference the exact source GRN inventory movement.");
+                var fifoSourceMovementIds = traceBalances.Count > 0
+                    ? traceBalances.Select(x => x.SourceMovementId).Distinct().ToList()
+                    : sourceMovementId.HasValue ? new List<Guid> { sourceMovementId.Value } : null;
                 var costOfIssue = item.ValuationMethod == ValuationMethod.FIFO
-                    ? await ConsumeFifoLayersAsync(companyId, itemId, warehouseId, quantity, token,
-                        traceBalances.Count == 0 ? null : traceBalances.Select(x => x.SourceMovementId).Distinct().ToList())
+                    ? await ConsumeFifoLayersAsync(companyId, itemId, warehouseId, quantity, token, fifoSourceMovementIds)
                     : Math.Round(quantity * item.AverageCost, 6);
                 item.QuantityOnHand -= quantity;
                 var traceRemaining = quantity;
