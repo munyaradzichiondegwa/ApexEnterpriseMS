@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
+import ManufacturingExecutionWorkspace from "./ManufacturingExecutionWorkspace";
 
 type Item = { id: string; sku: string; name: string; unitOfMeasure: string; quantityOnHand: number; averageCost: number; isActive: boolean; isManufactured?: boolean };
 type BomLine = { id?: string; componentItemId: string; qtyPerUnit: number; unitOfMeasure: string; scrapFactor: number };
@@ -17,7 +18,7 @@ export default function ManufacturingPage() {
   const [boms, setBoms] = useState<Bom[]>([]);
   const [orders, setOrders] = useState<WorkOrder[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [tab, setTab] = useState<"orders" | "boms">("orders");
+  const [tab, setTab] = useState<"orders" | "boms" | "execution">("orders");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -97,7 +98,7 @@ export default function ManufacturingPage() {
       <div className="card"><div className="text-xs text-slate-500">In production</div><div className="text-2xl font-semibold">{inProgress.length}</div></div>
       <div className="card"><div className="text-xs text-slate-500">Completed orders</div><div className="text-2xl font-semibold">{orders.filter(o=>o.status==="Completed").length}</div></div>
     </div>
-    <div className="flex gap-2 mb-5"><button className={tab==="orders"?"btn-primary":"btn-secondary"} onClick={()=>setTab("orders")}>Work orders</button><button className={tab==="boms"?"btn-primary":"btn-secondary"} onClick={()=>setTab("boms")}>Bills of material</button></div>
+    <div className="flex flex-wrap gap-2 mb-5"><button className={tab==="orders"?"btn-primary":"btn-secondary"} onClick={()=>setTab("orders")}>Work orders</button><button className={tab==="boms"?"btn-primary":"btn-secondary"} onClick={()=>setTab("boms")}>Bills of material</button><button className={tab==="execution"?"btn-primary":"btn-secondary"} onClick={()=>setTab("execution")}>Routing & quality execution</button></div>
 
     {tab === "boms" && <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">BOM register</h2><table className="table-base"><thead><tr><th>Finished item</th><th>Version</th><th>Batch qty</th><th>Effective</th><th>Status</th><th>Components</th><th>Standard unit cost</th><th>Action</th></tr></thead><tbody>
@@ -115,6 +116,8 @@ export default function ManufacturingPage() {
         <button className="btn-primary w-full" disabled={busy||!items.length}>Save draft BOM</button>
       </form>
     </div>}
+
+    {tab === "execution" && <ManufacturingExecutionWorkspace orders={orders} onChanged={load} />}
 
     {tab === "orders" && <div className="space-y-5">
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
