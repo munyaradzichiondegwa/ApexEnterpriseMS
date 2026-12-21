@@ -188,7 +188,7 @@ namespace ApexERP.Application.Services
         {
             var layers = await _db.InventoryCostLayers
                 .Where(l => l.CompanyId == companyId && l.InventoryItemId == itemId && l.WarehouseId == warehouseId && l.RemainingQuantity > 0)
-                .OrderBy(l => l.ReceiptDate)
+                .OrderBy(l => l.ReceiptDate).ThenBy(l => l.CreatedAt).ThenBy(l => l.Id)
                 .ToListAsync(ct);
 
             decimal remainingToConsume = quantity;
@@ -320,7 +320,7 @@ namespace ApexERP.Application.Services
                 {
                     var layers = await _db.InventoryCostLayers.Where(x => x.CompanyId == companyId &&
                         x.InventoryItemId == itemId && x.WarehouseId == sourceWarehouseId && x.RemainingQuantity > 0m)
-                        .OrderBy(x => x.ReceiptDate).ThenBy(x => x.CreatedAt).ToListAsync(token);
+                        .OrderBy(x => x.ReceiptDate).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(token);
                     var remaining = quantity;
                     foreach (var layer in layers)
                     {
@@ -331,7 +331,7 @@ namespace ApexERP.Application.Services
                         _db.InventoryCostLayers.Add(new InventoryCostLayer
                         {
                             CompanyId = companyId, InventoryItemId = itemId, WarehouseId = destinationWarehouseId,
-                            ReceiptDate = transferDate, OriginalQuantity = moved, RemainingQuantity = moved,
+                            ReceiptDate = layer.ReceiptDate, OriginalQuantity = moved, RemainingQuantity = moved,
                             UnitCost = layer.UnitCost, SourceMovementId = inbound.Id
                         });
                         remaining -= moved;
