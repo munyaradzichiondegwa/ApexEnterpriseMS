@@ -1860,10 +1860,10 @@
       "migrationId": "20261221130000_AddProjectDeliveryLifecycle",
       "className": "AddProjectDeliveryLifecycle",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221130000_AddProjectDeliveryLifecycle.cs",
-      "sourceSha": "8d2797d3341c1e8e5ee768270f0a5b70b17394fe",
+      "sourceSha": "4b1016af299c44c0c36f08668e4a0e18787a288f",
       "operations": {
         "CreateTable": 4,
-        "CreateIndex": 5
+        "CreateIndex": 6
       },
       "referencedIdentifiers": [
         "ProjectResourcePlans",
@@ -1874,7 +1874,10 @@
         "IX_ProjectMilestones_CompanyId_ProjectId_MilestoneNumber",
         "IX_ProjectCostJournals_CompanyId_JournalEntryId",
         "IX_ProjectCostJournals_CompanyId_ProjectId_CostDate",
-        "IX_ProjectCloseouts_CompanyId_ProjectId_Status"
+        "IX_ProjectCloseouts_CompanyId_ProjectId_Status",
+        "DebitAccountId",
+        "CreditAccountId",
+        "IX_ProjectCostJournals_CompanyId_SourceType_SourceId"
       ]
     }
   ],
