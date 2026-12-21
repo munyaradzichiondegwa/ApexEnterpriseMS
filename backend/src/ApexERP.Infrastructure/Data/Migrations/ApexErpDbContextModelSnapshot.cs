@@ -4034,6 +4034,33 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.ToTable("FinancialStatementNotes");
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.FixedAssetComponentAllocation", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<decimal>("AllocatedAccumulatedDepreciation").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("AllocatedCost").HasColumnType("numeric(20,6)");
+                    b.Property<DateTime>("AllocationDate").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("BatchId").HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("ComponentAssetId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("JournalEntryId").HasColumnType("uuid");
+                    b.Property<Guid>("ParentAssetId").HasColumnType("uuid");
+                    b.Property<DateTime>("PreparedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("PreparedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("PostedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("PostedBy").HasColumnType("uuid");
+                    b.Property<string>("Reason").IsRequired().HasColumnType("text");
+                    b.Property<string>("Status").IsRequired().HasColumnType("text");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "BatchId", "ComponentAssetId").IsUnique();
+                    b.HasIndex("CompanyId", "ParentAssetId", "Status");
+                    b.ToTable("FixedAssetComponentAllocations");
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.FixedAsset", b =>
                 {
                     b.Property<Guid>("Id")
