@@ -8554,6 +8554,154 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.ToTable("Warehouses");
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.ManufacturingWorkCentre", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<decimal>("CapacityHoursPerDay").HasColumnType("numeric(20,6)");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid?>("CostCentreId").HasColumnType("uuid");
+                    b.Property<string>("Code").IsRequired().HasColumnType("text");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<bool>("IsActive").HasColumnType("boolean");
+                    b.Property<decimal>("LabourRatePerHour").HasColumnType("numeric(20,6)");
+                    b.Property<string>("Name").IsRequired().HasColumnType("text");
+                    b.Property<decimal>("OverheadRatePerHour").HasColumnType("numeric(20,6)");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "Code").IsUnique();
+                    b.ToTable("ManufacturingWorkCentres");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.WorkOrderRoutingOperation", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<decimal>("ActualHours").HasColumnType("numeric(20,6)");
+                    b.Property<DateTime?>("ActualEnd").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("ActualStart").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid?>("CompletedBy").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<decimal>("LabourCost").HasColumnType("numeric(20,6)");
+                    b.Property<string>("OperationName").IsRequired().HasColumnType("text");
+                    b.Property<Guid?>("OperatorId").HasColumnType("uuid");
+                    b.Property<decimal>("OverheadCost").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("PlannedRunHours").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("PlannedSetupHours").HasColumnType("numeric(20,6)");
+                    b.Property<DateTime>("ScheduledEnd").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime>("ScheduledStart").HasColumnType("timestamp with time zone");
+                    b.Property<int>("Sequence").HasColumnType("integer");
+                    b.Property<string>("Status").IsRequired().HasColumnType("text");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.Property<Guid>("WorkCentreId").HasColumnType("uuid");
+                    b.Property<Guid>("WorkOrderId").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "WorkOrderId", "Sequence").IsUnique();
+                    b.ToTable("WorkOrderRoutingOperations");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ManufacturingInspection", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<decimal>("AcceptedQuantity").HasColumnType("numeric(20,6)");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<string>("EvidenceReference").HasColumnType("text");
+                    b.Property<decimal>("InspectedQuantity").HasColumnType("numeric(20,6)");
+                    b.Property<DateTime>("InspectionDate").HasColumnType("timestamp with time zone");
+                    b.Property<string>("InspectionType").IsRequired().HasColumnType("text");
+                    b.Property<Guid>("InspectorId").HasColumnType("uuid");
+                    b.Property<Guid?>("OperationId").HasColumnType("uuid");
+                    b.Property<decimal>("RejectedQuantity").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("ReworkQuantity").HasColumnType("numeric(20,6)");
+                    b.Property<string>("Result").IsRequired().HasColumnType("text");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.Property<Guid>("WorkOrderId").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "WorkOrderId", "InspectionType", "InspectionDate");
+                    b.ToTable("ManufacturingInspections");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ManufacturingScrapRecord", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid?>("ApprovedBy").HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("JournalEntryId").HasColumnType("uuid");
+                    b.Property<Guid?>("OperationId").HasColumnType("uuid");
+                    b.Property<Guid>("PreparedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("PostedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("PostedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("ReasonCode").IsRequired().HasColumnType("text");
+                    b.Property<decimal>("Quantity").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("ScrapCost").HasColumnType("numeric(20,6)");
+                    b.Property<string>("Status").IsRequired().HasColumnType("text");
+                    b.Property<decimal>("UnitCost").HasColumnType("numeric(20,6)");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.Property<Guid>("WorkOrderId").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "WorkOrderId", "Status");
+                    b.ToTable("ManufacturingScrapRecords");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ManufacturingReworkRecord", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid?>("ApprovedBy").HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("JournalEntryId").HasColumnType("uuid");
+                    b.Property<Guid>("OperationId").HasColumnType("uuid");
+                    b.Property<Guid>("PreparedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("PostedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("PostedAt").HasColumnType("timestamp with time zone");
+                    b.Property<decimal>("Quantity").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("ReworkCost").HasColumnType("numeric(20,6)");
+                    b.Property<string>("Reason").IsRequired().HasColumnType("text");
+                    b.Property<string>("Status").IsRequired().HasColumnType("text");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.Property<Guid>("WorkOrderId").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "WorkOrderId", "Status");
+                    b.ToTable("ManufacturingReworkRecords");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ManufacturingVariance", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<decimal>("ActualLabourCost").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("ActualMaterialCost").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("ActualOverheadCost").HasColumnType("numeric(20,6)");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("JournalEntryId").HasColumnType("uuid");
+                    b.Property<decimal>("ReworkCost").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("ScrapCost").HasColumnType("numeric(20,6)");
+                    b.Property<DateTime>("PostedAt").HasColumnType("timestamp with time zone");
+                    b.Property<decimal>("StandardLabourCost").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("StandardMaterialCost").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("StandardOverheadCost").HasColumnType("numeric(20,6)");
+                    b.Property<string>("Status").IsRequired().HasColumnType("text");
+                    b.Property<decimal>("TotalVariance").HasColumnType("numeric(20,6)");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.Property<Guid>("WorkOrderId").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "WorkOrderId").IsUnique();
+                    b.ToTable("ManufacturingVariances");
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.WorkOrder", b =>
                 {
                     b.Property<Guid>("Id")
