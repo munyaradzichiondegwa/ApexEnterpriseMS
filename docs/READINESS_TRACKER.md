@@ -2130,3 +2130,8 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Confirmed sales stock is protected from unrelated adjustment/production issues. Sales-order fulfilment now posts controlled item issues atomically, releases reservations and remains compatible with subsequent AR invoicing; CRM workspace exposes the fulfilment action and warehouse selection. PostgreSQL acceptance added.
 
 - Sales fulfilment now atomically issues reserved quantities, posts COGS, decrements inventory and releases reservations; fulfilled orders remain eligible for AR invoicing. CRM workspace includes warehouse selection and fulfilment action.
+
+### Manufacturing schedule and output closeout hardening — 21 December 2026
+- Work-order release and completion are now constrained to the approved schedule window. Schedule overruns require an explicit schedule revision before production can proceed.
+- Work-order completion now requires produced quantity to equal released quantity. Partial closeout is blocked because scrap, rework, rejected output and residual WIP are not yet represented as independently controlled production records; silently transferring all WIP to a smaller finished quantity would misstate the production cost roll-forward.
+- PostgreSQL acceptance was added for partial-output rollback and schedule-overrun rejection. Exact-head CI is pending; this is a control boundary, not completion of routing, finite capacity, inspection, scrap/rework or production variance functionality.
