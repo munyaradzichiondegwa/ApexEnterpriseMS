@@ -75,6 +75,10 @@ namespace ApexERP.Domain.Entities
         public Guid InventoryItemId { get; set; }
         public decimal QuantityReceived { get; set; }
         public decimal UnitCost { get; set; }
+        public Guid? InventoryMovementId { get; set; }
+        public string? LotNumber { get; set; }
+        public string? SerialNumber { get; set; }
+        public DateTime? ExpiryDate { get; set; }
     }
 
     // ---------- Supplier returns and GRN reversals ----------
