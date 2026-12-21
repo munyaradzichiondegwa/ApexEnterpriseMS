@@ -222,6 +222,87 @@ namespace ApexERP.Domain.Entities
         public ICollection<ProjectTask> DependentTasks { get; set; } = new List<ProjectTask>();
     }
 
+    public class ProjectResourcePlan : TenantEntity
+    {
+        public Guid ProjectId { get; set; }
+        public string ResourceType { get; set; } = string.Empty;
+        public string ResourceName { get; set; } = string.Empty;
+        public Guid? EmployeeId { get; set; }
+        public Guid? InventoryItemId { get; set; }
+        public Guid? VendorId { get; set; }
+        public Guid? WarehouseId { get; set; }
+        public string UnitOfMeasure { get; set; } = string.Empty;
+        public decimal PlannedQuantity { get; set; }
+        public decimal PlannedUnitCost { get; set; }
+        public decimal ActualQuantity { get; set; }
+        public decimal ActualCost { get; set; }
+        public DateTime StartDate { get; set; }
+        public DateTime? EndDate { get; set; }
+        public string Status { get; set; } = "Draft";
+        public Guid PreparedBy { get; set; }
+        public Guid? ApprovedBy { get; set; }
+        public DateTime? ApprovedAt { get; set; }
+        public string? Notes { get; set; }
+    }
+
+    public class ProjectMilestone : TenantEntity
+    {
+        public Guid ProjectId { get; set; }
+        public string MilestoneNumber { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public string? Description { get; set; }
+        public DateTime DueDate { get; set; }
+        public decimal Amount { get; set; }
+        public string Currency { get; set; } = "USD";
+        public decimal ExchangeRate { get; set; } = 1m;
+        public Guid RevenueAccountId { get; set; }
+        public Guid ArControlAccountId { get; set; }
+        public Guid VatControlAccountId { get; set; }
+        public Guid VatOutputAccountId { get; set; }
+        public Guid? TaxCodeId { get; set; }
+        public string Status { get; set; } = "Draft";
+        public Guid PreparedBy { get; set; }
+        public Guid? ApprovedBy { get; set; }
+        public DateTime? ApprovedAt { get; set; }
+        public Guid? InvoiceId { get; set; }
+        public Guid? BilledBy { get; set; }
+        public DateTime? BilledAt { get; set; }
+    }
+
+    public class ProjectCostJournal : TenantEntity
+    {
+        public Guid ProjectId { get; set; }
+        public Guid JournalEntryId { get; set; }
+        public string SourceType { get; set; } = string.Empty;
+        public Guid SourceId { get; set; }
+        public DateTime CostDate { get; set; }
+        public decimal Amount { get; set; }
+        public string Status { get; set; } = "Posted";
+        public Guid PreparedBy { get; set; }
+        public Guid PostedBy { get; set; }
+        public DateTime PostedAt { get; set; }
+    }
+
+    public class ProjectCloseout : TenantEntity
+    {
+        public Guid ProjectId { get; set; }
+        public string Status { get; set; } = "Draft";
+        public Guid PreparedBy { get; set; }
+        public DateTime PreparedAt { get; set; }
+        public Guid? ApprovedBy { get; set; }
+        public DateTime? ApprovedAt { get; set; }
+        public DateTime? ClosedAt { get; set; }
+        public int OpenTaskCount { get; set; }
+        public int UnapprovedTimesheetCount { get; set; }
+        public int OpenResourcePlanCount { get; set; }
+        public int UnbilledMilestoneCount { get; set; }
+        public int UnreconciledCostCount { get; set; }
+        public decimal TotalActualCost { get; set; }
+        public decimal TotalBilled { get; set; }
+        public string EvidenceJson { get; set; } = "{}";
+        public string? Notes { get; set; }
+    }
+
     public class Timesheet : TenantEntity
     {
         public Guid EmployeeId { get; set; }
