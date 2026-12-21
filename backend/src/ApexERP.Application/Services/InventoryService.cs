@@ -535,7 +535,7 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException($"The movement ledger is negative for item {item.Sku}; reconcile it before counting.");
                     var itemLots = lots.Where(x => x.InventoryItemId == item.Id).ToList();
                     var lotQuantity = itemLots.Sum(x => x.QuantityOnHand);
-                    if ((item.RequiresLotTracking || item.RequiresSerialTracking) &&
+                    if ((item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking) &&
                         expected > 0m && Math.Abs(lotQuantity - expected) > 0.000001m)
                         throw new InvalidOperationException("Tracked lot/serial quantity does not reconcile to the movement ledger; reconcile traceability before counting.");
                     if (lotQuantity > expected)
