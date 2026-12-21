@@ -8104,6 +8104,49 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.ToTable("TenderNotices");
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.SupplierReturn", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid>("GoodsReceiptId").HasColumnType("uuid");
+                    b.Property<bool>("IsFullGrnReversal").HasColumnType("boolean");
+                    b.Property<DateTime>("ReturnDate").HasColumnType("timestamp with time zone");
+                    b.Property<string>("ReturnNumber").IsRequired().HasColumnType("text");
+                    b.Property<string>("Reason").IsRequired().HasColumnType("text");
+                    b.Property<Guid>("PreparedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("PostedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("PostedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("PurchaseOrderId").HasColumnType("uuid");
+                    b.Property<string>("Status").IsRequired().HasColumnType("text");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "ReturnNumber").IsUnique();
+                    b.ToTable("SupplierReturns");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.SupplierReturnLine", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid>("GoodsReceiptLineId").HasColumnType("uuid");
+                    b.Property<Guid>("InventoryItemId").HasColumnType("uuid");
+                    b.Property<Guid?>("InventoryMovementId").HasColumnType("uuid");
+                    b.Property<Guid?>("JournalEntryId").HasColumnType("uuid");
+                    b.Property<decimal>("Quantity").HasColumnType("numeric(20,6)");
+                    b.Property<Guid>("SupplierReturnId").HasColumnType("uuid");
+                    b.Property<decimal>("UnitCost").HasColumnType("numeric(20,6)");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "SupplierReturnId", "GoodsReceiptLineId");
+                    b.ToTable("SupplierReturnLines");
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.Timesheet", b =>
                 {
                     b.Property<Guid>("Id")
