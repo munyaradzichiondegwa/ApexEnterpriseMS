@@ -79,15 +79,13 @@ public sealed class InventoryCountTraceabilityIntegrationTests
                 {
                     Id = lotMovementId, CompanyId = companyId, InventoryItemId = lotItemId,
                     WarehouseId = warehouseId, MovementDate = countDate, MovementType = MovementType.GRN,
-                    Quantity = 1m, UnitCost = 5m, Reference = "COUNT-LOT-OPENING",
-                    LotNumber = "LOT-EXISTING", ExpiryDate = new DateTime(2027, 12, 31)
+                    Quantity = 1m, UnitCost = 5m, Reference = "COUNT-LOT-OPENING"
                 },
                 new InventoryMovement
                 {
                     Id = serialMovementId, CompanyId = companyId, InventoryItemId = serialItemId,
                     WarehouseId = warehouseId, MovementDate = countDate, MovementType = MovementType.GRN,
-                    Quantity = 1m, UnitCost = 7m, Reference = "COUNT-SERIAL-OPENING",
-                    SerialNumber = "SERIAL-EXISTING"
+                    Quantity = 1m, UnitCost = 7m, Reference = "COUNT-SERIAL-OPENING"
                 });
             seed.InventoryLotBalances.AddRange(
                 new InventoryLotBalance
