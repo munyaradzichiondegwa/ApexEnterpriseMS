@@ -516,6 +516,9 @@ namespace ApexERP.Application.Services
                     .OrderBy(x => x.PaymentDate).ThenBy(x => x.PaymentNo).ToListAsync(ct);
 
             var journalIds = movements.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value)
+                .Concat(supplierReturns.SelectMany(x => x.Lines)
+                    .Where(x => x.PriceVarianceJournalEntryId.HasValue)
+                    .Select(x => x.PriceVarianceJournalEntryId!.Value))
                 .Concat(invoices.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
                 .Concat(payments.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
                 .Concat(accruals.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
@@ -621,14 +624,34 @@ namespace ApexERP.Application.Services
                         continue;
                     }
                     var status = JournalStatus(movement.JournalEntryId);
-                    if (status == "Posted")
+                    if (status == "Posted" && returnLine.JournalEntryId == movement.JournalEntryId)
                         inventoryReceiptJournalAmount += movement.Quantity * movement.UnitCost;
                     else
-                        exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " movement " + movement.Id + " has no posted GRNI reversal journal.");
-                    var postedReturnValue = -movement.Quantity * movement.UnitCost;
+                        exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " movement " + movement.Id + " has no matching posted GRNI reversal journal link.");
+
+                    var ppvAmount = Math.Round(returnLine.Quantity * (returnLine.UnitCost - movement.UnitCost), 6,
+                        MidpointRounding.AwayFromZero);
+                    if (Math.Abs(ppvAmount) > quantityTolerance)
+                    {
+                        var ppvStatus = JournalStatus(returnLine.PriceVarianceJournalEntryId);
+                        if (ppvStatus != "Posted" || !returnLine.PriceVarianceJournalEntryId.HasValue ||
+                            !journalById.TryGetValue(returnLine.PriceVarianceJournalEntryId.Value, out var ppvJournal) ||
+                            ppvJournal.Source != JournalSource.Procurement ||
+                            Math.Abs(ppvJournal.Lines.Sum(x => x.Debit) - Math.Abs(ppvAmount)) > tolerance ||
+                            Math.Abs(ppvJournal.Lines.Sum(x => x.Credit) - Math.Abs(ppvAmount)) > tolerance)
+                            exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " line " + returnLine.Id + " has an unposted or incorrect AVCO purchase-price-variance journal.");
+                        inventoryReceiptJournalAmount -= ppvAmount;
+                    }
+                    else if (returnLine.PriceVarianceJournalEntryId.HasValue)
+                    {
+                        if (JournalStatus(returnLine.PriceVarianceJournalEntryId) != "Posted")
+                            exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " line " + returnLine.Id + " has an invalid unnecessary PPV journal.");
+                    }
+
+                    var postedReturnValue = -movement.Quantity * movement.UnitCost + ppvAmount;
                     var expectedReturnValue = returnLine.Quantity * returnLine.UnitCost;
                     if (Math.Abs(expectedReturnValue - postedReturnValue) > tolerance)
-                        exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " line " + returnLine.Id + " value does not reconcile to its inventory movement.");
+                        exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " line " + returnLine.Id + " original receipt value does not reconcile to the AVCO movement and PPV journal.");
                 }
             }
 
