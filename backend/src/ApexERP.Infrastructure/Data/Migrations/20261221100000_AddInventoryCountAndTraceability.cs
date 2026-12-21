@@ -69,6 +69,8 @@ public sealed class AddInventoryCountAndTraceability : Migration
                 ExpectedQuantity = table.Column<decimal>(type: "numeric(20,6)", nullable: false),
                 CountedQuantity = table.Column<decimal>(type: "numeric(20,6)", nullable: false),
                 IsCounted = table.Column<bool>(type: "boolean", nullable: false),
+                CountedBy = table.Column<Guid>(type: "uuid", nullable: true),
+                CountedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
                 UnitCost = table.Column<decimal>(type: "numeric(20,6)", nullable: false),
                 CountedLotNumber = table.Column<string>(type: "text", nullable: true),
                 CountedSerialNumber = table.Column<string>(type: "text", nullable: true),
