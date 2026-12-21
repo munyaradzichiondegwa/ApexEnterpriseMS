@@ -9,6 +9,16 @@ namespace ApexERP.API.Controllers
 {
     public record SubmitTimesheetRequest(Guid EmployeeId, Guid ProjectId, Guid? TaskId, DateTime Date, decimal Hours, string? Description, decimal? BillRate = null);
     public record AllocateTimesheetLabourRequest(Guid PayrollRunId, decimal CostAmount);
+    public record CreateProjectResourcePlanRequest(string ResourceType, string ResourceName, Guid? EmployeeId,
+        Guid? InventoryItemId, Guid? VendorId, Guid? WarehouseId, string UnitOfMeasure,
+        decimal PlannedQuantity, decimal PlannedUnitCost, DateTime StartDate, DateTime? EndDate, string? Notes);
+    public record CompleteProjectResourcePlanRequest(decimal ActualQuantity, decimal ActualCost);
+    public record CreateProjectMilestoneRequest(string Name, string? Description, DateTime DueDate,
+        decimal Amount, string Currency, decimal ExchangeRate, Guid RevenueAccountId, Guid ArControlAccountId,
+        Guid VatControlAccountId, Guid VatOutputAccountId, Guid? TaxCodeId);
+    public record PrepareProjectCostJournalRequest(string SourceType, Guid SourceId, DateTime CostDate,
+        decimal Amount, Guid DebitAccountId, Guid CreditAccountId);
+    public record PrepareProjectCloseoutRequest(string? Notes);
 
     [Route("api/v1/projects")]
     public class ProjectsController : ApiControllerBase
@@ -161,5 +171,212 @@ namespace ApexERP.API.Controllers
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
+
+        [HttpGet("{projectId:guid}/resource-plans")]
+        public async Task<IActionResult> GetResourcePlans(Guid projectId, CancellationToken ct) =>
+            Ok(await _db.ProjectResourcePlans.Where(x => x.CompanyId == CompanyId && x.ProjectId == projectId)
+                .OrderBy(x => x.StartDate).ToListAsync(ct));
+
+        [HttpPost("{projectId:guid}/resource-plans")]
+        public async Task<IActionResult> CreateResourcePlan(Guid projectId, CreateProjectResourcePlanRequest request,
+            CancellationToken ct)
+        {
+            try
+            {
+                var plan = await _projects.CreateResourcePlanAsync(CompanyId, projectId,
+                    request.ResourceType, request.ResourceName, request.EmployeeId, request.InventoryItemId,
+                    request.VendorId, request.WarehouseId, request.UnitOfMeasure, request.PlannedQuantity,
+                    request.PlannedUnitCost, request.StartDate, request.EndDate, UserId, request.Notes, ct);
+                _audit.Record(CompanyId, UserId, "Project.ResourcePlanPrepared", "Projects",
+                    nameof(ProjectResourcePlan), plan.Id, before: null,
+                    after: new { plan.ProjectId, plan.ResourceType, plan.ResourceName,
+                        plan.PlannedQuantity, plan.PlannedUnitCost, plan.Status });
+                await _db.SaveChangesAsync(ct);
+                return CreatedAtAction(nameof(GetResourcePlans), new { projectId }, plan);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("resource-plans/{planId:guid}/approve")]
+        public async Task<IActionResult> ApproveResourcePlan(Guid planId, CancellationToken ct)
+        {
+            try
+            {
+                var plan = await _projects.ApproveResourcePlanAsync(CompanyId, planId, UserId, ct);
+                _audit.Record(CompanyId, UserId, "Project.ResourcePlanApproved", "Projects",
+                    nameof(ProjectResourcePlan), plan.Id, before: new { Status = "Draft" },
+                    after: new { plan.Status, plan.ApprovedBy, plan.ApprovedAt });
+                await _db.SaveChangesAsync(ct);
+                return Ok(plan);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("resource-plans/{planId:guid}/complete")]
+        public async Task<IActionResult> CompleteResourcePlan(Guid planId,
+            CompleteProjectResourcePlanRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var plan = await _projects.CompleteResourcePlanAsync(CompanyId, planId,
+                    request.ActualQuantity, request.ActualCost, UserId, ct);
+                _audit.Record(CompanyId, UserId, "Project.ResourcePlanCompleted", "Projects",
+                    nameof(ProjectResourcePlan), plan.Id, before: new { Status = "Approved" },
+                    after: new { plan.Status, plan.ActualQuantity, plan.ActualCost });
+                await _db.SaveChangesAsync(ct);
+                return Ok(plan);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpGet("{projectId:guid}/milestones")]
+        public async Task<IActionResult> GetMilestones(Guid projectId, CancellationToken ct) =>
+            Ok(await _db.ProjectMilestones.Where(x => x.CompanyId == CompanyId && x.ProjectId == projectId)
+                .OrderBy(x => x.DueDate).ThenBy(x => x.MilestoneNumber).ToListAsync(ct));
+
+        [HttpPost("{projectId:guid}/milestones")]
+        public async Task<IActionResult> CreateMilestone(Guid projectId, CreateProjectMilestoneRequest request,
+            CancellationToken ct)
+        {
+            try
+            {
+                var milestone = await _projects.CreateMilestoneAsync(CompanyId, projectId,
+                    request.Name, request.Description, request.DueDate, request.Amount, request.Currency,
+                    request.ExchangeRate, request.RevenueAccountId, request.ArControlAccountId,
+                    request.VatControlAccountId, request.VatOutputAccountId, request.TaxCodeId, UserId, ct);
+                _audit.Record(CompanyId, UserId, "Project.MilestonePrepared", "Projects",
+                    nameof(ProjectMilestone), milestone.Id, before: null,
+                    after: new { milestone.ProjectId, milestone.MilestoneNumber, milestone.Amount, milestone.Status });
+                await _db.SaveChangesAsync(ct);
+                return CreatedAtAction(nameof(GetMilestones), new { projectId }, milestone);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("milestones/{milestoneId:guid}/approve")]
+        public async Task<IActionResult> ApproveMilestone(Guid milestoneId, CancellationToken ct)
+        {
+            try
+            {
+                var milestone = await _projects.ApproveMilestoneAsync(CompanyId, milestoneId, UserId, ct);
+                _audit.Record(CompanyId, UserId, "Project.MilestoneApproved", "Projects",
+                    nameof(ProjectMilestone), milestone.Id, before: new { Status = "Draft" },
+                    after: new { milestone.Status, milestone.ApprovedBy, milestone.ApprovedAt });
+                await _db.SaveChangesAsync(ct);
+                return Ok(milestone);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("milestones/{milestoneId:guid}/bill")]
+        public async Task<IActionResult> BillMilestone(Guid milestoneId, CancellationToken ct)
+        {
+            try
+            {
+                var milestone = await _projects.BillMilestoneAsync(CompanyId, milestoneId, UserId, ct);
+                _audit.Record(CompanyId, UserId, "Project.MilestoneBilled", "Projects",
+                    nameof(ProjectMilestone), milestone.Id, before: new { Status = "Approved" },
+                    after: new { milestone.Status, milestone.InvoiceId, milestone.BilledBy, milestone.BilledAt });
+                await _db.SaveChangesAsync(ct);
+                return Ok(milestone);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpGet("{projectId:guid}/cost-journals")]
+        public async Task<IActionResult> GetProjectCostJournals(Guid projectId, CancellationToken ct) =>
+            Ok(await _db.ProjectCostJournals.Where(x => x.CompanyId == CompanyId && x.ProjectId == projectId)
+                .OrderByDescending(x => x.CostDate).ToListAsync(ct));
+
+        [HttpPost("{projectId:guid}/cost-journals")]
+        public async Task<IActionResult> PrepareProjectCostJournal(Guid projectId,
+            PrepareProjectCostJournalRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var record = await _projects.PrepareProjectCostJournalAsync(CompanyId, projectId,
+                    request.SourceType, request.SourceId, request.CostDate, request.Amount,
+                    request.DebitAccountId, request.CreditAccountId, UserId, ct);
+                _audit.Record(CompanyId, UserId, "Project.CostJournalPrepared", "Projects",
+                    nameof(ProjectCostJournal), record.Id, before: null,
+                    after: new { record.ProjectId, record.SourceType, record.SourceId, record.Amount, record.Status });
+                await _db.SaveChangesAsync(ct);
+                return CreatedAtAction(nameof(GetProjectCostJournals), new { projectId }, record);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("cost-journals/{costJournalId:guid}/post")]
+        public async Task<IActionResult> PostProjectCostJournal(Guid costJournalId, CancellationToken ct)
+        {
+            try
+            {
+                var record = await _projects.PostProjectCostJournalAsync(CompanyId, costJournalId, UserId, ct);
+                _audit.Record(CompanyId, UserId, "Project.CostJournalPosted", "Projects",
+                    nameof(ProjectCostJournal), record.Id, before: new { Status = "Draft" },
+                    after: new { record.Status, record.JournalEntryId, record.PostedBy, record.PostedAt });
+                await _db.SaveChangesAsync(ct);
+                return Ok(record);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpGet("{projectId:guid}/closeouts")]
+        public async Task<IActionResult> GetProjectCloseouts(Guid projectId, CancellationToken ct) =>
+            Ok(await _db.ProjectCloseouts.Where(x => x.CompanyId == CompanyId && x.ProjectId == projectId)
+                .OrderByDescending(x => x.PreparedAt).ToListAsync(ct));
+
+        [HttpPost("{projectId:guid}/closeouts")]
+        public async Task<IActionResult> PrepareProjectCloseout(Guid projectId,
+            PrepareProjectCloseoutRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var closeout = await _projects.PrepareProjectCloseoutAsync(CompanyId, projectId,
+                    UserId, request.Notes, ct);
+                _audit.Record(CompanyId, UserId, "Project.CloseoutPrepared", "Projects",
+                    nameof(ProjectCloseout), closeout.Id, before: null,
+                    after: new { closeout.Status, closeout.OpenTaskCount, closeout.UnapprovedTimesheetCount,
+                        closeout.OpenResourcePlanCount, closeout.UnbilledMilestoneCount,
+                        closeout.UnreconciledCostCount, closeout.EvidenceJson });
+                await _db.SaveChangesAsync(ct);
+                return CreatedAtAction(nameof(GetProjectCloseouts), new { projectId }, closeout);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("closeouts/{closeoutId:guid}/approve")]
+        public async Task<IActionResult> ApproveProjectCloseout(Guid closeoutId, CancellationToken ct)
+        {
+            try
+            {
+                var closeout = await _projects.ApproveProjectCloseoutAsync(CompanyId, closeoutId, UserId, ct);
+                _audit.Record(CompanyId, UserId, "Project.CloseoutApproved", "Projects",
+                    nameof(ProjectCloseout), closeout.Id, before: null,
+                    after: new { closeout.Status, closeout.ApprovedBy, closeout.ApprovedAt,
+                        closeout.OpenTaskCount, closeout.UnapprovedTimesheetCount,
+                        closeout.OpenResourcePlanCount, closeout.UnbilledMilestoneCount,
+                        closeout.UnreconciledCostCount });
+                await _db.SaveChangesAsync(ct);
+                return closeout.Status == "Approved" ? Ok(closeout) : Conflict(closeout);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("closeouts/{closeoutId:guid}/close")]
+        public async Task<IActionResult> CloseProject(Guid closeoutId, CancellationToken ct)
+        {
+            try
+            {
+                var closeout = await _projects.CloseProjectAsync(CompanyId, closeoutId, UserId, ct);
+                _audit.Record(CompanyId, UserId, "Project.Closed", "Projects",
+                    nameof(ProjectCloseout), closeout.Id, before: new { Status = "Approved" },
+                    after: new { closeout.Status, closeout.ClosedAt, closeout.ProjectId });
+                await _db.SaveChangesAsync(ct);
+                return Ok(closeout);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
     }
 }
