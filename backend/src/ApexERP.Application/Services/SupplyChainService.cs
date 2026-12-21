@@ -415,6 +415,9 @@ namespace ApexERP.Application.Services
                 {
                     var receiptLine = receipt.Lines.FirstOrDefault(x => x.Id == line.GoodsReceiptLineId)
                         ?? throw new InvalidOperationException("A supplier-return line no longer belongs to its source receipt.");
+                    if (line.Quantity <= 0m || line.InventoryItemId != receiptLine.InventoryItemId ||
+                        Math.Abs(line.UnitCost - receiptLine.UnitCost) > 0.000001m)
+                        throw new InvalidOperationException("Supplier-return item, quantity and original unit price must remain identical to the source GRN line.");
                     var poLine = po.Lines.FirstOrDefault(x => x.Id == receiptLine.PurchaseOrderLineId)
                         ?? throw new InvalidOperationException("The source purchase-order line no longer exists.");
                     var priorReceiptReturns = otherReturns.SelectMany(x => x.Lines)
@@ -435,6 +438,14 @@ namespace ApexERP.Application.Services
                         ?? throw new InvalidOperationException("The returned inventory item is no longer active in this company.");
                     if (!receiptLine.InventoryMovementId.HasValue)
                         throw new InvalidOperationException("The source GRN line has no linked inventory movement; this legacy receipt must be reconciled before it can be returned.");
+                    var sourceGrnMovement = await _db.InventoryMovements.FirstOrDefaultAsync(x =>
+                        x.Id == receiptLine.InventoryMovementId.Value && x.CompanyId == companyId &&
+                        x.InventoryItemId == receiptLine.InventoryItemId &&
+                        x.MovementType == MovementType.GRN && x.Reference == receipt.GrnNo, token)
+                        ?? throw new InvalidOperationException("The source GRN movement is missing or does not match the receipt line.");
+                    if (sourceGrnMovement.Quantity < line.Quantity ||
+                        Math.Abs(sourceGrnMovement.UnitCost - receiptLine.UnitCost) > 0.000001m)
+                        throw new InvalidOperationException("The source GRN movement quantity or original unit cost does not reconcile to the receipt line.");
                     var movement = await _inventory.IssueAsync(companyId, line.InventoryItemId,
                         receipt.WarehouseId, line.Quantity, header.ReturnDate, MovementType.SupplierReturn,
                         "SR-" + header.ReturnNumber + "-" + line.Id.ToString("N"), ct: token,
