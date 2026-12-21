@@ -114,7 +114,7 @@ export default function InventoryCountsWorkspace({ onPosted }: { onPosted: () =>
       <section className="card xl:col-span-2">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <h2 className="font-semibold">Physical inventory counts</h2>
-          <select className="input max-w-sm" value={selectedId} onChange={e => { setSelectedId(e.target.value); void loadCount(e.target.value).catch(x => setError(extractErrorMessage(x))); }}>
+          <select className="input max-w-sm" value={selectedId} onChange={e => { setSelectedId(e.target.value); setNewLine({ inventoryItemId: "", lot: "", serial: "", expiry: "" }); void loadCount(e.target.value).catch(x => setError(extractErrorMessage(x))); }}>
             <option value="">Select count</option>
             {counts.map(x => <option key={x.id} value={x.id}>{x.countNumber} · {x.status}</option>)}
           </select>
