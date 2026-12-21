@@ -341,6 +341,27 @@ namespace ApexERP.Application.Services
             var purchaseOrderLineAmount = po.Lines.Sum(x => x.LineTotal);
             if (Math.Abs(po.Total - purchaseOrderLineAmount) > tolerance)
                 exceptions.Add("Purchase-order header total does not equal its line total.");
+            foreach (var line in po.Lines)
+            {
+                if (line.QuantityOrdered <= 0m || line.UnitCost < 0m ||
+                    Math.Abs(line.LineTotal - line.QuantityOrdered * line.UnitCost) > tolerance)
+                    exceptions.Add($"Purchase-order line {line.Id} has invalid quantity, unit cost or extended line value.");
+                if (line.QuantityReceived < 0m || line.QuantityReceived - line.QuantityOrdered > tolerance)
+                    exceptions.Add($"Purchase-order line {line.Id} has a received quantity outside its ordered quantity.");
+                var receiptQuantity = receipts.SelectMany(x => x.Lines)
+                    .Where(x => x.PurchaseOrderLineId == line.Id).Sum(x => x.QuantityReceived);
+                if (Math.Abs(receiptQuantity - line.QuantityReceived) > tolerance)
+                    exceptions.Add($"Purchase-order line {line.Id} received quantity does not reconcile to its goods-receipt lines.");
+            }
+            var expectedPoStatus = po.Lines.All(x => x.QuantityReceived >= x.QuantityOrdered)
+                ? PurchaseOrderStatus.Fulfilled
+                : po.Lines.Any(x => x.QuantityReceived > 0m)
+                    ? PurchaseOrderStatus.Partial
+                    : po.Status is PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial
+                        ? PurchaseOrderStatus.Approved : po.Status;
+            if (po.Status is PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial or PurchaseOrderStatus.Fulfilled &&
+                po.Status != expectedPoStatus)
+                exceptions.Add("Purchase-order lifecycle status does not reconcile to cumulative goods-receipt quantities.");
 
             var goodsReceivedAmount = receipts.SelectMany(x => x.Lines)
                 .Sum(x => x.QuantityReceived * x.UnitCost);
@@ -349,6 +370,18 @@ namespace ApexERP.Application.Services
             {
                 var receiptMovements = movements.Where(x => x.Reference == receipt.GrnNo).ToList();
                 var receiptValue = receipt.Lines.Sum(x => x.QuantityReceived * x.UnitCost);
+                var expectedReceiptByItem = receipt.Lines.GroupBy(x => x.InventoryItemId)
+                    .ToDictionary(x => x.Key, x => x.Sum(line => line.QuantityReceived));
+                var actualReceiptByItem = receiptMovements.GroupBy(x => x.InventoryItemId)
+                    .ToDictionary(x => x.Key, x => x.Sum(movement => movement.Quantity));
+                foreach (var expected in expectedReceiptByItem)
+                {
+                    var actual = actualReceiptByItem.GetValueOrDefault(expected.Key);
+                    if (Math.Abs(expected.Value - actual) > tolerance)
+                        exceptions.Add($"GRN {receipt.GrnNo} item {expected.Key} quantity does not reconcile to its inventory movements.");
+                }
+                foreach (var unexpected in actualReceiptByItem.Keys.Except(expectedReceiptByItem.Keys))
+                    exceptions.Add($"GRN {receipt.GrnNo} has an inventory movement for item {unexpected} that is absent from its receipt lines.");
                 var postedMovementValue = 0m;
                 foreach (var movement in receiptMovements)
                 {
@@ -393,6 +426,19 @@ namespace ApexERP.Application.Services
             var postedInventoryInvoiceAmount = postedInvoices.Sum(x =>
                 x.Lines.Where(line => line.InventoryItemId.HasValue)
                     .Sum(line => line.LineSubtotal * x.ExchangeRate));
+            var receivedQuantityByItem = receipts.SelectMany(x => x.Lines)
+                .GroupBy(x => x.InventoryItemId)
+                .ToDictionary(x => x.Key, x => x.Sum(line => line.QuantityReceived));
+            var invoicedQuantityByItem = postedInvoices.SelectMany(x => x.Lines)
+                .Where(line => line.InventoryItemId.HasValue)
+                .GroupBy(line => line.InventoryItemId!.Value)
+                .ToDictionary(x => x.Key, x => x.Sum(line => line.Quantity));
+            foreach (var invoiced in invoicedQuantityByItem)
+            {
+                var received = receivedQuantityByItem.GetValueOrDefault(invoiced.Key);
+                if (invoiced.Value - received > tolerance)
+                    exceptions.Add($"Posted AP invoice quantity for inventory item {invoiced.Key} exceeds the cumulative goods-received quantity.");
+            }
             if (goodsReceivedAmount > tolerance &&
                 postedInventoryInvoiceAmount > goodsReceivedAmount + tolerance)
                 exceptions.Add("Posted inventory AP invoice value exceeds the goods-received value for this purchase order.");
