@@ -612,8 +612,108 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Company not found.");
                 if (string.IsNullOrWhiteSpace(company.FunctionalCurrency))
                     throw new InvalidOperationException("Company functional currency is required for manufacturing cost absorption.");
-                var totalCost = wo.TotalMaterialCost + labourCost + overheadCost;
-                var unitCost = Math.Round(totalCost / qtyProduced, 6);
+                decimal unitCost;
+                if (wo.RequiresRouting)
+                {
+                    var operations = await _db.WorkOrderRoutingOperations.Where(x =>
+                        x.CompanyId == companyId && x.WorkOrderId == wo.Id).OrderBy(x => x.Sequence).ToListAsync(token);
+                    if (operations.Count == 0 || operations.Any(x => x.Status != "Completed"))
+                        throw new InvalidOperationException("A routed work order cannot complete until every operation is completed.");
+                    var routedLabour = operations.Sum(x => x.LabourCost);
+                    var routedOverhead = operations.Sum(x => x.OverheadCost);
+                    if (Math.Abs(routedLabour - labourCost) > 0.01m || Math.Abs(routedOverhead - overheadCost) > 0.01m)
+                        throw new InvalidOperationException("Completion labour and overhead must reconcile to completed routing operations.");
+
+                    var inspection = await _db.ManufacturingInspections.Where(x =>
+                        x.CompanyId == companyId && x.WorkOrderId == wo.Id && x.InspectionType == "Final")
+                        .OrderByDescending(x => x.InspectionDate).FirstOrDefaultAsync(token)
+                        ?? throw new InvalidOperationException("A final inspection is required before routed production can complete.");
+                    var scrapRecords = await _db.ManufacturingScrapRecords.Where(x =>
+                        x.CompanyId == companyId && x.WorkOrderId == wo.Id).ToListAsync(token);
+                    var postedScrap = scrapRecords.Where(x => x.Status == "Posted").ToList();
+                    var scrapQuantity = postedScrap.Sum(x => x.Quantity);
+                    var scrapCost = postedScrap.Sum(x => x.ScrapCost);
+                    if (scrapRecords.Any(x => x.Status != "Posted") ||
+                        Math.Abs(inspection.InspectedQuantity - wo.QtyToProduce) > 0.000001m ||
+                        Math.Abs(inspection.AcceptedQuantity - qtyProduced) > 0.000001m ||
+                        Math.Abs(inspection.RejectedQuantity - scrapQuantity) > 0.000001m ||
+                        inspection.ReworkQuantity != 0m ||
+                        Math.Abs(qtyProduced + scrapQuantity - wo.QtyToProduce) > 0.000001m ||
+                        Math.Abs(scrapCost - wo.TotalScrapCost) > 0.01m)
+                        throw new InvalidOperationException("Final inspection, accepted output and posted scrap must reconcile to the released production quantity.");
+
+                    var reworkRecords = await _db.ManufacturingReworkRecords.Where(x =>
+                        x.CompanyId == companyId && x.WorkOrderId == wo.Id).ToListAsync(token);
+                    if (reworkRecords.Any(x => x.Status != "Posted") ||
+                        Math.Abs(reworkRecords.Sum(x => x.ReworkCost) - wo.TotalReworkCost) > 0.01m)
+                        throw new InvalidOperationException("All rework must be approved and posted before work-order completion.");
+
+                    var standardMaterialPlan = await CalculateStandardUnitCostAsync(companyId, bom.Id, token) * wo.QtyToProduce;
+                    var centreIds = operations.Select(x => x.WorkCentreId).Distinct().ToList();
+                    var centres = await _db.ManufacturingWorkCentres.Where(x =>
+                        x.CompanyId == companyId && centreIds.Contains(x.Id)).ToListAsync(token);
+                    var standardLabourPlan = operations.Sum(x => (x.PlannedSetupHours + x.PlannedRunHours) *
+                        centres.Single(c => c.Id == x.WorkCentreId).LabourRatePerHour);
+                    var standardOverheadPlan = operations.Sum(x => (x.PlannedSetupHours + x.PlannedRunHours) *
+                        centres.Single(c => c.Id == x.WorkCentreId).OverheadRatePerHour);
+                    var acceptedRatio = qtyProduced / wo.QtyToProduce;
+                    var standardMaterial = Math.Round(standardMaterialPlan * acceptedRatio, 6);
+                    var standardLabour = Math.Round(standardLabourPlan * acceptedRatio, 6);
+                    var standardOverhead = Math.Round(standardOverheadPlan * acceptedRatio, 6);
+                    var standardFinishedGoodsCost = Math.Round(standardMaterial + standardLabour + standardOverhead, 6);
+                    var actualWipCost = wo.TotalMaterialCost + labourCost + overheadCost + wo.TotalReworkCost;
+                    var variance = Math.Round(actualWipCost - scrapCost - standardFinishedGoodsCost, 6);
+                    Guid? varianceJournalId = null;
+                    if (Math.Abs(variance) > 0.000001m)
+                    {
+                        var wipAccountId = await ResolveConfiguredAccountAsync(companyId,
+                            "inventory.accounting.wipAccountId", GlAccountType.Asset, "work-in-progress asset", token);
+                        var varianceAccountId = await ResolveConfiguredAccountAsync(companyId,
+                            "manufacturing.accounting.productionVarianceAccountId", GlAccountType.Expense,
+                            "manufacturing production variance", token);
+                        var varianceLines = new List<GlLineRequest>();
+                        if (variance > 0m)
+                        {
+                            varianceLines.Add(new GlLineRequest(varianceAccountId, variance, 0m, company.FunctionalCurrency,
+                                1m, wo.CostCentreId, "Recognise unfavourable production variance",
+                                ProjectId: wo.ProjectId, GrantId: completionGrantId));
+                            varianceLines.Add(new GlLineRequest(wipAccountId, 0m, variance, company.FunctionalCurrency,
+                                1m, wo.CostCentreId, "Clear unfavourable production variance from WIP",
+                                ProjectId: wo.ProjectId, GrantId: completionGrantId));
+                        }
+                        else
+                        {
+                            varianceLines.Add(new GlLineRequest(wipAccountId, Math.Abs(variance), 0m, company.FunctionalCurrency,
+                                1m, wo.CostCentreId, "Clear favourable production variance from WIP",
+                                ProjectId: wo.ProjectId, GrantId: completionGrantId));
+                            varianceLines.Add(new GlLineRequest(varianceAccountId, 0m, Math.Abs(variance), company.FunctionalCurrency,
+                                1m, wo.CostCentreId, "Recognise favourable production variance",
+                                ProjectId: wo.ProjectId, GrantId: completionGrantId));
+                        }
+                        var varianceJournal = await _gl.PostAsync(companyId, date, JournalSource.Manufacturing,
+                            "Manufacturing production variance: " + wo.WoNo,
+                            "MFG-VARIANCE-" + wo.WoNo, varianceLines, token);
+                        varianceJournalId = varianceJournal.Id;
+                    }
+                    _db.ManufacturingVariances.Add(new ManufacturingVariance
+                    {
+                        CompanyId = companyId, WorkOrderId = wo.Id,
+                        StandardMaterialCost = standardMaterial, ActualMaterialCost = Math.Round(wo.TotalMaterialCost * acceptedRatio, 6),
+                        StandardLabourCost = standardLabour, ActualLabourCost = Math.Round(labourCost * acceptedRatio, 6),
+                        StandardOverheadCost = standardOverhead, ActualOverheadCost = Math.Round(overheadCost * acceptedRatio, 6),
+                        ScrapCost = scrapCost, ReworkCost = wo.TotalReworkCost,
+                        TotalVariance = variance, JournalEntryId = varianceJournalId,
+                        Status = "Posted", PostedAt = DateTime.UtcNow
+                    });
+                    wo.StandardProductionCost = standardFinishedGoodsCost;
+                    wo.ProductionVariance = variance;
+                    unitCost = Math.Round(standardFinishedGoodsCost / qtyProduced, 6);
+                }
+                else
+                {
+                    var totalCost = wo.TotalMaterialCost + labourCost + overheadCost;
+                    unitCost = Math.Round(totalCost / qtyProduced, 6);
+                }
 
                 // Material issues already debit WIP. Capitalise labour and overhead into the same
                 // WIP control before the finished-goods receipt clears WIP. Never accept a cost
