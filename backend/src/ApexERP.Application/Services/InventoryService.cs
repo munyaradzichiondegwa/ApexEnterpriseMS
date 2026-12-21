@@ -711,10 +711,29 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("A positive serial-tracked physical count requires an identified serial number.");
                 if (countedQuantity > 0m && item.RequiresExpiryTracking && !resolvedExpiryDate.HasValue)
                     throw new InvalidOperationException("A positive expiry-tracked physical count requires an expiry date.");
+                if (!item.RequiresSerialTracking && !string.IsNullOrWhiteSpace(resolvedSerialNumber))
+                    throw new InvalidOperationException("A serial number cannot be recorded for an item that is not serial-tracked.");
+                if (!item.RequiresLotTracking && !item.RequiresExpiryTracking &&
+                    !string.IsNullOrWhiteSpace(resolvedLotNumber))
+                    throw new InvalidOperationException("A lot number cannot be recorded for an item that is not lot- or expiry-tracked.");
                 if (item.RequiresSerialTracking && countedQuantity > 0m && existingLot == null &&
                     await _db.InventoryLotBalances.AnyAsync(x => x.CompanyId == companyId &&
                         x.InventoryItemId == item.Id && x.SerialNumber == resolvedSerialNumber, token))
                     throw new InvalidOperationException("The counted serial number already exists in this company's inventory traceability ledger.");
+                if (existingLot == null && countedQuantity > 0m &&
+                    (item.RequiresLotTracking || item.RequiresExpiryTracking) &&
+                    !string.IsNullOrWhiteSpace(resolvedLotNumber))
+                {
+                    var matchingLotBalances = await _db.InventoryLotBalances.Where(x =>
+                        x.CompanyId == companyId && x.InventoryItemId == item.Id &&
+                        x.LotNumber == resolvedLotNumber &&
+                        (resolvedSerialNumber == null || x.SerialNumber == resolvedSerialNumber)).ToListAsync(token);
+                    if (matchingLotBalances.Any(x => x.WarehouseId == count.WarehouseId))
+                        throw new InvalidOperationException("The counted lot already exists in this warehouse; use its existing count line.");
+                    if (resolvedExpiryDate.HasValue &&
+                        matchingLotBalances.Any(x => x.ExpiryDate?.Date != resolvedExpiryDate))
+                        throw new InvalidOperationException("The counted expiry date conflicts with the existing identity of this lot.");
+                }
 
                 line.CountedQuantity = countedQuantity;
                 line.CountedBy = recordedBy;
