@@ -977,6 +977,8 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.WorkOrderId == workOrderId).ToListAsync(ct);
                 if (operations.Count == 0 || operations.Any(x => x.Status != "Completed"))
                     exceptions.Add("The completed routed work order has incomplete routing operations.");
+                if (Math.Abs(finishedGoodsReceived - workOrder.StandardProductionCost) > 0.000001m)
+                    exceptions.Add("Finished-goods receipt value does not reconcile to the standard production cost after variance posting.");
                 var finalInspection = await _db.ManufacturingInspections.Where(x =>
                     x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.InspectionType == "Final")
                     .OrderByDescending(x => x.InspectionDate).FirstOrDefaultAsync(ct);
