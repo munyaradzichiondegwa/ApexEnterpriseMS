@@ -7,6 +7,7 @@ namespace ApexERP.Application.Services
 {
     public record PoLineRequest(Guid InventoryItemId, decimal Quantity, decimal UnitCost);
     public record GrnLineRequest(Guid PurchaseOrderLineId, Guid InventoryItemId, decimal QuantityReceived, decimal UnitCost, string? LotNumber = null, string? SerialNumber = null, DateTime? ExpiryDate = null);
+    public record SupplierReturnLineRequest(Guid GoodsReceiptLineId, decimal Quantity);
 
     /// <summary>PRD Module 11 (Supply Chain & Procurement): PO creation and approval, goods receipt
     /// (which increases inventory via InventoryService and posts a GRN accrual to the GL), feeding
@@ -276,8 +277,6 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
-        public record SupplierReturnLineRequest(Guid GoodsReceiptLineId, decimal Quantity);
-
         public Task<SupplierReturn> CreateSupplierReturnAsync(Guid companyId, Guid goodsReceiptId,
             DateTime returnDate, string reason, IEnumerable<SupplierReturnLineRequest>? requestedLines,
             Guid preparedBy, bool isFullGrnReversal = false, CancellationToken ct = default)
@@ -291,6 +290,7 @@ namespace ApexERP.Application.Services
                     .FirstOrDefaultAsync(x => x.Id == goodsReceiptId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Goods receipt not found in this company.");
                 await _db.AcquireTransactionLockAsync("purchase-order:" + companyId.ToString("N") + ":" + receipt.PurchaseOrderId.ToString("N"), token);
+                await _db.AcquireTransactionLockAsync("supplier-return-number:" + companyId.ToString("N") + ":" + returnDate.ToString("yyyyMMdd"), token);
                 var po = await _db.PurchaseOrders.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.Id == receipt.PurchaseOrderId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The goods receipt purchase order was not found in this company.");
