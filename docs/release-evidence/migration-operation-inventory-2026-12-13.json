@@ -1781,7 +1781,7 @@
       "migrationId": "20261221100000_AddInventoryCountAndTraceability",
       "className": "AddInventoryCountAndTraceability",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221100000_AddInventoryCountAndTraceability.cs",
-      "sourceSha": "ce7cf70822d63ed8ba103727d41b08191c0f54a7",
+      "sourceSha": "da380aa114e0bcb372dfacb670c75b2717416b8f",
       "operations": {
         "AddColumn": 2,
         "CreateTable": 3,
