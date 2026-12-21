@@ -95,8 +95,11 @@ namespace ApexERP.Application.Services
                 if (userId == Guid.Empty)
                     throw new InvalidOperationException("An authenticated posting user is required.");
                 var assessment = await Load(companyId, id, token);
-                if (assessment.Status != "Approved")
-                    throw new InvalidOperationException("Only approved assessments can be posted.");
+                if (assessment.Status != "Approved" || !assessment.ApprovedBy.HasValue)
+                    throw new InvalidOperationException("Only independently approved impairment assessments can be posted.");
+                if (assessment.CreatedBy == assessment.ApprovedBy ||
+                    userId == assessment.CreatedBy || userId == assessment.ApprovedBy)
+                    throw new InvalidOperationException("The impairment preparer, approver and posting user must be independent.");
                 await Db.AcquireTransactionLockAsync(
                     $"fixed-assets:asset:{companyId:N}:{assessment.FixedAssetId:N}", token);
 
