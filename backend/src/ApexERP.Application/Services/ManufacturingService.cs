@@ -350,6 +350,24 @@ namespace ApexERP.Application.Services
                 var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
                     x.Id == scrap.WorkOrderId && x.CompanyId == companyId && x.Status == WorkOrderStatus.InProgress, token)
                     ?? throw new InvalidOperationException("Scrap can only be posted while its work order is in progress.");
+                Guid? projectGrantId = null;
+                if (wo.ProjectId.HasValue)
+                {
+                    projectGrantId = await _db.Projects.Where(x =>
+                        x.Id == wo.ProjectId.Value && x.CompanyId == companyId).Select(x => x.GrantId).FirstOrDefaultAsync(token);
+                    if (projectGrantId.HasValue && !await _db.Grants.AnyAsync(x =>
+                        x.Id == projectGrantId.Value && x.CompanyId == companyId && x.Status == GrantStatus.Active, token))
+                        throw new InvalidOperationException("The work-order project grant is no longer active.");
+                }
+                Guid? projectGrantId = null;
+                if (wo.ProjectId.HasValue)
+                {
+                    projectGrantId = await _db.Projects.Where(x =>
+                        x.Id == wo.ProjectId.Value && x.CompanyId == companyId).Select(x => x.GrantId).FirstOrDefaultAsync(token);
+                    if (projectGrantId.HasValue && !await _db.Grants.AnyAsync(x =>
+                        x.Id == projectGrantId.Value && x.CompanyId == companyId && x.Status == GrantStatus.Active, token))
+                        throw new InvalidOperationException("The work-order project grant is no longer active.");
+                }
                 var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
                     ?? throw new InvalidOperationException("Company not found.");
                 var wip = await ResolveConfiguredAccountAsync(companyId, "inventory.accounting.wipAccountId",
@@ -361,7 +379,7 @@ namespace ApexERP.Application.Services
                     new[]
                     {
                         new GlLineRequest(scrapExpense, scrap.ScrapCost, 0m, company.FunctionalCurrency, 1m,
-                            wo.CostCentreId, "Recognise production scrap", ProjectId: wo.ProjectId),
+                            wo.CostCentreId, "Recognise production scrap", ProjectId: wo.ProjectId, GrantId: projectGrantId),
                         new GlLineRequest(wip, 0m, scrap.ScrapCost, company.FunctionalCurrency, 1m,
                             wo.CostCentreId, "Remove scrapped production cost from WIP", ProjectId: wo.ProjectId)
                     }, token);
