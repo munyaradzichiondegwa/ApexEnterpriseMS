@@ -241,6 +241,14 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Work order not found.");
                 if (wo.Status != WorkOrderStatus.InProgress || !wo.RequiresRouting)
                     throw new InvalidOperationException("Scrap can only be recorded against an in-progress routed work order.");
+                var route = await _db.WorkOrderRoutingOperations.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == workOrderId).ToListAsync(token);
+                if (route.Count == 0 || route.Any(x => x.Status != "Completed"))
+                    throw new InvalidOperationException("Scrap can only be prepared after every routed operation is complete.");
+                if (await _db.ManufacturingReworkRecords.AnyAsync(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
+                    (x.Status == "Draft" || x.Status == "Approved"), token))
+                    throw new InvalidOperationException("Complete and post all approved rework before valuing final production scrap.");
                 var inspection = await _db.ManufacturingInspections.Where(x =>
                     x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.InspectionType == "Final")
                     .OrderByDescending(x => x.InspectionDate).FirstOrDefaultAsync(token)
