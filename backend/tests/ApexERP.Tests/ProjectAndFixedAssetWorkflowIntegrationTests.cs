@@ -868,8 +868,9 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         Assert.Equal(40m, asset.CurrentNbv);
         Assert.Equal(60m, asset.AccumulatedDepreciation);
         Assert.Equal(0m, asset.CumulativeRevaluationSurplus);
+        var impairmentReference = $"IMP-{assessmentId.ToString("N")[..8]}";
         var journal = await verify.JournalEntries.Include(x => x.Lines)
-            .SingleAsync(x => x.Id == assessmentId || x.Reference == $"IMP-{assessmentId.ToString("N")[..8]}");
+            .SingleAsync(x => x.Reference == impairmentReference);
         Assert.Equal(30m, journal.Lines.Where(x => x.GlAccountId == surplusAccountId).Sum(x => x.Debit));
         Assert.Equal(30m, journal.Lines.Where(x => x.GlAccountId == expenseAccountId).Sum(x => x.Debit));
         Assert.Equal(60m, journal.Lines.Where(x => x.GlAccountId == accumulatedAccountId).Sum(x => x.Credit));
