@@ -1153,6 +1153,7 @@ namespace ApexERP.Application.Services
             return _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireTransactionLockAsync($"project-closeout:{companyId:N}:{projectId:N}", token);
+                await _db.AcquireTransactionLockAsync($"project-closeout:{companyId:N}:{projectId:N}", token);
                 await _db.AcquireTransactionLockAsync($"project:task-dependency-graph:{companyId:N}:{projectId:N}", token);
                 var project = await _db.Projects.FirstOrDefaultAsync(x =>
                     x.Id == projectId && x.CompanyId == companyId, token)
@@ -1233,6 +1234,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireTransactionLockAsync($"project-closeout:{companyId:N}:{projectId:N}", token);
                 if (taskId.HasValue)
                     await _db.AcquireTransactionLockAsync($"project:task-hours:{companyId:N}:{taskId.Value:N}", token);
                 if (!await _db.Employees.AnyAsync(e => e.Id == employeeId && e.CompanyId == companyId && e.IsActive, token))
@@ -1284,10 +1286,12 @@ namespace ApexERP.Application.Services
         {
             return _db.InTransactionAsync(async token =>
             {
-                await _db.AcquireTransactionLockAsync($"project:timesheet:{companyId:N}:{timesheetId:N}", token);
                 var ts = await _db.Timesheets.FirstOrDefaultAsync(
                     t => t.Id == timesheetId && t.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Timesheet not found.");
+                await _db.AcquireTransactionLockAsync($"project-closeout:{companyId:N}:{ts.ProjectId:N}", token);
+                await _db.AcquireTransactionLockAsync($"project:timesheet:{companyId:N}:{timesheetId:N}", token);
+                await _db.Entry(ts).ReloadAsync(token);
                 if (ts.IsApproved)
                     throw new InvalidOperationException("The timesheet has already been approved.");
                 if (ts.CreatedBy.HasValue && ts.CreatedBy.Value == approvedBy)
