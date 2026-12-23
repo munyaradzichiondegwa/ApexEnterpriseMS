@@ -218,8 +218,12 @@ public sealed class ManufacturingExecutionIntegrationTests
                 service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
                     "InProcess", 1m, 0m, 0m, 1m, date, inProcessInspector, "QC-INPROCESS-TOO-EARLY"));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                service.CompleteOperationAsync(companyId, operation.Id, 1.1m, date, operationCompleter));
-            await service.CompleteOperationAsync(companyId, operation.Id, 1m, date, operationCompleter);
+                service.CompleteOperationAsync(companyId, operation.Id, 1.1m, 1m, date, operationCompleter));
+            await service.CompleteOperationAsync(companyId, operation.Id, 1m, 1m, date, operationCompleter);
+            Assert.Equal(1m, operation.ActualOutputQuantity);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
+                    "InProcess", 1.1m, 0m, 0m, 1.1m, date, inProcessInspector, "QC-INPROCESS-OVEROUTPUT"));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
                     "InProcess", 1m, 0m, 0m, 1m, date, operationCompleter, "QC-INPROCESS-SELF"));
