@@ -166,6 +166,16 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         Assert.Equal(720m, journal.Lines.Sum(x => x.Debit));
         Assert.Equal(2, await verify.FixedAssetComponentAllocations.CountAsync(x => x.BatchId == batchId));
 
+        var impairmentAudit = new AuditService(verify);
+        var impairmentGl = new GlPostingService(verify, impairmentAudit, new JournalControlOptions());
+        var impairmentGovernance = new GovernanceService(verify, impairmentAudit, new SettingsService(verify));
+        var impairmentService = new ImpairmentService(verify, impairmentGl, impairmentGovernance, impairmentAudit);
+        var backdatedImpairment = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            impairmentService.AssessAsync(companyId, parentId, new DateTime(2026, 12, 14),
+                400m, null, 400m, 10m, "Market decline", "Independent valuation",
+                expenseAccountId, Guid.NewGuid()));
+        Assert.Contains("component-allocation event", backdatedImpairment.Message);
+
         var depreciationService = new FixedAssetService(verify,
             new GlPostingService(verify, new AuditService(verify), new JournalControlOptions()));
         var depreciation = await depreciationService.RunMonthlyDepreciationAsync(companyId,
