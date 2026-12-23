@@ -230,6 +230,16 @@ namespace ApexERP.Application.Services
                 var invoice = await _db.ApInvoices.Include(i => i.Lines)
                     .FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Invoice not found.");
+
+                // Posting and match override share these locks. Reload after waiting so a
+                // concurrent reviewer cannot post from a stale invoice or PO-line snapshot.
+                await _db.AcquireTransactionLockAsync($"ap-match:invoice:{companyId:N}:{invoiceId:N}", token);
+                if (invoice.PurchaseOrderId.HasValue)
+                    await _db.AcquireTransactionLockAsync(
+                        $"ap-match:po:{companyId:N}:{invoice.PurchaseOrderId.Value:N}", token);
+                await _db.Entry(invoice).ReloadAsync(token);
+                _db.Entry(invoice).Collection(x => x.Lines).IsLoaded = false;
+                await _db.Entry(invoice).Collection(x => x.Lines).LoadAsync(token);
                 if (invoice.Status != InvoiceStatus.Draft)
                     throw new InvalidOperationException("Only draft invoices can be posted.");
                 var approvedVatMappings = new List<TaxAccountMapping>();
@@ -295,10 +305,14 @@ namespace ApexERP.Application.Services
                 if (_match != null && invoice.PurchaseOrderId != null)
                 {
                     var result = await _match.EvaluateAndStoreAsync(companyId, invoice, token);
-                    if (result.Outcome == ApexERP.Domain.Controls.MatchOutcome.Discrepancy && invoice.MatchStatus != "Overridden")
+                    if (result.Outcome == ApexERP.Domain.Controls.MatchOutcome.Discrepancy &&
+                        invoice.MatchStatus == "Discrepancy")
                     {
+                        // Commit the review result while leaving the invoice Draft and creating
+                        // no journal. Throwing here would roll back the very discrepancy record
+                        // that the AP team needs to investigate and authorise.
                         await _db.SaveChangesAsync(token);
-                        throw new InvalidOperationException("Three-way match failed: " + string.Join("; ", result.Issues.Select(i => i.Message)));
+                        return invoice;
                     }
                 }
 
