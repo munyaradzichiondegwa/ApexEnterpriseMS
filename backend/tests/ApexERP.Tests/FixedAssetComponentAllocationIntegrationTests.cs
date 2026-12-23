@@ -119,9 +119,26 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                 service.PostComponentCostAllocationAsync(companyId, batchId, posterId));
             ctx.AssetRevaluations.Remove(laterRevaluation);
             await ctx.SaveChangesAsync();
-            var posted = await service.PostComponentCostAllocationAsync(companyId, batchId, posterId);
-            Assert.All(posted, x => Assert.Equal("Posted", x.Status));
-            Assert.All(posted, x => Assert.Equal(posterId, x.PostedBy));
+            async Task<bool> TryPostAsync(Guid postingUserId)
+            {
+                await using var postingContext = db.NewContext(companyId);
+                var postingService = new FixedAssetService(postingContext,
+                    new GlPostingService(postingContext, new AuditService(postingContext), new JournalControlOptions()));
+                try
+                {
+                    await postingService.PostComponentCostAllocationAsync(companyId, batchId, postingUserId);
+                    return true;
+                }
+                catch (InvalidOperationException)
+                {
+                    return false;
+                }
+            }
+
+            // Independent contexts contend for the same draft batch. Exactly one may post it.
+            var concurrentPosts = await Task.WhenAll(Enumerable.Range(0, 8)
+                .Select(_ => TryPostAsync(Guid.NewGuid())));
+            Assert.Single(concurrentPosts.Where(x => x));
         }
 
         await using var verify = db.NewContext(companyId);
