@@ -133,7 +133,7 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
         acceptedQuantity: Number(inspectionForm.acceptedQuantity),
         rejectedQuantity: Number(inspectionForm.rejectedQuantity),
         reworkQuantity: Number(inspectionForm.reworkQuantity),
-        evidenceReference: inspectionForm.evidenceReference || null
+        evidenceReference: inspectionForm.evidenceReference.trim()
       });
     }, "Inspection evidence recorded.");
   }
@@ -234,7 +234,7 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
           <div><label className="label">Rejected qty</label><input className="input" type="number" min="0" step="0.000001" value={inspectionForm.rejectedQuantity} onChange={e => setInspectionForm(v => ({ ...v, rejectedQuantity: Number(e.target.value) }))} /></div>
           <div><label className="label">Rework qty</label><input className="input" type="number" min="0" step="0.000001" value={inspectionForm.reworkQuantity} onChange={e => setInspectionForm(v => ({ ...v, reworkQuantity: Number(e.target.value) }))} /></div>
         </div>
-        <div><label className="label">Evidence reference</label><input className="input" value={inspectionForm.evidenceReference} onChange={e => setInspectionForm(v => ({ ...v, evidenceReference: e.target.value }))} /></div>
+        <div><label className="label">Evidence reference (required)</label><input className="input" required minLength={3} value={inspectionForm.evidenceReference} onChange={e => setInspectionForm(v => ({ ...v, evidenceReference: e.target.value }))} placeholder="Inspection certificate, test report or QA record ID" /></div>
         <button className="btn-primary w-full" disabled={busy || !selectedOrderId || selectedOrder?.status !== "InProgress"}>Record inspection</button>
         <div className="border-t pt-3 space-y-2">
           {inspections.map(x => <div key={x.id} className="rounded border p-2 text-sm"><div className="font-medium">{x.inspectionType} · {x.result}</div><div className="text-xs text-slate-500">Inspected {fmt(x.inspectedQuantity)} · accepted {fmt(x.acceptedQuantity)} · rejected {fmt(x.rejectedQuantity)} · rework {fmt(x.reworkQuantity)}</div></div>)}
