@@ -16,6 +16,7 @@ namespace ApexERP.API.Controllers
     public record ScheduleRoutingOperationRequest(int Sequence, Guid WorkCentreId, string OperationName,
         decimal PlannedSetupHours, decimal PlannedRunHours, DateTime ScheduledStart, DateTime ScheduledEnd);
     public record StartRoutingOperationRequest(DateTime ActualStart);
+    public record RescheduleRoutingOperationRequest(DateTime ScheduledStart, DateTime ScheduledEnd);
     public record CompleteRoutingOperationRequest(decimal ActualHours, DateTime ActualEnd);
     public record RecordManufacturingInspectionRequest(Guid? OperationId, string InspectionType,
         decimal InspectedQuantity, decimal AcceptedQuantity, decimal RejectedQuantity, decimal ReworkQuantity,
@@ -279,6 +280,25 @@ namespace ApexERP.API.Controllers
                     nameof(WorkOrderRoutingOperation), operation.Id, before: null,
                     after: new { operation.WorkOrderId, operation.Sequence, operation.WorkCentreId,
                         operation.PlannedSetupHours, operation.PlannedRunHours, operation.Status });
+                await _db.SaveChangesAsync(ct);
+                return Ok(operation);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPut("routing-operations/{operationId:guid}/schedule")]
+        public async Task<IActionResult> RescheduleOperation(Guid operationId,
+            RescheduleRoutingOperationRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var operation = await _mfg.RescheduleOperationAsync(CompanyId, operationId,
+                    request.ScheduledStart, request.ScheduledEnd, ct);
+                _audit.Record(CompanyId, UserId, "Manufacturing.OperationRescheduled", "Manufacturing",
+                    nameof(WorkOrderRoutingOperation), operation.Id,
+                    before: null,
+                    after: new { operation.WorkOrderId, operation.Sequence, operation.ScheduledStart,
+                        operation.ScheduledEnd, operation.Status });
                 await _db.SaveChangesAsync(ct);
                 return Ok(operation);
             }
