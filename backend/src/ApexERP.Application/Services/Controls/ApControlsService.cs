@@ -185,14 +185,32 @@ namespace ApexERP.Application.Services
                     await _db.AcquireTransactionLockAsync(
                         $"purchase-order:{companyId:N}:{target.PurchaseOrderId.Value:N}", token);
 
-                var inv = await _db.ApInvoices.FirstOrDefaultAsync(i =>
+                var inv = await _db.ApInvoices.Include(i => i.Lines).FirstOrDefaultAsync(i =>
                     i.Id == invoiceId && i.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Invoice not found.");
                 await _db.Entry(inv).ReloadAsync(token);
+                _db.Entry(inv).Collection(x => x.Lines).IsLoaded = false;
+                await _db.Entry(inv).Collection(x => x.Lines).LoadAsync(token);
                 if (inv.Status != InvoiceStatus.Draft)
                     throw new InvalidOperationException("A matching discrepancy can only be overridden before invoice posting.");
                 if (inv.MatchStatus != "Discrepancy")
                     throw new InvalidOperationException("Only invoices with a current discrepancy can be overridden.");
+
+                var currentMatch = await EvaluateAsync(companyId, inv, token);
+                var currentNotes = currentMatch.Issues.Count == 0
+                    ? null
+                    : string.Join(" | ", currentMatch.Issues.Select(x => x.Message));
+                if (currentMatch.Outcome != MatchOutcome.Discrepancy ||
+                    !string.Equals(inv.MatchNotes, currentNotes, StringComparison.Ordinal))
+                {
+                    inv.MatchStatus = currentMatch.Outcome == MatchOutcome.Discrepancy
+                        ? "Discrepancy"
+                        : currentMatch.Outcome == MatchOutcome.WithinTolerance ? "WithinTolerance" : "Matched";
+                    inv.MatchNotes = currentNotes;
+                    inv.MatchOverriddenBy = null;
+                    await _db.SaveChangesAsync(token);
+                    return inv; // the evidence changed; require a fresh review before override
+                }
 
                 var decision = await _gov.CheckApprovalAuthorityAsync(
                     companyId, approver, "MatchOverride", inv.Total, inv.CreatedBy, token);
