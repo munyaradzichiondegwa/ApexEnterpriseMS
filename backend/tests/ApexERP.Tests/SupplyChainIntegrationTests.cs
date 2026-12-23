@@ -555,7 +555,7 @@ public sealed class SupplyChainIntegrationTests
         });
         seed.Suppliers.Add(new Supplier
         {
-            Id = vendorId, CompanyId = companyId, TenantId = tenantId,
+            Id = vendorId, CompanyId = companyId,
             Code = "S-GRN", Name = "GRN Supplier", Currency = "USD", IsActive = true
         });
         seed.GlAccounts.AddRange(
