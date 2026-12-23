@@ -120,6 +120,8 @@ namespace ApexERP.Application.Services
                     CompanyId = companyId, WorkOrderId = workOrderId, Sequence = sequence,
                     WorkCentreId = workCentreId, OperationName = operationName.Trim(),
                     PlannedSetupHours = plannedSetupHours, PlannedRunHours = plannedRunHours,
+                    StandardLabourRatePerHour = centre.LabourRatePerHour,
+                    StandardOverheadRatePerHour = centre.OverheadRatePerHour,
                     ScheduledStart = scheduledStart, ScheduledEnd = scheduledEnd, Status = "Planned"
                 };
                 _db.WorkOrderRoutingOperations.Add(operation);
@@ -605,19 +607,18 @@ namespace ApexERP.Application.Services
             if (bom.Lines.Any(l => l.ComponentItemId == bom.FinishedItemId))
                 throw new InvalidOperationException("A BOM cannot consume its own finished item.");
             var componentIds = bom.Lines.Select(l => l.ComponentItemId).Distinct().ToList();
-            var components = await _db.InventoryItems
-                .Where(i => i.CompanyId == companyId && i.IsActive && componentIds.Contains(i.Id))
-                .ToDictionaryAsync(i => i.Id, ct);
-
-            if (components.Count != componentIds.Count)
+            var activeComponentCount = await _db.InventoryItems.CountAsync(
+                i => i.CompanyId == companyId && i.IsActive && componentIds.Contains(i.Id), ct);
+            if (activeComponentCount != componentIds.Count)
                 throw new InvalidOperationException("Every BOM component must be an active inventory item in this company.");
+            if (bom.Lines.Any(l => l.StandardUnitCost <= 0m))
+                throw new InvalidOperationException("The BOM has no frozen positive material standard cost. Activate or re-cost the BOM before calculating standard production cost.");
 
             decimal totalBatchCost = 0m;
             foreach (var line in bom.Lines)
             {
-                var component = components[line.ComponentItemId];
                 var quantityIncludingScrap = line.QtyPerUnit * (1m + line.ScrapFactor);
-                totalBatchCost += quantityIncludingScrap * component.AverageCost;
+                totalBatchCost += quantityIncludingScrap * line.StandardUnitCost;
             }
 
             return Math.Round(totalBatchCost / bom.StandardBatchQty, 6);
@@ -827,10 +828,12 @@ namespace ApexERP.Application.Services
                     var centreIds = operations.Select(x => x.WorkCentreId).Distinct().ToList();
                     var centres = await _db.ManufacturingWorkCentres.Where(x =>
                         x.CompanyId == companyId && centreIds.Contains(x.Id)).ToListAsync(token);
+                    // Standard conversion cost is frozen on each routing operation at schedule
+                    // approval; later work-centre rate changes affect future routings, not this standard.
                     var standardLabourPlan = operations.Sum(x => (x.PlannedSetupHours + x.PlannedRunHours) *
-                        centres.Single(c => c.Id == x.WorkCentreId).LabourRatePerHour);
+                        x.StandardLabourRatePerHour);
                     var standardOverheadPlan = operations.Sum(x => (x.PlannedSetupHours + x.PlannedRunHours) *
-                        centres.Single(c => c.Id == x.WorkCentreId).OverheadRatePerHour);
+                        x.StandardOverheadRatePerHour);
                     var acceptedRatio = qtyProduced / wo.QtyToProduce;
                     var standardMaterial = Math.Round(standardMaterialPlan * acceptedRatio, 6);
                     var standardLabour = Math.Round(standardLabourPlan * acceptedRatio, 6);
