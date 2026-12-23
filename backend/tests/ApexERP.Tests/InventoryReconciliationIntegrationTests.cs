@@ -111,4 +111,85 @@ public sealed class InventoryReconciliationIntegrationTests
         Assert.Equal("Unreconciled", result.Status);
         Assert.Contains("valuation exceptions", result.Explanation, StringComparison.OrdinalIgnoreCase);
     }
+
+    [PostgresFact]
+    public async Task Inventory_reconciliation_detects_warehouse_lot_balance_divergence_even_when_total_value_matches_GL()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var offsetAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var warehouseOneId = Guid.NewGuid();
+        var warehouseTwoId = Guid.NewGuid();
+        var movementOneId = Guid.NewGuid();
+        var movementTwoId = Guid.NewGuid();
+        var today = DateTime.UtcNow.Date;
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Inventory location reconciliation tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Inventory location reconciliation company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, TenantId = tenantId,
+                Year = today.Year, PeriodNo = today.Month,
+                StartDate = new DateTime(today.Year, today.Month, 1),
+                EndDate = new DateTime(today.Year, today.Month, DateTime.DaysInMonth(today.Year, today.Month))
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, TenantId = tenantId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = offsetAccountId, CompanyId = companyId, TenantId = tenantId, Code = "3000", Name = "Opening equity", Type = GlAccountType.Equity, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, TenantId = tenantId, Code = "5100", Name = "COGS", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.Warehouses.AddRange(
+                new Warehouse { Id = warehouseOneId, CompanyId = companyId, TenantId = tenantId, Code = "LOC-A", Name = "Location A", IsActive = true },
+                new Warehouse { Id = warehouseTwoId, CompanyId = companyId, TenantId = tenantId, Code = "LOC-B", Name = "Location B", IsActive = true });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, TenantId = tenantId, Sku = "LOT-RECON-01",
+                Name = "Lot-controlled inventory", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId,
+                ValuationMethod = ValuationMethod.AVCO, QuantityOnHand = 5m, AverageCost = 2m,
+                RequiresLotTracking = true, RequiresExpiryTracking = true, IsActive = true
+            });
+            seed.InventoryMovements.AddRange(
+                new InventoryMovement { Id = movementOneId, CompanyId = companyId, TenantId = tenantId, InventoryItemId = itemId, WarehouseId = warehouseOneId, MovementDate = today, MovementType = MovementType.GRN, Quantity = 3m, UnitCost = 2m, Reference = "LOC-A-RECEIPT" },
+                new InventoryMovement { Id = movementTwoId, CompanyId = companyId, TenantId = tenantId, InventoryItemId = itemId, WarehouseId = warehouseTwoId, MovementDate = today, MovementType = MovementType.GRN, Quantity = 2m, UnitCost = 2m, Reference = "LOC-B-RECEIPT" });
+            seed.InventoryLotBalances.AddRange(
+                new InventoryLotBalance { CompanyId = companyId, TenantId = tenantId, InventoryItemId = itemId, WarehouseId = warehouseOneId, LotNumber = "LOT-A", ExpiryDate = today.AddDays(30), QuantityOnHand = 3m, UnitCost = 2m, SourceMovementId = movementOneId },
+                new InventoryLotBalance { CompanyId = companyId, TenantId = tenantId, InventoryItemId = itemId, WarehouseId = warehouseTwoId, LotNumber = "LOT-B", ExpiryDate = today.AddDays(30), QuantityOnHand = 1m, UnitCost = 2m, SourceMovementId = movementTwoId });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = Guid.NewGuid(), CompanyId = companyId, TenantId = tenantId, EntryNo = "INV-LOC-RECON",
+                EntryDate = today, PeriodId = periodId, Source = JournalSource.Manual,
+                Reference = "LOT-RECON-01", Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new() { Id = Guid.NewGuid(), GlAccountId = assetAccountId, Debit = 10m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 10m },
+                    new() { Id = Guid.NewGuid(), GlAccountId = offsetAccountId, Credit = 10m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 10m }
+                }
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var audit = new AuditService(ctx);
+        var settings = new SettingsService(ctx);
+        var governance = new GovernanceService(ctx, audit, settings);
+        var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+        var service = new ReconciliationService(ctx, gl, governance, settings, audit);
+
+        var result = await service.RunAsync(companyId, "Inventory", today, Guid.NewGuid());
+        Assert.Equal(10m, result.SubledgerTotal);
+        Assert.Equal(10m, result.GlTotal);
+        Assert.Equal(0m, result.Difference);
+        Assert.Equal("Unreconciled", result.Status);
+        Assert.Contains("warehouse/lot balance exceptions: 1", result.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
 }

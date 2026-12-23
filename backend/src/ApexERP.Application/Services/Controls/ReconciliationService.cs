@@ -676,11 +676,55 @@ namespace ApexERP.Application.Services
                         (item.ValuationMethod == ValuationMethod.FIFO
                             ? Math.Abs(fifoLayerQuantities.GetValueOrDefault(item.Id) - item.QuantityOnHand) > 0.0001m
                             : item.QuantityOnHand > 0m && item.AverageCost <= 0m));
-                    hasBlockingExceptions = valuationExceptionCount > 0;
-                    if (valuationExceptionCount > 0)
-                        basis = $"FIFO remaining cost layers plus AVCO moving-average valuation; {valuationExceptionCount} item(s) have quantity/cost-layer valuation exceptions.";
-                    else
-                        basis = "FIFO remaining cost layers plus AVCO moving-average valuation (current position).";
+
+                    var movementRows = await _db.InventoryMovements.Where(x =>
+                        x.CompanyId == companyId && x.MovementDate < ReportingDates.EndExclusive(asOf))
+                        .Select(x => new { x.InventoryItemId, x.WarehouseId, x.Quantity }).ToListAsync(ct);
+                    var lotBalances = await _db.InventoryLotBalances.Where(x => x.CompanyId == companyId)
+                        .Select(x => new { x.InventoryItemId, x.WarehouseId, x.LotNumber, x.SerialNumber,
+                            x.ExpiryDate, x.QuantityOnHand, x.IsQuarantined }).ToListAsync(ct);
+                    var movementByItem = movementRows.GroupBy(x => x.InventoryItemId)
+                        .ToDictionary(x => x.Key, x => x.Sum(y => y.Quantity));
+                    var movementByLocation = movementRows.GroupBy(x => (x.InventoryItemId, x.WarehouseId))
+                        .ToDictionary(x => x.Key, x => x.Sum(y => y.Quantity));
+                    var lotByLocation = lotBalances.GroupBy(x => (x.InventoryItemId, x.WarehouseId))
+                        .ToDictionary(x => x.Key, x => x.Sum(y => y.QuantityOnHand));
+                    var fifoByLocation = fifoLayers.GroupBy(x => (x.InventoryItemId, x.WarehouseId))
+                        .ToDictionary(x => x.Key, x => x.Sum(y => y.RemainingQuantity));
+                    var trackedItemIds = items.Where(x => x.RequiresLotTracking || x.RequiresSerialTracking ||
+                        x.RequiresExpiryTracking || lotBalances.Any(l => l.InventoryItemId == x.Id))
+                        .Select(x => x.Id).ToHashSet();
+                    var fifoTrackedItemIds = items.Where(x => x.ValuationMethod == ValuationMethod.FIFO)
+                        .Select(x => x.Id).ToHashSet();
+                    const decimal quantityTolerance = 0.0001m;
+                    var movementExceptionCount = items.Count(item =>
+                        Math.Abs(item.QuantityOnHand - movementByItem.GetValueOrDefault(item.Id)) > quantityTolerance);
+                    var lotLocationExceptionCount = movementByLocation.Keys.Concat(lotByLocation.Keys)
+                        .Where(key => trackedItemIds.Contains(key.InventoryItemId)).Distinct()
+                        .Count(key => Math.Abs(movementByLocation.GetValueOrDefault(key) -
+                            lotByLocation.GetValueOrDefault(key)) > quantityTolerance);
+                    var fifoLocationExceptionCount = movementByLocation.Keys.Concat(fifoByLocation.Keys)
+                        .Where(key => fifoTrackedItemIds.Contains(key.InventoryItemId)).Distinct()
+                        .Count(key => Math.Abs(movementByLocation.GetValueOrDefault(key) -
+                            fifoByLocation.GetValueOrDefault(key)) > quantityTolerance);
+                    var itemById = items.ToDictionary(x => x.Id);
+                    var traceabilityExceptionCount = lotBalances.Count(balance =>
+                    {
+                        if (balance.QuantityOnHand < -quantityTolerance) return true;
+                        if (balance.QuantityOnHand <= quantityTolerance ||
+                            !itemById.TryGetValue(balance.InventoryItemId, out var item)) return false;
+                        if (item.RequiresLotTracking && string.IsNullOrWhiteSpace(balance.LotNumber)) return true;
+                        if (item.RequiresSerialTracking && (string.IsNullOrWhiteSpace(balance.SerialNumber) ||
+                            Math.Abs(balance.QuantityOnHand - 1m) > quantityTolerance)) return true;
+                        return item.RequiresExpiryTracking &&
+                            (!balance.ExpiryDate.HasValue || balance.ExpiryDate.Value.Date < asOf.Date) &&
+                            !balance.IsQuarantined;
+                    });
+                    var inventoryControlExceptionCount = movementExceptionCount + lotLocationExceptionCount +
+                        fifoLocationExceptionCount + traceabilityExceptionCount;
+                    hasBlockingExceptions = valuationExceptionCount > 0 || inventoryControlExceptionCount > 0;
+                    basis = $"FIFO remaining cost layers plus AVCO moving-average valuation; valuation exceptions: {valuationExceptionCount}; movement-ledger exceptions: {movementExceptionCount}; warehouse/lot balance exceptions: {lotLocationExceptionCount}; FIFO location exceptions: {fifoLocationExceptionCount}; traceability/quarantine exceptions: {traceabilityExceptionCount}.";
+
                     if (asOf.Date < DateTime.UtcNow.Date)
                     {
                         hasBlockingExceptions = true;
@@ -688,8 +732,8 @@ namespace ApexERP.Application.Services
                     }
 
                     gl = await GlDebitBalanceAsync(companyId, items.Select(i => i.AssetAccountId).Distinct().ToList(), asOf, ct);
-                    if (valuationExceptionCount > 0)
-                        basis += " The reconciliation is blocked until these valuation exceptions are resolved.";
+                    if (valuationExceptionCount > 0 || inventoryControlExceptionCount > 0)
+                        basis += " The reconciliation is blocked until valuation, movement, warehouse, FIFO and traceability exceptions are resolved.";
                     break;
                 }
                 case "FixedAssets":

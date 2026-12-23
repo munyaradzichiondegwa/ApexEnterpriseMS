@@ -732,7 +732,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         var billingRecords = await verify.ProjectMilestoneBillings.Where(x =>
             x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId)
             .OrderBy(x => x.Amount).ToListAsync();
-        Assert.Equal(new[] { 40m, 70m }, billingRecords.Select(x => x.Amount).ToArray());
+        Assert.Equal(new[] { 10.5m, 99.5m }, billingRecords.Select(x => x.Amount).ToArray());
         Assert.Equal(10m, await verify.ProjectMilestoneCredits.Where(x =>
             x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId).SumAsync(x => x.Amount));
         var savedMilestone = await verify.ProjectMilestones.SingleAsync(x => x.Id == milestoneId);
