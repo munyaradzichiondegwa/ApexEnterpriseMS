@@ -588,16 +588,10 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Cannot revalue a disposed asset.");
                 if (revaluationDate.Date < asset.AcquisitionDate.Date)
                     throw new InvalidOperationException("The revaluation date cannot precede acquisition.");
-                var latestDepreciationDate = await _db.DepreciationEntries.Where(x =>
-                    x.CompanyId == companyId && x.FixedAssetId == assetId)
-                    .Select(x => (DateTime?)x.PeriodDate).MaxAsync(token);
-                var latestRevaluationDate = await _db.AssetRevaluations.Where(x =>
-                    x.CompanyId == companyId && x.FixedAssetId == assetId)
-                    .Select(x => (DateTime?)x.RevaluationDate).MaxAsync(token);
-                var latestAssetEventDate = new[] { latestDepreciationDate, latestRevaluationDate }
-                    .Where(x => x.HasValue).Select(x => x!.Value).DefaultIfEmpty(asset.AcquisitionDate).Max();
+                var latestAssetEventDate = await GetLatestAssetEventDateAsync(
+                    companyId, assetId, asset.AcquisitionDate, token);
                 if (revaluationDate.Date < latestAssetEventDate.Date)
-                    throw new InvalidOperationException("The revaluation date cannot precede the asset's latest depreciation or revaluation event.");
+                    throw new InvalidOperationException("The revaluation date cannot precede the asset's latest depreciation, revaluation, impairment or component-allocation event.");
                 if (asset.CumulativeRevaluationSurplus < 0m)
                     throw new InvalidOperationException("The asset has an invalid negative cumulative revaluation surplus; reconcile its valuation history before revaluation.");
                 var category = asset.Category

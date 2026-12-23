@@ -256,8 +256,7 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
         ctx.Entry(history[0]).State = EntityState.Unchanged;
         var referencedBalance = await ctx.InventoryLotBalances.SingleAsync(x => x.Id == dueLot.LotBalanceId);
-        ctx.InventoryLotBalances.Remove(referencedBalance);
-        await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
+        Assert.Throws<InvalidOperationException>(() => ctx.InventoryLotBalances.Remove(referencedBalance));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.GetExpiryAlertsAsync(companyId, today, 366));

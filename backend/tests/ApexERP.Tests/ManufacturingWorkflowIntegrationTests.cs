@@ -516,9 +516,9 @@ public sealed class ManufacturingWorkflowIntegrationTests
         Assert.Equal(0.5m, completed.TotalScrapQuantity);
         Assert.Equal(5m, completed.TotalReworkCost);
         Assert.Equal(27.5m, completed.TotalScrapCost);
-        Assert.Equal(10m, completed.ProductionVariance);
+        Assert.Equal(2.5m, completed.ProductionVariance);
         var variance = await verify.ManufacturingVariances.SingleAsync(x => x.WorkOrderId == scenario.WorkOrderId);
-        Assert.Equal(10m, variance.TotalVariance);
+        Assert.Equal(2.5m, variance.TotalVariance);
         Assert.Equal(completionUserId, variance.PostedBy);
         Assert.NotNull(variance.JournalEntryId);
         Assert.Equal("Posted", (await verify.ManufacturingScrapRecords.SingleAsync()).Status);

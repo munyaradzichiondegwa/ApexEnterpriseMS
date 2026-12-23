@@ -992,6 +992,14 @@ namespace ApexERP.Application.Services
                             selectedLot.ExpiryDate.Value.Date < count.CountDate.Date
                             ? $"EXPIRY-WRITEOFF:COUNT:{count.Id:N}:{line.Id:N}"
                             : reference;
+                        if (issueReference.StartsWith("EXPIRY-WRITEOFF:", StringComparison.OrdinalIgnoreCase) &&
+                            selectedLot != null && !selectedLot.IsQuarantined)
+                        {
+                            await SetLotQuarantineAsync(companyId, selectedLot.Id, true,
+                                "Expired stock identified during physical count", postedBy,
+                                $"Count {count.Id:N}; expiry {selectedLot.ExpiryDate:yyyy-MM-dd}; source movement {selectedLot.SourceMovementId?.ToString("N") ?? "unknown"}.",
+                                token);
+                        }
                         movement = await IssueAsync(companyId, item.Id, count.WarehouseId,
                             -variance, count.CountDate, MovementType.Adjustment,
                             issueReference, ct: token, lotNumber: selectedLot?.LotNumber,

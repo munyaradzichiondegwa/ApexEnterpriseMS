@@ -49,7 +49,7 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Invoice line cost centre is not active in this company.");
                 var lineSubtotal = Math.Round(lr.Quantity * lr.UnitPrice, 6);
                 var rate = lr.TaxCodeId.HasValue && taxCodes.TryGetValue(lr.TaxCodeId.Value, out var tc) ? tc.Rate : 0m;
-                var lineVat = Math.Round(lineSubtotal * rate, 6);
+                var lineVat = decimal.Round(lineSubtotal * rate, 2, MidpointRounding.AwayFromZero);
                 subtotal += lineSubtotal;
                 vatTotal += lineVat;
 

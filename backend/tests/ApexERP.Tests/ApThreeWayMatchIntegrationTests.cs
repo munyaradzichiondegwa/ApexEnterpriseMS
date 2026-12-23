@@ -178,8 +178,8 @@ namespace ApexERP.Tests
                     new GovernanceService(reviewer, audit, settings));
                 try
                 {
-                    await match.OverrideAsync(f.CompanyId, invoiceId, approver, "Reviewed supplier quotation variance");
-                    return true;
+                    var updated = await match.OverrideAsync(f.CompanyId, invoiceId, approver, "Reviewed supplier quotation variance");
+                    return updated.MatchStatus == "Overridden";
                 }
                 catch (InvalidOperationException)
                 {

@@ -975,7 +975,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             var backdatedDisposal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.DisposeAsync(companyId, assetId, new DateTime(2026, 12, 19), 50m,
                     bankAccountId, lossAccountId));
-            Assert.Contains("latest depreciation or revaluation event", backdatedDisposal.Message);
+            Assert.Contains("latest depreciation, revaluation, impairment or component-allocation event", backdatedDisposal.Message);
             var invalid = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.DisposeAsync(companyId, assetId, new DateTime(2026, 12, 21), 60m,
                     bankAccountId, lossAccountId));
