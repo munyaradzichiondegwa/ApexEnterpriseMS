@@ -20,6 +20,7 @@ namespace ApexERP.API.Controllers
         decimal Amount, Guid DebitAccountId, Guid CreditAccountId);
     public record PrepareProjectCloseoutRequest(string? Notes);
     public record ReverseProjectCostJournalRequest(DateTime ReversalDate, string Reason);
+    public record LinkProjectMilestoneCreditNoteRequest(Guid CreditNoteId);
 
     [Route("api/v1/projects")]
     public class ProjectsController : ApiControllerBase
@@ -288,6 +289,34 @@ namespace ApexERP.API.Controllers
             return Ok(await _db.ProjectMilestoneBillings.Where(x =>
                 x.CompanyId == CompanyId && x.ProjectMilestoneId == milestoneId)
                 .OrderBy(x => x.BilledAt).ThenBy(x => x.Id).ToListAsync(ct));
+        }
+
+        [HttpGet("{projectId:guid}/milestone-credits")]
+        public async Task<IActionResult> GetProjectMilestoneCredits(Guid projectId, CancellationToken ct)
+        {
+            var milestoneIds = _db.ProjectMilestones.Where(x =>
+                x.CompanyId == CompanyId && x.ProjectId == projectId).Select(x => x.Id);
+            var credits = await _db.ProjectMilestoneCredits.Where(x =>
+                x.CompanyId == CompanyId && milestoneIds.Contains(x.ProjectMilestoneId))
+                .OrderBy(x => x.LinkedAt).ThenBy(x => x.Id).ToListAsync(ct);
+            return Ok(credits);
+        }
+
+        [HttpPost("milestones/{milestoneId:guid}/credit-notes")]
+        public async Task<IActionResult> LinkMilestoneCreditNote(Guid milestoneId,
+            LinkProjectMilestoneCreditNoteRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var credit = await _projects.LinkMilestoneCreditNoteAsync(
+                    CompanyId, milestoneId, request.CreditNoteId, UserId, ct);
+                _audit.Record(CompanyId, UserId, "Project.MilestoneCreditNoteLinked", "Projects",
+                    nameof(ProjectMilestoneCredit), credit.Id, before: null,
+                    after: new { credit.ProjectMilestoneId, credit.CreditNoteId, credit.InvoiceId, credit.Amount });
+                await _db.SaveChangesAsync(ct);
+                return Ok(credit);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpPost("milestones/{milestoneId:guid}/bill")]
