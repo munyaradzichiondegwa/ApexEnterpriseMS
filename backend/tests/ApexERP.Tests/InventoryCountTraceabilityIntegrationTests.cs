@@ -250,4 +250,99 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.GetExpiryAlertsAsync(companyId, today, 366));
     }
+
+    [PostgresFact]
+    public async Task Physical_count_can_write_off_an_expired_quarantined_lot_with_exact_source_provenance()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var lossAccountId = Guid.NewGuid();
+        var sourceMovementId = Guid.NewGuid();
+        var preparerId = Guid.NewGuid();
+        var counterId = Guid.NewGuid();
+        var posterId = Guid.NewGuid();
+        var countDate = new DateTime(2026, 12, 23);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Expired quarantine count write-off",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = lossAccountId, CompanyId = companyId, Code = "5100", Name = "Inventory adjustment loss", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.CompanySettings.Add(new CompanySetting
+            {
+                CompanyId = companyId, Key = "inventory.accounting.adjustmentLossAccountId",
+                Value = lossAccountId.ToString()
+            });
+            seed.Warehouses.Add(new Warehouse
+            {
+                Id = warehouseId, CompanyId = companyId, Code = "EXP-WRITEOFF",
+                Name = "Expiry write-off warehouse", IsActive = true
+            });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "EXP-WRITEOFF",
+                Name = "Expired quarantined stock", AssetAccountId = assetAccountId,
+                CogsAccountId = lossAccountId, QuantityOnHand = 1m, AverageCost = 5m,
+                ValuationMethod = ValuationMethod.AVCO, IsActive = true,
+                RequiresLotTracking = true, RequiresExpiryTracking = true
+            });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                Id = sourceMovementId, CompanyId = companyId, InventoryItemId = itemId,
+                WarehouseId = warehouseId, MovementDate = new DateTime(2026, 12, 1),
+                MovementType = MovementType.GRN, Quantity = 1m, UnitCost = 5m,
+                Reference = "EXPIRED-QUARANTINE-GRN"
+            });
+            seed.InventoryLotBalances.Add(new InventoryLotBalance
+            {
+                CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                LotNumber = "EXPIRED-LOT", ExpiryDate = new DateTime(2026, 12, 22),
+                QuantityOnHand = 1m, UnitCost = 5m, SourceMovementId = sourceMovementId,
+                IsQuarantined = true, QuarantineReason = "Expired stock held for disposal"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        Guid countId;
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var service = new InventoryService(ctx,
+                new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            var count = await service.CreateCountAsync(companyId, warehouseId, countDate, preparerId);
+            countId = count.Id;
+            var line = await ctx.InventoryCountLines.SingleAsync(x =>
+                x.InventoryCountId == countId && x.InventoryItemId == itemId);
+            await service.RecordCountAsync(companyId, countId, line.Id, 0m, counterId);
+            var posted = await service.PostCountAsync(companyId, countId, posterId);
+            Assert.Equal("Posted", posted.Status);
+        }
+
+        await using var verify = db.NewContext(companyId);
+        var item = await verify.InventoryItems.SingleAsync(x => x.Id == itemId);
+        var lot = await verify.InventoryLotBalances.SingleAsync(x =>
+            x.CompanyId == companyId && x.InventoryItemId == itemId && x.LotNumber == "EXPIRED-LOT");
+        var writeOff = await verify.InventoryMovements.SingleAsync(x =>
+            x.CompanyId == companyId && x.Reference.StartsWith("EXPIRY-WRITEOFF:COUNT:"));
+        Assert.Equal(0m, item.QuantityOnHand);
+        Assert.Equal(0m, lot.QuantityOnHand);
+        Assert.True(lot.IsQuarantined);
+        Assert.Equal(MovementType.Adjustment, writeOff.MovementType);
+        Assert.Equal(-1m, writeOff.Quantity);
+        Assert.NotNull(writeOff.JournalEntryId);
+        Assert.Equal(1, await verify.JournalEntries.CountAsync(x => x.CompanyId == companyId));
+    }
 }
