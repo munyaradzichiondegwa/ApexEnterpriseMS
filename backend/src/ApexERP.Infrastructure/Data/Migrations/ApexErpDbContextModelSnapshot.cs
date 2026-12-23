@@ -5914,6 +5914,10 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
                     b.Property<DateTime?>("ExpiryDate").HasColumnType("timestamp with time zone");
+                    b.Property<bool>("IsQuarantined").HasColumnType("boolean");
+                    b.Property<DateTime?>("QuarantinedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("QuarantinedBy").HasColumnType("uuid");
+                    b.Property<string>("QuarantineReason").HasColumnType("text");
                     b.Property<Guid>("InventoryItemId").HasColumnType("uuid");
                     b.Property<string>("LotNumber").IsRequired().HasColumnType("text");
                     b.Property<decimal>("QuantityOnHand").HasColumnType("numeric(20,6)");
@@ -5928,6 +5932,26 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasIndex("CompanyId", "InventoryItemId", "SerialNumber").IsUnique().HasFilter("\"SerialNumber\" IS NOT NULL");
                     b.HasIndex("CompanyId", "InventoryItemId", "ExpiryDate");
                     b.ToTable("InventoryLotBalances");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.InventoryLotQuarantineEvent", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<string>("Action").IsRequired().HasColumnType("text");
+                    b.Property<Guid>("ActorId").HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid>("InventoryLotBalanceId").HasColumnType("uuid");
+                    b.Property<string>("Notes").HasColumnType("text");
+                    b.Property<DateTime>("OccurredAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("Reason").IsRequired().HasColumnType("text");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "InventoryLotBalanceId", "OccurredAt");
+                    b.HasIndex("InventoryLotBalanceId");
+                    b.ToTable("InventoryLotQuarantineEvents");
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.InventoryCount", b =>
