@@ -170,13 +170,35 @@ namespace ApexERP.API.Controllers
         public Task<IActionResult> VerifyChange(Guid id, VerifyBankChangeRequest r) => Run(async () => Ok(await _svc.VerifyBankChangeAsync(CompanyId, id, UserId, r.Note, r.Approve)));
 
         [HttpPost("invoices/{id:guid}/match")] public Task<IActionResult> Match(Guid id) => Run(async () =>
-        {
-            var inv = await _db.ApInvoices.Include(i => i.Lines).FirstOrDefaultAsync(i => i.Id == id && i.CompanyId == CompanyId);
-            if (inv == null) return NotFound(new { error = "Invoice not found." });
-            var result = await _match.EvaluateAndStoreAsync(CompanyId, inv);
-            await _db.SaveChangesAsync();
-            return Ok(new { outcome = result.Outcome.ToString(), paymentAllowed = result.PaymentAllowed, issues = result.Issues });
-        });
+            await _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                var target = await _db.ApInvoices.AsNoTracking()
+                    .Where(i => i.Id == id && i.CompanyId == CompanyId)
+                    .Select(i => new { i.PurchaseOrderId })
+                    .FirstOrDefaultAsync(token);
+                if (target == null) return NotFound(new { error = "Invoice not found." });
+
+                await _db.AcquireTransactionLockAsync($"ap-match:invoice:{CompanyId:N}:{id:N}", token);
+                if (target.PurchaseOrderId.HasValue)
+                    await _db.AcquireTransactionLockAsync(
+                        $"ap-match:po:{CompanyId:N}:{target.PurchaseOrderId.Value:N}", token);
+
+                var inv = await _db.ApInvoices.Include(i => i.Lines)
+                    .FirstOrDefaultAsync(i => i.Id == id && i.CompanyId == CompanyId, token);
+                if (inv == null) return NotFound(new { error = "Invoice not found." });
+                if (inv.Status != InvoiceStatus.Draft)
+                    return Conflict(new { error = "Only draft AP invoices can be re-evaluated for three-way matching." });
+
+                var result = await _match.EvaluateAndStoreAsync(CompanyId, inv, token);
+                await _db.SaveChangesAsync(token);
+                return Ok(new
+                {
+                    outcome = result.Outcome.ToString(),
+                    status = inv.MatchStatus,
+                    paymentAllowed = result.PaymentAllowed && inv.MatchStatus != "Discrepancy",
+                    issues = result.Issues
+                });
+            }));
         [HttpPost("invoices/{id:guid}/match-override")] [HasPermission(Permissions.ControlsApprove)]
         public Task<IActionResult> OverrideMatch(Guid id, OverrideMatchRequest r) => Run(async () => Ok(await _match.OverrideAsync(CompanyId, id, UserId, r.Reason)));
 
