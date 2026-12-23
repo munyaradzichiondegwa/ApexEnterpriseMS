@@ -55,7 +55,10 @@
 - **Manufacturing:** work centres/routings, capacity and production scheduling, WIP accounting, approved labour/overhead absorption, scrap/rework, quality inspection and production variance analysis.
 - **Supply Chain/procurement operations:** supplier performance and qualification evidence; sourcing/tender-to-PO linkage; full contract lifecycle and exception handling; GRN register/reversal; supplier returns; AP discrepancy resolution; complete three-way-match exception handling.
 - **Fixed Assets:** revaluation reversal where prior revaluation surplus is exhausted, component accounting, impairment integration, physical verification and full acquisition-to-disposal subledger reconciliation.
-- **Projects:** resource planning, milestone billing, project-cost journals, task dependencies, project closeout and complete grant/cost-centre integration.
+- **Projects:** resource planning, milestone billing, project-cost journals, task dependencies, 
+
+Project closeout also excludes a linked GL cost journal when a posted reversal references it, even if a legacy/inconsistent original journal row still carries `Posted` status. PostgreSQL regression coverage asserts the reversed source is omitted from actual cost and remains a closeout blocker until reconciled.
+project closeout and complete grant/cost-centre integration.
 - **CRM & Sales:** customer pipeline/lead progression, quotations, order fulfilment, delivery, returns and end-to-end conversion/financial acceptance.
 - **Payroll & HR extensions (core PR #127 scope is merged and verified):** policy-driven leave accrual, working-day/holiday calendars and leave-type balances; employee-level exception workbench and variance thresholds; off-cycle adjustments; controlled posted-payroll reversal/correction; certified current ZIMRA/NSSA filing layouts and direct authority transmission where supported. Existing schedules are management aids, not certified agency exports.
 - **AP/AR extensions (PR #129 accepted and merged):** extend beyond accepted multi-invoice settlement into any remaining payment-run tax-component evidence, complex discrepancy resolution and provider-specific outbound/inbound payment certification; do not bypass existing fail-closed payment-run rules.
