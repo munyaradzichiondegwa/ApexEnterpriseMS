@@ -7101,6 +7101,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
                     b.Property<decimal>("Amount").HasColumnType("numeric(20,6)");
                     b.Property<decimal>("BilledAmount").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("CreditedAmount").HasColumnType("numeric(20,6)");
                     b.Property<Guid>("ArControlAccountId").HasColumnType("uuid");
                     b.Property<DateTime?>("ApprovedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("ApprovedBy").HasColumnType("uuid");
@@ -7147,6 +7148,28 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasIndex("CompanyId", "InvoiceId").IsUnique();
                     b.HasIndex("CompanyId", "ProjectMilestoneId", "BilledAt");
                     b.ToTable("ProjectMilestoneBillings");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ProjectMilestoneCredit", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<decimal>("Amount").HasColumnType("numeric(20,6)");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("CreditNoteId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid>("InvoiceId").HasColumnType("uuid");
+                    b.Property<DateTime>("LinkedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("LinkedBy").HasColumnType("uuid");
+                    b.Property<Guid>("ProjectMilestoneBillingId").HasColumnType("uuid");
+                    b.Property<Guid>("ProjectMilestoneId").HasColumnType("uuid");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "CreditNoteId").IsUnique();
+                    b.HasIndex("CompanyId", "ProjectMilestoneBillingId");
+                    b.HasIndex("CompanyId", "ProjectMilestoneId", "LinkedAt");
+                    b.ToTable("ProjectMilestoneCredits");
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.ProjectCostJournal", b =>
