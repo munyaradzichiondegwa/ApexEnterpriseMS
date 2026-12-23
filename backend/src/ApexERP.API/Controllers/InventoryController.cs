@@ -365,21 +365,41 @@ namespace ApexERP.API.Controllers
                 .Select(g => new { WarehouseId = g.Key, Quantity = g.Sum(x => x.RemainingQuantity),
                     Value = g.Sum(x => x.RemainingQuantity * x.UnitCost) })
                 .ToListAsync(ct);
+            var traceLocations = await _db.InventoryLotBalances.Where(x =>
+                    x.CompanyId == CompanyId && x.InventoryItemId == itemId && x.QuantityOnHand > 0m)
+                .GroupBy(x => x.WarehouseId)
+                .Select(g => new
+                {
+                    WarehouseId = g.Key, Quantity = g.Sum(x => x.QuantityOnHand),
+                    Quarantined = g.Where(x => x.IsQuarantined).Sum(x => x.QuantityOnHand),
+                    ExpiredOrMissing = item.RequiresExpiryTracking
+                        ? g.Where(x => !x.IsQuarantined &&
+                            (!x.ExpiryDate.HasValue || x.ExpiryDate.Value.Date < DateTime.UtcNow.Date))
+                            .Sum(x => x.QuantityOnHand)
+                        : 0m
+                }).ToListAsync(ct);
             static string LocationKey(Guid? warehouseId) =>
                 warehouseId.HasValue ? warehouseId.Value.ToString("N") : "UNASSIGNED";
             var movementByLocation = movementLocations.ToDictionary(x => LocationKey(x.WarehouseId), x => x.Quantity);
             var layerByLocation = layerLocations.ToDictionary(x => LocationKey(x.WarehouseId),
                 x => (Quantity: (decimal)x.Quantity, Value: (decimal)x.Value));
+            var traceByLocation = traceLocations.ToDictionary(x => LocationKey(x.WarehouseId),
+                x => (Quantity: x.Quantity, Quarantined: x.Quarantined, ExpiredOrMissing: x.ExpiredOrMissing));
             var rows = warehouses.Select(w =>
             {
                 var quantity = movementByLocation.GetValueOrDefault(LocationKey(w.Id));
                 var layer = layerByLocation.GetValueOrDefault(LocationKey(w.Id));
+                var trace = traceByLocation.GetValueOrDefault(LocationKey(w.Id));
                 var value = item.ValuationMethod == ValuationMethod.FIFO
                     ? layer.Value
                     : Math.Round(quantity * item.AverageCost, 6);
                 return new
                 {
                     w.Id, w.Code, w.Name, QuantityOnHand = quantity,
+                    TraceabilityQuantity = trace.Quantity,
+                    QuarantinedQuantity = trace.Quarantined,
+                    ExpiredOrMissingExpiryQuantity = trace.ExpiredOrMissing,
+                    EligibleQuantity = quantity - trace.Quarantined - trace.ExpiredOrMissing,
                     InventoryValue = value,
                     AverageUnitCost = quantity == 0m ? 0m : Math.Round(value / quantity, 6),
                     FifoLayerQuantity = item.ValuationMethod == ValuationMethod.FIFO ? layer.Quantity : (decimal?)null,
@@ -387,14 +407,24 @@ namespace ApexERP.API.Controllers
                         ? quantity - layer.Quantity : (decimal?)null,
                     HasNegativeBalance = quantity < 0m,
                     FifoLayersReconciled = item.ValuationMethod != ValuationMethod.FIFO ||
-                        Math.Abs(quantity - layer.Quantity) <= 0.000001m
+                        Math.Abs(quantity - layer.Quantity) <= 0.000001m,
+                    TraceabilityReconciled = !(item.RequiresLotTracking || item.RequiresSerialTracking ||
+                        item.RequiresExpiryTracking || trace.Quantity > 0m) ||
+                        Math.Abs(quantity - trace.Quantity) <= 0.000001m
                 };
             }).ToList();
 
             var unassigned = movementByLocation.GetValueOrDefault(LocationKey(null));
             var unassignedLayer = layerByLocation.GetValueOrDefault(LocationKey(null));
+            var unassignedTrace = traceByLocation.GetValueOrDefault(LocationKey(null));
             var totalMovementQuantity = movementLocations.Sum(x => x.Quantity);
             var totalLayerQuantity = layerLocations.Sum(x => (decimal)x.Quantity);
+            var totalTraceQuantity = traceLocations.Sum(x => x.Quantity);
+            var totalQuarantinedQuantity = traceLocations.Sum(x => x.Quarantined);
+            var totalExpiredOrMissingQuantity = traceLocations.Sum(x => x.ExpiredOrMissing);
+            var traceabilityReconciled = !(item.RequiresLotTracking || item.RequiresSerialTracking ||
+                item.RequiresExpiryTracking || totalTraceQuantity > 0m) ||
+                Math.Abs(totalMovementQuantity - totalTraceQuantity) <= 0.000001m;
             var negativeLocations = movementLocations.Where(x => x.Quantity < 0m)
                 .Select(x => new { warehouseId = x.WarehouseId, quantity = x.Quantity }).ToList();
             var reservedQuantity = await (from line in _db.SalesOrderLines
@@ -406,24 +436,32 @@ namespace ApexERP.API.Controllers
             var fifoLayersReconciled = item.ValuationMethod != ValuationMethod.FIFO ||
                 Math.Abs(totalLayerQuantity - totalMovementQuantity) <= 0.000001m;
             var noNegativeLocations = negativeLocations.Count == 0;
-            var reservationsCovered = reservedQuantity <= item.QuantityOnHand;
+            var eligiblePhysical = !quantityReconciled || !traceabilityReconciled || !noNegativeLocations
+                ? 0m : item.QuantityOnHand - totalQuarantinedQuantity - totalExpiredOrMissingQuantity;
+            var reservationsCovered = reservedQuantity <= eligiblePhysical + 0.000001m;
             return Ok(new
             {
                 itemId, item.Sku, item.ValuationMethod, item.QuantityOnHand,
                 warehouseBalances = rows,
                 unassignedQuantity = unassigned,
+                unassignedQuarantinedQuantity = unassignedTrace.Quarantined,
+                unassignedExpiredOrMissingExpiryQuantity = unassignedTrace.ExpiredOrMissing,
                 unassignedFifoLayerQuantity = item.ValuationMethod == ValuationMethod.FIFO
                     ? unassignedLayer.Quantity : (decimal?)null,
                 warehouseLedgerQuantity = totalMovementQuantity,
+                traceabilityQuantity = totalTraceQuantity,
+                quarantinedQuantity = totalQuarantinedQuantity,
+                expiredOrMissingExpiryQuantity = totalExpiredOrMissingQuantity,
                 fifoLayerQuantity = item.ValuationMethod == ValuationMethod.FIFO ? totalLayerQuantity : (decimal?)null,
                 reservedQuantity,
-                availableToPromise = item.QuantityOnHand - reservedQuantity,
+                availableToPromise = eligiblePhysical - reservedQuantity,
                 quantityReconciled,
+                traceabilityReconciled,
                 fifoLayersReconciled,
                 noNegativeLocations,
                 reservationsCovered,
                 negativeLocations,
-                integrityPassed = quantityReconciled && fifoLayersReconciled &&
+                integrityPassed = quantityReconciled && traceabilityReconciled && fifoLayersReconciled &&
                     noNegativeLocations && reservationsCovered
             });
         }
