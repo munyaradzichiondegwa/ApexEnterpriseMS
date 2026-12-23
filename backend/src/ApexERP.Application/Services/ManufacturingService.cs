@@ -304,8 +304,9 @@ namespace ApexERP.Application.Services
             if (type is not ("InProcess" or "Final") || inspectedQuantity <= 0m ||
                 acceptedQuantity < 0m || rejectedQuantity < 0m || reworkQuantity < 0m ||
                 Math.Abs(acceptedQuantity + rejectedQuantity + reworkQuantity - inspectedQuantity) > 0.000001m ||
-                inspectionDate == default || inspectorId == Guid.Empty)
-                throw new InvalidOperationException("Inspection quantities must reconcile exactly and include a valid inspection type, date and inspector.");
+                inspectionDate == default || inspectorId == Guid.Empty ||
+                string.IsNullOrWhiteSpace(evidenceReference))
+                throw new InvalidOperationException("Inspection quantities must reconcile exactly and include a valid inspection type, date, inspector and evidence reference.");
             return await _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + workOrderId.ToString("N"), token);
