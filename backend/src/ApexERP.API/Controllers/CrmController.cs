@@ -137,14 +137,31 @@ namespace ApexERP.API.Controllers
                         .Select(group => new { ItemId = group.Key, Quantity = group.Sum(line => line.Quantity) })
                         .ToListAsync(token);
                     var reservedByItem = reserved.ToDictionary(row => row.ItemId, row => row.Quantity);
+                    var traceBalances = await _db.InventoryLotBalances.Where(x =>
+                        x.CompanyId == CompanyId && itemIds.Contains(x.InventoryItemId) && x.QuantityOnHand > 0m)
+                        .ToListAsync(token);
                     foreach (var requested in current.Lines.GroupBy(line => line.InventoryItemId))
                     {
+                        var item = items[requested.Key];
+                        var itemTraceBalances = traceBalances.Where(x => x.InventoryItemId == requested.Key).ToList();
+                        var hasTraceBalances = itemTraceBalances.Count > 0;
+                        var requiresTraceability = item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking;
+                        if (requiresTraceability && Math.Abs(itemTraceBalances.Sum(x => x.QuantityOnHand) - item.QuantityOnHand) > 0.000001m)
+                            throw new InvalidOperationException($"Traceability balances do not reconcile to company stock for {item.Sku}; correct the lot/serial ledger before confirming reservations.");
+                        var quarantinedQuantity = itemTraceBalances.Where(x => x.IsQuarantined).Sum(x => x.QuantityOnHand);
+                        var expiredOrUnclassifiedQuantity = item.RequiresExpiryTracking
+                            ? itemTraceBalances.Where(x => !x.ExpiryDate.HasValue ||
+                                x.ExpiryDate.Value.Date < DateTime.UtcNow.Date).Sum(x => x.QuantityOnHand)
+                            : 0m;
+                        if (quarantinedQuantity + expiredOrUnclassifiedQuantity > item.QuantityOnHand + 0.000001m)
+                            throw new InvalidOperationException($"Quarantined or expired stock exceeds the recorded balance for {item.Sku}; reconcile inventory before confirming reservations.");
                         var alreadyReserved = reservedByItem.TryGetValue(requested.Key, out var quantity)
                             ? quantity : 0m;
-                        var available = items[requested.Key].QuantityOnHand - alreadyReserved;
+                        var available = item.QuantityOnHand - quarantinedQuantity -
+                            expiredOrUnclassifiedQuantity - alreadyReserved;
                         var requestedQuantity = requested.Sum(line => line.Quantity);
                         if (requestedQuantity > available)
-                            throw new InvalidOperationException($"Insufficient unreserved stock for {items[requested.Key].Sku}: on hand {items[requested.Key].QuantityOnHand}, already reserved {alreadyReserved}, requested {requestedQuantity}.");
+                            throw new InvalidOperationException($"Insufficient eligible unreserved stock for {item.Sku}: on hand {item.QuantityOnHand}, quarantined {quarantinedQuantity}, expired/unclassified {expiredOrUnclassifiedQuantity}, already reserved {alreadyReserved}, requested {requestedQuantity}.");
                     }
                     var previousStatus = current.Status;
                     current.Status = SalesOrderStatus.Confirmed;
