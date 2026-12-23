@@ -868,7 +868,8 @@ namespace ApexERP.Application.Services
                     unjournaledResourcePlans.Add(plan.Id);
             }
             var unjournaledMovements = await _db.InventoryMovements.Where(x => x.CompanyId == companyId &&
-                x.ProjectId == projectId && x.Quantity < 0m && !postedMovementIds.Contains(x.Id))
+                x.ProjectId == projectId && x.Quantity < 0m &&
+                x.MovementType != MovementType.SupplierReturn && !postedMovementIds.Contains(x.Id))
                 .Select(x => x.Id).ToListAsync(ct);
             var projectPurchaseOrderIds = await _db.PurchaseOrders.Where(x =>
                 x.CompanyId == companyId && x.ProjectId == projectId).Select(x => x.Id).ToListAsync(ct);
