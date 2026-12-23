@@ -219,7 +219,7 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         var blockedIssue = await Assert.ThrowsAsync<InvalidOperationException>(() => service.IssueAsync(
             companyId, itemId, warehouseId, 1m, today.AddDays(1), MovementType.Adjustment,
             "QUARANTINE-ISSUE-BLOCK", lotNumber: "LOT-DUE"));
-        Assert.Contains("quarantined", blockedIssue.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("quarantined", blockedIssue.Message);
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetLotQuarantineAsync(
             companyId, dueLot.LotBalanceId, false, "Release after inspection", quarantined.QuarantinedBy!.Value,
             "Inspection certificate QI-001 passed."));
@@ -244,7 +244,7 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         var expiredIssue = await Assert.ThrowsAsync<InvalidOperationException>(() => service.IssueAsync(
             companyId, itemId, warehouseId, 1m, today.AddDays(1), MovementType.Adjustment,
             "NORMAL-EXPIRED-ISSUE-BLOCK", lotNumber: "LOT-EXPIRED"));
-        Assert.Contains("quarantined", expiredIssue.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("quarantined", expiredIssue.Message);
         var missingExpiry = alerts.Single(x => x.LotNumber == "LOT-NO-DATE");
         await service.SetLotQuarantineAsync(companyId, missingExpiry.LotBalanceId, true,
             "Missing expiry documentation", Guid.NewGuid());
