@@ -287,6 +287,7 @@ public sealed class InventoryCountIntegrationTests
         var grniId = Guid.NewGuid();
         var lossId = Guid.NewGuid();
         var itemId = Guid.NewGuid();
+        var expiredItemId = Guid.NewGuid();
         var date = new DateTime(2026, 12, 20);
 
         await using (var seed = db.NewContext(null))
@@ -320,7 +321,7 @@ public sealed class InventoryCountIntegrationTests
                 },
                 new InventoryItem
                 {
-                    Id = Guid.NewGuid(), CompanyId = companyId, Sku = "EXPIRED-LOT-01", Name = "Expired lot-controlled material",
+                    Id = expiredItemId, CompanyId = companyId, Sku = "EXPIRED-LOT-01", Name = "Expired lot-controlled material",
                     AssetAccountId = assetId, CogsAccountId = lossId,
                     ValuationMethod = ValuationMethod.FIFO, RequiresLotTracking = true,
                     RequiresExpiryTracking = true
@@ -374,8 +375,8 @@ public sealed class InventoryCountIntegrationTests
         await using var verify = db.NewContext(companyId);
         Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
         Assert.Equal(0m, (await verify.InventoryLotBalances.SingleAsync(x => x.InventoryItemId == itemId)).QuantityOnHand);
-        Assert.Equal(2m, (await verify.InventoryItems.SingleAsync(x => x.Sku == "EXPIRED-LOT-01")).QuantityOnHand);
-        Assert.Equal(2m, (await verify.InventoryLotBalances.SingleAsync(x => x.InventoryItemId != itemId)).QuantityOnHand);
+        Assert.Equal(2m, (await verify.InventoryItems.SingleAsync(x => x.Id == expiredItemId)).QuantityOnHand);
+        Assert.Equal(2m, (await verify.InventoryLotBalances.SingleAsync(x => x.InventoryItemId == expiredItemId)).QuantityOnHand);
         Assert.Equal(4, await verify.InventoryMovements.CountAsync());
         Assert.Single(await verify.InventoryCostLayers.Where(x => x.InventoryItemId == itemId).ToListAsync());
     }
