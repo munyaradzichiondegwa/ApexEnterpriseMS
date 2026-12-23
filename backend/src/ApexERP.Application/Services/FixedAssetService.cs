@@ -6,6 +6,13 @@ using Microsoft.EntityFrameworkCore;
 namespace ApexERP.Application.Services
 {
     public record AssetComponentAllocationRequest(Guid ComponentAssetId, decimal AllocatedCost);
+    public record FixedAssetLifecycleReconciliationRow(Guid AssetId, string AssetNo, AssetStatus Status,
+        decimal AcquisitionCost, decimal AccumulatedDepreciation, decimal CurrentNbv,
+        int DepreciationCount, int RevaluationCount, int ImpairmentCount, int ComponentAllocationCount,
+        bool JournalEvidenceComplete, bool DisposalEvidenceComplete, bool ChronologyValid,
+        IReadOnlyList<string> Exceptions);
+    public record FixedAssetLifecycleReconciliation(Guid CompanyId, int AssetCount, int ExceptionCount,
+        bool Reconciled, IReadOnlyList<FixedAssetLifecycleReconciliationRow> Rows);
 
     /// <summary>PRD Module 7 (Fixed Assets): asset register, straight-line and reducing-balance
     /// depreciation, monthly batch depreciation run, and disposal accounting.</summary>
@@ -663,6 +670,122 @@ namespace ApexERP.Application.Services
                 await _db.SaveChangesAsync(token);
                 return revaluation;
             }, ct);
+        }
+
+        public async Task<FixedAssetLifecycleReconciliation> GetLifecycleReconciliationAsync(
+            Guid companyId, CancellationToken ct = default)
+        {
+            var assets = await _db.FixedAssets.Where(x => x.CompanyId == companyId)
+                .OrderBy(x => x.AssetNo).ToListAsync(ct);
+            var assetIds = assets.Select(x => x.Id).ToArray();
+            if (assetIds.Length == 0)
+                return new FixedAssetLifecycleReconciliation(companyId, 0, 0, true,
+                    Array.Empty<FixedAssetLifecycleReconciliationRow>());
+
+            var depreciation = await _db.DepreciationEntries.Where(x =>
+                x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
+                .Select(x => new { x.FixedAssetId, x.PeriodDate, x.JournalEntryId }).ToListAsync(ct);
+            var revaluations = await _db.AssetRevaluations.Where(x =>
+                x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
+                .Select(x => new { x.FixedAssetId, x.RevaluationDate, x.JournalEntryId, x.Status }).ToListAsync(ct);
+            var impairments = await _db.ImpairmentAssessments.Where(x =>
+                x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
+                .Select(x => new { x.FixedAssetId, x.AssessmentDate, x.JournalEntryId, x.Status }).ToListAsync(ct);
+            var allocations = await _db.FixedAssetComponentAllocations.Where(x =>
+                x.CompanyId == companyId && (assetIds.Contains(x.ParentAssetId) ||
+                    assetIds.Contains(x.ComponentAssetId)))
+                .Select(x => new { x.Id, x.ParentAssetId, x.ComponentAssetId, x.AllocationDate,
+                    x.AllocatedCost, x.AllocatedAccumulatedDepreciation, x.AllocatedRevaluationSurplus,
+                    x.JournalEntryId, x.Status }).ToListAsync(ct);
+            var journalIds = depreciation.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value)
+                .Concat(revaluations.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Concat(impairments.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Concat(allocations.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Concat(assets.Where(x => x.DisposalJournalEntryId.HasValue).Select(x => x.DisposalJournalEntryId!.Value))
+                .Distinct().ToArray();
+            var journals = await _db.JournalEntries.Where(x =>
+                x.CompanyId == companyId && journalIds.Contains(x.Id))
+                .Select(x => new { x.Id, x.Status, x.Source, x.Reference, x.ReversalOfId })
+                .ToListAsync(ct);
+            var journalById = journals.ToDictionary(x => x.Id);
+            var assetById = assets.ToDictionary(x => x.Id);
+            var rows = new List<FixedAssetLifecycleReconciliationRow>();
+
+            foreach (var asset in assets)
+            {
+                var exceptions = new List<string>();
+                var assetDepreciation = depreciation.Where(x => x.FixedAssetId == asset.Id).ToList();
+                var assetRevaluations = revaluations.Where(x => x.FixedAssetId == asset.Id).ToList();
+                var assetImpairments = impairments.Where(x => x.FixedAssetId == asset.Id).ToList();
+                var assetAllocations = allocations.Where(x =>
+                    x.ParentAssetId == asset.Id || x.ComponentAssetId == asset.Id).ToList();
+                bool JournalIsPosted(Guid? id) => id.HasValue &&
+                    journalById.TryGetValue(id.Value, out var journal) &&
+                    journal.Status == JournalStatus.Posted && journal.ReversalOfId == null;
+
+                var journalEvidenceComplete = true;
+                foreach (var entry in assetDepreciation)
+                    if (!JournalIsPosted(entry.JournalEntryId))
+                    { journalEvidenceComplete = false; exceptions.Add("Depreciation entry is missing a posted, unreversed journal."); }
+                foreach (var entry in assetRevaluations.Where(x => x.Status == "Posted"))
+                    if (!JournalIsPosted(entry.JournalEntryId))
+                    { journalEvidenceComplete = false; exceptions.Add("Posted revaluation is missing a posted, unreversed journal."); }
+                foreach (var entry in assetImpairments.Where(x => x.Status == "Posted"))
+                    if (!JournalIsPosted(entry.JournalEntryId))
+                    { journalEvidenceComplete = false; exceptions.Add("Posted impairment is missing a posted, unreversed journal."); }
+                foreach (var entry in assetAllocations.Where(x => x.Status == "Posted"))
+                    if (!JournalIsPosted(entry.JournalEntryId))
+                    { journalEvidenceComplete = false; exceptions.Add("Posted component allocation is missing a posted, unreversed journal."); }
+                if (assetRevaluations.Any(x => x.Status is "Draft" or "Approved") ||
+                    assetImpairments.Any(x => x.Status is "Draft" or "Approved") ||
+                    assetAllocations.Any(x => x.Status is "Draft" or "Approved"))
+                    exceptions.Add("Asset has an unposted valuation, impairment or component-allocation workflow.");
+
+                foreach (var allocation in assetAllocations)
+                {
+                    if (!assetById.ContainsKey(allocation.ParentAssetId) ||
+                        !assetById.ContainsKey(allocation.ComponentAssetId))
+                        exceptions.Add("Component allocation references an asset outside the company register.");
+                    if (allocation.AllocatedCost <= 0m ||
+                        allocation.AllocatedAccumulatedDepreciation < 0m ||
+                        allocation.AllocatedAccumulatedDepreciation > allocation.AllocatedCost ||
+                        allocation.AllocatedRevaluationSurplus < 0m)
+                        exceptions.Add("Component allocation contains invalid transferred cost, depreciation or surplus.");
+                }
+
+                var eventDates = assetDepreciation.Select(x => x.PeriodDate)
+                    .Concat(assetRevaluations.Where(x => x.Status == "Posted").Select(x => x.RevaluationDate))
+                    .Concat(assetImpairments.Where(x => x.Status == "Posted").Select(x => x.AssessmentDate))
+                    .Concat(assetAllocations.Where(x => x.Status == "Posted").Select(x => x.AllocationDate))
+                    .ToList();
+                var chronologyValid = eventDates.All(x => x.Date >= asset.AcquisitionDate.Date) &&
+                    (!asset.DisposalDate.HasValue || eventDates.All(x => x.Date <= asset.DisposalDate.Value.Date));
+                if (!chronologyValid)
+                    exceptions.Add("A posted asset event falls outside the acquisition-to-disposal date window.");
+
+                var disposalEvidenceComplete = asset.Status == AssetStatus.Disposed
+                    ? asset.DisposalDate.HasValue && asset.DisposalProceeds.HasValue &&
+                      JournalIsPosted(asset.DisposalJournalEntryId) &&
+                      journalById.TryGetValue(asset.DisposalJournalEntryId ?? Guid.Empty, out var disposalJournal) &&
+                      disposalJournal.Source == JournalSource.Assets && disposalJournal.Reference == asset.AssetNo
+                    : !asset.DisposalDate.HasValue && !asset.DisposalProceeds.HasValue &&
+                      !asset.DisposalJournalEntryId.HasValue;
+                if (!disposalEvidenceComplete)
+                    exceptions.Add("Disposal status, date, proceeds and posted disposal journal do not reconcile.");
+                if (asset.AcquisitionCost < 0m || asset.AccumulatedDepreciation < 0m ||
+                    asset.CurrentNbv < 0m || asset.CumulativeRevaluationSurplus < 0m)
+                    exceptions.Add("Asset carrying-value fields contain a negative balance.");
+
+                rows.Add(new FixedAssetLifecycleReconciliationRow(asset.Id, asset.AssetNo, asset.Status,
+                    asset.AcquisitionCost, asset.AccumulatedDepreciation, asset.CurrentNbv,
+                    assetDepreciation.Count, assetRevaluations.Count, assetImpairments.Count,
+                    assetAllocations.Count, journalEvidenceComplete, disposalEvidenceComplete,
+                    chronologyValid, exceptions));
+            }
+
+            var exceptionCount = rows.Sum(x => x.Exceptions.Count);
+            return new FixedAssetLifecycleReconciliation(companyId, rows.Count, exceptionCount,
+                exceptionCount == 0, rows);
         }
 
         private async Task<DateTime> GetLatestAssetEventDateAsync(
