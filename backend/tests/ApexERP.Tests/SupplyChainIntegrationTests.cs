@@ -231,12 +231,24 @@ public sealed class SupplyChainIntegrationTests
         SupplierReturn supplierReturn;
         var receiptDate = new DateTime(2026, 11, 28);
 
+        Guid quarantinedLotId;
+        var quarantineActor = Guid.NewGuid();
         await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
         {
+            var item = await ctx.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId);
+            item.RequiresLotTracking = true;
+            await ctx.SaveChangesAsync();
             var service = CreateSupplyChainService(ctx);
             receipt = await service.ReceiveGoodsAsync(companyId, po.Id, receiptDate, null,
-                new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 10m, 5m) });
+                new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 10m, 5m, "LOT-DAMAGED") });
             Assert.NotNull(receipt.Lines.Single().InventoryMovementId);
+            var lot = await ctx.InventoryLotBalances.SingleAsync(x =>
+                x.CompanyId == companyId && x.InventoryItemId == seeded.ItemId && x.LotNumber == "LOT-DAMAGED");
+            quarantinedLotId = lot.Id;
+            var inventory = new InventoryService(ctx,
+                new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            await inventory.SetLotQuarantineAsync(companyId, lot.Id, true,
+                "Damaged packaging confirmed at receiving inspection", quarantineActor);
             var abandonedPreparer = Guid.NewGuid();
             var abandoned = await service.CreateSupplierReturnAsync(companyId, receipt.Id,
                 new DateTime(2026, 11, 29), "Initial return selection", new[]
@@ -284,6 +296,12 @@ public sealed class SupplyChainIntegrationTests
         Assert.Equal(PurchaseOrderStatus.Partial, persistedPo.Status);
         Assert.Equal(7m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
         var returnLine = await verify.SupplierReturnLines.SingleAsync(x => x.SupplierReturnId == supplierReturn.Id);
+        var quarantinedLot = await verify.InventoryLotBalances.SingleAsync(x => x.Id == quarantinedLotId);
+        Assert.True(quarantinedLot.IsQuarantined);
+        Assert.Equal(7m, quarantinedLot.QuantityOnHand);
+        Assert.Equal(new[] { "Quarantined" }, (await verify.InventoryLotQuarantineEvents
+            .Where(x => x.CompanyId == companyId && x.InventoryLotBalanceId == quarantinedLotId)
+            .Select(x => x.Action).ToListAsync()).ToArray());
         var movement = await verify.InventoryMovements.SingleAsync(x => x.Id == returnLine.InventoryMovementId);
         Assert.Equal(MovementType.SupplierReturn, movement.MovementType);
         Assert.Equal(-3m, movement.Quantity);
