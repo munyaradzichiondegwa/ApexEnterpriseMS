@@ -213,9 +213,10 @@ public sealed class InventoryCountTraceabilityIntegrationTests
             true, "Packaging integrity inspection hold", Guid.NewGuid());
         Assert.True(quarantined.IsQuarantined);
         Assert.Equal("Packaging integrity inspection hold", quarantined.QuarantineReason);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.IssueAsync(
+        var blockedIssue = await Assert.ThrowsAsync<InvalidOperationException>(() => service.IssueAsync(
             companyId, itemId, warehouseId, 1m, today.AddDays(1), MovementType.Adjustment,
             "QUARANTINE-ISSUE-BLOCK", lotNumber: "LOT-DUE"));
+        Assert.Contains("Insufficient", blockedIssue.Message);
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetLotQuarantineAsync(
             companyId, dueLot.LotBalanceId, false, "Release after inspection", quarantined.QuarantinedBy!.Value,
             "Inspection certificate QI-001 passed."));
