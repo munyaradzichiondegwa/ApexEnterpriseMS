@@ -200,15 +200,13 @@ public sealed class InventoryCountIntegrationTests
             {
                 Id = sourceMovementId, CompanyId = companyId, InventoryItemId = lotItemId,
                 WarehouseId = warehouseId, MovementDate = new DateTime(2026, 12, 1),
-                MovementType = MovementType.GRN, Quantity = 5m, UnitCost = 4m,
-                LotNumber = "LOT-A", ExpiryDate = expiryDate
+                MovementType = MovementType.GRN, Quantity = 5m, UnitCost = 4m
             });
             seed.InventoryMovements.Add(new InventoryMovement
             {
                 Id = expiredMovementId, CompanyId = companyId, InventoryItemId = lotItemId,
                 WarehouseId = warehouseId, MovementDate = new DateTime(2026, 11, 1),
-                MovementType = MovementType.GRN, Quantity = 2m, UnitCost = 4m,
-                LotNumber = "LOT-EXPIRED", ExpiryDate = new DateTime(2026, 11, 30)
+                MovementType = MovementType.GRN, Quantity = 2m, UnitCost = 4m
             });
             seed.InventoryLotBalances.AddRange(
                 new InventoryLotBalance
