@@ -280,6 +280,10 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 companyId, materialPlan.Id, 4m, 60m, completedBy);
             Assert.Equal("Completed", completedMaterialPlan.Status);
             Assert.Equal(60m, completedMaterialPlan.ActualCost);
+            var materialCost = await service.PrepareProjectCostJournalAsync(companyId, projectId,
+                "InventoryMovement", materialMovementId, new DateTime(2026, 12, 10), 60m,
+                debitAccountId, creditAccountId, preparedBy);
+            await service.PostProjectCostJournalAsync(companyId, materialCost.Id, journalPoster);
 
             var vendorPlan = await service.CreateResourcePlanAsync(companyId, projectId, "Vendor",
                 "Project supplier deliveries", null, null, vendorId, warehouseId, "EA", 8m, 30m,
@@ -291,6 +295,10 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 companyId, vendorPlan.Id, 6m, 180m, completedBy);
             Assert.Equal("Completed", completedVendorPlan.Status);
             Assert.Equal(180m, completedVendorPlan.ActualCost);
+            var vendorCost = await service.PrepareProjectCostJournalAsync(companyId, projectId,
+                "ResourcePlan", vendorPlan.Id, new DateTime(2026, 12, 12), 180m,
+                debitAccountId, creditAccountId, preparedBy);
+            await service.PostProjectCostJournalAsync(companyId, vendorCost.Id, journalPoster);
 
             var orphanedPostedCost = new ProjectCostJournal
             {
@@ -317,7 +325,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             Assert.Equal(0, closeout.OpenResourcePlanCount);
             Assert.Equal(0, closeout.UnbilledMilestoneCount);
             Assert.Equal(0, closeout.UnreconciledCostCount);
-            Assert.Equal(200m, closeout.TotalActualCost);
+            Assert.Equal(440m, closeout.TotalActualCost);
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.ApproveProjectCloseoutAsync(companyId, closeoutId, closeoutPreparer));
