@@ -642,7 +642,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             });
             seed.TaxAccountMappings.Add(new TaxAccountMapping
             {
-                CompanyId = companyId, TaxType = TaxType.VAT, Purpose = "AR-VAT-OUTPUT",
+                CompanyId = companyId, TenantId = tenantId, TaxType = TaxType.VAT, Purpose = "AR-VAT-OUTPUT",
                 TaxCodeId = taxCodeId, GlAccountId = vatOutputId, VersionNumber = 1,
                 EffectiveFrom = new DateTime(2026, 1, 1), Status = TaxConfigurationStatus.Approved,
                 ApprovedBy = approver, ApprovedAt = new DateTime(2026, 1, 1)
