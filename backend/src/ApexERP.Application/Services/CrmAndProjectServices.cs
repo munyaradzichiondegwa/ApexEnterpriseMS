@@ -1144,49 +1144,54 @@ namespace ApexERP.Application.Services
                 System.Text.Json.JsonSerializer.Serialize(payload));
         }
 
-        public async Task<ProjectTask> CreateTaskAsync(Guid companyId, Guid projectId, string name,
+        public Task<ProjectTask> CreateTaskAsync(Guid companyId, Guid projectId, string name,
             Guid? assignedTo, DateTime? dueDate, decimal budgetedHours, Guid? predecessorTaskId,
             CancellationToken ct = default)
         {
             if (string.IsNullOrWhiteSpace(name) || budgetedHours < 0m)
                 throw new InvalidOperationException("A task name and non-negative budgeted hours are required.");
-            var project = await _db.Projects.FirstOrDefaultAsync(x =>
-                x.Id == projectId && x.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Project not found in this company.");
-            if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
-                throw new InvalidOperationException("Tasks cannot be created on a closed project.");
-            if (assignedTo.HasValue && !await _db.Users.AnyAsync(x =>
-                x.Id == assignedTo.Value && x.CompanyId == companyId && x.IsActive, ct))
-                throw new InvalidOperationException("The task assignee must be an active user in this company.");
-            if (dueDate.HasValue && dueDate.Value.Date < project.StartDate.Date)
-                throw new InvalidOperationException("The task due date cannot precede the project start date.");
-            if (dueDate.HasValue && project.EndDate.HasValue &&
-                dueDate.Value.Date > project.EndDate.Value.Date)
-                throw new InvalidOperationException("The task due date cannot exceed the project end date.");
-
-            if (predecessorTaskId.HasValue)
+            return _db.InTransactionAsync(async token =>
             {
-                var predecessor = await _db.ProjectTasks.FirstOrDefaultAsync(x =>
-                    x.Id == predecessorTaskId.Value && x.CompanyId == companyId &&
-                    x.ProjectId == projectId, ct)
-                    ?? throw new InvalidOperationException("The predecessor task must belong to the same project and company.");
-                if (predecessorTaskId == Guid.Empty)
-                    throw new InvalidOperationException("A valid predecessor task is required.");
-                if (dueDate.HasValue && predecessor.DueDate.HasValue &&
-                    dueDate.Value.Date < predecessor.DueDate.Value.Date)
-                    throw new InvalidOperationException("A dependent task cannot be due before its predecessor.");
-            }
+                await _db.AcquireTransactionLockAsync($"project-closeout:{companyId:N}:{projectId:N}", token);
+                await _db.AcquireTransactionLockAsync($"project:task-dependency-graph:{companyId:N}:{projectId:N}", token);
+                var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                    x.Id == projectId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project not found in this company.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                    throw new InvalidOperationException("Tasks cannot be created on a closed project.");
+                if (assignedTo.HasValue && !await _db.Users.AnyAsync(x =>
+                    x.Id == assignedTo.Value && x.CompanyId == companyId && x.IsActive, token))
+                    throw new InvalidOperationException("The task assignee must be an active user in this company.");
+                if (dueDate.HasValue && dueDate.Value.Date < project.StartDate.Date)
+                    throw new InvalidOperationException("The task due date cannot precede the project start date.");
+                if (dueDate.HasValue && project.EndDate.HasValue &&
+                    dueDate.Value.Date > project.EndDate.Value.Date)
+                    throw new InvalidOperationException("The task due date cannot exceed the project end date.");
 
-            var task = new ProjectTask
-            {
-                Id = Guid.NewGuid(), CompanyId = companyId, ProjectId = projectId,
-                Name = name.Trim(), AssignedTo = assignedTo, DueDate = dueDate?.Date,
-                BudgetedHours = budgetedHours, PredecessorTaskId = predecessorTaskId,
-                IsComplete = false
-            };
-            _db.ProjectTasks.Add(task);
-            await _db.SaveChangesAsync(ct);
-            return task;
+                if (predecessorTaskId.HasValue)
+                {
+                    if (predecessorTaskId == Guid.Empty)
+                        throw new InvalidOperationException("A valid predecessor task is required.");
+                    var predecessor = await _db.ProjectTasks.FirstOrDefaultAsync(x =>
+                        x.Id == predecessorTaskId.Value && x.CompanyId == companyId &&
+                        x.ProjectId == projectId, token)
+                        ?? throw new InvalidOperationException("The predecessor task must belong to the same project and company.");
+                    if (dueDate.HasValue && predecessor.DueDate.HasValue &&
+                        dueDate.Value.Date < predecessor.DueDate.Value.Date)
+                        throw new InvalidOperationException("A dependent task cannot be due before its predecessor.");
+                }
+
+                var task = new ProjectTask
+                {
+                    Id = Guid.NewGuid(), CompanyId = companyId, ProjectId = projectId,
+                    Name = name.Trim(), AssignedTo = assignedTo, DueDate = dueDate?.Date,
+                    BudgetedHours = budgetedHours, PredecessorTaskId = predecessorTaskId,
+                    IsComplete = false
+                };
+                _db.ProjectTasks.Add(task);
+                await _db.SaveChangesAsync(token);
+                return task;
+            }, ct);
         }
 
         public Task<ProjectTask> SetTaskCompletionAsync(Guid companyId, Guid projectId,
