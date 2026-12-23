@@ -214,7 +214,13 @@ public sealed class ManufacturingExecutionIntegrationTests
                 centre.Id, "Assembly and test", 0m, 1m, date, date);
             await service.ReleaseAsync(companyId, workOrderId, date);
             await service.StartOperationAsync(companyId, operation.Id, operatorId, date);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
+                    "InProcess", 1m, 0m, 0m, 1m, date, inProcessInspector, "QC-INPROCESS-TOO-EARLY"));
             await service.CompleteOperationAsync(companyId, operation.Id, 1m, date, operationCompleter);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
+                    "InProcess", 1m, 0m, 0m, 1m, date, operationCompleter, "QC-INPROCESS-SELF"));
 
             await service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
                 "InProcess", 1m, 0m, 0m, 1m, date, inProcessInspector, "QC-INPROCESS-001");
