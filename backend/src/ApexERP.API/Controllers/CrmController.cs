@@ -144,7 +144,6 @@ namespace ApexERP.API.Controllers
                     {
                         var item = items[requested.Key];
                         var itemTraceBalances = traceBalances.Where(x => x.InventoryItemId == requested.Key).ToList();
-                        var hasTraceBalances = itemTraceBalances.Count > 0;
                         var requiresTraceability = item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking;
                         if (requiresTraceability && Math.Abs(itemTraceBalances.Sum(x => x.QuantityOnHand) - item.QuantityOnHand) > 0.000001m)
                             throw new InvalidOperationException($"Traceability balances do not reconcile to company stock for {item.Sku}; correct the lot/serial ledger before confirming reservations.");
