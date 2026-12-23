@@ -51,7 +51,12 @@ namespace ApexERP.Application.Services
 
                 PurchaseOrderLine? poLine = null;
                 if (line.PurchaseOrderLineId.HasValue)
+                {
                     poLine = poLines.SingleOrDefault(x => x.Id == line.PurchaseOrderLineId.Value);
+                    if (poLine == null)
+                        issues.Add(new MatchIssue(line.PurchaseOrderLineId.Value.ToString(),
+                            $"Invoice {entry.InvoiceNo} references a purchase-order line that does not belong to the linked purchase order."));
+                }
                 else
                 {
                     var candidates = poLines.Where(x => x.InventoryItemId == line.InventoryItemId.Value).ToList();
