@@ -280,7 +280,7 @@ namespace ApexERP.Application.Services
                 var expectedOutput = precedingOperations.Count == 0
                     ? wo.QtyToProduce : precedingOperations[^1].ActualOutputQuantity;
                 if (expectedOutput <= 0m || Math.Abs(actualOutputQuantity - expectedOutput) > 0.000001m)
-                    throw new InvalidOperationException("Operation output quantity must reconcile to the released quantity or the immediately preceding operation output. Record quality loss through the controlled production disposition workflow.");
+                    throw new InvalidOperationException("Operation output quantity must reconcile to the released quantity or the immediately preceding operation output. Record rejected or rework quantities through the inspection disposition workflow after confirming the full physical stage output.");
 
                 if (actualEnd.Date > operation.ScheduledEnd.Date)
                     throw new InvalidOperationException("An operation cannot complete after its scheduled end date; revise the approved routing schedule first.");
@@ -365,6 +365,10 @@ namespace ApexERP.Application.Services
                         x.CompanyId == companyId && x.WorkOrderId == workOrderId).ToListAsync(token);
                     if (operations.Count == 0 || operations.Any(x => x.Status != "Completed"))
                         throw new InvalidOperationException("Final inspection requires every routing operation to be completed.");
+                    var finalOperationOutput = operations.OrderBy(x => x.Sequence).Last().ActualOutputQuantity;
+                    if (Math.Abs(finalOperationOutput - wo.QtyToProduce) > 0.000001m ||
+                        Math.Abs(inspectedQuantity - finalOperationOutput) > 0.000001m)
+                        throw new InvalidOperationException("Final inspection quantity must reconcile to the last routing operation's recorded output and the released production quantity.");
                     if (operations.Any(x => x.OperatorId == inspectorId || x.CompletedBy == inspectorId))
                         throw new InvalidOperationException("A routing operator or operation completer cannot independently perform final inspection.");
                 }
