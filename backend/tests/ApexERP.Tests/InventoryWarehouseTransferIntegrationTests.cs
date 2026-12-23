@@ -323,7 +323,7 @@ public sealed class InventoryWarehouseTransferIntegrationTests
         Assert.Equal(4m, lotBalances.Single(x => x.WarehouseId == destinationId && x.LotNumber == "LOT-EXP-01").QuantityOnHand);
         Assert.Equal(1m, lotBalances.Single(x => x.WarehouseId == destinationId && x.LotNumber == "LOT-EXP-02").QuantityOnHand);
         Assert.Equal(new DateTime(2027, 1, 15),
-            lotBalances.Single(x => x.WarehouseId == destinationId && x.LotNumber == "LOT-EXP-01").ExpiryDate);
+            lotBalances.Single(x => x.WarehouseId == destinationId && x.LotNumber == "LOT-EXP-01").ExpiryDate!.Value);
         var serial = await verify.InventoryLotBalances.SingleAsync(x =>
             x.InventoryItemId == serialItemId && x.SerialNumber == "SERIAL-001");
         Assert.Equal(destinationId, serial.WarehouseId);
