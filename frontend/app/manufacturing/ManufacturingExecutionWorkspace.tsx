@@ -76,7 +76,7 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
         workCentreId: v.workCentreId || (centreResponse.data as WorkCentre[])[0]?.id || "" }));
       setReworkForm(v => ({ ...v, operationId: v.operationId || (routeResponse.data as Operation[]).find((x: Operation) => x.status === "Completed")?.id || "" }));
     } catch (e) { setError(extractErrorMessage(e)); }
-  }, []);
+  }, [orders]);
 
   useEffect(() => {
     if (!selectedOrderId && orders.length) setSelectedOrderId(orders.find(x => x.status === "InProgress")?.id || orders[0].id);
