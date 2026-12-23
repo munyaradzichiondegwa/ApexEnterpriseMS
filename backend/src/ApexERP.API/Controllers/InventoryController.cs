@@ -530,9 +530,6 @@ namespace ApexERP.API.Controllers
                 var negativeLocations = itemMovements.Where(x => x.Quantity < 0m)
                     .Select(x => new { warehouseId = x.WarehouseId, quantity = x.Quantity }).ToList();
                 var noNegativeLocations = negativeLocations.Count == 0;
-                var eligiblePhysical = !quantityReconciled || !traceabilityReconciled || !noNegativeLocations
-                    ? 0m : item.QuantityOnHand - unavailableTraceQuantity;
-                var reservationsCovered = alreadyReserved <= eligiblePhysical + 0.000001m;
                 var locationRows = warehouses.Select(w =>
                 {
                     var movementQty = itemMovements.Where(x => x.WarehouseId == w.Id).Sum(x => x.Quantity);
@@ -566,6 +563,15 @@ namespace ApexERP.API.Controllers
                     ? itemTraces.Where(x => !x.WarehouseId.HasValue && !x.IsQuarantined &&
                         (!x.ExpiryDate.HasValue || x.ExpiryDate.Value.Date < asOfDate)).Sum(x => x.QuantityOnHand)
                     : 0m;
+                var unassignedTraceReconciled = !requiresTraceability ||
+                    Math.Abs(unassignedMovement - itemTraces.Where(x => !x.WarehouseId.HasValue)
+                        .Sum(x => x.QuantityOnHand)) <= 0.000001m;
+                var traceLocationsReconciled = locationRows.All(x => x.TraceabilityReconciled) &&
+                    unassignedTraceReconciled;
+                var eligiblePhysical = !quantityReconciled || !traceabilityReconciled ||
+                    !traceLocationsReconciled || !noNegativeLocations
+                    ? 0m : item.QuantityOnHand - unavailableTraceQuantity;
+                var reservationsCovered = alreadyReserved <= eligiblePhysical + 0.000001m;
                 return new
                 {
                     item.Id, item.Sku, item.Name, item.ValuationMethod, item.QuantityOnHand,
@@ -578,10 +584,11 @@ namespace ApexERP.API.Controllers
                     UnassignedExpiredOrMissingExpiryQuantity = unassignedExpiry,
                     WarehouseBalances = locationRows, NegativeLocations = negativeLocations,
                     QuantityReconciled = quantityReconciled, TraceabilityReconciled = traceabilityReconciled,
+                    TraceabilityLocationsReconciled = traceLocationsReconciled,
                     FifoLayersReconciled = fifoReconciled, NoNegativeLocations = noNegativeLocations,
                     ReservationsCovered = reservationsCovered,
-                    IntegrityPassed = quantityReconciled && traceabilityReconciled && fifoReconciled &&
-                        noNegativeLocations && reservationsCovered
+                    IntegrityPassed = quantityReconciled && traceabilityReconciled && traceLocationsReconciled &&
+                        fifoReconciled && noNegativeLocations && reservationsCovered
                 };
             }).ToList();
             return Ok(new
