@@ -101,6 +101,18 @@ namespace ApexERP.Tests
             await using var ctx = db.NewContext(f.CompanyId);
             var (ap, match) = Services(ctx);
 
+            var correctlyAttributedInvoice = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                new DateTime(2026, 12, 19), "USD", 1m,
+                new[]
+                {
+                    new ApInvoiceLineRequest("First PO line", 1m, 10m, null, f.ExpenseAccountId,
+                        f.InventoryItemId, PurchaseOrderLineId: f.FirstPoLineId),
+                    new ApInvoiceLineRequest("Second PO line", 1m, 20m, null, f.ExpenseAccountId,
+                        f.InventoryItemId, PurchaseOrderLineId: f.SecondPoLineId)
+                }, purchaseOrderId: f.PurchaseOrderId);
+            var correctlyMatched = await match.EvaluateAsync(f.CompanyId, correctlyAttributedInvoice);
+            Assert.Equal(MatchOutcome.Matched, correctlyMatched.Outcome);
+
             // The aggregate average invoice price is $15, exactly the aggregate PO average.
             // Each invoice line is nevertheless priced against the wrong individual PO line.
             var invoice = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
