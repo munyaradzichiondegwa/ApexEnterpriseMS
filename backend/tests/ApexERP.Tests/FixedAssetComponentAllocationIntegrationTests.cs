@@ -119,7 +119,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                 service.PostComponentCostAllocationAsync(companyId, batchId, posterId));
             ctx.AssetRevaluations.Remove(laterRevaluation);
             await ctx.SaveChangesAsync();
-            async Task<bool> TryPostAsync(Guid postingUserId)
+            async Task<(bool Success, string? Error)> TryPostAsync(Guid postingUserId)
             {
                 await using var postingContext = db.NewContext(companyId);
                 var postingService = new FixedAssetService(postingContext,
@@ -127,18 +127,20 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                 try
                 {
                     await postingService.PostComponentCostAllocationAsync(companyId, batchId, postingUserId);
-                    return true;
+                    return (true, null);
                 }
-                catch (InvalidOperationException)
+                catch (InvalidOperationException ex)
                 {
-                    return false;
+                    return (false, ex.Message);
                 }
             }
 
             // Independent contexts contend for the same draft batch. Exactly one may post it.
             var concurrentPosts = await Task.WhenAll(Enumerable.Range(0, 8)
                 .Select(_ => TryPostAsync(Guid.NewGuid())));
-            Assert.Single(concurrentPosts.Where(x => x));
+            Assert.True(concurrentPosts.Count(x => x.Success) == 1,
+                "Exactly one component allocation post should succeed. Failures: " +
+                string.Join(" || ", concurrentPosts.Where(x => !x.Success).Select(x => x.Error)));
         }
 
         await using var verify = db.NewContext(companyId);
