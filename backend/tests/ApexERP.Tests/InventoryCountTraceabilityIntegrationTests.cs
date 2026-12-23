@@ -226,6 +226,8 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         var history = await service.GetLotQuarantineHistoryAsync(companyId, dueLot.LotBalanceId);
         Assert.Equal(new[] { "Quarantined", "Released" }, history.Select(x => x.Action).ToArray());
         Assert.All(history, x => Assert.Equal(companyId, x.CompanyId));
+        history[0].Notes = "Tampered historical evidence";
+        await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.GetExpiryAlertsAsync(companyId, today, 366));
