@@ -485,16 +485,21 @@ public sealed class ManufacturingWorkflowIntegrationTests
 
             var inProcess = await service.RecordInspectionAsync(scenario.CompanyId, scenario.WorkOrderId,
                 operationId, "InProcess", 1m, 0m, 0m, 1m,
-                new DateTime(2026, 12, 15), inspectorId, "inspection://in-process/01");
+                new DateTime(2026, 12, 15, 15, 1, 0), inspectorId, "inspection://in-process/01");
             Assert.Equal("ReworkRequired", inProcess.Result);
             var rework = await service.PrepareReworkAsync(scenario.CompanyId, scenario.WorkOrderId,
                 operationId, 1m, 5m, "Correct assembly alignment", reworkPreparer);
             await service.ApproveReworkAsync(scenario.CompanyId, rework.Id, reworkApprover);
             await service.PostReworkAsync(scenario.CompanyId, rework.Id, reworkPoster, new DateTime(2026, 12, 15));
 
+            var earlyFinalInspection = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordInspectionAsync(scenario.CompanyId, scenario.WorkOrderId,
+                    null, "Final", 1m, 0.5m, 0.5m, 0m,
+                    new DateTime(2026, 12, 15, 14, 59, 0), Guid.NewGuid(), "inspection://final/early"));
+            Assert.Contains("before the last routing operation", earlyFinalInspection.Message);
             var finalInspection = await service.RecordInspectionAsync(scenario.CompanyId, scenario.WorkOrderId,
                 null, "Final", 1m, 0.5m, 0.5m, 0m,
-                new DateTime(2026, 12, 15), Guid.NewGuid(), "inspection://final/01");
+                new DateTime(2026, 12, 15, 15, 1, 0), Guid.NewGuid(), "inspection://final/01");
             Assert.Equal("Rejected", finalInspection.Result);
             var scrap = await service.PrepareScrapAsync(scenario.CompanyId, scenario.WorkOrderId,
                 0.5m, "FINAL-QUALITY-REJECT", scrapPreparer);
