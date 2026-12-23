@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 92,
-  "migrationIdCount": 92,
+  "sourceFileCount": 93,
+  "migrationIdCount": 93,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2079,6 +2079,23 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261223250000"
+    },
+    {
+      "migrationId": "20261223260000_AddFixedAssetDisposalJournalEvidence",
+      "className": "AddFixedAssetDisposalJournalEvidence",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223260000_AddFixedAssetDisposalJournalEvidence.cs",
+      "sourceSha": "0add13e27f2aa2287950525592d74bdf293d4ff5",
+      "operations": {
+        "AddColumn": 1,
+        "CreateIndex": 1
+      },
+      "referencedIdentifiers": [
+        "FixedAssets",
+        "DisposalJournalEntryId",
+        "IX_FixedAssets_CompanyId_DisposalJournalEntryId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223260000"
     }
   ],
   "verificationBaseline": {
