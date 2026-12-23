@@ -123,7 +123,7 @@ namespace ApexERP.Application.Services
             var anyPriceWithinTolerance = assigned.Any(pair =>
             {
                 var poLine = poLines.Single(x => x.Id == pair.Key);
-                return pair.Value.Any(entry => entry.Line.UnitCost != poLine.UnitCost);
+                return pair.Value.Any(entry => entry.Current && entry.Line.UnitCost != poLine.UnitCost);
             });
             if (anyPriceWithinTolerance && outcome == MatchOutcome.Matched)
                 outcome = MatchOutcome.WithinTolerance;
