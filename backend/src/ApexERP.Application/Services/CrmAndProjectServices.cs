@@ -547,6 +547,16 @@ namespace ApexERP.Application.Services
                 if (await _db.ProjectMilestoneCredits.AnyAsync(x =>
                     x.CompanyId == companyId && x.CreditNoteId == creditNoteId, token))
                     throw new InvalidOperationException("This posted credit note has already been linked to a project milestone.");
+                var invoice = await _db.ArInvoices.FirstOrDefaultAsync(x =>
+                    x.Id == creditNote.ArInvoiceId && x.CompanyId == companyId &&
+                    x.CustomerId == creditNote.CustomerId && x.Status != InvoiceStatus.Draft &&
+                    x.Status != InvoiceStatus.Cancelled, token)
+                    ?? throw new InvalidOperationException("The credit note must reference a valid posted invoice in this company.");
+                var alreadyCreditedOnBilling = await _db.ProjectMilestoneCredits.Where(x =>
+                    x.CompanyId == companyId && x.ProjectMilestoneBillingId == billing.Id)
+                    .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
+                if (creditNote.Amount <= 0m || creditNote.Amount > billing.Amount - alreadyCreditedOnBilling + 0.000001m)
+                    throw new InvalidOperationException("The credit note cannot exceed the uncredited value of its specific milestone invoice.");
                 var journal = await _db.JournalEntries.FirstOrDefaultAsync(x =>
                     x.Id == creditNote.JournalEntryId.Value && x.CompanyId == companyId &&
                     x.Status == JournalStatus.Posted && x.Source == JournalSource.AR &&
