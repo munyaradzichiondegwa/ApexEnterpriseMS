@@ -481,6 +481,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         var managerId = Guid.NewGuid();
         var roleId = Guid.NewGuid();
         var movementId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
         var debitId = Guid.NewGuid();
         var creditId = Guid.NewGuid();
         var preparer = Guid.NewGuid();
@@ -517,9 +518,15 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2027, 12, 31),
                 Budget = 1000m, Status = ProjectStatus.Active
             });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "PRJ-COST-ITEM",
+                Name = "Project cost material", AssetAccountId = creditId, CogsAccountId = debitId,
+                QuantityOnHand = 0m, AverageCost = 10m, IsActive = true
+            });
             seed.InventoryMovements.Add(new InventoryMovement
             {
-                Id = movementId, CompanyId = companyId, InventoryItemId = Guid.NewGuid(),
+                Id = movementId, CompanyId = companyId, InventoryItemId = itemId,
                 MovementDate = new DateTime(2026, 12, 10), MovementType = MovementType.ProductionIssue,
                 Quantity = -2m, UnitCost = 10m, Reference = "PROJECT-COST-SOURCE", ProjectId = projectId
             });
