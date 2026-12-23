@@ -407,6 +407,132 @@ namespace ApexERP.API.Controllers
             });
         }
 
+        [HttpGet("reconciliation")]
+        public async Task<IActionResult> GetCompanyInventoryReconciliation(CancellationToken ct)
+        {
+            var asOfDate = DateTime.UtcNow.Date;
+            var items = await _db.InventoryItems.Where(x => x.CompanyId == CompanyId)
+                .OrderBy(x => x.Sku).ToListAsync(ct);
+            var warehouses = await _db.Warehouses.Where(x => x.CompanyId == CompanyId)
+                .OrderBy(x => x.Code).Select(x => new { x.Id, x.Code, x.Name }).ToListAsync(ct);
+            var itemIds = items.Select(x => x.Id).ToArray();
+            if (itemIds.Length == 0)
+                return Ok(new { asOfDate, rows = Array.Empty<object>(), integrityPassed = true });
+
+            var movements = await _db.InventoryMovements.Where(x =>
+                x.CompanyId == CompanyId && itemIds.Contains(x.InventoryItemId))
+                .GroupBy(x => new { x.InventoryItemId, x.WarehouseId })
+                .Select(g => new { g.Key.InventoryItemId, g.Key.WarehouseId, Quantity = g.Sum(x => x.Quantity) })
+                .ToListAsync(ct);
+            var layers = await _db.InventoryCostLayers.Where(x =>
+                x.CompanyId == CompanyId && itemIds.Contains(x.InventoryItemId))
+                .GroupBy(x => new { x.InventoryItemId, x.WarehouseId })
+                .Select(g => new { g.Key.InventoryItemId, g.Key.WarehouseId,
+                    Quantity = g.Sum(x => x.RemainingQuantity),
+                    Value = g.Sum(x => x.RemainingQuantity * x.UnitCost) })
+                .ToListAsync(ct);
+            var traces = await _db.InventoryLotBalances.Where(x =>
+                x.CompanyId == CompanyId && itemIds.Contains(x.InventoryItemId) && x.QuantityOnHand > 0m)
+                .Select(x => new { x.InventoryItemId, x.WarehouseId, x.QuantityOnHand,
+                    x.IsQuarantined, x.ExpiryDate, x.LotNumber, x.SerialNumber })
+                .ToListAsync(ct);
+            var reserved = await (from line in _db.SalesOrderLines
+                join order in _db.SalesOrders on line.SalesOrderId equals order.Id
+                where order.CompanyId == CompanyId && itemIds.Contains(line.InventoryItemId) &&
+                    (order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.Invoiced)
+                group line by line.InventoryItemId into g
+                select new { ItemId = g.Key, Quantity = g.Sum(x => x.Quantity) }).ToListAsync(ct);
+            var reservedByItem = reserved.ToDictionary(x => x.ItemId, x => x.Quantity);
+            static string Key(Guid? id) => id.HasValue ? id.Value.ToString("N") : "UNASSIGNED";
+            var rows = items.Select(item =>
+            {
+                var itemMovements = movements.Where(x => x.InventoryItemId == item.Id).ToList();
+                var itemLayers = layers.Where(x => x.InventoryItemId == item.Id).ToList();
+                var itemTraces = traces.Where(x => x.InventoryItemId == item.Id).ToList();
+                var movementTotal = itemMovements.Sum(x => x.Quantity);
+                var layerTotal = itemLayers.Sum(x => x.Quantity);
+                var traceTotal = itemTraces.Sum(x => x.QuantityOnHand);
+                var quarantineTotal = itemTraces.Where(x => x.IsQuarantined).Sum(x => x.QuantityOnHand);
+                var expiredOrMissingExpiry = item.RequiresExpiryTracking
+                    ? itemTraces.Where(x => !x.IsQuarantined &&
+                        (!x.ExpiryDate.HasValue || x.ExpiryDate.Value.Date < asOfDate))
+                        .Sum(x => x.QuantityOnHand)
+                    : 0m;
+                var unavailableTraceQuantity = itemTraces.Where(x => x.IsQuarantined ||
+                    (item.RequiresExpiryTracking && (!x.ExpiryDate.HasValue || x.ExpiryDate.Value.Date < asOfDate)))
+                    .Sum(x => x.QuantityOnHand);
+                var alreadyReserved = reservedByItem.GetValueOrDefault(item.Id);
+                var requiresTraceability = item.RequiresLotTracking || item.RequiresSerialTracking ||
+                    item.RequiresExpiryTracking || itemTraces.Count > 0;
+                var quantityReconciled = Math.Abs(movementTotal - item.QuantityOnHand) <= 0.000001m;
+                var traceabilityReconciled = !requiresTraceability ||
+                    Math.Abs(traceTotal - movementTotal) <= 0.000001m;
+                var fifoReconciled = item.ValuationMethod != ValuationMethod.FIFO ||
+                    Math.Abs(layerTotal - movementTotal) <= 0.000001m;
+                var negativeLocations = itemMovements.Where(x => x.Quantity < 0m)
+                    .Select(x => new { warehouseId = x.WarehouseId, quantity = x.Quantity }).ToList();
+                var noNegativeLocations = negativeLocations.Count == 0;
+                var eligiblePhysical = item.QuantityOnHand - unavailableTraceQuantity;
+                var reservationsCovered = alreadyReserved <= eligiblePhysical + 0.000001m;
+                var locationRows = warehouses.Select(w =>
+                {
+                    var movementQty = itemMovements.Where(x => x.WarehouseId == w.Id).Sum(x => x.Quantity);
+                    var layerQty = itemLayers.Where(x => x.WarehouseId == w.Id).Sum(x => x.Quantity);
+                    var quarantineQty = itemTraces.Where(x => x.WarehouseId == w.Id && x.IsQuarantined).Sum(x => x.QuantityOnHand);
+                    var expiredQty = item.RequiresExpiryTracking
+                        ? itemTraces.Where(x => x.WarehouseId == w.Id && !x.IsQuarantined &&
+                            (!x.ExpiryDate.HasValue || x.ExpiryDate.Value.Date < asOfDate)).Sum(x => x.QuantityOnHand)
+                        : 0m;
+                    var value = item.ValuationMethod == ValuationMethod.FIFO
+                        ? itemLayers.Where(x => x.WarehouseId == w.Id).Sum(x => x.Value)
+                        : Math.Round(movementQty * item.AverageCost, 6);
+                    return new
+                    {
+                        w.Id, w.Code, w.Name, Quantity = movementQty,
+                        QuarantinedQuantity = quarantineQty, ExpiredOrMissingExpiryQuantity = expiredQty,
+                        EligibleQuantity = movementQty - quarantineQty - expiredQty,
+                        InventoryValue = value,
+                        FifoLayerQuantity = item.ValuationMethod == ValuationMethod.FIFO ? layerQty : (decimal?)null,
+                        FifoLayerDifference = item.ValuationMethod == ValuationMethod.FIFO ? movementQty - layerQty : (decimal?)null,
+                        HasNegativeBalance = movementQty < 0m
+                    };
+                }).ToList();
+                var unassignedMovement = itemMovements.Where(x => !x.WarehouseId.HasValue).Sum(x => x.Quantity);
+                var unassignedQuarantine = itemTraces.Where(x => !x.WarehouseId.HasValue && x.IsQuarantined).Sum(x => x.QuantityOnHand);
+                var unassignedExpiry = item.RequiresExpiryTracking
+                    ? itemTraces.Where(x => !x.WarehouseId.HasValue && !x.IsQuarantined &&
+                        (!x.ExpiryDate.HasValue || x.ExpiryDate.Value.Date < asOfDate)).Sum(x => x.QuantityOnHand)
+                    : 0m;
+                return new
+                {
+                    item.Id, item.Sku, item.Name, item.ValuationMethod, item.QuantityOnHand,
+                    MovementLedgerQuantity = movementTotal, TraceabilityQuantity = traceTotal,
+                    FifoLayerQuantity = item.ValuationMethod == ValuationMethod.FIFO ? layerTotal : (decimal?)null,
+                    QuarantinedQuantity = quarantineTotal, ExpiredOrMissingExpiryQuantity = expiredOrMissingExpiry,
+                    ReservedQuantity = alreadyReserved, AvailableToPromise = eligiblePhysical - alreadyReserved,
+                    UnassignedQuantity = unassignedMovement,
+                    UnassignedQuarantinedQuantity = unassignedQuarantine,
+                    UnassignedExpiredOrMissingExpiryQuantity = unassignedExpiry,
+                    WarehouseBalances = locationRows, NegativeLocations = negativeLocations,
+                    QuantityReconciled = quantityReconciled, TraceabilityReconciled = traceabilityReconciled,
+                    FifoLayersReconciled = fifoReconciled, NoNegativeLocations = noNegativeLocations,
+                    ReservationsCovered = reservationsCovered,
+                    IntegrityPassed = quantityReconciled && traceabilityReconciled && fifoReconciled &&
+                        noNegativeLocations && reservationsCovered
+                };
+            }).ToList();
+            return Ok(new
+            {
+                asOfDate, rows,
+                totalItems = rows.Count,
+                failedItems = rows.Count(x => !x.IntegrityPassed),
+                totalQuarantinedQuantity = rows.Sum(x => x.QuarantinedQuantity),
+                totalExpiredOrMissingExpiryQuantity = rows.Sum(x => x.ExpiredOrMissingExpiryQuantity),
+                totalAvailableToPromise = rows.Sum(x => x.AvailableToPromise),
+                integrityPassed = rows.All(x => x.IntegrityPassed)
+            });
+        }
+
         [HttpPost("movements/transfer")]
         public async Task<IActionResult> Transfer(TransferStockRequest req, CancellationToken ct)
         {
