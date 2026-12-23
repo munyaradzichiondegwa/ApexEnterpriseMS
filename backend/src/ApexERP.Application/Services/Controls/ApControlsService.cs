@@ -183,7 +183,7 @@ namespace ApexERP.Application.Services
                 await _db.AcquireTransactionLockAsync($"ap-match:invoice:{companyId:N}:{invoiceId:N}", token);
                 if (target.PurchaseOrderId.HasValue)
                     await _db.AcquireTransactionLockAsync(
-                        $"ap-match:po:{companyId:N}:{target.PurchaseOrderId.Value:N}", token);
+                        $"purchase-order:{companyId:N}:{target.PurchaseOrderId.Value:N}", token);
 
                 var inv = await _db.ApInvoices.FirstOrDefaultAsync(i =>
                     i.Id == invoiceId && i.CompanyId == companyId, token)
