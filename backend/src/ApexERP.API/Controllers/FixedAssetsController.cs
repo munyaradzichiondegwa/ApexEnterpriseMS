@@ -31,6 +31,14 @@ namespace ApexERP.API.Controllers
             _audit = audit;
         }
 
+        [HttpGet("reconciliation/lifecycle")]
+        [HasPermission(Permissions.FixedAssetsRead)]
+        public async Task<IActionResult> GetLifecycleReconciliation(CancellationToken ct)
+        {
+            var reconciliation = await _assets.GetLifecycleReconciliationAsync(CompanyId, ct);
+            return Ok(reconciliation);
+        }
+
         [HttpGet("categories")]
         public async Task<IActionResult> GetCategories() =>
             Ok(await _db.AssetCategories.Where(c => c.CompanyId == CompanyId).OrderBy(c => c.Name).ToListAsync());
