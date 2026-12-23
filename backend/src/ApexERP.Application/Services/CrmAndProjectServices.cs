@@ -1100,7 +1100,8 @@ namespace ApexERP.Application.Services
             // Unreconciled/orphaned ProjectCostJournal rows remain blockers but must not inflate actuals.
             var totalActualCost = postedSources.Sum(x => x.Amount);
             var totalBilled = await _db.ProjectMilestones.Where(x => x.CompanyId == companyId &&
-                x.ProjectId == projectId && x.Status == "Billed").SumAsync(x => x.Amount, ct);
+                x.ProjectId == projectId && x.Status != "Cancelled")
+                .SumAsync(x => (decimal?)(x.BilledAmount - x.CreditedAmount), ct) ?? 0m;
             var blockerCount = openTasks.Count + unapprovedTimesheets.Count + openPlans.Count +
                 unbilledMilestones.Count + unreconciledCosts.Count;
             var payload = new
