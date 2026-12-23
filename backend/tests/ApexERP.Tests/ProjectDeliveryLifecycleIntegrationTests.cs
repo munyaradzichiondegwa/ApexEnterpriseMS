@@ -584,4 +584,110 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         Assert.Equal(2, await verify.ProjectCostJournals.CountAsync(x =>
             x.CompanyId == companyId && x.SourceType == "InventoryMovement" && x.SourceId == movementId));
     }
+
+    [PostgresFact]
+    public async Task Project_milestone_partial_billings_reconcile_to_AR_invoices_and_closeout_total()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var revenueId = Guid.NewGuid();
+        var arId = Guid.NewGuid();
+        var vatControlId = Guid.NewGuid();
+        var vatOutputId = Guid.NewGuid();
+        var preparer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        var biller = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Milestone billing tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Milestone billing company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project manager" });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, Email = "milestone-manager@example.test",
+                PasswordHash = "test-hash", RoleId = roleId, FirstName = "Milestone", LastName = "Manager"
+            });
+            seed.Customers.Add(new Customer
+            {
+                Id = customerId, CompanyId = companyId, Code = "C-MILESTONE",
+                Name = "Milestone customer", Currency = "USD", IsActive = true
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = revenueId, CompanyId = companyId, Code = "4100", Name = "Project revenue", Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = arId, CompanyId = companyId, Code = "1200", Name = "Trade receivables", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = vatControlId, CompanyId = companyId, Code = "2150", Name = "VAT control", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = vatOutputId, CompanyId = companyId, Code = "2160", Name = "VAT output", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-MILESTONE",
+                Name = "Partial milestone billing", ManagerId = managerId, ClientId = customerId,
+                StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2027, 12, 31),
+                Budget = 1000m, Status = ProjectStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        Guid milestoneId;
+        await using (var ctx = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+            var ar = new ArService(ctx, gl);
+            var service = new ProjectService(ctx, gl, ar);
+            var milestone = await service.CreateMilestoneAsync(companyId, projectId,
+                "Design and mobilisation", null, new DateTime(2026, 12, 15), 100m, "USD", 1m,
+                revenueId, arId, vatControlId, vatOutputId, null, preparer);
+            milestoneId = milestone.Id;
+            await service.ApproveMilestoneAsync(companyId, milestoneId, approver);
+
+            var first = await service.BillMilestoneAsync(companyId, milestoneId, biller,
+                amountToBill: 40m);
+            Assert.Equal("PartiallyBilled", first.Status);
+            Assert.Equal(40m, first.BilledAmount);
+            Assert.NotNull(first.InvoiceId);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.BillMilestoneAsync(companyId, milestoneId, biller, amountToBill: 61m));
+            Assert.Equal(1, await ctx.ProjectMilestoneBillings.CountAsync(x =>
+                x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId));
+
+            var second = await service.BillMilestoneAsync(companyId, milestoneId, biller,
+                amountToBill: 60m);
+            Assert.Equal("Billed", second.Status);
+            Assert.Equal(100m, second.BilledAmount);
+            Assert.NotNull(second.InvoiceId);
+            Assert.Equal(2, await ctx.ProjectMilestoneBillings.CountAsync(x =>
+                x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId));
+
+            var closeout = await service.PrepareProjectCloseoutAsync(companyId, projectId, Guid.NewGuid());
+            Assert.Equal("Draft", closeout.Status);
+            Assert.Equal(0, closeout.UnbilledMilestoneCount);
+            Assert.Equal(100m, closeout.TotalBilled);
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: tenantId);
+        var billingRecords = await verify.ProjectMilestoneBillings.Where(x =>
+            x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId)
+            .OrderBy(x => x.Amount).ToListAsync();
+        Assert.Equal(new[] { 40m, 60m }, billingRecords.Select(x => x.Amount).ToArray());
+        var invoices = await verify.ArInvoices.Where(x =>
+            billingRecords.Select(b => b.InvoiceId).Contains(x.Id)).ToListAsync();
+        Assert.Equal(new[] { 40m, 60m }, invoices.Select(x => x.Total).OrderBy(x => x).ToArray());
+        Assert.All(invoices, x => Assert.Equal(InvoiceStatus.Posted, x.Status));
+    }
 }
