@@ -141,6 +141,7 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<ProjectResourcePlan> ProjectResourcePlans => Set<ProjectResourcePlan>();
         public DbSet<ProjectMilestone> ProjectMilestones => Set<ProjectMilestone>();
         public DbSet<ProjectMilestoneBilling> ProjectMilestoneBillings => Set<ProjectMilestoneBilling>();
+        public DbSet<ProjectMilestoneCredit> ProjectMilestoneCredits => Set<ProjectMilestoneCredit>();
         public DbSet<ProjectCostJournal> ProjectCostJournals => Set<ProjectCostJournal>();
         public DbSet<ProjectCloseout> ProjectCloseouts => Set<ProjectCloseout>();
         public DbSet<Timesheet> Timesheets => Set<Timesheet>();
