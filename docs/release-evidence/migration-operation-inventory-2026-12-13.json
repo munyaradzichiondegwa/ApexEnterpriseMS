@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 94,
-  "migrationIdCount": 94,
+  "sourceFileCount": 95,
+  "migrationIdCount": 95,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2113,6 +2113,23 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261223270000"
+    },
+    {
+      "migrationId": "20261223280000_AddSupplierReturnCancellation",
+      "className": "AddSupplierReturnCancellation",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223280000_AddSupplierReturnCancellation.cs",
+      "sourceSha": "d74fd400a080f45bffc82892cc56bd17da36d40f",
+      "operations": {
+        "AddColumn": 3
+      },
+      "referencedIdentifiers": [
+        "SupplierReturns",
+        "CancelledBy",
+        "CancelledAt",
+        "CancellationReason"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223280000"
     }
   ],
   "verificationBaseline": {
