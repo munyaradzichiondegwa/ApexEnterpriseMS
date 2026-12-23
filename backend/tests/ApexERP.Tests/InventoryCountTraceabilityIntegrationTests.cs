@@ -230,6 +230,31 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         var history = await service.GetLotQuarantineHistoryAsync(companyId, dueLot.LotBalanceId);
         Assert.Equal(new[] { "Quarantined", "Released" }, history.Select(x => x.Action).ToArray());
         Assert.All(history, x => Assert.Equal(companyId, x.CompanyId));
+
+        async Task<bool> TryConcurrentQuarantineAsync(Guid actorId)
+        {
+            await using var independent = db.NewContext(companyId, tenantId: tenantId);
+            var independentService = new InventoryService(independent,
+                new GlPostingService(independent, new AuditService(independent), new JournalControlOptions()));
+            try
+            {
+                await independentService.SetLotQuarantineAsync(companyId, dueLot.LotBalanceId,
+                    true, "Concurrent quality hold confirmation", actorId);
+                return true;
+            }
+            catch (InvalidOperationException) { return false; }
+        }
+        var quarantineOutcomes = await Task.WhenAll(
+            TryConcurrentQuarantineAsync(Guid.NewGuid()),
+            TryConcurrentQuarantineAsync(Guid.NewGuid()));
+        Assert.Single(quarantineOutcomes.Where(x => x));
+        Assert.Single(quarantineOutcomes.Where(x => !x));
+        Assert.True((await ctx.InventoryLotBalances.SingleAsync(x =>
+            x.Id == dueLot.LotBalanceId)).IsQuarantined);
+        var concurrentHistory = await service.GetLotQuarantineHistoryAsync(companyId, dueLot.LotBalanceId);
+        Assert.Equal(new[] { "Quarantined", "Released", "Quarantined" },
+            concurrentHistory.Select(x => x.Action).ToArray());
+
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetLotQuarantineAsync(
             companyId, otherLotBalanceId,
             true, "Cross-company quarantine attempt", Guid.NewGuid()));
