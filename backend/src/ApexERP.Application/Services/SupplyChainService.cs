@@ -314,8 +314,7 @@ namespace ApexERP.Application.Services
                     foreach (var receiptLine in receipt.Lines)
                     {
                         var poLine = po.Lines.First(x => x.Id == receiptLine.PurchaseOrderLineId);
-                        var invoiced = invoices.SelectMany(x => x.Lines)
-                            .Where(x => x.InventoryItemId == poLine.InventoryItemId).Sum(x => x.Quantity);
+                        var invoiced = GetInvoicedQuantityForPurchaseOrderLine(invoices, po.Lines, poLine);
                         if (invoiced > 0m)
                             throw new InvalidOperationException("A full GRN reversal is blocked while any quantity on the purchase order has been invoiced; reverse or credit the AP invoice through its controlled workflow first.");
                         var alreadyReturned = returnHeaders.SelectMany(x => x.Lines)
@@ -354,8 +353,7 @@ namespace ApexERP.Application.Services
                         .Where(x => x.GoodsReceiptLineId == receiptLine.Id).Sum(x => x.Quantity);
                     if (request.Quantity > receiptLine.QuantityReceived - priorReceiptReturns)
                         throw new InvalidOperationException("The return quantity exceeds the unreturned quantity on its goods-receipt line.");
-                    var invoiced = invoices.SelectMany(x => x.Lines)
-                        .Where(x => x.InventoryItemId == poLine.InventoryItemId).Sum(x => x.Quantity);
+                    var invoiced = GetInvoicedQuantityForPurchaseOrderLine(invoices, po.Lines, poLine);
                     var draftReturnsForPoLine = returnHeaders.Where(x => x.Status == "Draft")
                         .SelectMany(x => x.Lines)
                         .Where(x => allReceiptLines.Any(r => r.Id == x.GoodsReceiptLineId &&
@@ -891,6 +889,22 @@ namespace ApexERP.Application.Services
             await _db.TryAcquireTransactionLockAsync($"docno:{companyId:N}:{prefix}", ct);
             var count = await _db.GoodsReceipts.IgnoreQueryFilters().CountAsync(g => g.CompanyId == companyId && g.GrnNo.StartsWith(prefix), ct);
             return $"{prefix}{(count + 1):D5}";
+        }
+
+        private static decimal GetInvoicedQuantityForPurchaseOrderLine(
+            IReadOnlyCollection<ApInvoice> invoices, IReadOnlyCollection<PurchaseOrderLine> purchaseOrderLines,
+            PurchaseOrderLine purchaseOrderLine)
+        {
+            var sameItemLines = invoices.SelectMany(x => x.Lines)
+                .Where(x => x.InventoryItemId == purchaseOrderLine.InventoryItemId).ToList();
+            var legacyUnattributed = sameItemLines.Where(x => !x.PurchaseOrderLineId.HasValue)
+                .Sum(x => x.Quantity);
+            if (legacyUnattributed > 0m && purchaseOrderLines.Count(x =>
+                x.InventoryItemId == purchaseOrderLine.InventoryItemId) > 1)
+                throw new InvalidOperationException(
+                    "Legacy AP invoice quantities for this repeated inventory item cannot be attributed safely to an individual purchase-order line; reconcile the invoice line attribution before preparing or posting a supplier return.");
+            return sameItemLines.Where(x => x.PurchaseOrderLineId == purchaseOrderLine.Id)
+                .Sum(x => x.Quantity) + legacyUnattributed;
         }
     }
 }
