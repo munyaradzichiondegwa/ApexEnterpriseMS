@@ -156,6 +156,7 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         var otherTenantId = Guid.NewGuid();
         var itemId = Guid.NewGuid();
         var otherItemId = Guid.NewGuid();
+        var otherLotBalanceId = Guid.NewGuid();
         var warehouseId = Guid.NewGuid();
         var assetAccountId = Guid.NewGuid();
         var expenseAccountId = Guid.NewGuid();
@@ -193,7 +194,7 @@ public sealed class InventoryCountTraceabilityIntegrationTests
                 new InventoryLotBalance { CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId, LotNumber = "LOT-EXPIRED", ExpiryDate = today.AddDays(-1), QuantityOnHand = 1m, UnitCost = 4m, SourceMovementId = movementIds[0], IsQuarantined = true, QuarantineReason = "Expired batch held for controlled disposal" },
                 new InventoryLotBalance { CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId, LotNumber = "LOT-DUE", ExpiryDate = today.AddDays(10), QuantityOnHand = 1m, UnitCost = 4m, SourceMovementId = movementIds[1] },
                 new InventoryLotBalance { CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId, LotNumber = "LOT-NO-DATE", ExpiryDate = null, QuantityOnHand = 1m, UnitCost = 4m, SourceMovementId = movementIds[2] },
-                new InventoryLotBalance { CompanyId = otherCompanyId, InventoryItemId = otherItemId, LotNumber = "OTHER-LOT", ExpiryDate = today.AddDays(-2), QuantityOnHand = 1m, UnitCost = 8m, SourceMovementId = movementIds[3] });
+                new InventoryLotBalance { Id = otherLotBalanceId, CompanyId = otherCompanyId, InventoryItemId = otherItemId, LotNumber = "OTHER-LOT", ExpiryDate = today.AddDays(-2), QuantityOnHand = 1m, UnitCost = 8m, SourceMovementId = movementIds[3] });
             await seed.SaveChangesAsync();
         }
 
@@ -230,7 +231,7 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         Assert.Equal(new[] { "Quarantined", "Released" }, history.Select(x => x.Action).ToArray());
         Assert.All(history, x => Assert.Equal(companyId, x.CompanyId));
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetLotQuarantineAsync(
-            companyId, alerts.Single(x => x.LotNumber == "OTHER-LOT").LotBalanceId,
+            companyId, otherLotBalanceId,
             true, "Cross-company quarantine attempt", Guid.NewGuid()));
         var expiredLot = alerts.Single(x => x.LotNumber == "LOT-EXPIRED");
         await service.SetLotQuarantineAsync(companyId, expiredLot.LotBalanceId, false,
