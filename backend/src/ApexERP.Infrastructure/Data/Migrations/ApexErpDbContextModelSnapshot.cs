@@ -4120,6 +4120,9 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<DateTime?>("DisposalDate")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("DisposalJournalEntryId")
+                        .HasColumnType("uuid");
+
                     b.Property<decimal?>("DisposalProceeds")
                         .HasColumnType("numeric(20,6)");
 
@@ -4148,6 +4151,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CategoryId");
+
+                    b.HasIndex("CompanyId", "DisposalJournalEntryId").IsUnique().HasFilter("\"DisposalJournalEntryId\" IS NOT NULL");
 
                     b.ToTable("FixedAssets");
                 });
