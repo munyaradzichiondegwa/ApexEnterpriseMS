@@ -117,3 +117,7 @@ The current branch already contains manufacturing execution, quality, scrap, rew
 - Added a concurrent supplier-return posting regression and reload of the return header after the PO lock to avoid stale status.
 - Added a locked inventory count snapshot check and regression for intervening stock movements.
 - Latest changes are not yet verified by an exact-head successful CI run. Browser, migration and tenant-isolation acceptance remain mandatory. Review the actual remaining feature gaps after verification; do not treat older scope lists as proof of missing implementation.
+
+- Physical-count acceptance now also exercises a positive variance against an existing tracked lot, not only the creation of new lot/serial identities. The regression verifies the existing lot quantity is increased on the same traceability balance and that the aggregate inventory ledger and posting journals reconcile.
+- Employee project resource-plan completion now requires actual hours to reconcile exactly to approved project timesheets within the plan dates, and actual cost to reconcile to those hours at the approved plan rate. A PostgreSQL regression rejects unsupported hours/cost before accepting the evidenced actuals.
+- Fixed-asset component allocation acceptance now follows the posted allocation into the next monthly depreciation run, asserting that the parent and each component receive their own depreciation entries and that the grouped journal is posted. These additions await exact-head CI and are not yet marked passed.
