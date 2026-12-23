@@ -383,6 +383,7 @@ namespace ApexERP.Domain.Entities
     {
         public Guid ProjectId { get; set; }
         public Guid? JournalEntryId { get; set; }
+        public Guid? ReversalJournalEntryId { get; set; }
         public Guid DebitAccountId { get; set; }
         public Guid CreditAccountId { get; set; }
         public string SourceType { get; set; } = string.Empty;
