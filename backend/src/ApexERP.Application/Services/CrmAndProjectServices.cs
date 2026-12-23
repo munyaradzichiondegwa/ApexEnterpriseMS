@@ -543,6 +543,15 @@ namespace ApexERP.Application.Services
                         : null;
                     if (linkedPo == null || Math.Abs(invoice.Total - amount) > 0.01m)
                         throw new InvalidOperationException("The AP invoice must belong to a purchase order for this project and match its posted amount.");
+                    var vendorPlanIds = await _db.ProjectResourcePlans.Where(x =>
+                        x.CompanyId == companyId && x.ProjectId == projectId &&
+                        x.ResourceType == "Vendor" && x.VendorId == linkedPo.VendorId &&
+                        x.Status == "Completed").Select(x => x.Id).ToListAsync(token);
+                    if (vendorPlanIds.Count > 0 && await _db.ProjectCostJournals.AnyAsync(x =>
+                        x.CompanyId == companyId && x.ProjectId == projectId &&
+                        x.SourceType == "ResourcePlan" && vendorPlanIds.Contains(x.SourceId) &&
+                        x.Status != "Cancelled", token))
+                        throw new InvalidOperationException("A vendor resource-plan journal already represents this delivery; do not also journal its AP invoice.");
                 }
                 else if (normalizedSource == "Timesheet")
                 {
@@ -563,8 +572,15 @@ namespace ApexERP.Application.Services
                         x.Id == sourceId && x.CompanyId == companyId && x.ProjectId == projectId &&
                         x.Status == "Completed", token)
                         ?? throw new InvalidOperationException("The source resource plan must be completed and belong to this project.");
-                    if (Math.Abs(plan.ActualCost - amount) > 0.01m || amount <= 0m)
-                        throw new InvalidOperationException("Project resource-plan cost journal must equal the completed plan's actual cost.");
+                    if (plan.ResourceType != "Vendor" || Math.Abs(plan.ActualCost - amount) > 0.01m || amount <= 0m)
+                        throw new InvalidOperationException("Aggregate resource-plan journals are reserved for completed vendor plans without AP invoice source journals.");
+                    var vendorPoIds = await _db.PurchaseOrders.Where(x =>
+                        x.CompanyId == companyId && x.ProjectId == projectId && x.VendorId == plan.VendorId)
+                        .Select(x => x.Id).ToListAsync(token);
+                    if (await _db.ApInvoices.AnyAsync(x => x.CompanyId == companyId &&
+                        x.PurchaseOrderId.HasValue && vendorPoIds.Contains(x.PurchaseOrderId.Value) &&
+                        x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled, token))
+                        throw new InvalidOperationException("A vendor plan with an AP invoice must be costed through its AP invoice source, not an aggregate resource-plan journal.");
                 }
                 else
                     throw new InvalidOperationException("Project cost journals support only project-linked InventoryMovement, AP invoice, approved Timesheet and completed ResourcePlan sources.");
@@ -631,6 +647,15 @@ namespace ApexERP.Application.Services
                         : null;
                     if (source == null || linkedPo == null || Math.Abs(source.Total - record.Amount) > 0.01m)
                         throw new InvalidOperationException("The project AP invoice source changed after cost-journal preparation.");
+                    var vendorPlanIds = await _db.ProjectResourcePlans.Where(x =>
+                        x.CompanyId == companyId && x.ProjectId == project.Id &&
+                        x.ResourceType == "Vendor" && x.VendorId == linkedPo.VendorId &&
+                        x.Status == "Completed").Select(x => x.Id).ToListAsync(token);
+                    if (vendorPlanIds.Count > 0 && await _db.ProjectCostJournals.AnyAsync(x =>
+                        x.CompanyId == companyId && x.ProjectId == project.Id &&
+                        x.SourceType == "ResourcePlan" && vendorPlanIds.Contains(x.SourceId) &&
+                        x.Status == "Posted", token))
+                        throw new InvalidOperationException("A posted vendor resource-plan journal already represents this delivery; duplicate AP invoice cost posting is blocked.");
                 }
                 else if (record.SourceType == "Timesheet")
                 {
@@ -650,8 +675,16 @@ namespace ApexERP.Application.Services
                     var plan = await _db.ProjectResourcePlans.FirstOrDefaultAsync(x =>
                         x.Id == record.SourceId && x.CompanyId == companyId && x.ProjectId == project.Id &&
                         x.Status == "Completed", token);
-                    if (plan == null || Math.Abs(plan.ActualCost - record.Amount) > 0.01m)
-                        throw new InvalidOperationException("The project resource-plan actual cost changed after cost-journal preparation.");
+                    if (plan == null || plan.ResourceType != "Vendor" ||
+                        Math.Abs(plan.ActualCost - record.Amount) > 0.01m)
+                        throw new InvalidOperationException("Only a completed vendor resource plan may use an aggregate resource-plan cost journal.");
+                    var vendorPoIds = await _db.PurchaseOrders.Where(x =>
+                        x.CompanyId == companyId && x.ProjectId == project.Id && x.VendorId == plan.VendorId)
+                        .Select(x => x.Id).ToListAsync(token);
+                    if (await _db.ApInvoices.AnyAsync(x => x.CompanyId == companyId &&
+                        x.PurchaseOrderId.HasValue && vendorPoIds.Contains(x.PurchaseOrderId.Value) &&
+                        x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled, token))
+                        throw new InvalidOperationException("A vendor plan with an AP invoice must be costed through its AP invoice source; aggregate posting is blocked.");
                 }
 
                 var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
