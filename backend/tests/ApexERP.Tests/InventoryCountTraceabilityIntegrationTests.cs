@@ -121,7 +121,8 @@ public sealed class InventoryCountTraceabilityIntegrationTests
             Assert.Equal(0m, newSerialLine.ExpectedQuantity);
 
             foreach (var line in originalLines)
-                await service.RecordCountAsync(companyId, count.Id, line.Id, 1m, counterId);
+                await service.RecordCountAsync(companyId, count.Id, line.Id,
+                    line.InventoryItemId == lotItemId ? 2m : 1m, counterId);
             await service.RecordCountAsync(companyId, count.Id, newLotLine.Id, 2m, counterId);
             await service.RecordCountAsync(companyId, count.Id, newSerialLine.Id, 1m, counterId);
 
@@ -130,15 +131,18 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         }
 
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
-        Assert.Equal(3m, (await verify.InventoryItems.SingleAsync(x => x.Id == lotItemId)).QuantityOnHand);
+        Assert.Equal(4m, (await verify.InventoryItems.SingleAsync(x => x.Id == lotItemId)).QuantityOnHand);
         Assert.Equal(2m, (await verify.InventoryItems.SingleAsync(x => x.Id == serialItemId)).QuantityOnHand);
+        Assert.Equal(2m, await verify.InventoryLotBalances.Where(x =>
+            x.CompanyId == companyId && x.InventoryItemId == lotItemId && x.LotNumber == "LOT-EXISTING")
+            .SumAsync(x => x.QuantityOnHand));
         Assert.Equal(2m, await verify.InventoryLotBalances.Where(x =>
             x.CompanyId == companyId && x.InventoryItemId == lotItemId && x.LotNumber == "LOT-NEW")
             .SumAsync(x => x.QuantityOnHand));
         Assert.Equal(1m, await verify.InventoryLotBalances.Where(x =>
             x.CompanyId == companyId && x.InventoryItemId == serialItemId && x.SerialNumber == "SERIAL-NEW")
             .SumAsync(x => x.QuantityOnHand));
-        Assert.Equal(4, await verify.InventoryMovements.CountAsync(x => x.CompanyId == companyId));
-        Assert.Equal(2, await verify.JournalEntries.CountAsync(x => x.CompanyId == companyId));
+        Assert.Equal(5, await verify.InventoryMovements.CountAsync(x => x.CompanyId == companyId));
+        Assert.Equal(3, await verify.JournalEntries.CountAsync(x => x.CompanyId == companyId));
     }
 }
