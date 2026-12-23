@@ -253,6 +253,14 @@ public sealed class SupplyChainIntegrationTests
             Assert.Equal("Inspection scope changed; release reservation", cancelled.CancellationReason);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.PostSupplierReturnAsync(companyId, abandoned.Id, Guid.NewGuid()));
+            // The cancelled 2-unit draft must no longer reserve any of the 10 received units.
+            var releasedQuantityProof = await service.CreateSupplierReturnAsync(companyId, receipt.Id,
+                new DateTime(2026, 11, 29), "Verify released return reservation", new[]
+                {
+                    new SupplierReturnLineRequest(receipt.Lines.Single().Id, 9m)
+                }, Guid.NewGuid());
+            await service.CancelSupplierReturnAsync(companyId, releasedQuantityProof.Id,
+                "Verification draft no longer required", Guid.NewGuid());
 
             supplierReturn = await service.CreateSupplierReturnAsync(companyId, receipt.Id,
                 new DateTime(2026, 11, 29), "Damaged packaging", new[]
