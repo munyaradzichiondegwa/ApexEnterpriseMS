@@ -825,9 +825,6 @@ namespace ApexERP.Application.Services
                     }
 
                     var standardMaterialPlan = await CalculateStandardUnitCostAsync(companyId, bom.Id, token) * wo.QtyToProduce;
-                    var centreIds = operations.Select(x => x.WorkCentreId).Distinct().ToList();
-                    var centres = await _db.ManufacturingWorkCentres.Where(x =>
-                        x.CompanyId == companyId && centreIds.Contains(x.Id)).ToListAsync(token);
                     // Standard conversion cost is frozen on each routing operation at schedule
                     // approval; later work-centre rate changes affect future routings, not this standard.
                     var standardLabourPlan = operations.Sum(x => (x.PlannedSetupHours + x.PlannedRunHours) *
