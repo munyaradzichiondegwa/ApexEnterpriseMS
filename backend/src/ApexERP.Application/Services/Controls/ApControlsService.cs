@@ -99,7 +99,7 @@ namespace ApexERP.Application.Services
                 quantityLines.Add(new MatchLine(poLine.Id.ToString(), poLine.QuantityOrdered,
                     poLine.QuantityReceived, invoicedQuantity, poLine.UnitCost, poLine.UnitCost));
 
-                foreach (var entry in entries)
+                foreach (var entry in entries.Where(x => x.Current))
                 {
                     var priceResult = ThreeWayMatch.Evaluate(new[]
                     {
