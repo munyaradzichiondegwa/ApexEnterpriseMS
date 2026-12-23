@@ -827,7 +827,7 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException("A vendor plan with an AP invoice must be costed through its AP invoice source; aggregate posting is blocked.");
                 }
 
-                var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
+                var company = await _db.Companies.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == companyId, token)
                     ?? throw new InvalidOperationException("Company not found.");
                 var journal = await _gl.PostAsync(companyId, record.CostDate, JournalSource.Manual,
                     "Project cost journal " + record.SourceType + " " + record.SourceId.ToString("N"),
