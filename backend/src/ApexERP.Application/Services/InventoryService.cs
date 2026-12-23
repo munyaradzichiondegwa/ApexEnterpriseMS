@@ -907,8 +907,23 @@ namespace ApexERP.Application.Services
                     var traceBalances = await _db.InventoryLotBalances.Where(x =>
                         x.CompanyId == companyId && x.InventoryItemId == itemId &&
                         x.WarehouseId == sourceWarehouseId && x.QuantityOnHand > 0m)
-                        .OrderBy(x => x.ExpiryDate).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id)
                         .ToListAsync(token);
+                    if (item.ValuationMethod == ValuationMethod.FIFO)
+                    {
+                        var sourceMovementIds = traceBalances.Select(x => x.SourceMovementId).Distinct().ToList();
+                        var sourceMovementDates = await _db.InventoryMovements.Where(x =>
+                            x.CompanyId == companyId && sourceMovementIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, x => x.MovementDate, token);
+                        if (sourceMovementDates.Count != sourceMovementIds.Count)
+                            throw new InvalidOperationException("A tracked FIFO balance has no source movement; reconcile its valuation provenance before transferring.");
+                        traceBalances = traceBalances.OrderBy(x => sourceMovementDates[x.SourceMovementId])
+                            .ThenBy(x => x.CreatedAt).ThenBy(x => x.Id).ToList();
+                    }
+                    else
+                    {
+                        traceBalances = traceBalances.OrderBy(x => x.ExpiryDate)
+                            .ThenBy(x => x.CreatedAt).ThenBy(x => x.Id).ToList();
+                    }
                     var traceQuantity = traceBalances.Sum(x => x.QuantityOnHand);
                     if (Math.Abs(traceQuantity - sourceQuantity) > 0.000001m)
                         throw new InvalidOperationException("Tracked source-warehouse balances do not reconcile to the movement ledger; reconcile lot/serial identity before transferring.");
