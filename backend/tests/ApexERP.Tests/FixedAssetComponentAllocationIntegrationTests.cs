@@ -208,6 +208,38 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         Assert.Contains(depreciation, x => x.FixedAssetId == componentOneId);
         Assert.Contains(depreciation, x => x.FixedAssetId == componentTwoId);
         Assert.All(depreciation, x => Assert.NotEqual(Guid.Empty, x.JournalEntryId));
+
+        var impairmentPreparer = Guid.NewGuid();
+        var impairmentApprover = Guid.NewGuid();
+        var impairmentPoster = Guid.NewGuid();
+        var componentCarryingAmount = componentOne.CurrentNbv;
+        var componentImpairmentId = Guid.NewGuid();
+        verify.ImpairmentAssessments.Add(new ImpairmentAssessment
+        {
+            Id = componentImpairmentId, CompanyId = companyId, FixedAssetId = componentOneId,
+            AssessmentDate = new DateTime(2027, 1, 31), CarryingAmount = componentCarryingAmount,
+            FairValueLessCostsToSell = componentCarryingAmount - 50m,
+            ValueInUse = componentCarryingAmount - 50m, DiscountRatePct = 10m,
+            RecoverableAmount = componentCarryingAmount - 50m, ImpairmentLoss = 50m,
+            Indicators = "Component obsolescence", Assumptions = "Independent component valuation",
+            Status = "Approved", CreatedBy = impairmentPreparer, ApprovedBy = impairmentApprover,
+            ImpairmentLossAccountId = expenseAccountId
+        });
+        await verify.SaveChangesAsync();
+        var componentImpairment = await impairmentService.PostAsync(
+            companyId, componentImpairmentId, impairmentPoster);
+        Assert.Equal("Posted", componentImpairment.Status);
+        Assert.Equal(0m, componentOne.CumulativeRevaluationSurplus);
+        Assert.Equal(componentCarryingAmount - 50m, componentOne.CurrentNbv);
+        var componentImpairmentJournal = await verify.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Reference == $"IMP-{componentImpairmentId.ToString("N")[..8]}");
+        Assert.Equal(36m, componentImpairmentJournal.Lines
+            .Where(x => x.GlAccountId == revaluationEquityAccountId).Sum(x => x.Debit));
+        Assert.Equal(14m, componentImpairmentJournal.Lines
+            .Where(x => x.GlAccountId == expenseAccountId).Sum(x => x.Debit));
+        Assert.Equal(componentImpairmentJournal.Lines.Sum(x => x.Debit),
+            componentImpairmentJournal.Lines.Sum(x => x.Credit));
+
         var lifecycle = await depreciationService.GetLifecycleReconciliationAsync(companyId);
         Assert.True(lifecycle.IsReconciled,
             string.Join(" | ", lifecycle.Rows.SelectMany(x => x.Exceptions.Select(e => x.AssetNo + ": " + e))));
