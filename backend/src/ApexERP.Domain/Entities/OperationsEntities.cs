@@ -167,6 +167,8 @@ namespace ApexERP.Domain.Entities
         public decimal QtyPerUnit { get; set; }
         public string UnitOfMeasure { get; set; } = "EA";
         public decimal ScrapFactor { get; set; } // e.g. 0.05 = 5% scrap allowance
+        /// <summary>Frozen component standard cost per unit captured when the BOM is activated.</summary>
+        public decimal StandardUnitCost { get; set; }
     }
 
     public class WorkOrder : TenantEntity
@@ -214,6 +216,9 @@ namespace ApexERP.Domain.Entities
         public string OperationName { get; set; } = string.Empty;
         public decimal PlannedSetupHours { get; set; }
         public decimal PlannedRunHours { get; set; }
+        /// <summary>Frozen standard rates at the time the operation is scheduled.</summary>
+        public decimal StandardLabourRatePerHour { get; set; }
+        public decimal StandardOverheadRatePerHour { get; set; }
         public decimal ActualHours { get; set; }
         public DateTime ScheduledStart { get; set; }
         public DateTime ScheduledEnd { get; set; }
