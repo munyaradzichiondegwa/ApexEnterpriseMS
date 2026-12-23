@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.Application.Services
 {
-    public record ApInvoiceLineRequest(string Description, decimal Quantity, decimal UnitCost, Guid? TaxCodeId, Guid GlAccountId, Guid? InventoryItemId = null, Guid? CostCentreId = null);
+    public record ApInvoiceLineRequest(string Description, decimal Quantity, decimal UnitCost, Guid? TaxCodeId, Guid GlAccountId, Guid? InventoryItemId = null, Guid? CostCentreId = null, Guid? PurchaseOrderLineId = null);
 
     /// <summary>PRD Module 4 (Accounts Payable): supplier invoicing with VAT input and Withholding
     /// Tax (WHT) calculation on qualifying non-compliant suppliers, payments, and GL auto-posting.</summary>
@@ -131,6 +131,9 @@ namespace ApexERP.Application.Services
             if (taxCodeIds.Any(id => !taxCodes.ContainsKey(id)))
                 throw new InvalidOperationException("One or more selected tax codes are inactive or not effective on the invoice date.");
 
+            var poLinesForInvoice = purchaseOrderId.HasValue
+                ? await _db.PurchaseOrderLines.Where(x => x.PurchaseOrderId == purchaseOrderId.Value).ToListAsync(ct)
+                : new List<PurchaseOrderLine>();
             var lines = new List<ApInvoiceLine>();
             decimal subtotal = 0, vatTotal = 0;
             foreach (var lr in requestedLines)
@@ -142,6 +145,23 @@ namespace ApexERP.Application.Services
                 if (lineCostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x =>
                     x.Id == lineCostCentreId.Value && x.CompanyId == companyId && x.IsActive, ct))
                     throw new InvalidOperationException("Invoice line cost centre is not active in this company.");
+                Guid? purchaseOrderLineId = lr.PurchaseOrderLineId;
+                if (purchaseOrderLineId.HasValue)
+                {
+                    var poLine = poLinesForInvoice.SingleOrDefault(x => x.Id == purchaseOrderLineId.Value);
+                    if (poLine == null || lr.InventoryItemId != poLine.InventoryItemId)
+                        throw new InvalidOperationException("An AP invoice line must reference a purchase-order line for the same inventory item and linked purchase order.");
+                }
+                else if (purchaseOrderId.HasValue && lr.InventoryItemId.HasValue)
+                {
+                    var itemPoLines = poLinesForInvoice.Where(x => x.InventoryItemId == lr.InventoryItemId.Value).ToList();
+                    // Preserve compatibility for unambiguous legacy callers. Duplicate item lines
+                    // require an explicit PO-line selection; matching will fail closed otherwise.
+                    if (itemPoLines.Count == 1) purchaseOrderLineId = itemPoLines[0].Id;
+                }
+                else if (purchaseOrderLineId.HasValue)
+                    throw new InvalidOperationException("A purchase-order line reference requires a linked purchase order.");
+
                 var lineSubtotal = Math.Round(lr.Quantity * lr.UnitCost, 6);
                 var rate = lr.TaxCodeId.HasValue && taxCodes.TryGetValue(lr.TaxCodeId.Value, out var tc) ? tc.Rate : 0m;
                 var lineVat = Math.Round(lineSubtotal * rate, 6);
@@ -159,6 +179,7 @@ namespace ApexERP.Application.Services
                     LineTotal = lineSubtotal + lineVat,
                     GlAccountId = lr.GlAccountId,
                     InventoryItemId = lr.InventoryItemId,
+                    PurchaseOrderLineId = purchaseOrderLineId,
                     CostCentreId = lineCostCentreId
                 });
             }
