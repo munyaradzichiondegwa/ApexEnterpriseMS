@@ -229,9 +229,25 @@ namespace ApexERP.Application.Services
                 if (!decision.Allowed)
                     throw new InvalidOperationException(decision.Reason ?? "Not authorised.");
 
+                var overrideNotes = (inv.MatchNotes ?? string.Empty) + " | Override: " + reason.Trim();
+
+                // The conditional database update is the authoritative single-winner gate.
+                // Advisory/row locks serialize normal callers; this predicate also protects
+                // against alternate entry points and stale tracked entities.
+                var claimed = await _db.ApInvoices
+                    .Where(i => i.Id == invoiceId && i.CompanyId == companyId &&
+                                i.Status == InvoiceStatus.Draft && i.MatchStatus == "Discrepancy")
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(i => i.MatchStatus, "Overridden")
+                        .SetProperty(i => i.MatchOverriddenBy, (Guid?)approver)
+                        .SetProperty(i => i.MatchNotes, overrideNotes), token);
+                if (claimed != 1)
+                    throw new InvalidOperationException(
+                        "The matching discrepancy has already been overridden or is no longer eligible.");
+
                 inv.MatchStatus = "Overridden";
                 inv.MatchOverriddenBy = approver;
-                inv.MatchNotes = (inv.MatchNotes ?? string.Empty) + " | Override: " + reason.Trim();
+                inv.MatchNotes = overrideNotes;
                 _audit.Record(companyId, approver, "ApInvoice.MatchOverridden", "AP",
                     nameof(ApInvoice), inv.Id, null, new { reason = reason.Trim() });
                 await _db.SaveChangesAsync(token);
