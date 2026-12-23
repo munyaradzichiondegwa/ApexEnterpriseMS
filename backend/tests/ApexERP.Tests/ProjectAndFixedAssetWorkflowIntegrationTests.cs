@@ -860,7 +860,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 new GlPostingService(staleDepreciation, new AuditService(staleDepreciation), new JournalControlOptions()));
             var stale = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 fixedAssets.RunMonthlyDepreciationAsync(companyId, new DateTime(2026, 12, 19)));
-            Assert.Contains("latest depreciation, revaluation, impairment or component-allocation event", stale.Message);
+            Assert.Contains("latest depreciation, revaluation, impairment, component-allocation or component-disposal event", stale.Message);
         }
 
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
@@ -971,11 +971,18 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             Assert.NotNull(disposedComponent.DisposalJournalEntryId);
             var backdatedRevaluation = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RevalueAsync(companyId, assetId, new DateTime(2026, 12, 19), 55m, "Independent valuer"));
-            Assert.Contains("latest depreciation, revaluation, impairment or component-allocation event", backdatedRevaluation.Message);
+            Assert.Contains("latest depreciation, revaluation, impairment, component-allocation or component-disposal event", backdatedRevaluation.Message);
             var backdatedDisposal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.DisposeAsync(companyId, assetId, new DateTime(2026, 12, 19), 50m,
                     bankAccountId, lossAccountId));
-            Assert.Contains("latest depreciation, revaluation, impairment or component-allocation event", backdatedDisposal.Message);
+            Assert.Contains("latest depreciation, revaluation, impairment, component-allocation or component-disposal event", backdatedDisposal.Message);
+            var beforeChildDisposalRevaluation = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RevalueAsync(companyId, assetId, new DateTime(2026, 12, 20), 52m, "Revaluation before component disposal"));
+            Assert.Contains("component-disposal event", beforeChildDisposalRevaluation.Message);
+            var beforeChildDisposal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.DisposeAsync(companyId, assetId, new DateTime(2026, 12, 20), 50m,
+                    bankAccountId, lossAccountId));
+            Assert.Contains("component-disposal event", beforeChildDisposal.Message);
             var invalid = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.DisposeAsync(companyId, assetId, new DateTime(2026, 12, 21), 60m,
                     bankAccountId, lossAccountId));

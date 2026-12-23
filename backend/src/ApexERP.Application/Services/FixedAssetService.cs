@@ -11,8 +11,12 @@ namespace ApexERP.Application.Services
         int DepreciationCount, int RevaluationCount, int ImpairmentCount, int ComponentAllocationCount,
         bool JournalEvidenceComplete, bool DisposalEvidenceComplete, bool ChronologyValid,
         IReadOnlyList<string> Exceptions);
+    public record FixedAssetControlAccountReconciliation(Guid AccountId, string AccountCode, string AccountName,
+        string AccountRole, decimal SubledgerBalance, decimal LedgerBalance, decimal Difference,
+        bool Reconciled, string? Exception);
     public record FixedAssetLifecycleReconciliation(Guid CompanyId, int AssetCount, int ExceptionCount,
-        bool Reconciled, IReadOnlyList<FixedAssetLifecycleReconciliationRow> Rows);
+        bool Reconciled, IReadOnlyList<FixedAssetLifecycleReconciliationRow> Rows,
+        IReadOnlyList<FixedAssetControlAccountReconciliation> ControlAccounts);
 
     /// <summary>PRD Module 7 (Fixed Assets): asset register, straight-line and reducing-balance
     /// depreciation, monthly batch depreciation run, and disposal accounting.</summary>
@@ -449,7 +453,7 @@ namespace ApexERP.Application.Services
                         var latestAssetEventDate = await GetLatestAssetEventDateAsync(
                             companyId, asset.Id, asset.AcquisitionDate, token);
                         if (periodDate.Date < latestAssetEventDate.Date)
-                            throw new InvalidOperationException($"Depreciation for asset {asset.AssetNo} cannot be backdated before its latest depreciation, revaluation, impairment or component-allocation event.");
+                            throw new InvalidOperationException($"Depreciation for asset {asset.AssetNo} cannot be backdated before its latest depreciation, revaluation, impairment, component-allocation or component-disposal event.");
                         var amount = CalculateMonthlyDepreciation(asset);
                         if (amount <= 0m) continue;
                         asset.AccumulatedDepreciation += amount;
@@ -519,7 +523,7 @@ namespace ApexERP.Application.Services
                 var latestAssetEventDate = await GetLatestAssetEventDateAsync(
                     companyId, assetId, asset.AcquisitionDate, token);
                 if (disposalDate.Date < latestAssetEventDate.Date)
-                    throw new InvalidOperationException("The disposal date cannot precede the asset's latest depreciation, revaluation, impairment or component-allocation event.");
+                    throw new InvalidOperationException("The disposal date cannot precede the asset's latest depreciation, revaluation, impairment, component-allocation or component-disposal event.");
 
                 var category = asset.Category
                     ?? throw new InvalidOperationException("The asset category is missing.");
@@ -591,7 +595,7 @@ namespace ApexERP.Application.Services
                 var latestAssetEventDate = await GetLatestAssetEventDateAsync(
                     companyId, assetId, asset.AcquisitionDate, token);
                 if (revaluationDate.Date < latestAssetEventDate.Date)
-                    throw new InvalidOperationException("The revaluation date cannot precede the asset's latest depreciation, revaluation, impairment or component-allocation event.");
+                    throw new InvalidOperationException("The revaluation date cannot precede the asset's latest depreciation, revaluation, impairment, component-allocation or component-disposal event.");
                 if (asset.CumulativeRevaluationSurplus < 0m)
                     throw new InvalidOperationException("The asset has an invalid negative cumulative revaluation surplus; reconcile its valuation history before revaluation.");
                 var category = asset.Category
@@ -672,10 +676,6 @@ namespace ApexERP.Application.Services
             var assets = await _db.FixedAssets.Where(x => x.CompanyId == companyId)
                 .OrderBy(x => x.AssetNo).ToListAsync(ct);
             var assetIds = assets.Select(x => x.Id).ToArray();
-            if (assetIds.Length == 0)
-                return new FixedAssetLifecycleReconciliation(companyId, 0, 0, true,
-                    Array.Empty<FixedAssetLifecycleReconciliationRow>());
-
             var depreciation = await _db.DepreciationEntries.Where(x =>
                 x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
                 .Select(x => new { x.FixedAssetId, x.PeriodDate, x.JournalEntryId }).ToListAsync(ct);
@@ -750,6 +750,8 @@ namespace ApexERP.Application.Services
                     .Concat(assetRevaluations.Select(x => x.RevaluationDate))
                     .Concat(assetImpairments.Where(x => x.Status == "Posted").Select(x => x.AssessmentDate))
                     .Concat(assetAllocations.Where(x => x.Status == "Posted").Select(x => x.AllocationDate))
+                    .Concat(assets.Where(x => x.ParentAssetId == asset.Id && x.DisposalDate.HasValue)
+                        .Select(x => x.DisposalDate!.Value))
                     .ToList();
                 var chronologyValid = eventDates.All(x => x.Date >= asset.AcquisitionDate.Date) &&
                     (!asset.DisposalDate.HasValue || eventDates.All(x => x.Date <= asset.DisposalDate.Value.Date));
@@ -776,9 +778,87 @@ namespace ApexERP.Application.Services
                     chronologyValid, exceptions));
             }
 
-            var exceptionCount = rows.Sum(x => x.Exceptions.Count);
+            var categories = await _db.AssetCategories.Where(x => x.CompanyId == companyId)
+                .OrderBy(x => x.Name).ToListAsync(ct);
+            var accountRoles = new List<(Guid AccountId, string Role, Guid CategoryId, GlAccountType ExpectedType)>();
+            foreach (var category in categories)
+            {
+                accountRoles.Add((category.AssetAccountId, "Asset cost", category.Id, GlAccountType.Asset));
+                accountRoles.Add((category.AccumulatedDepreciationAccountId, "Accumulated depreciation", category.Id, GlAccountType.Asset));
+                if (category.RevaluationSurplusEquityAccountId.HasValue)
+                    accountRoles.Add((category.RevaluationSurplusEquityAccountId.Value, "Revaluation surplus", category.Id, GlAccountType.Equity));
+            }
+
+            var accountIds = accountRoles.Select(x => x.AccountId).Distinct().ToArray();
+            var accountById = accountIds.Length == 0
+                ? new Dictionary<Guid, GlAccount>()
+                : await _db.GlAccounts.Where(x => x.CompanyId == companyId && accountIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
+            var ledgerRows = accountIds.Length == 0
+                ? new List<(Guid AccountId, decimal Debit, decimal Credit)>()
+                : (await (from line in _db.JournalLines
+                          join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                          where journal.CompanyId == companyId && accountIds.Contains(line.GlAccountId) &&
+                              (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                          group line by line.GlAccountId into grouped
+                          select new { AccountId = grouped.Key, Debit = grouped.Sum(x => x.BaseDebit), Credit = grouped.Sum(x => x.BaseCredit) })
+                    .ToListAsync(ct)).Select(x => (x.AccountId, x.Debit, x.Credit)).ToList();
+            var ledgerByAccount = ledgerRows.ToDictionary(x => x.AccountId, x => (x.Debit, x.Credit));
+            var controlAccounts = new List<FixedAssetControlAccountReconciliation>();
+            foreach (var group in accountRoles.GroupBy(x => x.AccountId).OrderBy(x => accountById.GetValueOrDefault(x.Key)?.Code ?? x.Key.ToString("N")))
+            {
+                var roleNames = group.Select(x => x.Role).Distinct().ToArray();
+                var ledger = ledgerByAccount.GetValueOrDefault(group.Key, (0m, 0m));
+                var account = accountById.GetValueOrDefault(group.Key);
+                if (roleNames.Length != 1)
+                {
+                    var actual = ledger.Debit - ledger.Credit;
+                    controlAccounts.Add(new FixedAssetControlAccountReconciliation(group.Key,
+                        account?.Code ?? group.Key.ToString("N"), account?.Name ?? "Missing GL account",
+                        "Conflicting roles: " + string.Join(", ", roleNames), 0m, actual, actual, false,
+                        "A GL account is mapped to more than one fixed-asset control-account role."));
+                    continue;
+                }
+
+                var role = roleNames[0];
+                var categoryIds = group.Select(x => x.CategoryId).ToHashSet();
+                var roleAssets = assets.Where(x => categoryIds.Contains(x.CategoryId)).ToList();
+                var expected = role switch
+                {
+                    "Asset cost" => roleAssets.Sum(x => x.CurrentNbv + x.AccumulatedDepreciation),
+                    "Accumulated depreciation" => roleAssets.Sum(x => x.AccumulatedDepreciation),
+                    _ => roleAssets.Sum(x => x.CumulativeRevaluationSurplus)
+                };
+                var actualBalance = role == "Asset cost"
+                    ? ledger.Debit - ledger.Credit
+                    : ledger.Credit - ledger.Debit;
+                var difference = actualBalance - expected;
+                var expectedType = group.First().ExpectedType;
+                string? exception = null;
+                if (account == null)
+                    exception = "The mapped fixed-asset control account does not exist in this company.";
+                else if (account.Type != expectedType)
+                    exception = $"The {role} control account must be classified as {expectedType}.";
+                else if (Math.Abs(difference) > 0.01m)
+                    exception = $"Ledger balance {actualBalance:N2} differs from subledger balance {expected:N2} by {difference:N2}.";
+                controlAccounts.Add(new FixedAssetControlAccountReconciliation(group.Key,
+                    account?.Code ?? group.Key.ToString("N"), account?.Name ?? "Missing GL account",
+                    role, expected, actualBalance, difference, exception == null, exception));
+            }
+
+            var unmappedSurplus = assets.Where(x => x.CumulativeRevaluationSurplus > 0m &&
+                categories.Any(c => c.Id == x.CategoryId && !c.RevaluationSurplusEquityAccountId.HasValue)).ToList();
+            if (unmappedSurplus.Count > 0)
+            {
+                var expected = unmappedSurplus.Sum(x => x.CumulativeRevaluationSurplus);
+                controlAccounts.Add(new FixedAssetControlAccountReconciliation(Guid.Empty, "UNMAPPED",
+                    "Unmapped revaluation surplus", "Revaluation surplus", expected, 0m, -expected, false,
+                    "One or more assets carry a revaluation surplus but their category has no mapped equity control account."));
+            }
+
+            var exceptionCount = rows.Sum(x => x.Exceptions.Count) + controlAccounts.Count(x => !x.Reconciled);
             return new FixedAssetLifecycleReconciliation(companyId, rows.Count, exceptionCount,
-                exceptionCount == 0, rows);
+                exceptionCount == 0, rows, controlAccounts.OrderBy(x => x.AccountCode).ToList());
         }
 
         private async Task<DateTime> GetLatestAssetEventDateAsync(
@@ -797,7 +877,12 @@ namespace ApexERP.Application.Services
                 x.CompanyId == companyId && x.Status == "Posted" &&
                 (x.ParentAssetId == assetId || x.ComponentAssetId == assetId))
                 .Select(x => (DateTime?)x.AllocationDate).MaxAsync(ct);
-            return new[] { latestDepreciationDate, latestRevaluationDate, latestImpairmentDate, latestComponentAllocationDate }
+            var latestComponentDisposalDate = await _db.FixedAssets.Where(x =>
+                x.CompanyId == companyId && x.ParentAssetId == assetId &&
+                x.Status == AssetStatus.Disposed && x.DisposalDate.HasValue)
+                .Select(x => x.DisposalDate).MaxAsync(ct);
+            return new[] { latestDepreciationDate, latestRevaluationDate, latestImpairmentDate,
+                    latestComponentAllocationDate, latestComponentDisposalDate }
                 .Where(x => x.HasValue).Select(x => x!.Value)
                 .DefaultIfEmpty(acquisitionDate).Max();
         }

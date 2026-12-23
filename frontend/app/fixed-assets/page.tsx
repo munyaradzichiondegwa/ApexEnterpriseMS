@@ -144,6 +144,14 @@ export default function FixedAssetsPage() {
       <table className="table-base"><thead><tr><th>Asset</th><th>Status</th><th>Cost</th><th>Accumulated</th><th>NBV</th><th>Depreciation</th><th>Revaluations</th><th>Impairments</th><th>Component transfers</th><th>Evidence</th></tr></thead><tbody>
         {lifecycleReconciliation?.rows.map(x=><tr key={x.assetId}><td className="font-mono text-xs">{x.assetNo}</td><td>{x.status}</td><td className="text-right">{fmt(x.acquisitionCost)}</td><td className="text-right">{fmt(x.accumulatedDepreciation)}</td><td className="text-right">{fmt(x.currentNbv)}</td><td className="text-right">{x.depreciationCount}</td><td className="text-right">{x.revaluationCount}</td><td className="text-right">{x.impairmentCount}</td><td className="text-right">{x.componentAllocationCount}</td><td>{x.journalEvidenceComplete&&x.disposalEvidenceComplete&&x.chronologyValid?<span className="text-emerald-700">Passed</span>:<span className="text-red-700">Exception</span>}{x.exceptions.length>0&&<details className="text-xs text-red-700"><summary>Details ({x.exceptions.length})</summary>{x.exceptions.map((e,i)=><div key={i}>{e}</div>)}</details>}</td></tr>)}
       </tbody></table>
+      <h3 className="font-medium mt-4 mb-2">Control-account reconciliation</h3>
+      <div className="overflow-x-auto"><table className="table-base"><thead><tr><th>Account</th><th>Role</th><th>Subledger</th><th>General ledger</th><th>Difference</th><th>Status</th></tr></thead><tbody>
+        {(lifecycleReconciliation?.controlAccounts || []).map((x) => <tr key={x.accountId + x.accountRole}>
+          <td><div className="font-mono text-xs">{x.accountCode}</div><div>{x.accountName}</div></td><td>{x.accountRole}</td>
+          <td className="text-right">{fmt(x.subledgerBalance)}</td><td className="text-right">{fmt(x.ledgerBalance)}</td>
+          <td className="text-right">{fmt(x.difference)}</td><td>{x.reconciled ? "Reconciled" : x.exception || "Exception"}</td>
+        </tr>)}
+      </tbody></table></div>
       <button className="btn-secondary text-xs" disabled={busy} onClick={()=>void load()}>Refresh lifecycle reconciliation</button>
     </section>}
 

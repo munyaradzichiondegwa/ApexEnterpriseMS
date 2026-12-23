@@ -50,11 +50,15 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.Status == "Posted" &&
                     (x.ParentAssetId == assetId || x.ComponentAssetId == assetId))
                     .Select(x => (DateTime?)x.AllocationDate).MaxAsync(token);
+                var latestComponentDisposalDate = await Db.FixedAssets.Where(x =>
+                    x.CompanyId == companyId && x.ParentAssetId == assetId &&
+                    x.Status == AssetStatus.Disposed && x.DisposalDate.HasValue)
+                    .Select(x => x.DisposalDate).MaxAsync(token);
                 var latestEventDate = new[] { latestDepreciationDate, latestRevaluationDate,
-                    latestImpairmentDate, latestComponentAllocationDate }
+                    latestImpairmentDate, latestComponentAllocationDate, latestComponentDisposalDate }
                     .Where(x => x.HasValue).Select(x => x!.Value).DefaultIfEmpty(asset.AcquisitionDate).Max();
                 if (date.Date < latestEventDate.Date)
-                    throw new InvalidOperationException("The impairment assessment date cannot precede the asset's latest depreciation, revaluation, impairment or component-allocation event.");
+                    throw new InvalidOperationException("The impairment assessment date cannot precede the asset's latest depreciation, revaluation, impairment, component-allocation or component-disposal event.");
                 if (await Db.ImpairmentAssessments.AnyAsync(x => x.CompanyId == companyId &&
                     x.FixedAssetId == assetId && (x.Status == "Draft" || x.Status == "Approved"), token))
                     throw new InvalidOperationException("Resolve the existing draft or approved impairment assessment before creating another assessment for this asset.");
@@ -116,8 +120,12 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.Status == "Posted" &&
                     (x.ParentAssetId == asset.Id || x.ComponentAssetId == asset.Id))
                     .Select(x => (DateTime?)x.AllocationDate).MaxAsync(token);
+                var latestComponentDisposalDate = await Db.FixedAssets.Where(x =>
+                    x.CompanyId == companyId && x.ParentAssetId == asset.Id &&
+                    x.Status == AssetStatus.Disposed && x.DisposalDate.HasValue)
+                    .Select(x => x.DisposalDate).MaxAsync(token);
                 var latestEventDate = new[] { latestDepreciationDate, latestRevaluationDate,
-                    latestImpairmentDate, latestComponentAllocationDate }
+                    latestImpairmentDate, latestComponentAllocationDate, latestComponentDisposalDate }
                     .Where(x => x.HasValue).Select(x => x!.Value).DefaultIfEmpty(asset.AcquisitionDate).Max();
                 if (assessment.AssessmentDate.Date < latestEventDate.Date)
                     throw new InvalidOperationException("The impairment assessment is stale; reassess after the latest asset event before approval.");
@@ -172,8 +180,12 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.Status == "Posted" &&
                     (x.ParentAssetId == asset.Id || x.ComponentAssetId == asset.Id))
                     .Select(x => (DateTime?)x.AllocationDate).MaxAsync(token);
+                var latestComponentDisposalDate = await Db.FixedAssets.Where(x =>
+                    x.CompanyId == companyId && x.ParentAssetId == asset.Id &&
+                    x.Status == AssetStatus.Disposed && x.DisposalDate.HasValue)
+                    .Select(x => x.DisposalDate).MaxAsync(token);
                 var latestEventDate = new[] { latestDepreciationDate, latestRevaluationDate,
-                    latestPostedImpairmentDate, latestComponentAllocationDate }
+                    latestPostedImpairmentDate, latestComponentAllocationDate, latestComponentDisposalDate }
                     .Where(x => x.HasValue).Select(x => x!.Value).DefaultIfEmpty(asset.AcquisitionDate).Max();
                 if (assessment.AssessmentDate.Date < latestEventDate.Date)
                     throw new InvalidOperationException("The impairment assessment is stale because a later depreciation, revaluation, impairment or component-allocation event has been posted; reassess.");
