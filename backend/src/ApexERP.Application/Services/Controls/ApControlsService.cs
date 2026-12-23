@@ -19,37 +19,110 @@ namespace ApexERP.Application.Services
 
         public async Task<MatchResult> EvaluateAsync(Guid companyId, ApInvoice invoice, CancellationToken ct = default)
         {
-            if (invoice.PurchaseOrderId == null) return new MatchResult(MatchOutcome.Matched, Array.Empty<MatchIssue>());
-            var po = await _db.PurchaseOrders.FirstOrDefaultAsync(p => p.Id == invoice.PurchaseOrderId && p.CompanyId == companyId, ct)
+            if (invoice.PurchaseOrderId == null)
+                return new MatchResult(MatchOutcome.Matched, Array.Empty<MatchIssue>());
+
+            var po = await _db.PurchaseOrders.FirstOrDefaultAsync(p =>
+                p.Id == invoice.PurchaseOrderId && p.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Purchase order not found.");
             var poLines = await _db.PurchaseOrderLines.Where(l => l.PurchaseOrderId == po.Id).ToListAsync(ct);
-            var lines = invoice.Lines ?? new List<ApInvoiceLine>();
-
-            // quantities already invoiced against this PO by other live invoices
-            var others = await _db.ApInvoices.Include(i => i.Lines)
-                .Where(i => i.CompanyId == companyId && i.PurchaseOrderId == po.Id && i.Id != invoice.Id && i.Status != InvoiceStatus.Cancelled).ToListAsync(ct);
+            var invoiceLines = invoice.Lines ?? new List<ApInvoiceLine>();
+            var otherInvoices = await _db.ApInvoices.Include(i => i.Lines)
+                .Where(i => i.CompanyId == companyId && i.PurchaseOrderId == po.Id &&
+                    i.Id != invoice.Id && i.Status != InvoiceStatus.Cancelled &&
+                    i.Status != InvoiceStatus.Draft)
+                .ToListAsync(ct);
 
             var issues = new List<MatchIssue>();
-            var matchLines = new List<MatchLine>();
-            foreach (var g in lines.GroupBy(l => l.InventoryItemId))
+            var allInvoiceLines = new List<(ApInvoiceLine Line, string InvoiceNo, bool Current)>();
+            allInvoiceLines.AddRange(invoiceLines.Select(x => (x, invoice.InvoiceNo, true)));
+            allInvoiceLines.AddRange(otherInvoices.SelectMany(i =>
+                (i.Lines ?? new List<ApInvoiceLine>()).Select(x => (x, i.InvoiceNo, false))));
+
+            var assigned = new Dictionary<Guid, List<(ApInvoiceLine Line, string InvoiceNo, bool Current)>>();
+            foreach (var entry in allInvoiceLines)
             {
-                if (g.Key == null) { issues.Add(new MatchIssue("(no item)", "A line has no inventory item, so it cannot be matched to the purchase order.")); continue; }
-                var po4Item = poLines.Where(l => l.InventoryItemId == g.Key).ToList();
-                if (po4Item.Count == 0) { issues.Add(new MatchIssue(g.Key.ToString()!, "This item is not on the purchase order.")); continue; }
-                var ordered = po4Item.Sum(l => l.QuantityOrdered);
-                var received = po4Item.Sum(l => l.QuantityReceived);
-                var priorInvoiced = others.SelectMany(i => i.Lines).Where(l => l.InventoryItemId == g.Key).Sum(l => l.Quantity);
-                var qty = g.Sum(l => l.Quantity);
-                var avgInvoicedPrice = qty == 0 ? 0m : g.Sum(l => l.Quantity * l.UnitCost) / qty;
-                var orderPrice = po4Item.Sum(l => l.QuantityOrdered * l.UnitCost) / Math.Max(1m, ordered);
-                matchLines.Add(new MatchLine(g.Key.ToString()!, ordered, received, qty + priorInvoiced, Math.Round(orderPrice, 6), Math.Round(avgInvoicedPrice, 6)));
+                var line = entry.Line;
+                if (!line.InventoryItemId.HasValue)
+                {
+                    issues.Add(new MatchIssue(line.Id.ToString(), $"Invoice {entry.InvoiceNo} contains a line without an inventory item; it cannot be matched to a purchase-order line."));
+                    continue;
+                }
+
+                PurchaseOrderLine? poLine = null;
+                if (line.PurchaseOrderLineId.HasValue)
+                    poLine = poLines.SingleOrDefault(x => x.Id == line.PurchaseOrderLineId.Value);
+                else
+                {
+                    var candidates = poLines.Where(x => x.InventoryItemId == line.InventoryItemId.Value).ToList();
+                    if (candidates.Count == 1)
+                        poLine = candidates[0]; // unambiguous legacy invoice line
+                    else if (entry.Current)
+                        issues.Add(new MatchIssue(line.InventoryItemId.Value.ToString(),
+                            candidates.Count == 0
+                                ? $"Invoice {entry.InvoiceNo} item is not on the purchase order."
+                                : $"Invoice {entry.InvoiceNo} must identify the exact purchase-order line because this item appears on multiple PO lines."));
+                    else
+                        issues.Add(new MatchIssue(line.InventoryItemId.Value.ToString(),
+                            $"Prior invoice {entry.InvoiceNo} has no recoverable PO-line attribution for an item appearing on multiple PO lines."));
+                }
+
+                if (poLine == null) continue;
+                if (poLine.InventoryItemId != line.InventoryItemId.Value)
+                {
+                    issues.Add(new MatchIssue(poLine.Id.ToString(),
+                        $"Invoice {entry.InvoiceNo} line item does not match its referenced purchase-order line."));
+                    continue;
+                }
+                if (!assigned.TryGetValue(poLine.Id, out var bucket))
+                    assigned[poLine.Id] = bucket = new List<(ApInvoiceLine, string, bool)>();
+                bucket.Add(entry);
             }
 
-            var qtyTol = await _settings.GetDecimalAsync(companyId, SettingsService.ThreeWayQtyTolerancePct, 0m, ct);
-            var priceTol = await _settings.GetDecimalAsync(companyId, SettingsService.ThreeWayPriceTolerancePct, 0m, ct);
-            var result = ThreeWayMatch.Evaluate(matchLines, qtyTol, priceTol);
-            if (issues.Count == 0) return result;
-            return new MatchResult(MatchOutcome.Discrepancy, issues.Concat(result.Issues).ToList());
+            var qtyTolerance = await _settings.GetDecimalAsync(companyId,
+                SettingsService.ThreeWayQtyTolerancePct, 0m, ct);
+            var priceTolerance = await _settings.GetDecimalAsync(companyId,
+                SettingsService.ThreeWayPriceTolerancePct, 0m, ct);
+            var quantityLines = new List<MatchLine>();
+
+            foreach (var (poLineId, entries) in assigned)
+            {
+                var poLine = poLines.Single(x => x.Id == poLineId);
+                var invoicedQuantity = entries.Sum(x => x.Line.Quantity);
+                // Quantity is accumulated per PO line, but every supplier invoice line is
+                // price-tested independently so different PO prices cannot average each other out.
+                quantityLines.Add(new MatchLine(poLine.Id.ToString(), poLine.QuantityOrdered,
+                    poLine.QuantityReceived, invoicedQuantity, poLine.UnitCost, poLine.UnitCost));
+
+                foreach (var entry in entries)
+                {
+                    var priceResult = ThreeWayMatch.Evaluate(new[]
+                    {
+                        new MatchLine(poLine.Id.ToString(), 0m, 0m, 0m,
+                            poLine.UnitCost, entry.Line.UnitCost)
+                    }, 0m, priceTolerance);
+                    foreach (var issue in priceResult.Issues)
+                        issues.Add(new MatchIssue(poLine.Id.ToString(),
+                            $"Invoice {entry.InvoiceNo}: {issue.Message}"));
+                }
+            }
+
+            var quantityResult = ThreeWayMatch.Evaluate(quantityLines, qtyTolerance, 0m);
+            issues.AddRange(quantityResult.Issues);
+            if (issues.Count > 0)
+                return new MatchResult(MatchOutcome.Discrepancy, issues);
+
+            var outcome = quantityResult.Outcome;
+            // Price checks are independent per invoice line. Tolerance-only differences are
+            // represented by an outcome even when no blocking issue was produced.
+            var anyPriceWithinTolerance = assigned.Any(pair =>
+            {
+                var poLine = poLines.Single(x => x.Id == pair.Key);
+                return pair.Value.Any(entry => entry.Line.UnitCost != poLine.UnitCost);
+            });
+            if (anyPriceWithinTolerance && outcome == MatchOutcome.Matched)
+                outcome = MatchOutcome.WithinTolerance;
+            return new MatchResult(outcome, Array.Empty<MatchIssue>());
         }
 
         /// <summary>Runs the match and stores the outcome on the invoice. Called when an invoice is posted and on demand.</summary>
