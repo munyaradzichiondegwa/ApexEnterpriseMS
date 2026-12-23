@@ -13,7 +13,8 @@ type Account = { id: string; code: string; name: string; type: string; isActive:
 type Movement = { id: string; movementDate: string; movementType: string; quantity: number; unitCost: number; reference?: string | null; journalEntryId?: string | null };
 type WarehouseBalance = { id: string; code: string; name: string; quantityOnHand: number; inventoryValue: number; averageUnitCost: number };
 type AccountingSettings = { grniAccountId: string; wipAccountId: string; adjustmentGainAccountId: string; adjustmentLossAccountId: string; purchasePriceVarianceAccountId: string };
-type ExpiryAlert = { inventoryItemId: string; sku: string; itemName: string; warehouseId?: string | null; warehouseCode?: string | null; lotNumber: string; serialNumber?: string | null; expiryDate?: string | null; quantityOnHand: number; unitCost: number; daysToExpiry?: number | null; status: "Expired" | "DueSoon" | "MissingExpiry" | "Current" };
+type ExpiryAlert = { lotBalanceId: string; inventoryItemId: string; sku: string; itemName: string; warehouseId?: string | null; warehouseCode?: string | null; lotNumber: string; serialNumber?: string | null; expiryDate?: string | null; quantityOnHand: number; unitCost: number; daysToExpiry?: number | null; status: "Expired" | "DueSoon" | "MissingExpiry" | "Current"; isQuarantined: boolean; quarantineReason?: string | null };
+type QuarantinedBalance = { id: string; sku: string; itemName: string; warehouseCode?: string | null; lotNumber: string; serialNumber?: string | null; expiryDate?: string | null; quantityOnHand: number; unitCost: number; quarantineReason: string; quarantinedAt?: string | null; quarantinedBy?: string | null };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
 
@@ -25,11 +26,14 @@ export default function InventoryPage() {
   const [lowStock, setLowStock] = useState<Item[]>([]);
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [expiryAlerts, setExpiryAlerts] = useState<ExpiryAlert[]>([]);
+  const [quarantinedBalances, setQuarantinedBalances] = useState<QuarantinedBalance[]>([]);
+  const [releaseReason, setReleaseReason] = useState("Inspection passed; stock conforms to specification.");
+  const [releaseNotes, setReleaseNotes] = useState("");
   const [selected, setSelected] = useState("");
   const [movements, setMovements] = useState<Movement[]>([]);
   const [warehouseBalances, setWarehouseBalances] = useState<WarehouseBalance[]>([]);
   const [transferForm, setTransferForm] = useState({ itemId: "", sourceWarehouseId: "", destinationWarehouseId: "", quantity: 1, transferDate: today() });
-  const [tab, setTab] = useState<"items" | "movements" | "transfers" | "warehouses" | "reorder" | "accounting" | "counts" | "expiry">("items");
+  const [tab, setTab] = useState<"items" | "movements" | "transfers" | "warehouses" | "reorder" | "accounting" | "counts" | "expiry" | "quarantine">("items");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -40,8 +44,8 @@ export default function InventoryPage() {
   async function load() {
     setError(null);
     try {
-      const [i, w, l, r, expiry] = await Promise.all([api.get("/inventory/items"), api.get("/inventory/warehouses"), api.get("/inventory/items/low-stock"), api.get("/inventory/items/reservations"), api.get("/inventory/items/expiry-alerts?daysAhead=90")]);
-      setItems(i.data); setWarehouses(w.data); setLowStock(l.data); setReservations(r.data); setExpiryAlerts(expiry.data.alerts || []);
+      const [i, w, l, r, expiry, quarantine] = await Promise.all([api.get("/inventory/items"), api.get("/inventory/warehouses"), api.get("/inventory/items/low-stock"), api.get("/inventory/items/reservations"), api.get("/inventory/items/expiry-alerts?daysAhead=90"), api.get("/inventory/items/quarantine")]);
+      setItems(i.data); setWarehouses(w.data); setLowStock(l.data); setReservations(r.data); setExpiryAlerts(expiry.data.alerts || []); setQuarantinedBalances(quarantine.data || []);
       try {
         const a = await api.get("/gl/accounts");
         setAccounts(a.data.filter((x: Account) => x.isActive));
@@ -58,6 +62,26 @@ export default function InventoryPage() {
       setMoveForm(v => ({ ...v, itemId: v.itemId || i.data[0]?.id || "" }));
       setTransferForm(v => ({ ...v, itemId: v.itemId || i.data[0]?.id || "", sourceWarehouseId: v.sourceWarehouseId || w.data[0]?.id || "", destinationWarehouseId: v.destinationWarehouseId || w.data.find((x: Warehouse) => x.id !== w.data[0]?.id)?.id || "" }));
     } catch (e) { setError(extractErrorMessage(e)); }
+  }
+  async function quarantineLot(balanceId: string, reason: string) {
+    setBusy(true); setError(null); setMessage(null);
+    try {
+      await api.post("/inventory/items/quarantine/" + balanceId, { reason });
+      setMessage("Stock placed in quarantine. Normal issues and warehouse transfers are blocked.");
+      await load();
+    } catch (e) { setError(extractErrorMessage(e)); }
+    finally { setBusy(false); }
+  }
+  async function releaseLot(balanceId: string) {
+    if (!releaseNotes.trim()) { setError("Document the inspection evidence or disposition before releasing quarantined stock."); return; }
+    setBusy(true); setError(null); setMessage(null);
+    try {
+      await api.post("/inventory/items/quarantine/" + balanceId + "/release", { reason: releaseReason, notes: releaseNotes });
+      setMessage("Quarantine released by the independent reviewer.");
+      setReleaseNotes("");
+      await load();
+    } catch (e) { setError(extractErrorMessage(e)); }
+    finally { setBusy(false); }
   }
   async function loadMovements(id: string) {
     if (!id) { setMovements([]); return; }
@@ -131,22 +155,35 @@ export default function InventoryPage() {
       <div className="card"><div className="text-xs text-slate-500">Reorder alerts</div><div className="text-2xl font-semibold">{lowStock.length}</div></div>
       <div className="card"><div className="text-xs text-slate-500">Indicative book value</div><div className="text-2xl font-semibold">{fmt(bookValue)}</div></div>
     </div>
-    <div className="flex flex-wrap gap-2 mb-5">{([["items","Items & balances"],["movements","Stock movements"],["transfers","Warehouse transfers"],["counts","Physical counts"],["expiry","Expiry alerts"],["warehouses","Warehouses"],["reorder","Reorder alerts"],["accounting","Accounting setup"]] as const).map(([k,l]) => <button key={k} className={tab === k ? "btn-primary" : "btn-secondary"} onClick={() => setTab(k)}>{l}</button>)}</div>
+    <div className="flex flex-wrap gap-2 mb-5">{([["items","Items & balances"],["movements","Stock movements"],["transfers","Warehouse transfers"],["counts","Physical counts"],["expiry","Expiry alerts"],["quarantine","Quarantine"],["warehouses","Warehouses"],["reorder","Reorder alerts"],["accounting","Accounting setup"]] as const).map(([k,l]) => <button key={k} className={tab === k ? "btn-primary" : "btn-secondary"} onClick={() => setTab(k)}>{l}</button>)}</div>
 
     {tab === "counts" && <InventoryCountsWorkspace onPosted={() => { void load(); }} />}
 
     {tab === "expiry" && <section className="card overflow-x-auto">
       <h2 className="font-semibold mb-2">Expiry and traceability exceptions</h2>
       <p className="text-sm text-slate-500 mb-3">Positive balances for expiry-controlled items that are expired, missing an expiry date or due to expire within the next 90 days. Expired stock remains traceable but is blocked from normal issues.</p>
-      <table className="table-base"><thead><tr><th>Status</th><th>SKU / Item</th><th>Warehouse</th><th>Lot / Serial</th><th>Expiry date</th><th>Days</th><th>Quantity</th><th>Unit cost</th></tr></thead><tbody>
+      <table className="table-base"><thead><tr><th>Status</th><th>SKU / Item</th><th>Warehouse</th><th>Lot / Serial</th><th>Expiry date</th><th>Days</th><th>Quantity</th><th>Unit cost</th><th>Control</th></tr></thead><tbody>
         {expiryAlerts.map((x, index) => <tr key={x.inventoryItemId + ":" + x.lotNumber + ":" + (x.serialNumber || "") + ":" + index}>
           <td className={x.status === "Expired" || x.status === "MissingExpiry" ? "font-semibold text-red-700" : "text-amber-700"}>{x.status === "MissingExpiry" ? "Missing expiry" : x.status === "DueSoon" ? "Due soon" : x.status}</td>
-          <td><div className="font-mono text-xs">{x.sku}</div><div>{x.itemName}</div></td><td>{x.warehouseCode || "Unassigned"}</td><td>{x.lotNumber}{x.serialNumber ? " / " + x.serialNumber : ""}</td><td>{x.expiryDate ? new Date(x.expiryDate).toLocaleDateString() : "Not recorded"}</td><td className="text-right">{x.daysToExpiry ?? "—"}</td><td className="text-right">{fmt(x.quantityOnHand)}</td><td className="text-right">{fmt(x.unitCost)}</td>
+          <td><div className="font-mono text-xs">{x.sku}</div><div>{x.itemName}</div></td><td>{x.warehouseCode || "Unassigned"}</td><td>{x.lotNumber}{x.serialNumber ? " / " + x.serialNumber : ""}</td><td>{x.expiryDate ? new Date(x.expiryDate).toLocaleDateString() : "Not recorded"}</td><td className="text-right">{x.daysToExpiry ?? "—"}</td><td className="text-right">{fmt(x.quantityOnHand)}</td><td className="text-right">{fmt(x.unitCost)}</td><td>{x.isQuarantined ? <span className="text-red-700">Quarantined</span> : <button className="btn-secondary text-xs" disabled={busy} onClick={() => void quarantineLot(x.lotBalanceId, "Expiry/quality exception: " + x.status)}>Quarantine</button>}</td>
         </tr>)}
       </tbody></table>
       {!expiryAlerts.length && <p className="text-sm text-slate-500 py-4">No expired, missing-expiry or near-expiry balances were found for the 90-day alert horizon.</p>}
     </section>}
 
+
+    {tab === "quarantine" && <section className="card overflow-x-auto space-y-3">
+      <h2 className="font-semibold">Quarantined inventory</h2>
+      <p className="text-sm text-slate-500">Quarantined lot and serial balances cannot be issued to sales, production or general adjustments, and cannot be transferred. Supplier returns and explicit expiry write-offs remain controlled dispositions. Release requires a different user from the person who quarantined the balance and documented evidence.</p>
+      {quarantinedBalances.map(x => <div key={x.id} className="border rounded p-3 grid grid-cols-1 lg:grid-cols-5 gap-3 items-end">
+        <div><div className="font-mono text-xs">{x.sku}</div><div className="font-medium">{x.itemName}</div><div className="text-xs text-slate-500">{x.warehouseCode || "Unassigned"} · {x.lotNumber}{x.serialNumber ? " / " + x.serialNumber : ""}</div></div>
+        <div className="text-sm"><div>Quantity: {fmt(x.quantityOnHand)}</div><div>Expiry: {x.expiryDate ? new Date(x.expiryDate).toLocaleDateString() : "Not recorded"}</div></div>
+        <div className="text-sm"><div className="font-medium">Hold reason</div><div>{x.quarantineReason}</div><div className="text-xs text-slate-500">{x.quarantinedAt ? new Date(x.quarantinedAt).toLocaleString() : ""}</div></div>
+        <div><label className="label">Release reason</label><input className="input" value={releaseReason} onChange={e=>setReleaseReason(e.target.value)}/><label className="label mt-2">Inspection / disposition evidence</label><input className="input" value={releaseNotes} onChange={e=>setReleaseNotes(e.target.value)} placeholder="Evidence reference and inspection outcome"/></div>
+        <button className="btn-primary" disabled={busy || !releaseNotes.trim()} onClick={()=>void releaseLot(x.id)}>Release (independent review)</button>
+      </div>)}
+      {!quarantinedBalances.length && <p className="text-sm text-slate-500 py-4">No positive balances are currently quarantined.</p>}
+    </section>}
 
     {tab === "items" && <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Item register and available stock</h2><table className="table-base"><thead><tr><th>SKU / Item</th><th>On hand</th><th>Reserved</th><th>Available</th><th>Average cost</th><th>Method</th><th>Reorder at</th><th>Class</th><th>Traceability</th></tr></thead><tbody>
