@@ -1153,7 +1153,6 @@ namespace ApexERP.Application.Services
             return _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireTransactionLockAsync($"project-closeout:{companyId:N}:{projectId:N}", token);
-                await _db.AcquireTransactionLockAsync($"project-closeout:{companyId:N}:{projectId:N}", token);
                 await _db.AcquireTransactionLockAsync($"project:task-dependency-graph:{companyId:N}:{projectId:N}", token);
                 var project = await _db.Projects.FirstOrDefaultAsync(x =>
                     x.Id == projectId && x.CompanyId == companyId, token)
@@ -1199,6 +1198,7 @@ namespace ApexERP.Application.Services
             Guid taskId, bool isComplete, CancellationToken ct = default) =>
             _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireTransactionLockAsync($"project-closeout:{companyId:N}:{projectId:N}", token);
                 await _db.AcquireTransactionLockAsync($"project:task-dependency-graph:{companyId:N}:{projectId:N}", token);
                 var task = await _db.ProjectTasks.FirstOrDefaultAsync(x =>
                     x.Id == taskId && x.ProjectId == projectId && x.CompanyId == companyId, token)
@@ -1345,10 +1345,12 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
-                await _db.AcquireTransactionLockAsync($"project:timesheet-labour:{companyId:N}:{timesheetId:N}", token);
                 var timesheet = await _db.Timesheets.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == timesheetId, token)
                     ?? throw new InvalidOperationException("Timesheet not found in this company.");
+                await _db.AcquireTransactionLockAsync($"project-closeout:{companyId:N}:{timesheet.ProjectId:N}", token);
+                await _db.AcquireTransactionLockAsync($"project:timesheet-labour:{companyId:N}:{timesheetId:N}", token);
+                await _db.Entry(timesheet).ReloadAsync(token);
                 if (!timesheet.IsApproved || !timesheet.ApprovedBy.HasValue)
                     throw new InvalidOperationException("Only independently approved timesheets can be allocated to payroll labour cost.");
                 if (timesheet.CreatedBy == actorId || timesheet.ApprovedBy == actorId)
