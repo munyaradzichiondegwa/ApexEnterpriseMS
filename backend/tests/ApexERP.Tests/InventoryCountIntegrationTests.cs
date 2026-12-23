@@ -360,9 +360,13 @@ public sealed class InventoryCountIntegrationTests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.ReceiveAsync(companyId, expiredItem.Id, null, 3m, 4m,
                     new DateTime(2026, 12, 1), MovementType.GRN, "MISSING-EXPIRY", lotNumber: "LOT-MISSING"));
-            await service.ReceiveAsync(companyId, expiredItem.Id, null, 3m, 4m,
+            var expiredReceipt = await service.ReceiveAsync(companyId, expiredItem.Id, null, 3m, 4m,
                 new DateTime(2026, 12, 1), MovementType.GRN, "EXPIRED-LOT-RECEIPT",
                 lotNumber: "LOT-EXPIRED", expiryDate: new DateTime(2026, 12, 15));
+            var expiredBalance = await ctx.InventoryLotBalances.SingleAsync(x =>
+                x.InventoryItemId == expiredItem.Id && x.LotNumber == "LOT-EXPIRED");
+            await service.SetLotQuarantineAsync(companyId, expiredBalance.Id, true,
+                "Expired batch controlled write-off", Guid.NewGuid());
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.IssueAsync(companyId, expiredItem.Id, null, 1m, date,
                     MovementType.ProductionIssue, "EXPIRED-PRODUCTION-ISSUE",
@@ -373,7 +377,8 @@ public sealed class InventoryCountIntegrationTests
                     lotNumber: "LOT-EXPIRED"));
             await service.IssueAsync(companyId, expiredItem.Id, null, 1m, date,
                 MovementType.Adjustment, "EXPIRY-WRITEOFF:damaged stock",
-                lotNumber: "LOT-EXPIRED");
+                lotNumber: "LOT-EXPIRED", traceBalanceId: expiredBalance.Id,
+                sourceMovementId: expiredReceipt.Id);
         }
 
         await using var verify = db.NewContext(companyId);
