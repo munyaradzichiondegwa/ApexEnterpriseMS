@@ -946,6 +946,10 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
 
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
         var asset = await verify.FixedAssets.SingleAsync(x => x.Id == assetId);
+        Assert.NotNull(asset.DisposalJournalEntryId);
+        var savedDisposalJournal = await verify.JournalEntries.SingleAsync(x =>
+            x.Id == asset.DisposalJournalEntryId.Value);
+        Assert.Equal(JournalStatus.Posted, savedDisposalJournal.Status);
         Assert.Equal(50m, asset.CurrentNbv);
         Assert.Equal(0m, asset.CumulativeRevaluationSurplus);
         var journal = await verify.JournalEntries.Include(x => x.Lines)
@@ -966,8 +970,9 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                     bankAccountId, lossAccountId));
             Assert.Contains("active components", parentWithActiveComponent.Message);
             var component = await dispose.FixedAssets.SingleAsync(x => x.ParentAssetId == assetId);
-            await service.DisposeAsync(companyId, component.Id, new DateTime(2026, 12, 21), 10m,
-                bankAccountId, lossAccountId);
+            var disposedComponent = await service.DisposeAsync(companyId, component.Id,
+                new DateTime(2026, 12, 21), 10m, bankAccountId, lossAccountId);
+            Assert.NotNull(disposedComponent.DisposalJournalEntryId);
             var backdatedRevaluation = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RevalueAsync(companyId, assetId, new DateTime(2026, 12, 19), 55m, "Independent valuer"));
             Assert.Contains("latest depreciation or revaluation event", backdatedRevaluation.Message);
@@ -979,8 +984,9 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 service.DisposeAsync(companyId, assetId, new DateTime(2026, 12, 21), 60m,
                     bankAccountId, lossAccountId));
             Assert.Contains("disposal gain or loss account", invalid.Message);
-            await service.DisposeAsync(companyId, assetId, new DateTime(2026, 12, 21), 50m,
-                bankAccountId, lossAccountId);
+            var disposedParent = await service.DisposeAsync(companyId, assetId,
+                new DateTime(2026, 12, 21), 50m, bankAccountId, lossAccountId);
+            Assert.NotNull(disposedParent.DisposalJournalEntryId);
         }
         await using var disposalCheck = db.NewContext(companyId, tenantId: tenantId);
         var disposal = await disposalCheck.JournalEntries.Include(x => x.Lines)
