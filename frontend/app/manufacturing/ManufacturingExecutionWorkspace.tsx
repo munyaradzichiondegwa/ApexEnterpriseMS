@@ -33,7 +33,7 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
   const [busy, setBusy] = useState(false);
   const [centreForm, setCentreForm] = useState({ code: "", name: "", capacityHoursPerDay: 8, labourRatePerHour: 0, overheadRatePerHour: 0 });
   const [operationForm, setOperationForm] = useState({ sequence: 1, workCentreId: "", operationName: "", plannedSetupHours: 0, plannedRunHours: 1, scheduledStart: today(), scheduledEnd: today() });
-  const [inspectionForm, setInspectionForm] = useState({ operationId: "", inspectionType: "InProcess", inspectedQuantity: 1, acceptedQuantity: 0, rejectedQuantity: 0, reworkQuantity: 1, inspectionDate: today(), evidenceReference: "" });
+  const [inspectionForm, setInspectionForm] = useState({ operationId: "", inspectionType: "InProcess", inspectedQuantity: 1, acceptedQuantity: 0, rejectedQuantity: 0, reworkQuantity: 0, inspectionDate: today(), evidenceReference: "" });
   const [scrapForm, setScrapForm] = useState({ quantity: 0, reasonCode: "" });
   const [reworkForm, setReworkForm] = useState({ operationId: "", quantity: 0, reworkCost: 0, reason: "" });
 
@@ -192,7 +192,7 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
 
       <form onSubmit={scheduleOperation} className="card space-y-3 h-fit">
         <h3 className="font-semibold">Routing and finite capacity</h3>
-        <p className="text-xs text-slate-500">Starting and completing an operation, and final inspection, are separated by user identity for independent control.</p>
+        <p className="text-xs text-slate-500">Starting and completing an operation, and final inspection, are separated by user identity for independent control. Planned hours are spread evenly across the selected calendar days (weekends included) when checking daily work-centre capacity.</p>
         <div className="grid grid-cols-2 gap-2">
           <div><label className="label">Sequence</label><input className="input" type="number" min="1" step="1" required value={operationForm.sequence} onChange={e => setOperationForm(v => ({ ...v, sequence: Number(e.target.value) }))} /></div>
           <div><label className="label">Work centre</label><select className="input" required value={operationForm.workCentreId} onChange={e => setOperationForm(v => ({ ...v, workCentreId: e.target.value }))}><option value="">Select centre</option>{workCentres.map(x => <option key={x.id} value={x.id}>{x.code}</option>)}</select></div>
@@ -225,6 +225,7 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
 
       <form onSubmit={recordInspection} className="card space-y-3 h-fit">
         <h3 className="font-semibold">Quality inspection</h3>
+        <p className="text-xs text-slate-500">Accepted, rejected and rework quantities must add up to the inspected quantity. Final inspection reconciles the full released quantity before completion.</p>
         <div><label className="label">Inspection stage</label><select className="input" value={inspectionForm.inspectionType} onChange={e => setInspectionForm(v => ({ ...v, inspectionType: e.target.value, operationId: "" }))}><option value="InProcess">In-process</option><option value="Final">Final</option></select></div>
         {inspectionForm.inspectionType === "InProcess" && <div><label className="label">Completed operation</label><select className="input" required value={inspectionForm.operationId} onChange={e => setInspectionForm(v => ({ ...v, operationId: e.target.value }))}><option value="">Select operation</option>{operations.filter(x => x.status === "Completed").map(x => <option key={x.id} value={x.id}>{x.sequence}. {x.operationName}</option>)}</select></div>}
         <div className="grid grid-cols-2 gap-2">
