@@ -929,8 +929,9 @@ namespace ApexERP.Application.Services
             var unreconciledCosts = unreconciledCostJournals.Concat(unjournaledTimesheets)
                 .Concat(unjournaledMovements).Concat(unjournaledInvoices)
                 .Distinct().ToList();
-            var totalActualCost = await _db.ProjectCostJournals.Where(x => x.CompanyId == companyId &&
-                x.ProjectId == projectId && x.Status == "Posted").SumAsync(x => x.Amount, ct);
+            // Only include source costs whose linked journal is verified posted and unreversed.
+            // Unreconciled/orphaned ProjectCostJournal rows remain blockers but must not inflate actuals.
+            var totalActualCost = postedSources.Sum(x => x.Amount);
             var totalBilled = await _db.ProjectMilestones.Where(x => x.CompanyId == companyId &&
                 x.ProjectId == projectId && x.Status == "Billed").SumAsync(x => x.Amount, ct);
             var blockerCount = openTasks.Count + unapprovedTimesheets.Count + openPlans.Count +
