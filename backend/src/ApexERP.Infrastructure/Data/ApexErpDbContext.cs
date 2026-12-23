@@ -1176,6 +1176,9 @@ namespace ApexERP.Infrastructure.Data
                 .HasOne<CostCentre>().WithMany().HasForeignKey(x => x.CostCentreId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<ApInvoiceLine>()
                 .HasOne<CostCentre>().WithMany().HasForeignKey(x => x.CostCentreId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApInvoiceLine>()
+                .HasOne<PurchaseOrderLine>().WithMany().HasForeignKey(x => x.PurchaseOrderLineId)
+                .OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<PublicSectorBudgetReconciliation>()
                 .HasIndex(x => new { x.CompanyId, x.BudgetVersionId, x.StatementPeriodStart, x.StatementPeriodEnd, x.StatementEntityScope, x.Type, x.StatementSection, x.SourceFingerprint }).IsUnique()
                 .HasDatabaseName("UX_PublicSectorBudgetRecon_SourceScope");
