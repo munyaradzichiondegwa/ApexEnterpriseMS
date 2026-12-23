@@ -810,7 +810,7 @@ public sealed class SupplyChainIntegrationTests
         var publicSector = new PublicSectorService(ctx, audit);
         var ap = new ApService(ctx, gl, publicSector: publicSector);
         var supplyChain = new SupplyChainService(ctx, new InventoryService(ctx, gl));
-        await supplyChain.ReceiveGoodsAsync(companyId, poId, new DateTime(2026, 3, 5), null,
+        var receivedGoods = await supplyChain.ReceiveGoodsAsync(companyId, poId, new DateTime(2026, 3, 5), null,
             new[] { new GrnLineRequest(poLineId, inventoryItemId, 1m, 100m) });
         var commitmentBeforeInvoice = await ctx.Commitments.SingleAsync(x => x.Id == commitmentId);
         Assert.Equal(0m, commitmentBeforeInvoice.RealisedAmount);
@@ -933,6 +933,19 @@ public sealed class SupplyChainIntegrationTests
         Assert.Equal(25m, reversalEvent.OutstandingAmount);
         await Assert.ThrowsAsync<InvalidOperationException>(() => ap.ReverseInvoiceAsync(companyId,
             finalInvoice.Id, new DateTime(2026, 3, 12), "Duplicate reversal attempt.", managerId));
+
+        // The cancelled invoice's quantity is released from the PO-line match. The remaining
+        // unbilled receipt quantity can now be returned, and the procurement bridge reconciles
+        // to the still-posted invoice plus the exact source GRN return.
+        var releasedQuantityReturn = await supplyChain.CreateSupplierReturnAsync(companyId,
+            receivedGoods.Id, new DateTime(2026, 3, 13), "Return the quantity released by AP invoice reversal",
+            new[] { new SupplierReturnLineRequest(receivedGoods.Lines.Single().Id, 0.25m) }, managerId);
+        var postedReleasedReturn = await supplyChain.PostSupplierReturnAsync(companyId,
+            releasedQuantityReturn.Id, Guid.NewGuid());
+        Assert.Equal("Posted", postedReleasedReturn.Status);
+        var afterReturn = await supplyChain.GetProcurementLifecycleReconciliationAsync(companyId, poId);
+        Assert.True(afterReturn.Reconciled, string.Join("; ", afterReturn.Exceptions));
+        Assert.Equal(0.75m, afterReturn.NetReceivedQuantity);
 
         // Existing supplier-payment allocations block reversal without changing the posted invoice.
         var paymentId = Guid.NewGuid();
