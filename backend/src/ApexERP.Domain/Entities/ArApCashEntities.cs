@@ -60,8 +60,6 @@ namespace ApexERP.Domain.Entities
         public Guid ArInvoiceId { get; set; }
         public string Description { get; set; } = string.Empty;
         public Guid? InventoryItemId { get; set; }
-        /// <summary>Exact purchase-order line fulfilled by this invoice line; null only for legacy or non-PO lines.</summary>
-        public Guid? PurchaseOrderLineId { get; set; }
         public decimal Quantity { get; set; } = 1;
         public decimal UnitPrice { get; set; }
         public Guid? TaxCodeId { get; set; }
@@ -177,6 +175,8 @@ namespace ApexERP.Domain.Entities
         public Guid ApInvoiceId { get; set; }
         public string Description { get; set; } = string.Empty;
         public Guid? InventoryItemId { get; set; }
+        /// <summary>Exact purchase-order line fulfilled by this invoice line; null only for legacy or non-PO lines.</summary>
+        public Guid? PurchaseOrderLineId { get; set; }
         public decimal Quantity { get; set; } = 1;
         public decimal UnitCost { get; set; }
         public Guid? TaxCodeId { get; set; }
