@@ -252,6 +252,17 @@ namespace ApexERP.API.Controllers
             return Ok(item);
         }
 
+        [HttpGet("items/expiry-alerts")]
+        public async Task<IActionResult> GetExpiryAlerts([FromQuery] int daysAhead = 90,
+            CancellationToken ct = default)
+        {
+            if (daysAhead < 0 || daysAhead > 365)
+                return BadRequest(new { error = "Expiry alert horizon must be between 0 and 365 days." });
+            var asOfDate = DateTime.UtcNow.Date;
+            var alerts = await _inventory.GetExpiryAlertsAsync(CompanyId, asOfDate, daysAhead, ct);
+            return Ok(new { asOfDate, daysAhead, alerts });
+        }
+
         [HttpGet("items/{itemId}/movements")]
         public async Task<IActionResult> GetMovements(Guid itemId) =>
             Ok(await _db.InventoryMovements.Where(m => m.CompanyId == CompanyId && m.InventoryItemId == itemId)
