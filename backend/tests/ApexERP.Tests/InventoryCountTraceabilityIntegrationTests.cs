@@ -207,6 +207,26 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         Assert.Contains(alerts, x => x.LotNumber == "LOT-DUE" && x.Status == "DueSoon" && x.DaysToExpiry == 10);
         Assert.Contains(alerts, x => x.LotNumber == "LOT-NO-DATE" && x.Status == "MissingExpiry" && x.DaysToExpiry == null);
         Assert.DoesNotContain(alerts, x => x.LotNumber == "OTHER-LOT");
+
+        var dueLot = alerts.Single(x => x.LotNumber == "LOT-DUE");
+        var quarantined = await service.SetLotQuarantineAsync(companyId, dueLot.LotBalanceId,
+            true, "Packaging integrity inspection hold", Guid.NewGuid());
+        Assert.True(quarantined.IsQuarantined);
+        Assert.Equal("Packaging integrity inspection hold", quarantined.QuarantineReason);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.IssueAsync(
+            companyId, itemId, warehouseId, 1m, today.AddDays(1), MovementType.Adjustment,
+            "QUARANTINE-ISSUE-BLOCK", lotNumber: "LOT-DUE"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetLotQuarantineAsync(
+            companyId, dueLot.LotBalanceId, false, "Release after inspection", quarantined.QuarantinedBy!.Value,
+            "Inspection certificate QI-001 passed."));
+        var released = await service.SetLotQuarantineAsync(companyId, dueLot.LotBalanceId,
+            false, "Release after inspection", Guid.NewGuid(), "Inspection certificate QI-001 passed.");
+        Assert.False(released.IsQuarantined);
+        Assert.Null(released.QuarantineReason);
+        var history = await service.GetLotQuarantineHistoryAsync(companyId, dueLot.LotBalanceId);
+        Assert.Equal(new[] { "Quarantined", "Released" }, history.Select(x => x.Action).ToArray());
+        Assert.All(history, x => Assert.Equal(companyId, x.CompanyId));
+
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.GetExpiryAlertsAsync(companyId, today, 366));
     }
