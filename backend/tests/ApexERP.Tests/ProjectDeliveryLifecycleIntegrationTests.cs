@@ -339,6 +339,35 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             ctx.ApInvoices.Remove(await ctx.ApInvoices.SingleAsync(x => x.Id == vendorInvoiceId));
             await ctx.SaveChangesAsync();
 
+            // Legacy/inconsistent ledger state: the original journal still says Posted,
+            // but a posted reversal already references it. Closeout must not count that source.
+            var timesheetCostRecord = await ctx.ProjectCostJournals.SingleAsync(x =>
+                x.CompanyId == companyId && x.ProjectId == projectId &&
+                x.SourceType == "Timesheet" && x.SourceId == timesheetId);
+            var originalTimesheetJournal = await ctx.JournalEntries.SingleAsync(x =>
+                x.CompanyId == companyId && x.Id == timesheetCostRecord.JournalEntryId);
+            var legacyReversal = new JournalEntry
+            {
+                CompanyId = companyId,
+                EntryNo = "TEST-PRJ-REVERSAL",
+                EntryDate = new DateTime(2026, 12, 15),
+                PeriodId = originalTimesheetJournal.PeriodId,
+                Source = originalTimesheetJournal.Source,
+                Reference = "TEST-PRJ-REVERSAL",
+                Status = JournalStatus.Posted,
+                ReversalOfId = originalTimesheetJournal.Id
+            };
+            ctx.JournalEntries.Add(legacyReversal);
+            await ctx.SaveChangesAsync();
+            var reversedSourceCloseout = await service.PrepareProjectCloseoutAsync(
+                companyId, projectId, closeoutPreparer);
+            Assert.Equal("Blocked", reversedSourceCloseout.Status);
+            Assert.Equal(1, reversedSourceCloseout.UnreconciledCostCount);
+            Assert.Equal(240m, reversedSourceCloseout.TotalActualCost);
+            ctx.ProjectCloseouts.Remove(reversedSourceCloseout);
+            ctx.JournalEntries.Remove(legacyReversal);
+            await ctx.SaveChangesAsync();
+
             var orphanedPostedCost = new ProjectCostJournal
             {
                 CompanyId = companyId, ProjectId = projectId, SourceType = "Timesheet",
