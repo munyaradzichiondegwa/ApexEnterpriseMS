@@ -234,13 +234,17 @@ public sealed class InventoryCountTraceabilityIntegrationTests
             companyId, otherLotBalanceId,
             true, "Cross-company quarantine attempt", Guid.NewGuid()));
         var expiredLot = alerts.Single(x => x.LotNumber == "LOT-EXPIRED");
-        await service.SetLotQuarantineAsync(companyId, expiredLot.LotBalanceId, false,
-            "Independent expiry disposition review", Guid.NewGuid(),
-            "Expired batch reviewed; write-off evidence EXP-2026-001.");
+        var expiredRelease = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SetLotQuarantineAsync(companyId, expiredLot.LotBalanceId, false,
+                "Independent expiry disposition review", Guid.NewGuid(),
+                "Expired batch reviewed; write-off evidence EXP-2026-001."));
+        Assert.Contains("Expired stock cannot be released", expiredRelease.Message);
+        Assert.True((await ctx.InventoryLotBalances.SingleAsync(x =>
+            x.Id == expiredLot.LotBalanceId)).IsQuarantined);
         var expiredIssue = await Assert.ThrowsAsync<InvalidOperationException>(() => service.IssueAsync(
             companyId, itemId, warehouseId, 1m, today.AddDays(1), MovementType.Adjustment,
             "NORMAL-EXPIRED-ISSUE-BLOCK", lotNumber: "LOT-EXPIRED"));
-        Assert.Contains("Expired lot stock", expiredIssue.Message);
+        Assert.Contains("Insufficient", expiredIssue.Message);
         history[0].Notes = "Tampered historical evidence";
         await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
         ctx.Entry(history[0]).State = EntityState.Unchanged;
