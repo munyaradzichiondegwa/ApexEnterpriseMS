@@ -8,7 +8,7 @@ namespace ApexERP.Application.Services
     public sealed record InventoryExpiryAlert(
         Guid InventoryItemId, string Sku, string ItemName, Guid? WarehouseId, string? WarehouseCode,
         string LotNumber, string? SerialNumber, DateTime? ExpiryDate, decimal QuantityOnHand,
-        decimal UnitCost, int? DaysToExpiry, string Status);
+        decimal UnitCost, int? DaysToExpiry, string Status, bool IsQuarantined, string? QuarantineReason);
 
     /// <summary>
     /// Implements real FIFO and Weighted-Average (AVCO) perpetual inventory costing, and posts
@@ -57,9 +57,73 @@ namespace ApexERP.Application.Services
                     x.ExpiryDate.Value.Date <= horizon ? "DueSoon" : "Current";
                 return new InventoryExpiryAlert(x.InventoryItemId, x.Sku, x.ItemName,
                     x.WarehouseId, x.WarehouseCode, x.LotNumber, x.SerialNumber,
-                    x.ExpiryDate, x.QuantityOnHand, x.UnitCost, days, status);
+                    x.ExpiryDate, x.QuantityOnHand, x.UnitCost, days, status, x.IsQuarantined, x.QuarantineReason);
             }).OrderBy(x => x.ExpiryDate ?? DateTime.MinValue)
               .ThenBy(x => x.Sku).ThenBy(x => x.LotNumber).ToList();
+        }
+
+        public Task<InventoryLotBalance> SetLotQuarantineAsync(Guid companyId, Guid lotBalanceId,
+            bool quarantine, string reason, Guid actorId, string? notes = null, CancellationToken ct = default)
+        {
+            if (companyId == Guid.Empty || lotBalanceId == Guid.Empty || actorId == Guid.Empty ||
+                string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 5)
+                throw new InvalidOperationException("A valid company, lot balance, actor and reason of at least five characters are required.");
+            if (!quarantine && string.IsNullOrWhiteSpace(notes))
+                throw new InvalidOperationException("A release decision requires documented inspection or disposition notes.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                var balance = await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
+                    x.Id == lotBalanceId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The traceability balance was not found in this company.");
+                await _db.AcquireTransactionLockAsync(
+                    $"inventory:lot-quarantine:{companyId:N}:{balance.InventoryItemId:N}:{balance.Id:N}", token);
+                await _db.Entry(balance).ReloadAsync(token);
+                if (balance.CompanyId != companyId || balance.QuantityOnHand <= 0m)
+                    throw new InvalidOperationException("Only a positive traceability balance in this company can be quarantined or released.");
+
+                if (quarantine)
+                {
+                    if (balance.IsQuarantined)
+                        throw new InvalidOperationException("This lot or serial balance is already quarantined.");
+                    balance.IsQuarantined = true;
+                    balance.QuarantineReason = reason.Trim();
+                    balance.QuarantinedAt = DateTime.UtcNow;
+                    balance.QuarantinedBy = actorId;
+                }
+                else
+                {
+                    if (!balance.IsQuarantined)
+                        throw new InvalidOperationException("This lot or serial balance is not currently quarantined.");
+                    if (balance.QuarantinedBy == actorId)
+                        throw new InvalidOperationException("The person who quarantined the stock cannot approve its release.");
+                    balance.IsQuarantined = false;
+                    balance.QuarantineReason = null;
+                    balance.QuarantinedAt = null;
+                    balance.QuarantinedBy = null;
+                }
+
+                _db.InventoryLotQuarantineEvents.Add(new InventoryLotQuarantineEvent
+                {
+                    CompanyId = companyId, InventoryLotBalanceId = balance.Id,
+                    Action = quarantine ? "Quarantined" : "Released",
+                    Reason = reason.Trim(), Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim(),
+                    ActorId = actorId, OccurredAt = DateTime.UtcNow
+                });
+                await _db.SaveChangesAsync(token);
+                return balance;
+            }, ct);
+        }
+
+        public async Task<IReadOnlyList<InventoryLotQuarantineEvent>> GetLotQuarantineHistoryAsync(
+            Guid companyId, Guid lotBalanceId, CancellationToken ct = default)
+        {
+            if (!await _db.InventoryLotBalances.AnyAsync(x =>
+                x.Id == lotBalanceId && x.CompanyId == companyId, ct))
+                throw new InvalidOperationException("The traceability balance was not found in this company.");
+            return await _db.InventoryLotQuarantineEvents.Where(x =>
+                x.CompanyId == companyId && x.InventoryLotBalanceId == lotBalanceId)
+                .OrderBy(x => x.OccurredAt).ThenBy(x => x.Id).ToListAsync(ct);
         }
 
         /// <summary>Receive stock in (GRN, production receipt, positive adjustment).</summary>
@@ -302,7 +366,8 @@ namespace ApexERP.Application.Services
                     !string.IsNullOrWhiteSpace(serialNumber) || traceBalanceId.HasValue)
                 {
                     var traceQuery = _db.InventoryLotBalances.Where(x => x.CompanyId == companyId &&
-                        x.InventoryItemId == itemId && x.WarehouseId == warehouseId && x.QuantityOnHand > 0m);
+                        x.InventoryItemId == itemId && x.WarehouseId == warehouseId && x.QuantityOnHand > 0m &&
+                        (!x.IsQuarantined || type == MovementType.SupplierReturn || isExplicitExpiryWriteOff));
                     if (!string.IsNullOrWhiteSpace(lotNumber))
                         traceQuery = traceQuery.Where(x => x.LotNumber == lotNumber.Trim());
                     if (!string.IsNullOrWhiteSpace(serialNumber))
@@ -1002,8 +1067,11 @@ namespace ApexERP.Application.Services
                     if (item.RequiresExpiryTracking && traceBalances.Any(x => !x.ExpiryDate.HasValue))
                         throw new InvalidOperationException("An expiry-tracked source balance is missing its expiry date; reconcile it before transferring.");
 
+                    var eligibleTraceBalances = traceBalances.Where(x => !x.IsQuarantined).ToList();
+                    if (eligibleTraceBalances.Sum(x => x.QuantityOnHand) < quantity)
+                        throw new InvalidOperationException("Warehouse transfer exceeds non-quarantined stock; quarantined lots and serials cannot be transferred.");
                     var remainingTraceQuantity = quantity;
-                    foreach (var sourceBalance in traceBalances)
+                    foreach (var sourceBalance in eligibleTraceBalances)
                     {
                         if (remainingTraceQuantity <= 0m) break;
                         var movedQuantity = Math.Min(sourceBalance.QuantityOnHand, remainingTraceQuantity);
