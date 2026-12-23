@@ -126,3 +126,6 @@ The current branch already contains manufacturing execution, quality, scrap, rew
 
 Project closeout also excludes a linked GL cost journal when a posted reversal references it, even if a legacy/inconsistent original journal row still carries `Posted` status. PostgreSQL regression coverage asserts the reversed source is omitted from actual cost and remains a closeout blocker until reconciled.
 Project closeout actual-cost totals now sum only source records backed by a verified posted, unreversed GL journal. Orphaned or otherwise unreconciled `ProjectCostJournal` rows remain blockers but no longer inflate reported actual cost. Added a PostgreSQL regression asserting the blocked closeout excludes an orphaned journal amount. Exact-head CI is still required.
+
+
+Additional acceptance hardening (23 Dec 2026): project closeout excludes a cost journal when a posted GL reversal references it, including legacy rows whose original status remains `Posted`; a PostgreSQL regression verifies exclusion from actual cost and a reconciliation blocker. Fixed-asset component allocation posting now refreshes every allocation row after acquiring the parent-asset transaction lock. Its PostgreSQL acceptance test races eight independent posting contexts and requires exactly one successful batch post, protecting asset balances and GL from duplicate concurrent posting.
