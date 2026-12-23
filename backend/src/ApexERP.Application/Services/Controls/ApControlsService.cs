@@ -185,6 +185,18 @@ namespace ApexERP.Application.Services
                     await _db.AcquireTransactionLockAsync(
                         $"purchase-order:{companyId:N}:{target.PurchaseOrderId.Value:N}", token);
 
+                // Keep a database row lock as the final serialization guard. This protects
+                // the state transition even if a caller enters with an ambient transaction
+                // whose advisory-lock lifecycle is managed outside this service.
+                var lockedInvoiceIds = await _db.Database.SqlQuery<Guid>($"""
+                    SELECT "Id" AS "Value"
+                    FROM public."ApInvoices"
+                    WHERE "Id" = {invoiceId} AND "CompanyId" = {companyId}
+                    FOR UPDATE
+                    """).ToListAsync(token);
+                if (lockedInvoiceIds.Count != 1)
+                    throw new InvalidOperationException("Invoice not found.");
+
                 var inv = await _db.ApInvoices.Include(i => i.Lines).FirstOrDefaultAsync(i =>
                     i.Id == invoiceId && i.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Invoice not found.");
