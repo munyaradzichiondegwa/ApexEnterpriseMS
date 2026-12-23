@@ -552,11 +552,20 @@ namespace ApexERP.Application.Services
                     x.CustomerId == creditNote.CustomerId && x.Status != InvoiceStatus.Draft &&
                     x.Status != InvoiceStatus.Cancelled, token)
                     ?? throw new InvalidOperationException("The credit note must reference a valid posted invoice in this company.");
+                if (!invoice.JournalEntryId.HasValue || !await _db.JournalEntries.AnyAsync(x =>
+                    x.Id == invoice.JournalEntryId.Value && x.CompanyId == companyId &&
+                    x.Status == JournalStatus.Posted && x.Source == JournalSource.AR &&
+                    x.ReversalOfId == null, token))
+                    throw new InvalidOperationException("The linked milestone invoice does not have a valid posted AR journal.");
+                var netCreditAmount = invoice.Total > 0m
+                    ? Math.Round(creditNote.Amount * invoice.Subtotal / invoice.Total, 6)
+                    : 0m;
                 var alreadyCreditedOnBilling = await _db.ProjectMilestoneCredits.Where(x =>
                     x.CompanyId == companyId && x.ProjectMilestoneBillingId == billing.Id)
                     .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
-                if (creditNote.Amount <= 0m || creditNote.Amount > billing.Amount - alreadyCreditedOnBilling + 0.000001m)
-                    throw new InvalidOperationException("The credit note cannot exceed the uncredited value of its specific milestone invoice.");
+                if (creditNote.Amount <= 0m || netCreditAmount <= 0m ||
+                    netCreditAmount > billing.Amount - alreadyCreditedOnBilling + 0.000001m)
+                    throw new InvalidOperationException("The net revenue portion of the credit note cannot exceed the uncredited value of its specific milestone invoice.");
                 var journal = await _db.JournalEntries.FirstOrDefaultAsync(x =>
                     x.Id == creditNote.JournalEntryId.Value && x.CompanyId == companyId &&
                     x.Status == JournalStatus.Posted && x.Source == JournalSource.AR &&
@@ -574,11 +583,11 @@ namespace ApexERP.Application.Services
                 {
                     CompanyId = companyId, ProjectMilestoneId = milestoneId,
                     ProjectMilestoneBillingId = billing.Id, CreditNoteId = creditNote.Id,
-                    InvoiceId = creditNote.ArInvoiceId, Amount = creditNote.Amount,
+                    InvoiceId = creditNote.ArInvoiceId, Amount = netCreditAmount,
                     LinkedBy = linkedBy, LinkedAt = DateTime.UtcNow
                 };
                 _db.ProjectMilestoneCredits.Add(credit);
-                milestone.CreditedAmount = Math.Round(milestone.CreditedAmount + creditNote.Amount, 6);
+                milestone.CreditedAmount = Math.Round(milestone.CreditedAmount + netCreditAmount, 6);
                 var netBilled = milestone.BilledAmount - milestone.CreditedAmount;
                 milestone.Status = netBilled >= milestone.Amount - 0.000001m
                     ? "Billed" : netBilled <= 0.000001m ? "Approved" : "PartiallyBilled";
