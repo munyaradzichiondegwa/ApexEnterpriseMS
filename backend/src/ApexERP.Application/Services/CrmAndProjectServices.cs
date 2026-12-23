@@ -264,7 +264,6 @@ namespace ApexERP.Application.Services
                     x.Id == planId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project resource plan not found.");
                 await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + plan.ProjectId.ToString("N"), token);
-                await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + plan.ProjectId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-resource-plan:" + companyId.ToString("N") + ":" + plan.ProjectId.ToString("N"), token);
                 // Refresh the tracked record after waiting for the transaction lock.
                 await _db.Entry(plan).ReloadAsync(token);
@@ -293,6 +292,7 @@ namespace ApexERP.Application.Services
                 var plan = await _db.ProjectResourcePlans.FirstOrDefaultAsync(x =>
                     x.Id == planId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project resource plan not found.");
+                await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + plan.ProjectId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-resource-plan:" + companyId.ToString("N") + ":" + plan.ProjectId.ToString("N"), token);
                 // Refresh the tracked record after waiting for the transaction lock.
                 await _db.Entry(plan).ReloadAsync(token);
