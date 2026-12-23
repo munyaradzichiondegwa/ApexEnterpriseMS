@@ -45,22 +45,31 @@ public sealed class AddInventoryLotQuarantineControls : Migration
             constraints: table =>
             {
                 table.PrimaryKey("PK_InventoryLotQuarantineEvents", x => x.Id);
-                table.ForeignKey(
-                    name: "FK_InventoryLotQuarantineEvents_InventoryLotBalances_InventoryLotBalanceId",
-                    column: x => x.InventoryLotBalanceId,
-                    principalTable: "InventoryLotBalances",
-                    principalColumn: "Id",
-                    onDelete: ReferentialAction.Restrict);
             });
 
         migrationBuilder.CreateIndex(
             name: "IX_InventoryLotQuarantineEvents_CompanyId_InventoryLotBalanceId_OccurredAt",
             table: "InventoryLotQuarantineEvents",
             columns: new[] { "CompanyId", "InventoryLotBalanceId", "OccurredAt" });
+
+        migrationBuilder.Sql("""
+            DROP TRIGGER IF EXISTS trg_inventory_quarantine_events_append_only ON "InventoryLotQuarantineEvents";
+            CREATE TRIGGER trg_inventory_quarantine_events_append_only
+                BEFORE UPDATE OR DELETE ON "InventoryLotQuarantineEvents"
+                FOR EACH ROW EXECUTE FUNCTION apex_block_audit_changes();
+            DROP TRIGGER IF EXISTS trg_inventory_quarantine_events_no_truncate ON "InventoryLotQuarantineEvents";
+            CREATE TRIGGER trg_inventory_quarantine_events_no_truncate
+                BEFORE TRUNCATE ON "InventoryLotQuarantineEvents"
+                FOR EACH STATEMENT EXECUTE FUNCTION apex_block_audit_changes();
+            """);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.Sql("""
+            DROP TRIGGER IF EXISTS trg_inventory_quarantine_events_no_truncate ON "InventoryLotQuarantineEvents";
+            DROP TRIGGER IF EXISTS trg_inventory_quarantine_events_append_only ON "InventoryLotQuarantineEvents";
+            """);
         migrationBuilder.DropTable(name: "InventoryLotQuarantineEvents");
         migrationBuilder.DropColumn(name: "IsQuarantined", table: "InventoryLotBalances");
         migrationBuilder.DropColumn(name: "QuarantineReason", table: "InventoryLotBalances");
