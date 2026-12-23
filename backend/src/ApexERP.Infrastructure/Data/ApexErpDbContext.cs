@@ -289,6 +289,9 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.WarehouseId, x.LotNumber });
             modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.SerialNumber }).IsUnique().HasFilter("\"SerialNumber\" IS NOT NULL");
             modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.ExpiryDate });
+            modelBuilder.Entity<InventoryLotQuarantineEvent>().HasOne<InventoryLotBalance>()
+                .WithMany().HasForeignKey(x => x.InventoryLotBalanceId)
+                .OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<InventoryCount>().HasIndex(x => new { x.CompanyId, x.CountNumber }).IsUnique();
             modelBuilder.Entity<InventoryCountLine>().HasIndex(x => new { x.CompanyId, x.InventoryCountId, x.InventoryItemId, x.InventoryLotBalanceId });
 
