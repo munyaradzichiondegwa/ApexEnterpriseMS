@@ -296,6 +296,19 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Project not found.");
                 if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
                     throw new InvalidOperationException("A resource plan cannot be completed after project closure.");
+                if (plan.ResourceType == "Employee")
+                {
+                    var approvedHours = await _db.Timesheets.Where(x =>
+                        x.CompanyId == companyId && x.ProjectId == project.Id &&
+                        x.EmployeeId == plan.EmployeeId && x.IsApproved &&
+                        x.Date >= plan.StartDate && (!plan.EndDate.HasValue || x.Date <= plan.EndDate.Value))
+                        .SumAsync(x => x.Hours, token);
+                    if (Math.Abs(approvedHours - actualQuantity) > 0.000001m)
+                        throw new InvalidOperationException("Employee resource actual quantity must reconcile exactly to approved project timesheet hours within the resource-plan dates.");
+                    var evidencedEmployeeCost = Math.Round(approvedHours * plan.PlannedUnitCost, 2, MidpointRounding.AwayFromZero);
+                    if (Math.Abs(evidencedEmployeeCost - actualCost) > 0.01m)
+                        throw new InvalidOperationException("Employee resource actual cost must reconcile to approved timesheet hours at the approved resource-plan rate.");
+                }
                 var postedCosts = await _db.ProjectCostJournals.Where(x =>
                     x.CompanyId == companyId && x.ProjectId == project.Id && x.Status == "Posted")
                     .SumAsync(x => x.Amount, token);
