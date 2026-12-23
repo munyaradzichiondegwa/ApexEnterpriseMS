@@ -57,6 +57,13 @@ namespace ApexERP.Application.Services
                 if (components.Count != requests.Count || components.Any(x =>
                     x.Status != AssetStatus.Active || x.ParentAssetId != parentAssetId))
                     throw new InvalidOperationException("Every allocation target must be an active component of the selected parent asset.");
+                foreach (var asset in components.Append(parent))
+                {
+                    var latestEventDate = await GetLatestAssetEventDateAsync(
+                        companyId, asset.Id, asset.AcquisitionDate, token);
+                    if (allocationDate.Date < latestEventDate.Date)
+                        throw new InvalidOperationException("Component allocation cannot precede an existing depreciation, revaluation, impairment or component-transfer event for asset " + asset.AssetNo + ".");
+                }
 
                 var totalAccumulatedDepreciation = Math.Round(
                     parent.AccumulatedDepreciation * totalCost / parent.AcquisitionCost, 2,
@@ -425,7 +432,7 @@ namespace ApexERP.Application.Services
                         var latestAssetEventDate = await GetLatestAssetEventDateAsync(
                             companyId, asset.Id, asset.AcquisitionDate, token);
                         if (periodDate.Date < latestAssetEventDate.Date)
-                            throw new InvalidOperationException($"Depreciation for asset {asset.AssetNo} cannot be backdated before its latest depreciation, revaluation or impairment event.");
+                            throw new InvalidOperationException($"Depreciation for asset {asset.AssetNo} cannot be backdated before its latest depreciation, revaluation, impairment or component-allocation event.");
                         var amount = CalculateMonthlyDepreciation(asset);
                         if (amount <= 0m) continue;
                         asset.AccumulatedDepreciation += amount;
@@ -495,7 +502,7 @@ namespace ApexERP.Application.Services
                 var latestAssetEventDate = await GetLatestAssetEventDateAsync(
                     companyId, assetId, asset.AcquisitionDate, token);
                 if (disposalDate.Date < latestAssetEventDate.Date)
-                    throw new InvalidOperationException("The disposal date cannot precede the asset's latest depreciation or revaluation event.");
+                    throw new InvalidOperationException("The disposal date cannot precede the asset's latest depreciation, revaluation, impairment or component-allocation event.");
 
                 var category = asset.Category
                     ?? throw new InvalidOperationException("The asset category is missing.");
@@ -659,7 +666,11 @@ namespace ApexERP.Application.Services
             var latestImpairmentDate = await _db.ImpairmentAssessments.Where(x =>
                 x.CompanyId == companyId && x.FixedAssetId == assetId && x.Status == "Posted")
                 .Select(x => (DateTime?)x.AssessmentDate).MaxAsync(ct);
-            return new[] { latestDepreciationDate, latestRevaluationDate, latestImpairmentDate }
+            var latestComponentAllocationDate = await _db.FixedAssetComponentAllocations.Where(x =>
+                x.CompanyId == companyId && x.Status == "Posted" &&
+                (x.ParentAssetId == assetId || x.ComponentAssetId == assetId))
+                .Select(x => (DateTime?)x.AllocationDate).MaxAsync(ct);
+            return new[] { latestDepreciationDate, latestRevaluationDate, latestImpairmentDate, latestComponentAllocationDate }
                 .Where(x => x.HasValue).Select(x => x!.Value)
                 .DefaultIfEmpty(acquisitionDate).Max();
         }
