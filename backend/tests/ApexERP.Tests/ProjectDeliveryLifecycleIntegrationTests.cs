@@ -640,6 +640,13 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 Rate = 0.07m, Type = TaxType.VAT, IsActive = true,
                 EffectiveFrom = new DateTime(2026, 1, 1)
             });
+            seed.TaxAccountMappings.Add(new TaxAccountMapping
+            {
+                CompanyId = companyId, TaxType = TaxType.VAT, Purpose = "AR-VAT-OUTPUT",
+                TaxCodeId = taxCodeId, GlAccountId = vatOutputId, VersionNumber = 1,
+                EffectiveFrom = new DateTime(2026, 1, 1), Status = TaxConfigurationStatus.Approved,
+                ApprovedBy = approver, ApprovedAt = new DateTime(2026, 1, 1)
+            });
             seed.Projects.Add(new Project
             {
                 Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-MILESTONE",
