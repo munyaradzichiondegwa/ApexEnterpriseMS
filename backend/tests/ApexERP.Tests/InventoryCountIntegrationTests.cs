@@ -136,6 +136,22 @@ public sealed class InventoryCountIntegrationTests
         Assert.All(recordedLines, line => Assert.True(line.IsCounted));
         Assert.All(recordedLines, line => Assert.Equal(counterId, line.CountedBy));
         Assert.All(recordedLines, line => Assert.NotNull(line.CountedAt));
+
+        // A second count must not overwrite stock moved after its snapshot.
+        await using var next = db.NewContext(companyId);
+        var nextService = new InventoryService(next,
+            new GlPostingService(next, new AuditService(next), new JournalControlOptions()));
+        var nextCount = await nextService.CreateCountAsync(companyId, warehouseId, countDate, preparerId);
+        var nextLines = await next.InventoryCountLines.Where(x => x.InventoryCountId == nextCount.Id).ToListAsync();
+        foreach (var line in nextLines)
+            await nextService.RecordCountAsync(companyId, nextCount.Id, line.Id, line.ExpectedQuantity, counterId);
+        await nextService.ReceiveAsync(companyId, increaseItemId, warehouseId, 1m, 2m,
+            countDate, MovementType.GRN, "AFTER-COUNT-SNAPSHOT");
+        var stale = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            nextService.PostCountAsync(companyId, nextCount.Id, posterId));
+        Assert.Contains("changed after the count snapshot", stale.Message);
+        Assert.Equal("Draft", (await next.InventoryCounts.AsNoTracking().SingleAsync(x => x.Id == nextCount.Id)).Status);
+
     }
     [PostgresFact]
     public async Task Physical_count_positive_variances_create_identified_lot_and_serial_balances()
