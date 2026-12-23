@@ -483,6 +483,32 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
+        public Task<SupplierReturn> CancelSupplierReturnAsync(Guid companyId, Guid supplierReturnId,
+            string reason, Guid cancelledBy, CancellationToken ct = default)
+        {
+            if (cancelledBy == Guid.Empty || string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 5)
+                throw new InvalidOperationException("A cancelling user and documented reason of at least five characters are required.");
+            return _db.InTransactionAsync(async token =>
+            {
+                var header = await _db.SupplierReturns.FirstOrDefaultAsync(x =>
+                    x.Id == supplierReturnId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Supplier return not found in this company.");
+                await _db.AcquireTransactionLockAsync("purchase-order:" +
+                    companyId.ToString("N") + ":" + header.PurchaseOrderId.ToString("N"), token);
+                await _db.Entry(header).ReloadAsync(token);
+                if (header.Status != "Draft")
+                    throw new InvalidOperationException("Only a draft supplier return may be cancelled; posted returns require a controlled accounting reversal.");
+                if (header.PreparedBy == cancelledBy)
+                    throw new InvalidOperationException("The supplier-return preparer cannot independently cancel their own draft.");
+                header.Status = "Cancelled";
+                header.CancelledBy = cancelledBy;
+                header.CancelledAt = DateTime.UtcNow;
+                header.CancellationReason = reason.Trim();
+                await _db.SaveChangesAsync(token);
+                return header;
+            }, ct);
+        }
+
         public async Task<ProcurementLifecycleReconciliation> GetProcurementLifecycleReconciliationAsync(
             Guid companyId, Guid purchaseOrderId, CancellationToken ct = default)
         {
