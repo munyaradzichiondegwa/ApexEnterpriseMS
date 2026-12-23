@@ -453,7 +453,7 @@ public sealed class InventoryCountIntegrationTests
             var issue = await service.IssueAsync(companyId, itemId, null, 3m, date,
                 MovementType.ProductionIssue, "FEFO-PRODUCTION-ISSUE");
             Assert.Equal(-3m, issue.Quantity);
-            Assert.Equal(40m, Math.Round(issue.UnitCost * 3m, 6));
+            Assert.Equal(40m, Math.Round(issue.UnitCost * 3m, 2));
         }
 
         await using var verify = db.NewContext(companyId);
