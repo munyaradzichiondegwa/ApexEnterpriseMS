@@ -2169,3 +2169,5 @@ Additional acceptance hardening (23 Dec 2026): project closeout excludes a cost 
 
 
 Inventory traceability acceptance (23 Dec 2026): warehouse transfers now reconcile tracked source balances to the source movement ledger, move lot quantities deterministically while preserving expiry and lot identity, and relocate unique serial records rather than duplicating serials. A PostgreSQL regression verifies partial lot transfers across expiry dates and a serial transfer; mismatched or incomplete source traceability fails closed.
+
+Inventory FEFO gap closure (23 Dec 2026): expiry-tracked, non-serial issues can omit a lot identifier and consume unexpired trace balances in earliest-expiry order. Serial issues, supplier returns, explicit expiry write-offs and non-expiry lot-controlled issues retain exact-identity requirements. Added PostgreSQL acceptance to prove expired stock is not selected and physical FEFO selection does not replace FIFO cost-layer ordering. Pending exact-head CI; not yet marked passed.
