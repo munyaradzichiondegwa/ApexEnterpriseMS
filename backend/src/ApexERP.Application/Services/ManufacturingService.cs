@@ -873,9 +873,12 @@ namespace ApexERP.Application.Services
                     _db.ManufacturingVariances.Add(new ManufacturingVariance
                     {
                         CompanyId = companyId, WorkOrderId = wo.Id,
-                        StandardMaterialCost = standardMaterial, ActualMaterialCost = Math.Round(wo.TotalMaterialCost * acceptedRatio, 6),
-                        StandardLabourCost = standardLabour, ActualLabourCost = Math.Round(labourCost * acceptedRatio, 6),
-                        StandardOverheadCost = standardOverhead, ActualOverheadCost = Math.Round(overheadCost * acceptedRatio, 6),
+                        // Actual cost fields retain the full cost incurred for the released batch.
+                        // ScrapCost is a disposition of that actual cost, not an additional cost pool.
+                        // The accepted-output ratio applies to standards, not to costs already consumed.
+                        StandardMaterialCost = standardMaterial, ActualMaterialCost = Math.Round(wo.TotalMaterialCost, 6),
+                        StandardLabourCost = standardLabour, ActualLabourCost = Math.Round(labourCost, 6),
+                        StandardOverheadCost = standardOverhead, ActualOverheadCost = Math.Round(overheadCost, 6),
                         ScrapCost = scrapCost, ReworkCost = wo.TotalReworkCost,
                         TotalVariance = variance, JournalEntryId = varianceJournalId, PostedBy = completedBy,
                         Status = "Posted", PostedAt = DateTime.UtcNow
