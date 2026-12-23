@@ -462,6 +462,26 @@ namespace ApexERP.Application.Services
                 var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
                     x.Id == scrap.WorkOrderId && x.CompanyId == companyId && x.Status == WorkOrderStatus.InProgress, token)
                     ?? throw new InvalidOperationException("Scrap can only be posted while its work order is in progress.");
+                var operations = await _db.WorkOrderRoutingOperations.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == wo.Id).ToListAsync(token);
+                var finalInspection = await _db.ManufacturingInspections.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == wo.Id && x.InspectionType == "Final", token)
+                    ?? throw new InvalidOperationException("A final inspection is required before scrap can be posted.");
+                if (operations.Count == 0 || operations.Any(x => x.Status != "Completed") ||
+                    await _db.ManufacturingReworkRecords.AnyAsync(x => x.CompanyId == companyId &&
+                        x.WorkOrderId == wo.Id && (x.Status == "Draft" || x.Status == "Approved"), token))
+                    throw new InvalidOperationException("Scrap posting requires completed routing and no pending rework disposition.");
+                var allScrap = await _db.ManufacturingScrapRecords.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == wo.Id && x.Status != "Rejected").ToListAsync(token);
+                if (allScrap.Sum(x => x.Quantity) > finalInspection.RejectedQuantity + 0.000001m)
+                    throw new InvalidOperationException("Posted and pending scrap quantities exceed the final-inspection rejected quantity.");
+                var actualConversion = operations.Sum(x => x.LabourCost + x.OverheadCost);
+                var currentWipCost = wo.TotalMaterialCost + actualConversion + wo.TotalReworkCost;
+                var expectedScrapCost = Math.Round(scrap.Quantity * currentWipCost / wo.QtyToProduce, 6,
+                    MidpointRounding.AwayFromZero);
+                if (Math.Abs(expectedScrapCost - scrap.ScrapCost) > 0.000001m)
+                    throw new InvalidOperationException("WIP cost changed after scrap preparation; reject and prepare a fresh scrap valuation before posting.");
+
                 Guid? projectGrantId = null;
                 if (wo.ProjectId.HasValue)
                 {
@@ -517,6 +537,10 @@ namespace ApexERP.Application.Services
                     x.InspectionType == "InProcess")
                     .OrderByDescending(x => x.InspectionDate).FirstOrDefaultAsync(token)
                     ?? throw new InvalidOperationException("An in-process inspection is required before rework can be prepared.");
+                if (await _db.ManufacturingScrapRecords.AnyAsync(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
+                    (x.Status == "Draft" || x.Status == "Approved")))
+                    throw new InvalidOperationException("Rework cannot be prepared after scrap valuation has started; resolve or reject the pending scrap workflow first.");
                 var reservedRework = await _db.ManufacturingReworkRecords.Where(x =>
                     x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.OperationId == operationId &&
                     x.Status != "Rejected").SumAsync(x => x.Quantity, token);
