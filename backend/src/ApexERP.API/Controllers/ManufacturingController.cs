@@ -291,8 +291,7 @@ namespace ApexERP.API.Controllers
                 var operation = await _mfg.ScheduleOperationAsync(CompanyId, workOrderId,
                     request.Sequence, request.WorkCentreId, request.OperationName,
                     request.PlannedSetupHours, request.PlannedRunHours,
-                    request.ScheduledStart, request.ScheduledEnd, ct,
-                    request.PlannedSetupHours, request.PlannedRunHours);
+                    request.ScheduledStart, request.ScheduledEnd, ct);
                 _audit.Record(CompanyId, UserId, "Manufacturing.OperationScheduled", "Manufacturing",
                     nameof(WorkOrderRoutingOperation), operation.Id, before: null,
                     after: new { operation.WorkOrderId, operation.Sequence, operation.WorkCentreId,
@@ -310,7 +309,8 @@ namespace ApexERP.API.Controllers
             try
             {
                 var operation = await _mfg.RescheduleOperationAsync(CompanyId, operationId,
-                    request.ScheduledStart, request.ScheduledEnd, ct);
+                    request.ScheduledStart, request.ScheduledEnd, ct,
+                    request.PlannedSetupHours, request.PlannedRunHours);
                 _audit.Record(CompanyId, UserId, "Manufacturing.OperationRescheduled", "Manufacturing",
                     nameof(WorkOrderRoutingOperation), operation.Id,
                     before: null,
