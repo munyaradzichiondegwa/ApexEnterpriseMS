@@ -201,7 +201,20 @@ namespace ApexERP.API.Controllers
                 });
             }));
         [HttpPost("invoices/{id:guid}/match-override")] [HasPermission(Permissions.ControlsApprove)]
-        public Task<IActionResult> OverrideMatch(Guid id, OverrideMatchRequest r) => Run(async () => Ok(await _match.OverrideAsync(CompanyId, id, UserId, r.Reason)));
+        public Task<IActionResult> OverrideMatch(Guid id, OverrideMatchRequest r) => Run(async () =>
+        {
+            var invoice = await _match.OverrideAsync(CompanyId, id, UserId, r.Reason);
+            if (invoice.MatchStatus != "Overridden")
+                return Conflict(new
+                {
+                    error = "The matching evidence changed since the discrepancy was reviewed. Re-run the match and review the current result before overriding.",
+                    invoiceId = invoice.Id,
+                    matchStatus = invoice.MatchStatus,
+                    matchNotes = invoice.MatchNotes,
+                    paymentAllowed = false
+                });
+            return Ok(invoice);
+        });
 
         [HttpPost("statement-reconciliation")] public Task<IActionResult> ReconcileStatement(ReconcileStatementRequest r) => Run(async () =>
             Ok(await _svc.ReconcileStatementAsync(CompanyId, r.SupplierId, r.Lines.Select(l => new StatementLine(l.Reference, l.Amount)).ToList(), r.AsOf)));
