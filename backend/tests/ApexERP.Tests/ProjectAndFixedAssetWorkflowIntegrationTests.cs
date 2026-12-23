@@ -946,10 +946,6 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
 
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
         var asset = await verify.FixedAssets.SingleAsync(x => x.Id == assetId);
-        Assert.NotNull(asset.DisposalJournalEntryId);
-        var savedDisposalJournal = await verify.JournalEntries.SingleAsync(x =>
-            x.Id == asset.DisposalJournalEntryId.Value);
-        Assert.Equal(JournalStatus.Posted, savedDisposalJournal.Status);
         Assert.Equal(50m, asset.CurrentNbv);
         Assert.Equal(0m, asset.CumulativeRevaluationSurplus);
         var journal = await verify.JournalEntries.Include(x => x.Lines)
@@ -989,6 +985,11 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             Assert.NotNull(disposedParent.DisposalJournalEntryId);
         }
         await using var disposalCheck = db.NewContext(companyId, tenantId: tenantId);
+        var disposedAsset = await disposalCheck.FixedAssets.SingleAsync(x => x.Id == assetId);
+        Assert.NotNull(disposedAsset.DisposalJournalEntryId);
+        var savedDisposalJournal = await disposalCheck.JournalEntries.SingleAsync(x =>
+            x.Id == disposedAsset.DisposalJournalEntryId.Value);
+        Assert.Equal(JournalStatus.Posted, savedDisposalJournal.Status);
         var disposal = await disposalCheck.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.Reference == "FA-REVAL-01" && x.Id != journal.Id);
         Assert.Equal(50m, disposal.Lines.Where(x => x.GlAccountId == assetAccountId).Sum(x => x.Credit));
