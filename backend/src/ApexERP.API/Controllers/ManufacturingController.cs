@@ -17,7 +17,7 @@ namespace ApexERP.API.Controllers
         decimal PlannedSetupHours, decimal PlannedRunHours, DateTime ScheduledStart, DateTime ScheduledEnd);
     public record StartRoutingOperationRequest(DateTime ActualStart);
     public record RescheduleRoutingOperationRequest(DateTime ScheduledStart, DateTime ScheduledEnd);
-    public record CompleteRoutingOperationRequest(decimal ActualHours, DateTime ActualEnd);
+    public record CompleteRoutingOperationRequest(decimal ActualHours, decimal ActualOutputQuantity, DateTime ActualEnd);
     public record RecordManufacturingInspectionRequest(Guid? OperationId, string InspectionType,
         decimal InspectedQuantity, decimal AcceptedQuantity, decimal RejectedQuantity, decimal ReworkQuantity,
         DateTime InspectionDate, string? EvidenceReference);
@@ -343,10 +343,10 @@ namespace ApexERP.API.Controllers
             try
             {
                 var operation = await _mfg.CompleteOperationAsync(CompanyId, operationId,
-                    request.ActualHours, request.ActualEnd, UserId, ct);
+                    request.ActualHours, request.ActualOutputQuantity, request.ActualEnd, UserId, ct);
                 _audit.Record(CompanyId, UserId, "Manufacturing.OperationCompleted", "Manufacturing",
                     nameof(WorkOrderRoutingOperation), operation.Id, before: new { Status = "InProgress" },
-                    after: new { operation.Status, operation.ActualHours, operation.LabourCost,
+                    after: new { operation.Status, operation.ActualHours, operation.ActualOutputQuantity, operation.LabourCost,
                         operation.OverheadCost, operation.CompletedBy });
                 await _db.SaveChangesAsync(ct);
                 return Ok(operation);
