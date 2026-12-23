@@ -106,3 +106,14 @@ No test result is inferred from code presence. Backend/PostgreSQL, frontend type
 - Fixed-asset component allocation now transfers a proportional share of gross acquisition cost, accumulated depreciation and cumulative asset-specific revaluation surplus. The revaluation surplus transfer is posted between the parent and component category equity accounts, and the component subledger carries the same allocation. Migration 20261221150000_AddComponentRevaluationSurplusAllocation adds the evidence amount; PostgreSQL acceptance checks proportional OCI/equity transfer and journal balance. Impairment and post-allocation lifecycle reconciliation remain open.
 - Project delivery now includes resource planning, milestone-to-AR billing, source-bound project cost journals and a closeout evidence register. Closeout checks approved timesheets, project inventory issues and project-linked AP invoices for missing project-cost journals, in addition to tasks, resource plans, unbilled milestones and unreconciled journals.
 - Exact-head verification remains mandatory. The current changes supersede earlier CI runs; do not merge until backend/PostgreSQL, frontend/browser, migration drift/clean install/rollback, RLS and tenant/permission negative paths pass on the final branch head.
+
+
+## Follow-up audit — 23 December 2026 (verification pending)
+
+The current branch already contains manufacturing execution, quality, scrap, rework and variance records and tests; project resource plans, milestone billing, source cost journals and closeout; and fixed-asset component allocation and impairment. These must be assessed against their actual acceptance results rather than rebuilt from the older backlog description.
+
+- Corrected duplicate fixed-asset surplus variable and invalid inventory-movement test seed properties.
+- Reconciled the EF snapshot to the inventory-movement dimension model and configured the existing unique project-cost source index in the model. The previous CI drift probe proposed moving four dimension columns from GoodsReceiptLines to InventoryMovements and recreating the source index; the inventory migration already adds the movement columns. No destructive drop of historical GRN columns was added.
+- Added a concurrent supplier-return posting regression and reload of the return header after the PO lock to avoid stale status.
+- Added a locked inventory count snapshot check and regression for intervening stock movements.
+- Latest changes are not yet verified by an exact-head successful CI run. Browser, migration and tenant-isolation acceptance remain mandatory. Review the actual remaining feature gaps after verification; do not treat older scope lists as proof of missing implementation.
