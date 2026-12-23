@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 namespace ApexERP.Application.Services
 {
     public sealed record InventoryExpiryAlert(
-        Guid InventoryItemId, string Sku, string ItemName, Guid? WarehouseId, string? WarehouseCode,
+        Guid LotBalanceId, Guid InventoryItemId, string Sku, string ItemName, Guid? WarehouseId, string? WarehouseCode,
         string LotNumber, string? SerialNumber, DateTime? ExpiryDate, decimal QuantityOnHand,
         decimal UnitCost, int? DaysToExpiry, string Status, bool IsQuarantined, string? QuarantineReason);
 
@@ -44,7 +44,7 @@ namespace ApexERP.Application.Services
                     (!lot.ExpiryDate.HasValue || lot.ExpiryDate.Value.Date <= horizon)
                 select new
                 {
-                    lot.InventoryItemId, item.Sku, ItemName = item.Name, lot.WarehouseId,
+                    LotBalanceId = lot.Id, lot.InventoryItemId, item.Sku, ItemName = item.Name, lot.WarehouseId,
                     WarehouseCode = warehouse == null ? null : warehouse.Code,
                     lot.LotNumber, lot.SerialNumber, lot.ExpiryDate, lot.QuantityOnHand, lot.UnitCost
                 }).ToListAsync(ct);
@@ -55,7 +55,7 @@ namespace ApexERP.Application.Services
                 var status = !x.ExpiryDate.HasValue ? "MissingExpiry" :
                     x.ExpiryDate.Value.Date < today ? "Expired" :
                     x.ExpiryDate.Value.Date <= horizon ? "DueSoon" : "Current";
-                return new InventoryExpiryAlert(x.InventoryItemId, x.Sku, x.ItemName,
+                return new InventoryExpiryAlert(x.LotBalanceId, x.InventoryItemId, x.Sku, x.ItemName,
                     x.WarehouseId, x.WarehouseCode, x.LotNumber, x.SerialNumber,
                     x.ExpiryDate, x.QuantityOnHand, x.UnitCost, days, status, x.IsQuarantined, x.QuarantineReason);
             }).OrderBy(x => x.ExpiryDate ?? DateTime.MinValue)
