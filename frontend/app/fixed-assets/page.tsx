@@ -11,6 +11,7 @@ type Account = { id: string; code: string; name: string; type: string; isActive:
 type CostCentre = { id: string; code: string; name: string };
 type Depreciation = { id: string; periodDate: string; amount: number; nbvAfter: number; journalEntryId?: string | null };
 type ComponentAllocation = { id: string; batchId: string; parentAssetId: string; componentAssetId: string; allocatedCost: number; allocatedAccumulatedDepreciation: number; allocatedRevaluationSurplus: number; allocationDate: string; status: string; journalEntryId?: string | null };
+type AssetLifecycleReconciliation = { assetCount: number; exceptionCount: number; reconciled: boolean; rows: Array<{assetId:string;assetNo:string;status:string;acquisitionCost:number;accumulatedDepreciation:number;currentNbv:number;depreciationCount:number;revaluationCount:number;impairmentCount:number;componentAllocationCount:number;journalEvidenceComplete:boolean;disposalEvidenceComplete:boolean;chronologyValid:boolean;exceptions:string[]}> };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -21,7 +22,7 @@ export default function FixedAssetsPage() {
   const [costCentres,setCostCentres]=useState<CostCentre[]>([]);
   const [selectedAssetId,setSelectedAssetId]=useState("");
   const [schedule,setSchedule]=useState<Depreciation[]>([]);
-  const [tab,setTab]=useState<"assets"|"categories"|"depreciation"|"disposal"|"revaluation"|"component-allocation">("assets");
+  const [tab,setTab]=useState<"assets"|"categories"|"depreciation"|"disposal"|"revaluation"|"component-allocation"|"reconciliation">("assets");
   const [error,setError]=useState<string|null>(null);
   const [message,setMessage]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
@@ -37,6 +38,7 @@ export default function FixedAssetsPage() {
   const [allocationAmounts,setAllocationAmounts]=useState<Record<string,number>>({});
   const [allocationBatchId,setAllocationBatchId]=useState("");
   const [allocationRecords,setAllocationRecords]=useState<ComponentAllocation[]>([]);
+  const [lifecycleReconciliation,setLifecycleReconciliation]=useState<AssetLifecycleReconciliation|null>(null);
 
   async function load(){
     setError(null);
@@ -51,6 +53,8 @@ export default function FixedAssetsPage() {
     try{const response=await api.get("/gl/accounts");setAccounts(response.data.filter((x:Account)=>x.isActive));}catch{setAccounts([]);}
     try{const response=await api.get("/fixed-assets/accounting-settings/revaluation-loss");setRevaluationLossAccountId(response.data.accountId||"");}catch{setRevaluationLossAccountId("");}
     try{const response=await api.get("/gl/cost-centres");setCostCentres(response.data);}catch{setCostCentres([]);}
+    try{setLifecycleReconciliation((await api.get("/fixed-assets/reconciliation/lifecycle")).data);}
+    catch{setLifecycleReconciliation(null);}
   }
   async function loadAllocation(batchId:string){
     if(!batchId){setAllocationRecords([]);return;}
@@ -132,7 +136,16 @@ export default function FixedAssetsPage() {
       <div className="card"><div className="text-xs text-slate-500">Gross acquisition cost</div><div className="text-2xl font-semibold">{fmt(assets.reduce((s,a)=>s+a.acquisitionCost,0))}</div></div>
       <div className="card"><div className="text-xs text-slate-500">Net book value</div><div className="text-2xl font-semibold">{fmt(activeAssets.reduce((s,a)=>s+a.currentNbv,0))}</div></div>
     </div>
-    <div className="flex flex-wrap gap-2 mb-5">{([["assets","Asset register"],["categories","Categories & accounts"],["depreciation","Depreciation"],["component-allocation","Component allocation"],["disposal","Disposals"],["revaluation","Revaluation"]] as const).map(([k,l])=><button key={k} className={tab===k?"btn-primary":"btn-secondary"} onClick={()=>setTab(k)}>{l}</button>)}</div>
+    <div className="flex flex-wrap gap-2 mb-5">{([["assets","Asset register"],["categories","Categories & accounts"],["depreciation","Depreciation"],["component-allocation","Component allocation"],["disposal","Disposals"],["revaluation","Revaluation"],["reconciliation","Lifecycle reconciliation"]] as const).map(([k,l])=><button key={k} className={tab===k?"btn-primary":"btn-secondary"} onClick={()=>setTab(k)}>{l}</button>)}</div>
+
+    {tab==="reconciliation"&&<section className="card overflow-x-auto space-y-3">
+      <div className="flex flex-wrap justify-between gap-3"><div><h2 className="font-semibold">Fixed-asset lifecycle evidence reconciliation</h2><p className="text-xs text-slate-500">Checks posted journals, component transfers, event chronology, carrying values and disposal evidence for every asset in this company.</p></div>
+        <div className="text-sm">Assets {lifecycleReconciliation?.assetCount??0} · exceptions {lifecycleReconciliation?.exceptionCount??0} · {lifecycleReconciliation?.reconciled?"Reconciled":"Exceptions"}</div></div>
+      <table className="table-base"><thead><tr><th>Asset</th><th>Status</th><th>Cost</th><th>Accumulated</th><th>NBV</th><th>Depreciation</th><th>Revaluations</th><th>Impairments</th><th>Component transfers</th><th>Evidence</th></tr></thead><tbody>
+        {lifecycleReconciliation?.rows.map(x=><tr key={x.assetId}><td className="font-mono text-xs">{x.assetNo}</td><td>{x.status}</td><td className="text-right">{fmt(x.acquisitionCost)}</td><td className="text-right">{fmt(x.accumulatedDepreciation)}</td><td className="text-right">{fmt(x.currentNbv)}</td><td className="text-right">{x.depreciationCount}</td><td className="text-right">{x.revaluationCount}</td><td className="text-right">{x.impairmentCount}</td><td className="text-right">{x.componentAllocationCount}</td><td>{x.journalEvidenceComplete&&x.disposalEvidenceComplete&&x.chronologyValid?<span className="text-emerald-700">Passed</span>:<span className="text-red-700">Exception</span>}{x.exceptions.length>0&&<details className="text-xs text-red-700"><summary>Details ({x.exceptions.length})</summary>{x.exceptions.map((e,i)=><div key={i}>{e}</div>)}</details>}</td></tr>)}
+      </tbody></table>
+      <button className="btn-secondary text-xs" disabled={busy} onClick={()=>void load()}>Refresh lifecycle reconciliation</button>
+    </section>}
 
     {tab==="assets"&&<div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Asset register</h2><table className="table-base"><thead><tr><th>Asset</th><th>Category</th><th>Acquisition cost</th><th>Accumulated depreciation</th><th>NBV</th><th>Status</th><th>Schedule</th></tr></thead><tbody>
