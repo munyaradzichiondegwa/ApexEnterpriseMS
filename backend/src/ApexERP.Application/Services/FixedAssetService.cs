@@ -228,7 +228,6 @@ namespace ApexERP.Application.Services
                             "Transfer accumulated depreciation to component " + component.AssetNo));
                     }
                 }
-                var totalRevaluationSurplus = allocations.Sum(x => x.AllocatedRevaluationSurplus);
                 if (totalRevaluationSurplus > 0m)
                 {
                     var parentEquityAccountId = parent.Category!.RevaluationSurplusEquityAccountId;
