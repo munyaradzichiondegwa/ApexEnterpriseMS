@@ -363,6 +363,59 @@ public sealed class SupplyChainIntegrationTests
         Assert.Equal("Posted", (await verify.SupplierReturns.SingleAsync(x => x.Id == supplierReturn.Id)).Status);
     }
 
+    [PostgresFact]
+    public async Task Concurrent_supplier_returns_cannot_return_more_than_the_receipt()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 10m);
+        Guid receiptId;
+        Guid lineId;
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var service = CreateSupplyChainService(ctx);
+            var receipt = await service.ReceiveGoodsAsync(companyId, po.Id,
+                new DateTime(2026, 11, 28), null,
+                new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 10m, 5m) });
+            receiptId = receipt.Id;
+            lineId = receipt.Lines.Single().Id;
+        }
+        var returnIds = new List<Guid>();
+        for (var i = 0; i < 2; i++)
+        {
+            await using var ctx = db.NewContext(companyId, tenantId: seeded.TenantId);
+            var service = CreateSupplyChainService(ctx);
+            var draft = await service.CreateSupplierReturnAsync(companyId, receiptId,
+                new DateTime(2026, 11, 29), "Concurrent return", new[]
+                {
+                    new SupplierReturnLineRequest(lineId, 6m)
+                }, Guid.NewGuid());
+            returnIds.Add(draft.Id);
+        }
+        async Task<bool> PostAsync(Guid id)
+        {
+            await using var ctx = db.NewContext(companyId, tenantId: seeded.TenantId);
+            try
+            {
+                await CreateSupplyChainService(ctx).PostSupplierReturnAsync(companyId, id, Guid.NewGuid());
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+        var outcomes = await Task.WhenAll(returnIds.Select(PostAsync));
+        Assert.Single(outcomes, x => x);
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        Assert.Equal(4m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
+        Assert.Equal(4m, (await verify.PurchaseOrderLines.SingleAsync(x => x.Id == po.Lines.Single().Id)).QuantityReceived);
+        Assert.Equal(1, await verify.SupplierReturns.CountAsync(x => x.Status == "Posted"));
+        Assert.Equal(1, await verify.SupplierReturns.CountAsync(x => x.Status == "Draft"));
+    }
+
     private static async Task<(Guid TenantId, Guid VendorId, Guid ItemId, Guid OtherItemId)> SeedCompanyAsync(
         TestDb db, Guid companyId, ValuationMethod valuationMethod = ValuationMethod.FIFO)
     {
