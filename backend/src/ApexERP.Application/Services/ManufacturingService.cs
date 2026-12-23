@@ -611,8 +611,8 @@ namespace ApexERP.Application.Services
                 i => i.CompanyId == companyId && i.IsActive && componentIds.Contains(i.Id), ct);
             if (activeComponentCount != componentIds.Count)
                 throw new InvalidOperationException("Every BOM component must be an active inventory item in this company.");
-            if (bom.Lines.Any(l => l.StandardUnitCost <= 0m))
-                throw new InvalidOperationException("The BOM has no frozen positive material standard cost. Activate or re-cost the BOM before calculating standard production cost.");
+            if (bom.Lines.Any(l => l.StandardUnitCost < 0m))
+                throw new InvalidOperationException("The BOM contains an invalid negative frozen material standard cost.");
 
             decimal totalBatchCost = 0m;
             foreach (var line in bom.Lines)
@@ -621,6 +621,8 @@ namespace ApexERP.Application.Services
                 totalBatchCost += quantityIncludingScrap * line.StandardUnitCost;
             }
 
+            if (totalBatchCost <= 0m)
+                throw new InvalidOperationException("The BOM has no positive rolled-up material standard cost. Establish component standards before production.");
             return Math.Round(totalBatchCost / bom.StandardBatchQty, 6);
         }
 
