@@ -46,7 +46,8 @@ namespace ApexERP.Application.Services
                 {
                     LotBalanceId = lot.Id, lot.InventoryItemId, item.Sku, ItemName = item.Name, lot.WarehouseId,
                     WarehouseCode = warehouse == null ? null : warehouse.Code,
-                    lot.LotNumber, lot.SerialNumber, lot.ExpiryDate, lot.QuantityOnHand, lot.UnitCost
+                    lot.LotNumber, lot.SerialNumber, lot.ExpiryDate, lot.QuantityOnHand, lot.UnitCost,
+                    lot.IsQuarantined, lot.QuarantineReason
                 }).ToListAsync(ct);
 
             return balances.Select(x =>
