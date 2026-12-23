@@ -1543,6 +1543,9 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid?>("InventoryItemId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("PurchaseOrderLineId")
+                        .HasColumnType("uuid");
+
                     b.Property<decimal>("LineSubtotal")
                         .HasColumnType("numeric(20,6)");
 
@@ -1568,6 +1571,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         .HasColumnType("uuid");
 
                     b.HasIndex("CostCentreId");
+
+                    b.HasIndex("PurchaseOrderLineId");
 
                     b.HasKey("Id");
 
@@ -9163,6 +9168,13 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ApInvoiceLine", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.PurchaseOrderLine", null)
+                        .WithMany().HasForeignKey("PurchaseOrderLineId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.PurchaseOrderLine", b =>
