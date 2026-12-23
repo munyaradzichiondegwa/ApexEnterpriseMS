@@ -269,15 +269,29 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
+        [HttpGet("milestones/{milestoneId:guid}/billings")]
+        public async Task<IActionResult> GetMilestoneBillings(Guid milestoneId, CancellationToken ct)
+        {
+            if (!await _db.ProjectMilestones.AnyAsync(x =>
+                x.Id == milestoneId && x.CompanyId == CompanyId, ct)) return NotFound();
+            return Ok(await _db.ProjectMilestoneBillings.Where(x =>
+                x.CompanyId == CompanyId && x.ProjectMilestoneId == milestoneId)
+                .OrderBy(x => x.BilledAt).ThenBy(x => x.Id).ToListAsync(ct));
+        }
+
         [HttpPost("milestones/{milestoneId:guid}/bill")]
-        public async Task<IActionResult> BillMilestone(Guid milestoneId, CancellationToken ct)
+        public async Task<IActionResult> BillMilestone(Guid milestoneId,
+            [FromQuery] decimal? amount, CancellationToken ct)
         {
             try
             {
-                var milestone = await _projects.BillMilestoneAsync(CompanyId, milestoneId, UserId, ct);
+                var milestone = await _projects.BillMilestoneAsync(
+                    CompanyId, milestoneId, UserId, ct, amount);
                 _audit.Record(CompanyId, UserId, "Project.MilestoneBilled", "Projects",
-                    nameof(ProjectMilestone), milestone.Id, before: new { Status = "Approved" },
-                    after: new { milestone.Status, milestone.InvoiceId, milestone.BilledBy, milestone.BilledAt });
+                    nameof(ProjectMilestone), milestone.Id,
+                    before: new { milestone.BilledAmount, Status = "Approved/PartiallyBilled" },
+                    after: new { milestone.Status, milestone.InvoiceId, milestone.BilledAmount,
+                        milestone.Amount, milestone.BilledBy, milestone.BilledAt });
                 await _db.SaveChangesAsync(ct);
                 return Ok(milestone);
             }
