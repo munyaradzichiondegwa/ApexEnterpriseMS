@@ -160,6 +160,21 @@ namespace ApexERP.Domain.Entities
         public decimal QuantityOnHand { get; set; }
         public decimal UnitCost { get; set; }
         public Guid SourceMovementId { get; set; }
+        public bool IsQuarantined { get; set; }
+        public string? QuarantineReason { get; set; }
+        public DateTime? QuarantinedAt { get; set; }
+        public Guid? QuarantinedBy { get; set; }
+    }
+
+    /// <summary>Append-only evidence for lot/serial quarantine and release decisions.</summary>
+    public class InventoryLotQuarantineEvent : TenantEntity
+    {
+        public Guid InventoryLotBalanceId { get; set; }
+        public string Action { get; set; } = string.Empty;
+        public string Reason { get; set; } = string.Empty;
+        public string? Notes { get; set; }
+        public Guid ActorId { get; set; }
+        public DateTime OccurredAt { get; set; }
     }
 
     /// <summary>Controlled physical inventory count. Posted counts are immutable.</summary>
