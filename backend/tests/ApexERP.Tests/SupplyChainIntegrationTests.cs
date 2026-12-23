@@ -553,6 +553,11 @@ public sealed class SupplyChainIntegrationTests
             Code = "V-GRN", Name = "GRN Supplier", IsApproved = true, Currency = "USD",
             TaxClearanceValidTo = new DateTime(2027, 12, 31), RegistrationValidTo = new DateTime(2027, 12, 31)
         });
+        seed.Suppliers.Add(new Supplier
+        {
+            Id = vendorId, CompanyId = companyId, TenantId = tenantId,
+            Code = "S-GRN", Name = "GRN Supplier", Currency = "USD", IsActive = true
+        });
         seed.GlAccounts.AddRange(
             new GlAccount
             {
