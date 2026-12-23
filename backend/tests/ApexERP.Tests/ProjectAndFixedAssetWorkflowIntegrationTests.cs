@@ -1002,7 +1002,10 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var lifecycleService = new FixedAssetService(disposalCheck,
             new GlPostingService(disposalCheck, new AuditService(disposalCheck), new JournalControlOptions()));
         var lifecycle = await lifecycleService.GetLifecycleReconciliationAsync(companyId);
-        Assert.True(lifecycle.Reconciled, string.Join("; ", lifecycle.Rows.SelectMany(x => x.Exceptions)));
+        Assert.True(lifecycle.Reconciled, string.Join("; ",
+            lifecycle.Rows.SelectMany(x => x.Exceptions).Concat(
+                lifecycle.ControlAccounts.Where(x => !x.Reconciled).Select(x =>
+                    $"{x.AccountRole} ({x.AccountCode}) difference {x.Difference:N2}: {x.Exception}"))));
         Assert.Contains(lifecycle.Rows, x => x.AssetId == assetId && x.DisposalEvidenceComplete);
         var disposal = await disposalCheck.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.Reference == "FA-REVAL-01" && x.Id != journal.Id);

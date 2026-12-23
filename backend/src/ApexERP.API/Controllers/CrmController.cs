@@ -149,8 +149,9 @@ namespace ApexERP.API.Controllers
                             throw new InvalidOperationException($"Traceability balances do not reconcile to company stock for {item.Sku}; correct the lot/serial ledger before confirming reservations.");
                         var quarantinedQuantity = itemTraceBalances.Where(x => x.IsQuarantined).Sum(x => x.QuantityOnHand);
                         var expiredOrUnclassifiedQuantity = item.RequiresExpiryTracking
-                            ? itemTraceBalances.Where(x => !x.ExpiryDate.HasValue ||
-                                x.ExpiryDate.Value.Date < DateTime.UtcNow.Date).Sum(x => x.QuantityOnHand)
+                            ? itemTraceBalances.Where(x => !x.IsQuarantined &&
+                                (!x.ExpiryDate.HasValue || x.ExpiryDate.Value.Date < DateTime.UtcNow.Date))
+                                .Sum(x => x.QuantityOnHand)
                             : 0m;
                         if (quarantinedQuantity + expiredOrUnclassifiedQuantity > item.QuantityOnHand + 0.000001m)
                             throw new InvalidOperationException($"Quarantined or expired stock exceeds the recorded balance for {item.Sku}; reconcile inventory before confirming reservations.");
