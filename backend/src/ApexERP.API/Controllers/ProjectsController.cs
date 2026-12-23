@@ -269,6 +269,17 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
+        [HttpGet("{projectId:guid}/milestone-billings")]
+        public async Task<IActionResult> GetProjectMilestoneBillings(Guid projectId, CancellationToken ct)
+        {
+            var milestoneIds = _db.ProjectMilestones.Where(x =>
+                x.CompanyId == CompanyId && x.ProjectId == projectId).Select(x => x.Id);
+            var billings = await _db.ProjectMilestoneBillings.Where(x =>
+                x.CompanyId == CompanyId && milestoneIds.Contains(x.ProjectMilestoneId))
+                .OrderBy(x => x.BilledAt).ThenBy(x => x.Id).ToListAsync(ct);
+            return Ok(billings);
+        }
+
         [HttpGet("milestones/{milestoneId:guid}/billings")]
         public async Task<IActionResult> GetMilestoneBillings(Guid milestoneId, CancellationToken ct)
         {
