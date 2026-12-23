@@ -252,7 +252,16 @@ public sealed class ManufacturingExecutionIntegrationTests
                 0.2m, "NON_RECOVERABLE_REJECT", scrapPreparer);
             Assert.Equal(4.4m, scrap.ScrapCost);
             await service.ApproveScrapAsync(companyId, scrap.Id, scrapApprover);
+            var workOrderBeforeScrapPosting = await ctx.WorkOrders.SingleAsync(x => x.Id == workOrderId);
+            workOrderBeforeScrapPosting.TotalReworkCost += 1m;
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PostScrapAsync(companyId, scrap.Id, scrapPoster, date));
+            workOrderBeforeScrapPosting.TotalReworkCost -= 1m;
+            await ctx.SaveChangesAsync();
             await service.PostScrapAsync(companyId, scrap.Id, scrapPoster, date);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PostScrapAsync(companyId, scrap.Id, Guid.NewGuid(), date));
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CompleteAsync(companyId, workOrderId, 0.8m, 11m, 5m, date,
