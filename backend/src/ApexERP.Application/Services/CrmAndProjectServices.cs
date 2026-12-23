@@ -929,9 +929,17 @@ namespace ApexERP.Application.Services
                 x.PurchaseOrderId.HasValue && projectPurchaseOrderIds.Contains(x.PurchaseOrderId.Value) &&
                 x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled && !postedInvoiceIds.Contains(x.Id))
                 .Select(x => x.Id).ToListAsync(ct);
-            var unreconciledCosts = unreconciledCostJournals.Concat(unjournaledTimesheets)
-                .Concat(unjournaledMovements).Concat(unjournaledInvoices)
-                .Distinct().ToList();
+            // A reversed/orphaned cost journal and its underlying source can describe the
+            // same missing cost evidence. Count that source once, while retaining the separate
+            // journal/source lists in the evidence payload for diagnosis.
+            var unreconciledCostSources = projectCostJournals
+                .Where(x => unreconciledCostJournals.Contains(x.Id))
+                .Select(x => $"{x.SourceType}:{x.SourceId:N}");
+            var unreconciledCosts = unreconciledCostSources
+                .Concat(unjournaledTimesheets.Select(x => $"Timesheet:{x:N}"))
+                .Concat(unjournaledMovements.Select(x => $"InventoryMovement:{x:N}"))
+                .Concat(unjournaledInvoices.Select(x => $"ApInvoice:{x:N}"))
+                .Distinct(StringComparer.Ordinal).ToList();
             // Only include source costs whose linked journal is verified posted and unreversed.
             // Unreconciled/orphaned ProjectCostJournal rows remain blockers but must not inflate actuals.
             var totalActualCost = postedSources.Sum(x => x.Amount);
