@@ -590,4 +590,26 @@ public sealed class ManufacturingWorkflowIntegrationTests
 
     private sealed record Scenario(Guid CompanyId, Guid TenantId, Guid FirstComponentId,
         Guid SecondComponentId, Guid FinishedItemId, Guid WorkOrderId, Guid WipAccountId, Guid ExpenseAccountId);
+
+    [PostgresFact]
+    public async Task Standard_material_cost_uses_frozen_bom_cost_not_live_inventory_average()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+        await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var service = CreateService(ctx);
+
+        var originalStandard = await service.CalculateStandardUnitCostAsync(scenario.CompanyId, scenario.BomHeaderId);
+        Assert.Equal(5m, originalStandard);
+
+        var first = await ctx.InventoryItems.SingleAsync(x => x.Id == scenario.FirstComponentId);
+        var second = await ctx.InventoryItems.SingleAsync(x => x.Id == scenario.SecondComponentId);
+        first.AverageCost = 25m;
+        second.AverageCost = 35m;
+        await ctx.SaveChangesAsync();
+
+        var recalculatedStandard = await service.CalculateStandardUnitCostAsync(scenario.CompanyId, scenario.BomHeaderId);
+        Assert.Equal(5m, recalculatedStandard);
+    }
+
 }
