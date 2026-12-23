@@ -94,6 +94,7 @@ namespace ApexERP.Domain.Entities
         public AssetStatus Status { get; set; } = AssetStatus.Active;
         public DateTime? DisposalDate { get; set; }
         public decimal? DisposalProceeds { get; set; }
+        public Guid? DisposalJournalEntryId { get; set; }
         public Guid? CostCentreId { get; set; }
 
         /// <summary>Public Sector (Module 16): barcode or RFID tag value for physical verification audits.</summary>
