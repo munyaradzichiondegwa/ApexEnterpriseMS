@@ -309,6 +309,60 @@ namespace ApexERP.Application.Services
                     if (Math.Abs(evidencedEmployeeCost - actualCost) > 0.01m)
                         throw new InvalidOperationException("Employee resource actual cost must reconcile to approved timesheet hours at the approved resource-plan rate.");
                 }
+                else if (plan.ResourceType == "InventoryItem")
+                {
+                    // Material actuals are derived only from project-tagged stock issues. GRN
+                    // receipts and supplier returns are not consumption and must not inflate use.
+                    var projectIssues = _db.InventoryMovements.Where(x =>
+                        x.CompanyId == companyId && x.ProjectId == project.Id &&
+                        x.InventoryItemId == plan.InventoryItemId &&
+                        x.WarehouseId == plan.WarehouseId &&
+                        x.MovementDate >= plan.StartDate &&
+                        (!plan.EndDate.HasValue || x.MovementDate <= plan.EndDate.Value) &&
+                        x.Quantity < 0m && x.MovementType != MovementType.SupplierReturn);
+                    var issuedQuantity = await projectIssues.SumAsync(x => (decimal?)(-x.Quantity), token) ?? 0m;
+                    var issuedCost = Math.Round(await projectIssues.SumAsync(
+                        x => (decimal?)(-x.Quantity * x.UnitCost), token) ?? 0m, 2, MidpointRounding.AwayFromZero);
+                    if (Math.Abs(issuedQuantity - actualQuantity) > 0.000001m)
+                        throw new InvalidOperationException("Inventory resource actual quantity must reconcile exactly to project-tagged stock issues for the planned item, warehouse and delivery dates.");
+                    if (Math.Abs(issuedCost - actualCost) > 0.01m)
+                        throw new InvalidOperationException("Inventory resource actual cost must reconcile to the carrying cost of project-tagged stock issues.");
+                }
+                else if (plan.ResourceType == "Vendor")
+                {
+                    // Vendor actuals are net accepted GRN quantities and values, less posted
+                    // supplier returns, for purchase orders explicitly committed to this project.
+                    var receipts = await (from line in _db.GoodsReceiptLines
+                        join receipt in _db.GoodsReceipts on line.GoodsReceiptId equals receipt.Id
+                        join po in _db.PurchaseOrders on receipt.PurchaseOrderId equals po.Id
+                        where receipt.CompanyId == companyId && po.CompanyId == companyId &&
+                            po.ProjectId == project.Id && po.VendorId == plan.VendorId &&
+                            receipt.WarehouseId == plan.WarehouseId &&
+                            receipt.ReceiptDate >= plan.StartDate &&
+                            (!plan.EndDate.HasValue || receipt.ReceiptDate <= plan.EndDate.Value)
+                        select new { line.QuantityReceived, line.UnitCost }).ToListAsync(token);
+                    var returned = await (from line in _db.SupplierReturnLines
+                        join supplierReturn in _db.SupplierReturns on line.SupplierReturnId equals supplierReturn.Id
+                        join po in _db.PurchaseOrders on supplierReturn.PurchaseOrderId equals po.Id
+                        join receipt in _db.GoodsReceipts on supplierReturn.GoodsReceiptId equals receipt.Id
+                        where line.CompanyId == companyId && supplierReturn.CompanyId == companyId &&
+                            po.CompanyId == companyId && receipt.CompanyId == companyId &&
+                            supplierReturn.Status == "Posted" && po.ProjectId == project.Id &&
+                            po.VendorId == plan.VendorId && receipt.WarehouseId == plan.WarehouseId &&
+                            supplierReturn.ReturnDate >= plan.StartDate &&
+                            (!plan.EndDate.HasValue || supplierReturn.ReturnDate <= plan.EndDate.Value)
+                        select new { line.Quantity, line.UnitCost }).ToListAsync(token);
+                    var receivedQuantity = receipts.Sum(x => x.QuantityReceived);
+                    var receivedCost = receipts.Sum(x => x.QuantityReceived * x.UnitCost);
+                    var returnedQuantity = returned.Sum(x => x.Quantity);
+                    var returnedCost = returned.Sum(x => x.Quantity * x.UnitCost);
+                    var netReceivedQuantity = receivedQuantity - returnedQuantity;
+                    var netReceivedCost = Math.Round(receivedCost - returnedCost, 2, MidpointRounding.AwayFromZero);
+                    if (Math.Abs(netReceivedQuantity - actualQuantity) > 0.000001m)
+                        throw new InvalidOperationException("Vendor resource actual quantity must reconcile to project purchase-order goods receipts net of posted supplier returns.");
+                    if (Math.Abs(netReceivedCost - actualCost) > 0.01m)
+                        throw new InvalidOperationException("Vendor resource actual cost must reconcile to project goods receipts net of posted supplier returns.");
+                }
                 var postedCosts = await _db.ProjectCostJournals.Where(x =>
                     x.CompanyId == companyId && x.ProjectId == project.Id && x.Status == "Posted")
                     .SumAsync(x => x.Amount, token);
