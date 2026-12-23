@@ -771,9 +771,9 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         await using (var prepare = db.NewContext(companyId))
         {
             var service = new ProjectService(prepare);
-            var closeout = await service.PrepareProjectCloseoutAsync(companyId, projectId, preparedBy);
-            closeoutId = closeout.Id;
-            Assert.Equal("Draft", closeout.Status);
+            var preparedCloseout = await service.PrepareProjectCloseoutAsync(companyId, projectId, preparedBy);
+            closeoutId = preparedCloseout.Id;
+            Assert.Equal("Draft", preparedCloseout.Status);
             var approved = await service.ApproveProjectCloseoutAsync(companyId, closeoutId, approvedBy);
             Assert.Equal("Approved", approved.Status);
         }
