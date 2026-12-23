@@ -142,6 +142,8 @@ namespace ApexERP.Application.Services
                     x.Id == operationId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Work-order routing operation not found.");
                 await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + operation.WorkOrderId.ToString("N"), token);
+                // The entity was loaded before the lock; refresh after waiting for concurrent transitions.
+                await _db.Entry(operation).ReloadAsync(token);
                 var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
                     x.Id == operation.WorkOrderId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Work order not found.");
@@ -175,6 +177,8 @@ namespace ApexERP.Application.Services
                     x.Id == operationId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Work-order routing operation not found.");
                 await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + operation.WorkOrderId.ToString("N"), token);
+                // The entity was loaded before the lock; refresh after waiting for concurrent transitions.
+                await _db.Entry(operation).ReloadAsync(token);
                 if (operation.Status != "InProgress" || !operation.ActualStart.HasValue ||
                     operation.OperatorId == completedBy || actualEnd < operation.ActualStart.Value)
                     throw new InvalidOperationException("Only an in-progress operation may be completed by a user other than its operator.");
@@ -325,6 +329,8 @@ namespace ApexERP.Application.Services
                     x.Id == scrapId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Scrap record not found.");
                 await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + scrap.WorkOrderId.ToString("N"), token);
+                // The entity was loaded before the lock; refresh after waiting for concurrent transitions.
+                await _db.Entry(scrap).ReloadAsync(token);
                 if (scrap.Status != "Draft" || scrap.PreparedBy == approvedBy)
                     throw new InvalidOperationException("Only draft scrap may be approved by a user other than its preparer.");
                 scrap.Status = "Approved";
@@ -345,6 +351,8 @@ namespace ApexERP.Application.Services
                     x.Id == scrapId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Scrap record not found.");
                 await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + scrap.WorkOrderId.ToString("N"), token);
+                // The entity was loaded before the lock; refresh after waiting for concurrent transitions.
+                await _db.Entry(scrap).ReloadAsync(token);
                 if (scrap.Status != "Approved" || scrap.PreparedBy == postedBy || scrap.ApprovedBy == postedBy)
                     throw new InvalidOperationException("Approved scrap must be posted by a third, independent user.");
                 var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
@@ -432,6 +440,8 @@ namespace ApexERP.Application.Services
                     x.Id == reworkId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Rework record not found.");
                 await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + record.WorkOrderId.ToString("N"), token);
+                // The entity was loaded before the lock; refresh after waiting for concurrent transitions.
+                await _db.Entry(record).ReloadAsync(token);
                 if (record.Status != "Draft" || record.PreparedBy == approvedBy)
                     throw new InvalidOperationException("Only draft rework may be approved by a user other than its preparer.");
                 record.Status = "Approved";
@@ -452,6 +462,8 @@ namespace ApexERP.Application.Services
                     x.Id == reworkId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Rework record not found.");
                 await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + record.WorkOrderId.ToString("N"), token);
+                // The entity was loaded before the lock; refresh after waiting for concurrent transitions.
+                await _db.Entry(record).ReloadAsync(token);
                 if (record.Status != "Approved" || record.PreparedBy == postedBy || record.ApprovedBy == postedBy)
                     throw new InvalidOperationException("Approved rework must be posted by a third, independent user.");
                 var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
