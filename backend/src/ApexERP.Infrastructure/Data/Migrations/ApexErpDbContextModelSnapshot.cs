@@ -5955,6 +5955,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
                     b.HasIndex("CompanyId", "InventoryLotBalanceId", "OccurredAt");
+                    b.HasIndex("InventoryLotBalanceId");
                     b.ToTable("InventoryLotQuarantineEvents");
                 });
 
