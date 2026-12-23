@@ -257,6 +257,8 @@ namespace ApexERP.Application.Services
                     x.Id == planId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project resource plan not found.");
                 await _db.AcquireTransactionLockAsync("project-resource-plan:" + companyId.ToString("N") + ":" + plan.ProjectId.ToString("N"), token);
+                // Refresh the tracked record after waiting for the transaction lock.
+                await _db.Entry(plan).ReloadAsync(token);
                 if (plan.Status != "Draft" || plan.PreparedBy == approvedBy)
                     throw new InvalidOperationException("Only a draft resource plan may be approved by a user other than its preparer.");
                 var project = await _db.Projects.FirstOrDefaultAsync(x =>
@@ -283,6 +285,8 @@ namespace ApexERP.Application.Services
                     x.Id == planId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project resource plan not found.");
                 await _db.AcquireTransactionLockAsync("project-resource-plan:" + companyId.ToString("N") + ":" + plan.ProjectId.ToString("N"), token);
+                // Refresh the tracked record after waiting for the transaction lock.
+                await _db.Entry(plan).ReloadAsync(token);
                 if (plan.Status != "Approved" || plan.ApprovedBy == completedBy)
                     throw new InvalidOperationException("Only an approved resource plan may be completed by a user other than its approver.");
                 if (actualQuantity > plan.PlannedQuantity)
@@ -522,6 +526,8 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Project cost journal not found.");
                 await _db.AcquireTransactionLockAsync("project-cost-source:" + companyId.ToString("N") + ":" +
                     record.SourceType + ":" + record.SourceId.ToString("N"), token);
+                // Refresh the tracked record after waiting for the transaction lock.
+                await _db.Entry(record).ReloadAsync(token);
                 if (record.Status != "Draft" || record.PreparedBy == postedBy || record.JournalEntryId.HasValue)
                     throw new InvalidOperationException("Only a draft project cost journal may be posted by a user other than its preparer.");
                 if (await _db.ProjectCostJournals.AnyAsync(x => x.CompanyId == companyId &&
@@ -636,6 +642,8 @@ namespace ApexERP.Application.Services
                     x.Id == closeoutId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project closeout not found.");
                 await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + closeout.ProjectId.ToString("N"), token);
+                // Refresh the tracked record after waiting for the transaction lock.
+                await _db.Entry(closeout).ReloadAsync(token);
                 if (closeout.Status is not ("Draft" or "Blocked") || closeout.PreparedBy == approvedBy)
                     throw new InvalidOperationException("Only a draft closeout may be approved by a user other than its preparer.");
                 var evidence = await BuildProjectCloseoutEvidenceAsync(companyId, closeout.ProjectId, token);
@@ -671,6 +679,8 @@ namespace ApexERP.Application.Services
                     x.Id == closeoutId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project closeout not found.");
                 await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + closeout.ProjectId.ToString("N"), token);
+                // Refresh the tracked record after waiting for the transaction lock.
+                await _db.Entry(closeout).ReloadAsync(token);
                 if (closeout.Status != "Approved" || closeout.PreparedBy == closedBy || closeout.ApprovedBy == closedBy)
                     throw new InvalidOperationException("Only an approved closeout may be closed by a third, independent user.");
                 var evidence = await BuildProjectCloseoutEvidenceAsync(companyId, closeout.ProjectId, token);
