@@ -687,7 +687,7 @@ namespace ApexERP.Application.Services
                 .Select(x => new { x.FixedAssetId, x.PeriodDate, x.JournalEntryId }).ToListAsync(ct);
             var revaluations = await _db.AssetRevaluations.Where(x =>
                 x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
-                .Select(x => new { x.FixedAssetId, x.RevaluationDate, x.JournalEntryId, x.Status }).ToListAsync(ct);
+                .Select(x => new { x.FixedAssetId, x.RevaluationDate, x.JournalEntryId }).ToListAsync(ct);
             var impairments = await _db.ImpairmentAssessments.Where(x =>
                 x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
                 .Select(x => new { x.FixedAssetId, x.AssessmentDate, x.JournalEntryId, x.Status }).ToListAsync(ct);
@@ -727,7 +727,7 @@ namespace ApexERP.Application.Services
                 foreach (var entry in assetDepreciation)
                     if (!JournalIsPosted(entry.JournalEntryId))
                     { journalEvidenceComplete = false; exceptions.Add("Depreciation entry is missing a posted, unreversed journal."); }
-                foreach (var entry in assetRevaluations.Where(x => x.Status == "Posted"))
+                foreach (var entry in assetRevaluations)
                     if (!JournalIsPosted(entry.JournalEntryId))
                     { journalEvidenceComplete = false; exceptions.Add("Posted revaluation is missing a posted, unreversed journal."); }
                 foreach (var entry in assetImpairments.Where(x => x.Status == "Posted"))
@@ -736,8 +736,7 @@ namespace ApexERP.Application.Services
                 foreach (var entry in assetAllocations.Where(x => x.Status == "Posted"))
                     if (!JournalIsPosted(entry.JournalEntryId))
                     { journalEvidenceComplete = false; exceptions.Add("Posted component allocation is missing a posted, unreversed journal."); }
-                if (assetRevaluations.Any(x => x.Status is "Draft" or "Approved") ||
-                    assetImpairments.Any(x => x.Status is "Draft" or "Approved") ||
+                if (assetImpairments.Any(x => x.Status is "Draft" or "Approved") ||
                     assetAllocations.Any(x => x.Status is "Draft" or "Approved"))
                     exceptions.Add("Asset has an unposted valuation, impairment or component-allocation workflow.");
 
@@ -754,7 +753,7 @@ namespace ApexERP.Application.Services
                 }
 
                 var eventDates = assetDepreciation.Select(x => x.PeriodDate)
-                    .Concat(assetRevaluations.Where(x => x.Status == "Posted").Select(x => x.RevaluationDate))
+                    .Concat(assetRevaluations.Select(x => x.RevaluationDate))
                     .Concat(assetImpairments.Where(x => x.Status == "Posted").Select(x => x.AssessmentDate))
                     .Concat(assetAllocations.Where(x => x.Status == "Posted").Select(x => x.AllocationDate))
                     .ToList();
