@@ -223,6 +223,8 @@ namespace ApexERP.Domain.Entities
         public decimal StandardLabourRatePerHour { get; set; }
         public decimal StandardOverheadRatePerHour { get; set; }
         public decimal ActualHours { get; set; }
+        /// <summary>Physical quantity completed by this operation; reconciled to the preceding stage.</summary>
+        public decimal ActualOutputQuantity { get; set; }
         public DateTime ScheduledStart { get; set; }
         public DateTime ScheduledEnd { get; set; }
         public DateTime? ActualStart { get; set; }
