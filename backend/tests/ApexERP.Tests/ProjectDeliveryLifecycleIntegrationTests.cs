@@ -227,7 +227,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                     {
                         Id = supplierReturnLineId, CompanyId = companyId,
                         GoodsReceiptLineId = goodsReceiptLineId, InventoryItemId = materialItemId,
-                        Quantity = 2m, UnitCost = 30m, InventoryMovementId = Guid.NewGuid()
+                        Quantity = 2m, UnitCost = 30m
                     }
                 }
             });
