@@ -6,7 +6,7 @@ import { api, extractErrorMessage } from "@/lib/api";
 import ManufacturingExecutionWorkspace from "./ManufacturingExecutionWorkspace";
 
 type Item = { id: string; sku: string; name: string; unitOfMeasure: string; quantityOnHand: number; averageCost: number; isActive: boolean; isManufactured?: boolean };
-type BomLine = { id?: string; componentItemId: string; qtyPerUnit: number; unitOfMeasure: string; scrapFactor: number };
+type BomLine = { id?: string; componentItemId: string; qtyPerUnit: number; unitOfMeasure: string; scrapFactor: number; standardUnitCost?: number | null };
 type Bom = { id: string; finishedItemId: string; effectiveDate: string; standardBatchQty: number; status: string; version: number; lines: BomLine[] };
 type WorkOrder = { id: string; woNo: string; bomHeaderId: string; warehouseId?: string | null; qtyToProduce: number; qtyProduced: number; status: string; totalMaterialCost: number; totalLabourCost: number; totalOverheadCost: number; scheduledStart?: string | null; scheduledEnd?: string | null; actualStart?: string | null; actualEnd?: string | null };
 type Warehouse = { id: string; code: string; name: string; isActive: boolean };
@@ -23,7 +23,7 @@ export default function ManufacturingPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [standardCosts, setStandardCosts] = useState<Record<string, number>>({});
-  const [bomForm, setBomForm] = useState({ finishedItemId: "", effectiveDate: today(), standardBatchQty: 1, lines: [{ componentItemId: "", qtyPerUnit: 1, unitOfMeasure: "EA", scrapFactor: 0 }] as BomLine[] });
+  const [bomForm, setBomForm] = useState({ finishedItemId: "", effectiveDate: today(), standardBatchQty: 1, lines: [{ componentItemId: "", qtyPerUnit: 1, unitOfMeasure: "EA", scrapFactor: 0, standardUnitCost: null }] as BomLine[] });
   const [orderForm, setOrderForm] = useState({ bomHeaderId: "", warehouseId: "", qtyToProduce: 1, scheduledStart: today(), scheduledEnd: "", requiresRouting: true });
   const [completion, setCompletion] = useState({ orderId: "", qtyProduced: 1, labourCost: 0, overheadCost: 0, date: today() });
 
@@ -54,8 +54,8 @@ export default function ManufacturingPage() {
   async function createBom(e: React.FormEvent) {
     e.preventDefault();
     await run(async () => {
-      await api.post("/manufacturing/boms", { ...bomForm, standardBatchQty: Number(bomForm.standardBatchQty), lines: bomForm.lines.map(l => ({ ...l, qtyPerUnit: Number(l.qtyPerUnit), scrapFactor: Number(l.scrapFactor) })) });
-      setBomForm(v => ({ ...v, effectiveDate: today(), standardBatchQty: 1, lines: [{ componentItemId: "", qtyPerUnit: 1, unitOfMeasure: "EA", scrapFactor: 0 }] }));
+      await api.post("/manufacturing/boms", { ...bomForm, standardBatchQty: Number(bomForm.standardBatchQty), lines: bomForm.lines.map(l => ({ ...l, qtyPerUnit: Number(l.qtyPerUnit), scrapFactor: Number(l.scrapFactor), standardUnitCost: l.standardUnitCost && l.standardUnitCost > 0 ? Number(l.standardUnitCost) : null })) });
+      setBomForm(v => ({ ...v, effectiveDate: today(), standardBatchQty: 1, lines: [{ componentItemId: "", qtyPerUnit: 1, unitOfMeasure: "EA", scrapFactor: 0, standardUnitCost: null }] }));
     }, "Draft bill of materials created. Review and activate it before creating work orders.");
   }
   async function createOrder(e: React.FormEvent) {
@@ -107,10 +107,11 @@ export default function ManufacturingPage() {
       <form onSubmit={createBom} className="card space-y-3 h-fit"><h2 className="font-semibold">Create bill of materials</h2>
         <div><label className="label">Finished good</label><select className="input" required value={bomForm.finishedItemId} onChange={e=>setBomForm({...bomForm,finishedItemId:e.target.value})}><option value="">Select finished item</option>{items.map(i=><option key={i.id} value={i.id}>{i.sku} — {i.name}</option>)}</select></div>
         <div className="grid grid-cols-2 gap-2"><div><label className="label">Effective date</label><input className="input" type="date" required value={bomForm.effectiveDate} onChange={e=>setBomForm({...bomForm,effectiveDate:e.target.value})}/></div><div><label className="label">Batch output qty</label><input className="input" type="number" min="0.000001" step="0.000001" required value={bomForm.standardBatchQty} onChange={e=>setBomForm({...bomForm,standardBatchQty:Number(e.target.value)})}/></div></div>
-        <div className="border-t pt-3"><div className="flex justify-between items-center mb-2"><h3 className="font-medium text-sm">Component lines</h3><button type="button" className="btn-secondary text-xs" onClick={()=>setBomForm(v=>({...v,lines:[...v.lines,{componentItemId:"",qtyPerUnit:1,unitOfMeasure:"EA",scrapFactor:0}]}))}>Add line</button></div>
+        <div className="border-t pt-3"><div className="flex justify-between items-center mb-2"><h3 className="font-medium text-sm">Component lines</h3><button type="button" className="btn-secondary text-xs" onClick={()=>setBomForm(v=>({...v,lines:[...v.lines,{componentItemId:"",qtyPerUnit:1,unitOfMeasure:"EA",scrapFactor:0,standardUnitCost:null}]}))}>Add line</button></div>
           {bomForm.lines.map((line,index)=><div key={index} className="border rounded p-3 mb-2 space-y-2"><div className="flex justify-between"><span className="text-xs font-semibold">Component {index+1}</span>{bomForm.lines.length>1&&<button type="button" className="text-xs text-red-600" onClick={()=>setBomForm(v=>({...v,lines:v.lines.filter((_,i)=>i!==index)}))}>Remove</button>}</div>
             <select className="input" required value={line.componentItemId} onChange={e=>updateLine(index,{componentItemId:e.target.value})}><option value="">Select component</option>{items.filter(i=>i.id!==bomForm.finishedItemId).map(i=><option key={i.id} value={i.id}>{i.sku} — {i.name} (on hand {fmt(i.quantityOnHand)})</option>)}</select>
             <div className="grid grid-cols-3 gap-2"><div><label className="label">Qty / batch</label><input className="input" type="number" min="0.000001" step="0.000001" required value={line.qtyPerUnit} onChange={e=>updateLine(index,{qtyPerUnit:Number(e.target.value)})}/></div><div><label className="label">Unit</label><input className="input" required value={line.unitOfMeasure} onChange={e=>updateLine(index,{unitOfMeasure:e.target.value})}/></div><div><label className="label">Scrap %</label><input className="input" type="number" min="0" step="0.01" required value={line.scrapFactor*100} onChange={e=>updateLine(index,{scrapFactor:Number(e.target.value)/100})}/></div></div>
+            <div><label className="label">Standard unit cost (optional)</label><input className="input" type="number" min="0.000001" step="0.000001" value={line.standardUnitCost ?? ""} onChange={e=>updateLine(index,{standardUnitCost:e.target.value === "" ? null : Number(e.target.value)})}/><p className="text-xs text-slate-500 mt-1">If blank, the current inventory average cost is captured when this BOM is activated. The standard then remains fixed for this BOM version.</p></div>
           </div>)}
         </div>
         <button className="btn-primary w-full" disabled={busy||!items.length}>Save draft BOM</button>
