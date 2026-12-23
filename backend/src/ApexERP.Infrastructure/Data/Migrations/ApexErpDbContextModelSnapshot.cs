@@ -8690,6 +8690,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                 {
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
                     b.Property<decimal>("ActualHours").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("ActualOutputQuantity").HasColumnType("numeric(20,6)");
                     b.Property<DateTime?>("ActualEnd").HasColumnType("timestamp with time zone");
                     b.Property<DateTime?>("ActualStart").HasColumnType("timestamp with time zone");
                     b.Property<Guid>("CompanyId").HasColumnType("uuid");
