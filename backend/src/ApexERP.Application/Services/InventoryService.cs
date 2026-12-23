@@ -902,6 +902,76 @@ namespace ApexERP.Application.Services
                 };
                 decimal transferredValue = 0m;
 
+                if (item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking)
+                {
+                    var traceBalances = await _db.InventoryLotBalances.Where(x =>
+                        x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                        x.WarehouseId == sourceWarehouseId && x.QuantityOnHand > 0m)
+                        .OrderBy(x => x.ExpiryDate).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id)
+                        .ToListAsync(token);
+                    var traceQuantity = traceBalances.Sum(x => x.QuantityOnHand);
+                    if (Math.Abs(traceQuantity - sourceQuantity) > 0.000001m)
+                        throw new InvalidOperationException("Tracked source-warehouse balances do not reconcile to the movement ledger; reconcile lot/serial identity before transferring.");
+                    if (item.RequiresSerialTracking &&
+                        (quantity != decimal.Truncate(quantity) || traceBalances.Any(x =>
+                            x.QuantityOnHand != 1m || string.IsNullOrWhiteSpace(x.SerialNumber))))
+                        throw new InvalidOperationException("Serial-tracked transfers require whole units with one unique serial identity per unit.");
+                    if (item.RequiresLotTracking && traceBalances.Any(x => string.IsNullOrWhiteSpace(x.LotNumber)))
+                        throw new InvalidOperationException("A tracked source balance is missing its lot identity; reconcile it before transferring.");
+                    if (item.RequiresExpiryTracking && traceBalances.Any(x => !x.ExpiryDate.HasValue))
+                        throw new InvalidOperationException("An expiry-tracked source balance is missing its expiry date; reconcile it before transferring.");
+
+                    var remainingTraceQuantity = quantity;
+                    foreach (var sourceBalance in traceBalances)
+                    {
+                        if (remainingTraceQuantity <= 0m) break;
+                        var movedQuantity = Math.Min(sourceBalance.QuantityOnHand, remainingTraceQuantity);
+                        if (item.RequiresSerialTracking && movedQuantity != 1m)
+                            throw new InvalidOperationException("A serial-tracked transfer cannot split a serial identity.");
+
+                        if (item.RequiresSerialTracking)
+                        {
+                            // Serial identity is unique company-wide, so move the existing identity
+                            // row rather than creating a duplicate serial record at the destination.
+                            sourceBalance.WarehouseId = destinationWarehouseId;
+                            sourceBalance.SourceMovementId = inbound.Id;
+                        }
+                        else
+                        {
+                            var previousDestinationQuantity = await _db.InventoryLotBalances
+                                .FirstOrDefaultAsync(x => x.CompanyId == companyId &&
+                                    x.InventoryItemId == itemId && x.WarehouseId == destinationWarehouseId &&
+                                    x.LotNumber == sourceBalance.LotNumber &&
+                                    x.SerialNumber == sourceBalance.SerialNumber &&
+                                    x.ExpiryDate == sourceBalance.ExpiryDate, token);
+                            sourceBalance.QuantityOnHand -= movedQuantity;
+                            if (previousDestinationQuantity == null)
+                            {
+                                _db.InventoryLotBalances.Add(new InventoryLotBalance
+                                {
+                                    CompanyId = companyId, InventoryItemId = itemId,
+                                    WarehouseId = destinationWarehouseId, LotNumber = sourceBalance.LotNumber,
+                                    SerialNumber = sourceBalance.SerialNumber, ExpiryDate = sourceBalance.ExpiryDate,
+                                    QuantityOnHand = movedQuantity, UnitCost = sourceBalance.UnitCost,
+                                    SourceMovementId = inbound.Id
+                                });
+                            }
+                            else
+                            {
+                                var combinedQuantity = previousDestinationQuantity.QuantityOnHand + movedQuantity;
+                                previousDestinationQuantity.UnitCost = combinedQuantity > 0m
+                                    ? Math.Round((previousDestinationQuantity.QuantityOnHand * previousDestinationQuantity.UnitCost +
+                                        movedQuantity * sourceBalance.UnitCost) / combinedQuantity, 6)
+                                    : sourceBalance.UnitCost;
+                                previousDestinationQuantity.QuantityOnHand = combinedQuantity;
+                            }
+                        }
+                        remainingTraceQuantity -= movedQuantity;
+                    }
+                    if (remainingTraceQuantity > 0m)
+                        throw new InvalidOperationException("The source warehouse traceability balances cannot support the requested transfer quantity.");
+                }
+
                 if (item.ValuationMethod == ValuationMethod.FIFO)
                 {
                     var layers = await _db.InventoryCostLayers.Where(x => x.CompanyId == companyId &&
