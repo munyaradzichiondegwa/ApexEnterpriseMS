@@ -992,6 +992,11 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var savedDisposalJournal = await disposalCheck.JournalEntries.SingleAsync(x =>
             x.Id == disposedAsset.DisposalJournalEntryId.Value);
         Assert.Equal(JournalStatus.Posted, savedDisposalJournal.Status);
+        var lifecycleService = new FixedAssetService(disposalCheck,
+            new GlPostingService(disposalCheck, new AuditService(disposalCheck), new JournalControlOptions()));
+        var lifecycle = await lifecycleService.GetLifecycleReconciliationAsync(companyId);
+        Assert.True(lifecycle.Reconciled, string.Join("; ", lifecycle.Rows.SelectMany(x => x.Exceptions)));
+        Assert.Contains(lifecycle.Rows, x => x.AssetId == assetId && x.DisposalEvidenceComplete);
         var disposal = await disposalCheck.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.Reference == "FA-REVAL-01" && x.Id != journal.Id);
         Assert.Equal(50m, disposal.Lines.Where(x => x.GlAccountId == assetAccountId).Sum(x => x.Credit));
