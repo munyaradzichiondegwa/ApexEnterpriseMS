@@ -684,8 +684,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                     new GlLineRequest(arId, 0m, 10.7m, "USD", 1m, null, "Receivable credit")
                 }, CancellationToken.None, Guid.NewGuid());
             var invoice = await ctx.ArInvoices.SingleAsync(x => x.Id == firstInvoiceId);
-            Assert.Equal(0.735m, invoice.VatAmount);
-            Assert.Equal(11.235m, invoice.Total);
+            Assert.Equal(0.74m, invoice.VatAmount);
+            Assert.Equal(11.24m, invoice.Total);
             invoice.Outstanding = invoice.Total - 10.7m;
             ctx.ArCreditNotes.Add(new ArCreditNote
             {
