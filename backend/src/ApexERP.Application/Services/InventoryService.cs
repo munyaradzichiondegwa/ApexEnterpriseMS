@@ -352,6 +352,9 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException($"Insufficient stock in the selected warehouse or unassigned location for {item.Sku}: available {availableInSelectedLocation}, requested {quantity}.");
 
                 var traceBalances = new List<InventoryLotBalance>();
+                var hasTraceBalances = await _db.InventoryLotBalances.AnyAsync(x =>
+                    x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                    x.WarehouseId == warehouseId && x.QuantityOnHand > 0m, token);
                 var isExplicitExpiryWriteOff = type == MovementType.Adjustment &&
                     reference?.StartsWith("EXPIRY-WRITEOFF:", StringComparison.OrdinalIgnoreCase) == true;
                 // Expiry-controlled lots default to FEFO when the caller has not pinned a lot.
@@ -366,7 +369,8 @@ namespace ApexERP.Application.Services
                 if (item.RequiresExpiryTracking && string.IsNullOrWhiteSpace(lotNumber) &&
                     string.IsNullOrWhiteSpace(serialNumber) && !traceBalanceId.HasValue && !autoSelectFefo)
                     throw new InvalidOperationException("Expiry-tracked inventory issues must identify the exact lot or serial balance.");
-                if (autoSelectFefo || !string.IsNullOrWhiteSpace(lotNumber) ||
+                if (item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking ||
+                    hasTraceBalances || autoSelectFefo || !string.IsNullOrWhiteSpace(lotNumber) ||
                     !string.IsNullOrWhiteSpace(serialNumber) || traceBalanceId.HasValue)
                 {
                     var traceQuery = _db.InventoryLotBalances.Where(x => x.CompanyId == companyId &&
@@ -1038,7 +1042,11 @@ namespace ApexERP.Application.Services
                 decimal transferredValue = 0m;
                 List<Guid>? eligibleSourceMovementIds = null;
 
-                if (item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking)
+                var hasSourceTraceBalances = await _db.InventoryLotBalances.AnyAsync(x =>
+                    x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                    x.WarehouseId == sourceWarehouseId && x.QuantityOnHand > 0m, token);
+                if (item.RequiresLotTracking || item.RequiresSerialTracking ||
+                    item.RequiresExpiryTracking || hasSourceTraceBalances)
                 {
                     var traceBalances = await _db.InventoryLotBalances.Where(x =>
                         x.CompanyId == companyId && x.InventoryItemId == itemId &&
