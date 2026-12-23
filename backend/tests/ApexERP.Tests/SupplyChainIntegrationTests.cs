@@ -825,6 +825,7 @@ public sealed class SupplyChainIntegrationTests
         Assert.Equal(commitmentId, invoice.CommitmentId);
         Assert.Equal(projectId, invoice.ProjectId);
         Assert.Equal(poId, invoice.PurchaseOrderId);
+        Assert.Equal(poLineId, Assert.Single(invoice.Lines).PurchaseOrderLineId);
 
         await ap.PostInvoiceAsync(companyId, invoice.Id, apControlAccountId,
             vatInputAccountId, whtPayableAccountId);
