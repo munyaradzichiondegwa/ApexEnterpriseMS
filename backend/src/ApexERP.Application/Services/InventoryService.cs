@@ -102,6 +102,13 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException("This lot or serial balance is not currently quarantined.");
                     if (balance.QuarantinedBy == actorId)
                         throw new InvalidOperationException("The person who quarantined the stock cannot approve its release.");
+                    var requiresExpiry = await _db.InventoryItems.AnyAsync(x =>
+                        x.Id == balance.InventoryItemId && x.CompanyId == companyId &&
+                        x.RequiresExpiryTracking, token);
+                    if (requiresExpiry && !balance.ExpiryDate.HasValue)
+                        throw new InvalidOperationException("An expiry-controlled lot with no recorded expiry date cannot be released from quarantine.");
+                    if (balance.ExpiryDate.HasValue && balance.ExpiryDate.Value.Date < DateTime.UtcNow.Date)
+                        throw new InvalidOperationException("Expired stock cannot be released from quarantine; use the controlled supplier-return or expiry write-off workflow.");
                     balance.IsQuarantined = false;
                     balance.QuarantineReason = null;
                     balance.QuarantinedAt = null;
