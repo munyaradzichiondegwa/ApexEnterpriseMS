@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 95,
-  "migrationIdCount": 95,
+  "sourceFileCount": 96,
+  "migrationIdCount": 96,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2130,6 +2130,24 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261223280000"
+    },
+    {
+      "migrationId": "20261223290000_AddRoutingOperationOutputQuantity",
+      "className": "AddRoutingOperationOutputQuantity",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223290000_AddRoutingOperationOutputQuantity.cs",
+      "sourceSha": "c037da88e39b6ccbf71a084594357fa7f659f1c1",
+      "operations": {
+        "AddColumn": 1,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "WorkOrderRoutingOperations",
+        "ActualOutputQuantity",
+        "WorkOrders",
+        "QtyToProduce"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223290000"
     }
   ],
   "verificationBaseline": {
