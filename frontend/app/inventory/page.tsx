@@ -81,7 +81,7 @@ export default function InventoryPage() {
     e.preventDefault();
     await submit(async () => {
       await api.post("/inventory/items", itemForm);
-      setItemForm({ sku: "", name: "", description: "", unitOfMeasure: "EA", reorderLevel: 0, reorderQuantity: 0, valuationMethod: "AVCO", assetAccountId: "", cogsAccountId: "", isManufactured: false });
+      setItemForm({ sku: "", name: "", description: "", unitOfMeasure: "EA", reorderLevel: 0, reorderQuantity: 0, valuationMethod: "AVCO", assetAccountId: "", cogsAccountId: "", isManufactured: false, requiresLotTracking: false, requiresSerialTracking: false, requiresExpiryTracking: false });
     }, "Inventory item created.");
   }
   async function createWarehouse(e: React.FormEvent) {
@@ -134,8 +134,8 @@ export default function InventoryPage() {
     {tab === "counts" && <InventoryCountsWorkspace onPosted={() => { void load(); }} />}
 
     {tab === "items" && <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-      <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Item register and available stock</h2><table className="table-base"><thead><tr><th>SKU / Item</th><th>On hand</th><th>Reserved</th><th>Available</th><th>Average cost</th><th>Method</th><th>Reorder at</th><th>Class</th></tr></thead><tbody>
-        {items.map(i => {const reservation=reservations.find(r=>r.id===i.id);const available=reservation?.availableQuantity??i.quantityOnHand;return <tr key={i.id} className={available <= i.reorderLevel ? "bg-amber-50" : ""}><td><div className="font-mono text-xs">{i.sku}</div><div className="font-medium">{i.name}</div><div className="text-xs text-slate-500">{i.unitOfMeasure}</div></td><td className="text-right">{fmt(i.quantityOnHand)}</td><td className="text-right">{fmt(reservation?.reservedQuantity??0)}</td><td className="text-right font-medium">{fmt(available)}</td><td className="text-right">{fmt(i.averageCost)}</td><td>{i.valuationMethod}</td><td className="text-right">{fmt(i.reorderLevel)}</td><td>{i.isManufactured ? "Manufactured" : "Purchased"}</td></tr>})}
+      <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Item register and available stock</h2><table className="table-base"><thead><tr><th>SKU / Item</th><th>On hand</th><th>Reserved</th><th>Available</th><th>Average cost</th><th>Method</th><th>Reorder at</th><th>Class</th><th>Traceability</th></tr></thead><tbody>
+        {items.map(i => {const reservation=reservations.find(r=>r.id===i.id);const available=reservation?.availableQuantity??i.quantityOnHand;return <tr key={i.id} className={available <= i.reorderLevel ? "bg-amber-50" : ""}><td><div className="font-mono text-xs">{i.sku}</div><div className="font-medium">{i.name}</div><div className="text-xs text-slate-500">{i.unitOfMeasure}</div></td><td className="text-right">{fmt(i.quantityOnHand)}</td><td className="text-right">{fmt(reservation?.reservedQuantity??0)}</td><td className="text-right font-medium">{fmt(available)}</td><td className="text-right">{fmt(i.averageCost)}</td><td>{i.valuationMethod}</td><td className="text-right">{fmt(i.reorderLevel)}</td><td>{i.isManufactured ? "Manufactured" : "Purchased"}</td><td className="text-xs">{[i.requiresLotTracking && "Lot",i.requiresSerialTracking && "Serial",i.requiresExpiryTracking && "Expiry"].filter(Boolean).join(" · ") || "Untracked"}</td></tr>})}
       </tbody></table>{!items.length && <p className="text-sm text-slate-500 py-4">No inventory items registered.</p>}</section>
       <form onSubmit={createItem} className="card space-y-3 h-fit"><h2 className="font-semibold">Register item</h2>
         <div><label className="label">SKU</label><input className="input" required value={itemForm.sku} onChange={e => setItemForm({...itemForm,sku:e.target.value})}/></div>
