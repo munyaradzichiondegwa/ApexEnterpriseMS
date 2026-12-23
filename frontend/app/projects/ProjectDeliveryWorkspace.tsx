@@ -5,14 +5,18 @@ import { api, extractErrorMessage } from "@/lib/api";
 
 type Account = { id: string; code: string; name: string; type: string; isActive: boolean };
 type ResourcePlan = { id: string; resourceType: string; resourceName: string; plannedQuantity: number; plannedUnitCost: number; actualQuantity: number; actualCost: number; status: string };
-type Milestone = { id: string; milestoneNumber: string; name: string; dueDate: string; amount: number; currency: string; status: string };
+type Milestone = { id: string; milestoneNumber: string; name: string; dueDate: string; amount: number; billedAmount: number; currency: string; status: string; invoiceId?: string | null };
+type MilestoneBilling = { id: string; projectMilestoneId: string; invoiceId: string; amount: number; billedBy: string; billedAt: string };
 type CostJournal = { id: string; sourceType: string; sourceId: string; costDate: string; amount: number; status: string; journalEntryId?: string | null };
 type Closeout = { id: string; status: string; openTaskCount: number; unapprovedTimesheetCount: number; openResourcePlanCount: number; unbilledMilestoneCount: number; unreconciledCostCount: number; totalActualCost: number; totalBilled: number };
+const fmt = (value:number) => Number(value || 0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 
 export default function ProjectDeliveryWorkspace({ projectId }: { projectId: string }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [plans, setPlans] = useState<ResourcePlan[]>([]);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
+  const [milestoneBillings, setMilestoneBillings] = useState<MilestoneBilling[]>([]);
+  const [billingAmounts, setBillingAmounts] = useState<Record<string,string>>({});
   const [journals, setJournals] = useState<CostJournal[]>([]);
   const [closeouts, setCloseouts] = useState<Closeout[]>([]);
   const [resource, setResource] = useState({ type: "Employee", name: "", sourceId: "", warehouseId: "", unit: "Hours", quantity: 1, unitCost: 0, startDate: new Date().toISOString().slice(0,10), endDate: "", notes: "" });
@@ -22,12 +26,12 @@ export default function ProjectDeliveryWorkspace({ projectId }: { projectId: str
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   async function load() {
-    const [a,p,m,j,c] = await Promise.all([
+    const [a,p,m,mb,j,c] = await Promise.all([
       api.get("/gl/accounts"), api.get("/projects/"+projectId+"/resource-plans"),
-      api.get("/projects/"+projectId+"/milestones"), api.get("/projects/"+projectId+"/cost-journals"),
-      api.get("/projects/"+projectId+"/closeouts")
+      api.get("/projects/"+projectId+"/milestones"), api.get("/projects/"+projectId+"/milestone-billings"),
+      api.get("/projects/"+projectId+"/cost-journals"), api.get("/projects/"+projectId+"/closeouts")
     ]);
-    setAccounts(a.data.filter((x:Account)=>x.isActive)); setPlans(p.data); setMilestones(m.data); setJournals(j.data); setCloseouts(c.data);
+    setAccounts(a.data.filter((x:Account)=>x.isActive)); setPlans(p.data); setMilestones(m.data); setMilestoneBillings(mb.data); setJournals(j.data); setCloseouts(c.data);
   }
   useEffect(()=>{void load().catch(e=>setError(extractErrorMessage(e)));},[projectId]);
   async function run(action:()=>Promise<void>,success:string){
@@ -69,6 +73,14 @@ export default function ProjectDeliveryWorkspace({ projectId }: { projectId: str
   }
   async function milestoneAction(id:string,action:"approve"|"bill"){
     await run(async()=>{await api.post("/projects/milestones/"+id+"/"+action,{});},action==="approve"?"Milestone approved.":"Milestone invoiced through accounts receivable.");
+  }
+  async function billMilestone(id:string){
+    const amount = Number(billingAmounts[id] || 0);
+    const query = amount > 0 ? "?amount=" + encodeURIComponent(String(amount)) : "";
+    await run(async()=>{
+      await api.post("/projects/milestones/"+id+"/bill"+query,{});
+      setBillingAmounts(v=>({...v,[id]:""}));
+    },"Milestone billing posted to accounts receivable; remaining value and invoice history refreshed.");
   }
   async function createCost(e:React.FormEvent){
     e.preventDefault();
@@ -120,7 +132,22 @@ export default function ProjectDeliveryWorkspace({ projectId }: { projectId: str
           <div><label className="label">VAT output</label><select className="input" required value={milestone.vatOutput} onChange={e=>setMilestone(v=>({...v,vatOutput:e.target.value}))}><option value="">Select</option>{byType("Liability").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
           <button className="btn-primary col-span-2" disabled={busy}>Prepare milestone</button>
         </form>
-        <div className="space-y-2">{milestones.map(m=><div key={m.id} className="rounded border p-2 text-sm flex flex-wrap justify-between gap-2"><span><strong>{m.milestoneNumber}</strong> · {m.name} · {m.currency} {m.amount} · {m.status}</span><span className="flex gap-2">{m.status==="Draft"&&<button className="btn-secondary text-xs" disabled={busy} onClick={()=>void milestoneAction(m.id,"approve")}>Approve</button>}{m.status==="Approved"&&<button className="btn-secondary text-xs" disabled={busy} onClick={()=>void milestoneAction(m.id,"bill")}>Bill</button>}</span></div>)}</div>
+        <div className="space-y-2">{milestones.map(m=>{
+           const remaining=Math.max(0,Number(m.amount)-Number(m.billedAmount||0));
+           const billings=milestoneBillings.filter(x=>x.projectMilestoneId===m.id);
+           const requested=Number(billingAmounts[m.id]||0);
+           return <div key={m.id} className="rounded border p-3 text-sm space-y-2">
+             <div className="flex flex-wrap justify-between gap-2"><span><strong>{m.milestoneNumber}</strong> · {m.name} · {m.currency} {fmt(m.amount)} · {m.status}</span>
+               <span className="text-xs text-slate-500">Billed {fmt(m.billedAmount||0)} · remaining {fmt(remaining)}</span></div>
+             <div className="flex flex-wrap items-end gap-2">{m.status==="Draft"&&<button className="btn-secondary text-xs" disabled={busy} onClick={()=>void milestoneAction(m.id,"approve")}>Approve</button>}
+               {(m.status==="Approved"||m.status==="PartiallyBilled")&&remaining>0&&<>
+                 <div><label className="label">Invoice amount (blank = remaining)</label><input className="input w-40" type="number" min="0.01" max={remaining} step="0.01" value={billingAmounts[m.id]||""} onChange={e=>setBillingAmounts(v=>({...v,[m.id]:e.target.value}))}/></div>
+                 <button className="btn-secondary text-xs" disabled={busy || (requested>0&&requested>remaining)} onClick={()=>void billMilestone(m.id)}>Bill amount</button>
+               </>}
+             </div>
+             {billings.length>0&&<div className="border-t pt-2 space-y-1"><div className="text-xs font-medium">Invoice history</div>{billings.map(x=><div key={x.id} className="text-xs text-slate-500 flex flex-wrap justify-between"><span>{new Date(x.billedAt).toLocaleDateString()} · Invoice {x.invoiceId}</span><span>{m.currency} {fmt(x.amount)}</span></div>)}</div>}
+           </div>;
+         })}</div>
       </section>
       <section className="card space-y-3">
         <h3 className="font-semibold">Project cost journals</h3>
