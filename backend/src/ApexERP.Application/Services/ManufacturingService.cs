@@ -250,9 +250,9 @@ namespace ApexERP.Application.Services
         }
 
         public async Task<WorkOrderRoutingOperation> CompleteOperationAsync(Guid companyId, Guid operationId,
-            decimal actualHours, DateTime actualEnd, Guid completedBy, CancellationToken ct = default)
+            decimal actualHours, decimal actualOutputQuantity, DateTime actualEnd, Guid completedBy, CancellationToken ct = default)
         {
-            if (actualHours <= 0m || actualEnd == default || completedBy == Guid.Empty)
+            if (actualHours <= 0m || actualOutputQuantity <= 0m || actualEnd == default || completedBy == Guid.Empty)
                 throw new InvalidOperationException("Operation completion requires positive actual hours, an end date and a completing user.");
             return await _db.InTransactionAsync(async token =>
             {
@@ -269,6 +269,19 @@ namespace ApexERP.Application.Services
                     x.Id == operation.WorkOrderId && x.CompanyId == companyId &&
                     x.Status == WorkOrderStatus.InProgress, token))
                     throw new InvalidOperationException("The routing operation's work order is no longer in progress.");
+                var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
+                    x.Id == operation.WorkOrderId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Work order not found.");
+                var precedingOperations = await _db.WorkOrderRoutingOperations.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == wo.Id &&
+                    x.Sequence < operation.Sequence).OrderBy(x => x.Sequence).ToListAsync(token);
+                if (precedingOperations.Any(x => x.Status != "Completed"))
+                    throw new InvalidOperationException("A routing operation cannot report output before every preceding operation is completed.");
+                var expectedOutput = precedingOperations.Count == 0
+                    ? wo.QtyToProduce : precedingOperations[^1].ActualOutputQuantity;
+                if (expectedOutput <= 0m || Math.Abs(actualOutputQuantity - expectedOutput) > 0.000001m)
+                    throw new InvalidOperationException("Operation output quantity must reconcile to the released quantity or the immediately preceding operation output. Record quality loss through the controlled production disposition workflow.");
+
                 if (actualEnd.Date > operation.ScheduledEnd.Date)
                     throw new InvalidOperationException("An operation cannot complete after its scheduled end date; revise the approved routing schedule first.");
                 var plannedHours = operation.PlannedSetupHours + operation.PlannedRunHours;
@@ -278,14 +291,12 @@ namespace ApexERP.Application.Services
                     x.Id == operation.WorkCentreId && x.CompanyId == companyId && x.IsActive, token)
                     ?? throw new InvalidOperationException("The operation work centre is no longer active.");
                 operation.ActualHours = actualHours;
+                operation.ActualOutputQuantity = actualOutputQuantity;
                 operation.LabourCost = Math.Round(actualHours * centre.LabourRatePerHour, 6);
                 operation.OverheadCost = Math.Round(actualHours * centre.OverheadRatePerHour, 6);
                 operation.ActualEnd = actualEnd;
                 operation.CompletedBy = completedBy;
                 operation.Status = "Completed";
-                var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
-                    x.Id == operation.WorkOrderId && x.CompanyId == companyId, token)
-                    ?? throw new InvalidOperationException("Work order not found.");
                 var completedOperations = await _db.WorkOrderRoutingOperations.Where(x =>
                     x.CompanyId == companyId && x.WorkOrderId == wo.Id).ToListAsync(token);
                 wo.TotalLabourCost = completedOperations.Sum(x => x.LabourCost);
@@ -340,6 +351,8 @@ namespace ApexERP.Application.Services
                         if (operation.Status != "Completed" || !operation.ActualEnd.HasValue ||
                             inspectionDate.Date < operation.ActualEnd.Value.Date)
                             throw new InvalidOperationException("An in-process inspection must follow completion of the referenced routing operation.");
+                        if (inspectedQuantity > operation.ActualOutputQuantity + 0.000001m)
+                            throw new InvalidOperationException("An in-process inspection cannot exceed the physical output recorded for its routing operation.");
                         if (operation.OperatorId == inspectorId || operation.CompletedBy == inspectorId)
                             throw new InvalidOperationException("The operation operator or completer cannot independently inspect their own work.");
                     }
