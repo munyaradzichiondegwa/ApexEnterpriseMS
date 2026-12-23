@@ -557,9 +557,10 @@ namespace ApexERP.Application.Services
                     x.Status == JournalStatus.Posted && x.Source == JournalSource.AR &&
                     x.ReversalOfId == null, token))
                     throw new InvalidOperationException("The linked milestone invoice does not have a valid posted AR journal.");
-                var netCreditAmount = invoice.Total > 0m
-                    ? Math.Round(creditNote.Amount * invoice.Subtotal / invoice.Total, 6)
+                var vatCreditAmount = invoice.VatAmount > 0m && invoice.Total > 0m
+                    ? Math.Round(creditNote.Amount * invoice.VatAmount / invoice.Total, 2, MidpointRounding.ToEven)
                     : 0m;
+                var netCreditAmount = Math.Round(creditNote.Amount - vatCreditAmount, 6);
                 var alreadyCreditedOnBilling = await _db.ProjectMilestoneCredits.Where(x =>
                     x.CompanyId == companyId && x.ProjectMilestoneBillingId == billing.Id)
                     .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
