@@ -41,6 +41,12 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                 StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
                 Status = PeriodStatus.Open
             });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2027, PeriodNo = 1,
+                StartDate = new DateTime(2027, 1, 1), EndDate = new DateTime(2027, 1, 31),
+                Status = PeriodStatus.Open
+            });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = parentAssetAccountId, CompanyId = companyId, Code = "1500", Name = "Parent asset cost", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = parentAccumulatedDepreciationAccountId, CompanyId = companyId, Code = "1590", Name = "Parent accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
@@ -140,5 +146,16 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         Assert.Equal(journal.Lines.Sum(x => x.Debit), journal.Lines.Sum(x => x.Credit));
         Assert.Equal(720m, journal.Lines.Sum(x => x.Debit));
         Assert.Equal(2, await verify.FixedAssetComponentAllocations.CountAsync(x => x.BatchId == batchId));
+
+        var depreciationService = new FixedAssetService(verify,
+            new GlPostingService(verify, new AuditService(verify), new JournalControlOptions()));
+        var depreciation = await depreciationService.RunMonthlyDepreciationAsync(companyId,
+            new DateTime(2027, 1, 31));
+        Assert.Equal(3, depreciation.Count);
+        Assert.Equal(12.5m, Math.Round(depreciation.Sum(x => x.Amount), 2));
+        Assert.Contains(depreciation, x => x.FixedAssetId == parentId);
+        Assert.Contains(depreciation, x => x.FixedAssetId == componentOneId);
+        Assert.Contains(depreciation, x => x.FixedAssetId == componentTwoId);
+        Assert.All(depreciation, x => Assert.NotEqual(Guid.Empty, x.JournalEntryId));
     }
 }
