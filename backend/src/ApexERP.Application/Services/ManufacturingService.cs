@@ -131,6 +131,87 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
+        /// <summary>
+        /// Replans an uncompleted operation without releasing its existing capacity reservation
+        /// until the replacement schedule has passed the same serialized centre/day capacity checks.
+        /// This is also the controlled recovery path when an in-progress operation is forecast to overrun.
+        /// </summary>
+        public async Task<WorkOrderRoutingOperation> RescheduleOperationAsync(Guid companyId, Guid operationId,
+            DateTime scheduledStart, DateTime scheduledEnd, CancellationToken ct = default)
+        {
+            if (scheduledStart == default || scheduledEnd == default || scheduledEnd.Date < scheduledStart.Date)
+                throw new InvalidOperationException("A revised operation schedule requires valid start and end dates.");
+
+            return await _db.InTransactionAsync(async token =>
+            {
+                var operation = await _db.WorkOrderRoutingOperations.FirstOrDefaultAsync(x =>
+                    x.Id == operationId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Work-order routing operation not found.");
+                await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") +
+                    ":" + operation.WorkOrderId.ToString("N"), token);
+                await _db.Entry(operation).ReloadAsync(token);
+
+                if (operation.Status is not ("Planned" or "InProgress"))
+                    throw new InvalidOperationException("Only planned or in-progress operations may be rescheduled.");
+                var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
+                    x.Id == operation.WorkOrderId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Work order not found.");
+                if (wo.Status is not (WorkOrderStatus.Draft or WorkOrderStatus.InProgress))
+                    throw new InvalidOperationException("Only draft or in-progress work orders may be rescheduled.");
+                if (wo.ActualStart.HasValue && scheduledEnd.Date < wo.ActualStart.Value.Date)
+                    throw new InvalidOperationException("The revised operation schedule cannot end before production actually started.");
+                if (operation.ActualStart.HasValue && scheduledStart.Date > operation.ActualStart.Value.Date)
+                    throw new InvalidOperationException("The revised scheduled start cannot move after the operation's actual start.");
+
+                var earlier = await _db.WorkOrderRoutingOperations.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == wo.Id &&
+                    x.Id != operation.Id && x.Sequence < operation.Sequence).ToListAsync(token);
+                var later = await _db.WorkOrderRoutingOperations.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == wo.Id &&
+                    x.Id != operation.Id && x.Sequence > operation.Sequence).ToListAsync(token);
+                if (earlier.Any(x => x.ScheduledEnd > scheduledStart) ||
+                    later.Any(x => scheduledEnd > x.ScheduledStart))
+                    throw new InvalidOperationException("The revised schedule would overlap or reverse the approved routing sequence.");
+
+                await _db.AcquireTransactionLockAsync("manufacturing:work-centre:" +
+                    companyId.ToString("N") + ":" + operation.WorkCentreId.ToString("N"), token);
+                var centre = await _db.ManufacturingWorkCentres.FirstOrDefaultAsync(x =>
+                    x.Id == operation.WorkCentreId && x.CompanyId == companyId && x.IsActive, token)
+                    ?? throw new InvalidOperationException("The operation work centre is not active in this company.");
+
+                for (var day = scheduledStart.Date; day <= scheduledEnd.Date; day = day.AddDays(1))
+                    await _db.AcquireTransactionLockAsync("manufacturing:capacity:" + companyId.ToString("N") +
+                        ":" + operation.WorkCentreId.ToString("N") + ":" + day.ToString("yyyyMMdd"), token);
+
+                var existing = await _db.WorkOrderRoutingOperations.Where(x =>
+                    x.CompanyId == companyId && x.Id != operation.Id &&
+                    x.WorkCentreId == operation.WorkCentreId &&
+                    (x.Status == "Planned" || x.Status == "InProgress" || x.Status == "Completed") &&
+                    x.ScheduledStart.Date <= scheduledEnd.Date && x.ScheduledEnd.Date >= scheduledStart.Date)
+                    .ToListAsync(token);
+                var days = (scheduledEnd.Date - scheduledStart.Date).Days + 1;
+                var revisedHoursPerDay = (operation.PlannedSetupHours + operation.PlannedRunHours) / days;
+                for (var day = scheduledStart.Date; day <= scheduledEnd.Date; day = day.AddDays(1))
+                {
+                    var booked = existing.Where(x => x.ScheduledStart.Date <= day && x.ScheduledEnd.Date >= day)
+                        .Sum(x => (x.PlannedSetupHours + x.PlannedRunHours) /
+                            ((x.ScheduledEnd.Date - x.ScheduledStart.Date).Days + 1));
+                    if (booked + revisedHoursPerDay > centre.CapacityHoursPerDay + 0.000001m)
+                        throw new InvalidOperationException("The work centre is over capacity on " +
+                            day.ToString("yyyy-MM-dd") + "; the revised schedule was not saved.");
+                }
+
+                operation.ScheduledStart = scheduledStart;
+                operation.ScheduledEnd = scheduledEnd;
+                var route = await _db.WorkOrderRoutingOperations.Where(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == wo.Id).ToListAsync(token);
+                wo.ScheduledStart = route.Min(x => (DateTime?)x.ScheduledStart);
+                wo.ScheduledEnd = route.Max(x => (DateTime?)x.ScheduledEnd);
+                await _db.SaveChangesAsync(token);
+                return operation;
+            }, ct);
+        }
+
         public async Task<WorkOrderRoutingOperation> StartOperationAsync(Guid companyId, Guid operationId,
             Guid operatorId, DateTime actualStart, CancellationToken ct = default)
         {
