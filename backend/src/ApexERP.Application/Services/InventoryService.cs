@@ -76,6 +76,10 @@ namespace ApexERP.Application.Services
                 var balance = await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
                     x.Id == lotBalanceId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The traceability balance was not found in this company.");
+                // Use the same item-level lock as issues and transfers so stock cannot
+                // leave the warehouse while a quarantine decision is being committed.
+                await _db.AcquireTransactionLockAsync(
+                    $"inventory:item:{companyId:N}:{balance.InventoryItemId:N}", token);
                 await _db.AcquireTransactionLockAsync(
                     $"inventory:lot-quarantine:{companyId:N}:{balance.InventoryItemId:N}:{balance.Id:N}", token);
                 await _db.Entry(balance).ReloadAsync(token);
