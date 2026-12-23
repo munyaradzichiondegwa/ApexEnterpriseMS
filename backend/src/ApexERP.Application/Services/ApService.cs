@@ -236,7 +236,7 @@ namespace ApexERP.Application.Services
                 await _db.AcquireTransactionLockAsync($"ap-match:invoice:{companyId:N}:{invoiceId:N}", token);
                 if (invoice.PurchaseOrderId.HasValue)
                     await _db.AcquireTransactionLockAsync(
-                        $"ap-match:po:{companyId:N}:{invoice.PurchaseOrderId.Value:N}", token);
+                        $"purchase-order:{companyId:N}:{invoice.PurchaseOrderId.Value:N}", token);
                 await _db.Entry(invoice).ReloadAsync(token);
                 _db.Entry(invoice).Collection(x => x.Lines).IsLoaded = false;
                 await _db.Entry(invoice).Collection(x => x.Lines).LoadAsync(token);
