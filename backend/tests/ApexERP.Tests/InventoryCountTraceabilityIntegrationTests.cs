@@ -242,6 +242,10 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         Assert.Contains("Expired lot stock", expiredIssue.Message);
         history[0].Notes = "Tampered historical evidence";
         await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
+        ctx.Entry(history[0]).State = EntityState.Unchanged;
+        var referencedBalance = await ctx.InventoryLotBalances.SingleAsync(x => x.Id == dueLot.LotBalanceId);
+        ctx.InventoryLotBalances.Remove(referencedBalance);
+        await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.GetExpiryAlertsAsync(companyId, today, 366));
