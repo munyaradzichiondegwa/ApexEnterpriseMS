@@ -264,4 +264,84 @@ public sealed class ManufacturingExecutionIntegrationTests
         var varianceJournal = await verify.JournalEntries.SingleAsync(x => x.Id == varianceRecord.JournalEntryId.Value);
         Assert.Equal(JournalStatus.Posted, varianceJournal.Status);
     }
+
+    [PostgresFact]
+    public async Task Operation_rescheduling_rechecks_finite_capacity_and_updates_work_order_window_atomically()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var finishedItemId = Guid.NewGuid();
+        var bomId = Guid.NewGuid();
+        var firstWorkOrderId = Guid.NewGuid();
+        var secondWorkOrderId = Guid.NewGuid();
+        var dayOne = new DateTime(2026, 12, 21);
+        var dayTwo = new DateTime(2026, 12, 22);
+        var dayThree = new DateTime(2026, 12, 23);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Manufacturing reschedule tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Manufacturing reschedule company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = finishedItemId, CompanyId = companyId, Sku = "RESCHEDULE-FG",
+                Name = "Reschedule finished good", AssetAccountId = Guid.NewGuid(),
+                CogsAccountId = Guid.NewGuid(), ValuationMethod = ValuationMethod.AVCO,
+                IsActive = true, IsManufactured = true
+            });
+            seed.BomHeaders.Add(new BomHeader
+            {
+                Id = bomId, CompanyId = companyId, FinishedItemId = finishedItemId,
+                EffectiveDate = new DateTime(2026, 12, 1), StandardBatchQty = 1m,
+                Status = BomStatus.Active
+            });
+            seed.WorkOrders.AddRange(
+                new WorkOrder { Id = firstWorkOrderId, CompanyId = companyId, WoNo = "WO-RESCHEDULE-001", BomHeaderId = bomId, QtyToProduce = 1m, Status = WorkOrderStatus.Draft },
+                new WorkOrder { Id = secondWorkOrderId, CompanyId = companyId, WoNo = "WO-RESCHEDULE-002", BomHeaderId = bomId, QtyToProduce = 1m, Status = WorkOrderStatus.Draft });
+            await seed.SaveChangesAsync();
+        }
+
+        Guid centreId;
+        Guid firstOperationId;
+        await using (var ctx = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+            var service = new ManufacturingService(ctx, new InventoryService(ctx, gl), gl);
+            var centre = await service.CreateWorkCentreAsync(companyId, "WC-RESCHEDULE",
+                "Reschedule capacity centre", 8m, 20m, 5m, null);
+            centreId = centre.Id;
+            var first = await service.ScheduleOperationAsync(companyId, firstWorkOrderId, 1,
+                centre.Id, "First operation", 0m, 6m, dayOne, dayOne);
+            firstOperationId = first.Id;
+            await service.ScheduleOperationAsync(companyId, secondWorkOrderId, 1,
+                centre.Id, "Second operation", 0m, 6m, dayTwo, dayTwo);
+
+            var capacityError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RescheduleOperationAsync(companyId, firstOperationId, dayTwo, dayTwo));
+            Assert.Contains("over capacity", capacityError.Message);
+
+            var unchanged = await ctx.WorkOrderRoutingOperations.SingleAsync(x => x.Id == firstOperationId);
+            Assert.Equal(dayOne, unchanged.ScheduledStart);
+            Assert.Equal(dayOne, unchanged.ScheduledEnd);
+
+            var moved = await service.RescheduleOperationAsync(companyId, firstOperationId, dayThree, dayThree);
+            Assert.Equal(dayThree, moved.ScheduledStart);
+            Assert.Equal(dayThree, moved.ScheduledEnd);
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: tenantId);
+        var firstOrder = await verify.WorkOrders.SingleAsync(x => x.Id == firstWorkOrderId);
+        Assert.Equal(dayThree, firstOrder.ScheduledStart);
+        Assert.Equal(dayThree, firstOrder.ScheduledEnd);
+        var bookings = await verify.WorkOrderRoutingOperations.Where(x =>
+            x.CompanyId == companyId && x.WorkCentreId == centreId).ToListAsync();
+        Assert.Equal(2, bookings.Count);
+        Assert.All(bookings, x => Assert.Equal(6m, x.PlannedRunHours));
+    }
+
 }
