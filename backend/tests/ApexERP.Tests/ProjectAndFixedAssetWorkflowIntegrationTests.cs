@@ -986,7 +986,9 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         }
         await using var disposalCheck = db.NewContext(companyId, tenantId: tenantId);
         var disposedAsset = await disposalCheck.FixedAssets.SingleAsync(x => x.Id == assetId);
+        Assert.Equal(AssetStatus.Disposed, disposedAsset.Status);
         Assert.NotNull(disposedAsset.DisposalJournalEntryId);
+        Assert.Equal(new DateTime(2026, 12, 21), disposedAsset.DisposalDate);
         var savedDisposalJournal = await disposalCheck.JournalEntries.SingleAsync(x =>
             x.Id == disposedAsset.DisposalJournalEntryId.Value);
         Assert.Equal(JournalStatus.Posted, savedDisposalJournal.Status);
@@ -994,10 +996,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             .SingleAsync(x => x.Reference == "FA-REVAL-01" && x.Id != journal.Id);
         Assert.Equal(50m, disposal.Lines.Where(x => x.GlAccountId == assetAccountId).Sum(x => x.Credit));
         Assert.Equal(disposal.Lines.Sum(x => x.Debit), disposal.Lines.Sum(x => x.Credit));
-        var disposedAsset = await disposalCheck.FixedAssets.SingleAsync(x => x.Id == assetId);
-        Assert.Equal(AssetStatus.Disposed, disposedAsset.Status);
         Assert.Equal(disposal.Id, disposedAsset.DisposalJournalEntryId);
-        Assert.Equal(new DateTime(2026, 12, 21), disposedAsset.DisposalDate);
     }
 
     [PostgresFact]
