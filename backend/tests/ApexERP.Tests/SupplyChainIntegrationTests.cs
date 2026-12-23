@@ -945,7 +945,9 @@ public sealed class SupplyChainIntegrationTests
         Assert.Equal("Posted", postedReleasedReturn.Status);
         var afterReturn = await supplyChain.GetProcurementLifecycleReconciliationAsync(companyId, poId);
         Assert.True(afterReturn.Reconciled, string.Join("; ", afterReturn.Exceptions));
-        Assert.Equal(0.75m, afterReturn.NetReceivedQuantity);
+        Assert.Equal(75m, afterReturn.GoodsReceivedAmount);
+        Assert.Equal(75m, afterReturn.InventoryReceiptJournalAmount);
+        Assert.Equal(75m, afterReturn.PostedApInvoiceBaseAmount);
 
         // Existing supplier-payment allocations block reversal without changing the posted invoice.
         var paymentId = Guid.NewGuid();
