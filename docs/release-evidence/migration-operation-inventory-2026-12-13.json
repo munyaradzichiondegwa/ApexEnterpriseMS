@@ -2101,8 +2101,9 @@
       "migrationId": "20261223270000_ConstrainInventoryQuarantineEventBalance",
       "className": "ConstrainInventoryQuarantineEventBalance",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223270000_ConstrainInventoryQuarantineEventBalance.cs",
-      "sourceSha": "8ad369d93bece142c7c32becaa32858a61bc50d5",
+      "sourceSha": "d8c5b4cbd1fe31aac773d6ca0b4b461b4b706b9f",
       "operations": {
+        "CreateIndex": 1,
         "AddForeignKey": 1
       },
       "referencedIdentifiers": [
