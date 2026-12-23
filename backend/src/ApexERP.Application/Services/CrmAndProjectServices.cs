@@ -489,7 +489,7 @@ namespace ApexERP.Application.Services
                 var recordedBillingTotal = await _db.ProjectMilestoneBillings.Where(x =>
                     x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId)
                     .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
-                if (milestone.Status == "PartiallyBilled" &&
+                if (milestone.BilledAmount > 0m &&
                     Math.Abs(recordedBillingTotal - milestone.BilledAmount) > 0.01m)
                     throw new InvalidOperationException("Milestone billing history does not reconcile to the recorded billed amount; reconcile invoice evidence before further billing.");
                 var project = await _db.Projects.FirstOrDefaultAsync(x =>
@@ -544,6 +544,11 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId &&
                     x.InvoiceId == creditNote.ArInvoiceId, token)
                     ?? throw new InvalidOperationException("The credit note invoice is not linked to a billing record for this milestone.");
+                var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                    x.Id == milestone.ProjectId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project not found.");
+                if (!project.ClientId.HasValue || project.ClientId.Value != creditNote.CustomerId)
+                    throw new InvalidOperationException("The credit note customer does not match the project's approved customer.");
                 if (await _db.ProjectMilestoneCredits.AnyAsync(x =>
                     x.CompanyId == companyId && x.CreditNoteId == creditNoteId, token))
                     throw new InvalidOperationException("This posted credit note has already been linked to a project milestone.");
