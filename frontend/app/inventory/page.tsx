@@ -6,7 +6,7 @@ import RelatedWorkflowLink from "@/components/RelatedWorkflowLink";
 import InventoryCountsWorkspace from "./InventoryCountsWorkspace";
 import { api, extractErrorMessage } from "@/lib/api";
 
-type Item = { id: string; sku: string; name: string; unitOfMeasure: string; quantityOnHand: number; averageCost: number; valuationMethod: string; reorderLevel: number; reorderQuantity: number; isActive: boolean; isManufactured: boolean };
+type Item = { id: string; sku: string; name: string; unitOfMeasure: string; quantityOnHand: number; averageCost: number; valuationMethod: string; reorderLevel: number; reorderQuantity: number; isActive: boolean; isManufactured: boolean; requiresLotTracking?: boolean; requiresSerialTracking?: boolean; requiresExpiryTracking?: boolean };
 type Warehouse = { id: string; code: string; name: string; location?: string | null; isActive: boolean };
 type Reservation = { id: string; sku: string; name: string; unitOfMeasure: string; quantityOnHand: number; reservedQuantity: number; availableQuantity: number };
 type Account = { id: string; code: string; name: string; type: string; isActive: boolean };
@@ -31,7 +31,7 @@ export default function InventoryPage() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [itemForm, setItemForm] = useState({ sku: "", name: "", description: "", unitOfMeasure: "EA", reorderLevel: 0, reorderQuantity: 0, valuationMethod: "AVCO", assetAccountId: "", cogsAccountId: "", isManufactured: false });
+  const [itemForm, setItemForm] = useState({ sku: "", name: "", description: "", unitOfMeasure: "EA", reorderLevel: 0, reorderQuantity: 0, valuationMethod: "AVCO", assetAccountId: "", cogsAccountId: "", isManufactured: false, requiresLotTracking: false, requiresSerialTracking: false, requiresExpiryTracking: false });
   const [warehouseForm, setWarehouseForm] = useState({ code: "", name: "", location: "" });
   const [moveForm, setMoveForm] = useState({ itemId: "", warehouseId: "", quantity: 1, unitCost: 0, date: today(), reference: "" });
 
@@ -146,6 +146,12 @@ export default function InventoryPage() {
         <div><label className="label">Inventory asset account</label><select className="input" required value={itemForm.assetAccountId} onChange={e => setItemForm({...itemForm,assetAccountId:e.target.value})}><option value="">Select account</option>{accounts.filter(a=>a.type==="Asset").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
         <div><label className="label">COGS / offset account</label><select className="input" required value={itemForm.cogsAccountId} onChange={e => setItemForm({...itemForm,cogsAccountId:e.target.value})}><option value="">Select account</option>{accounts.filter(a=>a.type==="Expense").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={itemForm.isManufactured} onChange={e=>setItemForm({...itemForm,isManufactured:e.target.checked})}/> Manufactured / BOM-controlled</label>
+         <div className="border-t pt-3 space-y-2"><h3 className="text-sm font-medium">Traceability controls</h3>
+           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={itemForm.requiresLotTracking} onChange={e=>setItemForm({...itemForm,requiresLotTracking:e.target.checked})}/> Require lot / batch identity</label>
+           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={itemForm.requiresSerialTracking} onChange={e=>setItemForm({...itemForm,requiresSerialTracking:e.target.checked})}/> Require unique serial identity per unit</label>
+           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={itemForm.requiresExpiryTracking} onChange={e=>setItemForm({...itemForm,requiresExpiryTracking:e.target.checked})}/> Require expiry date on receipt, count and issue</label>
+           <p className="text-xs text-slate-500">Once enabled, receiving, warehouse transfers, physical counts and stock issues enforce the selected identity requirements.</p>
+         </div>
         <button className="btn-primary w-full" disabled={busy||!accounts.length}>{busy?"Saving…":"Create item"}</button>
       </form>
     </div>}
