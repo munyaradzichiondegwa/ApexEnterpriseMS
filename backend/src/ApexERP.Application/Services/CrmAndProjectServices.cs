@@ -484,7 +484,7 @@ namespace ApexERP.Application.Services
                 var projectId = await _db.ProjectMilestones.Where(x => x.Id == milestoneId && x.CompanyId == companyId)
                     .Select(x => (Guid?)x.ProjectId).FirstOrDefaultAsync(token)
                     ?? throw new InvalidOperationException("Project milestone not found.");
-                await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + projectId.Value.ToString("N"), token);
+                await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-milestone-bill:" + companyId.ToString("N") + ":" + milestoneId.ToString("N"), token);
                 var milestone = await _db.ProjectMilestones.FirstOrDefaultAsync(x =>
                     x.Id == milestoneId && x.CompanyId == companyId, token)
@@ -543,7 +543,7 @@ namespace ApexERP.Application.Services
                     .Select(x => (Guid?)x.ProjectId).FirstOrDefaultAsync(token)
                     ?? throw new InvalidOperationException("Project milestone not found.");
                 await _db.AcquireTransactionLockAsync("project-closeout:" +
-                    companyId.ToString("N") + ":" + projectId.Value.ToString("N"), token);
+                    companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-milestone-bill:" +
                     companyId.ToString("N") + ":" + milestoneId.ToString("N"), token);
                 var milestone = await _db.ProjectMilestones.FirstOrDefaultAsync(x =>
