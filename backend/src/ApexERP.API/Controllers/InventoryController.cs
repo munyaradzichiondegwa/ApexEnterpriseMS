@@ -443,7 +443,6 @@ namespace ApexERP.API.Controllers
                 group line by line.InventoryItemId into g
                 select new { ItemId = g.Key, Quantity = g.Sum(x => x.Quantity) }).ToListAsync(ct);
             var reservedByItem = reserved.ToDictionary(x => x.ItemId, x => x.Quantity);
-            static string Key(Guid? id) => id.HasValue ? id.Value.ToString("N") : "UNASSIGNED";
             var rows = items.Select(item =>
             {
                 var itemMovements = movements.Where(x => x.InventoryItemId == item.Id).ToList();
@@ -472,7 +471,8 @@ namespace ApexERP.API.Controllers
                 var negativeLocations = itemMovements.Where(x => x.Quantity < 0m)
                     .Select(x => new { warehouseId = x.WarehouseId, quantity = x.Quantity }).ToList();
                 var noNegativeLocations = negativeLocations.Count == 0;
-                var eligiblePhysical = item.QuantityOnHand - unavailableTraceQuantity;
+                var eligiblePhysical = !quantityReconciled || !traceabilityReconciled || !noNegativeLocations
+                    ? 0m : item.QuantityOnHand - unavailableTraceQuantity;
                 var reservationsCovered = alreadyReserved <= eligiblePhysical + 0.000001m;
                 var locationRows = warehouses.Select(w =>
                 {
@@ -483,12 +483,16 @@ namespace ApexERP.API.Controllers
                         ? itemTraces.Where(x => x.WarehouseId == w.Id && !x.IsQuarantined &&
                             (!x.ExpiryDate.HasValue || x.ExpiryDate.Value.Date < asOfDate)).Sum(x => x.QuantityOnHand)
                         : 0m;
+                    var traceQty = itemTraces.Where(x => x.WarehouseId == w.Id).Sum(x => x.QuantityOnHand);
+                    var traceLocationReconciled = !requiresTraceability ||
+                        Math.Abs(traceQty - movementQty) <= 0.000001m;
                     var value = item.ValuationMethod == ValuationMethod.FIFO
                         ? itemLayers.Where(x => x.WarehouseId == w.Id).Sum(x => x.Value)
                         : Math.Round(movementQty * item.AverageCost, 6);
                     return new
                     {
-                        w.Id, w.Code, w.Name, Quantity = movementQty,
+                        w.Id, w.Code, w.Name, Quantity = movementQty, TraceabilityQuantity = traceQty,
+                        TraceabilityReconciled = traceLocationReconciled,
                         QuarantinedQuantity = quarantineQty, ExpiredOrMissingExpiryQuantity = expiredQty,
                         EligibleQuantity = movementQty - quarantineQty - expiredQty,
                         InventoryValue = value,
