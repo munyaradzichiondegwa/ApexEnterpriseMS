@@ -13,6 +13,7 @@ type Account = { id: string; code: string; name: string; type: string; isActive:
 type Movement = { id: string; movementDate: string; movementType: string; quantity: number; unitCost: number; reference?: string | null; journalEntryId?: string | null };
 type WarehouseBalance = { id: string; code: string; name: string; quantityOnHand: number; inventoryValue: number; averageUnitCost: number };
 type AccountingSettings = { grniAccountId: string; wipAccountId: string; adjustmentGainAccountId: string; adjustmentLossAccountId: string; purchasePriceVarianceAccountId: string };
+type ExpiryAlert = { inventoryItemId: string; sku: string; itemName: string; warehouseId?: string | null; warehouseCode?: string | null; lotNumber: string; serialNumber?: string | null; expiryDate?: string | null; quantityOnHand: number; unitCost: number; daysToExpiry?: number | null; status: "Expired" | "DueSoon" | "MissingExpiry" | "Current" };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
 
@@ -23,11 +24,12 @@ export default function InventoryPage() {
   const [accounting, setAccounting] = useState<AccountingSettings>({grniAccountId:"",wipAccountId:"",adjustmentGainAccountId:"",adjustmentLossAccountId:"",purchasePriceVarianceAccountId:""});
   const [lowStock, setLowStock] = useState<Item[]>([]);
   const [reservations, setReservations] = useState<Reservation[]>([]);
+  const [expiryAlerts, setExpiryAlerts] = useState<ExpiryAlert[]>([]);
   const [selected, setSelected] = useState("");
   const [movements, setMovements] = useState<Movement[]>([]);
   const [warehouseBalances, setWarehouseBalances] = useState<WarehouseBalance[]>([]);
   const [transferForm, setTransferForm] = useState({ itemId: "", sourceWarehouseId: "", destinationWarehouseId: "", quantity: 1, transferDate: today() });
-  const [tab, setTab] = useState<"items" | "movements" | "transfers" | "warehouses" | "reorder" | "accounting" | "counts">("items");
+  const [tab, setTab] = useState<"items" | "movements" | "transfers" | "warehouses" | "reorder" | "accounting" | "counts" | "expiry">("items");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -38,8 +40,8 @@ export default function InventoryPage() {
   async function load() {
     setError(null);
     try {
-      const [i, w, l, r] = await Promise.all([api.get("/inventory/items"), api.get("/inventory/warehouses"), api.get("/inventory/items/low-stock"), api.get("/inventory/items/reservations")]);
-      setItems(i.data); setWarehouses(w.data); setLowStock(l.data); setReservations(r.data);
+      const [i, w, l, r, expiry] = await Promise.all([api.get("/inventory/items"), api.get("/inventory/warehouses"), api.get("/inventory/items/low-stock"), api.get("/inventory/items/reservations"), api.get("/inventory/items/expiry-alerts?daysAhead=90")]);
+      setItems(i.data); setWarehouses(w.data); setLowStock(l.data); setReservations(r.data); setExpiryAlerts(expiry.data.alerts || []);
       try {
         const a = await api.get("/gl/accounts");
         setAccounts(a.data.filter((x: Account) => x.isActive));
@@ -129,9 +131,22 @@ export default function InventoryPage() {
       <div className="card"><div className="text-xs text-slate-500">Reorder alerts</div><div className="text-2xl font-semibold">{lowStock.length}</div></div>
       <div className="card"><div className="text-xs text-slate-500">Indicative book value</div><div className="text-2xl font-semibold">{fmt(bookValue)}</div></div>
     </div>
-    <div className="flex flex-wrap gap-2 mb-5">{([["items","Items & balances"],["movements","Stock movements"],["transfers","Warehouse transfers"],["counts","Physical counts"],["warehouses","Warehouses"],["reorder","Reorder alerts"],["accounting","Accounting setup"]] as const).map(([k,l]) => <button key={k} className={tab === k ? "btn-primary" : "btn-secondary"} onClick={() => setTab(k)}>{l}</button>)}</div>
+    <div className="flex flex-wrap gap-2 mb-5">{([["items","Items & balances"],["movements","Stock movements"],["transfers","Warehouse transfers"],["counts","Physical counts"],["expiry","Expiry alerts"],["warehouses","Warehouses"],["reorder","Reorder alerts"],["accounting","Accounting setup"]] as const).map(([k,l]) => <button key={k} className={tab === k ? "btn-primary" : "btn-secondary"} onClick={() => setTab(k)}>{l}</button>)}</div>
 
     {tab === "counts" && <InventoryCountsWorkspace onPosted={() => { void load(); }} />}
+
+    {tab === "expiry" && <section className="card overflow-x-auto">
+      <h2 className="font-semibold mb-2">Expiry and traceability exceptions</h2>
+      <p className="text-sm text-slate-500 mb-3">Positive balances for expiry-controlled items that are expired, missing an expiry date or due to expire within the next 90 days. Expired stock remains traceable but is blocked from normal issues.</p>
+      <table className="table-base"><thead><tr><th>Status</th><th>SKU / Item</th><th>Warehouse</th><th>Lot / Serial</th><th>Expiry date</th><th>Days</th><th>Quantity</th><th>Unit cost</th></tr></thead><tbody>
+        {expiryAlerts.map((x, index) => <tr key={x.inventoryItemId + ":" + x.lotNumber + ":" + (x.serialNumber || "") + ":" + index}>
+          <td className={x.status === "Expired" || x.status === "MissingExpiry" ? "font-semibold text-red-700" : "text-amber-700"}>{x.status === "MissingExpiry" ? "Missing expiry" : x.status === "DueSoon" ? "Due soon" : x.status}</td>
+          <td><div className="font-mono text-xs">{x.sku}</div><div>{x.itemName}</div></td><td>{x.warehouseCode || "Unassigned"}</td><td>{x.lotNumber}{x.serialNumber ? " / " + x.serialNumber : ""}</td><td>{x.expiryDate ? new Date(x.expiryDate).toLocaleDateString() : "Not recorded"}</td><td className="text-right">{x.daysToExpiry ?? "—"}</td><td className="text-right">{fmt(x.quantityOnHand)}</td><td className="text-right">{fmt(x.unitCost)}</td>
+        </tr>)}
+      </tbody></table>
+      {!expiryAlerts.length && <p className="text-sm text-slate-500 py-4">No expired, missing-expiry or near-expiry balances were found for the 90-day alert horizon.</p>}
+    </section>}
+
 
     {tab === "items" && <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Item register and available stock</h2><table className="table-base"><thead><tr><th>SKU / Item</th><th>On hand</th><th>Reserved</th><th>Available</th><th>Average cost</th><th>Method</th><th>Reorder at</th><th>Class</th><th>Traceability</th></tr></thead><tbody>
