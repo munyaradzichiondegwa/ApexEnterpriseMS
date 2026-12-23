@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.API.Controllers
 {
-    public record CreateBomLineRequest(Guid ComponentItemId, decimal QtyPerUnit, string UnitOfMeasure, decimal ScrapFactor);
+    public record CreateBomLineRequest(Guid ComponentItemId, decimal QtyPerUnit, string UnitOfMeasure, decimal ScrapFactor, decimal? StandardUnitCost = null);
     public record CreateBomRequest(Guid FinishedItemId, DateTime EffectiveDate, decimal StandardBatchQty, List<CreateBomLineRequest> Lines);
     public record CreateWorkOrderRequest(Guid BomHeaderId, decimal QtyToProduce, DateTime? ScheduledStart, DateTime? ScheduledEnd, Guid? CostCentreId, Guid? ProjectId = null, Guid? WarehouseId = null, bool RequiresRouting = false);
     public record CompleteWorkOrderRequest(decimal QtyProduced, decimal LabourCost, decimal OverheadCost, DateTime Date);
@@ -51,7 +51,8 @@ namespace ApexERP.API.Controllers
             if (req.Lines == null || req.Lines.Count == 0 || req.StandardBatchQty <= 0m || req.EffectiveDate == default)
                 return BadRequest(new { error = "A BOM requires an effective date, positive standard batch quantity and at least one component line." });
             if (req.Lines.Any(l => l.ComponentItemId == Guid.Empty || l.QtyPerUnit <= 0m ||
-                string.IsNullOrWhiteSpace(l.UnitOfMeasure) || l.ScrapFactor < 0m))
+                string.IsNullOrWhiteSpace(l.UnitOfMeasure) || l.ScrapFactor < 0m ||
+                (l.StandardUnitCost.HasValue && l.StandardUnitCost.Value <= 0m)))
                 return BadRequest(new { error = "Each BOM line requires an item, positive quantity, unit of measure and non-negative scrap factor." });
             if (req.Lines.GroupBy(l => l.ComponentItemId).Any(g => g.Count() > 1))
                 return BadRequest(new { error = "A component item may appear only once in a BOM. Combine its quantities into one line." });
@@ -81,7 +82,8 @@ namespace ApexERP.API.Controllers
                     ComponentItemId = l.ComponentItemId,
                     QtyPerUnit = l.QtyPerUnit,
                     UnitOfMeasure = l.UnitOfMeasure.Trim(),
-                    ScrapFactor = l.ScrapFactor
+                    ScrapFactor = l.ScrapFactor,
+                    StandardUnitCost = l.StandardUnitCost ?? 0m
                 }).ToList()
             };
 
@@ -118,8 +120,21 @@ namespace ApexERP.API.Controllers
                     i => i.CompanyId == CompanyId && i.IsActive && itemIds.Contains(i.Id), ct);
                 if (activeCount != itemIds.Count)
                     return BadRequest(new { error = "The finished good and every component must remain active in this company." });
-                if (bom.Lines.Any(l => l.QtyPerUnit <= 0m || l.ScrapFactor < 0m))
-                    return BadRequest(new { error = "The BOM contains an invalid component quantity or scrap factor." });
+                if (bom.Lines.Any(l => l.QtyPerUnit <= 0m || l.ScrapFactor < 0m ||
+                    (l.StandardUnitCost < 0m)))
+                    return BadRequest(new { error = "The BOM contains an invalid component quantity, scrap factor or standard unit cost." });
+
+                // Freeze material standards at BOM activation. An explicitly supplied standard
+                // takes precedence; otherwise use the current inventory valuation as the roll-up basis.
+                var components = await _db.InventoryItems.Where(i =>
+                    i.CompanyId == CompanyId && itemIds.Contains(i.Id)).ToDictionaryAsync(i => i.Id, ct);
+                foreach (var line in bom.Lines)
+                {
+                    if (line.StandardUnitCost <= 0m)
+                        line.StandardUnitCost = components[line.ComponentItemId].AverageCost;
+                    if (line.StandardUnitCost <= 0m)
+                        return BadRequest(new { error = $"Component {components[line.ComponentItemId].Sku} has no positive standard cost. Supply a standard unit cost or establish its inventory valuation before activation." });
+                }
 
                 bom.Status = BomStatus.Active;
                 await _db.SaveChangesAsync(ct);
