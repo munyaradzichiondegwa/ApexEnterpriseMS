@@ -1,0 +1,208 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Controls;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace ApexERP.Tests
+{
+    public sealed class ApThreeWayMatchIntegrationTests
+    {
+        private sealed record Fixture(Guid CompanyId, Guid SupplierId, Guid VendorId,
+            Guid InventoryItemId, Guid ExpenseAccountId, Guid ApControlAccountId,
+            Guid VatAccountId, Guid WhtAccountId, Guid PurchaseOrderId,
+            Guid FirstPoLineId, Guid SecondPoLineId);
+
+        private static async Task<Fixture> SeedAsync(TestDb db, bool duplicateItemLines)
+        {
+            var companyId = Guid.NewGuid();
+            var supplierId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var itemId = Guid.NewGuid();
+            var expenseId = Guid.NewGuid();
+            var assetId = Guid.NewGuid();
+            var cogsId = Guid.NewGuid();
+            var apId = Guid.NewGuid();
+            var vatId = Guid.NewGuid();
+            var whtId = Guid.NewGuid();
+            var poId = Guid.NewGuid();
+            var firstLineId = Guid.NewGuid();
+            var secondLineId = Guid.NewGuid();
+
+            await using var ctx = db.NewContext(companyId);
+            ctx.Companies.Add(new Company
+            {
+                Id = companyId, Name = "AP Match Test Company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            ctx.Suppliers.Add(new Supplier
+            {
+                Id = supplierId, CompanyId = companyId, Code = "MATCH-SUP",
+                Name = "Match Supplier", Currency = "USD", IsActive = true,
+                WhtApplicable = false, PaymentTermsDays = 30
+            });
+            ctx.Vendors.Add(new Vendor
+            {
+                Id = vendorId, CompanyId = companyId, Code = "MATCH-VEN",
+                Name = "Match Vendor", Currency = "USD", IsApproved = true
+            });
+            ctx.GlAccounts.AddRange(
+                new GlAccount { Id = expenseId, CompanyId = companyId, Code = "6100", Name = "Expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = assetId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = cogsId, CompanyId = companyId, Code = "5100", Name = "COGS", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = apId, CompanyId = companyId, Code = "2100", Name = "AP Control", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = vatId, CompanyId = companyId, Code = "1400", Name = "VAT Input", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = whtId, CompanyId = companyId, Code = "2200", Name = "WHT Payable", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
+            ctx.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "MATCH-ITEM",
+                Name = "Matched inventory item", UnitOfMeasure = "EA",
+                AssetAccountId = assetId, CogsAccountId = cogsId,
+                IsActive = true, ValuationMethod = ValuationMethod.FIFO
+            });
+            ctx.PurchaseOrders.Add(new PurchaseOrder
+            {
+                Id = poId, CompanyId = companyId, VendorId = vendorId,
+                PoNo = "PO-MATCH-001", IssueDate = new DateTime(2026, 12, 1),
+                Status = PurchaseOrderStatus.Approved, Currency = "USD", Total = duplicateItemLines ? 60m : 20m,
+                Lines = duplicateItemLines
+                    ? new List<PurchaseOrderLine>
+                    {
+                        new() { Id = firstLineId, InventoryItemId = itemId, QuantityOrdered = 2m, QuantityReceived = 2m, UnitCost = 10m, LineTotal = 20m },
+                        new() { Id = secondLineId, InventoryItemId = itemId, QuantityOrdered = 2m, QuantityReceived = 2m, UnitCost = 20m, LineTotal = 40m }
+                    }
+                    : new List<PurchaseOrderLine>
+                    {
+                        new() { Id = firstLineId, InventoryItemId = itemId, QuantityOrdered = 2m, QuantityReceived = 2m, UnitCost = 10m, LineTotal = 20m }
+                    }
+            });
+            await ctx.SaveChangesAsync();
+            return new Fixture(companyId, supplierId, vendorId, itemId, expenseId, apId,
+                vatId, whtId, poId, firstLineId, secondLineId);
+        }
+
+        private static (ApService Ap, ApMatchService Match) Services(ApexErpDbContext ctx)
+        {
+            var audit = new AuditService(ctx);
+            var settings = new SettingsService(ctx);
+            var governance = new GovernanceService(ctx, audit, settings);
+            var match = new ApMatchService(ctx, settings, audit, governance);
+            var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+            return (new ApService(ctx, gl, match), match);
+        }
+
+        [PostgresFact]
+        public async Task AP_match_does_not_average_away_price_variances_between_duplicate_item_PO_lines_and_posting_persists_block()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: true);
+            await using var ctx = db.NewContext(f.CompanyId);
+            var (ap, match) = Services(ctx);
+
+            // The aggregate average invoice price is $15, exactly the aggregate PO average.
+            // Each invoice line is nevertheless priced against the wrong individual PO line.
+            var invoice = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                new DateTime(2026, 12, 20), "USD", 1m,
+                new[]
+                {
+                    new ApInvoiceLineRequest("First PO line", 1m, 20m, null, f.ExpenseAccountId,
+                        f.InventoryItemId, PurchaseOrderLineId: f.FirstPoLineId),
+                    new ApInvoiceLineRequest("Second PO line", 1m, 10m, null, f.ExpenseAccountId,
+                        f.InventoryItemId, PurchaseOrderLineId: f.SecondPoLineId)
+                }, purchaseOrderId: f.PurchaseOrderId);
+
+            var result = await match.EvaluateAsync(f.CompanyId, invoice);
+            Assert.Equal(MatchOutcome.Discrepancy, result.Outcome);
+            Assert.Equal(2, result.Issues.Count);
+            Assert.Contains(result.Issues, x => x.Message.Contains("20", StringComparison.Ordinal) && x.Message.Contains("10", StringComparison.Ordinal));
+            Assert.Contains(result.Issues, x => x.Message.Contains("10", StringComparison.Ordinal) && x.Message.Contains("20", StringComparison.Ordinal));
+
+            var returned = await ap.PostInvoiceAsync(f.CompanyId, invoice.Id,
+                f.ApControlAccountId, f.VatAccountId, f.WhtAccountId);
+            Assert.Equal(InvoiceStatus.Draft, returned.Status);
+            Assert.Equal("Discrepancy", returned.MatchStatus);
+            Assert.False(string.IsNullOrWhiteSpace(returned.MatchNotes));
+            Assert.Empty(await ctx.JournalEntries.Where(x => x.CompanyId == f.CompanyId).ToListAsync());
+        }
+
+        [PostgresFact]
+        public async Task AP_match_override_serializes_competing_reviewers_and_is_invalidated_when_PO_evidence_changes()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            Guid invoiceId;
+
+            await using (var ctx = db.NewContext(f.CompanyId))
+            {
+                var (ap, match) = Services(ctx);
+                var invoice = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                    new DateTime(2026, 12, 20), "USD", 1m,
+                    new[]
+                    {
+                        new ApInvoiceLineRequest("Price variance", 1m, 15m, null, f.ExpenseAccountId,
+                            f.InventoryItemId, PurchaseOrderLineId: f.FirstPoLineId)
+                    }, purchaseOrderId: f.PurchaseOrderId);
+                invoiceId = invoice.Id;
+                var result = await match.EvaluateAndStoreAsync(f.CompanyId, invoice);
+                Assert.Equal(MatchOutcome.Discrepancy, result.Outcome);
+                await ctx.SaveChangesAsync();
+            }
+
+            var approverOne = Guid.NewGuid();
+            var approverTwo = Guid.NewGuid();
+            async Task<bool> TryOverride(Guid approver)
+            {
+                await using var reviewer = db.NewContext(f.CompanyId, approver);
+                var audit = new AuditService(reviewer);
+                var settings = new SettingsService(reviewer);
+                var match = new ApMatchService(reviewer, settings, audit,
+                    new GovernanceService(reviewer, audit, settings));
+                try
+                {
+                    await match.OverrideAsync(f.CompanyId, invoiceId, approver, "Reviewed supplier quotation variance");
+                    return true;
+                }
+                catch (InvalidOperationException)
+                {
+                    return false;
+                }
+            }
+
+            var outcomes = await Task.WhenAll(TryOverride(approverOne), TryOverride(approverTwo));
+            Assert.Single(outcomes.Where(x => x));
+
+            Guid winningApprover;
+            await using (var verify = db.NewContext(f.CompanyId))
+            {
+                var invoice = await verify.ApInvoices.SingleAsync(x => x.Id == invoiceId);
+                Assert.Equal("Overridden", invoice.MatchStatus);
+                Assert.Contains(invoice.MatchOverriddenBy, new Guid?[] { approverOne, approverTwo });
+                winningApprover = invoice.MatchOverriddenBy!.Value;
+            }
+
+            // An approval is bound to the discrepancy that was reviewed. A changed PO
+            // price invalidates that approval and leaves the invoice unposted for re-review.
+            await using (var change = db.NewContext(f.CompanyId))
+            {
+                var poLine = await change.PurchaseOrderLines.SingleAsync(x => x.Id == f.FirstPoLineId);
+                poLine.UnitCost = 12m;
+                poLine.LineTotal = poLine.QuantityOrdered * poLine.UnitCost;
+                await change.SaveChangesAsync();
+            }
+
+            await using (var posting = db.NewContext(f.CompanyId))
+            {
+                var (ap, _) = Services(posting);
+                var returned = await ap.PostInvoiceAsync(f.CompanyId, invoiceId,
+                    f.ApControlAccountId, f.VatAccountId, f.WhtAccountId);
+                Assert.Equal(InvoiceStatus.Draft, returned.Status);
+                Assert.Equal("Discrepancy", returned.MatchStatus);
+                Assert.Null(returned.MatchOverriddenBy);
+                Assert.Contains("12", returned.MatchNotes);
+                Assert.Empty(await posting.JournalEntries.Where(x => x.CompanyId == f.CompanyId).ToListAsync());
+            }
+        }
+    }
+}
