@@ -196,7 +196,7 @@ namespace ApexERP.API.Controllers
                 {
                     outcome = result.Outcome.ToString(),
                     status = inv.MatchStatus,
-                    paymentAllowed = result.PaymentAllowed && inv.MatchStatus != "Discrepancy",
+                    paymentAllowed = inv.MatchStatus != "Discrepancy",
                     issues = result.Issues
                 });
             }));
