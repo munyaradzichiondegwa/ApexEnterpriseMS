@@ -5958,6 +5958,15 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.ToTable("InventoryLotQuarantineEvents");
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.InventoryLotQuarantineEvent", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.InventoryLotBalance", null)
+                        .WithMany().HasForeignKey("InventoryLotBalanceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_InventoryLotQuarantineEvents_InventoryLotBalances_InventoryLotBalanceId")
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.InventoryCount", b =>
                 {
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
