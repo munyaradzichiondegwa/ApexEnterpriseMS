@@ -14,6 +14,8 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
+        var otherCompanyId = Guid.NewGuid();
+        var otherComponentId = Guid.NewGuid();
         var parentCategoryId = Guid.NewGuid();
         var componentCategoryId = Guid.NewGuid();
         var parentAssetAccountId = Guid.NewGuid();
@@ -30,11 +32,17 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
 
         await using (var seed = db.NewContext(null))
         {
-            seed.Companies.Add(new Company
-            {
-                Id = companyId, Name = "Component allocation acceptance",
-                BaseCurrency = "USD", FunctionalCurrency = "USD"
-            });
+            seed.Companies.AddRange(
+                new Company
+                {
+                    Id = companyId, Name = "Component allocation acceptance",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                },
+                new Company
+                {
+                    Id = otherCompanyId, Name = "Other component allocation company",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
             seed.AccountingPeriods.Add(new AccountingPeriod
             {
                 CompanyId = companyId, Year = 2026, PeriodNo = 12,
@@ -83,6 +91,14 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                     AcquisitionDate = new DateTime(2024, 1, 1), AcquisitionCost = 0m,
                     CurrentNbv = 0m, DepreciationMethod = DepreciationMethod.StraightLine,
                     UsefulLifeMonths = 48, ParentAssetId = parentId, Status = AssetStatus.Active
+                },
+                new FixedAsset
+                {
+                    Id = otherComponentId, CompanyId = otherCompanyId, AssetNo = "FA-OTHER-COMP",
+                    Name = "Foreign-company component", CategoryId = componentCategoryId,
+                    AcquisitionDate = new DateTime(2024, 1, 1), AcquisitionCost = 0m,
+                    CurrentNbv = 0m, DepreciationMethod = DepreciationMethod.StraightLine,
+                    UsefulLifeMonths = 48, Status = AssetStatus.Active
                 });
             await seed.SaveChangesAsync();
         }
@@ -92,6 +108,12 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         {
             var service = new FixedAssetService(ctx,
                 new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            var crossCompanyAllocation = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PrepareComponentCostAllocationAsync(companyId, parentId,
+                    new DateTime(2026, 12, 15), "Reject foreign-company component",
+                    new[] { new AssetComponentAllocationRequest(otherComponentId, 100m) }, preparerId));
+            Assert.Contains("active component", crossCompanyAllocation.Message);
+            Assert.Equal(0, await ctx.FixedAssetComponentAllocations.CountAsync());
             batchId = await service.PrepareComponentCostAllocationAsync(companyId, parentId,
                 new DateTime(2026, 12, 15), "Allocate separately depreciated components",
                 new[]
