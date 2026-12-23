@@ -35,6 +35,12 @@ namespace ApexERP.Application.Services
             {
                 await _db.AcquireTransactionLockAsync("fixed-asset-component-allocation:" +
                     companyId.ToString("N") + ":" + parentAssetId.ToString("N"), token);
+                // Share the asset lifecycle locks with depreciation, revaluation, impairment
+                // and disposal. Stable ordering avoids deadlocks for multi-component batches.
+                foreach (var assetId in requests.Select(x => x.ComponentAssetId).Append(parentAssetId)
+                    .Distinct().OrderBy(x => x))
+                    await _db.AcquireTransactionLockAsync(
+                        $"fixed-assets:asset:{companyId:N}:{assetId:N}", token);
                 if (await _db.FixedAssetComponentAllocations.AnyAsync(x =>
                     x.CompanyId == companyId && x.ParentAssetId == parentAssetId && x.Status == "Draft", token))
                     throw new InvalidOperationException("This parent asset already has an open component allocation batch.");
@@ -139,9 +145,13 @@ namespace ApexERP.Application.Services
 
                 await _db.AcquireTransactionLockAsync("fixed-asset-component-allocation:" +
                     companyId.ToString("N") + ":" + parentAssetId.ToString("N"), token);
+                foreach (var assetId in allocations.Select(x => x.ComponentAssetId).Append(parentAssetId)
+                    .Distinct().OrderBy(x => x))
+                    await _db.AcquireTransactionLockAsync(
+                        $"fixed-assets:asset:{companyId:N}:{assetId:N}", token);
 
                 // A competing poster may have loaded the same draft batch before waiting on
-                // the parent lock. Refresh every row after acquiring the lock so a waiter cannot
+                // the parent lock. Refresh every row after acquiring the lifecycle locks so a waiter cannot
                 // post stale Draft entities a second time.
                 foreach (var allocation in allocations)
                     await _db.Entry(allocation).ReloadAsync(token);
