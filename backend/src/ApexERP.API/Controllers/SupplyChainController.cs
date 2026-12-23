@@ -12,6 +12,7 @@ namespace ApexERP.API.Controllers
     public record CreatePoRequest(Guid VendorId, DateTime IssueDate, DateTime? ExpectedDelivery, List<PoLineRequest> Lines, Guid? FundCentreId, Guid? GrantId, Guid? ProjectId = null);
     public record ReceiveGoodsRequest(DateTime ReceiptDate, Guid? WarehouseId, List<GrnLineRequest> Lines);
     public record CreateSupplierReturnRequest(DateTime ReturnDate, string Reason, List<SupplierReturnLineRequest>? Lines, bool IsFullGrnReversal = false);
+    public record CancelSupplierReturnRequest(string Reason);
 
     [Route("api/v1/supply-chain")]
     public class SupplyChainController : ApiControllerBase
@@ -335,6 +336,28 @@ namespace ApexERP.API.Controllers
                     before: new { before.Status, before.PostedBy, before.PostedAt },
                     after: new { result.Status, result.PostedBy, result.PostedAt,
                         MovementCount = result.Lines.Count(x => x.InventoryMovementId.HasValue) });
+                await _db.SaveChangesAsync(ct);
+                return Ok(result);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("supplier-returns/{id}/cancel")]
+        [HasPermission("supply-chain.write")]
+        public async Task<IActionResult> CancelSupplierReturn(Guid id,
+            [FromBody] CancelSupplierReturnRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var before = await _db.SupplierReturns.FirstOrDefaultAsync(x =>
+                    x.Id == id && x.CompanyId == CompanyId, ct);
+                if (before == null) return NotFound();
+                var result = await _sc.CancelSupplierReturnAsync(CompanyId, id,
+                    request.Reason, UserId, ct);
+                _audit.Record(CompanyId, UserId, "SupplierReturn.Cancelled", "Procurement",
+                    nameof(SupplierReturn), result.Id,
+                    before: new { before.Status, before.CancelledBy, before.CancelledAt },
+                    after: new { result.Status, result.CancelledBy, result.CancelledAt, result.CancellationReason });
                 await _db.SaveChangesAsync(ct);
                 return Ok(result);
             }
