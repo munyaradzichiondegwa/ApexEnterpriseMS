@@ -549,10 +549,11 @@ namespace ApexERP.Application.Services
                 else if (gainLoss < 0m)
                     glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, -gainLoss, 0, functionalCurrency, 1m, asset.CostCentreId, "Loss on disposal"));
 
-                await _gl.PostAsync(companyId, disposalDate, JournalSource.Assets,
+                var disposalJournal = await _gl.PostAsync(companyId, disposalDate, JournalSource.Assets,
                     $"Disposal of {asset.AssetNo}", asset.AssetNo, glLines, token);
 
                 asset.Status = AssetStatus.Disposed;
+                asset.DisposalJournalEntryId = disposalJournal.Id;
                 asset.DisposalDate = disposalDate;
                 asset.DisposalProceeds = proceeds;
                 asset.CurrentNbv = 0m;
