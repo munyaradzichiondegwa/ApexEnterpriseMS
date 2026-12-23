@@ -11,6 +11,7 @@ type MilestoneCredit = { id: string; projectMilestoneId: string; creditNoteId: s
 type CostJournal = { id: string; sourceType: string; sourceId: string; costDate: string; amount: number; status: string; journalEntryId?: string | null; reversalJournalEntryId?: string | null };
 type Closeout = { id: string; status: string; openTaskCount: number; unapprovedTimesheetCount: number; openResourcePlanCount: number; unbilledMilestoneCount: number; unreconciledCostCount: number; totalActualCost: number; totalBilled: number };
 const fmt = (value:number) => Number(value || 0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const today = () => { const d = new Date(); const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return local.toISOString().slice(0,10); };
 
 export default function ProjectDeliveryWorkspace({ projectId }: { projectId: string }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
