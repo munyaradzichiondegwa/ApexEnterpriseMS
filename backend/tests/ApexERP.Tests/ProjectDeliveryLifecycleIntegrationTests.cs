@@ -599,6 +599,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         var arId = Guid.NewGuid();
         var vatControlId = Guid.NewGuid();
         var vatOutputId = Guid.NewGuid();
+        var taxCodeId = Guid.NewGuid();
         var preparer = Guid.NewGuid();
         var approver = Guid.NewGuid();
         var biller = Guid.NewGuid();
@@ -633,6 +634,12 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 new GlAccount { Id = arId, CompanyId = companyId, Code = "1200", Name = "Trade receivables", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = vatControlId, CompanyId = companyId, Code = "2150", Name = "VAT control", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = vatOutputId, CompanyId = companyId, Code = "2160", Name = "VAT output", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.TaxCodes.Add(new TaxCode
+            {
+                Id = taxCodeId, CompanyId = companyId, Code = "VAT7", Name = "VAT 7%",
+                Rate = 0.07m, Type = TaxType.VAT, IsActive = true,
+                EffectiveFrom = new DateTime(2026, 1, 1)
+            });
             seed.Projects.Add(new Project
             {
                 Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-MILESTONE",
@@ -651,7 +658,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             var service = new ProjectService(ctx, gl, ar);
             var milestone = await service.CreateMilestoneAsync(companyId, projectId,
                 "Design and mobilisation", null, new DateTime(2026, 12, 15), 100m, "USD", 1m,
-                revenueId, arId, vatControlId, vatOutputId, null, preparer);
+                revenueId, arId, vatControlId, vatOutputId, taxCodeId, preparer);
             milestoneId = milestone.Id;
             await service.ApproveMilestoneAsync(companyId, milestoneId, approver);
 
@@ -677,9 +684,9 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                     new GlLineRequest(arId, 0m, 10.7m, "USD", 1m, null, "Receivable credit")
                 }, CancellationToken.None, Guid.NewGuid());
             var invoice = await ctx.ArInvoices.SingleAsync(x => x.Id == firstInvoiceId);
-            invoice.VatAmount = 0.735m;
-            invoice.Total = 11.235m;
-            invoice.Outstanding = 11.235m - 10.7m;
+            Assert.Equal(0.735m, invoice.VatAmount);
+            Assert.Equal(11.235m, invoice.Total);
+            invoice.Outstanding = invoice.Total - 10.7m;
             ctx.ArCreditNotes.Add(new ArCreditNote
             {
                 Id = creditNoteId, CompanyId = companyId, CreditNoteNo = "CN-MILESTONE-001",
