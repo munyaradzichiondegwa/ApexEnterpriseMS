@@ -271,6 +271,9 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The routing operation's work order is no longer in progress.");
                 if (actualEnd.Date > operation.ScheduledEnd.Date)
                     throw new InvalidOperationException("An operation cannot complete after its scheduled end date; revise the approved routing schedule first.");
+                var plannedHours = operation.PlannedSetupHours + operation.PlannedRunHours;
+                if (actualHours > plannedHours + 0.000001m)
+                    throw new InvalidOperationException("Actual operation hours exceed the approved capacity reservation; reschedule the in-progress operation before recording completion.");
                 var centre = await _db.ManufacturingWorkCentres.FirstOrDefaultAsync(x =>
                     x.Id == operation.WorkCentreId && x.CompanyId == companyId && x.IsActive, token)
                     ?? throw new InvalidOperationException("The operation work centre is no longer active.");
