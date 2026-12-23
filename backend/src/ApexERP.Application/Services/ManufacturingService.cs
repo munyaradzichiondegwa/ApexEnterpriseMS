@@ -318,6 +318,17 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Inspection quantity or date falls outside the released work order.");
                 if (type == "InProcess" && !operationId.HasValue)
                     throw new InvalidOperationException("An in-process inspection must identify the completed routing operation being inspected.");
+                // The current execution model records one controlled inspection disposition per
+                // operation and one final batch inspection. Repeated records would otherwise
+                // allow the same physical units to be counted as accepted/rejected more than once.
+                if (type == "InProcess" && await _db.ManufacturingInspections.AnyAsync(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
+                    x.OperationId == operationId && x.InspectionType == "InProcess", token))
+                    throw new InvalidOperationException("This routing operation already has an in-process inspection. Resolve its recorded rework disposition before proceeding; duplicate inspection rounds are not supported.");
+                if (type == "Final" && await _db.ManufacturingInspections.AnyAsync(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
+                    x.InspectionType == "Final", token))
+                    throw new InvalidOperationException("This work order already has a final batch inspection. A second final inspection requires a controlled inspection reversal workflow.");
                 if (operationId.HasValue)
                 {
                     var operation = await _db.WorkOrderRoutingOperations.FirstOrDefaultAsync(x =>
