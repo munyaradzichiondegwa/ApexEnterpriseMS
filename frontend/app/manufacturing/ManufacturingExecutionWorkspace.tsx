@@ -5,7 +5,7 @@ import { api, extractErrorMessage } from "@/lib/api";
 
 type WorkOrder = { id: string; woNo: string; status: string; qtyToProduce: number; qtyProduced: number };
 type WorkCentre = { id: string; code: string; name: string; capacityHoursPerDay: number; labourRatePerHour: number; overheadRatePerHour: number; isActive: boolean };
-type Operation = { id: string; sequence: number; workCentreId: string; operationName: string; plannedSetupHours: number; plannedRunHours: number; actualHours: number; scheduledStart: string; scheduledEnd: string; actualStart?: string | null; actualEnd?: string | null; status: string; labourCost: number; overheadCost: number };
+type Operation = { id: string; sequence: number; workCentreId: string; operationName: string; plannedSetupHours: number; plannedRunHours: number; actualHours: number; actualOutputQuantity: number; scheduledStart: string; scheduledEnd: string; actualStart?: string | null; actualEnd?: string | null; status: string; labourCost: number; overheadCost: number };
 type Inspection = { id: string; inspectionType: string; inspectedQuantity: number; acceptedQuantity: number; rejectedQuantity: number; reworkQuantity: number; inspectionDate: string; result: string; evidenceReference?: string | null };
 type Scrap = { id: string; quantity: number; scrapCost: number; reasonCode: string; status: string };
 type Rework = { id: string; operationId: string; quantity: number; reworkCost: number; reason: string; status: string };
@@ -22,6 +22,7 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
   const [workCentres, setWorkCentres] = useState<WorkCentre[]>([]);
   const [operations, setOperations] = useState<Operation[]>([]);
   const [actualHoursByOperation, setActualHoursByOperation] = useState<Record<string, number>>({});
+  const [actualOutputByOperation, setActualOutputByOperation] = useState<Record<string, number>>({});
   const [rescheduleDates, setRescheduleDates] = useState<Record<string, { start: string; end: string }>>({});
   const [inspections, setInspections] = useState<Inspection[]>([]);
   const [scrapRecords, setScrapRecords] = useState<Scrap[]>([]);
@@ -60,6 +61,9 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
       }])));
       setActualHoursByOperation(Object.fromEntries((routeResponse.data as Operation[]).map(x =>
         [x.id, x.actualHours > 0 ? x.actualHours : x.plannedSetupHours + x.plannedRunHours])));
+      const releasedQuantity = orders.find(x => x.id === orderId)?.qtyToProduce ?? 0;
+      setActualOutputByOperation(Object.fromEntries((routeResponse.data as Operation[]).map(x =>
+        [x.id, x.actualOutputQuantity > 0 ? x.actualOutputQuantity : releasedQuantity])));
       setInspections(inspectionResponse.data as Inspection[]);
       setScrapRecords(scrapResponse.data as Scrap[]);
       setReworkRecords(reworkResponse.data as Rework[]);
@@ -217,7 +221,7 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
               <button type="button" className="btn-secondary text-xs col-span-2" disabled={busy} onClick={() => void rescheduleOperation(x.id)}>Recheck capacity and reschedule</button>
             </div>}
             {x.status === "Planned" && <button type="button" className="btn-secondary text-xs mt-2" disabled={busy} onClick={() => void run(() => api.post("/manufacturing/routing-operations/" + x.id + "/start", { actualStart: today() }), "Operation started.")}>Start operation</button>}
-            {x.status === "InProgress" && <div className="flex items-end gap-2 mt-2"><div className="w-28"><label className="label">Actual hours</label><input className="input text-xs" type="number" min="0.01" step="0.01" value={actualHoursByOperation[x.id] ?? x.plannedSetupHours + x.plannedRunHours} onChange={e => setActualHoursByOperation(v => ({ ...v, [x.id]: Number(e.target.value) }))} /></div><button type="button" className="btn-secondary text-xs" disabled={busy} onClick={() => void run(() => api.post("/manufacturing/routing-operations/" + x.id + "/complete", { actualHours: actualHoursByOperation[x.id] ?? x.plannedSetupHours + x.plannedRunHours, actualEnd: today() }), "Operation completed and conversion costs accumulated.")}>Complete operation</button></div>}
+            {x.status === "InProgress" && <div className="flex flex-wrap items-end gap-2 mt-2"><div className="w-28"><label className="label">Actual hours</label><input className="input text-xs" type="number" min="0.01" step="0.01" value={actualHoursByOperation[x.id] ?? x.plannedSetupHours + x.plannedRunHours} onChange={e => setActualHoursByOperation(v => ({ ...v, [x.id]: Number(e.target.value) }))} /></div><div className="w-32"><label className="label">Output quantity</label><input className="input text-xs" type="number" min="0.000001" step="0.000001" value={actualOutputByOperation[x.id] ?? orders.find(o=>o.id===selectedOrderId)?.qtyToProduce ?? 0} onChange={e => setActualOutputByOperation(v => ({ ...v, [x.id]: Number(e.target.value) }))} /></div><button type="button" className="btn-secondary text-xs" disabled={busy} onClick={() => void run(() => api.post("/manufacturing/routing-operations/" + x.id + "/complete", { actualHours: actualHoursByOperation[x.id] ?? x.plannedSetupHours + x.plannedRunHours, actualOutputQuantity: actualOutputByOperation[x.id] ?? orders.find(o=>o.id===selectedOrderId)?.qtyToProduce ?? 0, actualEnd: today() }), "Operation completed with measured physical output and conversion costs.")}>Complete operation</button></div>}
           </div>)}
           {!operations.length && <p className="text-xs text-slate-500">No routing operations scheduled for this work order.</p>}
         </div>
