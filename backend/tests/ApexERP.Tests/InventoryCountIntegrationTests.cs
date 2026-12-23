@@ -362,12 +362,21 @@ public sealed class InventoryCountIntegrationTests
                 service.IssueAsync(companyId, expiredItem.Id, null, 1m, date,
                     MovementType.ProductionIssue, "EXPIRED-PRODUCTION-ISSUE",
                     lotNumber: "LOT-EXPIRED"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.IssueAsync(companyId, expiredItem.Id, null, 1m, date,
+                    MovementType.Adjustment, "EXPIRED-GENERAL-ADJUSTMENT",
+                    lotNumber: "LOT-EXPIRED"));
+            await service.IssueAsync(companyId, expiredItem.Id, null, 1m, date,
+                MovementType.Adjustment, "EXPIRY-WRITEOFF:damaged stock",
+                lotNumber: "LOT-EXPIRED");
         }
 
         await using var verify = db.NewContext(companyId);
         Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
         Assert.Equal(0m, (await verify.InventoryLotBalances.SingleAsync(x => x.InventoryItemId == itemId)).QuantityOnHand);
-        Assert.Equal(3, await verify.InventoryMovements.CountAsync());
+        Assert.Equal(2m, (await verify.InventoryItems.SingleAsync(x => x.Sku == "EXPIRED-LOT-01")).QuantityOnHand);
+        Assert.Equal(2m, (await verify.InventoryLotBalances.SingleAsync(x => x.InventoryItemId != itemId)).QuantityOnHand);
+        Assert.Equal(4, await verify.InventoryMovements.CountAsync());
         Assert.Single(await verify.InventoryCostLayers.Where(x => x.InventoryItemId == itemId).ToListAsync());
     }
 
