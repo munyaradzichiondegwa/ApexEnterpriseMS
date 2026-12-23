@@ -5,8 +5,9 @@ import { api, extractErrorMessage } from "@/lib/api";
 
 type Account = { id: string; code: string; name: string; type: string; isActive: boolean };
 type ResourcePlan = { id: string; resourceType: string; resourceName: string; plannedQuantity: number; plannedUnitCost: number; actualQuantity: number; actualCost: number; status: string };
-type Milestone = { id: string; milestoneNumber: string; name: string; dueDate: string; amount: number; billedAmount: number; currency: string; status: string; invoiceId?: string | null };
+type Milestone = { id: string; milestoneNumber: string; name: string; dueDate: string; amount: number; billedAmount: number; creditedAmount: number; currency: string; status: string; invoiceId?: string | null };
 type MilestoneBilling = { id: string; projectMilestoneId: string; invoiceId: string; amount: number; billedBy: string; billedAt: string };
+type MilestoneCredit = { id: string; projectMilestoneId: string; creditNoteId: string; invoiceId: string; amount: number; linkedAt: string };
 type CostJournal = { id: string; sourceType: string; sourceId: string; costDate: string; amount: number; status: string; journalEntryId?: string | null };
 type Closeout = { id: string; status: string; openTaskCount: number; unapprovedTimesheetCount: number; openResourcePlanCount: number; unbilledMilestoneCount: number; unreconciledCostCount: number; totalActualCost: number; totalBilled: number };
 const fmt = (value:number) => Number(value || 0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -16,6 +17,8 @@ export default function ProjectDeliveryWorkspace({ projectId }: { projectId: str
   const [plans, setPlans] = useState<ResourcePlan[]>([]);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
   const [milestoneBillings, setMilestoneBillings] = useState<MilestoneBilling[]>([]);
+  const [milestoneCredits, setMilestoneCredits] = useState<MilestoneCredit[]>([]);
+  const [creditNoteIds, setCreditNoteIds] = useState<Record<string,string>>({});
   const [billingAmounts, setBillingAmounts] = useState<Record<string,string>>({});
   const [journals, setJournals] = useState<CostJournal[]>([]);
   const [closeouts, setCloseouts] = useState<Closeout[]>([]);
@@ -26,12 +29,13 @@ export default function ProjectDeliveryWorkspace({ projectId }: { projectId: str
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   async function load() {
-    const [a,p,m,mb,j,c] = await Promise.all([
+    const [a,p,m,mb,mc,j,c] = await Promise.all([
       api.get("/gl/accounts"), api.get("/projects/"+projectId+"/resource-plans"),
       api.get("/projects/"+projectId+"/milestones"), api.get("/projects/"+projectId+"/milestone-billings"),
-      api.get("/projects/"+projectId+"/cost-journals"), api.get("/projects/"+projectId+"/closeouts")
+      api.get("/projects/"+projectId+"/milestone-credits"), api.get("/projects/"+projectId+"/cost-journals"),
+      api.get("/projects/"+projectId+"/closeouts")
     ]);
-    setAccounts(a.data.filter((x:Account)=>x.isActive)); setPlans(p.data); setMilestones(m.data); setMilestoneBillings(mb.data); setJournals(j.data); setCloseouts(c.data);
+    setAccounts(a.data.filter((x:Account)=>x.isActive)); setPlans(p.data); setMilestones(m.data); setMilestoneBillings(mb.data); setMilestoneCredits(mc.data); setJournals(j.data); setCloseouts(c.data);
   }
   useEffect(()=>{void load().catch(e=>setError(extractErrorMessage(e)));},[projectId]);
   async function run(action:()=>Promise<void>,success:string){
@@ -81,6 +85,14 @@ export default function ProjectDeliveryWorkspace({ projectId }: { projectId: str
       await api.post("/projects/milestones/"+id+"/bill"+query,{});
       setBillingAmounts(v=>({...v,[id]:""}));
     },"Milestone billing posted to accounts receivable; remaining value and invoice history refreshed.");
+  }
+  async function linkMilestoneCredit(id:string){
+    const creditNoteId=(creditNoteIds[id]||"").trim();
+    if(!creditNoteId){setError("Enter the posted AR credit note ID to link.");return;}
+    await run(async()=>{
+      await api.post("/projects/milestones/"+id+"/credit-notes",{creditNoteId});
+      setCreditNoteIds(v=>({...v,[id]:""}));
+    },"Posted AR credit note linked to the milestone; net billed value and remaining balance recalculated.");
   }
   async function createCost(e:React.FormEvent){
     e.preventDefault();
@@ -133,19 +145,21 @@ export default function ProjectDeliveryWorkspace({ projectId }: { projectId: str
           <button className="btn-primary col-span-2" disabled={busy}>Prepare milestone</button>
         </form>
         <div className="space-y-2">{milestones.map(m=>{
-           const remaining=Math.max(0,Number(m.amount)-Number(m.billedAmount||0));
+           const remaining=Math.max(0,Number(m.amount)-(Number(m.billedAmount||0)-Number(m.creditedAmount||0)));
            const billings=milestoneBillings.filter(x=>x.projectMilestoneId===m.id);
            const requested=Number(billingAmounts[m.id]||0);
            return <div key={m.id} className="rounded border p-3 text-sm space-y-2">
              <div className="flex flex-wrap justify-between gap-2"><span><strong>{m.milestoneNumber}</strong> · {m.name} · {m.currency} {fmt(m.amount)} · {m.status}</span>
-               <span className="text-xs text-slate-500">Billed {fmt(m.billedAmount||0)} · remaining {fmt(remaining)}</span></div>
+               <span className="text-xs text-slate-500">Gross billed {fmt(m.billedAmount||0)} · credited {fmt(m.creditedAmount||0)} · net billed {fmt((m.billedAmount||0)-(m.creditedAmount||0))} · remaining {fmt(remaining)}</span></div>
              <div className="flex flex-wrap items-end gap-2">{m.status==="Draft"&&<button className="btn-secondary text-xs" disabled={busy} onClick={()=>void milestoneAction(m.id,"approve")}>Approve</button>}
                {(m.status==="Approved"||m.status==="PartiallyBilled")&&remaining>0&&<>
                  <div><label className="label">Invoice amount (blank = remaining)</label><input className="input w-40" type="number" min="0.01" max={remaining} step="0.01" value={billingAmounts[m.id]||""} onChange={e=>setBillingAmounts(v=>({...v,[m.id]:e.target.value}))}/></div>
                  <button className="btn-secondary text-xs" disabled={busy || (requested>0&&requested>remaining)} onClick={()=>void billMilestone(m.id)}>Bill amount</button>
                </>}
              </div>
+             {(m.status==="Billed"||m.status==="PartiallyBilled")&&<div className="border-t pt-2 flex flex-wrap items-end gap-2"><div><label className="label">Posted AR credit note ID</label><input className="input w-80" value={creditNoteIds[m.id]||""} onChange={e=>setCreditNoteIds(v=>({...v,[m.id]:e.target.value}))} placeholder="Credit note record ID"/></div><button className="btn-secondary text-xs" disabled={busy || !(creditNoteIds[m.id]||"").trim()} onClick={()=>void linkMilestoneCredit(m.id)}>Link posted credit note</button></div>}
              {billings.length>0&&<div className="border-t pt-2 space-y-1"><div className="text-xs font-medium">Invoice history</div>{billings.map(x=><div key={x.id} className="text-xs text-slate-500 flex flex-wrap justify-between"><span>{new Date(x.billedAt).toLocaleDateString()} · Invoice {x.invoiceId}</span><span>{m.currency} {fmt(x.amount)}</span></div>)}</div>}
+             {milestoneCredits.filter(x=>x.projectMilestoneId===m.id).length>0&&<div className="border-t pt-2 space-y-1"><div className="text-xs font-medium">Credit-note history</div>{milestoneCredits.filter(x=>x.projectMilestoneId===m.id).map(x=><div key={x.id} className="text-xs text-slate-500 flex flex-wrap justify-between"><span>{new Date(x.linkedAt).toLocaleDateString()} · Credit note {x.creditNoteId}</span><span>{m.currency} {fmt(x.amount)}</span></div>)}</div>}
            </div>;
          })}</div>
       </section>
