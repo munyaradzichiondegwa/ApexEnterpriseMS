@@ -515,9 +515,20 @@ namespace ApexERP.Application.Services
             return await _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireTransactionLockAsync("project-cost-source:" + companyId.ToString("N") + ":" + normalizedSource + ":" + sourceId.ToString("N"), token);
-                if (await _db.ProjectCostJournals.AnyAsync(x => x.CompanyId == companyId &&
-                    x.SourceType == normalizedSource && x.SourceId == sourceId, token))
-                    throw new InvalidOperationException("This source already has a project-cost journal record; duplicate allocation is blocked. Correct it through a controlled reversal before preparing a replacement.");
+                var priorSourceJournals = await _db.ProjectCostJournals.Where(x =>
+                    x.CompanyId == companyId && x.SourceType == normalizedSource && x.SourceId == sourceId)
+                    .ToListAsync(token);
+                foreach (var prior in priorSourceJournals)
+                {
+                    if (prior.Status != "Reversed" || !prior.JournalEntryId.HasValue ||
+                        !prior.ReversalJournalEntryId.HasValue ||
+                        !await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                            x.Id == prior.JournalEntryId.Value && x.Status == JournalStatus.Reversed, token) ||
+                        !await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                            x.Id == prior.ReversalJournalEntryId.Value && x.Status == JournalStatus.Posted &&
+                            x.ReversalOfId == prior.JournalEntryId.Value, token))
+                        throw new InvalidOperationException("This source already has an active or unreconciled project-cost journal; a replacement is allowed only after the original journal has been reversed and its reversal evidence is posted.");
+                }
                 var project = await _db.Projects.FirstOrDefaultAsync(x => x.Id == projectId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project not found in this company.");
                 if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
@@ -718,6 +729,40 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
+        public async Task<ProjectCostJournal> ReverseProjectCostJournalAsync(Guid companyId,
+            Guid costJournalId, DateTime reversalDate, string reason, Guid reversedBy,
+            CancellationToken ct = default)
+        {
+            if (_gl == null) throw new InvalidOperationException("The general-ledger posting service is unavailable.");
+            if (reversalDate == default || string.IsNullOrWhiteSpace(reason) || reversedBy == Guid.Empty)
+                throw new InvalidOperationException("A reversal date, reason and authenticated reversing user are required.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                var record = await _db.ProjectCostJournals.FirstOrDefaultAsync(x =>
+                    x.Id == costJournalId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project cost journal not found.");
+                await _db.AcquireTransactionLockAsync("project-cost-source:" + companyId.ToString("N") + ":" +
+                    record.SourceType + ":" + record.SourceId.ToString("N"), token);
+                await _db.Entry(record).ReloadAsync(token);
+                if (record.Status != "Posted" || !record.JournalEntryId.HasValue ||
+                    record.PreparedBy == reversedBy || record.PostedBy == reversedBy)
+                    throw new InvalidOperationException("Only a posted project cost journal may be reversed by a user independent of its preparer and poster.");
+                if (record.ReversalJournalEntryId.HasValue)
+                    throw new InvalidOperationException("This project cost journal already has recorded reversal evidence.");
+                var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                    x.Id == record.ProjectId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project not found in this company.");
+                if (project.Status == ProjectStatus.Completed)
+                    throw new InvalidOperationException("A project cost journal cannot be reversed after project closeout.");
+                var reversal = await _gl.ReverseAsync(companyId, record.JournalEntryId.Value,
+                    reversalDate, reason.Trim(), token, reversedBy);
+                record.Status = "Reversed";
+                record.ReversalJournalEntryId = reversal.Id;
+                await _db.SaveChangesAsync(token);
+                return record;
+            }, ct);
+        }
+
         public async Task<ProjectCloseout> PrepareProjectCloseoutAsync(Guid companyId, Guid projectId,
             Guid preparedBy, string? notes = null, CancellationToken ct = default)
         {
@@ -840,7 +885,7 @@ namespace ApexERP.Application.Services
                 .Select(x => x.Id).ToListAsync(ct);
             var projectCostJournals = await _db.ProjectCostJournals.Where(x =>
                 x.CompanyId == companyId && x.ProjectId == projectId)
-                .Select(x => new { x.Id, x.Status, x.JournalEntryId, x.SourceType, x.SourceId, x.Amount })
+                .Select(x => new { x.Id, x.Status, x.JournalEntryId, x.ReversalJournalEntryId, x.SourceType, x.SourceId, x.Amount })
                 .ToListAsync(ct);
             var linkedJournalIds = projectCostJournals.Where(x => x.JournalEntryId.HasValue)
                 .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
@@ -852,9 +897,23 @@ namespace ApexERP.Application.Services
                         reversal.CompanyId == x.CompanyId && reversal.ReversalOfId == x.Id &&
                         reversal.Status == JournalStatus.Posted))
                     .Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+            var reversalIds = projectCostJournals.Where(x => x.ReversalJournalEntryId.HasValue)
+                .Select(x => x.ReversalJournalEntryId!.Value).Distinct().ToList();
+            var verifiedReversalIds = reversalIds.Count == 0
+                ? new HashSet<Guid>()
+                : (await _db.JournalEntries.Where(x => x.CompanyId == companyId &&
+                    reversalIds.Contains(x.Id) && x.Status == JournalStatus.Posted &&
+                    x.ReversalOfId.HasValue)
+                    .Select(x => new { x.Id, x.ReversalOfId }).ToListAsync(ct))
+                    .Where(x => projectCostJournals.Any(p => p.Status == "Reversed" &&
+                        p.JournalEntryId == x.ReversalOfId && p.ReversalJournalEntryId == x.Id))
+                    .Select(x => x.Id).ToHashSet();
             var unreconciledCostJournals = projectCostJournals
-                .Where(x => x.Status != "Posted" || !x.JournalEntryId.HasValue ||
-                    !verifiedPostedJournalIds.Contains(x.JournalEntryId.Value))
+                .Where(x => x.Status == "Reversed"
+                    ? !x.JournalEntryId.HasValue || !x.ReversalJournalEntryId.HasValue ||
+                      !verifiedReversalIds.Contains(x.ReversalJournalEntryId.Value)
+                    : x.Status != "Posted" || !x.JournalEntryId.HasValue ||
+                      !verifiedPostedJournalIds.Contains(x.JournalEntryId.Value))
                 .Select(x => x.Id).ToList();
             var postedSources = projectCostJournals
                 .Where(x => x.Status == "Posted" && x.JournalEntryId.HasValue &&
