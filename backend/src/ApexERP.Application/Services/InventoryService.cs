@@ -243,14 +243,22 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException($"Insufficient stock in the selected warehouse or unassigned location for {item.Sku}: available {availableInSelectedLocation}, requested {quantity}.");
 
                 var traceBalances = new List<InventoryLotBalance>();
-                if (item.RequiresLotTracking && string.IsNullOrWhiteSpace(lotNumber))
+                var isExplicitExpiryWriteOff = type == MovementType.Adjustment &&
+                    reference?.StartsWith("EXPIRY-WRITEOFF:", StringComparison.OrdinalIgnoreCase) == true;
+                // Expiry-controlled lots default to FEFO when the caller has not pinned a lot.
+                // Serial-controlled stock and supplier returns still require exact identities.
+                var autoSelectFefo = item.RequiresExpiryTracking && !item.RequiresSerialTracking &&
+                    string.IsNullOrWhiteSpace(lotNumber) && string.IsNullOrWhiteSpace(serialNumber) &&
+                    !traceBalanceId.HasValue && type != MovementType.SupplierReturn && !isExplicitExpiryWriteOff;
+                if (item.RequiresLotTracking && string.IsNullOrWhiteSpace(lotNumber) && !autoSelectFefo)
                     throw new InvalidOperationException("This inventory item requires a lot number on every issue.");
                 if (item.RequiresSerialTracking && (string.IsNullOrWhiteSpace(serialNumber) || quantity != 1m))
                     throw new InvalidOperationException("This inventory item requires one exact serial number per issued unit.");
                 if (item.RequiresExpiryTracking && string.IsNullOrWhiteSpace(lotNumber) &&
-                    string.IsNullOrWhiteSpace(serialNumber) && !traceBalanceId.HasValue)
+                    string.IsNullOrWhiteSpace(serialNumber) && !traceBalanceId.HasValue && !autoSelectFefo)
                     throw new InvalidOperationException("Expiry-tracked inventory issues must identify the exact lot or serial balance.");
-                if (!string.IsNullOrWhiteSpace(lotNumber) || !string.IsNullOrWhiteSpace(serialNumber) || traceBalanceId.HasValue)
+                if (autoSelectFefo || !string.IsNullOrWhiteSpace(lotNumber) ||
+                    !string.IsNullOrWhiteSpace(serialNumber) || traceBalanceId.HasValue)
                 {
                     var traceQuery = _db.InventoryLotBalances.Where(x => x.CompanyId == companyId &&
                         x.InventoryItemId == itemId && x.WarehouseId == warehouseId && x.QuantityOnHand > 0m);
@@ -262,19 +270,30 @@ namespace ApexERP.Application.Services
                         traceQuery = traceQuery.Where(x => x.SourceMovementId == sourceMovementId.Value);
                     if (traceBalanceId.HasValue)
                         traceQuery = traceQuery.Where(x => x.Id == traceBalanceId.Value);
-                    traceBalances = await traceQuery.OrderBy(x => x.ExpiryDate).ThenBy(x => x.CreatedAt).ToListAsync(token);
-                    // Expired traceable stock may be returned to the supplier or written off through
-                    // an adjustment, but it must never enter saleable goods or production WIP.
-                    var containsExpiredStock = traceBalances.Any(x =>
-                        x.ExpiryDate.HasValue && x.ExpiryDate.Value.Date < date.Date);
-                    var isExplicitExpiryWriteOff = type == MovementType.Adjustment &&
-                        reference?.StartsWith("EXPIRY-WRITEOFF:", StringComparison.OrdinalIgnoreCase) == true;
-                    if (containsExpiredStock && type != MovementType.SupplierReturn && !isExplicitExpiryWriteOff)
-                        throw new InvalidOperationException("Expired lot stock may only be returned to its supplier or removed through an explicitly referenced expiry write-off; it cannot be issued for sale, production or general adjustment.");
+                    traceBalances = await traceQuery.OrderBy(x => x.ExpiryDate)
+                        .ThenBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(token);
                     if (item.RequiresExpiryTracking && traceBalances.Any(x => !x.ExpiryDate.HasValue))
                         throw new InvalidOperationException("Expiry-tracked inventory contains a traceability balance without an expiry date; reconcile it before issuing stock.");
-                    if (traceBalances.Sum(x => x.QuantityOnHand) < quantity)
-                        throw new InvalidOperationException("The selected lot or serial does not have sufficient traceable quantity in this warehouse.");
+                    if (autoSelectFefo)
+                    {
+                        // FEFO governs physical lot selection, not the financial FIFO cost-layer
+                        // sequence. Expired lots remain traceable but are never selected for issue.
+                        traceBalances = traceBalances.Where(x => x.ExpiryDate!.Value.Date >= date.Date)
+                            .OrderBy(x => x.ExpiryDate).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id).ToList();
+                        if (traceBalances.Sum(x => x.QuantityOnHand) < quantity)
+                            throw new InvalidOperationException("Insufficient unexpired traceable stock for FEFO issue in this warehouse.");
+                    }
+                    else
+                    {
+                        // Expired traceable stock may be returned to the supplier or written off
+                        // through an explicit reference, but never sold or issued to production.
+                        var containsExpiredStock = traceBalances.Any(x =>
+                            x.ExpiryDate.HasValue && x.ExpiryDate.Value.Date < date.Date);
+                        if (containsExpiredStock && type != MovementType.SupplierReturn && !isExplicitExpiryWriteOff)
+                            throw new InvalidOperationException("Expired lot stock may only be returned to its supplier or removed through an explicitly referenced expiry write-off; it cannot be issued for sale, production or general adjustment.");
+                        if (traceBalances.Sum(x => x.QuantityOnHand) < quantity)
+                            throw new InvalidOperationException("The selected lot or serial does not have sufficient traceable quantity in this warehouse.");
+                    }
                 }
                 if (_db.CurrentCompanyId != companyId)
                     throw new InvalidOperationException("The active company context does not match the inventory movement company.");
