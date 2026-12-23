@@ -162,7 +162,7 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         var expenseAccountId = Guid.NewGuid();
         var otherAssetAccountId = Guid.NewGuid();
         var otherExpenseAccountId = Guid.NewGuid();
-        var today = new DateTime(2026, 12, 23);
+        var today = DateTime.UtcNow.Date;
         var movementIds = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray();
 
         await using (var seed = db.NewContext(null))
