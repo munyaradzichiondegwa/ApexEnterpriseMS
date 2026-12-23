@@ -733,4 +733,84 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         immutableCredit.Amount = 9m;
         await Assert.ThrowsAsync<DbUpdateException>(() => verify.SaveChangesAsync());
     }
+
+    [PostgresFact]
+    public async Task Project_closeout_serializes_against_concurrent_task_creation()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var preparedBy = Guid.NewGuid();
+        var approvedBy = Guid.NewGuid();
+        var closedBy = Guid.NewGuid();
+        var closeoutId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Project closeout concurrency",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-CLOSEOUT-RACE",
+                Name = "Closeout concurrency project", StartDate = new DateTime(2026, 1, 1),
+                EndDate = new DateTime(2027, 12, 31), Budget = 1000m, Status = ProjectStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var prepare = db.NewContext(companyId))
+        {
+            var service = new ProjectService(prepare);
+            var closeout = await service.PrepareProjectCloseoutAsync(companyId, projectId, preparedBy);
+            closeoutId = closeout.Id;
+            Assert.Equal("Draft", closeout.Status);
+            var approved = await service.ApproveProjectCloseoutAsync(companyId, closeoutId, approvedBy);
+            Assert.Equal("Approved", approved.Status);
+        }
+
+        async Task<(bool Success, string? Error)> TryClose()
+        {
+            await using var ctx = db.NewContext(companyId);
+            try
+            {
+                await new ProjectService(ctx).CloseProjectAsync(companyId, closeoutId, closedBy);
+                return (true, null);
+            }
+            catch (InvalidOperationException ex) { return (false, ex.Message); }
+        }
+
+        async Task<(bool Success, string? Error)> TryCreateTask()
+        {
+            await using var ctx = db.NewContext(companyId);
+            try
+            {
+                await new ProjectService(ctx).CreateTaskAsync(companyId, projectId,
+                    "Concurrent delivery task", null, null, 4m, null);
+                return (true, null);
+            }
+            catch (InvalidOperationException ex) { return (false, ex.Message); }
+        }
+
+        var results = await Task.WhenAll(TryClose(), TryCreateTask());
+        Assert.Single(results.Where(x => x.Success));
+
+        await using var verify = db.NewContext(companyId);
+        var project = await verify.Projects.SingleAsync(x => x.Id == projectId);
+        var tasks = await verify.ProjectTasks.Where(x => x.ProjectId == projectId).ToListAsync();
+        var closeout = await verify.ProjectCloseouts.SingleAsync(x => x.Id == closeoutId);
+        if (project.Status == ProjectStatus.Completed)
+        {
+            Assert.Empty(tasks);
+            Assert.Equal("Closed", closeout.Status);
+        }
+        else
+        {
+            Assert.Equal(ProjectStatus.Active, project.Status);
+            Assert.Single(tasks);
+            Assert.Equal("Approved", closeout.Status);
+        }
+    }
 }
