@@ -237,6 +237,23 @@ public sealed class SupplyChainIntegrationTests
             receipt = await service.ReceiveGoodsAsync(companyId, po.Id, receiptDate, null,
                 new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 10m, 5m) });
             Assert.NotNull(receipt.Lines.Single().InventoryMovementId);
+            var abandonedPreparer = Guid.NewGuid();
+            var abandoned = await service.CreateSupplierReturnAsync(companyId, receipt.Id,
+                new DateTime(2026, 11, 29), "Initial return selection", new[]
+                {
+                    new SupplierReturnLineRequest(receipt.Lines.Single().Id, 2m)
+                }, abandonedPreparer);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CancelSupplierReturnAsync(companyId, abandoned.Id,
+                    "Withdraw initial draft", abandonedPreparer));
+            var cancelled = await service.CancelSupplierReturnAsync(companyId, abandoned.Id,
+                "Inspection scope changed; release reservation", Guid.NewGuid());
+            Assert.Equal("Cancelled", cancelled.Status);
+            Assert.NotNull(cancelled.CancelledAt);
+            Assert.Equal("Inspection scope changed; release reservation", cancelled.CancellationReason);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PostSupplierReturnAsync(companyId, abandoned.Id, Guid.NewGuid()));
+
             supplierReturn = await service.CreateSupplierReturnAsync(companyId, receipt.Id,
                 new DateTime(2026, 11, 29), "Damaged packaging", new[]
                 {
