@@ -15,6 +15,7 @@ type WarehouseBalance = { id: string; code: string; name: string; quantityOnHand
 type AccountingSettings = { grniAccountId: string; wipAccountId: string; adjustmentGainAccountId: string; adjustmentLossAccountId: string; purchasePriceVarianceAccountId: string };
 type ExpiryAlert = { lotBalanceId: string; inventoryItemId: string; sku: string; itemName: string; warehouseId?: string | null; warehouseCode?: string | null; lotNumber: string; serialNumber?: string | null; expiryDate?: string | null; quantityOnHand: number; unitCost: number; daysToExpiry?: number | null; status: "Expired" | "DueSoon" | "MissingExpiry" | "Current"; isQuarantined: boolean; quarantineReason?: string | null };
 type QuarantinedBalance = { id: string; sku: string; itemName: string; warehouseCode?: string | null; lotNumber: string; serialNumber?: string | null; expiryDate?: string | null; quantityOnHand: number; unitCost: number; quarantineReason: string; quarantinedAt?: string | null; quarantinedBy?: string | null };
+type QuarantineCandidate = { id: string; sku: string; itemName: string; warehouseCode?: string | null; lotNumber: string; serialNumber?: string | null; expiryDate?: string | null; quantityOnHand: number; unitCost: number; isQuarantined: boolean; quarantineReason?: string | null };
 type QuarantineEvent = { id: string; action: string; reason: string; notes?: string | null; actorId: string; occurredAt: string };
 type InventoryReconciliation = { asOfDate: string; rows: Array<{ id: string; sku: string; name: string; quantityOnHand: number; movementLedgerQuantity: number; traceabilityQuantity: number; fifoLayerQuantity?: number | null; quarantinedQuantity: number; expiredOrMissingExpiryQuantity: number; reservedQuantity: number; availableToPromise: number; quantityReconciled: boolean; traceabilityReconciled: boolean; fifoLayersReconciled: boolean; noNegativeLocations: boolean; reservationsCovered: boolean; integrityPassed: boolean; warehouseBalances: Array<{code:string;quantity:number;quarantinedQuantity:number;eligibleQuantity:number;traceabilityReconciled:boolean;fifoLayerDifference?:number|null}> }>; totalItems: number; failedItems: number; totalQuarantinedQuantity: number; totalExpiredOrMissingExpiryQuantity: number; totalAvailableToPromise: number; integrityPassed: boolean };
 const today = () => new Date().toISOString().slice(0, 10);
@@ -29,6 +30,7 @@ export default function InventoryPage() {
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [expiryAlerts, setExpiryAlerts] = useState<ExpiryAlert[]>([]);
   const [quarantinedBalances, setQuarantinedBalances] = useState<QuarantinedBalance[]>([]);
+  const [quarantineCandidates, setQuarantineCandidates] = useState<QuarantineCandidate[]>([]);
   const [reconciliation, setReconciliation] = useState<InventoryReconciliation | null>(null);
   const [releaseReason, setReleaseReason] = useState("Inspection passed; stock conforms to specification.");
   const [releaseNotes, setReleaseNotes] = useState("");
@@ -50,8 +52,8 @@ export default function InventoryPage() {
   async function load() {
     setError(null);
     try {
-      const [i, w, l, r, expiry, quarantine, reconciliation] = await Promise.all([api.get("/inventory/items"), api.get("/inventory/warehouses"), api.get("/inventory/items/low-stock"), api.get("/inventory/items/reservations"), api.get("/inventory/items/expiry-alerts?daysAhead=90"), api.get("/inventory/items/quarantine"), api.get("/inventory/reconciliation")]);
-      setItems(i.data); setWarehouses(w.data); setLowStock(l.data); setReservations(r.data); setExpiryAlerts(expiry.data.alerts || []); setQuarantinedBalances(quarantine.data || []); setReconciliation(reconciliation.data);
+      const [i, w, l, r, expiry, quarantine, candidates, reconciliation] = await Promise.all([api.get("/inventory/items"), api.get("/inventory/warehouses"), api.get("/inventory/items/low-stock"), api.get("/inventory/items/reservations"), api.get("/inventory/items/expiry-alerts?daysAhead=90"), api.get("/inventory/items/quarantine"), api.get("/inventory/items/quarantine-candidates"), api.get("/inventory/reconciliation")]);
+      setItems(i.data); setWarehouses(w.data); setLowStock(l.data); setReservations(r.data); setExpiryAlerts(expiry.data.alerts || []); setQuarantinedBalances(quarantine.data || []); setQuarantineCandidates(candidates.data || []); setReconciliation(reconciliation.data);
       try {
         const a = await api.get("/gl/accounts");
         setAccounts(a.data.filter((x: Account) => x.isActive));
@@ -199,8 +201,14 @@ export default function InventoryPage() {
 
 
     {tab === "quarantine" && <section className="card overflow-x-auto space-y-3">
-      <h2 className="font-semibold">Quarantined inventory</h2>
-      <p className="text-sm text-slate-500">Quarantined lot and serial balances cannot be issued to sales, production or general adjustments, and cannot be transferred. Supplier returns and explicit expiry write-offs remain controlled dispositions. Release requires a different user from the person who quarantined the balance and documented evidence.</p>
+      <h2 className="font-semibold">Lot and serial quarantine controls</h2>
+      <p className="text-sm text-slate-500">All positive lot and serial balances are listed here, including items that do not require expiry tracking. Quarantined balances cannot be issued to sales, production or general adjustments, and cannot be transferred. Supplier returns and explicit expiry write-offs remain controlled dispositions. Release requires a different user from the person who quarantined the balance and documented evidence.</p>
+      <div className="max-w-2xl"><label className="label">Quarantine reason (required)</label><input className="input" value={quarantineReason} onChange={e=>setQuarantineReason(e.target.value)} placeholder="e.g. Supplier quality alert; batch held for QA review"/></div>
+      <div className="overflow-x-auto"><table className="table-base"><thead><tr><th>Item</th><th>Warehouse</th><th>Lot / Serial</th><th>Expiry</th><th>Quantity</th><th>Status</th><th>Action</th></tr></thead><tbody>
+        {quarantineCandidates.map(x=><tr key={x.id}><td><div className="font-mono text-xs">{x.sku}</div><div>{x.itemName}</div></td><td>{x.warehouseCode || "Unassigned"}</td><td>{x.lotNumber}{x.serialNumber ? " / " + x.serialNumber : ""}</td><td>{x.expiryDate ? new Date(x.expiryDate).toLocaleDateString() : "Not tracked"}</td><td className="text-right">{fmt(x.quantityOnHand)}</td><td>{x.isQuarantined ? <span className="text-red-700">Quarantined</span> : "Available"}</td><td>{x.isQuarantined ? "—" : <button className="btn-secondary text-xs" disabled={busy || quarantineReason.trim().length<5} onClick={()=>void quarantineLot(x.id,quarantineReason)}>Quarantine</button>}</td></tr>)}
+      </tbody></table></div>
+      {!quarantineCandidates.length && <p className="text-sm text-slate-500 py-3">No positive lot or serial balances are available for quarantine review.</p>}
+      <div className="border-t pt-3"><h3 className="font-medium mb-2">Current quarantine holds and independent release</h3>
       {quarantinedBalances.map(x => <div key={x.id} className="border rounded p-3 grid grid-cols-1 lg:grid-cols-5 gap-3 items-end">
         <div><div className="font-mono text-xs">{x.sku}</div><div className="font-medium">{x.itemName}</div><div className="text-xs text-slate-500">{x.warehouseCode || "Unassigned"} · {x.lotNumber}{x.serialNumber ? " / " + x.serialNumber : ""}</div></div>
         <div className="text-sm"><div>Quantity: {fmt(x.quantityOnHand)}</div><div>Expiry: {x.expiryDate ? new Date(x.expiryDate).toLocaleDateString() : "Not recorded"}</div></div>
@@ -211,6 +219,7 @@ export default function InventoryPage() {
          {historyBalanceId === x.id && <div className="lg:col-span-5 border-t pt-2"><div className="font-medium text-sm mb-1">Append-only quarantine decisions</div>{quarantineHistory.map(event=><div key={event.id} className="text-xs py-1 border-b"><span className="font-semibold">{event.action}</span> · {new Date(event.occurredAt).toLocaleString()} · {event.reason}{event.notes ? " · " + event.notes : ""} · actor {event.actorId}</div>)}</div>}
       </div>)}
       {!quarantinedBalances.length && <p className="text-sm text-slate-500 py-4">No positive balances are currently quarantined.</p>}
+      </div>
     </section>}
 
     {tab === "items" && <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
