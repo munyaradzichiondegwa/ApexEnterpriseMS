@@ -848,7 +848,10 @@ namespace ApexERP.Application.Services
                 ? new HashSet<Guid>()
                 : (await _db.JournalEntries.Where(x => x.CompanyId == companyId &&
                     linkedJournalIds.Contains(x.Id) && x.Status == JournalStatus.Posted &&
-                    x.ReversalOfId == null).Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+                    x.ReversalOfId == null && !_db.JournalEntries.Any(reversal =>
+                        reversal.CompanyId == x.CompanyId && reversal.ReversalOfId == x.Id &&
+                        reversal.Status == JournalStatus.Posted))
+                    .Select(x => x.Id).ToListAsync(ct)).ToHashSet();
             var unreconciledCostJournals = projectCostJournals
                 .Where(x => x.Status != "Posted" || !x.JournalEntryId.HasValue ||
                     !verifiedPostedJournalIds.Contains(x.JournalEntryId.Value))
