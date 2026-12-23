@@ -478,6 +478,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
         var projectId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
         var movementId = Guid.NewGuid();
         var debitId = Guid.NewGuid();
         var creditId = Guid.NewGuid();
@@ -502,10 +504,16 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = debitId, CompanyId = companyId, Code = "6200", Name = "Project costs", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = creditId, CompanyId = companyId, Code = "1300", Name = "Inventory clearing", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project manager" });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, Email = "cost-reversal-manager@example.test",
+                PasswordHash = "test-hash", RoleId = roleId, FirstName = "Cost", LastName = "Manager"
+            });
             seed.Projects.Add(new Project
             {
                 Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-COST-REV",
-                Name = "Project cost reversal", ManagerId = Guid.NewGuid(),
+                Name = "Project cost reversal", ManagerId = managerId,
                 StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2027, 12, 31),
                 Budget = 1000m, Status = ProjectStatus.Active
             });
