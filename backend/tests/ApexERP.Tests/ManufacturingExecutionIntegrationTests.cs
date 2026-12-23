@@ -235,7 +235,7 @@ public sealed class ManufacturingExecutionIntegrationTests
             await service.PostScrapAsync(companyId, scrap.Id, scrapPoster, date);
 
             var completed = await service.CompleteAsync(companyId, workOrderId,
-                0.8m, 10m, 5m, date);
+                0.8m, 10m, 5m, date, completedBy: Guid.NewGuid());
             Assert.Equal(WorkOrderStatus.Completed, completed.Status);
             Assert.Equal(0.8m, completed.QtyProduced);
             Assert.Equal(0.2m, completed.TotalScrapQuantity);
