@@ -275,6 +275,10 @@ public sealed class InventoryCountIntegrationTests
         Assert.Equal("LOT-SERIAL", serialBalance.LotNumber);
         Assert.Equal(expiryDate, serialBalance.ExpiryDate);
         Assert.Equal(3, await verify.InventoryMovements.CountAsync(x => x.MovementType == MovementType.Adjustment));
+        var expiredWriteOff = await verify.InventoryMovements.SingleAsync(x =>
+            x.Reference != null && x.Reference.StartsWith($"EXPIRY-WRITEOFF:COUNT:{countId:N}:"));
+        Assert.Equal(MovementType.Adjustment, expiredWriteOff.MovementType);
+        Assert.Equal(-1m, expiredWriteOff.Quantity);
         Assert.Equal("Posted", (await verify.InventoryCounts.SingleAsync(x => x.Id == countId)).Status);
     }
 
