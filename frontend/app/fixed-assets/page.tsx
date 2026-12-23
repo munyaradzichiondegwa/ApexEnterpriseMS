@@ -11,7 +11,8 @@ type Account = { id: string; code: string; name: string; type: string; isActive:
 type CostCentre = { id: string; code: string; name: string };
 type Depreciation = { id: string; periodDate: string; amount: number; nbvAfter: number; journalEntryId?: string | null };
 type ComponentAllocation = { id: string; batchId: string; parentAssetId: string; componentAssetId: string; allocatedCost: number; allocatedAccumulatedDepreciation: number; allocatedRevaluationSurplus: number; allocationDate: string; status: string; journalEntryId?: string | null };
-type AssetLifecycleReconciliation = { assetCount: number; exceptionCount: number; reconciled: boolean; rows: Array<{assetId:string;assetNo:string;status:string;acquisitionCost:number;accumulatedDepreciation:number;currentNbv:number;depreciationCount:number;revaluationCount:number;impairmentCount:number;componentAllocationCount:number;journalEvidenceComplete:boolean;disposalEvidenceComplete:boolean;chronologyValid:boolean;exceptions:string[]}> };
+type AssetLifecycleControlAccount = { accountId: string; accountCode: string; accountName: string; accountRole: string; subledgerBalance: number; ledgerBalance: number; difference: number; reconciled: boolean; exception?: string | null };
+type AssetLifecycleReconciliation = { assetCount: number; exceptionCount: number; reconciled: boolean; rows: Array<{assetId:string;assetNo:string;status:string;acquisitionCost:number;accumulatedDepreciation:number;currentNbv:number;depreciationCount:number;revaluationCount:number;impairmentCount:number;componentAllocationCount:number;journalEvidenceComplete:boolean;disposalEvidenceComplete:boolean;chronologyValid:boolean;exceptions:string[]}>; controlAccounts: AssetLifecycleControlAccount[] };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 

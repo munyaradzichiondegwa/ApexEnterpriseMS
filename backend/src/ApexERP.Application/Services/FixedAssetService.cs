@@ -803,12 +803,13 @@ namespace ApexERP.Application.Services
                           group line by line.GlAccountId into grouped
                           select new { AccountId = grouped.Key, Debit = grouped.Sum(x => x.BaseDebit), Credit = grouped.Sum(x => x.BaseCredit) })
                     .ToListAsync(ct)).Select(x => (x.AccountId, x.Debit, x.Credit)).ToList();
-            var ledgerByAccount = ledgerRows.ToDictionary(x => x.AccountId, x => (x.Debit, x.Credit));
+            var ledgerByAccount = ledgerRows.ToDictionary(x => x.AccountId,
+                x => (Debit: x.Debit, Credit: x.Credit));
             var controlAccounts = new List<FixedAssetControlAccountReconciliation>();
             foreach (var group in accountRoles.GroupBy(x => x.AccountId).OrderBy(x => accountById.GetValueOrDefault(x.Key)?.Code ?? x.Key.ToString("N")))
             {
                 var roleNames = group.Select(x => x.Role).Distinct().ToArray();
-                var ledger = ledgerByAccount.GetValueOrDefault(group.Key, (0m, 0m));
+                var ledger = ledgerByAccount.GetValueOrDefault(group.Key, (Debit: 0m, Credit: 0m));
                 var account = accountById.GetValueOrDefault(group.Key);
                 if (roleNames.Length != 1)
                 {
