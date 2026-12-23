@@ -95,6 +95,7 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<InventoryCostLayer> InventoryCostLayers => Set<InventoryCostLayer>();
         public DbSet<InventoryMovement> InventoryMovements => Set<InventoryMovement>();
         public DbSet<InventoryLotBalance> InventoryLotBalances => Set<InventoryLotBalance>();
+        public DbSet<InventoryLotQuarantineEvent> InventoryLotQuarantineEvents => Set<InventoryLotQuarantineEvent>();
         public DbSet<InventoryCount> InventoryCounts => Set<InventoryCount>();
         public DbSet<InventoryCountLine> InventoryCountLines => Set<InventoryCountLine>();
         public DbSet<AssetCategory> AssetCategories => Set<AssetCategory>();
