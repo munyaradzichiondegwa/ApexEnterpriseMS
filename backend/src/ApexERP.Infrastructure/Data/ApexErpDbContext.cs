@@ -276,10 +276,20 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<ManufacturingVariance>().HasIndex(x => new { x.CompanyId, x.WorkOrderId }).IsUnique();
             modelBuilder.Entity<ProjectResourcePlan>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.Status });
             modelBuilder.Entity<ProjectMilestone>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.MilestoneNumber }).IsUnique();
+            modelBuilder.Entity<ProjectMilestoneBilling>().HasIndex(x => new { x.CompanyId, x.InvoiceId }).IsUnique();
+            modelBuilder.Entity<ProjectMilestoneBilling>().HasIndex(x => new { x.CompanyId, x.ProjectMilestoneId, x.BilledAt });
+            modelBuilder.Entity<ProjectMilestoneCredit>().HasIndex(x => new { x.CompanyId, x.CreditNoteId }).IsUnique();
+            modelBuilder.Entity<ProjectMilestoneCredit>().HasIndex(x => new { x.CompanyId, x.ProjectMilestoneBillingId });
+            modelBuilder.Entity<ProjectMilestoneCredit>().HasIndex(x => new { x.CompanyId, x.ProjectMilestoneId, x.LinkedAt });
             modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.JournalEntryId }).IsUnique();
-            modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.SourceType, x.SourceId }).IsUnique();
+            modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.ReversalJournalEntryId })
+                .IsUnique().HasFilter("\"ReversalJournalEntryId\" IS NOT NULL");
+            modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.SourceType, x.SourceId })
+                .IsUnique().HasFilter("\"Status\" <> 'Reversed'");
             modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.CostDate });
             modelBuilder.Entity<ProjectCloseout>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.Status });
+            modelBuilder.Entity<FixedAsset>().HasIndex(x => new { x.CompanyId, x.DisposalJournalEntryId })
+                .IsUnique().HasFilter("\"DisposalJournalEntryId\" IS NOT NULL");
             modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.BatchId, x.ComponentAssetId }).IsUnique();
             modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.ParentAssetId, x.Status });
             modelBuilder.Entity<SupplierReturn>().HasIndex(x => new { x.CompanyId, x.ReturnNumber }).IsUnique();
@@ -289,9 +299,12 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.WarehouseId, x.LotNumber });
             modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.SerialNumber }).IsUnique().HasFilter("\"SerialNumber\" IS NOT NULL");
             modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.ExpiryDate });
+            modelBuilder.Entity<InventoryLotQuarantineEvent>().HasIndex(x =>
+                new { x.CompanyId, x.InventoryLotBalanceId, x.OccurredAt });
             modelBuilder.Entity<InventoryLotQuarantineEvent>().HasOne<InventoryLotBalance>()
                 .WithMany().HasForeignKey(x => x.InventoryLotBalanceId)
-                .OnDelete(DeleteBehavior.Restrict);
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_InventoryLotQuarantineEvents_InventoryLotBalances_InventoryLotBalanceId");
             modelBuilder.Entity<InventoryCount>().HasIndex(x => new { x.CompanyId, x.CountNumber }).IsUnique();
             modelBuilder.Entity<InventoryCountLine>().HasIndex(x => new { x.CompanyId, x.InventoryCountId, x.InventoryItemId, x.InventoryLotBalanceId });
 
