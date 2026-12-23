@@ -1291,4 +1291,94 @@ public sealed class SupplyChainIntegrationTests
             x.CompanyId == companyId && x.MovementType == MovementType.SupplierReturn)
             .SumAsync(x => x.Quantity));
     }
+
+    [PostgresFact]
+    public async Task Full_GRN_reversal_after_AP_invoice_reversal_clears_inventory_GRNI_and_supplier_liability()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 2m);
+        var receiptId = Guid.Empty;
+        var invoiceId = Guid.Empty;
+        var returnId = Guid.Empty;
+        var grniAccountId = Guid.Empty;
+        var apControlAccountId = Guid.NewGuid();
+        var vatInputAccountId = Guid.NewGuid();
+        var whtPayableAccountId = Guid.NewGuid();
+
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var supply = CreateSupplyChainService(ctx);
+            var receipt = await supply.ReceiveGoodsAsync(companyId, po.Id,
+                new DateTime(2026, 11, 28), null,
+                new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 2m, 5m) });
+            receiptId = receipt.Id;
+
+            ctx.GlAccounts.AddRange(
+                new GlAccount { Id = apControlAccountId, CompanyId = companyId, Code = "2100", Name = "Accounts payable control", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = vatInputAccountId, CompanyId = companyId, Code = "1410", Name = "VAT input", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = whtPayableAccountId, CompanyId = companyId, Code = "2150", Name = "Withholding tax payable", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
+            await ctx.SaveChangesAsync();
+
+            var grniSetting = await ctx.CompanySettings.SingleAsync(x =>
+                x.CompanyId == companyId && x.Key == "inventory.accounting.grniAccountId");
+            grniAccountId = Guid.Parse(grniSetting.Value);
+            var audit = new AuditService(ctx);
+            var settings = new SettingsService(ctx);
+            var governance = new GovernanceService(ctx, audit, settings);
+            var match = new ApMatchService(ctx, settings, audit, governance);
+            var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+            var ap = new ApService(ctx, gl, match);
+            var item = await ctx.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId);
+            var invoice = await ap.CreateInvoiceAsync(companyId, seeded.VendorId,
+                new DateTime(2026, 11, 29), "USD", 1m,
+                new[] { new ApInvoiceLineRequest("Received inventory", 2m, 5m, null,
+                    item.CogsAccountId, seeded.ItemId, PurchaseOrderLineId: po.Lines.Single().Id) },
+                purchaseOrderId: po.Id);
+            var postedInvoice = await ap.PostInvoiceAsync(companyId, invoice.Id,
+                apControlAccountId, vatInputAccountId, whtPayableAccountId);
+            Assert.Equal(InvoiceStatus.Posted, postedInvoice.Status);
+            invoiceId = postedInvoice.Id;
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                supply.CreateSupplierReturnAsync(companyId, receiptId,
+                    new DateTime(2026, 11, 30), "Attempt full return before AP reversal",
+                    null, Guid.NewGuid(), isFullGrnReversal: true));
+
+            var reversedInvoice = await ap.ReverseInvoiceAsync(companyId, invoiceId,
+                new DateTime(2026, 12, 1), "Supplier returned the complete receipt", Guid.NewGuid());
+            Assert.Equal(InvoiceStatus.Cancelled, reversedInvoice.Status);
+            Assert.NotNull(reversedInvoice.ReversalJournalEntryId);
+
+            var supplierReturn = await supply.CreateSupplierReturnAsync(companyId, receiptId,
+                new DateTime(2026, 12, 2), "Full GRN reversal after AP invoice reversal",
+                null, Guid.NewGuid(), isFullGrnReversal: true);
+            var postedReturn = await supply.PostSupplierReturnAsync(companyId, supplierReturn.Id, Guid.NewGuid());
+            returnId = postedReturn.Id;
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var persistedInvoice = await verify.ApInvoices.SingleAsync(x => x.Id == invoiceId);
+        Assert.Equal(InvoiceStatus.Cancelled, persistedInvoice.Status);
+        Assert.NotNull(persistedInvoice.ReversalJournalEntryId);
+        Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
+        Assert.Equal(0m, (await verify.PurchaseOrderLines.SingleAsync(x => x.Id == po.Lines.Single().Id)).QuantityReceived);
+        Assert.Equal("Posted", (await verify.SupplierReturns.SingleAsync(x => x.Id == returnId)).Status);
+
+        var grniBalance = await verify.JournalEntries
+            .Where(x => x.CompanyId == companyId &&
+                (x.Status == JournalStatus.Posted || x.Status == JournalStatus.Reversed))
+            .SelectMany(x => x.Lines).Where(x => x.GlAccountId == grniAccountId)
+            .SumAsync(x => x.BaseDebit - x.BaseCredit);
+        var apBalance = await verify.JournalEntries
+            .Where(x => x.CompanyId == companyId &&
+                (x.Status == JournalStatus.Posted || x.Status == JournalStatus.Reversed))
+            .SelectMany(x => x.Lines).Where(x => x.GlAccountId == apControlAccountId)
+            .SumAsync(x => x.BaseDebit - x.BaseCredit);
+        Assert.Equal(0m, grniBalance);
+        Assert.Equal(0m, apBalance);
+    }
+
 }
