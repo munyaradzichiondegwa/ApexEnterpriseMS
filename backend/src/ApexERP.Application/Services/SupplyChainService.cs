@@ -717,18 +717,46 @@ namespace ApexERP.Application.Services
             var postedInventoryInvoiceAmount = postedInvoices.Sum(x =>
                 x.Lines.Where(line => line.InventoryItemId.HasValue)
                     .Sum(line => line.LineSubtotal * x.ExchangeRate));
-            var receivedQuantityByItem = receipts.SelectMany(x => x.Lines)
-                .GroupBy(x => x.InventoryItemId)
+            var receivedQuantityByPoLine = receipts.SelectMany(x => x.Lines)
+                .GroupBy(x => x.PurchaseOrderLineId)
                 .ToDictionary(x => x.Key, x => x.Sum(line => line.QuantityReceived));
-            var invoicedQuantityByItem = postedInvoices.SelectMany(x => x.Lines)
-                .Where(line => line.InventoryItemId.HasValue)
-                .GroupBy(line => line.InventoryItemId!.Value)
-                .ToDictionary(x => x.Key, x => x.Sum(line => line.Quantity));
-            foreach (var invoiced in invoicedQuantityByItem)
+            var invoicedQuantityByPoLine = new Dictionary<Guid, decimal>();
+            foreach (var invoiceLine in postedInvoices.SelectMany(x => x.Lines)
+                .Where(line => line.InventoryItemId.HasValue))
             {
-                var received = receivedQuantityByItem.GetValueOrDefault(invoiced.Key);
+                Guid poLineId;
+                if (invoiceLine.PurchaseOrderLineId.HasValue)
+                {
+                    var attributedLine = po.Lines.FirstOrDefault(x =>
+                        x.Id == invoiceLine.PurchaseOrderLineId.Value &&
+                        x.InventoryItemId == invoiceLine.InventoryItemId!.Value);
+                    if (attributedLine == null)
+                    {
+                        exceptions.Add("AP invoice line " + invoiceLine.Id +
+                            " references a purchase-order line outside this order or for a different inventory item.");
+                        continue;
+                    }
+                    poLineId = attributedLine.Id;
+                }
+                else
+                {
+                    var candidates = po.Lines.Where(x => x.InventoryItemId == invoiceLine.InventoryItemId!.Value).ToList();
+                    if (candidates.Count != 1)
+                    {
+                        exceptions.Add("Legacy AP invoice line " + invoiceLine.Id +
+                            " cannot be attributed safely because this purchase order repeats the inventory item across multiple lines.");
+                        continue;
+                    }
+                    poLineId = candidates[0].Id;
+                }
+                invoicedQuantityByPoLine[poLineId] =
+                    invoicedQuantityByPoLine.GetValueOrDefault(poLineId) + invoiceLine.Quantity;
+            }
+            foreach (var invoiced in invoicedQuantityByPoLine)
+            {
+                var received = receivedQuantityByPoLine.GetValueOrDefault(invoiced.Key);
                 if (invoiced.Value - received > quantityTolerance)
-                    exceptions.Add($"Posted AP invoice quantity for inventory item {invoiced.Key} exceeds the cumulative goods-received quantity.");
+                    exceptions.Add($"Posted AP invoice quantity for purchase-order line {invoiced.Key} exceeds its cumulative goods-received quantity.");
             }
             if (goodsReceivedAmount > tolerance &&
                 postedInventoryInvoiceAmount > goodsReceivedAmount + tolerance)
