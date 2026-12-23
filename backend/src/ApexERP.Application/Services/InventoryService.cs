@@ -773,6 +773,26 @@ namespace ApexERP.Application.Services
                 if (lines.Count == 0 || lines.Any(x => !x.IsCounted))
                     throw new InvalidOperationException("Every inventory count line must have an independently recorded physical quantity before posting.");
 
+                // Freeze each item before comparing the physical-count snapshot with current stock.
+                // A receipt or issue after the snapshot requires a fresh count, not a stale adjustment.
+                foreach (var itemGroup in lines.GroupBy(x => x.InventoryItemId).OrderBy(x => x.Key))
+                {
+                    await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemGroup.Key:N}", token);
+                    var currentQuantity = await _db.InventoryMovements.Where(x =>
+                        x.CompanyId == companyId && x.InventoryItemId == itemGroup.Key &&
+                        x.WarehouseId == count.WarehouseId).SumAsync(x => (decimal?)x.Quantity, token) ?? 0m;
+                    if (Math.Abs(currentQuantity - itemGroup.Sum(x => x.ExpectedQuantity)) > 0.000001m)
+                        throw new InvalidOperationException("Inventory changed after the count snapshot; open a fresh count before posting.");
+                    foreach (var line in itemGroup.Where(x => x.InventoryLotBalanceId.HasValue))
+                    {
+                        var currentLot = await _db.InventoryLotBalances.AsNoTracking().FirstOrDefaultAsync(x =>
+                            x.Id == line.InventoryLotBalanceId.Value && x.CompanyId == companyId &&
+                            x.InventoryItemId == itemGroup.Key && x.WarehouseId == count.WarehouseId, token);
+                        if (currentLot == null || Math.Abs(currentLot.QuantityOnHand - line.ExpectedQuantity) > 0.000001m)
+                            throw new InvalidOperationException("A counted lot or serial balance changed after the snapshot; open a fresh count.");
+                    }
+                }
+
                 foreach (var line in lines)
                 {
                     var variance = line.CountedQuantity - line.ExpectedQuantity;
