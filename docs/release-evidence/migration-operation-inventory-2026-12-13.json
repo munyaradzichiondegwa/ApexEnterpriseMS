@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 83,
-  "migrationIdCount": 83,
+  "sourceFileCount": 86,
+  "migrationIdCount": 86,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1901,6 +1901,42 @@
         "IX_ManufacturingReworkRecords_CompanyId_WorkOrderId_Status",
         "IX_ManufacturingVariances_CompanyId_WorkOrderId",
         "PostedBy"
+      ]
+    },
+    {
+      "migrationId": "20261221150000_AddComponentRevaluationSurplusAllocation",
+      "className": "AddComponentRevaluationSurplusAllocation",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221150000_AddComponentRevaluationSurplusAllocation.cs",
+      "sourceSha": "bc110644c68a28f0a45b702449441aacfa248283",
+      "operations": {
+        "AddColumn": 1
+      },
+      "referencedIdentifiers": [
+        "FixedAssetComponentAllocations"
+      ]
+    },
+    {
+      "migrationId": "20261221160000_AddSupplierReturnPriceVarianceJournal",
+      "className": "AddSupplierReturnPriceVarianceJournal",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221160000_AddSupplierReturnPriceVarianceJournal.cs",
+      "sourceSha": "9ef4b5895f79d4bbf5f07305953e82657cebc675",
+      "operations": {
+        "AddColumn": 1
+      },
+      "referencedIdentifiers": [
+        "SupplierReturnLines"
+      ]
+    },
+    {
+      "migrationId": "20261221170000_AddInventoryMovementFinancialDimensions",
+      "className": "AddInventoryMovementFinancialDimensions",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221170000_AddInventoryMovementFinancialDimensions.cs",
+      "sourceSha": "fa34118da993fcba9488e4b22a5e1e619fe29ada",
+      "operations": {
+        "AddColumn": 4
+      },
+      "referencedIdentifiers": [
+        "InventoryMovements"
       ]
     }
   ],
