@@ -471,4 +471,102 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             (await ctx.ProjectCostJournals.SingleAsync(x => x.Id == costJournalId)).JournalEntryId);
     }
 
+
+    [PostgresFact]
+    public async Task Project_cost_journal_can_be_reversed_and_replaced_only_with_linked_reversal_evidence()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var movementId = Guid.NewGuid();
+        var debitId = Guid.NewGuid();
+        var creditId = Guid.NewGuid();
+        var preparer = Guid.NewGuid();
+        var poster = Guid.NewGuid();
+        var reverser = Guid.NewGuid();
+        var replacementPoster = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Project cost reversal acceptance",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = debitId, CompanyId = companyId, Code = "6200", Name = "Project costs", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = creditId, CompanyId = companyId, Code = "1300", Name = "Inventory clearing", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-COST-REV",
+                Name = "Project cost reversal", ManagerId = Guid.NewGuid(),
+                StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2027, 12, 31),
+                Budget = 1000m, Status = ProjectStatus.Active
+            });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                Id = movementId, CompanyId = companyId, InventoryItemId = Guid.NewGuid(),
+                MovementDate = new DateTime(2026, 12, 10), MovementType = MovementType.ProductionIssue,
+                Quantity = -2m, UnitCost = 10m, Reference = "PROJECT-COST-SOURCE", ProjectId = projectId
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        Guid originalCostId;
+        Guid reversalJournalId;
+        Guid replacementCostId;
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+            var service = new ProjectService(ctx, gl);
+            var original = await service.PrepareProjectCostJournalAsync(companyId, projectId,
+                "InventoryMovement", movementId, new DateTime(2026, 12, 10), 20m,
+                debitId, creditId, preparer);
+            originalCostId = original.Id;
+            var posted = await service.PostProjectCostJournalAsync(companyId, original.Id, poster);
+            Assert.Equal("Posted", posted.Status);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PrepareProjectCostJournalAsync(companyId, projectId, "InventoryMovement",
+                    movementId, new DateTime(2026, 12, 10), 20m, debitId, creditId, preparer));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ReverseProjectCostJournalAsync(companyId, original.Id,
+                    new DateTime(2026, 12, 20), "Correct source allocation", poster));
+            var reversed = await service.ReverseProjectCostJournalAsync(companyId, original.Id,
+                new DateTime(2026, 12, 20), "Correct source allocation", reverser);
+            Assert.Equal("Reversed", reversed.Status);
+            Assert.NotNull(reversed.ReversalJournalEntryId);
+            reversalJournalId = reversed.ReversalJournalEntryId!.Value;
+
+            var replacement = await service.PrepareProjectCostJournalAsync(companyId, projectId,
+                "InventoryMovement", movementId, new DateTime(2026, 12, 10), 20m,
+                debitId, creditId, preparer);
+            replacementCostId = replacement.Id;
+            Assert.NotEqual(originalCostId, replacementCostId);
+            await service.PostProjectCostJournalAsync(companyId, replacement.Id, replacementPoster);
+
+            var closeout = await service.PrepareProjectCloseoutAsync(companyId, projectId, Guid.NewGuid());
+            Assert.Equal("Draft", closeout.Status);
+            Assert.Equal(0, closeout.UnreconciledCostCount);
+            Assert.Equal(20m, closeout.TotalActualCost);
+        }
+
+        await using var verify = db.NewContext(companyId);
+        var savedOriginal = await verify.ProjectCostJournals.SingleAsync(x => x.Id == originalCostId);
+        Assert.Equal("Reversed", savedOriginal.Status);
+        Assert.Equal(reversalJournalId, savedOriginal.ReversalJournalEntryId);
+        var reversal = await verify.JournalEntries.SingleAsync(x => x.Id == reversalJournalId);
+        Assert.Equal(JournalStatus.Posted, reversal.Status);
+        Assert.Equal((await verify.ProjectCostJournals.SingleAsync(x => x.Id == originalCostId)).JournalEntryId,
+            reversal.ReversalOfId);
+        Assert.Equal("Posted", (await verify.ProjectCostJournals.SingleAsync(x => x.Id == replacementCostId)).Status);
+        Assert.Equal(2, await verify.ProjectCostJournals.CountAsync(x =>
+            x.CompanyId == companyId && x.SourceType == "InventoryMovement" && x.SourceId == movementId));
+    }
 }
