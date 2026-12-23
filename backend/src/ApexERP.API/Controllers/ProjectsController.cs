@@ -19,6 +19,7 @@ namespace ApexERP.API.Controllers
     public record PrepareProjectCostJournalRequest(string SourceType, Guid SourceId, DateTime CostDate,
         decimal Amount, Guid DebitAccountId, Guid CreditAccountId);
     public record PrepareProjectCloseoutRequest(string? Notes);
+    public record ReverseProjectCostJournalRequest(DateTime ReversalDate, string Reason);
 
     [Route("api/v1/projects")]
     public class ProjectsController : ApiControllerBase
@@ -315,6 +316,24 @@ namespace ApexERP.API.Controllers
                 _audit.Record(CompanyId, UserId, "Project.CostJournalPosted", "Projects",
                     nameof(ProjectCostJournal), record.Id, before: new { Status = "Draft" },
                     after: new { record.Status, record.JournalEntryId, record.PostedBy, record.PostedAt });
+                await _db.SaveChangesAsync(ct);
+                return Ok(record);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("cost-journals/{costJournalId:guid}/reverse")]
+        public async Task<IActionResult> ReverseProjectCostJournal(Guid costJournalId,
+            ReverseProjectCostJournalRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var record = await _projects.ReverseProjectCostJournalAsync(CompanyId, costJournalId,
+                    request.ReversalDate, request.Reason, UserId, ct);
+                _audit.Record(CompanyId, UserId, "Project.CostJournalReversed", "Projects",
+                    nameof(ProjectCostJournal), record.Id,
+                    before: new { Status = "Posted", record.JournalEntryId },
+                    after: new { record.Status, record.ReversalJournalEntryId });
                 await _db.SaveChangesAsync(ct);
                 return Ok(record);
             }
