@@ -14,6 +14,8 @@ namespace ApexERP.API.Controllers
     public record CreateInventoryCountRequest(Guid? WarehouseId, DateTime CountDate);
     public record AddInventoryCountLineRequest(Guid InventoryItemId, string? LotNumber = null, string? SerialNumber = null, DateTime? ExpiryDate = null);
     public record RecordInventoryCountLineRequest(decimal CountedQuantity, string? CountedLotNumber = null, string? CountedSerialNumber = null, DateTime? CountedExpiryDate = null);
+    public record QuarantineInventoryLotRequest(string Reason);
+    public record ReleaseInventoryLotRequest(string Reason, string Notes);
 
     [Route("api/v1/inventory")]
     public class InventoryController : ApiControllerBase
@@ -250,6 +252,58 @@ namespace ApexERP.API.Controllers
             _db.InventoryItems.Add(item);
             await _db.SaveChangesAsync(ct);
             return Ok(item);
+        }
+
+        [HttpGet("items/quarantine")]
+        public async Task<IActionResult> GetQuarantinedStock(CancellationToken ct)
+        {
+            var rows = await (from lot in _db.InventoryLotBalances
+                join item in _db.InventoryItems on lot.InventoryItemId equals item.Id
+                join warehouse in _db.Warehouses on lot.WarehouseId equals warehouse.Id into warehouseJoin
+                from warehouse in warehouseJoin.DefaultIfEmpty()
+                where lot.CompanyId == CompanyId && lot.IsQuarantined && lot.QuantityOnHand > 0m
+                orderby lot.QuarantinedAt
+                select new
+                {
+                    lot.Id, lot.InventoryItemId, item.Sku, ItemName = item.Name,
+                    lot.WarehouseId, WarehouseCode = warehouse == null ? null : warehouse.Code,
+                    lot.LotNumber, lot.SerialNumber, lot.ExpiryDate, lot.QuantityOnHand,
+                    lot.UnitCost, lot.QuarantineReason, lot.QuarantinedAt, lot.QuarantinedBy
+                }).ToListAsync(ct);
+            return Ok(rows);
+        }
+
+        [HttpPost("items/quarantine/{balanceId:guid}")]
+        public async Task<IActionResult> QuarantineLot(Guid balanceId,
+            [FromBody] QuarantineInventoryLotRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var balance = await _inventory.SetLotQuarantineAsync(
+                    CompanyId, balanceId, true, request.Reason, UserId, ct: ct);
+                return Ok(balance);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("items/quarantine/{balanceId:guid}/release")]
+        public async Task<IActionResult> ReleaseQuarantinedLot(Guid balanceId,
+            [FromBody] ReleaseInventoryLotRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var balance = await _inventory.SetLotQuarantineAsync(
+                    CompanyId, balanceId, false, request.Reason, UserId, request.Notes, ct);
+                return Ok(balance);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpGet("items/quarantine/{balanceId:guid}/history")]
+        public async Task<IActionResult> GetQuarantineHistory(Guid balanceId, CancellationToken ct)
+        {
+            try { return Ok(await _inventory.GetLotQuarantineHistoryAsync(CompanyId, balanceId, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
         }
 
         [HttpGet("items/expiry-alerts")]
