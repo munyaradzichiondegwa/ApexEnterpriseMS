@@ -656,13 +656,13 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             await service.ApproveMilestoneAsync(companyId, milestoneId, approver);
 
             var first = await service.BillMilestoneAsync(companyId, milestoneId, biller,
-                amountToBill: 40m);
+                amountToBill: 10.5m);
             Assert.Equal("PartiallyBilled", first.Status);
-            Assert.Equal(40m, first.BilledAmount);
+            Assert.Equal(10.5m, first.BilledAmount);
             Assert.NotNull(first.InvoiceId);
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                service.BillMilestoneAsync(companyId, milestoneId, biller, amountToBill: 61m));
+                service.BillMilestoneAsync(companyId, milestoneId, biller, amountToBill: 90.1m));
             Assert.Equal(1, await ctx.ProjectMilestoneBillings.CountAsync(x =>
                 x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId));
 
@@ -673,14 +673,17 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 new[]
                 {
                     new GlLineRequest(revenueId, 10m, 0m, "USD", 1m, null, "Milestone revenue reversal"),
-                    new GlLineRequest(arId, 0m, 10m, "USD", 1m, null, "Receivable credit")
+                    new GlLineRequest(vatOutputId, 0.7m, 0m, "USD", 1m, null, "VAT output reversal"),
+                    new GlLineRequest(arId, 0m, 10.7m, "USD", 1m, null, "Receivable credit")
                 }, CancellationToken.None, Guid.NewGuid());
             var invoice = await ctx.ArInvoices.SingleAsync(x => x.Id == firstInvoiceId);
-            invoice.Outstanding -= 10m;
+            invoice.VatAmount = 0.735m;
+            invoice.Total = 11.235m;
+            invoice.Outstanding = 11.235m - 10.7m;
             ctx.ArCreditNotes.Add(new ArCreditNote
             {
                 Id = creditNoteId, CompanyId = companyId, CreditNoteNo = "CN-MILESTONE-001",
-                ArInvoiceId = firstInvoiceId, CustomerId = customerId, Amount = 10m,
+                ArInvoiceId = firstInvoiceId, CustomerId = customerId, Amount = 10.7m,
                 Reason = "Approved milestone scope reduction", Status = "Posted",
                 JournalEntryId = creditJournal.Id, RevenueReversalAccountId = revenueId,
                 ArControlAccountId = arId, PreparedBy = preparer, ApprovedBy = approver
@@ -695,7 +698,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             Assert.Equal(10m, afterCredit.CreditedAmount);
 
             var second = await service.BillMilestoneAsync(companyId, milestoneId, biller,
-                amountToBill: 70m);
+                amountToBill: 99.5m);
             Assert.Equal("Billed", second.Status);
             Assert.Equal(110m, second.BilledAmount);
             Assert.Equal(10m, second.CreditedAmount);
