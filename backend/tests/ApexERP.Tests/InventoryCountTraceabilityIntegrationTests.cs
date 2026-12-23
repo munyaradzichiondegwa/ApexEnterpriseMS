@@ -245,6 +245,13 @@ public sealed class InventoryCountTraceabilityIntegrationTests
             companyId, itemId, warehouseId, 1m, today.AddDays(1), MovementType.Adjustment,
             "NORMAL-EXPIRED-ISSUE-BLOCK", lotNumber: "LOT-EXPIRED"));
         Assert.Contains("Insufficient", expiredIssue.Message);
+        var missingExpiry = alerts.Single(x => x.LotNumber == "LOT-NO-DATE");
+        await service.SetLotQuarantineAsync(companyId, missingExpiry.LotBalanceId, true,
+            "Missing expiry documentation", Guid.NewGuid());
+        var missingExpiryRelease = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SetLotQuarantineAsync(companyId, missingExpiry.LotBalanceId, false,
+                "Documentation supplied", Guid.NewGuid(), "No valid expiry certificate was found."));
+        Assert.Contains("no recorded expiry date", missingExpiryRelease.Message);
         history[0].Notes = "Tampered historical evidence";
         await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
         ctx.Entry(history[0]).State = EntityState.Unchanged;
