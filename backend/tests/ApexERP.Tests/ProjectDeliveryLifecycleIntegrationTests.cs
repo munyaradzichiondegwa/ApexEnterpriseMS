@@ -336,6 +336,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 service.PrepareProjectCostJournalAsync(companyId, projectId, "ApInvoice",
                     vendorInvoiceId, new DateTime(2026, 12, 12), 180m,
                     debitAccountId, creditAccountId, preparedBy));
+            ctx.ApInvoices.Remove(await ctx.ApInvoices.SingleAsync(x => x.Id == vendorInvoiceId));
+            await ctx.SaveChangesAsync();
 
             var orphanedPostedCost = new ProjectCostJournal
             {
