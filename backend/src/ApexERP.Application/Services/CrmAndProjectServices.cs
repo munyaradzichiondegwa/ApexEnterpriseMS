@@ -543,6 +543,8 @@ namespace ApexERP.Application.Services
                         : null;
                     if (linkedPo == null || Math.Abs(invoice.Total - amount) > 0.01m)
                         throw new InvalidOperationException("The AP invoice must belong to a purchase order for this project and match its posted amount.");
+                    await _db.AcquireTransactionLockAsync("project-vendor-cost:" + companyId.ToString("N") + ":" +
+                        projectId.ToString("N") + ":" + linkedPo.VendorId.ToString("N"), token);
                     var vendorPlanIds = await _db.ProjectResourcePlans.Where(x =>
                         x.CompanyId == companyId && x.ProjectId == projectId &&
                         x.ResourceType == "Vendor" && x.VendorId == linkedPo.VendorId &&
@@ -574,6 +576,10 @@ namespace ApexERP.Application.Services
                         ?? throw new InvalidOperationException("The source resource plan must be completed and belong to this project.");
                     if (plan.ResourceType != "Vendor" || Math.Abs(plan.ActualCost - amount) > 0.01m || amount <= 0m)
                         throw new InvalidOperationException("Aggregate resource-plan journals are reserved for completed vendor plans without AP invoice source journals.");
+                    if (!plan.VendorId.HasValue)
+                        throw new InvalidOperationException("A vendor resource plan must identify its vendor.");
+                    await _db.AcquireTransactionLockAsync("project-vendor-cost:" + companyId.ToString("N") + ":" +
+                        projectId.ToString("N") + ":" + plan.VendorId.Value.ToString("N"), token);
                     var vendorPoIds = await _db.PurchaseOrders.Where(x =>
                         x.CompanyId == companyId && x.ProjectId == projectId && x.VendorId == plan.VendorId)
                         .Select(x => x.Id).ToListAsync(token);
@@ -647,6 +653,8 @@ namespace ApexERP.Application.Services
                         : null;
                     if (source == null || linkedPo == null || Math.Abs(source.Total - record.Amount) > 0.01m)
                         throw new InvalidOperationException("The project AP invoice source changed after cost-journal preparation.");
+                    await _db.AcquireTransactionLockAsync("project-vendor-cost:" + companyId.ToString("N") + ":" +
+                        project.Id.ToString("N") + ":" + linkedPo.VendorId.ToString("N"), token);
                     var vendorPlanIds = await _db.ProjectResourcePlans.Where(x =>
                         x.CompanyId == companyId && x.ProjectId == project.Id &&
                         x.ResourceType == "Vendor" && x.VendorId == linkedPo.VendorId &&
@@ -675,9 +683,11 @@ namespace ApexERP.Application.Services
                     var plan = await _db.ProjectResourcePlans.FirstOrDefaultAsync(x =>
                         x.Id == record.SourceId && x.CompanyId == companyId && x.ProjectId == project.Id &&
                         x.Status == "Completed", token);
-                    if (plan == null || plan.ResourceType != "Vendor" ||
+                    if (plan == null || plan.ResourceType != "Vendor" || !plan.VendorId.HasValue ||
                         Math.Abs(plan.ActualCost - record.Amount) > 0.01m)
-                        throw new InvalidOperationException("Only a completed vendor resource plan may use an aggregate resource-plan cost journal.");
+                        throw new InvalidOperationException("Only a completed vendor resource plan with a vendor may use an aggregate resource-plan cost journal.");
+                    await _db.AcquireTransactionLockAsync("project-vendor-cost:" + companyId.ToString("N") + ":" +
+                        project.Id.ToString("N") + ":" + plan.VendorId.Value.ToString("N"), token);
                     var vendorPoIds = await _db.PurchaseOrders.Where(x =>
                         x.CompanyId == companyId && x.ProjectId == project.Id && x.VendorId == plan.VendorId)
                         .Select(x => x.Id).ToListAsync(token);
