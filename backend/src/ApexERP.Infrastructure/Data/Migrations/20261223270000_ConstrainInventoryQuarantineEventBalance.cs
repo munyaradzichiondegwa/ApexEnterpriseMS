@@ -12,6 +12,11 @@ public sealed class ConstrainInventoryQuarantineEventBalance : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.CreateIndex(
+            name: "IX_InventoryLotQuarantineEvents_InventoryLotBalanceId",
+            table: "InventoryLotQuarantineEvents",
+            column: "InventoryLotBalanceId");
+
         migrationBuilder.AddForeignKey(
             name: "FK_InventoryLotQuarantineEvents_InventoryLotBalances_InventoryLotBalanceId",
             table: "InventoryLotQuarantineEvents",
@@ -25,6 +30,10 @@ public sealed class ConstrainInventoryQuarantineEventBalance : Migration
     {
         migrationBuilder.DropForeignKey(
             name: "FK_InventoryLotQuarantineEvents_InventoryLotBalances_InventoryLotBalanceId",
+            table: "InventoryLotQuarantineEvents");
+
+        migrationBuilder.DropIndex(
+            name: "IX_InventoryLotQuarantineEvents_InventoryLotBalanceId",
             table: "InventoryLotQuarantineEvents");
     }
 }
