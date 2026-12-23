@@ -383,16 +383,17 @@ public sealed class SupplyChainIntegrationTests
                     new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 4m, 5m),
                     new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 6m, 5m)
                 });
-            Assert.Equal(2, receipt.Lines.Count);
-            Assert.All(receipt.Lines, x => Assert.NotNull(x.InventoryMovementId));
+            var receiptLines = receipt.Lines.ToList();
+            Assert.Equal(2, receiptLines.Count);
+            Assert.All(receiptLines, x => Assert.NotNull(x.InventoryMovementId));
             receiptId = receipt.Id;
 
             var supplierReturn = await service.CreateSupplierReturnAsync(companyId, receipt.Id,
                 new DateTime(2026, 11, 29), "Return quantities from both receipt lines",
                 new[]
                 {
-                    new SupplierReturnLineRequest(receipt.Lines[0].Id, 2m),
-                    new SupplierReturnLineRequest(receipt.Lines[1].Id, 3m)
+                    new SupplierReturnLineRequest(receiptLines[0].Id, 2m),
+                    new SupplierReturnLineRequest(receiptLines[1].Id, 3m)
                 }, Guid.NewGuid());
             Assert.Equal(2, supplierReturn.Lines.Count);
             supplierReturn = await service.PostSupplierReturnAsync(
