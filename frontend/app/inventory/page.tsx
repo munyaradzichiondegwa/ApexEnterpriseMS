@@ -15,6 +15,7 @@ type WarehouseBalance = { id: string; code: string; name: string; quantityOnHand
 type AccountingSettings = { grniAccountId: string; wipAccountId: string; adjustmentGainAccountId: string; adjustmentLossAccountId: string; purchasePriceVarianceAccountId: string };
 type ExpiryAlert = { lotBalanceId: string; inventoryItemId: string; sku: string; itemName: string; warehouseId?: string | null; warehouseCode?: string | null; lotNumber: string; serialNumber?: string | null; expiryDate?: string | null; quantityOnHand: number; unitCost: number; daysToExpiry?: number | null; status: "Expired" | "DueSoon" | "MissingExpiry" | "Current"; isQuarantined: boolean; quarantineReason?: string | null };
 type QuarantinedBalance = { id: string; sku: string; itemName: string; warehouseCode?: string | null; lotNumber: string; serialNumber?: string | null; expiryDate?: string | null; quantityOnHand: number; unitCost: number; quarantineReason: string; quarantinedAt?: string | null; quarantinedBy?: string | null };
+type InventoryReconciliation = { asOfDate: string; rows: Array<{ id: string; sku: string; name: string; quantityOnHand: number; movementLedgerQuantity: number; traceabilityQuantity: number; fifoLayerQuantity?: number | null; quarantinedQuantity: number; expiredOrMissingExpiryQuantity: number; reservedQuantity: number; availableToPromise: number; quantityReconciled: boolean; traceabilityReconciled: boolean; fifoLayersReconciled: boolean; noNegativeLocations: boolean; reservationsCovered: boolean; integrityPassed: boolean; warehouseBalances: Array<{code:string;quantity:number;quarantinedQuantity:number;eligibleQuantity:number;traceabilityReconciled:boolean;fifoLayerDifference?:number|null}> }>; totalItems: number; failedItems: number; totalQuarantinedQuantity: number; totalExpiredOrMissingExpiryQuantity: number; totalAvailableToPromise: number; integrityPassed: boolean };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
 
@@ -27,13 +28,14 @@ export default function InventoryPage() {
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [expiryAlerts, setExpiryAlerts] = useState<ExpiryAlert[]>([]);
   const [quarantinedBalances, setQuarantinedBalances] = useState<QuarantinedBalance[]>([]);
+  const [reconciliation, setReconciliation] = useState<InventoryReconciliation | null>(null);
   const [releaseReason, setReleaseReason] = useState("Inspection passed; stock conforms to specification.");
   const [releaseNotes, setReleaseNotes] = useState("");
   const [selected, setSelected] = useState("");
   const [movements, setMovements] = useState<Movement[]>([]);
   const [warehouseBalances, setWarehouseBalances] = useState<WarehouseBalance[]>([]);
   const [transferForm, setTransferForm] = useState({ itemId: "", sourceWarehouseId: "", destinationWarehouseId: "", quantity: 1, transferDate: today() });
-  const [tab, setTab] = useState<"items" | "movements" | "transfers" | "warehouses" | "reorder" | "accounting" | "counts" | "expiry" | "quarantine">("items");
+  const [tab, setTab] = useState<"items" | "movements" | "transfers" | "warehouses" | "reorder" | "accounting" | "counts" | "expiry" | "quarantine" | "reconciliation">("items");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -44,8 +46,8 @@ export default function InventoryPage() {
   async function load() {
     setError(null);
     try {
-      const [i, w, l, r, expiry, quarantine] = await Promise.all([api.get("/inventory/items"), api.get("/inventory/warehouses"), api.get("/inventory/items/low-stock"), api.get("/inventory/items/reservations"), api.get("/inventory/items/expiry-alerts?daysAhead=90"), api.get("/inventory/items/quarantine")]);
-      setItems(i.data); setWarehouses(w.data); setLowStock(l.data); setReservations(r.data); setExpiryAlerts(expiry.data.alerts || []); setQuarantinedBalances(quarantine.data || []);
+      const [i, w, l, r, expiry, quarantine, reconciliation] = await Promise.all([api.get("/inventory/items"), api.get("/inventory/warehouses"), api.get("/inventory/items/low-stock"), api.get("/inventory/items/reservations"), api.get("/inventory/items/expiry-alerts?daysAhead=90"), api.get("/inventory/items/quarantine"), api.get("/inventory/reconciliation")]);
+      setItems(i.data); setWarehouses(w.data); setLowStock(l.data); setReservations(r.data); setExpiryAlerts(expiry.data.alerts || []); setQuarantinedBalances(quarantine.data || []); setReconciliation(reconciliation.data);
       try {
         const a = await api.get("/gl/accounts");
         setAccounts(a.data.filter((x: Account) => x.isActive));
@@ -155,9 +157,20 @@ export default function InventoryPage() {
       <div className="card"><div className="text-xs text-slate-500">Reorder alerts</div><div className="text-2xl font-semibold">{lowStock.length}</div></div>
       <div className="card"><div className="text-xs text-slate-500">Indicative book value</div><div className="text-2xl font-semibold">{fmt(bookValue)}</div></div>
     </div>
-    <div className="flex flex-wrap gap-2 mb-5">{([["items","Items & balances"],["movements","Stock movements"],["transfers","Warehouse transfers"],["counts","Physical counts"],["expiry","Expiry alerts"],["quarantine","Quarantine"],["warehouses","Warehouses"],["reorder","Reorder alerts"],["accounting","Accounting setup"]] as const).map(([k,l]) => <button key={k} className={tab === k ? "btn-primary" : "btn-secondary"} onClick={() => setTab(k)}>{l}</button>)}</div>
+    <div className="flex flex-wrap gap-2 mb-5">{([["items","Items & balances"],["movements","Stock movements"],["transfers","Warehouse transfers"],["counts","Physical counts"],["expiry","Expiry alerts"],["quarantine","Quarantine"],["reconciliation","Reconciliation"],["warehouses","Warehouses"],["reorder","Reorder alerts"],["accounting","Accounting setup"]] as const).map(([k,l]) => <button key={k} className={tab === k ? "btn-primary" : "btn-secondary"} onClick={() => setTab(k)}>{l}</button>)}</div>
 
     {tab === "counts" && <InventoryCountsWorkspace onPosted={() => { void load(); }} />}
+
+    {tab === "reconciliation" && <section className="card overflow-x-auto space-y-3">
+      <div className="flex flex-wrap justify-between gap-3"><div><h2 className="font-semibold">Company-wide inventory reconciliation</h2><p className="text-xs text-slate-500">Movement ledger, item master, traceability balances, FIFO layers, reservations, expiry and quarantine across every warehouse and unassigned stock. As at {reconciliation?.asOfDate || "—"}.</p></div>
+        <div className="text-sm text-right"><div>Items {reconciliation?.totalItems ?? 0} · exceptions {reconciliation?.failedItems ?? 0}</div><div>Quarantined {fmt(reconciliation?.totalQuarantinedQuantity || 0)} · expired / unclassified {fmt(reconciliation?.totalExpiredOrMissingExpiryQuantity || 0)}</div><div>Available to promise {fmt(reconciliation?.totalAvailableToPromise || 0)}</div></div></div>
+      <table className="table-base"><thead><tr><th>SKU / Item</th><th>Item master</th><th>Movement ledger</th><th>Traceability</th><th>FIFO layers</th><th>Quarantined</th><th>Expired / missing</th><th>Reserved</th><th>Available</th><th>Integrity</th></tr></thead><tbody>
+        {reconciliation?.rows.map(x=><tr key={x.id}><td><div className="font-mono text-xs">{x.sku}</div><div>{x.name}</div><details className="text-xs text-slate-500"><summary>Warehouse detail</summary>{x.warehouseBalances.map(w=><div key={w.code}>{w.code}: ledger {fmt(w.quantity)}, quarantined {fmt(w.quarantinedQuantity)}, eligible {fmt(w.eligibleQuantity)}{w.traceabilityReconciled?"":" · trace mismatch"}</div>)}</details></td>
+          <td className="text-right">{fmt(x.quantityOnHand)}</td><td className="text-right">{fmt(x.movementLedgerQuantity)}</td><td className="text-right">{fmt(x.traceabilityQuantity)} {x.traceabilityReconciled?"":"!"}</td><td className="text-right">{x.fifoLayerQuantity==null?"—":fmt(x.fifoLayerQuantity)} {!x.fifoLayersReconciled&&"!"}</td><td className="text-right">{fmt(x.quarantinedQuantity)}</td><td className="text-right">{fmt(x.expiredOrMissingExpiryQuantity)}</td><td className="text-right">{fmt(x.reservedQuantity)}</td><td className="text-right">{fmt(x.availableToPromise)}</td><td>{x.integrityPassed?<span className="text-emerald-700">Passed</span>:<span className="font-semibold text-red-700">Exception</span>}</td></tr>)}
+      </tbody></table>
+      {!reconciliation?.rows.length&&<p className="text-sm text-slate-500">No inventory items are registered in this company.</p>}
+      <button className="btn-secondary text-xs" disabled={busy} onClick={()=>void load()}>Refresh reconciliation</button>
+    </section>}
 
     {tab === "expiry" && <section className="card overflow-x-auto">
       <h2 className="font-semibold mb-2">Expiry and traceability exceptions</h2>
