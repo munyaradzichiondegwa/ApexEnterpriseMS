@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 88,
-  "migrationIdCount": 88,
+  "sourceFileCount": 90,
+  "migrationIdCount": 90,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1982,6 +1982,51 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261223210000"
+    },
+    {
+      "migrationId": "20261223220000_AddInventoryLotQuarantineControls",
+      "className": "AddInventoryLotQuarantineControls",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223220000_AddInventoryLotQuarantineControls.cs",
+      "sourceSha": "ffe27e113707303c3e4c17776e425b938f2b3379",
+      "operations": {
+        "AddColumn": 4,
+        "CreateTable": 1,
+        "CreateIndex": 1,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "InventoryLotBalances",
+        "IsQuarantined",
+        "QuarantineReason",
+        "QuarantinedAt",
+        "QuarantinedBy",
+        "InventoryLotQuarantineEvents",
+        "InventoryLotBalanceId",
+        "apex_block_audit_changes",
+        "trg_inventory_quarantine_events_append_only",
+        "trg_inventory_quarantine_events_no_truncate"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223220000"
+    },
+    {
+      "migrationId": "20261223230000_AddProjectCostJournalReversalEvidence",
+      "className": "AddProjectCostJournalReversalEvidence",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223230000_AddProjectCostJournalReversalEvidence.cs",
+      "sourceSha": "9ce2686e96f9cef923e73ba4bb2d8f5044b2c220",
+      "operations": {
+        "AddColumn": 1,
+        "DropIndex": 1,
+        "CreateIndex": 2
+      },
+      "referencedIdentifiers": [
+        "ProjectCostJournals",
+        "ReversalJournalEntryId",
+        "IX_ProjectCostJournals_CompanyId_SourceType_SourceId",
+        "IX_ProjectCostJournals_CompanyId_ReversalJournalEntryId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223230000"
     }
   ],
   "verificationBaseline": {
