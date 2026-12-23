@@ -159,7 +159,12 @@ namespace ApexERP.Tests
                 invoiceId = invoice.Id;
                 var result = await match.EvaluateAndStoreAsync(f.CompanyId, invoice);
                 Assert.Equal(MatchOutcome.Discrepancy, result.Outcome);
+                var preparer = Guid.NewGuid();
+                invoice.CreatedBy = preparer;
                 await ctx.SaveChangesAsync();
+
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    match.OverrideAsync(f.CompanyId, invoiceId, preparer, "Self-approval must be blocked."));
             }
 
             var approverOne = Guid.NewGuid();
