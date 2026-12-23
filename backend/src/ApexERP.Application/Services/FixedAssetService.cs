@@ -209,8 +209,12 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException("Component allocation cannot be backdated before depreciation, revaluation or impairment for asset " + asset.AssetNo + ".");
                 }
 
-                var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
-                    ?? throw new InvalidOperationException("Company not found.");
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the component allocation company.");
+                // Preserve the tenant boundary while allowing legacy tenantless companies to resolve.
+                var company = await _db.Companies.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.Id == companyId && x.TenantId == _db.CurrentTenantId, token)
+                    ?? throw new InvalidOperationException("Company not found in the active tenant.");
                 var glLines = new List<GlLineRequest>();
                 foreach (var allocation in allocations)
                 {
