@@ -237,6 +237,102 @@ public sealed class InventoryWarehouseTransferIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Warehouse_transfer_preserves_lot_expiry_and_unique_serial_identity()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var sourceId = Guid.NewGuid();
+        var destinationId = Guid.NewGuid();
+        var lotItemId = Guid.NewGuid();
+        var serialItemId = Guid.NewGuid();
+        var lotReceiptId = Guid.NewGuid();
+        var serialReceiptId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Traceable warehouse transfer",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Warehouses.AddRange(
+                new Warehouse { Id = sourceId, CompanyId = companyId, Code = "TRACE-S", Name = "Trace source" },
+                new Warehouse { Id = destinationId, CompanyId = companyId, Code = "TRACE-D", Name = "Trace destination" });
+            seed.InventoryItems.AddRange(
+                new InventoryItem
+                {
+                    Id = lotItemId, CompanyId = companyId, Sku = "LOT-XFER", Name = "Expiry tracked lot",
+                    QuantityOnHand = 10m, AverageCost = 5m, ValuationMethod = ValuationMethod.AVCO,
+                    RequiresLotTracking = true, RequiresExpiryTracking = true
+                },
+                new InventoryItem
+                {
+                    Id = serialItemId, CompanyId = companyId, Sku = "SERIAL-XFER", Name = "Serial tracked unit",
+                    QuantityOnHand = 1m, AverageCost = 20m, ValuationMethod = ValuationMethod.AVCO,
+                    RequiresSerialTracking = true
+                });
+            seed.InventoryMovements.AddRange(
+                new InventoryMovement
+                {
+                    Id = lotReceiptId, CompanyId = companyId, InventoryItemId = lotItemId,
+                    WarehouseId = sourceId, MovementDate = new DateTime(2026, 12, 1),
+                    MovementType = MovementType.GRN, Quantity = 10m, UnitCost = 5m, Reference = "LOT-RECEIPT"
+                },
+                new InventoryMovement
+                {
+                    Id = serialReceiptId, CompanyId = companyId, InventoryItemId = serialItemId,
+                    WarehouseId = sourceId, MovementDate = new DateTime(2026, 12, 1),
+                    MovementType = MovementType.GRN, Quantity = 1m, UnitCost = 20m, Reference = "SERIAL-RECEIPT"
+                });
+            seed.InventoryLotBalances.AddRange(
+                new InventoryLotBalance
+                {
+                    CompanyId = companyId, InventoryItemId = lotItemId, WarehouseId = sourceId,
+                    LotNumber = "LOT-EXP-01", ExpiryDate = new DateTime(2027, 1, 15),
+                    QuantityOnHand = 4m, UnitCost = 4m, SourceMovementId = lotReceiptId
+                },
+                new InventoryLotBalance
+                {
+                    CompanyId = companyId, InventoryItemId = lotItemId, WarehouseId = sourceId,
+                    LotNumber = "LOT-EXP-02", ExpiryDate = new DateTime(2027, 2, 15),
+                    QuantityOnHand = 6m, UnitCost = 6m, SourceMovementId = lotReceiptId
+                },
+                new InventoryLotBalance
+                {
+                    CompanyId = companyId, InventoryItemId = serialItemId, WarehouseId = sourceId,
+                    LotNumber = "SERIAL-001", SerialNumber = "SERIAL-001",
+                    QuantityOnHand = 1m, UnitCost = 20m, SourceMovementId = serialReceiptId
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var service = new InventoryService(ctx,
+                new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            await service.TransferAsync(companyId, lotItemId, sourceId, destinationId,
+                5m, new DateTime(2026, 12, 20));
+            await service.TransferAsync(companyId, serialItemId, sourceId, destinationId,
+                1m, new DateTime(2026, 12, 20));
+        }
+
+        await using var verify = db.NewContext(companyId);
+        var lotBalances = await verify.InventoryLotBalances.Where(x => x.InventoryItemId == lotItemId).ToListAsync();
+        Assert.Equal(5m, lotBalances.Where(x => x.WarehouseId == sourceId).Sum(x => x.QuantityOnHand));
+        Assert.Equal(5m, lotBalances.Where(x => x.WarehouseId == destinationId).Sum(x => x.QuantityOnHand));
+        Assert.Equal(4m, lotBalances.Single(x => x.WarehouseId == destinationId && x.LotNumber == "LOT-EXP-01").QuantityOnHand);
+        Assert.Equal(1m, lotBalances.Single(x => x.WarehouseId == destinationId && x.LotNumber == "LOT-EXP-02").QuantityOnHand);
+        Assert.Equal(new DateTime(2027, 1, 15),
+            lotBalances.Single(x => x.WarehouseId == destinationId && x.LotNumber == "LOT-EXP-01").ExpiryDate);
+        var serial = await verify.InventoryLotBalances.SingleAsync(x =>
+            x.InventoryItemId == serialItemId && x.SerialNumber == "SERIAL-001");
+        Assert.Equal(destinationId, serial.WarehouseId);
+        Assert.Equal(1m, serial.QuantityOnHand);
+        Assert.Equal(10m, (await verify.InventoryItems.SingleAsync(x => x.Id == lotItemId)).QuantityOnHand);
+        Assert.Equal(1m, (await verify.InventoryItems.SingleAsync(x => x.Id == serialItemId)).QuantityOnHand);
+    }
+
+    [PostgresFact]
     public async Task Stock_issue_cannot_consume_quantity_allocated_to_a_different_warehouse()
     {
         await using var db = await TestDb.CreateAsync();
