@@ -598,8 +598,10 @@ public sealed class ManufacturingWorkflowIntegrationTests
         var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
         await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
         var service = CreateService(ctx);
+        var bomId = await ctx.WorkOrders.Where(x => x.Id == scenario.WorkOrderId)
+            .Select(x => x.BomHeaderId).SingleAsync();
 
-        var originalStandard = await service.CalculateStandardUnitCostAsync(scenario.CompanyId, scenario.BomHeaderId);
+        var originalStandard = await service.CalculateStandardUnitCostAsync(scenario.CompanyId, bomId);
         Assert.Equal(5m, originalStandard);
 
         var first = await ctx.InventoryItems.SingleAsync(x => x.Id == scenario.FirstComponentId);
@@ -608,7 +610,7 @@ public sealed class ManufacturingWorkflowIntegrationTests
         second.AverageCost = 35m;
         await ctx.SaveChangesAsync();
 
-        var recalculatedStandard = await service.CalculateStandardUnitCostAsync(scenario.CompanyId, scenario.BomHeaderId);
+        var recalculatedStandard = await service.CalculateStandardUnitCostAsync(scenario.CompanyId, bomId);
         Assert.Equal(5m, recalculatedStandard);
     }
 
