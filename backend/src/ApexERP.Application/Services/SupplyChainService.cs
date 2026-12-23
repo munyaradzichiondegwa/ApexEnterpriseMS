@@ -424,8 +424,7 @@ namespace ApexERP.Application.Services
                         .Where(x => x.GoodsReceiptLineId == receiptLine.Id).Sum(x => x.Quantity);
                     if (line.Quantity > receiptLine.QuantityReceived - priorReceiptReturns)
                         throw new InvalidOperationException("The supplier return exceeds the remaining quantity on its goods-receipt line.");
-                    var invoiced = invoices.SelectMany(x => x.Lines)
-                        .Where(x => x.InventoryItemId == poLine.InventoryItemId).Sum(x => x.Quantity);
+                    var invoiced = GetInvoicedQuantityForPurchaseOrderLine(invoices, po.Lines, poLine);
                     var otherDraftReturnsForPoLine = otherReturns.Where(x => x.Status == "Draft")
                         .SelectMany(x => x.Lines)
                         .Where(x => allReceiptLines.Any(r => r.Id == x.GoodsReceiptLineId &&
