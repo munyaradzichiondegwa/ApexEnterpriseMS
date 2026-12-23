@@ -244,7 +244,7 @@ public sealed class ManufacturingWorkflowIntegrationTests
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 CreateService(ctx).CompleteAsync(scenario.CompanyId, scenario.WorkOrderId,
                     0.5m, 5m, 3m, new DateTime(2026, 12, 16)));
-            Assert.Contains("Partial production closeout is not supported", error.Message);
+            Assert.Contains("Legacy work orders without controlled routing must complete the full released quantity", error.Message);
             Assert.Empty(await ctx.InventoryMovements.ToListAsync());
             Assert.Empty(await ctx.JournalEntries.ToListAsync());
         }
