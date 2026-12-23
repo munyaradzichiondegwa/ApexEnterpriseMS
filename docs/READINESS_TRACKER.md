@@ -2171,3 +2171,13 @@ Additional acceptance hardening (23 Dec 2026): project closeout excludes a cost 
 Inventory traceability acceptance (23 Dec 2026): warehouse transfers now reconcile tracked source balances to the source movement ledger, move lot quantities deterministically while preserving expiry and lot identity, and relocate unique serial records rather than duplicating serials. A PostgreSQL regression verifies partial lot transfers across expiry dates and a serial transfer; mismatched or incomplete source traceability fails closed.
 
 Inventory FEFO gap closure (23 Dec 2026): expiry-tracked, non-serial issues can omit a lot identifier and consume unexpired trace balances in earliest-expiry order. Serial issues, supplier returns, explicit expiry write-offs and non-expiry lot-controlled issues retain exact-identity requirements. Added PostgreSQL acceptance to prove expired stock is not selected and physical FEFO selection does not replace FIFO cost-layer ordering. Pending exact-head CI; not yet marked passed.
+
+## AP three-way-match hardening — 2026-12-23
+
+Implementation added to PR #144; verification pending exact-head CI:
+- Persist matching discrepancies as Draft invoice review state; posting returns HTTP 409 and creates no journal.
+- Add nullable ApInvoiceLine.PurchaseOrderLineId, FK/index and migration; explicit PO-line attribution for duplicate-item PO lines, with safe legacy fallback only when unambiguous.
+- Compare invoice prices per PO line/per invoice line; quantities aggregate only within the same PO line.
+- Serialize matching, posting and override using transaction-scoped invoice/PO locks; reload state after lock acquisition and reject competing/stale approvals.
+- Re-evaluate the discrepancy at posting; invalidate overrides when the reviewed evidence changes.
+- Added PostgreSQL tests for averaging concealment, discrepancy persistence/no journal, competing reviewers and stale override invalidation. This is not closed until exact-head backend/PostgreSQL, migration and frontend CI pass.
