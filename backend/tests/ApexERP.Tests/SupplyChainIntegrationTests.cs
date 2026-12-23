@@ -1154,4 +1154,80 @@ public sealed class SupplyChainIntegrationTests
         Assert.Empty(await ctx.InventoryMovements.ToListAsync());
     }
 
+
+    [PostgresFact]
+    public async Task Supplier_return_invoice_matching_uses_exact_PO_line_when_same_item_is_repeated()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        Guid poId;
+        Guid firstPoLineId;
+        Guid secondPoLineId;
+        Guid secondReceiptLineId;
+        Guid returnId;
+
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var service = CreateSupplyChainService(ctx);
+            var po = await service.CreatePurchaseOrderAsync(companyId, seeded.VendorId,
+                new DateTime(2026, 11, 27), null,
+                new[]
+                {
+                    new PoLineRequest(seeded.ItemId, 4m, 5m),
+                    new PoLineRequest(seeded.ItemId, 4m, 8m)
+                });
+            po = await service.ApproveAsync(companyId, po.Id, Guid.NewGuid());
+            poId = po.Id;
+            firstPoLineId = po.Lines.OrderBy(x => x.UnitCost).First().Id;
+            secondPoLineId = po.Lines.OrderBy(x => x.UnitCost).Last().Id;
+            var receipt = await service.ReceiveGoodsAsync(companyId, po.Id,
+                new DateTime(2026, 11, 28), null,
+                new[]
+                {
+                    new GrnLineRequest(firstPoLineId, seeded.ItemId, 4m, 5m),
+                    new GrnLineRequest(secondPoLineId, seeded.ItemId, 4m, 8m)
+                });
+            secondReceiptLineId = receipt.Lines.Single(x => x.PurchaseOrderLineId == secondPoLineId).Id;
+
+            var item = await ctx.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId);
+            var invoice = new ApInvoice
+            {
+                CompanyId = companyId, SupplierId = seeded.VendorId,
+                InvoiceNo = "AP-REPEATED-ITEM-001", InvoiceDate = new DateTime(2026, 11, 29),
+                DueDate = new DateTime(2026, 12, 29), Currency = "USD", ExchangeRate = 1m,
+                Subtotal = 20m, Total = 20m, Outstanding = 20m,
+                Status = InvoiceStatus.Posted, PurchaseOrderId = po.Id, MatchStatus = "Matched"
+            };
+            invoice.Lines.Add(new ApInvoiceLine
+            {
+                ApInvoiceId = invoice.Id, InventoryItemId = seeded.ItemId,
+                PurchaseOrderLineId = firstPoLineId, Description = "First priced line",
+                Quantity = 4m, UnitCost = 5m, LineSubtotal = 20m, LineTotal = 20m,
+                GlAccountId = item.CogsAccountId
+            });
+            ctx.ApInvoices.Add(invoice);
+            await ctx.SaveChangesAsync();
+
+            var supplierReturn = await service.CreateSupplierReturnAsync(companyId, receipt.Id,
+                new DateTime(2026, 11, 30), "Return second same-item PO line", new[]
+                {
+                    new SupplierReturnLineRequest(secondReceiptLineId, 4m)
+                }, Guid.NewGuid());
+            Assert.Equal(4m, supplierReturn.Lines.Single().Quantity);
+            supplierReturn = await service.PostSupplierReturnAsync(companyId, supplierReturn.Id, Guid.NewGuid());
+            Assert.Equal("Posted", supplierReturn.Status);
+            returnId = supplierReturn.Id;
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var lines = await verify.PurchaseOrderLines.Where(x => x.PurchaseOrderId == poId)
+            .OrderBy(x => x.UnitCost).ToListAsync();
+        Assert.Equal(4m, lines.Single(x => x.Id == firstPoLineId).QuantityReceived);
+        Assert.Equal(0m, lines.Single(x => x.Id == secondPoLineId).QuantityReceived);
+        Assert.Equal("Posted", (await verify.SupplierReturns.SingleAsync(x => x.Id == returnId)).Status);
+        Assert.Equal(-4m, await verify.InventoryMovements.Where(x =>
+            x.CompanyId == companyId && x.MovementType == MovementType.SupplierReturn)
+            .SumAsync(x => x.Quantity));
+    }
 }
