@@ -572,8 +572,8 @@ public sealed class ManufacturingWorkflowIntegrationTests
             EffectiveDate = new DateTime(2026, 12, 1), StandardBatchQty = 1m, Status = BomStatus.Active,
             Lines = new List<BomLine>
             {
-                new() { ComponentItemId = firstComponentId, QtyPerUnit = 1m, UnitOfMeasure = "EA", ScrapFactor = 0m },
-                new() { ComponentItemId = secondComponentId, QtyPerUnit = 1m, UnitOfMeasure = "EA", ScrapFactor = 0m }
+                new() { ComponentItemId = firstComponentId, QtyPerUnit = 1m, UnitOfMeasure = "EA", ScrapFactor = 0m, StandardUnitCost = 2m },
+                new() { ComponentItemId = secondComponentId, QtyPerUnit = 1m, UnitOfMeasure = "EA", ScrapFactor = 0m, StandardUnitCost = 3m }
             }
         });
         seed.WorkOrders.Add(new WorkOrder
