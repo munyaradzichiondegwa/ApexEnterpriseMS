@@ -578,8 +578,11 @@ namespace ApexERP.Application.Services
                 if (Math.Abs(recordedCredits - milestone.CreditedAmount) > 0.01m)
                     throw new InvalidOperationException("Existing milestone credit-note linkage does not reconcile to the credited amount.");
                 var remainingBilledValue = milestone.BilledAmount - milestone.CreditedAmount;
-                if (creditNote.Amount <= 0m || creditNote.Amount > remainingBilledValue + 0.000001m)
-                    throw new InvalidOperationException("The credit note exceeds the milestone's remaining billed value.");
+                // Milestone values and linked credit amounts are net revenue. The AP/AR credit
+                // note amount includes VAT, so only its net revenue component may be compared
+                // with the milestone's remaining billed balance.
+                if (netCreditAmount > remainingBilledValue + 0.000001m)
+                    throw new InvalidOperationException("The net revenue portion of the credit note exceeds the milestone's remaining billed value.");
                 var credit = new ProjectMilestoneCredit
                 {
                     CompanyId = companyId, ProjectMilestoneId = milestoneId,
