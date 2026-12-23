@@ -1032,6 +1032,7 @@ namespace ApexERP.Application.Services
                     Quantity = quantity, UnitCost = item.AverageCost, Reference = transferReference + "-IN"
                 };
                 decimal transferredValue = 0m;
+                List<Guid>? eligibleSourceMovementIds = null;
 
                 if (item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking)
                 {
@@ -1070,6 +1071,7 @@ namespace ApexERP.Application.Services
                     var eligibleTraceBalances = traceBalances.Where(x => !x.IsQuarantined).ToList();
                     if (eligibleTraceBalances.Sum(x => x.QuantityOnHand) < quantity)
                         throw new InvalidOperationException("Warehouse transfer exceeds non-quarantined stock; quarantined lots and serials cannot be transferred.");
+                    eligibleSourceMovementIds = eligibleTraceBalances.Select(x => x.SourceMovementId).Distinct().ToList();
                     var remainingTraceQuantity = quantity;
                     foreach (var sourceBalance in eligibleTraceBalances)
                     {
@@ -1123,9 +1125,12 @@ namespace ApexERP.Application.Services
 
                 if (item.ValuationMethod == ValuationMethod.FIFO)
                 {
-                    var layers = await _db.InventoryCostLayers.Where(x => x.CompanyId == companyId &&
-                        x.InventoryItemId == itemId && x.WarehouseId == sourceWarehouseId && x.RemainingQuantity > 0m)
-                        .OrderBy(x => x.ReceiptDate).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(token);
+                    var layerQuery = _db.InventoryCostLayers.Where(x => x.CompanyId == companyId &&
+                        x.InventoryItemId == itemId && x.WarehouseId == sourceWarehouseId && x.RemainingQuantity > 0m);
+                    if (eligibleSourceMovementIds != null)
+                        layerQuery = layerQuery.Where(x => eligibleSourceMovementIds.Contains(x.SourceMovementId));
+                    var layers = await layerQuery.OrderBy(x => x.ReceiptDate)
+                        .ThenBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(token);
                     var remaining = quantity;
                     foreach (var layer in layers)
                     {
