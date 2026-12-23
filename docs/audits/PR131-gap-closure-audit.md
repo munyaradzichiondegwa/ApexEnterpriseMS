@@ -129,3 +129,6 @@ Project closeout actual-cost totals now sum only source records backed by a veri
 
 
 Additional acceptance hardening (23 Dec 2026): project closeout excludes a cost journal when a posted GL reversal references it, including legacy rows whose original status remains `Posted`; a PostgreSQL regression verifies exclusion from actual cost and a reconciliation blocker. Fixed-asset component allocation posting now refreshes every allocation row after acquiring the parent-asset transaction lock. Its PostgreSQL acceptance test races eight independent posting contexts and requires exactly one successful batch post, protecting asset balances and GL from duplicate concurrent posting.
+
+
+Inventory traceability acceptance (23 Dec 2026): warehouse transfers now reconcile tracked source balances to the source movement ledger, move lot quantities deterministically while preserving expiry and lot identity, and relocate unique serial records rather than duplicating serials. A PostgreSQL regression verifies partial lot transfers across expiry dates and a serial transfer; mismatched or incomplete source traceability fails closed.
