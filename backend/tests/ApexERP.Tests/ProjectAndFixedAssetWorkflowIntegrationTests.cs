@@ -891,6 +891,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var surplusAccountId = Guid.NewGuid();
         var lossAccountId = Guid.NewGuid();
         var bankAccountId = Guid.NewGuid();
+        var openingBalanceAccountId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
@@ -907,7 +908,8 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 new GlAccount { Id = accumulatedAccountId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = surplusAccountId, CompanyId = companyId, Code = "3200", Name = "Revaluation surplus", Type = GlAccountType.Equity, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = lossAccountId, CompanyId = companyId, Code = "6500", Name = "Revaluation loss", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
-                new GlAccount { Id = bankAccountId, CompanyId = companyId, Code = "1100", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
+                new GlAccount { Id = bankAccountId, CompanyId = companyId, Code = "1100", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = openingBalanceAccountId, CompanyId = companyId, Code = "3000", Name = "Opening balance equity", Type = GlAccountType.Equity, Currency = "USD", IsActive = true, IsPostable = true });
             seed.CompanySettings.Add(new CompanySetting
             {
                 CompanyId = companyId, Key = "fixed-assets.revaluationLossAccountId", Value = lossAccountId.ToString("D")
@@ -932,12 +934,30 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
 
         await using (var ctx = db.NewContext(companyId, tenantId: tenantId))
         {
-            var service = new FixedAssetService(ctx,
-                new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            var audit = new AuditService(ctx);
+            var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+            var service = new FixedAssetService(ctx, gl);
+            // Seed opening control-account balances for the parent asset and its
+            // pre-existing revaluation surplus before testing subsequent lifecycle journals.
+            await gl.PostAsync(companyId, new DateTime(2026, 12, 1), JournalSource.Assets,
+                "Opening fixed-asset balances", "FA-REVAL-OPENING",
+                new[]
+                {
+                    new GlLineRequest(assetAccountId, 100m, 0m, "USD", 1m, Narrative: "Opening asset cost"),
+                    new GlLineRequest(surplusAccountId, 0m, 30m, "USD", 1m, Narrative: "Opening revaluation surplus"),
+                    new GlLineRequest(openingBalanceAccountId, 0m, 70m, "USD", 1m, Narrative: "Opening balance offset")
+                });
             var component = await service.RegisterAssetAsync(companyId, "FA-REVAL-01-C1",
                 "Component asset", categoryId, new DateTime(2025, 1, 1), 10m,
                 DepreciationMethod.StraightLine, 120, 0m, null, default, assetId);
             Assert.Equal(assetId, component.ParentAssetId);
+            await gl.PostAsync(companyId, new DateTime(2026, 12, 1), JournalSource.Assets,
+                "Opening component cost", "FA-REVAL-01-C1-OPENING",
+                new[]
+                {
+                    new GlLineRequest(assetAccountId, 10m, 0m, "USD", 1m, Narrative: "Opening component cost"),
+                    new GlLineRequest(openingBalanceAccountId, 0m, 10m, "USD", 1m, Narrative: "Opening component offset")
+                });
             var revaluation = await service.RevalueAsync(companyId, assetId,
                 new DateTime(2026, 12, 20), 50m, "Independent valuer");
             Assert.Equal(-50m, revaluation.SurplusAmount);
