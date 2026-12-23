@@ -339,35 +339,6 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             ctx.ApInvoices.Remove(await ctx.ApInvoices.SingleAsync(x => x.Id == vendorInvoiceId));
             await ctx.SaveChangesAsync();
 
-            // Legacy/inconsistent ledger state: the original journal still says Posted,
-            // but a posted reversal already references it. Closeout must not count that source.
-            var timesheetCostRecord = await ctx.ProjectCostJournals.SingleAsync(x =>
-                x.CompanyId == companyId && x.ProjectId == projectId &&
-                x.SourceType == "Timesheet" && x.SourceId == timesheetId);
-            var originalTimesheetJournal = await ctx.JournalEntries.SingleAsync(x =>
-                x.CompanyId == companyId && x.Id == timesheetCostRecord.JournalEntryId);
-            var legacyReversal = new JournalEntry
-            {
-                CompanyId = companyId,
-                EntryNo = "TEST-PRJ-REVERSAL",
-                EntryDate = new DateTime(2026, 12, 15),
-                PeriodId = originalTimesheetJournal.PeriodId,
-                Source = originalTimesheetJournal.Source,
-                Reference = "TEST-PRJ-REVERSAL",
-                Status = JournalStatus.Posted,
-                ReversalOfId = originalTimesheetJournal.Id
-            };
-            ctx.JournalEntries.Add(legacyReversal);
-            await ctx.SaveChangesAsync();
-            var reversedSourceCloseout = await service.PrepareProjectCloseoutAsync(
-                companyId, projectId, closeoutPreparer);
-            Assert.Equal("Blocked", reversedSourceCloseout.Status);
-            Assert.Equal(1, reversedSourceCloseout.UnreconciledCostCount);
-            Assert.Equal(240m, reversedSourceCloseout.TotalActualCost);
-            ctx.ProjectCloseouts.Remove(reversedSourceCloseout);
-            ctx.JournalEntries.Remove(legacyReversal);
-            await ctx.SaveChangesAsync();
-
             var orphanedPostedCost = new ProjectCostJournal
             {
                 CompanyId = companyId, ProjectId = projectId, SourceType = "Timesheet",
@@ -418,4 +389,86 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         Assert.Equal("Closed", savedCloseout.Status);
         Assert.Contains("\"BlockerCount\":0", savedCloseout.EvidenceJson);
     }
+    [PostgresFact]
+    public async Task Project_closeout_excludes_a_cost_journal_with_a_posted_reversal_without_deleting_ledger_history()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var originalJournalId = Guid.NewGuid();
+        var reversalJournalId = Guid.NewGuid();
+        var costJournalId = Guid.NewGuid();
+        var debitAccountId = Guid.NewGuid();
+        var creditAccountId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "Project reversal evidence tenant"
+            });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Project reversal evidence company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-REVERSAL-EVIDENCE",
+                Name = "Reversal evidence project", StartDate = new DateTime(2026, 1, 1),
+                EndDate = new DateTime(2026, 12, 31), Budget = 1000m, Status = ProjectStatus.Active
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = debitAccountId, CompanyId = companyId, Code = "6200", Name = "Project cost", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = creditAccountId, CompanyId = companyId, Code = "2200", Name = "Accrued project cost", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.JournalEntries.AddRange(
+                new JournalEntry
+                {
+                    Id = originalJournalId, CompanyId = companyId, EntryNo = "TEST-PRJ-ORIGINAL",
+                    EntryDate = new DateTime(2026, 12, 10), PeriodId = periodId,
+                    Source = JournalSource.Manual, Reference = "TEST-PRJ-ORIGINAL",
+                    Status = JournalStatus.Posted
+                },
+                new JournalEntry
+                {
+                    Id = reversalJournalId, CompanyId = companyId, EntryNo = "TEST-PRJ-REVERSAL",
+                    EntryDate = new DateTime(2026, 12, 15), PeriodId = periodId,
+                    Source = JournalSource.Manual, Reference = "TEST-PRJ-REVERSAL",
+                    Status = JournalStatus.Posted, ReversalOfId = originalJournalId
+                });
+            seed.ProjectCostJournals.Add(new ProjectCostJournal
+            {
+                Id = costJournalId, CompanyId = companyId, ProjectId = projectId,
+                SourceType = "Manual", SourceId = Guid.NewGuid(), CostDate = new DateTime(2026, 12, 10),
+                Amount = 200m, DebitAccountId = debitAccountId, CreditAccountId = creditAccountId,
+                Status = "Posted", PreparedBy = Guid.NewGuid(), PostedBy = Guid.NewGuid(),
+                PostedAt = new DateTime(2026, 12, 10), JournalEntryId = originalJournalId
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var service = new ProjectService(ctx,
+            new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+        var closeout = await service.PrepareProjectCloseoutAsync(companyId, projectId, Guid.NewGuid());
+
+        Assert.Equal("Blocked", closeout.Status);
+        Assert.Equal(1, closeout.UnreconciledCostCount);
+        Assert.Equal(0m, closeout.TotalActualCost);
+        Assert.Contains(costJournalId.ToString(), closeout.EvidenceJson);
+        Assert.Equal(2, await ctx.JournalEntries.CountAsync(x => x.CompanyId == companyId));
+        Assert.Equal(JournalStatus.Posted,
+            (await ctx.JournalEntries.SingleAsync(x => x.Id == originalJournalId)).Status);
+        Assert.Equal(originalJournalId,
+            (await ctx.ProjectCostJournals.SingleAsync(x => x.Id == costJournalId)).JournalEntryId);
+    }
+
 }
