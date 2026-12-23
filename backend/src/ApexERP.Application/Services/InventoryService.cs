@@ -5,6 +5,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.Application.Services
 {
+    public sealed record InventoryExpiryAlert(
+        Guid InventoryItemId, string Sku, string ItemName, Guid? WarehouseId, string? WarehouseCode,
+        string LotNumber, string? SerialNumber, DateTime? ExpiryDate, decimal QuantityOnHand,
+        decimal UnitCost, int? DaysToExpiry, string Status);
+
     /// <summary>
     /// Implements real FIFO and Weighted-Average (AVCO) perpetual inventory costing, and posts
     /// every movement to the GL (Inventory Asset debit / Cost of Sales credit and vice versa)
@@ -19,6 +24,42 @@ namespace ApexERP.Application.Services
         {
             _db = db;
             _gl = gl;
+        }
+
+        public async Task<IReadOnlyList<InventoryExpiryAlert>> GetExpiryAlertsAsync(
+            Guid companyId, DateTime asOfDate, int daysAhead = 90, CancellationToken ct = default)
+        {
+            if (companyId == Guid.Empty || asOfDate == default || daysAhead < 0 || daysAhead > 365)
+                throw new InvalidOperationException("Expiry monitoring requires a company, valid as-of date and a horizon between 0 and 365 days.");
+
+            var today = asOfDate.Date;
+            var horizon = today.AddDays(daysAhead);
+            var balances = await (
+                from lot in _db.InventoryLotBalances
+                join item in _db.InventoryItems on lot.InventoryItemId equals item.Id
+                join warehouse in _db.Warehouses on lot.WarehouseId equals warehouse.Id into warehouseJoin
+                from warehouse in warehouseJoin.DefaultIfEmpty()
+                where lot.CompanyId == companyId && item.CompanyId == companyId &&
+                    item.RequiresExpiryTracking && lot.QuantityOnHand > 0m &&
+                    (!lot.ExpiryDate.HasValue || lot.ExpiryDate.Value.Date <= horizon)
+                select new
+                {
+                    lot.InventoryItemId, item.Sku, ItemName = item.Name, lot.WarehouseId,
+                    WarehouseCode = warehouse == null ? null : warehouse.Code,
+                    lot.LotNumber, lot.SerialNumber, lot.ExpiryDate, lot.QuantityOnHand, lot.UnitCost
+                }).ToListAsync(ct);
+
+            return balances.Select(x =>
+            {
+                var days = x.ExpiryDate.HasValue ? (int?)(x.ExpiryDate.Value.Date - today).Days : null;
+                var status = !x.ExpiryDate.HasValue ? "MissingExpiry" :
+                    x.ExpiryDate.Value.Date < today ? "Expired" :
+                    x.ExpiryDate.Value.Date <= horizon ? "DueSoon" : "Current";
+                return new InventoryExpiryAlert(x.InventoryItemId, x.Sku, x.ItemName,
+                    x.WarehouseId, x.WarehouseCode, x.LotNumber, x.SerialNumber,
+                    x.ExpiryDate, x.QuantityOnHand, x.UnitCost, days, status);
+            }).OrderBy(x => x.ExpiryDate ?? DateTime.MinValue)
+              .ThenBy(x => x.Sku).ThenBy(x => x.LotNumber).ToList();
         }
 
         /// <summary>Receive stock in (GRN, production receipt, positive adjustment).</summary>
