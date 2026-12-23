@@ -978,7 +978,8 @@ namespace ApexERP.Application.Services
                         movement = await IssueAsync(companyId, item.Id, count.WarehouseId,
                             -variance, count.CountDate, MovementType.Adjustment,
                             issueReference, ct: token, lotNumber: selectedLot?.LotNumber,
-                            serialNumber: selectedLot?.SerialNumber, traceBalanceId: selectedLot?.Id);
+                            serialNumber: selectedLot?.SerialNumber, traceBalanceId: selectedLot?.Id,
+                            sourceMovementId: selectedLot?.SourceMovementId);
                         if (selectedLot != null)
                             selectedLot.QuantityOnHand = line.CountedQuantity;
                     }
