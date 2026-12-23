@@ -2844,6 +2844,9 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<decimal>("ScrapFactor")
                         .HasColumnType("numeric(20,6)");
 
+                    b.Property<decimal>("StandardUnitCost")
+                        .HasColumnType("numeric(20,6)");
+
                     b.Property<string>("UnitOfMeasure")
                         .IsRequired()
                         .HasColumnType("text");
@@ -8614,6 +8617,8 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<decimal>("OverheadCost").HasColumnType("numeric(20,6)");
                     b.Property<decimal>("PlannedRunHours").HasColumnType("numeric(20,6)");
                     b.Property<decimal>("PlannedSetupHours").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("StandardLabourRatePerHour").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("StandardOverheadRatePerHour").HasColumnType("numeric(20,6)");
                     b.Property<DateTime>("ScheduledEnd").HasColumnType("timestamp with time zone");
                     b.Property<DateTime>("ScheduledStart").HasColumnType("timestamp with time zone");
                     b.Property<int>("Sequence").HasColumnType("integer");
