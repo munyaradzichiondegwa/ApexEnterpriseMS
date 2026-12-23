@@ -295,9 +295,10 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
             <div><div className="text-xs text-slate-500">Actual labour</div><div className="font-medium">{fmt(variance.actualLabourCost)}</div></div>
             <div><div className="text-xs text-slate-500">Standard overhead</div><div className="font-medium">{fmt(variance.standardOverheadCost)}</div></div>
             <div><div className="text-xs text-slate-500">Actual overhead</div><div className="font-medium">{fmt(variance.actualOverheadCost)}</div></div>
-            <div><div className="text-xs text-slate-500">Scrap cost</div><div className="font-medium">{fmt(variance.scrapCost)}</div></div>
+            <div><div className="text-xs text-slate-500">Scrap allocation · included in actual cost</div><div className="font-medium">{fmt(variance.scrapCost)}</div></div>
             <div><div className="text-xs text-slate-500">Rework cost</div><div className="font-medium">{fmt(variance.reworkCost)}</div></div>
           </div>
+          <p className="text-xs text-slate-500">Scrap cost is a disposition of the actual material and conversion costs shown above, not an additional cost pool. Rework cost is incremental WIP expenditure.</p>
           <div className="border-t pt-3"><div className="text-xs text-slate-500">Net production variance · {variance.status}</div><div className="text-xl font-semibold">{fmt(variance.totalVariance)}</div><div className="text-xs text-slate-500">{variance.journalEntryId ? "Posted to the general ledger" : "No variance journal required"}</div></div>
         </> : <p className="text-sm text-slate-500">Variance analysis becomes available after routed production is completed.</p>}
       </section>
