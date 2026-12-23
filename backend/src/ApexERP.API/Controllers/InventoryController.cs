@@ -436,7 +436,14 @@ namespace ApexERP.API.Controllers
             var fifoLayersReconciled = item.ValuationMethod != ValuationMethod.FIFO ||
                 Math.Abs(totalLayerQuantity - totalMovementQuantity) <= 0.000001m;
             var noNegativeLocations = negativeLocations.Count == 0;
-            var eligiblePhysical = !quantityReconciled || !traceabilityReconciled || !noNegativeLocations
+            var unassignedTraceabilityReconciled =
+                !(item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking ||
+                  unassignedTrace.Quantity > 0m) ||
+                Math.Abs(unassigned - unassignedTrace.Quantity) <= 0.000001m;
+            var traceabilityLocationsReconciled = rows.All(x => x.TraceabilityReconciled) &&
+                unassignedTraceabilityReconciled;
+            var eligiblePhysical = !quantityReconciled || !traceabilityReconciled ||
+                !traceabilityLocationsReconciled || !noNegativeLocations
                 ? 0m : item.QuantityOnHand - totalQuarantinedQuantity - totalExpiredOrMissingQuantity;
             var reservationsCovered = reservedQuantity <= eligiblePhysical + 0.000001m;
             return Ok(new
@@ -457,12 +464,13 @@ namespace ApexERP.API.Controllers
                 availableToPromise = eligiblePhysical - reservedQuantity,
                 quantityReconciled,
                 traceabilityReconciled,
+                traceabilityLocationsReconciled,
                 fifoLayersReconciled,
                 noNegativeLocations,
                 reservationsCovered,
                 negativeLocations,
-                integrityPassed = quantityReconciled && traceabilityReconciled && fifoLayersReconciled &&
-                    noNegativeLocations && reservationsCovered
+                integrityPassed = quantityReconciled && traceabilityReconciled && traceabilityLocationsReconciled &&
+                    fifoLayersReconciled && noNegativeLocations && reservationsCovered
             });
         }
 
