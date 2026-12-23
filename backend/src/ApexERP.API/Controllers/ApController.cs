@@ -141,6 +141,18 @@ namespace ApexERP.API.Controllers
             {
                 var invoice = await _ap.PostInvoiceAsync(CompanyId, id, req.ApControlAccountId, req.VatInputAccountId, req.WhtPayableAccountId);
 
+                // A three-way-match block is a committed review result, not a failed
+                // transaction: preserve it and return a conflict while the invoice stays Draft.
+                if (invoice.Status == InvoiceStatus.Draft && invoice.MatchStatus == "Discrepancy")
+                    return Conflict(new
+                    {
+                        error = "Three-way match discrepancy must be reviewed before this invoice can be posted.",
+                        invoiceId = invoice.Id,
+                        matchStatus = invoice.MatchStatus,
+                        matchNotes = invoice.MatchNotes,
+                        paymentAllowed = false
+                    });
+
                 // Commitment realisation is already performed atomically inside ApService.PostInvoiceAsync.
                 return Ok(invoice);
             }
