@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 86,
-  "migrationIdCount": 86,
+  "sourceFileCount": 87,
+  "migrationIdCount": 87,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1938,6 +1938,26 @@
       "referencedIdentifiers": [
         "InventoryMovements"
       ]
+    },
+    {
+      "migrationId": "20261223100000_AddApInvoicePurchaseOrderLineAttribution",
+      "className": "AddApInvoicePurchaseOrderLineAttribution",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223100000_AddApInvoicePurchaseOrderLineAttribution.cs",
+      "sourceSha": "f1f0074b03eb55cae016c87333c1a70c8de3e208",
+      "operations": {
+        "AddColumn": 1,
+        "CreateIndex": 1,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "PurchaseOrderLineId",
+        "ApInvoiceLines",
+        "PurchaseOrderLines",
+        "IX_ApInvoiceLines_PurchaseOrderLineId",
+        "FK_ApInvoiceLines_PurchaseOrderLines_PurchaseOrderLineId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223100000"
     }
   ],
   "verificationBaseline": {
