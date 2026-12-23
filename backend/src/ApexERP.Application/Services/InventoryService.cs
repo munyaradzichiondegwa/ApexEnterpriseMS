@@ -997,7 +997,7 @@ namespace ApexERP.Application.Services
                         {
                             await SetLotQuarantineAsync(companyId, selectedLot.Id, true,
                                 "Expired stock identified during physical count", postedBy,
-                                $"Count {count.Id:N}; expiry {selectedLot.ExpiryDate:yyyy-MM-dd}; source movement {selectedLot.SourceMovementId?.ToString("N") ?? "unknown"}.",
+                                $"Count {count.Id:N}; expiry {selectedLot.ExpiryDate:yyyy-MM-dd}; source movement {selectedLot.SourceMovementId.ToString("N")}.",
                                 token);
                         }
                         movement = await IssueAsync(companyId, item.Id, count.WarehouseId,
