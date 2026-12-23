@@ -134,39 +134,39 @@ public sealed class InventoryReconciliationIntegrationTests
             seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Inventory location reconciliation tenant" });
             seed.Companies.Add(new Company
             {
-                Id = companyId, TenantId = tenantId, Name = "Inventory location reconciliation company",
+                Id = companyId, Name = "Inventory location reconciliation company",
                 BaseCurrency = "USD", FunctionalCurrency = "USD"
             });
             seed.AccountingPeriods.Add(new AccountingPeriod
             {
-                Id = periodId, CompanyId = companyId, TenantId = tenantId,
+                Id = periodId, CompanyId = companyId,
                 Year = today.Year, PeriodNo = today.Month,
                 StartDate = new DateTime(today.Year, today.Month, 1),
                 EndDate = new DateTime(today.Year, today.Month, DateTime.DaysInMonth(today.Year, today.Month))
             });
             seed.GlAccounts.AddRange(
-                new GlAccount { Id = assetAccountId, CompanyId = companyId, TenantId = tenantId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
-                new GlAccount { Id = offsetAccountId, CompanyId = companyId, TenantId = tenantId, Code = "3000", Name = "Opening equity", Type = GlAccountType.Equity, Currency = "USD", IsActive = true, IsPostable = true },
-                new GlAccount { Id = expenseAccountId, CompanyId = companyId, TenantId = tenantId, Code = "5100", Name = "COGS", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = offsetAccountId, CompanyId = companyId, Code = "3000", Name = "Opening equity", Type = GlAccountType.Equity, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "5100", Name = "COGS", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
             seed.Warehouses.AddRange(
-                new Warehouse { Id = warehouseOneId, CompanyId = companyId, TenantId = tenantId, Code = "LOC-A", Name = "Location A", IsActive = true },
-                new Warehouse { Id = warehouseTwoId, CompanyId = companyId, TenantId = tenantId, Code = "LOC-B", Name = "Location B", IsActive = true });
+                new Warehouse { Id = warehouseOneId, CompanyId = companyId, Code = "LOC-A", Name = "Location A", IsActive = true },
+                new Warehouse { Id = warehouseTwoId, CompanyId = companyId, Code = "LOC-B", Name = "Location B", IsActive = true });
             seed.InventoryItems.Add(new InventoryItem
             {
-                Id = itemId, CompanyId = companyId, TenantId = tenantId, Sku = "LOT-RECON-01",
+                Id = itemId, CompanyId = companyId, Sku = "LOT-RECON-01",
                 Name = "Lot-controlled inventory", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId,
                 ValuationMethod = ValuationMethod.AVCO, QuantityOnHand = 5m, AverageCost = 2m,
                 RequiresLotTracking = true, RequiresExpiryTracking = true, IsActive = true
             });
             seed.InventoryMovements.AddRange(
-                new InventoryMovement { Id = movementOneId, CompanyId = companyId, TenantId = tenantId, InventoryItemId = itemId, WarehouseId = warehouseOneId, MovementDate = today, MovementType = MovementType.GRN, Quantity = 3m, UnitCost = 2m, Reference = "LOC-A-RECEIPT" },
-                new InventoryMovement { Id = movementTwoId, CompanyId = companyId, TenantId = tenantId, InventoryItemId = itemId, WarehouseId = warehouseTwoId, MovementDate = today, MovementType = MovementType.GRN, Quantity = 2m, UnitCost = 2m, Reference = "LOC-B-RECEIPT" });
+                new InventoryMovement { Id = movementOneId, CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseOneId, MovementDate = today, MovementType = MovementType.GRN, Quantity = 3m, UnitCost = 2m, Reference = "LOC-A-RECEIPT" },
+                new InventoryMovement { Id = movementTwoId, CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseTwoId, MovementDate = today, MovementType = MovementType.GRN, Quantity = 2m, UnitCost = 2m, Reference = "LOC-B-RECEIPT" });
             seed.InventoryLotBalances.AddRange(
-                new InventoryLotBalance { CompanyId = companyId, TenantId = tenantId, InventoryItemId = itemId, WarehouseId = warehouseOneId, LotNumber = "LOT-A", ExpiryDate = today.AddDays(30), QuantityOnHand = 3m, UnitCost = 2m, SourceMovementId = movementOneId },
-                new InventoryLotBalance { CompanyId = companyId, TenantId = tenantId, InventoryItemId = itemId, WarehouseId = warehouseTwoId, LotNumber = "LOT-B", ExpiryDate = today.AddDays(30), QuantityOnHand = 1m, UnitCost = 2m, SourceMovementId = movementTwoId });
+                new InventoryLotBalance { CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseOneId, LotNumber = "LOT-A", ExpiryDate = today.AddDays(30), QuantityOnHand = 3m, UnitCost = 2m, SourceMovementId = movementOneId },
+                new InventoryLotBalance { CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseTwoId, LotNumber = "LOT-B", ExpiryDate = today.AddDays(30), QuantityOnHand = 1m, UnitCost = 2m, SourceMovementId = movementTwoId });
             seed.JournalEntries.Add(new JournalEntry
             {
-                Id = Guid.NewGuid(), CompanyId = companyId, TenantId = tenantId, EntryNo = "INV-LOC-RECON",
+                Id = Guid.NewGuid(), CompanyId = companyId, EntryNo = "INV-LOC-RECON",
                 EntryDate = today, PeriodId = periodId, Source = JournalSource.Manual,
                 Reference = "LOT-RECON-01", Status = JournalStatus.Posted,
                 Lines = new List<JournalLine>

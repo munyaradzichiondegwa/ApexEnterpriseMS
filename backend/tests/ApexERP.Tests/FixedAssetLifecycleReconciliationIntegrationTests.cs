@@ -30,26 +30,26 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
             seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Fixed asset reconciliation tenant" });
             seed.Companies.Add(new Company
             {
-                Id = companyId, TenantId = tenantId, Name = "Fixed asset reconciliation company",
+                Id = companyId, Name = "Fixed asset reconciliation company",
                 BaseCurrency = "USD", FunctionalCurrency = "USD"
             });
             seed.AccountingPeriods.Add(new AccountingPeriod
             {
-                Id = periodId, CompanyId = companyId, TenantId = tenantId,
+                Id = periodId, CompanyId = companyId,
                 Year = today.Year, PeriodNo = today.Month,
                 StartDate = new DateTime(today.Year, today.Month, 1),
                 EndDate = new DateTime(today.Year, today.Month, DateTime.DaysInMonth(today.Year, today.Month)),
                 Status = PeriodStatus.Open
             });
             seed.GlAccounts.AddRange(
-                new GlAccount { Id = assetAccountId, CompanyId = companyId, TenantId = tenantId, Code = "1500", Name = "Asset cost control", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
-                new GlAccount { Id = accumulatedAccountId, CompanyId = companyId, TenantId = tenantId, Code = "1590", Name = "Accumulated depreciation control", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
-                new GlAccount { Id = surplusAccountId, CompanyId = companyId, TenantId = tenantId, Code = "3200", Name = "Revaluation surplus control", Type = GlAccountType.Equity, Currency = "USD", IsActive = true, IsPostable = true },
-                new GlAccount { Id = bankAccountId, CompanyId = companyId, TenantId = tenantId, Code = "1000", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
-                new GlAccount { Id = expenseAccountId, CompanyId = companyId, TenantId = tenantId, Code = "6100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "Asset cost control", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = accumulatedAccountId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation control", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = surplusAccountId, CompanyId = companyId, Code = "3200", Name = "Revaluation surplus control", Type = GlAccountType.Equity, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = bankAccountId, CompanyId = companyId, Code = "1000", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
             seed.AssetCategories.Add(new AssetCategory
             {
-                Id = categoryId, CompanyId = companyId, TenantId = tenantId, Name = "Reconciliation assets",
+                Id = categoryId, CompanyId = companyId, Name = "Reconciliation assets",
                 DefaultMethod = DepreciationMethod.StraightLine, DefaultUsefulLifeMonths = 60,
                 AssetAccountId = assetAccountId, DepreciationExpenseAccountId = expenseAccountId,
                 AccumulatedDepreciationAccountId = accumulatedAccountId,
@@ -57,7 +57,7 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
             });
             seed.FixedAssets.Add(new FixedAsset
             {
-                Id = assetId, CompanyId = companyId, TenantId = tenantId, AssetNo = "FA-RECON-001",
+                Id = assetId, CompanyId = companyId, AssetNo = "FA-RECON-001",
                 Name = "Reconciliation asset", CategoryId = categoryId,
                 AcquisitionDate = today.AddDays(-10), AcquisitionCost = 100m,
                 DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 60,
@@ -66,7 +66,7 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
             });
             seed.JournalEntries.Add(new JournalEntry
             {
-                Id = Guid.NewGuid(), CompanyId = companyId, TenantId = tenantId, EntryNo = "FA-RECON-OPEN",
+                Id = Guid.NewGuid(), CompanyId = companyId, EntryNo = "FA-RECON-OPEN",
                 EntryDate = today, PeriodId = periodId, Source = JournalSource.Assets,
                 Reference = "FA-RECON-001", Status = JournalStatus.Posted,
                 Lines = new List<JournalLine>
@@ -91,7 +91,7 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
 
         ctx.JournalEntries.Add(new JournalEntry
         {
-            Id = Guid.NewGuid(), CompanyId = companyId, TenantId = tenantId, EntryNo = "FA-RECON-UNMATCHED",
+            Id = Guid.NewGuid(), CompanyId = companyId, EntryNo = "FA-RECON-UNMATCHED",
             EntryDate = today, PeriodId = periodId, Source = JournalSource.Manual,
             Reference = "UNSUPPORTED-ASSET-ADJUSTMENT", Status = JournalStatus.Posted,
             Lines = new List<JournalLine>
