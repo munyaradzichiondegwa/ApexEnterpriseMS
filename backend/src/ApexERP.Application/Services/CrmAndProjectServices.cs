@@ -211,9 +211,15 @@ namespace ApexERP.Application.Services
                 if (employeeId.HasValue && !await _db.Employees.AnyAsync(x =>
                     x.Id == employeeId.Value && x.CompanyId == companyId, token))
                     throw new InvalidOperationException("The planned employee does not belong to this company.");
-                if (inventoryItemId.HasValue && !await _db.InventoryItems.AnyAsync(x =>
-                    x.Id == inventoryItemId.Value && x.CompanyId == companyId && x.IsActive, token))
-                    throw new InvalidOperationException("The planned inventory item is not active in this company.");
+                if (inventoryItemId.HasValue)
+                {
+                    var inventoryItem = await _db.InventoryItems.FirstOrDefaultAsync(x =>
+                        x.Id == inventoryItemId.Value && x.CompanyId == companyId && x.IsActive, token)
+                        ?? throw new InvalidOperationException("The planned inventory item is not active in this company.");
+                    if (!string.Equals(inventoryItem.UnitOfMeasure.Trim(), unitOfMeasure.Trim(),
+                        StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("The resource-plan unit of measure must match the inventory item's base unit; convert quantities before creating the plan.");
+                }
                 if (vendorId.HasValue && !await _db.Vendors.AnyAsync(x =>
                     x.Id == vendorId.Value && x.CompanyId == companyId && x.IsApproved && !x.IsBlacklisted, token))
                     throw new InvalidOperationException("The planned vendor is not active in this company.");
