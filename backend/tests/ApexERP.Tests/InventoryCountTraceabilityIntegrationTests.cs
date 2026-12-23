@@ -159,6 +159,8 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         var warehouseId = Guid.NewGuid();
         var assetAccountId = Guid.NewGuid();
         var expenseAccountId = Guid.NewGuid();
+        var otherAssetAccountId = Guid.NewGuid();
+        var otherExpenseAccountId = Guid.NewGuid();
         var today = new DateTime(2026, 12, 23);
         var movementIds = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray();
 
@@ -172,11 +174,13 @@ public sealed class InventoryCountTraceabilityIntegrationTests
                 new Company { Id = otherCompanyId, TenantId = otherTenantId, Name = "Other expiry company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
-                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "5100", Name = "COGS", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "5100", Name = "COGS", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = otherAssetAccountId, CompanyId = otherCompanyId, Code = "1300", Name = "Other inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = otherExpenseAccountId, CompanyId = otherCompanyId, Code = "5100", Name = "Other COGS", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
             seed.Warehouses.Add(new Warehouse { Id = warehouseId, CompanyId = companyId, Code = "EXP-WH", Name = "Expiry warehouse", IsActive = true });
             seed.InventoryItems.AddRange(
                 new InventoryItem { Id = itemId, CompanyId = companyId, Sku = "EXP-TRACKED", Name = "Expiry controlled item", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId, QuantityOnHand = 3m, AverageCost = 4m, IsActive = true, RequiresLotTracking = true, RequiresExpiryTracking = true },
-                new InventoryItem { Id = otherItemId, CompanyId = otherCompanyId, Sku = "OTHER-EXP", Name = "Other company item", AssetAccountId = Guid.NewGuid(), CogsAccountId = Guid.NewGuid(), QuantityOnHand = 1m, AverageCost = 8m, IsActive = true, RequiresExpiryTracking = true });
+                new InventoryItem { Id = otherItemId, CompanyId = otherCompanyId, Sku = "OTHER-EXP", Name = "Other company item", AssetAccountId = otherAssetAccountId, CogsAccountId = otherExpenseAccountId, QuantityOnHand = 1m, AverageCost = 8m, IsActive = true, RequiresExpiryTracking = true });
             seed.InventoryMovements.AddRange(movementIds.Select((id, index) => new InventoryMovement
             {
                 Id = id, CompanyId = index == 3 ? otherCompanyId : companyId,
