@@ -100,6 +100,16 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         var roleId = Guid.NewGuid();
         var projectId = Guid.NewGuid();
         var timesheetId = Guid.NewGuid();
+        var materialItemId = Guid.NewGuid();
+        var vendorId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var materialMovementId = Guid.NewGuid();
+        var purchaseOrderId = Guid.NewGuid();
+        var purchaseOrderLineId = Guid.NewGuid();
+        var goodsReceiptId = Guid.NewGuid();
+        var goodsReceiptLineId = Guid.NewGuid();
+        var supplierReturnId = Guid.NewGuid();
+        var supplierReturnLineId = Guid.NewGuid();
         var debitAccountId = Guid.NewGuid();
         var creditAccountId = Guid.NewGuid();
         var preparedBy = Guid.NewGuid();
@@ -141,7 +151,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-DELIVERY",
                 Name = "Project delivery lifecycle", ManagerId = managerId,
                 StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31),
-                Budget = 300m, Status = ProjectStatus.Active
+                Budget = 1000m, Status = ProjectStatus.Active
             });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = debitAccountId, CompanyId = companyId, Code = "6200", Name = "Project labour cost", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
@@ -151,6 +161,75 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 Id = timesheetId, CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId,
                 Date = new DateTime(2026, 12, 10), Hours = 10m, IsApproved = true,
                 ApprovedBy = approvedBy
+            });
+            seed.Warehouses.Add(new Warehouse
+            {
+                Id = warehouseId, CompanyId = companyId, Code = "PRJ-WH",
+                Name = "Project materials warehouse", IsActive = true
+            });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = materialItemId, CompanyId = companyId, Sku = "PRJ-MATERIAL",
+                Name = "Project material", UnitOfMeasure = "EA", AssetAccountId = debitAccountId,
+                CogsAccountId = debitAccountId, QuantityOnHand = 4m, AverageCost = 15m,
+                ValuationMethod = ValuationMethod.AVCO, IsActive = true
+            });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                Id = materialMovementId, CompanyId = companyId, InventoryItemId = materialItemId,
+                WarehouseId = warehouseId, ProjectId = projectId, MovementDate = new DateTime(2026, 12, 10),
+                MovementType = MovementType.ProductionIssue, Quantity = -4m, UnitCost = 15m,
+                Reference = "PRJ-MATERIAL-ISSUE"
+            });
+            seed.Vendors.Add(new Vendor
+            {
+                Id = vendorId, CompanyId = companyId, Code = "PRJ-VENDOR",
+                Name = "Project supplier", Currency = "USD", IsApproved = true, IsBlacklisted = false
+            });
+            seed.PurchaseOrders.Add(new PurchaseOrder
+            {
+                Id = purchaseOrderId, CompanyId = companyId, PoNo = "PO-PRJ-001",
+                VendorId = vendorId, ProjectId = projectId, IssueDate = new DateTime(2026, 12, 1),
+                Status = PurchaseOrderStatus.Partial, Currency = "USD", Total = 240m,
+                Lines = new List<PurchaseOrderLine>
+                {
+                    new PurchaseOrderLine
+                    {
+                        Id = purchaseOrderLineId, InventoryItemId = materialItemId,
+                        QuantityOrdered = 8m, QuantityReceived = 8m, UnitCost = 30m, LineTotal = 240m
+                    }
+                }
+            });
+            seed.GoodsReceipts.Add(new GoodsReceipt
+            {
+                Id = goodsReceiptId, CompanyId = companyId, GrnNo = "GRN-PRJ-001",
+                PurchaseOrderId = purchaseOrderId, ReceiptDate = new DateTime(2026, 12, 10),
+                WarehouseId = warehouseId,
+                Lines = new List<GoodsReceiptLine>
+                {
+                    new GoodsReceiptLine
+                    {
+                        Id = goodsReceiptLineId, PurchaseOrderLineId = purchaseOrderLineId,
+                        InventoryItemId = materialItemId, QuantityReceived = 8m, UnitCost = 30m
+                    }
+                }
+            });
+            seed.SupplierReturns.Add(new SupplierReturn
+            {
+                Id = supplierReturnId, CompanyId = companyId, ReturnNumber = "SR-PRJ-001",
+                GoodsReceiptId = goodsReceiptId, PurchaseOrderId = purchaseOrderId,
+                ReturnDate = new DateTime(2026, 12, 12), Reason = "Damaged materials",
+                Status = "Posted", PreparedBy = preparedBy, PostedBy = journalPoster,
+                PostedAt = new DateTime(2026, 12, 12),
+                Lines = new List<SupplierReturnLine>
+                {
+                    new SupplierReturnLine
+                    {
+                        Id = supplierReturnLineId, CompanyId = companyId,
+                        GoodsReceiptLineId = goodsReceiptLineId, InventoryItemId = materialItemId,
+                        Quantity = 2m, UnitCost = 30m, InventoryMovementId = Guid.NewGuid()
+                    }
+                }
             });
             await seed.SaveChangesAsync();
         }
@@ -190,6 +269,28 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             var completedPlan = await service.CompleteResourcePlanAsync(companyId, planId, 10m, 200m, completedBy);
             Assert.Equal("Completed", completedPlan.Status);
             Assert.Equal(200m, completedPlan.ActualCost);
+
+            var materialPlan = await service.CreateResourcePlanAsync(companyId, projectId, "InventoryItem",
+                "Project material issue", null, materialItemId, null, warehouseId, "EA", 4m, 15m,
+                new DateTime(2026, 12, 1), new DateTime(2026, 12, 31), preparedBy);
+            await service.ApproveResourcePlanAsync(companyId, materialPlan.Id, approvedBy);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CompleteResourcePlanAsync(companyId, materialPlan.Id, 3m, 45m, completedBy));
+            var completedMaterialPlan = await service.CompleteResourcePlanAsync(
+                companyId, materialPlan.Id, 4m, 60m, completedBy);
+            Assert.Equal("Completed", completedMaterialPlan.Status);
+            Assert.Equal(60m, completedMaterialPlan.ActualCost);
+
+            var vendorPlan = await service.CreateResourcePlanAsync(companyId, projectId, "Vendor",
+                "Project supplier deliveries", null, null, vendorId, warehouseId, "EA", 6m, 30m,
+                new DateTime(2026, 12, 1), new DateTime(2026, 12, 31), preparedBy);
+            await service.ApproveResourcePlanAsync(companyId, vendorPlan.Id, approvedBy);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CompleteResourcePlanAsync(companyId, vendorPlan.Id, 7m, 210m, completedBy));
+            var completedVendorPlan = await service.CompleteResourcePlanAsync(
+                companyId, vendorPlan.Id, 6m, 180m, completedBy);
+            Assert.Equal("Completed", completedVendorPlan.Status);
+            Assert.Equal(180m, completedVendorPlan.ActualCost);
 
             var orphanedPostedCost = new ProjectCostJournal
             {
