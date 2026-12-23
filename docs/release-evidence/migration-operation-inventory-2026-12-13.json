@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 90,
-  "migrationIdCount": 90,
+  "sourceFileCount": 92,
+  "migrationIdCount": 92,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1987,12 +1987,12 @@
       "migrationId": "20261223220000_AddInventoryLotQuarantineControls",
       "className": "AddInventoryLotQuarantineControls",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223220000_AddInventoryLotQuarantineControls.cs",
-      "sourceSha": "ffe27e113707303c3e4c17776e425b938f2b3379",
+      "sourceSha": "836f88365c7b3470a3fd157b82a6aaaf6411342d",
       "operations": {
         "AddColumn": 4,
         "CreateTable": 1,
         "CreateIndex": 1,
-        "Sql": 1
+        "Sql": 2
       },
       "referencedIdentifiers": [
         "InventoryLotBalances",
@@ -2003,6 +2003,7 @@
         "InventoryLotQuarantineEvents",
         "InventoryLotBalanceId",
         "apex_block_audit_changes",
+        "apex_rls_allowed",
         "trg_inventory_quarantine_events_append_only",
         "trg_inventory_quarantine_events_no_truncate"
       ],
@@ -2027,6 +2028,57 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261223230000"
+    },
+    {
+      "migrationId": "20261223240000_AddProjectMilestonePartialBilling",
+      "className": "AddProjectMilestonePartialBilling",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223240000_AddProjectMilestonePartialBilling.cs",
+      "sourceSha": "77796ebbaa12a3864be27b9222573969415566e3",
+      "operations": {
+        "AddColumn": 1,
+        "CreateTable": 1,
+        "CreateIndex": 2,
+        "Sql": 2
+      },
+      "referencedIdentifiers": [
+        "ProjectMilestones",
+        "BilledAmount",
+        "ProjectMilestoneBillings",
+        "ProjectMilestoneId",
+        "InvoiceId",
+        "apex_block_audit_changes",
+        "apex_rls_allowed",
+        "trg_project_milestone_billings_append_only",
+        "trg_project_milestone_billings_no_truncate"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223240000"
+    },
+    {
+      "migrationId": "20261223250000_AddProjectMilestoneCreditNoteLinkage",
+      "className": "AddProjectMilestoneCreditNoteLinkage",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223250000_AddProjectMilestoneCreditNoteLinkage.cs",
+      "sourceSha": "420eebc4e02b64436b831dbddeb41510dfab4ae2",
+      "operations": {
+        "AddColumn": 1,
+        "CreateTable": 1,
+        "CreateIndex": 3,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "ProjectMilestones",
+        "CreditedAmount",
+        "ProjectMilestoneCredits",
+        "ProjectMilestoneBillingId",
+        "CreditNoteId",
+        "InvoiceId",
+        "apex_block_audit_changes",
+        "apex_rls_allowed",
+        "trg_project_milestone_credits_append_only",
+        "trg_project_milestone_credits_no_truncate"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223250000"
     }
   ],
   "verificationBaseline": {
