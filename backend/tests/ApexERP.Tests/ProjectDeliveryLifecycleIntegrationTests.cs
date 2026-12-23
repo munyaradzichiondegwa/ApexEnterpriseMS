@@ -102,6 +102,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         var timesheetId = Guid.NewGuid();
         var materialItemId = Guid.NewGuid();
         var vendorId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var vendorInvoiceId = Guid.NewGuid();
         var warehouseId = Guid.NewGuid();
         var materialMovementId = Guid.NewGuid();
         var supplierReturnMovementId = Guid.NewGuid();
@@ -194,6 +196,11 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             {
                 Id = vendorId, CompanyId = companyId, Code = "PRJ-VENDOR",
                 Name = "Project supplier", Currency = "USD", IsApproved = true, IsBlacklisted = false
+            });
+            seed.Suppliers.Add(new Supplier
+            {
+                Id = supplierId, CompanyId = companyId, Code = "PRJ-AP-SUPPLIER",
+                Name = "Project AP supplier", Currency = "USD", IsActive = true
             });
             seed.PurchaseOrders.Add(new PurchaseOrder
             {
@@ -312,6 +319,23 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 "ResourcePlan", vendorPlan.Id, new DateTime(2026, 12, 12), 180m,
                 debitAccountId, creditAccountId, preparedBy);
             await service.PostProjectCostJournalAsync(companyId, vendorCost.Id, journalPoster);
+
+            // A later AP invoice for the same vendor/project delivery must not create a second
+            // cost journal after the completed vendor plan has already been costed.
+            ctx.ApInvoices.Add(new ApInvoice
+            {
+                Id = vendorInvoiceId, CompanyId = companyId, SupplierId = supplierId,
+                InvoiceNo = "AP-PRJ-001", InvoiceDate = new DateTime(2026, 12, 12),
+                DueDate = new DateTime(2027, 1, 11), Currency = "USD", ExchangeRate = 1m,
+                Subtotal = 180m, Total = 180m, Outstanding = 180m,
+                Status = InvoiceStatus.Posted, PurchaseOrderId = purchaseOrderId,
+                ProjectId = projectId, MatchStatus = "Matched"
+            });
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PrepareProjectCostJournalAsync(companyId, projectId, "ApInvoice",
+                    vendorInvoiceId, new DateTime(2026, 12, 12), 180m,
+                    debitAccountId, creditAccountId, preparedBy));
 
             var orphanedPostedCost = new ProjectCostJournal
             {
