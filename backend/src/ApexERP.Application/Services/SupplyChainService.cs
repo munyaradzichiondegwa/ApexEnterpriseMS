@@ -892,7 +892,7 @@ namespace ApexERP.Application.Services
         }
 
         private static decimal GetInvoicedQuantityForPurchaseOrderLine(
-            IReadOnlyCollection<ApInvoice> invoices, IReadOnlyCollection<PurchaseOrderLine> purchaseOrderLines,
+            IEnumerable<ApInvoice> invoices, IEnumerable<PurchaseOrderLine> purchaseOrderLines,
             PurchaseOrderLine purchaseOrderLine)
         {
             var sameItemLines = invoices.SelectMany(x => x.Lines)
