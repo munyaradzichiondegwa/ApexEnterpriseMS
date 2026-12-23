@@ -352,6 +352,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             var blockedCloseout = await service.PrepareProjectCloseoutAsync(companyId, projectId, closeoutPreparer);
             Assert.Equal("Blocked", blockedCloseout.Status);
             Assert.Equal(1, blockedCloseout.UnreconciledCostCount);
+            Assert.Equal(440m, blockedCloseout.TotalActualCost);
             ctx.ProjectCloseouts.Remove(blockedCloseout);
             ctx.ProjectCostJournals.Remove(orphanedPostedCost);
             await ctx.SaveChangesAsync();
