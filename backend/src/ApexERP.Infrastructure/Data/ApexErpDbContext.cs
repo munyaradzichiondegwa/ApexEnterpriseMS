@@ -274,6 +274,7 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<ProjectResourcePlan>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.Status });
             modelBuilder.Entity<ProjectMilestone>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.MilestoneNumber }).IsUnique();
             modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.JournalEntryId }).IsUnique();
+            modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.SourceType, x.SourceId }).IsUnique();
             modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.CostDate });
             modelBuilder.Entity<ProjectCloseout>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.Status });
             modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.BatchId, x.ComponentAssetId }).IsUnique();
