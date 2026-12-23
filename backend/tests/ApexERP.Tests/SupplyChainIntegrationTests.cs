@@ -364,6 +364,70 @@ public sealed class SupplyChainIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Supplier_return_reconciles_multiple_GRN_lines_for_the_same_inventory_item()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 10m);
+        Guid returnId;
+        Guid receiptId;
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var service = CreateSupplyChainService(ctx);
+            var receipt = await service.ReceiveGoodsAsync(companyId, po.Id,
+                new DateTime(2026, 11, 28), null,
+                new[]
+                {
+                    new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 4m, 5m),
+                    new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 6m, 5m)
+                });
+            Assert.Equal(2, receipt.Lines.Count);
+            Assert.All(receipt.Lines, x => Assert.NotNull(x.InventoryMovementId));
+            receiptId = receipt.Id;
+
+            var supplierReturn = await service.CreateSupplierReturnAsync(companyId, receipt.Id,
+                new DateTime(2026, 11, 29), "Return quantities from both receipt lines",
+                new[]
+                {
+                    new SupplierReturnLineRequest(receipt.Lines[0].Id, 2m),
+                    new SupplierReturnLineRequest(receipt.Lines[1].Id, 3m)
+                }, Guid.NewGuid());
+            Assert.Equal(2, supplierReturn.Lines.Count);
+            supplierReturn = await service.PostSupplierReturnAsync(
+                companyId, supplierReturn.Id, Guid.NewGuid());
+            Assert.Equal("Posted", supplierReturn.Status);
+            returnId = supplierReturn.Id;
+
+            var reconciliation = await service.GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
+            Assert.True(reconciliation.Reconciled, string.Join(" | ", reconciliation.Exceptions));
+            Assert.Equal(25m, reconciliation.GoodsReceivedAmount);
+            Assert.Equal(25m, reconciliation.InventoryReceiptJournalAmount);
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var returnedLines = await verify.SupplierReturnLines
+            .Where(x => x.SupplierReturnId == returnId).OrderBy(x => x.Quantity).ToListAsync();
+        Assert.Equal(new[] { 2m, 3m }, returnedLines.Select(x => x.Quantity).ToArray());
+        Assert.All(returnedLines, x =>
+        {
+            Assert.NotNull(x.InventoryMovementId);
+            Assert.NotNull(x.JournalEntryId);
+        });
+        var returnMovements = await verify.InventoryMovements.Where(x =>
+            x.CompanyId == companyId && x.MovementType == MovementType.SupplierReturn).ToListAsync();
+        Assert.Equal(2, returnMovements.Count);
+        Assert.Equal(-5m, returnMovements.Sum(x => x.Quantity));
+        Assert.Equal(5m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
+        Assert.Equal(5m, (await verify.PurchaseOrderLines.SingleAsync(x => x.Id == po.Lines.Single().Id)).QuantityReceived);
+        Assert.Equal(2, await verify.SupplierReturnLines.CountAsync(x =>
+            x.SupplierReturnId == returnId && x.InventoryMovementId.HasValue));
+        Assert.Equal(1, await verify.SupplierReturns.CountAsync(x =>
+            x.GoodsReceiptId == receiptId && x.Status == "Posted"));
+    }
+
+    [PostgresFact]
     public async Task Concurrent_supplier_returns_cannot_overreturn_receipt_and_post_distinct_drafts_once()
     {
         await using var db = await TestDb.CreateAsync();
