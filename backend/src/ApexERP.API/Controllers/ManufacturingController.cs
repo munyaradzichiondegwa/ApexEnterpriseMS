@@ -130,10 +130,10 @@ namespace ApexERP.API.Controllers
                     i.CompanyId == CompanyId && itemIds.Contains(i.Id)).ToDictionaryAsync(i => i.Id, ct);
                 foreach (var line in bom.Lines)
                 {
-                    if (line.StandardUnitCost <= 0m)
+                    if (line.StandardUnitCost == 0m)
                         line.StandardUnitCost = components[line.ComponentItemId].AverageCost;
-                    if (line.StandardUnitCost <= 0m)
-                        return BadRequest(new { error = $"Component {components[line.ComponentItemId].Sku} has no positive standard cost. Supply a standard unit cost or establish its inventory valuation before activation." });
+                    if (line.StandardUnitCost < 0m)
+                        return BadRequest(new { error = $"Component {components[line.ComponentItemId].Sku} has a negative standard cost." });
                 }
 
                 bom.Status = BomStatus.Active;
