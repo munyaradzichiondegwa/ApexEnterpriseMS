@@ -257,7 +257,7 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
 
         var secondResponse = await ConfirmAsync(secondOrderId);
         var conflict = Assert.IsType<ConflictObjectResult>(secondResponse);
-        Assert.Contains("Insufficient unreserved stock", conflict.Value!.GetType()
+        Assert.Contains("Insufficient eligible unreserved stock", conflict.Value!.GetType()
             .GetProperty("error")!.GetValue(conflict.Value)!.ToString());
 
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
