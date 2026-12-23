@@ -666,12 +666,43 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             Assert.Equal(1, await ctx.ProjectMilestoneBillings.CountAsync(x =>
                 x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId));
 
+            var firstInvoiceId = first.InvoiceId!.Value;
+            var creditNoteId = Guid.NewGuid();
+            var creditJournal = await gl.PostAsync(companyId, new DateTime(2026, 12, 22),
+                JournalSource.AR, "Project milestone credit note", "CN-MILESTONE-001",
+                new[]
+                {
+                    new GlLineRequest(revenueId, 10m, 0m, "USD", 1m, null, "Milestone revenue reversal"),
+                    new GlLineRequest(arId, 0m, 10m, "USD", 1m, null, "Receivable credit")
+                }, CancellationToken.None, Guid.NewGuid());
+            var invoice = await ctx.ArInvoices.SingleAsync(x => x.Id == firstInvoiceId);
+            invoice.Outstanding -= 10m;
+            ctx.ArCreditNotes.Add(new ArCreditNote
+            {
+                Id = creditNoteId, CompanyId = companyId, CreditNoteNo = "CN-MILESTONE-001",
+                ArInvoiceId = firstInvoiceId, CustomerId = customerId, Amount = 10m,
+                Reason = "Approved milestone scope reduction", Status = "Posted",
+                JournalEntryId = creditJournal.Id, RevenueReversalAccountId = revenueId,
+                ArControlAccountId = arId, PreparedBy = preparer, ApprovedBy = approver
+            });
+            await ctx.SaveChangesAsync();
+            var linkedCredit = await service.LinkMilestoneCreditNoteAsync(
+                companyId, milestoneId, creditNoteId, Guid.NewGuid());
+            Assert.Equal(10m, linkedCredit.Amount);
+            var afterCredit = await ctx.ProjectMilestones.SingleAsync(x => x.Id == milestoneId);
+            Assert.Equal("PartiallyBilled", afterCredit.Status);
+            Assert.Equal(40m, afterCredit.BilledAmount);
+            Assert.Equal(10m, afterCredit.CreditedAmount);
+
             var second = await service.BillMilestoneAsync(companyId, milestoneId, biller,
-                amountToBill: 60m);
+                amountToBill: 70m);
             Assert.Equal("Billed", second.Status);
-            Assert.Equal(100m, second.BilledAmount);
+            Assert.Equal(110m, second.BilledAmount);
+            Assert.Equal(10m, second.CreditedAmount);
             Assert.NotNull(second.InvoiceId);
             Assert.Equal(2, await ctx.ProjectMilestoneBillings.CountAsync(x =>
+                x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId));
+            Assert.Equal(1, await ctx.ProjectMilestoneCredits.CountAsync(x =>
                 x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId));
 
             var closeout = await service.PrepareProjectCloseoutAsync(companyId, projectId, Guid.NewGuid());
@@ -684,10 +715,15 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         var billingRecords = await verify.ProjectMilestoneBillings.Where(x =>
             x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId)
             .OrderBy(x => x.Amount).ToListAsync();
-        Assert.Equal(new[] { 40m, 60m }, billingRecords.Select(x => x.Amount).ToArray());
+        Assert.Equal(new[] { 40m, 70m }, billingRecords.Select(x => x.Amount).ToArray());
+        Assert.Equal(10m, await verify.ProjectMilestoneCredits.Where(x =>
+            x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId).SumAsync(x => x.Amount));
+        var savedMilestone = await verify.ProjectMilestones.SingleAsync(x => x.Id == milestoneId);
+        Assert.Equal(110m, savedMilestone.BilledAmount);
+        Assert.Equal(10m, savedMilestone.CreditedAmount);
         var invoices = await verify.ArInvoices.Where(x =>
             billingRecords.Select(b => b.InvoiceId).Contains(x.Id)).ToListAsync();
-        Assert.Equal(new[] { 40m, 60m }, invoices.Select(x => x.Total).OrderBy(x => x).ToArray());
+        Assert.Equal(new[] { 40m, 70m }, invoices.Select(x => x.Total).OrderBy(x => x).ToArray());
         Assert.All(invoices, x => Assert.Equal(InvoiceStatus.Posted, x.Status));
     }
 }
