@@ -480,7 +480,7 @@ public sealed class ManufacturingWorkflowIntegrationTests
             await service.ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 15));
             await service.StartOperationAsync(scenario.CompanyId, operationId, operatorId,
                 new DateTime(2026, 12, 15));
-            await service.CompleteOperationAsync(scenario.CompanyId, operationId, 3m,
+            await service.CompleteOperationAsync(scenario.CompanyId, operationId, 3m, 1m,
                 new DateTime(2026, 12, 15), Guid.NewGuid());
 
             var inProcess = await service.RecordInspectionAsync(scenario.CompanyId, scenario.WorkOrderId,
