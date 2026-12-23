@@ -860,7 +860,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 new GlPostingService(staleDepreciation, new AuditService(staleDepreciation), new JournalControlOptions()));
             var stale = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 fixedAssets.RunMonthlyDepreciationAsync(companyId, new DateTime(2026, 12, 19)));
-            Assert.Contains("latest depreciation, revaluation or impairment event", stale.Message);
+            Assert.Contains("latest depreciation, revaluation, impairment or component-allocation event", stale.Message);
         }
 
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
@@ -971,7 +971,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             Assert.NotNull(disposedComponent.DisposalJournalEntryId);
             var backdatedRevaluation = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RevalueAsync(companyId, assetId, new DateTime(2026, 12, 19), 55m, "Independent valuer"));
-            Assert.Contains("latest depreciation or revaluation event", backdatedRevaluation.Message);
+            Assert.Contains("latest depreciation, revaluation, impairment or component-allocation event", backdatedRevaluation.Message);
             var backdatedDisposal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.DisposeAsync(companyId, assetId, new DateTime(2026, 12, 19), 50m,
                     bankAccountId, lossAccountId));
