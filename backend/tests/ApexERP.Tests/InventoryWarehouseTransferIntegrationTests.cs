@@ -394,4 +394,67 @@ public sealed class InventoryWarehouseTransferIntegrationTests
         Assert.Empty(await verify.JournalEntries.ToListAsync());
     }
 
+
+    [PostgresFact]
+    public async Task Warehouse_transfer_cannot_move_quarantined_lot_and_leaves_both_locations_unchanged()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var sourceId = Guid.NewGuid();
+        var destinationId = Guid.NewGuid();
+        var receiptId = Guid.NewGuid();
+        var lotId = Guid.NewGuid();
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Quarantine transfer acceptance",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Warehouses.AddRange(
+                new Warehouse { Id = sourceId, CompanyId = companyId, Code = "Q-SRC", Name = "Quarantine source" },
+                new Warehouse { Id = destinationId, CompanyId = companyId, Code = "Q-DST", Name = "Quarantine destination" });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "Q-LOT", Name = "Quarantined lot",
+                QuantityOnHand = 5m, AverageCost = 7m, ValuationMethod = ValuationMethod.AVCO,
+                RequiresLotTracking = true
+            });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                Id = receiptId, CompanyId = companyId, InventoryItemId = itemId,
+                WarehouseId = sourceId, MovementDate = new DateTime(2026, 12, 1),
+                MovementType = MovementType.GRN, Quantity = 5m, UnitCost = 7m, Reference = "Q-RECEIPT"
+            });
+            seed.InventoryLotBalances.Add(new InventoryLotBalance
+            {
+                Id = lotId, CompanyId = companyId, InventoryItemId = itemId, WarehouseId = sourceId,
+                LotNumber = "Q-LOT-001", QuantityOnHand = 5m, UnitCost = 7m,
+                SourceMovementId = receiptId, IsQuarantined = true,
+                QuarantineReason = "Supplier quality nonconformance",
+                QuarantinedAt = new DateTime(2026, 12, 2, 10, 0, 0, DateTimeKind.Utc),
+                QuarantinedBy = Guid.NewGuid()
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var service = new InventoryService(ctx,
+                new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.TransferAsync(companyId, itemId, sourceId, destinationId, 2m,
+                    new DateTime(2026, 12, 20)));
+            Assert.Contains("non-quarantined stock", error.Message);
+        }
+
+        await using var verify = db.NewContext(companyId);
+        var balance = await verify.InventoryLotBalances.SingleAsync(x => x.Id == lotId);
+        Assert.Equal(5m, balance.QuantityOnHand);
+        Assert.True(balance.IsQuarantined);
+        Assert.Equal(5m, await verify.InventoryMovements.Where(x => x.InventoryItemId == itemId)
+            .SumAsync(x => x.Quantity));
+        Assert.Empty(await verify.InventoryCostLayers.ToListAsync());
+    }
 }
