@@ -282,7 +282,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             Assert.Equal(60m, completedMaterialPlan.ActualCost);
 
             var vendorPlan = await service.CreateResourcePlanAsync(companyId, projectId, "Vendor",
-                "Project supplier deliveries", null, null, vendorId, warehouseId, "EA", 6m, 30m,
+                "Project supplier deliveries", null, null, vendorId, warehouseId, "EA", 8m, 30m,
                 new DateTime(2026, 12, 1), new DateTime(2026, 12, 31), preparedBy);
             await service.ApproveResourcePlanAsync(companyId, vendorPlan.Id, approvedBy);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
