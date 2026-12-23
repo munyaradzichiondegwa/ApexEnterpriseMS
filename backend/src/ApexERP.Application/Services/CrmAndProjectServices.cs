@@ -482,7 +482,7 @@ namespace ApexERP.Application.Services
                 if (milestone.Status is not ("Approved" or "PartiallyBilled") ||
                     milestone.ApprovedBy == billedBy || billedBy == Guid.Empty)
                     throw new InvalidOperationException("Only an approved milestone with an outstanding balance may be billed by a user other than its approver.");
-                var remainingAmount = Math.Round(milestone.Amount - milestone.BilledAmount, 6);
+                var remainingAmount = Math.Round(milestone.Amount - (milestone.BilledAmount - milestone.CreditedAmount), 6);
                 var billingAmount = amountToBill ?? remainingAmount;
                 if (billingAmount <= 0m || billingAmount > remainingAmount + 0.000001m)
                     throw new InvalidOperationException("The milestone billing amount must be positive and cannot exceed the remaining approved milestone value.");
@@ -513,12 +513,67 @@ namespace ApexERP.Application.Services
                 });
                 milestone.BilledAmount = Math.Round(milestone.BilledAmount + billingAmount, 6);
                 milestone.InvoiceId = invoice.Id;
-                milestone.Status = milestone.BilledAmount >= milestone.Amount - 0.000001m
+                milestone.Status = milestone.BilledAmount - milestone.CreditedAmount >= milestone.Amount - 0.000001m
                     ? "Billed" : "PartiallyBilled";
                 milestone.BilledBy = billedBy;
                 milestone.BilledAt = billedAt;
                 await _db.SaveChangesAsync(token);
                 return milestone;
+            }, ct);
+        }
+
+        public async Task<ProjectMilestoneCredit> LinkMilestoneCreditNoteAsync(Guid companyId,
+            Guid milestoneId, Guid creditNoteId, Guid linkedBy, CancellationToken ct = default)
+        {
+            if (linkedBy == Guid.Empty || creditNoteId == Guid.Empty)
+                throw new InvalidOperationException("A credit note and authenticated linking user are required.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync("project-milestone-bill:" +
+                    companyId.ToString("N") + ":" + milestoneId.ToString("N"), token);
+                var milestone = await _db.ProjectMilestones.FirstOrDefaultAsync(x =>
+                    x.Id == milestoneId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Project milestone not found.");
+                if (milestone.Status is not ("Billed" or "PartiallyBilled"))
+                    throw new InvalidOperationException("Only a billed milestone with an outstanding net billing balance can accept a credit note.");
+                var creditNote = await _db.ArCreditNotes.FirstOrDefaultAsync(x =>
+                    x.Id == creditNoteId && x.CompanyId == companyId && x.Status == "Posted" &&
+                    x.JournalEntryId.HasValue, token)
+                    ?? throw new InvalidOperationException("The credit note must be posted and belong to this company.");
+                var billing = await _db.ProjectMilestoneBillings.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId &&
+                    x.InvoiceId == creditNote.ArInvoiceId, token)
+                    ?? throw new InvalidOperationException("The credit note invoice is not linked to a billing record for this milestone.");
+                if (await _db.ProjectMilestoneCredits.AnyAsync(x =>
+                    x.CompanyId == companyId && x.CreditNoteId == creditNoteId, token))
+                    throw new InvalidOperationException("This posted credit note has already been linked to a project milestone.");
+                var journal = await _db.JournalEntries.FirstOrDefaultAsync(x =>
+                    x.Id == creditNote.JournalEntryId.Value && x.CompanyId == companyId &&
+                    x.Status == JournalStatus.Posted && x.Source == JournalSource.AR &&
+                    x.Reference == creditNote.CreditNoteNo && x.ReversalOfId == null, token)
+                    ?? throw new InvalidOperationException("The credit note does not have a valid posted AR journal.");
+                var recordedCredits = await _db.ProjectMilestoneCredits.Where(x =>
+                    x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId)
+                    .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
+                if (Math.Abs(recordedCredits - milestone.CreditedAmount) > 0.01m)
+                    throw new InvalidOperationException("Existing milestone credit-note linkage does not reconcile to the credited amount.");
+                var remainingBilledValue = milestone.BilledAmount - milestone.CreditedAmount;
+                if (creditNote.Amount <= 0m || creditNote.Amount > remainingBilledValue + 0.000001m)
+                    throw new InvalidOperationException("The credit note exceeds the milestone's remaining billed value.");
+                var credit = new ProjectMilestoneCredit
+                {
+                    CompanyId = companyId, ProjectMilestoneId = milestoneId,
+                    ProjectMilestoneBillingId = billing.Id, CreditNoteId = creditNote.Id,
+                    InvoiceId = creditNote.ArInvoiceId, Amount = creditNote.Amount,
+                    LinkedBy = linkedBy, LinkedAt = DateTime.UtcNow
+                };
+                _db.ProjectMilestoneCredits.Add(credit);
+                milestone.CreditedAmount = Math.Round(milestone.CreditedAmount + creditNote.Amount, 6);
+                var netBilled = milestone.BilledAmount - milestone.CreditedAmount;
+                milestone.Status = netBilled >= milestone.Amount - 0.000001m
+                    ? "Billed" : netBilled <= 0.000001m ? "Approved" : "PartiallyBilled";
+                await _db.SaveChangesAsync(token);
+                return credit;
             }, ct);
         }
 
