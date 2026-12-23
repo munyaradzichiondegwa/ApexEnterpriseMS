@@ -318,8 +318,14 @@ namespace ApexERP.Application.Services
                     var operation = await _db.WorkOrderRoutingOperations.FirstOrDefaultAsync(x =>
                         x.Id == operationId.Value && x.CompanyId == companyId && x.WorkOrderId == workOrderId, token)
                         ?? throw new InvalidOperationException("Inspection operation does not belong to this work order.");
-                    if (operation.OperatorId == inspectorId)
-                        throw new InvalidOperationException("The operation operator cannot independently inspect their own work.");
+                    if (type == "InProcess")
+                    {
+                        if (operation.Status != "Completed" || !operation.ActualEnd.HasValue ||
+                            inspectionDate.Date < operation.ActualEnd.Value.Date)
+                            throw new InvalidOperationException("An in-process inspection must follow completion of the referenced routing operation.");
+                        if (operation.OperatorId == inspectorId || operation.CompletedBy == inspectorId)
+                            throw new InvalidOperationException("The operation operator or completer cannot independently inspect their own work.");
+                    }
                     if (type == "Final" && operation.Status != "Completed")
                         throw new InvalidOperationException("Final inspection cannot reference an incomplete operation.");
                 }
