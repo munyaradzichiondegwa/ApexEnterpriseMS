@@ -240,6 +240,9 @@ public sealed class ManufacturingExecutionIntegrationTests
             await service.ApproveScrapAsync(companyId, scrap.Id, scrapApprover);
             await service.PostScrapAsync(companyId, scrap.Id, scrapPoster, date);
 
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CompleteAsync(companyId, workOrderId, 0.8m, 11m, 5m, date,
+                    completedBy: Guid.NewGuid()));
             var completed = await service.CompleteAsync(companyId, workOrderId,
                 0.8m, 10m, 5m, date, completedBy: Guid.NewGuid());
             Assert.Equal(WorkOrderStatus.Completed, completed.Status);
