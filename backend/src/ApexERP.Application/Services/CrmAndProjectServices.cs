@@ -470,7 +470,7 @@ namespace ApexERP.Application.Services
         }
 
         public async Task<ProjectMilestone> BillMilestoneAsync(Guid companyId, Guid milestoneId,
-            Guid billedBy, CancellationToken ct = default)
+            Guid billedBy, CancellationToken ct = default, decimal? amountToBill = null)
         {
             if (_ar == null) throw new InvalidOperationException("The accounts-receivable service is unavailable.");
             return await _db.InTransactionAsync(async token =>
@@ -479,9 +479,19 @@ namespace ApexERP.Application.Services
                 var milestone = await _db.ProjectMilestones.FirstOrDefaultAsync(x =>
                     x.Id == milestoneId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project milestone not found.");
-                if (milestone.Status != "Approved" || milestone.InvoiceId.HasValue ||
+                if (milestone.Status is not ("Approved" or "PartiallyBilled") ||
                     milestone.ApprovedBy == billedBy || billedBy == Guid.Empty)
-                    throw new InvalidOperationException("Only an approved, unbilled milestone may be billed by a user other than its approver.");
+                    throw new InvalidOperationException("Only an approved milestone with an outstanding balance may be billed by a user other than its approver.");
+                var remainingAmount = Math.Round(milestone.Amount - milestone.BilledAmount, 6);
+                var billingAmount = amountToBill ?? remainingAmount;
+                if (billingAmount <= 0m || billingAmount > remainingAmount + 0.000001m)
+                    throw new InvalidOperationException("The milestone billing amount must be positive and cannot exceed the remaining approved milestone value.");
+                var recordedBillingTotal = await _db.ProjectMilestoneBillings.Where(x =>
+                    x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId)
+                    .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
+                if (milestone.Status == "PartiallyBilled" &&
+                    Math.Abs(recordedBillingTotal - milestone.BilledAmount) > 0.01m)
+                    throw new InvalidOperationException("Milestone billing history does not reconcile to the recorded billed amount; reconcile invoice evidence before further billing.");
                 var project = await _db.Projects.FirstOrDefaultAsync(x =>
                     x.Id == milestone.ProjectId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project not found.");
@@ -489,15 +499,24 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The project must remain open and linked to a customer before milestone billing.");
                 var invoice = await _ar.CreateInvoiceAsync(companyId, project.ClientId.Value,
                     milestone.DueDate, milestone.Currency, milestone.ExchangeRate,
-                    new[] { new ArInvoiceLineRequest(milestone.Name, 1m, milestone.Amount,
+                    new[] { new ArInvoiceLineRequest(milestone.Name, 1m, billingAmount,
                         milestone.TaxCodeId, milestone.RevenueAccountId, project.CostCentreId, project.Id) },
                     milestone.VatControlAccountId, project.GrantId, token);
                 await _ar.PostInvoiceAsync(companyId, invoice.Id, milestone.ArControlAccountId,
                     milestone.VatOutputAccountId, token);
+                var billedAt = DateTime.UtcNow;
+                _db.ProjectMilestoneBillings.Add(new ProjectMilestoneBilling
+                {
+                    CompanyId = companyId, ProjectMilestoneId = milestone.Id,
+                    InvoiceId = invoice.Id, Amount = billingAmount,
+                    BilledBy = billedBy, BilledAt = billedAt
+                });
+                milestone.BilledAmount = Math.Round(milestone.BilledAmount + billingAmount, 6);
                 milestone.InvoiceId = invoice.Id;
-                milestone.Status = "Billed";
+                milestone.Status = milestone.BilledAmount >= milestone.Amount - 0.000001m
+                    ? "Billed" : "PartiallyBilled";
                 milestone.BilledBy = billedBy;
-                milestone.BilledAt = DateTime.UtcNow;
+                milestone.BilledAt = billedAt;
                 await _db.SaveChangesAsync(token);
                 return milestone;
             }, ct);
