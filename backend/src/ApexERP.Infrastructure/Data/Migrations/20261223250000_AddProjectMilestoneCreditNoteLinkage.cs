@@ -54,10 +54,38 @@ public sealed class AddProjectMilestoneCreditNoteLinkage : Migration
             name: "IX_ProjectMilestoneCredits_CompanyId_ProjectMilestoneBillingId",
             table: "ProjectMilestoneCredits",
             columns: new[] { "CompanyId", "ProjectMilestoneBillingId" });
+
+        migrationBuilder.Sql("""
+            CREATE TRIGGER trg_project_milestone_credits_append_only
+                BEFORE UPDATE OR DELETE ON "ProjectMilestoneCredits"
+                FOR EACH ROW EXECUTE FUNCTION apex_block_audit_changes();
+            CREATE TRIGGER trg_project_milestone_credits_no_truncate
+                BEFORE TRUNCATE ON "ProjectMilestoneCredits"
+                FOR EACH STATEMENT EXECUTE FUNCTION apex_block_audit_changes();
+            DO $apex$
+            BEGIN
+                IF to_regprocedure('public.apex_rls_allowed(uuid)') IS NOT NULL THEN
+                    ALTER TABLE "ProjectMilestoneCredits" ENABLE ROW LEVEL SECURITY;
+                    ALTER TABLE "ProjectMilestoneCredits" FORCE ROW LEVEL SECURITY;
+                    DROP POLICY IF EXISTS apex_tenant_isolation ON "ProjectMilestoneCredits";
+                    CREATE POLICY apex_tenant_isolation ON "ProjectMilestoneCredits"
+                        USING (apex_rls_allowed("CompanyId"))
+                        WITH CHECK (apex_rls_allowed("CompanyId"));
+                END IF;
+            END
+            $apex$;
+            """);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.Sql("""
+            DROP TRIGGER IF EXISTS trg_project_milestone_credits_no_truncate ON "ProjectMilestoneCredits";
+            DROP TRIGGER IF EXISTS trg_project_milestone_credits_append_only ON "ProjectMilestoneCredits";
+            DROP POLICY IF EXISTS apex_tenant_isolation ON "ProjectMilestoneCredits";
+            ALTER TABLE "ProjectMilestoneCredits" NO FORCE ROW LEVEL SECURITY;
+            ALTER TABLE "ProjectMilestoneCredits" DISABLE ROW LEVEL SECURITY;
+            """);
         migrationBuilder.DropTable(name: "ProjectMilestoneCredits");
         migrationBuilder.DropColumn(name: "CreditedAmount", table: "ProjectMilestones");
     }
