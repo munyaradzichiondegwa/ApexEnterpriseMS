@@ -364,6 +364,7 @@ namespace ApexERP.Domain.Entities
         public DateTime DueDate { get; set; }
         public decimal Amount { get; set; }
         public decimal BilledAmount { get; set; }
+        public decimal CreditedAmount { get; set; }
         public string Currency { get; set; } = "USD";
         public decimal ExchangeRate { get; set; } = 1m;
         public Guid RevenueAccountId { get; set; }
@@ -387,6 +388,17 @@ namespace ApexERP.Domain.Entities
         public decimal Amount { get; set; }
         public Guid BilledBy { get; set; }
         public DateTime BilledAt { get; set; }
+    }
+
+    public class ProjectMilestoneCredit : TenantEntity
+    {
+        public Guid ProjectMilestoneId { get; set; }
+        public Guid ProjectMilestoneBillingId { get; set; }
+        public Guid CreditNoteId { get; set; }
+        public Guid InvoiceId { get; set; }
+        public decimal Amount { get; set; }
+        public Guid LinkedBy { get; set; }
+        public DateTime LinkedAt { get; set; }
     }
 
     public class ProjectCostJournal : TenantEntity
