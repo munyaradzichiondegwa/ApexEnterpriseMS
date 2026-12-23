@@ -810,6 +810,8 @@ namespace ApexERP.Application.Services
                 .Select(x => new { x.SourceType, x.SourceId, x.Amount }).ToList();
             var postedTimesheetIds = postedSources.Where(x => x.SourceType == "Timesheet").Select(x => x.SourceId).ToHashSet();
             var postedResourcePlanIds = postedSources.Where(x => x.SourceType == "ResourcePlan").Select(x => x.SourceId).ToHashSet();
+            var postedMovementIds = postedSources.Where(x => x.SourceType == "InventoryMovement").Select(x => x.SourceId).ToHashSet();
+            var postedInvoiceIds = postedSources.Where(x => x.SourceType == "ApInvoice").Select(x => x.SourceId).ToHashSet();
             var unjournaledTimesheets = await _db.Timesheets.Where(x => x.CompanyId == companyId &&
                 x.ProjectId == projectId && x.IsApproved && !postedTimesheetIds.Contains(x.Id))
                 .Select(x => x.Id).ToListAsync(ct);
@@ -819,6 +821,42 @@ namespace ApexERP.Application.Services
             var unjournaledResourcePlans = new List<Guid>();
             foreach (var plan in completedPlans.Where(x => !postedResourcePlanIds.Contains(x.Id)))
             {
+                if (plan.ResourceType == "InventoryItem")
+                {
+                    // Inventory plans are costed by their source stock-issue journals, not by
+                    // a second aggregate resource-plan journal that would duplicate the expense.
+                    var planMovements = await _db.InventoryMovements.Where(x =>
+                        x.CompanyId == companyId && x.ProjectId == projectId &&
+                        x.InventoryItemId == plan.InventoryItemId && x.WarehouseId == plan.WarehouseId &&
+                        x.MovementDate >= plan.StartDate &&
+                        (!plan.EndDate.HasValue || x.MovementDate <= plan.EndDate.Value) &&
+                        x.Quantity < 0m && x.MovementType != MovementType.SupplierReturn)
+                        .Select(x => new { x.Id, x.Quantity, x.UnitCost }).ToListAsync(ct);
+                    var movementCost = Math.Round(planMovements.Sum(x => -x.Quantity * x.UnitCost), 2,
+                        MidpointRounding.AwayFromZero);
+                    if (planMovements.Count == 0 || planMovements.Any(x => !postedMovementIds.Contains(x.Id)) ||
+                        Math.Abs(movementCost - plan.ActualCost) > 0.01m)
+                        unjournaledResourcePlans.Add(plan.Id);
+                    continue;
+                }
+                if (plan.ResourceType == "Vendor")
+                {
+                    var vendorPoIds = await _db.PurchaseOrders.Where(x =>
+                        x.CompanyId == companyId && x.ProjectId == projectId && x.VendorId == plan.VendorId)
+                        .Select(x => x.Id).ToListAsync(ct);
+                    var vendorInvoices = await _db.ApInvoices.Where(x =>
+                        x.CompanyId == companyId && x.PurchaseOrderId.HasValue &&
+                        vendorPoIds.Contains(x.PurchaseOrderId.Value) &&
+                        x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled)
+                        .Select(x => new { x.Id, x.Total }).ToListAsync(ct);
+                    var postedVendorInvoiceCost = postedSources.Where(x => x.SourceType == "ApInvoice" &&
+                        vendorInvoices.Any(invoice => invoice.Id == x.SourceId)).Sum(x => x.Amount);
+                    if (vendorInvoices.Count == 0 ||
+                        vendorInvoices.Any(invoice => !postedInvoiceIds.Contains(invoice.Id)) ||
+                        Math.Abs(postedVendorInvoiceCost - plan.ActualCost) > 0.01m)
+                        unjournaledResourcePlans.Add(plan.Id);
+                    continue;
+                }
                 var planTimesheetIds = await _db.Timesheets.Where(x =>
                     x.CompanyId == companyId && x.ProjectId == projectId && x.EmployeeId == plan.EmployeeId &&
                     x.IsApproved && x.Date >= plan.StartDate && (!plan.EndDate.HasValue || x.Date <= plan.EndDate.Value))
@@ -829,13 +867,11 @@ namespace ApexERP.Application.Services
                     Math.Abs(timesheetCost - plan.ActualCost) > 0.01m)
                     unjournaledResourcePlans.Add(plan.Id);
             }
-            var postedMovementIds = postedSources.Where(x => x.SourceType == "InventoryMovement").Select(x => x.SourceId).ToHashSet();
             var unjournaledMovements = await _db.InventoryMovements.Where(x => x.CompanyId == companyId &&
                 x.ProjectId == projectId && x.Quantity < 0m && !postedMovementIds.Contains(x.Id))
                 .Select(x => x.Id).ToListAsync(ct);
             var projectPurchaseOrderIds = await _db.PurchaseOrders.Where(x =>
                 x.CompanyId == companyId && x.ProjectId == projectId).Select(x => x.Id).ToListAsync(ct);
-            var postedInvoiceIds = postedSources.Where(x => x.SourceType == "ApInvoice").Select(x => x.SourceId).ToHashSet();
             var unjournaledInvoices = await _db.ApInvoices.Where(x => x.CompanyId == companyId &&
                 x.PurchaseOrderId.HasValue && projectPurchaseOrderIds.Contains(x.PurchaseOrderId.Value) &&
                 x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled && !postedInvoiceIds.Contains(x.Id))
