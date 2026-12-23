@@ -8,7 +8,7 @@ type ResourcePlan = { id: string; resourceType: string; resourceName: string; pl
 type Milestone = { id: string; milestoneNumber: string; name: string; dueDate: string; amount: number; billedAmount: number; creditedAmount: number; currency: string; status: string; invoiceId?: string | null };
 type MilestoneBilling = { id: string; projectMilestoneId: string; invoiceId: string; amount: number; billedBy: string; billedAt: string };
 type MilestoneCredit = { id: string; projectMilestoneId: string; creditNoteId: string; invoiceId: string; amount: number; linkedAt: string };
-type CostJournal = { id: string; sourceType: string; sourceId: string; costDate: string; amount: number; status: string; journalEntryId?: string | null };
+type CostJournal = { id: string; sourceType: string; sourceId: string; costDate: string; amount: number; status: string; journalEntryId?: string | null; reversalJournalEntryId?: string | null };
 type Closeout = { id: string; status: string; openTaskCount: number; unapprovedTimesheetCount: number; openResourcePlanCount: number; unbilledMilestoneCount: number; unreconciledCostCount: number; totalActualCost: number; totalBilled: number };
 const fmt = (value:number) => Number(value || 0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 
@@ -21,6 +21,8 @@ export default function ProjectDeliveryWorkspace({ projectId }: { projectId: str
   const [creditNoteIds, setCreditNoteIds] = useState<Record<string,string>>({});
   const [billingAmounts, setBillingAmounts] = useState<Record<string,string>>({});
   const [journals, setJournals] = useState<CostJournal[]>([]);
+  const [reversalDates, setReversalDates] = useState<Record<string,string>>({});
+  const [reversalReasons, setReversalReasons] = useState<Record<string,string>>({});
   const [closeouts, setCloseouts] = useState<Closeout[]>([]);
   const [resource, setResource] = useState({ type: "Employee", name: "", sourceId: "", warehouseId: "", unit: "Hours", quantity: 1, unitCost: 0, startDate: new Date().toISOString().slice(0,10), endDate: "", notes: "" });
   const [milestone, setMilestone] = useState({ name: "", dueDate: new Date().toISOString().slice(0,10), amount: 0, currency: "USD", exchangeRate: 1, revenue: "", ar: "", vatControl: "", vatOutput: "" });
@@ -105,6 +107,13 @@ export default function ProjectDeliveryWorkspace({ projectId }: { projectId: str
     },"Project cost journal prepared for independent posting.");
   }
   async function postCost(id:string){await run(async()=>{await api.post("/projects/cost-journals/"+id+"/post",{});},"Project cost journal posted to the general ledger.");}
+  async function reverseCost(id:string){
+    const reversalDate=reversalDates[id]||today();
+    const reason=(reversalReasons[id]||"").trim();
+    if(!reason){setError("A documented reason is required to reverse a project cost journal.");return;}
+    await run(async()=>{await api.post("/projects/cost-journals/"+id+"/reverse",{reversalDate,reason});},"Project cost journal reversed with linked general-ledger evidence.");
+    setReversalReasons(v=>({...v,[id]:""}));
+  }
   async function prepareCloseout(){await run(async()=>{await api.post("/projects/"+projectId+"/closeouts",{notes:null});},"Project closeout evidence refreshed.");}
   async function closeoutAction(id:string,action:"approve"|"close"){
     await run(async()=>{await api.post("/projects/closeouts/"+id+"/"+action,{});},action==="approve"?"Closeout evidence revalidated for approval.":"Project closed after independent approval and final reconciliation.");
@@ -174,7 +183,11 @@ export default function ProjectDeliveryWorkspace({ projectId }: { projectId: str
           <div><label className="label">Credit account</label><select className="input" required value={cost.credit} onChange={e=>setCost(v=>({...v,credit:e.target.value}))}><option value="">Select</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
           <button className="btn-primary col-span-2" disabled={busy}>Prepare cost journal</button>
         </form>
-        <div className="space-y-2">{journals.map(j=><div key={j.id} className="rounded border p-2 text-sm flex flex-wrap justify-between gap-2"><span>{j.sourceType} · {j.amount} · {j.status}</span>{j.status==="Draft"&&<button className="btn-secondary text-xs" disabled={busy} onClick={()=>void postCost(j.id)}>Post</button>}</div>)}</div>
+        <div className="space-y-2">{journals.map(j=><div key={j.id} className="rounded border p-3 text-sm space-y-2">
+    <div className="flex flex-wrap justify-between gap-2"><span>{j.sourceType} · {fmt(j.amount)} · {j.status}</span><span className="text-xs text-slate-500">Journal {j.journalEntryId||"—"}{j.reversalJournalEntryId?" · Reversal "+j.reversalJournalEntryId:""}</span></div>
+    {j.status==="Draft"&&<button className="btn-secondary text-xs" disabled={busy} onClick={()=>void postCost(j.id)}>Post</button>}
+    {j.status==="Posted"&&<div className="flex flex-wrap items-end gap-2"><div><label className="label">Reversal date</label><input className="input" type="date" value={reversalDates[j.id]||today()} onChange={e=>setReversalDates(v=>({...v,[j.id]:e.target.value}))}/></div><div className="min-w-64 flex-1"><label className="label">Reversal reason</label><input className="input" value={reversalReasons[j.id]||""} onChange={e=>setReversalReasons(v=>({...v,[j.id]:e.target.value}))} placeholder="Explain the correction"/></div><button className="btn-secondary text-xs" disabled={busy || !(reversalReasons[j.id]||"").trim()} onClick={()=>void reverseCost(j.id)}>Reverse (independent approval)</button></div>}
+  </div>)}</div>
       </section>
       <section className="card space-y-3">
         <h3 className="font-semibold">Project closeout</h3>
