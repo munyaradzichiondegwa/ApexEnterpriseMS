@@ -1215,10 +1215,26 @@ public sealed class SupplyChainIntegrationTests
                     new SupplierReturnLineRequest(secondReceiptLineId, 4m)
                 }, Guid.NewGuid());
             Assert.Equal(4m, supplierReturn.Lines.Single().Quantity);
-            supplierReturn = await service.PostSupplierReturnAsync(companyId, supplierReturn.Id, Guid.NewGuid());
-            Assert.Equal("Posted", supplierReturn.Status);
+            Assert.Equal("Draft", supplierReturn.Status);
             returnId = supplierReturn.Id;
         }
+
+        async Task<(bool Success, string? Error)> TryPostSupplierReturnAsync(Guid postingUser)
+        {
+            await using var postingContext = db.NewContext(companyId, tenantId: seeded.TenantId);
+            var postingService = CreateSupplyChainService(postingContext);
+            try
+            {
+                var posted = await postingService.PostSupplierReturnAsync(companyId, returnId, postingUser);
+                return (posted.Status == "Posted", null);
+            }
+            catch (InvalidOperationException ex) { return (false, ex.Message); }
+        }
+        var concurrentPosts = await Task.WhenAll(
+            TryPostSupplierReturnAsync(Guid.NewGuid()),
+            TryPostSupplierReturnAsync(Guid.NewGuid()));
+        Assert.Single(concurrentPosts.Where(x => x.Success));
+        Assert.Single(concurrentPosts.Where(x => !x.Success));
 
         await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
         var lines = await verify.PurchaseOrderLines.Where(x => x.PurchaseOrderId == poId)
