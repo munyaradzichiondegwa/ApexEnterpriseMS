@@ -146,7 +146,7 @@ public sealed class InventoryCountIntegrationTests
         foreach (var line in nextLines)
             await nextService.RecordCountAsync(companyId, nextCount.Id, line.Id, line.ExpectedQuantity, counterId);
         await nextService.ReceiveAsync(companyId, increaseItemId, warehouseId, 1m, 2m,
-            countDate, MovementType.GRN, "AFTER-COUNT-SNAPSHOT");
+            countDate, MovementType.Adjustment, "AFTER-COUNT-SNAPSHOT");
         var stale = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             nextService.PostCountAsync(companyId, nextCount.Id, posterId));
         Assert.Contains("changed after the count snapshot", stale.Message);
