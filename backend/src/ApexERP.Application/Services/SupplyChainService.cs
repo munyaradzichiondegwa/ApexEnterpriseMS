@@ -390,6 +390,8 @@ namespace ApexERP.Application.Services
                     .FirstOrDefaultAsync(x => x.Id == supplierReturnId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Supplier return not found.");
                 await _db.AcquireTransactionLockAsync("purchase-order:" + companyId.ToString("N") + ":" + header.PurchaseOrderId.ToString("N"), token);
+                // The header was loaded before waiting for the PO lock; refresh it after acquiring the lock.
+                await _db.Entry(header).ReloadAsync(token);
                 if (header.Status != "Draft")
                     throw new InvalidOperationException("Only a draft supplier return can be posted.");
                 if (header.PreparedBy == postedBy)
