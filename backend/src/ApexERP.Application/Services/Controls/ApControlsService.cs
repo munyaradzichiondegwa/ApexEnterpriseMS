@@ -128,26 +128,80 @@ namespace ApexERP.Application.Services
         /// <summary>Runs the match and stores the outcome on the invoice. Called when an invoice is posted and on demand.</summary>
         public async Task<MatchResult> EvaluateAndStoreAsync(Guid companyId, ApInvoice invoice, CancellationToken ct = default)
         {
-            var r = await EvaluateAsync(companyId, invoice, ct);
-            if (invoice.PurchaseOrderId != null && invoice.MatchStatus != "Overridden")
+            var result = await EvaluateAsync(companyId, invoice, ct);
+            if (invoice.PurchaseOrderId == null) return result;
+
+            var currentNotes = result.Issues.Count == 0
+                ? null
+                : string.Join(" | ", result.Issues.Select(i => i.Message));
+            if (invoice.MatchStatus == "Overridden")
             {
-                invoice.MatchStatus = r.Outcome == MatchOutcome.Matched ? "Matched" : r.Outcome == MatchOutcome.WithinTolerance ? "WithinTolerance" : "Discrepancy";
-                invoice.MatchNotes = r.Issues.Count == 0 ? null : string.Join(" | ", r.Issues.Select(i => i.Message));
+                // An override applies only to the exact discrepancy reviewed. If the PO,
+                // receipts or invoice changed after approval, invalidate it and block posting.
+                var marker = " | Override: ";
+                var markerAt = invoice.MatchNotes?.IndexOf(marker, StringComparison.Ordinal) ?? -1;
+                var approvedNotes = markerAt >= 0 ? invoice.MatchNotes![..markerAt] : null;
+                if (result.Outcome == MatchOutcome.Discrepancy &&
+                    string.Equals(approvedNotes, currentNotes, StringComparison.Ordinal))
+                    return result;
+
+                invoice.MatchStatus = result.Outcome == MatchOutcome.Discrepancy
+                    ? "Discrepancy"
+                    : result.Outcome == MatchOutcome.WithinTolerance ? "WithinTolerance" : "Matched";
+                invoice.MatchOverriddenBy = null;
+                invoice.MatchNotes = currentNotes;
+                return result;
             }
-            return r;
+
+            invoice.MatchStatus = result.Outcome == MatchOutcome.Matched
+                ? "Matched"
+                : result.Outcome == MatchOutcome.WithinTolerance ? "WithinTolerance" : "Discrepancy";
+            invoice.MatchNotes = currentNotes;
+            return result;
         }
 
         /// <summary>A person with authority may release a discrepancy for payment. The reason and the person are recorded.</summary>
-        public async Task<ApInvoice> OverrideAsync(Guid companyId, Guid invoiceId, Guid approver, string reason, CancellationToken ct = default)
+        public Task<ApInvoice> OverrideAsync(Guid companyId, Guid invoiceId, Guid approver,
+            string reason, CancellationToken ct = default)
         {
-            if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("A reason is required to override a matching discrepancy.");
-            var inv = await _db.ApInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Invoice not found.");
-            if (inv.MatchStatus != "Discrepancy") throw new InvalidOperationException("Only invoices with a discrepancy can be overridden.");
-            var d = await _gov.CheckApprovalAuthorityAsync(companyId, approver, "MatchOverride", inv.Total, inv.CreatedBy, ct);
-            if (!d.Allowed) throw new InvalidOperationException(d.Reason ?? "Not authorised.");
-            inv.MatchStatus = "Overridden"; inv.MatchOverriddenBy = approver; inv.MatchNotes = (inv.MatchNotes ?? "") + " | Override: " + reason;
-            _audit.Record(companyId, approver, "ApInvoice.MatchOverridden", "AP", nameof(ApInvoice), inv.Id, null, new { reason });
-            await _db.SaveChangesAsync(ct); return inv;
+            if (string.IsNullOrWhiteSpace(reason))
+                throw new InvalidOperationException("A reason is required to override a matching discrepancy.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                var target = await _db.ApInvoices.AsNoTracking()
+                    .Where(i => i.Id == invoiceId && i.CompanyId == companyId)
+                    .Select(i => new { i.PurchaseOrderId })
+                    .FirstOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("Invoice not found.");
+
+                await _db.AcquireTransactionLockAsync($"ap-match:invoice:{companyId:N}:{invoiceId:N}", token);
+                if (target.PurchaseOrderId.HasValue)
+                    await _db.AcquireTransactionLockAsync(
+                        $"ap-match:po:{companyId:N}:{target.PurchaseOrderId.Value:N}", token);
+
+                var inv = await _db.ApInvoices.FirstOrDefaultAsync(i =>
+                    i.Id == invoiceId && i.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Invoice not found.");
+                await _db.Entry(inv).ReloadAsync(token);
+                if (inv.Status != InvoiceStatus.Draft)
+                    throw new InvalidOperationException("A matching discrepancy can only be overridden before invoice posting.");
+                if (inv.MatchStatus != "Discrepancy")
+                    throw new InvalidOperationException("Only invoices with a current discrepancy can be overridden.");
+
+                var decision = await _gov.CheckApprovalAuthorityAsync(
+                    companyId, approver, "MatchOverride", inv.Total, inv.CreatedBy, token);
+                if (!decision.Allowed)
+                    throw new InvalidOperationException(decision.Reason ?? "Not authorised.");
+
+                inv.MatchStatus = "Overridden";
+                inv.MatchOverriddenBy = approver;
+                inv.MatchNotes = (inv.MatchNotes ?? string.Empty) + " | Override: " + reason.Trim();
+                _audit.Record(companyId, approver, "ApInvoice.MatchOverridden", "AP",
+                    nameof(ApInvoice), inv.Id, null, new { reason = reason.Trim() });
+                await _db.SaveChangesAsync(token);
+                return inv;
+            }, ct);
         }
     }
 
