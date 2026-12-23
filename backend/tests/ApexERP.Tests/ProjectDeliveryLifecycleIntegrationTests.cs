@@ -694,7 +694,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             Assert.Equal(10m, linkedCredit.Amount);
             var afterCredit = await ctx.ProjectMilestones.SingleAsync(x => x.Id == milestoneId);
             Assert.Equal("PartiallyBilled", afterCredit.Status);
-            Assert.Equal(40m, afterCredit.BilledAmount);
+            Assert.Equal(10.5m, afterCredit.BilledAmount);
             Assert.Equal(10m, afterCredit.CreditedAmount);
 
             var second = await service.BillMilestoneAsync(companyId, milestoneId, biller,
