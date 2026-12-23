@@ -461,7 +461,7 @@ public sealed class ManufacturingWorkflowIntegrationTests
             var centre = await service.CreateWorkCentreAsync(scenario.CompanyId, "WC-01",
                 "Assembly cell", 8m, 10m, 5m, null);
             var operation = await service.ScheduleOperationAsync(scenario.CompanyId, scenario.WorkOrderId,
-                1, centre.Id, "Assembly", 1m, 1m,
+                1, centre.Id, "Assembly", 1m, 2m,
                 new DateTime(2026, 12, 15), new DateTime(2026, 12, 15));
             operationId = operation.Id;
             var competingWorkOrderId = Guid.NewGuid();
