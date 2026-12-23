@@ -231,8 +231,9 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         Assert.Equal("Posted", componentImpairment.Status);
         Assert.Equal(0m, componentOne.CumulativeRevaluationSurplus);
         Assert.Equal(componentCarryingAmount - 50m, componentOne.CurrentNbv);
+        var componentImpairmentReference = $"IMP-{componentImpairmentId.ToString("N").Substring(0, 8)}";
         var componentImpairmentJournal = await verify.JournalEntries.Include(x => x.Lines)
-            .SingleAsync(x => x.Reference == $"IMP-{componentImpairmentId.ToString("N")[..8]}");
+            .SingleAsync(x => x.Reference == componentImpairmentReference);
         Assert.Equal(36m, componentImpairmentJournal.Lines
             .Where(x => x.GlAccountId == revaluationEquityAccountId).Sum(x => x.Debit));
         Assert.Equal(14m, componentImpairmentJournal.Lines
@@ -241,7 +242,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
             componentImpairmentJournal.Lines.Sum(x => x.Credit));
 
         var lifecycle = await depreciationService.GetLifecycleReconciliationAsync(companyId);
-        Assert.True(lifecycle.IsReconciled,
+        Assert.True(lifecycle.Reconciled,
             string.Join(" | ", lifecycle.Rows.SelectMany(x => x.Exceptions.Select(e => x.AssetNo + ": " + e))));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             depreciationService.PrepareComponentCostAllocationAsync(companyId, parentId,
