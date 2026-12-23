@@ -275,6 +275,28 @@ namespace ApexERP.API.Controllers
             return Ok(item);
         }
 
+        [HttpGet("items/quarantine-candidates")]
+        public async Task<IActionResult> GetQuarantineCandidates(CancellationToken ct)
+        {
+            var balances = await (
+                from lot in _db.InventoryLotBalances
+                join item in _db.InventoryItems on lot.InventoryItemId equals item.Id
+                join warehouse in _db.Warehouses on lot.WarehouseId equals warehouse.Id into warehouseJoin
+                from warehouse in warehouseJoin.DefaultIfEmpty()
+                where lot.CompanyId == CompanyId && item.CompanyId == CompanyId && lot.QuantityOnHand > 0m
+                orderby item.Sku, lot.LotNumber, lot.SerialNumber
+                select new
+                {
+                    id = lot.Id, sku = item.Sku, itemName = item.Name,
+                    warehouseCode = warehouse == null ? null : warehouse.Code,
+                    lotNumber = lot.LotNumber, serialNumber = lot.SerialNumber,
+                    expiryDate = lot.ExpiryDate, quantityOnHand = lot.QuantityOnHand,
+                    unitCost = lot.UnitCost, isQuarantined = lot.IsQuarantined,
+                    quarantineReason = lot.QuarantineReason, quarantinedAt = lot.QuarantinedAt
+                }).ToListAsync(ct);
+            return Ok(balances);
+        }
+
         [HttpGet("items/quarantine")]
         public async Task<IActionResult> GetQuarantinedStock(CancellationToken ct)
         {
