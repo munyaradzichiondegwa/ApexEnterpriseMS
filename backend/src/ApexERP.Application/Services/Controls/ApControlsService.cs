@@ -197,16 +197,25 @@ namespace ApexERP.Application.Services
                 if (lockedInvoiceIds.Count != 1)
                     throw new InvalidOperationException("Invoice not found.");
 
+                // Claim the discrepancy with a conditional write before loading review state.
+                // PostgreSQL serializes competing UPDATEs on the invoice row; after the first
+                // transaction commits, every later reviewer affects zero rows and must fail.
+                var initialClaim = await _db.ApInvoices
+                    .Where(i => i.Id == invoiceId && i.CompanyId == companyId &&
+                                i.Status == InvoiceStatus.Draft && i.MatchStatus == "Discrepancy")
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(i => i.MatchStatus, "OverridePending"), token);
+                if (initialClaim != 1)
+                    throw new InvalidOperationException("The matching discrepancy has already been overridden or is no longer eligible.");
+
                 var inv = await _db.ApInvoices.Include(i => i.Lines).FirstOrDefaultAsync(i =>
                     i.Id == invoiceId && i.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Invoice not found.");
                 await _db.Entry(inv).ReloadAsync(token);
                 _db.Entry(inv).Collection(x => x.Lines).IsLoaded = false;
                 await _db.Entry(inv).Collection(x => x.Lines).LoadAsync(token);
-                if (inv.Status != InvoiceStatus.Draft)
-                    throw new InvalidOperationException("A matching discrepancy can only be overridden before invoice posting.");
-                if (inv.MatchStatus != "Discrepancy")
-                    throw new InvalidOperationException("Only invoices with a current discrepancy can be overridden.");
+                if (inv.Status != InvoiceStatus.Draft || inv.MatchStatus != "OverridePending")
+                    throw new InvalidOperationException("The invoice is no longer eligible for discrepancy override.");
 
                 var currentMatch = await EvaluateAsync(companyId, inv, token);
                 var currentNotes = currentMatch.Issues.Count == 0
@@ -236,7 +245,7 @@ namespace ApexERP.Application.Services
                 // against alternate entry points and stale tracked entities.
                 var claimed = await _db.ApInvoices
                     .Where(i => i.Id == invoiceId && i.CompanyId == companyId &&
-                                i.Status == InvoiceStatus.Draft && i.MatchStatus == "Discrepancy")
+                                i.Status == InvoiceStatus.Draft && i.MatchStatus == "OverridePending")
                     .ExecuteUpdateAsync(setters => setters
                         .SetProperty(i => i.MatchStatus, "Overridden")
                         .SetProperty(i => i.MatchOverriddenBy, (Guid?)approver)
@@ -283,7 +292,8 @@ namespace ApexERP.Application.Services
                 var inv = invoices.FirstOrDefault(i => i.Id == id) ?? throw new InvalidOperationException("Invoice not found.");
                 if (inv.SupplierId != supplierId) throw new InvalidOperationException($"Invoice {inv.InvoiceNo} belongs to a different supplier.");
                 if (inv.Status is InvoiceStatus.Draft or InvoiceStatus.Cancelled) throw new InvalidOperationException($"Invoice {inv.InvoiceNo} is not payable.");
-                if (inv.MatchStatus == "Discrepancy") throw new InvalidOperationException($"Invoice {inv.InvoiceNo} has an unresolved matching discrepancy: {inv.MatchNotes}");
+                if (inv.PurchaseOrderId.HasValue && inv.MatchStatus is not ("Matched" or "WithinTolerance" or "Overridden"))
+                    throw new InvalidOperationException($"Invoice {inv.InvoiceNo} has an unresolved or in-progress matching decision: {inv.MatchStatus}. {inv.MatchNotes}");
                 if (inv.PurchaseOrderId.HasValue)
                     await ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
                         _db, companyId, inv.PurchaseOrderId.Value, inv.Id, inv.Total, ct);
