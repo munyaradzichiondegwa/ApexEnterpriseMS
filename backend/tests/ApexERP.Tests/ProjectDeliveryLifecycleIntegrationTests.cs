@@ -104,6 +104,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         var vendorId = Guid.NewGuid();
         var warehouseId = Guid.NewGuid();
         var materialMovementId = Guid.NewGuid();
+        var supplierReturnMovementId = Guid.NewGuid();
         var purchaseOrderId = Guid.NewGuid();
         var purchaseOrderLineId = Guid.NewGuid();
         var goodsReceiptId = Guid.NewGuid();
@@ -174,13 +175,21 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 CogsAccountId = debitAccountId, QuantityOnHand = 4m, AverageCost = 15m,
                 ValuationMethod = ValuationMethod.AVCO, IsActive = true
             });
-            seed.InventoryMovements.Add(new InventoryMovement
-            {
-                Id = materialMovementId, CompanyId = companyId, InventoryItemId = materialItemId,
-                WarehouseId = warehouseId, ProjectId = projectId, MovementDate = new DateTime(2026, 12, 10),
-                MovementType = MovementType.ProductionIssue, Quantity = -4m, UnitCost = 15m,
-                Reference = "PRJ-MATERIAL-ISSUE"
-            });
+            seed.InventoryMovements.AddRange(
+                new InventoryMovement
+                {
+                    Id = materialMovementId, CompanyId = companyId, InventoryItemId = materialItemId,
+                    WarehouseId = warehouseId, ProjectId = projectId, MovementDate = new DateTime(2026, 12, 10),
+                    MovementType = MovementType.ProductionIssue, Quantity = -4m, UnitCost = 15m,
+                    Reference = "PRJ-MATERIAL-ISSUE"
+                },
+                new InventoryMovement
+                {
+                    Id = supplierReturnMovementId, CompanyId = companyId, InventoryItemId = materialItemId,
+                    WarehouseId = warehouseId, ProjectId = projectId, MovementDate = new DateTime(2026, 12, 12),
+                    MovementType = MovementType.SupplierReturn, Quantity = -2m, UnitCost = 30m,
+                    Reference = "SR-PRJ-001-MATERIAL"
+                });
             seed.Vendors.Add(new Vendor
             {
                 Id = vendorId, CompanyId = companyId, Code = "PRJ-VENDOR",
@@ -227,7 +236,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                     {
                         Id = supplierReturnLineId, CompanyId = companyId,
                         GoodsReceiptLineId = goodsReceiptLineId, InventoryItemId = materialItemId,
-                        Quantity = 2m, UnitCost = 30m
+                        Quantity = 2m, UnitCost = 30m, InventoryMovementId = supplierReturnMovementId
                     }
                 }
             });
