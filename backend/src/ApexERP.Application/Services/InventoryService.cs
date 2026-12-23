@@ -304,6 +304,8 @@ namespace ApexERP.Application.Services
 
                 if (type == MovementType.SupplierReturn && !sourceMovementId.HasValue)
                     throw new InvalidOperationException("A supplier return must reference the exact source GRN inventory movement.");
+                // Traceability determines which eligible receipt sources may be consumed;
+                // FIFO valuation still orders those sources by receipt date, not by FEFO expiry.
                 var fifoSourceMovementIds = traceBalances.Count > 0
                     ? traceBalances.Select(x => x.SourceMovementId).Distinct().ToList()
                     : sourceMovementId.HasValue ? new List<Guid> { sourceMovementId.Value } : null;
