@@ -353,6 +353,7 @@ public sealed class ManufacturingExecutionIntegrationTests
 
         Guid centreId;
         Guid firstOperationId;
+        Guid secondOperationId;
         await using (var ctx = db.NewContext(companyId, tenantId: tenantId))
         {
             var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
@@ -363,8 +364,9 @@ public sealed class ManufacturingExecutionIntegrationTests
             var first = await service.ScheduleOperationAsync(companyId, firstWorkOrderId, 1,
                 centre.Id, "First operation", 0m, 6m, dayOne, dayOne);
             firstOperationId = first.Id;
-            await service.ScheduleOperationAsync(companyId, secondWorkOrderId, 1,
+            var second = await service.ScheduleOperationAsync(companyId, secondWorkOrderId, 1,
                 centre.Id, "Second operation", 0m, 6m, dayTwo, dayTwo);
+            secondOperationId = second.Id;
 
             centre.LabourRatePerHour = 99m;
             centre.OverheadRatePerHour = 88m;
@@ -384,16 +386,26 @@ public sealed class ManufacturingExecutionIntegrationTests
             var moved = await service.RescheduleOperationAsync(companyId, firstOperationId, dayThree, dayThree);
             Assert.Equal(dayThree, moved.ScheduledStart);
             Assert.Equal(dayThree, moved.ScheduledEnd);
+            var negativePlan = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RescheduleOperationAsync(companyId, firstOperationId, dayTwo, dayTwo,
+                    plannedSetupHours: -1m));
+            Assert.Contains("non-negative", negativePlan.Message);
+            var reduced = await service.RescheduleOperationAsync(companyId, firstOperationId, dayTwo, dayTwo,
+                plannedSetupHours: 0m, plannedRunHours: 2m);
+            Assert.Equal(dayTwo, reduced.ScheduledStart);
+            Assert.Equal(0m, reduced.PlannedSetupHours);
+            Assert.Equal(2m, reduced.PlannedRunHours);
         }
 
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
         var firstOrder = await verify.WorkOrders.SingleAsync(x => x.Id == firstWorkOrderId);
-        Assert.Equal(dayThree, firstOrder.ScheduledStart);
-        Assert.Equal(dayThree, firstOrder.ScheduledEnd);
+        Assert.Equal(dayTwo, firstOrder.ScheduledStart);
+        Assert.Equal(dayTwo, firstOrder.ScheduledEnd);
         var bookings = await verify.WorkOrderRoutingOperations.Where(x =>
             x.CompanyId == companyId && x.WorkCentreId == centreId).ToListAsync();
         Assert.Equal(2, bookings.Count);
-        Assert.All(bookings, x => Assert.Equal(6m, x.PlannedRunHours));
+        Assert.Equal(2m, bookings.Single(x => x.Id == firstOperationId).PlannedRunHours);
+        Assert.Equal(6m, bookings.Single(x => x.Id == secondOperationId).PlannedRunHours);
     }
 
 }

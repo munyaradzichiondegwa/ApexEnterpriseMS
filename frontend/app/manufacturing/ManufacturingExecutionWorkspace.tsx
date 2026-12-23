@@ -23,7 +23,7 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
   const [operations, setOperations] = useState<Operation[]>([]);
   const [actualHoursByOperation, setActualHoursByOperation] = useState<Record<string, number>>({});
   const [actualOutputByOperation, setActualOutputByOperation] = useState<Record<string, number>>({});
-  const [rescheduleDates, setRescheduleDates] = useState<Record<string, { start: string; end: string }>>({});
+  const [rescheduleDates, setRescheduleDates] = useState<Record<string, { start: string; end: string; plannedSetupHours: number; plannedRunHours: number }>>({});
   const [inspections, setInspections] = useState<Inspection[]>([]);
   const [scrapRecords, setScrapRecords] = useState<Scrap[]>([]);
   const [reworkRecords, setReworkRecords] = useState<Rework[]>([]);
@@ -57,7 +57,8 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
       const routeOperations = routeResponse.data as Operation[];
       setOperations(routeOperations);
       setRescheduleDates(Object.fromEntries(routeOperations.map(x => [x.id, {
-        start: x.scheduledStart.slice(0, 10), end: x.scheduledEnd.slice(0, 10)
+        start: x.scheduledStart.slice(0, 10), end: x.scheduledEnd.slice(0, 10),
+        plannedSetupHours: Number(x.plannedSetupHours || 0), plannedRunHours: Number(x.plannedRunHours || 0)
       }])));
       setActualHoursByOperation(Object.fromEntries((routeResponse.data as Operation[]).map(x =>
         [x.id, x.actualHours > 0 ? x.actualHours : x.plannedSetupHours + x.plannedRunHours])));
@@ -123,7 +124,8 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
     const dates = rescheduleDates[operationId];
     if (!dates?.start || !dates?.end) return;
     await run(() => api.put("/manufacturing/routing-operations/" + operationId + "/schedule", {
-      scheduledStart: dates.start, scheduledEnd: dates.end
+      scheduledStart: dates.start, scheduledEnd: dates.end,
+      plannedSetupHours: dates.plannedSetupHours, plannedRunHours: dates.plannedRunHours
     }), "Operation rescheduled and finite capacity revalidated.");
   }
 
@@ -216,8 +218,10 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
             <div className="font-medium">{x.sequence}. {x.operationName} · {x.status}</div>
             <div className="text-xs text-slate-500">{workCentres.find(w => w.id === x.workCentreId)?.code || "Work centre"} · {fmt(x.plannedSetupHours + x.plannedRunHours)} planned hours · {new Date(x.scheduledStart).toLocaleDateString()} – {new Date(x.scheduledEnd).toLocaleDateString()}</div>
             {(x.status === "Planned" || x.status === "InProgress") && <div className="grid grid-cols-2 gap-2 mt-2">
-              <div><label className="label">Revised start</label><input className="input text-xs" type="date" value={rescheduleDates[x.id]?.start || x.scheduledStart.slice(0, 10)} onChange={e => setRescheduleDates(v => ({ ...v, [x.id]: { start: e.target.value, end: v[x.id]?.end || x.scheduledEnd.slice(0, 10) } }))} /></div>
-              <div><label className="label">Revised end</label><input className="input text-xs" type="date" value={rescheduleDates[x.id]?.end || x.scheduledEnd.slice(0, 10)} onChange={e => setRescheduleDates(v => ({ ...v, [x.id]: { start: v[x.id]?.start || x.scheduledStart.slice(0, 10), end: e.target.value } }))} /></div>
+              <div><label className="label">Revised start</label><input className="input text-xs" type="date" value={rescheduleDates[x.id]?.start || x.scheduledStart.slice(0, 10)} onChange={e => setRescheduleDates(v => ({ ...v, [x.id]: { start: e.target.value, end: v[x.id]?.end || x.scheduledEnd.slice(0, 10), plannedSetupHours: v[x.id]?.plannedSetupHours ?? x.plannedSetupHours, plannedRunHours: v[x.id]?.plannedRunHours ?? x.plannedRunHours } }))} /></div>
+              <div><label className="label">Revised end</label><input className="input text-xs" type="date" value={rescheduleDates[x.id]?.end || x.scheduledEnd.slice(0, 10)} onChange={e => setRescheduleDates(v => ({ ...v, [x.id]: { start: v[x.id]?.start || x.scheduledStart.slice(0, 10), end: e.target.value, plannedSetupHours: v[x.id]?.plannedSetupHours ?? x.plannedSetupHours, plannedRunHours: v[x.id]?.plannedRunHours ?? x.plannedRunHours } }))} /></div>
+              <div><label className="label">Planned setup hours</label><input className="input text-xs" type="number" min="0" step="0.25" value={rescheduleDates[x.id]?.plannedSetupHours ?? x.plannedSetupHours} onChange={e => setRescheduleDates(v => ({ ...v, [x.id]: { start: v[x.id]?.start || x.scheduledStart.slice(0, 10), end: v[x.id]?.end || x.scheduledEnd.slice(0, 10), plannedSetupHours: Number(e.target.value), plannedRunHours: v[x.id]?.plannedRunHours ?? x.plannedRunHours } }))} /></div>
+              <div><label className="label">Planned run hours</label><input className="input text-xs" type="number" min="0" step="0.25" value={rescheduleDates[x.id]?.plannedRunHours ?? x.plannedRunHours} onChange={e => setRescheduleDates(v => ({ ...v, [x.id]: { start: v[x.id]?.start || x.scheduledStart.slice(0, 10), end: v[x.id]?.end || x.scheduledEnd.slice(0, 10), plannedSetupHours: v[x.id]?.plannedSetupHours ?? x.plannedSetupHours, plannedRunHours: Number(e.target.value) } }))} /></div>
               <button type="button" className="btn-secondary text-xs col-span-2" disabled={busy} onClick={() => void rescheduleOperation(x.id)}>Recheck capacity and reschedule</button>
             </div>}
             {x.status === "Planned" && <button type="button" className="btn-secondary text-xs mt-2" disabled={busy} onClick={() => void run(() => api.post("/manufacturing/routing-operations/" + x.id + "/start", { actualStart: today() }), "Operation started.")}>Start operation</button>}

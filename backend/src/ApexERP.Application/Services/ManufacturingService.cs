@@ -139,7 +139,8 @@ namespace ApexERP.Application.Services
         /// This is also the controlled recovery path when an in-progress operation is forecast to overrun.
         /// </summary>
         public async Task<WorkOrderRoutingOperation> RescheduleOperationAsync(Guid companyId, Guid operationId,
-            DateTime scheduledStart, DateTime scheduledEnd, CancellationToken ct = default)
+            DateTime scheduledStart, DateTime scheduledEnd, CancellationToken ct = default,
+            decimal? plannedSetupHours = null, decimal? plannedRunHours = null)
         {
             if (scheduledStart == default || scheduledEnd == default || scheduledEnd.Date < scheduledStart.Date)
                 throw new InvalidOperationException("A revised operation schedule requires valid start and end dates.");
@@ -155,6 +156,12 @@ namespace ApexERP.Application.Services
 
                 if (operation.Status is not ("Planned" or "InProgress"))
                     throw new InvalidOperationException("Only planned or in-progress operations may be rescheduled.");
+                var revisedSetupHours = plannedSetupHours ?? operation.PlannedSetupHours;
+                var revisedRunHours = plannedRunHours ?? operation.PlannedRunHours;
+                if (revisedSetupHours < 0m || revisedRunHours < 0m || revisedSetupHours + revisedRunHours <= 0m)
+                    throw new InvalidOperationException("Rescheduled setup and run hours must be non-negative and have a positive total.");
+                if (operation.ActualHours > revisedSetupHours + revisedRunHours + 0.0001m)
+                    throw new InvalidOperationException("Rescheduled planned hours cannot be lower than actual hours already recorded for the operation.");
                 var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
                     x.Id == operation.WorkOrderId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Work order not found.");
@@ -192,7 +199,7 @@ namespace ApexERP.Application.Services
                     x.ScheduledStart.Date <= scheduledEnd.Date && x.ScheduledEnd.Date >= scheduledStart.Date)
                     .ToListAsync(token);
                 var days = (scheduledEnd.Date - scheduledStart.Date).Days + 1;
-                var revisedHoursPerDay = (operation.PlannedSetupHours + operation.PlannedRunHours) / days;
+                var revisedHoursPerDay = (revisedSetupHours + revisedRunHours) / days;
                 for (var day = scheduledStart.Date; day <= scheduledEnd.Date; day = day.AddDays(1))
                 {
                     var booked = existing.Where(x => x.ScheduledStart.Date <= day && x.ScheduledEnd.Date >= day)
@@ -205,6 +212,8 @@ namespace ApexERP.Application.Services
 
                 operation.ScheduledStart = scheduledStart;
                 operation.ScheduledEnd = scheduledEnd;
+                operation.PlannedSetupHours = revisedSetupHours;
+                operation.PlannedRunHours = revisedRunHours;
                 var route = await _db.WorkOrderRoutingOperations.Where(x =>
                     x.CompanyId == companyId && x.WorkOrderId == wo.Id).ToListAsync(token);
                 wo.ScheduledStart = route.Min(x => (DateTime?)x.ScheduledStart);

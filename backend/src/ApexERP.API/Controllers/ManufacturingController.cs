@@ -16,7 +16,8 @@ namespace ApexERP.API.Controllers
     public record ScheduleRoutingOperationRequest(int Sequence, Guid WorkCentreId, string OperationName,
         decimal PlannedSetupHours, decimal PlannedRunHours, DateTime ScheduledStart, DateTime ScheduledEnd);
     public record StartRoutingOperationRequest(DateTime ActualStart);
-    public record RescheduleRoutingOperationRequest(DateTime ScheduledStart, DateTime ScheduledEnd);
+    public record RescheduleRoutingOperationRequest(DateTime ScheduledStart, DateTime ScheduledEnd,
+        decimal? PlannedSetupHours = null, decimal? PlannedRunHours = null);
     public record CompleteRoutingOperationRequest(decimal ActualHours, decimal ActualOutputQuantity, DateTime ActualEnd);
     public record RecordManufacturingInspectionRequest(Guid? OperationId, string InspectionType,
         decimal InspectedQuantity, decimal AcceptedQuantity, decimal RejectedQuantity, decimal ReworkQuantity,
@@ -290,7 +291,8 @@ namespace ApexERP.API.Controllers
                 var operation = await _mfg.ScheduleOperationAsync(CompanyId, workOrderId,
                     request.Sequence, request.WorkCentreId, request.OperationName,
                     request.PlannedSetupHours, request.PlannedRunHours,
-                    request.ScheduledStart, request.ScheduledEnd, ct);
+                    request.ScheduledStart, request.ScheduledEnd, ct,
+                    request.PlannedSetupHours, request.PlannedRunHours);
                 _audit.Record(CompanyId, UserId, "Manufacturing.OperationScheduled", "Manufacturing",
                     nameof(WorkOrderRoutingOperation), operation.Id, before: null,
                     after: new { operation.WorkOrderId, operation.Sequence, operation.WorkCentreId,
