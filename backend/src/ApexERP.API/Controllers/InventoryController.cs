@@ -202,16 +202,37 @@ namespace ApexERP.API.Controllers
             var items = await _db.InventoryItems.Where(item =>
                 item.CompanyId == CompanyId && item.IsActive)
                 .OrderBy(item => item.Sku)
-                .Select(item => new { item.Id, item.Sku, item.Name, item.UnitOfMeasure, item.QuantityOnHand })
+                .Select(item => new { item.Id, item.Sku, item.Name, item.UnitOfMeasure, item.QuantityOnHand,
+                    item.RequiresLotTracking, item.RequiresSerialTracking, item.RequiresExpiryTracking })
+                .ToListAsync(ct);
+            var itemIds = items.Select(x => x.Id).ToArray();
+            var traces = await _db.InventoryLotBalances.Where(x =>
+                x.CompanyId == CompanyId && itemIds.Contains(x.InventoryItemId) && x.QuantityOnHand > 0m)
+                .Select(x => new { x.InventoryItemId, x.QuantityOnHand, x.IsQuarantined, x.ExpiryDate })
                 .ToListAsync(ct);
             return Ok(items.Select(item =>
             {
                 var reservedQuantity = reservedByItem.TryGetValue(item.Id, out var quantity) ? quantity : 0m;
+                var itemTraces = traces.Where(x => x.InventoryItemId == item.Id).ToList();
+                var requiresTraceability = item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking;
+                var traceReconciled = !requiresTraceability ||
+                    Math.Abs(itemTraces.Sum(x => x.QuantityOnHand) - item.QuantityOnHand) <= 0.000001m;
+                var quarantinedQuantity = itemTraces.Where(x => x.IsQuarantined).Sum(x => x.QuantityOnHand);
+                var expiredOrMissingExpiryQuantity = item.RequiresExpiryTracking
+                    ? itemTraces.Where(x => !x.IsQuarantined &&
+                        (!x.ExpiryDate.HasValue || x.ExpiryDate.Value.Date < DateTime.UtcNow.Date))
+                        .Sum(x => x.QuantityOnHand)
+                    : 0m;
+                var availablePhysical = !traceReconciled ? 0m :
+                    item.QuantityOnHand - quarantinedQuantity - expiredOrMissingExpiryQuantity;
                 return new
                 {
                     item.Id, item.Sku, item.Name, item.UnitOfMeasure, item.QuantityOnHand,
+                    QuarantinedQuantity = quarantinedQuantity,
+                    ExpiredOrMissingExpiryQuantity = expiredOrMissingExpiryQuantity,
                     ReservedQuantity = reservedQuantity,
-                    AvailableQuantity = item.QuantityOnHand - reservedQuantity
+                    AvailableQuantity = availablePhysical - reservedQuantity,
+                    TraceabilityReconciled = traceReconciled
                 };
             }));
         }
