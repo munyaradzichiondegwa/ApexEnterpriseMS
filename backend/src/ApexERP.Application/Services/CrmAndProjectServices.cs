@@ -199,6 +199,7 @@ namespace ApexERP.Application.Services
 
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-resource-plan:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 var project = await _db.Projects.FirstOrDefaultAsync(x => x.Id == projectId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project not found in this company.");
@@ -262,6 +263,8 @@ namespace ApexERP.Application.Services
                 var plan = await _db.ProjectResourcePlans.FirstOrDefaultAsync(x =>
                     x.Id == planId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project resource plan not found.");
+                await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + plan.ProjectId.ToString("N"), token);
+                await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + plan.ProjectId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-resource-plan:" + companyId.ToString("N") + ":" + plan.ProjectId.ToString("N"), token);
                 // Refresh the tracked record after waiting for the transaction lock.
                 await _db.Entry(plan).ReloadAsync(token);
@@ -409,6 +412,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A milestone name, due date, positive amount, currency, exchange rate and preparer are required.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-milestone:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 var project = await _db.Projects.FirstOrDefaultAsync(x => x.Id == projectId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project not found in this company.");
@@ -454,6 +458,8 @@ namespace ApexERP.Application.Services
                 var milestone = await _db.ProjectMilestones.FirstOrDefaultAsync(x =>
                     x.Id == milestoneId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project milestone not found.");
+                await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + milestone.ProjectId.ToString("N"), token);
+                await _db.Entry(milestone).ReloadAsync(token);
                 if (milestone.Status != "Draft" || milestone.PreparedBy == approvedBy)
                     throw new InvalidOperationException("Only a draft milestone may be approved by a user other than its preparer.");
                 var project = await _db.Projects.FirstOrDefaultAsync(x =>
@@ -475,6 +481,10 @@ namespace ApexERP.Application.Services
             if (_ar == null) throw new InvalidOperationException("The accounts-receivable service is unavailable.");
             return await _db.InTransactionAsync(async token =>
             {
+                var projectId = await _db.ProjectMilestones.Where(x => x.Id == milestoneId && x.CompanyId == companyId)
+                    .Select(x => (Guid?)x.ProjectId).FirstOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("Project milestone not found.");
+                await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + projectId.Value.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-milestone-bill:" + companyId.ToString("N") + ":" + milestoneId.ToString("N"), token);
                 var milestone = await _db.ProjectMilestones.FirstOrDefaultAsync(x =>
                     x.Id == milestoneId && x.CompanyId == companyId, token)
@@ -529,6 +539,11 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A credit note and authenticated linking user are required.");
             return await _db.InTransactionAsync(async token =>
             {
+                var projectId = await _db.ProjectMilestones.Where(x => x.Id == milestoneId && x.CompanyId == companyId)
+                    .Select(x => (Guid?)x.ProjectId).FirstOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("Project milestone not found.");
+                await _db.AcquireTransactionLockAsync("project-closeout:" +
+                    companyId.ToString("N") + ":" + projectId.Value.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-milestone-bill:" +
                     companyId.ToString("N") + ":" + milestoneId.ToString("N"), token);
                 var milestone = await _db.ProjectMilestones.FirstOrDefaultAsync(x =>
@@ -616,6 +631,7 @@ namespace ApexERP.Application.Services
             var normalizedSource = sourceType.Trim();
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-cost-source:" + companyId.ToString("N") + ":" + normalizedSource + ":" + sourceId.ToString("N"), token);
                 var priorSourceJournals = await _db.ProjectCostJournals.Where(x =>
                     x.CompanyId == companyId && x.SourceType == normalizedSource && x.SourceId == sourceId)
@@ -732,6 +748,7 @@ namespace ApexERP.Application.Services
                 var record = await _db.ProjectCostJournals.FirstOrDefaultAsync(x =>
                     x.Id == costJournalId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project cost journal not found.");
+                await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + record.ProjectId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-cost-source:" + companyId.ToString("N") + ":" +
                     record.SourceType + ":" + record.SourceId.ToString("N"), token);
                 // Refresh the tracked record after waiting for the transaction lock.
@@ -843,6 +860,7 @@ namespace ApexERP.Application.Services
                 var record = await _db.ProjectCostJournals.FirstOrDefaultAsync(x =>
                     x.Id == costJournalId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project cost journal not found.");
+                await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + record.ProjectId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-cost-source:" + companyId.ToString("N") + ":" +
                     record.SourceType + ":" + record.SourceId.ToString("N"), token);
                 await _db.Entry(record).ReloadAsync(token);
