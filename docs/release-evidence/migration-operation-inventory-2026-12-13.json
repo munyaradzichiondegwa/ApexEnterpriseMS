@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 87,
-  "migrationIdCount": 87,
+  "sourceFileCount": 88,
+  "migrationIdCount": 88,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1958,6 +1958,30 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261223100000"
+    },
+    {
+      "migrationId": "20261223210000_AddManufacturingStandardCostSnapshots",
+      "className": "AddManufacturingStandardCostSnapshots",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223210000_AddManufacturingStandardCostSnapshots.cs",
+      "sourceSha": "b7f22911732eae0f34e9e85d64fd21d2934fd1e6",
+      "operations": {
+        "AddColumn": 3,
+        "Sql": 2
+      },
+      "referencedIdentifiers": [
+        "BomLines",
+        "StandardUnitCost",
+        "WorkOrderRoutingOperations",
+        "StandardLabourRatePerHour",
+        "StandardOverheadRatePerHour",
+        "InventoryItems",
+        "AverageCost",
+        "ManufacturingWorkCentres",
+        "LabourRatePerHour",
+        "OverheadRatePerHour"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223210000"
     }
   ],
   "verificationBaseline": {
