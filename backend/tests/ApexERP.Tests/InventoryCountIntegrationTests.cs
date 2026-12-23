@@ -385,4 +385,96 @@ public sealed class InventoryCountIntegrationTests
         Assert.Single(await verify.InventoryCostLayers.Where(x => x.InventoryItemId == itemId).ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task Expiry_tracked_issue_uses_FEFO_and_keeps_FIFO_valuation_sequence()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var grniId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 20);
+        var longExpiryDate = new DateTime(2027, 6, 30);
+        var soonExpiryDate = new DateTime(2027, 1, 15);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "FEFO and FIFO separation acceptance",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetId, CompanyId = companyId, Code = "1300", Name = "Inventory and WIP", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = grniId, CompanyId = companyId, Code = "2100", Name = "GRNI", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.CompanySettings.AddRange(
+                new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.grniAccountId", Value = grniId.ToString() },
+                new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.wipAccountId", Value = assetId.ToString() });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "FEFO-FIFO-01",
+                Name = "Expiry-controlled FIFO material", AssetAccountId = assetId,
+                CogsAccountId = assetId, ValuationMethod = ValuationMethod.FIFO,
+                RequiresLotTracking = true, RequiresExpiryTracking = true,
+                IsActive = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        Guid longReceiptId;
+        Guid soonReceiptId;
+        Guid expiredReceiptId;
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var service = new InventoryService(ctx,
+                new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+
+            var longReceipt = await service.ReceiveAsync(companyId, itemId, null, 2m, 10m,
+                new DateTime(2026, 12, 1), MovementType.GRN, "FEFO-LONG-EXPIRY",
+                lotNumber: "LOT-LONG", expiryDate: longExpiryDate);
+            var soonReceipt = await service.ReceiveAsync(companyId, itemId, null, 2m, 20m,
+                new DateTime(2026, 12, 2), MovementType.GRN, "FEFO-SOON-EXPIRY",
+                lotNumber: "LOT-SOON", expiryDate: soonExpiryDate);
+            var expiredReceipt = await service.ReceiveAsync(companyId, itemId, null, 2m, 30m,
+                new DateTime(2026, 12, 3), MovementType.GRN, "FEFO-ALREADY-EXPIRED",
+                lotNumber: "LOT-EXPIRED", expiryDate: new DateTime(2026, 12, 15));
+            longReceiptId = longReceipt.Id;
+            soonReceiptId = soonReceipt.Id;
+            expiredReceiptId = expiredReceipt.Id;
+
+            // No lot is specified: the service must physically consume the earliest-expiring
+            // eligible lot first, while financial FIFO remains based on receipt chronology.
+            var issue = await service.IssueAsync(companyId, itemId, null, 3m, date,
+                MovementType.ProductionIssue, "FEFO-PRODUCTION-ISSUE");
+            Assert.Equal(-3m, issue.Quantity);
+            Assert.Equal(40m, Math.Round(issue.UnitCost * 3m, 6));
+        }
+
+        await using var verify = db.NewContext(companyId);
+        var balances = await verify.InventoryLotBalances.Where(x =>
+            x.CompanyId == companyId && x.InventoryItemId == itemId).ToListAsync();
+        Assert.Equal(0m, balances.Single(x => x.SourceMovementId == soonReceiptId).QuantityOnHand);
+        Assert.Equal(1m, balances.Single(x => x.SourceMovementId == longReceiptId).QuantityOnHand);
+        Assert.Equal(2m, balances.Single(x => x.SourceMovementId == expiredReceiptId).QuantityOnHand);
+
+        var layers = await verify.InventoryCostLayers.Where(x =>
+            x.CompanyId == companyId && x.InventoryItemId == itemId).ToListAsync();
+        Assert.Equal(0m, layers.Single(x => x.SourceMovementId == longReceiptId).RemainingQuantity);
+        Assert.Equal(1m, layers.Single(x => x.SourceMovementId == soonReceiptId).RemainingQuantity);
+        Assert.Equal(2m, layers.Single(x => x.SourceMovementId == expiredReceiptId).RemainingQuantity);
+
+        var issueMovement = await verify.InventoryMovements.SingleAsync(x =>
+            x.CompanyId == companyId && x.Reference == "FEFO-PRODUCTION-ISSUE");
+        Assert.Equal(40m / 3m, issueMovement.UnitCost, 6);
+        Assert.Equal(3m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+        Assert.Equal(4, await verify.InventoryMovements.CountAsync(x => x.CompanyId == companyId));
+        Assert.Equal(4, await verify.JournalEntries.CountAsync(x => x.CompanyId == companyId));
+    }
+
 }
