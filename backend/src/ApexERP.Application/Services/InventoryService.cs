@@ -356,6 +356,7 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.InventoryItemId == itemId &&
                     x.WarehouseId == warehouseId && x.QuantityOnHand > 0m, token);
                 var isExplicitExpiryWriteOff = type == MovementType.Adjustment &&
+                    traceBalanceId.HasValue && sourceMovementId.HasValue &&
                     reference?.StartsWith("EXPIRY-WRITEOFF:", StringComparison.OrdinalIgnoreCase) == true;
                 // Expiry-controlled lots default to FEFO when the caller has not pinned a lot.
                 // Serial-controlled stock and supplier returns still require exact identities.
@@ -388,6 +389,9 @@ namespace ApexERP.Application.Services
                         .ThenBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(token);
                     if (item.RequiresExpiryTracking && traceBalances.Any(x => !x.ExpiryDate.HasValue))
                         throw new InvalidOperationException("Expiry-tracked inventory contains a traceability balance without an expiry date; reconcile it before issuing stock.");
+                    if (isExplicitExpiryWriteOff && traceBalances.Any(x =>
+                        !x.IsQuarantined && (!x.ExpiryDate.HasValue || x.ExpiryDate.Value.Date >= date.Date)))
+                        throw new InvalidOperationException("An expiry write-off must identify a quarantined balance or an actually expired lot; normal, unexpired stock cannot use the write-off disposition.");
                     if (autoSelectFefo)
                     {
                         // FEFO governs physical lot selection, not the financial FIFO cost-layer
