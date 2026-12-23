@@ -185,6 +185,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                     "Timesheet", timesheetId, new DateTime(2026, 12, 10), 200m,
                     debitAccountId, creditAccountId, preparedBy));
 
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CompleteResourcePlanAsync(companyId, planId, 9m, 180m, completedBy));
             var completedPlan = await service.CompleteResourcePlanAsync(companyId, planId, 10m, 200m, completedBy);
             Assert.Equal("Completed", completedPlan.Status);
             Assert.Equal(200m, completedPlan.ActualCost);
