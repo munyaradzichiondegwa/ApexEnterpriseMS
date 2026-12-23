@@ -8,7 +8,7 @@ import ManufacturingExecutionWorkspace from "./ManufacturingExecutionWorkspace";
 type Item = { id: string; sku: string; name: string; unitOfMeasure: string; quantityOnHand: number; averageCost: number; isActive: boolean; isManufactured?: boolean };
 type BomLine = { id?: string; componentItemId: string; qtyPerUnit: number; unitOfMeasure: string; scrapFactor: number; standardUnitCost?: number | null };
 type Bom = { id: string; finishedItemId: string; effectiveDate: string; standardBatchQty: number; status: string; version: number; lines: BomLine[] };
-type WorkOrder = { id: string; woNo: string; bomHeaderId: string; warehouseId?: string | null; qtyToProduce: number; qtyProduced: number; status: string; totalMaterialCost: number; totalLabourCost: number; totalOverheadCost: number; scheduledStart?: string | null; scheduledEnd?: string | null; actualStart?: string | null; actualEnd?: string | null };
+type WorkOrder = { id: string; woNo: string; bomHeaderId: string; warehouseId?: string | null; qtyToProduce: number; qtyProduced: number; status: string; totalMaterialCost: number; totalLabourCost: number; totalOverheadCost: number; scheduledStart?: string | null; scheduledEnd?: string | null; actualStart?: string | null; actualEnd?: string | null; requiresRouting?: boolean };
 type Warehouse = { id: string; code: string; name: string; isActive: boolean };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -75,6 +75,22 @@ export default function ManufacturingPage() {
   async function releaseOrder(id: string) {
     await run(async () => { await api.post("/manufacturing/work-orders/" + id + "/release"); }, "Work order released. Component issues and GL postings have been recorded.");
   }
+  async function beginCompletion(order: WorkOrder) {
+    setError(null);
+    setMessage(null);
+    try {
+      let labourCost = 0;
+      let overheadCost = 0;
+      if (order.requiresRouting) {
+        const response = await api.get("/manufacturing/work-orders/" + order.id + "/routing");
+        const operations = response.data as Array<{ status: string; labourCost: number; overheadCost: number }>;
+        labourCost = operations.reduce((sum, operation) => sum + Number(operation.labourCost || 0), 0);
+        overheadCost = operations.reduce((sum, operation) => sum + Number(operation.overheadCost || 0), 0);
+      }
+      setCompletion({ orderId: order.id, qtyProduced: order.qtyToProduce, labourCost, overheadCost, date: today() });
+    } catch (e) { setError(extractErrorMessage(e)); }
+  }
+
   async function completeOrder(e: React.FormEvent) {
     e.preventDefault();
     if (!completion.orderId) return;
@@ -123,7 +139,7 @@ export default function ManufacturingPage() {
     {tab === "orders" && <div className="space-y-5">
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
         <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Work-order register</h2><table className="table-base"><thead><tr><th>Work order</th><th>Warehouse</th><th>Planned</th><th>Produced</th><th>Status</th><th>Material cost</th><th>Actual total</th><th>Action</th></tr></thead><tbody>
-          {orders.map(w=><tr key={w.id}><td className="font-mono">{w.woNo}</td><td>{warehouses.find(x=>x.id===w.warehouseId)?.code||"Unassigned"}</td><td className="text-right">{fmt(w.qtyToProduce)}</td><td className="text-right">{fmt(w.qtyProduced)}</td><td>{w.status}</td><td className="text-right">{fmt(w.totalMaterialCost)}</td><td className="text-right">{fmt(w.totalMaterialCost+w.totalLabourCost+w.totalOverheadCost)}</td><td>{w.status==="Draft"&&<button className="btn-secondary text-xs" disabled={busy} onClick={()=>void releaseOrder(w.id)}>Release</button>}{w.status==="InProgress"&&<button className="btn-primary text-xs" onClick={()=>setCompletion(v=>({...v,orderId:w.id,qtyProduced:w.qtyToProduce}))}>Complete</button>}</td></tr>)}
+          {orders.map(w=><tr key={w.id}><td className="font-mono">{w.woNo}</td><td>{warehouses.find(x=>x.id===w.warehouseId)?.code||"Unassigned"}</td><td className="text-right">{fmt(w.qtyToProduce)}</td><td className="text-right">{fmt(w.qtyProduced)}</td><td>{w.status}</td><td className="text-right">{fmt(w.totalMaterialCost)}</td><td className="text-right">{fmt(w.totalMaterialCost+w.totalLabourCost+w.totalOverheadCost)}</td><td>{w.status==="Draft"&&<button className="btn-secondary text-xs" disabled={busy} onClick={()=>void releaseOrder(w.id)}>Release</button>}{w.status==="InProgress"&&<button className="btn-primary text-xs" disabled={busy} onClick={()=>void beginCompletion(w)}>Complete</button>}</td></tr>)}
         </tbody></table>{!orders.length&&<p className="text-sm text-slate-500 py-4">No work orders have been created.</p>}</section>
         <form onSubmit={createOrder} className="card space-y-3 h-fit"><h2 className="font-semibold">Plan work order</h2><p className="text-xs text-slate-500">Configure the Work-in-Progress asset account in Inventory → Accounting setup before releasing production.</p><div><label className="label">Active BOM</label><select className="input" required value={orderForm.bomHeaderId} onChange={e=>setOrderForm({...orderForm,bomHeaderId:e.target.value})}><option value="">Select active BOM</option>{activeBoms.map(b=><option key={b.id} value={b.id}>{items.find(i=>i.id===b.finishedItemId)?.name||b.finishedItemId} · v{b.version}</option>)}</select></div>
           <div><label className="label">Quantity to produce</label><input className="input" type="number" min="0.000001" step="0.000001" required value={orderForm.qtyToProduce} onChange={e=>setOrderForm({...orderForm,qtyToProduce:Number(e.target.value)})}/></div>
@@ -134,7 +150,8 @@ export default function ManufacturingPage() {
         </form>
       </div>
       {completion.orderId&&<form onSubmit={completeOrder} className="card max-w-3xl space-y-3"><div className="flex justify-between"><h2 className="font-semibold">Complete work order {orders.find(o=>o.id===completion.orderId)?.woNo}</h2><button type="button" className="text-sm text-slate-500" onClick={()=>setCompletion(v=>({...v,orderId:""}))}>Cancel</button></div>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3"><div><label className="label">Quantity produced</label><input className="input" type="number" min="0.000001" step="0.000001" required value={completion.qtyProduced} onChange={e=>setCompletion({...completion,qtyProduced:Number(e.target.value)})}/></div><div><label className="label">Labour cost</label><input className="input" type="number" min="0" step="0.01" required value={completion.labourCost} onChange={e=>setCompletion({...completion,labourCost:Number(e.target.value)})}/></div><div><label className="label">Overhead cost</label><input className="input" type="number" min="0" step="0.01" required value={completion.overheadCost} onChange={e=>setCompletion({...completion,overheadCost:Number(e.target.value)})}/></div><div><label className="label">Completion date</label><input className="input" type="date" required value={completion.date} onChange={e=>setCompletion({...completion,date:e.target.value})}/></div></div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3"><div><label className="label">Quantity produced</label><input className="input" type="number" min="0.000001" step="0.000001" required value={completion.qtyProduced} onChange={e=>setCompletion({...completion,qtyProduced:Number(e.target.value)})}/></div><div><label className="label">Labour cost</label><input className="input" type="number" min="0" step="0.01" required readOnly={!!orders.find(o=>o.id===completion.orderId)?.requiresRouting} value={completion.labourCost} onChange={e=>setCompletion({...completion,labourCost:Number(e.target.value)})}/></div><div><label className="label">Overhead cost</label><input className="input" type="number" min="0" step="0.01" required readOnly={!!orders.find(o=>o.id===completion.orderId)?.requiresRouting} value={completion.overheadCost} onChange={e=>setCompletion({...completion,overheadCost:Number(e.target.value)})}/></div><div><label className="label">Completion date</label><input className="input" type="date" required value={completion.date} onChange={e=>setCompletion({...completion,date:e.target.value})}/></div></div>
+        {orders.find(o=>o.id===completion.orderId)?.requiresRouting&&<p className="text-xs text-slate-500">Labour and overhead are derived from the completed routing operations. Complete every required operation before posting production.</p>}
         <button className="btn-primary" disabled={busy}>Post production completion</button>
       </form>}
     </div>}
