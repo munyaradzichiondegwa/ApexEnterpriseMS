@@ -366,6 +366,17 @@ namespace ApexERP.Application.Services
                 var isExplicitExpiryWriteOff = type == MovementType.Adjustment &&
                     traceBalanceId.HasValue && sourceMovementId.HasValue &&
                     reference?.StartsWith("EXPIRY-WRITEOFF:", StringComparison.OrdinalIgnoreCase) == true;
+                if (!isExplicitExpiryWriteOff && type != MovementType.SupplierReturn)
+                {
+                    var quarantinedBalance = await _db.InventoryLotBalances.AnyAsync(x =>
+                        x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                        x.WarehouseId == warehouseId && x.QuantityOnHand > 0m && x.IsQuarantined &&
+                        (!string.IsNullOrWhiteSpace(lotNumber) ? x.LotNumber == lotNumber.Trim() : true) &&
+                        (!string.IsNullOrWhiteSpace(serialNumber) ? x.SerialNumber == serialNumber.Trim() : true) &&
+                        (!traceBalanceId.HasValue || x.Id == traceBalanceId.Value), token);
+                    if (quarantinedBalance)
+                        throw new InvalidOperationException("The selected lot or serial balance is quarantined and cannot be issued, transferred or adjusted until an independent release decision is recorded.");
+                }
                 // Expiry-controlled lots default to FEFO when the caller has not pinned a lot.
                 // Serial-controlled stock and supplier returns still require exact identities.
                 var autoSelectFefo = item.RequiresExpiryTracking && !item.RequiresSerialTracking &&
@@ -397,9 +408,8 @@ namespace ApexERP.Application.Services
                         .ThenBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(token);
                     if (item.RequiresExpiryTracking && traceBalances.Any(x => !x.ExpiryDate.HasValue))
                         throw new InvalidOperationException("Expiry-tracked inventory contains a traceability balance without an expiry date; reconcile it before issuing stock.");
-                    if (isExplicitExpiryWriteOff && traceBalances.Any(x =>
-                        !x.IsQuarantined && (!x.ExpiryDate.HasValue || x.ExpiryDate.Value.Date >= date.Date)))
-                        throw new InvalidOperationException("An expiry write-off must identify a quarantined balance or an actually expired lot; normal, unexpired stock cannot use the write-off disposition.");
+                    if (isExplicitExpiryWriteOff && traceBalances.Any(x => !x.IsQuarantined))
+                        throw new InvalidOperationException("An expiry write-off must identify a quarantined traceability balance; quarantine the exact lot or serial before posting its write-off.");
                     if (autoSelectFefo)
                     {
                         // FEFO governs physical lot selection, not the financial FIFO cost-layer
