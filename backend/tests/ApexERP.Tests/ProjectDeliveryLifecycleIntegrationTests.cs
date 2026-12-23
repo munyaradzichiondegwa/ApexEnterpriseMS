@@ -728,5 +728,9 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             billingRecords.Select(b => b.InvoiceId).Contains(x.Id)).ToListAsync();
         Assert.Equal(new[] { 40m, 70m }, invoices.Select(x => x.Total).OrderBy(x => x).ToArray());
         Assert.All(invoices, x => Assert.Equal(InvoiceStatus.Posted, x.Status));
+        var immutableCredit = await verify.ProjectMilestoneCredits.SingleAsync(x =>
+            x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId);
+        immutableCredit.Amount = 9m;
+        await Assert.ThrowsAsync<DbUpdateException>(() => verify.SaveChangesAsync());
     }
 }
