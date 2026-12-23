@@ -229,6 +229,9 @@ public sealed class ManufacturingExecutionIntegrationTests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
                     "InProcess", 1m, 1m, 0m, 0m, date, inProcessInspector, "QC-INPROCESS-DUPLICATE"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PrepareReworkAsync(companyId, workOrderId, operation.Id, 1.1m, 2m,
+                    "Rework quantity exceeds inspected operation output", reworkPreparer));
             var rework = await service.PrepareReworkAsync(companyId, workOrderId,
                 operation.Id, 1m, 2m, "Rework one rejected assembly", reworkPreparer);
             await service.ApproveReworkAsync(companyId, rework.Id, reworkApprover);
@@ -242,6 +245,9 @@ public sealed class ManufacturingExecutionIntegrationTests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordInspectionAsync(companyId, workOrderId, null,
                     "Final", 1m, 0.8m, 0.2m, 0m, date, finalInspector, "QC-FINAL-DUPLICATE"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PrepareScrapAsync(companyId, workOrderId, 0.3m,
+                    "NON_RECOVERABLE_REJECT", scrapPreparer));
             var scrap = await service.PrepareScrapAsync(companyId, workOrderId,
                 0.2m, "NON_RECOVERABLE_REJECT", scrapPreparer);
             Assert.Equal(4.4m, scrap.ScrapCost);
