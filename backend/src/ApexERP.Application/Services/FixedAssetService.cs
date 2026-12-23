@@ -132,6 +132,16 @@ namespace ApexERP.Application.Services
 
                 await _db.AcquireTransactionLockAsync("fixed-asset-component-allocation:" +
                     companyId.ToString("N") + ":" + parentAssetId.ToString("N"), token);
+
+                // A competing poster may have loaded the same draft batch before waiting on
+                // the parent lock. Refresh every row after acquiring the lock so a waiter cannot
+                // post stale Draft entities a second time.
+                foreach (var allocation in allocations)
+                    await _db.Entry(allocation).ReloadAsync(token);
+                if (allocations.Any(x => _db.Entry(x).State == EntityState.Detached ||
+                    x.CompanyId != companyId || x.BatchId != batchId || x.Status != "Draft"))
+                    throw new InvalidOperationException("The component allocation batch was changed by another posting operation; reload it before retrying.");
+
                 var parent = await _db.FixedAssets.Include(x => x.Category).FirstOrDefaultAsync(x =>
                     x.Id == parentAssetId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The parent asset no longer exists in this company.");
