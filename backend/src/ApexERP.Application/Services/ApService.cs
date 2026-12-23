@@ -365,37 +365,81 @@ namespace ApexERP.Application.Services
                     var grniAccountId = await ResolveInventoryAccountAsync(companyId,
                         "inventory.accounting.grniAccountId", GlAccountType.Liability, "GRNI liability", token);
 
-                    foreach (var group in invoice.Lines.GroupBy(l => l.InventoryItemId!.Value))
+                    otherInvoices = otherInvoices.Where(i =>
+                        i.Status != InvoiceStatus.Draft && i.Status != InvoiceStatus.Cancelled).ToList();
+                    var poLinesById = purchaseOrderLines.ToDictionary(x => x.Id);
+                    PurchaseOrderLine ResolvePoLine(ApInvoiceLine line)
                     {
-                        var poItemLines = purchaseOrderLines.Where(l => l.InventoryItemId == group.Key).ToList();
-                        if (poItemLines.Count == 0)
-                            throw new InvalidOperationException($"Inventory item {group.Key} is not on the linked purchase order.");
-                        var receivedQuantity = poItemLines.Sum(l => l.QuantityReceived);
-                        var receivedValue = poItemLines.Sum(l => l.QuantityReceived * l.UnitCost);
-                        var previouslyInvoicedQuantity = otherInvoices.SelectMany(i => i.Lines)
-                            .Where(l => l.InventoryItemId == group.Key).Sum(l => l.Quantity);
-                        var invoiceQuantity = group.Sum(l => l.Quantity);
-                        if (receivedQuantity <= 0m || invoiceQuantity <= 0m ||
-                            invoiceQuantity > receivedQuantity - previouslyInvoicedQuantity)
-                            throw new InvalidOperationException($"Invoice quantity for item {group.Key} exceeds the received, uninvoiced quantity available for GRNI clearing.");
-
-                        var receivedUnitCost = receivedValue / receivedQuantity;
-                        var grniClearingAmount = Math.Round(invoiceQuantity * receivedUnitCost, 6);
-                        var invoiceLineAmount = group.Sum(l => l.LineSubtotal);
-                        glLines.Add(new GlLineRequest(grniAccountId, grniClearingAmount, 0m, invoice.Currency,
-                            invoice.ExchangeRate, projectCostCentreId, "Clear goods received not invoiced", invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId));
-
-                        var priceVariance = Math.Round(invoiceLineAmount - grniClearingAmount, 6);
-                        if (priceVariance != 0m)
+                        if (line.PurchaseOrderLineId.HasValue)
                         {
-                            var varianceAccountId = await ResolveInventoryAccountAsync(companyId,
+                            if (!poLinesById.TryGetValue(line.PurchaseOrderLineId.Value, out var attributed))
+                                throw new InvalidOperationException("An invoice line references a purchase-order line outside the linked order.");
+                            if (line.InventoryItemId.HasValue && line.InventoryItemId.Value != attributed.InventoryItemId)
+                                throw new InvalidOperationException("The invoice line inventory item does not match its attributed purchase-order line.");
+                            return attributed;
+                        }
+
+                        var candidates = purchaseOrderLines.Where(x => x.InventoryItemId == line.InventoryItemId).ToList();
+                        if (candidates.Count != 1)
+                            throw new InvalidOperationException("An invoice line must be attributed to an exact purchase-order line before posting; legacy item-only attribution is ambiguous.");
+                        return candidates[0];
+                    }
+
+                    var previousQuantityByPoLine = otherInvoices.SelectMany(x => x.Lines)
+                        .GroupBy(ResolvePoLine).ToDictionary(x => x.Key.Id, x => x.Sum(y => y.Quantity));
+                    var currentResolved = new List<(ApInvoiceLine Line, PurchaseOrderLine PoLine)>();
+                    foreach (var line in invoice.Lines)
+                    {
+                        var poLine = ResolvePoLine(line);
+                        line.PurchaseOrderLineId = poLine.Id;
+                        line.InventoryItemId ??= poLine.InventoryItemId;
+                        currentResolved.Add((line, poLine));
+                    }
+
+                    foreach (var group in currentResolved.GroupBy(x => x.PoLine.Id))
+                    {
+                        var poLine = group.First().PoLine;
+                        var currentQuantity = group.Sum(x => x.Line.Quantity);
+                        var previouslyInvoicedQuantity = previousQuantityByPoLine.GetValueOrDefault(group.Key);
+                        if (currentQuantity > poLine.QuantityReceived - previouslyInvoicedQuantity + 0.0001m)
+                            throw new InvalidOperationException($"Invoice quantity for purchase-order line {poLine.Id:N} exceeds received, unbilled quantity.");
+                    }
+
+                    Guid? varianceAccountId = null;
+                    foreach (var group in currentResolved.GroupBy(x => new
+                    {
+                        x.PoLine.Id,
+                        CostCentreId = x.Line.CostCentreId ?? projectCostCentreId
+                    }))
+                    {
+                        var poLine = group.First().PoLine;
+                        var invoiceQuantity = group.Sum(x => x.Line.Quantity);
+                        var grniClearingAmount = decimal.Round(invoiceQuantity * poLine.UnitCost, 6);
+                        var invoiceLineAmount = group.Sum(x => x.Line.LineSubtotal);
+                        var priceVariance = decimal.Round(invoiceLineAmount - grniClearingAmount, 6);
+                        glLines.Add(new GlLineRequest(grniAccountId, grniClearingAmount, 0m, invoice.Currency,
+                            invoice.ExchangeRate, group.Key.CostCentreId,
+                            $"GRNI clearing for purchase-order line {poLine.Id:N}",
+                            invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId));
+                        if (priceVariance > 0.0001m)
+                        {
+                            varianceAccountId ??= await ResolveInventoryAccountAsync(companyId,
                                 "inventory.accounting.purchasePriceVarianceAccountId", GlAccountType.Expense,
                                 "purchase price variance expense", token);
-                            glLines.Add(priceVariance > 0m
-                                ? new GlLineRequest(varianceAccountId, priceVariance, 0m, invoice.Currency, invoice.ExchangeRate,
-                                    projectCostCentreId, "Purchase price variance", invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId)
-                                : new GlLineRequest(varianceAccountId, 0m, -priceVariance, invoice.Currency, invoice.ExchangeRate,
-                                    null, "Purchase price variance", invoice.FundCentreId, invoice.GrantId));
+                            glLines.Add(new GlLineRequest(varianceAccountId.Value, priceVariance, 0m, invoice.Currency,
+                                invoice.ExchangeRate, group.Key.CostCentreId,
+                                $"Purchase price variance for purchase-order line {poLine.Id:N}",
+                                invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId));
+                        }
+                        else if (priceVariance < -0.0001m)
+                        {
+                            varianceAccountId ??= await ResolveInventoryAccountAsync(companyId,
+                                "inventory.accounting.purchasePriceVarianceAccountId", GlAccountType.Expense,
+                                "purchase price variance expense", token);
+                            glLines.Add(new GlLineRequest(varianceAccountId.Value, 0m, -priceVariance, invoice.Currency,
+                                invoice.ExchangeRate, group.Key.CostCentreId,
+                                $"Purchase price variance for purchase-order line {poLine.Id:N}",
+                                invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId));
                         }
                     }
                 }

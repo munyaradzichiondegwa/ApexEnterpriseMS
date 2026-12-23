@@ -11,8 +11,10 @@ export default function ApPage() {
   const [payments, setPayments] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
   const [taxCodes, setTaxCodes] = useState<any[]>([]);
+  const [purchaseOrders, setPurchaseOrders] = useState<any[]>([]);
+  const [inventoryItems, setInventoryItems] = useState<any[]>([]);
   const [tab, setTab] = useState<"invoices" | "suppliers" | "payments" | "controls">("invoices");
-  const [invoiceForm,setInvoiceForm]=useState({supplierId:"",invoiceDate:new Date().toISOString().slice(0,10),currency:"USD",exchangeRate:1,supplierInvoiceNo:"",lines:[{description:"",quantity:1,unitCost:0,glAccountId:"",taxCodeId:""}]});
+  const [invoiceForm,setInvoiceForm]=useState({supplierId:"",purchaseOrderId:"",invoiceDate:new Date().toISOString().slice(0,10),currency:"USD",exchangeRate:1,supplierInvoiceNo:"",lines:[{description:"",quantity:1,unitCost:0,glAccountId:"",taxCodeId:"",inventoryItemId:"",purchaseOrderLineId:""}]});
   const [postAccounts,setPostAccounts]=useState({apControlAccountId:"",vatInputAccountId:"",whtPayableAccountId:""});
   const [paymentForm,setPaymentForm]=useState({supplierId:"",paymentDate:new Date().toISOString().slice(0,10),currency:"USD",allocations:{} as Record<string,number>,bankGlAccountId:"",apControlAccountId:"",bankReference:""});
   const [paymentComponents,setPaymentComponents]=useState<Record<string,any>>({});
@@ -26,6 +28,8 @@ export default function ApPage() {
     api.get("/ap/payments").then((r) => setPayments(r.data)).catch(() => {});
     api.get("/gl/accounts").then((r) => setAccounts(r.data.filter((x:any)=>x.isActive))).catch(() => {});
     api.get("/tax/codes").then((r) => setTaxCodes(r.data.filter((x:any)=>x.isActive))).catch(() => {});
+    api.get("/supply-chain/purchase-orders").then((r) => setPurchaseOrders(r.data || [])).catch(() => {});
+    api.get("/inventory/items").then((r) => setInventoryItems(r.data || [])).catch(() => {});
   }
   useEffect(load, []);
 
@@ -41,6 +45,9 @@ export default function ApPage() {
   async function createInvoice(e:React.FormEvent) {
     e.preventDefault();
     try {
+      if(invoiceForm.purchaseOrderId && invoiceForm.lines.some(line=>!line.purchaseOrderLineId)){
+        setError("Attribute every purchase-order invoice line to its exact PO line before saving.");return;
+      }
       await api.post("/ap/invoices",{
         supplierId:invoiceForm.supplierId,invoiceDate:invoiceForm.invoiceDate,currency:invoiceForm.currency,
         exchangeRate:invoiceForm.exchangeRate,
@@ -102,6 +109,7 @@ export default function ApPage() {
 
   const paymentAllocationTotal=Object.values(paymentForm.allocations).reduce((sum,value)=>sum+Number(value||0),0);
   const openPaymentInvoices=invoices.filter(i=>i.supplierId===paymentForm.supplierId&&i.outstanding>0&&i.status!=="Draft"&&i.status!=="Cancelled"&&i.currency===paymentForm.currency);
+  const selectedPurchaseOrder = purchaseOrders.find(x=>x.id===invoiceForm.purchaseOrderId);
 
   return (
     <AppShell>

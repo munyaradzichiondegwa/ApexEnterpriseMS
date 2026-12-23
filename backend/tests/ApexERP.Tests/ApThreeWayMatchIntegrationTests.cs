@@ -221,5 +221,57 @@ namespace ApexERP.Tests
                 Assert.Empty(await posting.JournalEntries.Where(x => x.CompanyId == f.CompanyId).ToListAsync());
             }
         }
+
+        [PostgresFact]
+        public async Task AP_posting_clears_GRNI_and_books_price_variance_per_exact_PO_line_not_item_average()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: true);
+            Guid grniAccountId = Guid.NewGuid();
+            Guid varianceAccountId = Guid.NewGuid();
+            await using (var setup = db.NewContext(f.CompanyId))
+            {
+                setup.GlAccounts.AddRange(
+                    new GlAccount { Id = grniAccountId, CompanyId = f.CompanyId, Code = "2190", Name = "GRNI", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
+                    new GlAccount { Id = varianceAccountId, CompanyId = f.CompanyId, Code = "5190", Name = "Purchase price variance", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+                setup.CompanySettings.AddRange(
+                    new CompanySetting { CompanyId = f.CompanyId, Key = "inventory.accounting.grniAccountId", Value = grniAccountId.ToString() },
+                    new CompanySetting { CompanyId = f.CompanyId, Key = "inventory.accounting.purchasePriceVarianceAccountId", Value = varianceAccountId.ToString() });
+                if (!await setup.AccountingPeriods.AnyAsync(x => x.CompanyId == f.CompanyId && x.Year == 2026 && x.PeriodNo == 12))
+                    setup.AccountingPeriods.Add(new AccountingPeriod
+                    {
+                        CompanyId = f.CompanyId, Year = 2026, PeriodNo = 12,
+                        StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
+                    });
+                await setup.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(f.CompanyId);
+            var (ap, _) = Services(ctx);
+            var first = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                new DateTime(2026, 12, 20), "USD", 1m,
+                new[] { new ApInvoiceLineRequest("First PO line", 2m, 10m, null, f.ExpenseAccountId,
+                    f.InventoryItemId, PurchaseOrderLineId: f.FirstPoLineId) },
+                purchaseOrderId: f.PurchaseOrderId);
+            var postedFirst = await ap.PostInvoiceAsync(f.CompanyId, first.Id,
+                f.ApControlAccountId, f.VatAccountId, f.WhtAccountId);
+            Assert.Equal(InvoiceStatus.Posted, postedFirst.Status);
+
+            var second = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                new DateTime(2026, 12, 21), "USD", 1m,
+                new[] { new ApInvoiceLineRequest("Second PO line", 1m, 20m, null, f.ExpenseAccountId,
+                    f.InventoryItemId, PurchaseOrderLineId: f.SecondPoLineId) },
+                purchaseOrderId: f.PurchaseOrderId);
+            var postedSecond = await ap.PostInvoiceAsync(f.CompanyId, second.Id,
+                f.ApControlAccountId, f.VatAccountId, f.WhtAccountId);
+            Assert.Equal(InvoiceStatus.Posted, postedSecond.Status);
+
+            var journal = await ctx.JournalEntries.Include(x => x.Lines)
+                .SingleAsync(x => x.Id == postedSecond.JournalEntryId);
+            Assert.Equal(20m, journal.Lines.Where(x => x.GlAccountId == grniAccountId).Sum(x => x.Debit));
+            Assert.Equal(20m, journal.Lines.Where(x => x.GlAccountId == f.ApControlAccountId).Sum(x => x.Credit));
+            Assert.Empty(journal.Lines.Where(x => x.GlAccountId == varianceAccountId));
+        }
+
     }
 }
