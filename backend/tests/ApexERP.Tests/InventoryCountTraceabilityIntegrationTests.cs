@@ -145,4 +145,65 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         Assert.Equal(5, await verify.InventoryMovements.CountAsync(x => x.CompanyId == companyId));
         Assert.Equal(3, await verify.JournalEntries.CountAsync(x => x.CompanyId == companyId));
     }
+
+    [PostgresFact]
+    public async Task Expiry_alerts_classify_expired_due_soon_and_missing_dates_with_company_isolation()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var otherCompanyId = Guid.NewGuid();
+        var otherTenantId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var otherItemId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var today = new DateTime(2026, 12, 23);
+        var movementIds = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.AddRange(
+                new CustomerOrganisation { Id = tenantId, Name = "Expiry alerts tenant" },
+                new CustomerOrganisation { Id = otherTenantId, Name = "Other expiry tenant" });
+            seed.Companies.AddRange(
+                new Company { Id = companyId, TenantId = tenantId, Name = "Expiry alerts company", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = otherCompanyId, TenantId = otherTenantId, Name = "Other expiry company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "5100", Name = "COGS", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.Warehouses.Add(new Warehouse { Id = warehouseId, CompanyId = companyId, Code = "EXP-WH", Name = "Expiry warehouse", IsActive = true });
+            seed.InventoryItems.AddRange(
+                new InventoryItem { Id = itemId, CompanyId = companyId, Sku = "EXP-TRACKED", Name = "Expiry controlled item", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId, QuantityOnHand = 3m, AverageCost = 4m, IsActive = true, RequiresLotTracking = true, RequiresExpiryTracking = true },
+                new InventoryItem { Id = otherItemId, CompanyId = otherCompanyId, Sku = "OTHER-EXP", Name = "Other company item", AssetAccountId = Guid.NewGuid(), CogsAccountId = Guid.NewGuid(), QuantityOnHand = 1m, AverageCost = 8m, IsActive = true, RequiresExpiryTracking = true });
+            seed.InventoryMovements.AddRange(movementIds.Select((id, index) => new InventoryMovement
+            {
+                Id = id, CompanyId = index == 3 ? otherCompanyId : companyId,
+                InventoryItemId = index == 3 ? otherItemId : itemId,
+                WarehouseId = index == 3 ? null : warehouseId,
+                MovementDate = today.AddDays(-30), MovementType = MovementType.GRN,
+                Quantity = 1m, UnitCost = 4m, Reference = "EXPIRY-ALERT-SEED-" + index
+            }));
+            seed.InventoryLotBalances.AddRange(
+                new InventoryLotBalance { CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId, LotNumber = "LOT-EXPIRED", ExpiryDate = today.AddDays(-1), QuantityOnHand = 1m, UnitCost = 4m, SourceMovementId = movementIds[0] },
+                new InventoryLotBalance { CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId, LotNumber = "LOT-DUE", ExpiryDate = today.AddDays(10), QuantityOnHand = 1m, UnitCost = 4m, SourceMovementId = movementIds[1] },
+                new InventoryLotBalance { CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId, LotNumber = "LOT-NO-DATE", ExpiryDate = null, QuantityOnHand = 1m, UnitCost = 4m, SourceMovementId = movementIds[2] },
+                new InventoryLotBalance { CompanyId = otherCompanyId, InventoryItemId = otherItemId, LotNumber = "OTHER-LOT", ExpiryDate = today.AddDays(-2), QuantityOnHand = 1m, UnitCost = 8m, SourceMovementId = movementIds[3] });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var service = new InventoryService(ctx,
+            new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+        var alerts = await service.GetExpiryAlertsAsync(companyId, today, 90);
+
+        Assert.Equal(3, alerts.Count);
+        Assert.Contains(alerts, x => x.LotNumber == "LOT-EXPIRED" && x.Status == "Expired" && x.DaysToExpiry == -1);
+        Assert.Contains(alerts, x => x.LotNumber == "LOT-DUE" && x.Status == "DueSoon" && x.DaysToExpiry == 10);
+        Assert.Contains(alerts, x => x.LotNumber == "LOT-NO-DATE" && x.Status == "MissingExpiry" && x.DaysToExpiry == null);
+        Assert.DoesNotContain(alerts, x => x.LotNumber == "OTHER-LOT");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetExpiryAlertsAsync(companyId, today, 366));
+    }
 }
