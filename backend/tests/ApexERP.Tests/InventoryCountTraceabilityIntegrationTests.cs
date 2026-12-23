@@ -190,7 +190,7 @@ public sealed class InventoryCountTraceabilityIntegrationTests
                 Quantity = 1m, UnitCost = 4m, Reference = "EXPIRY-ALERT-SEED-" + index
             }));
             seed.InventoryLotBalances.AddRange(
-                new InventoryLotBalance { CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId, LotNumber = "LOT-EXPIRED", ExpiryDate = today.AddDays(-1), QuantityOnHand = 1m, UnitCost = 4m, SourceMovementId = movementIds[0] },
+                new InventoryLotBalance { CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId, LotNumber = "LOT-EXPIRED", ExpiryDate = today.AddDays(-1), QuantityOnHand = 1m, UnitCost = 4m, SourceMovementId = movementIds[0], IsQuarantined = true, QuarantineReason = "Expired batch held for controlled disposal" },
                 new InventoryLotBalance { CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId, LotNumber = "LOT-DUE", ExpiryDate = today.AddDays(10), QuantityOnHand = 1m, UnitCost = 4m, SourceMovementId = movementIds[1] },
                 new InventoryLotBalance { CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId, LotNumber = "LOT-NO-DATE", ExpiryDate = null, QuantityOnHand = 1m, UnitCost = 4m, SourceMovementId = movementIds[2] },
                 new InventoryLotBalance { CompanyId = otherCompanyId, InventoryItemId = otherItemId, LotNumber = "OTHER-LOT", ExpiryDate = today.AddDays(-2), QuantityOnHand = 1m, UnitCost = 8m, SourceMovementId = movementIds[3] });
@@ -203,7 +203,9 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         var alerts = await service.GetExpiryAlertsAsync(companyId, today, 90);
 
         Assert.Equal(3, alerts.Count);
-        Assert.Contains(alerts, x => x.LotNumber == "LOT-EXPIRED" && x.Status == "Expired" && x.DaysToExpiry == -1);
+        Assert.Contains(alerts, x => x.LotNumber == "LOT-EXPIRED" && x.Status == "Expired" &&
+            x.DaysToExpiry == -1 && x.IsQuarantined &&
+            x.QuarantineReason == "Expired batch held for controlled disposal");
         Assert.Contains(alerts, x => x.LotNumber == "LOT-DUE" && x.Status == "DueSoon" && x.DaysToExpiry == 10);
         Assert.Contains(alerts, x => x.LotNumber == "LOT-NO-DATE" && x.Status == "MissingExpiry" && x.DaysToExpiry == null);
         Assert.DoesNotContain(alerts, x => x.LotNumber == "OTHER-LOT");
