@@ -364,7 +364,7 @@ public sealed class SupplyChainIntegrationTests
     }
 
     [PostgresFact]
-    public async Task Concurrent_supplier_returns_cannot_return_more_than_the_receipt()
+    public async Task Concurrent_supplier_returns_cannot_overreturn_receipt_and_post_distinct_drafts_once()
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
@@ -373,6 +373,8 @@ public sealed class SupplyChainIntegrationTests
             seeded.VendorId, seeded.ItemId, 10m);
         Guid receiptId;
         Guid lineId;
+        Guid firstReturnId;
+        Guid secondReturnId;
         await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
         {
             var service = CreateSupplyChainService(ctx);
@@ -381,39 +383,56 @@ public sealed class SupplyChainIntegrationTests
                 new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 10m, 5m) });
             receiptId = receipt.Id;
             lineId = receipt.Lines.Single().Id;
+            var first = await service.CreateSupplierReturnAsync(companyId, receiptId,
+                new DateTime(2026, 11, 29), "First concurrent return",
+                new[] { new SupplierReturnLineRequest(lineId, 6m) }, Guid.NewGuid());
+            var second = await service.CreateSupplierReturnAsync(companyId, receiptId,
+                new DateTime(2026, 11, 29), "Second concurrent return",
+                new[] { new SupplierReturnLineRequest(lineId, 4m) }, Guid.NewGuid());
+            firstReturnId = first.Id;
+            secondReturnId = second.Id;
+
+            var overReturn = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateSupplierReturnAsync(companyId, receiptId,
+                    new DateTime(2026, 11, 29), "Excess return",
+                    new[] { new SupplierReturnLineRequest(lineId, 1m) }, Guid.NewGuid()));
+            Assert.Contains("unreturned quantity", overReturn.Message);
         }
-        var returnIds = new List<Guid>();
-        for (var i = 0; i < 1; i++)
-        {
-            await using var ctx = db.NewContext(companyId, tenantId: seeded.TenantId);
-            var service = CreateSupplyChainService(ctx);
-            var draft = await service.CreateSupplierReturnAsync(companyId, receiptId,
-                new DateTime(2026, 11, 29), "Concurrent return", new[]
-                {
-                    new SupplierReturnLineRequest(lineId, 6m)
-                }, Guid.NewGuid());
-            returnIds.Add(draft.Id);
-        }
-        async Task<bool> PostAsync(Guid id)
+
+        async Task<(Guid Id, bool Success, string? Error)> PostAsync(Guid id)
         {
             await using var ctx = db.NewContext(companyId, tenantId: seeded.TenantId);
             try
             {
                 await CreateSupplyChainService(ctx).PostSupplierReturnAsync(companyId, id, Guid.NewGuid());
-                return true;
+                return (id, true, null);
             }
-            catch (InvalidOperationException)
+            catch (InvalidOperationException ex)
             {
-                return false;
+                return (id, false, ex.Message);
             }
         }
-        var outcomes = await Task.WhenAll(PostAsync(returnIds.Single()), PostAsync(returnIds.Single()));
-        Assert.Single(outcomes, x => x);
+
+        // Distinct drafts race on the same PO/GRN line. Both are valid in aggregate (6 + 4),
+        // and both must post exactly once without losing the serialized available-quantity check.
+        var outcomes = await Task.WhenAll(PostAsync(firstReturnId), PostAsync(secondReturnId));
+        Assert.All(outcomes, x => Assert.True(x.Success, x.Error));
+        await using (var duplicateContext = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateSupplyChainService(duplicateContext).PostSupplierReturnAsync(
+                    companyId, firstReturnId, Guid.NewGuid()));
+        }
+
         await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
-        Assert.Equal(4m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
-        Assert.Equal(4m, (await verify.PurchaseOrderLines.SingleAsync(x => x.Id == po.Lines.Single().Id)).QuantityReceived);
-        Assert.Equal(1, await verify.SupplierReturns.CountAsync(x => x.Status == "Posted"));
+        Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
+        Assert.Equal(0m, (await verify.PurchaseOrderLines.SingleAsync(x => x.Id == po.Lines.Single().Id)).QuantityReceived);
+        Assert.Equal(2, await verify.SupplierReturns.CountAsync(x => x.Status == "Posted"));
         Assert.Equal(0, await verify.SupplierReturns.CountAsync(x => x.Status == "Draft"));
+        Assert.Equal(10m, await verify.SupplierReturnLines.Where(x =>
+            x.SupplierReturnId == firstReturnId || x.SupplierReturnId == secondReturnId)
+            .SumAsync(x => x.Quantity));
+        Assert.Equal(3, await verify.InventoryMovements.CountAsync(x => x.CompanyId == companyId));
     }
 
     private static async Task<(Guid TenantId, Guid VendorId, Guid ItemId, Guid OtherItemId)> SeedCompanyAsync(
