@@ -358,7 +358,7 @@ namespace ApexERP.Application.Services
                     if (type == "InProcess")
                     {
                         if (operation.Status != "Completed" || !operation.ActualEnd.HasValue ||
-                            inspectionDate.Date < operation.ActualEnd.Value.Date)
+                            inspectionDate < operation.ActualEnd.Value)
                             throw new InvalidOperationException("An in-process inspection must follow completion of the referenced routing operation.");
                         if (inspectedQuantity > operation.ActualOutputQuantity + 0.000001m)
                             throw new InvalidOperationException("An in-process inspection cannot exceed the physical output recorded for its routing operation.");
@@ -374,7 +374,10 @@ namespace ApexERP.Application.Services
                         x.CompanyId == companyId && x.WorkOrderId == workOrderId).ToListAsync(token);
                     if (operations.Count == 0 || operations.Any(x => x.Status != "Completed"))
                         throw new InvalidOperationException("Final inspection requires every routing operation to be completed.");
-                    var finalOperationOutput = operations.OrderBy(x => x.Sequence).Last().ActualOutputQuantity;
+                    var finalOperation = operations.OrderBy(x => x.Sequence).Last();
+                    if (!finalOperation.ActualEnd.HasValue || inspectionDate < finalOperation.ActualEnd.Value)
+                        throw new InvalidOperationException("Final inspection cannot be dated before the last routing operation has physically completed.");
+                    var finalOperationOutput = finalOperation.ActualOutputQuantity;
                     if (Math.Abs(finalOperationOutput - wo.QtyToProduce) > 0.000001m ||
                         Math.Abs(inspectedQuantity - finalOperationOutput) > 0.000001m)
                         throw new InvalidOperationException("Final inspection quantity must reconcile to the last routing operation's recorded output and the released production quantity.");
