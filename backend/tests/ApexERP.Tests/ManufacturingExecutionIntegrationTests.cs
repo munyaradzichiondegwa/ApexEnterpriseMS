@@ -339,6 +339,13 @@ public sealed class ManufacturingExecutionIntegrationTests
             await service.ScheduleOperationAsync(companyId, secondWorkOrderId, 1,
                 centre.Id, "Second operation", 0m, 6m, dayTwo, dayTwo);
 
+            centre.LabourRatePerHour = 99m;
+            centre.OverheadRatePerHour = 88m;
+            await ctx.SaveChangesAsync();
+            var frozenOperation = await ctx.WorkOrderRoutingOperations.SingleAsync(x => x.Id == firstOperationId);
+            Assert.Equal(20m, frozenOperation.StandardLabourRatePerHour);
+            Assert.Equal(5m, frozenOperation.StandardOverheadRatePerHour);
+
             var capacityError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RescheduleOperationAsync(companyId, firstOperationId, dayTwo, dayTwo));
             Assert.Contains("over capacity", capacityError.Message);
