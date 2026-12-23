@@ -176,5 +176,13 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         Assert.Contains(depreciation, x => x.FixedAssetId == componentOneId);
         Assert.Contains(depreciation, x => x.FixedAssetId == componentTwoId);
         Assert.All(depreciation, x => Assert.NotEqual(Guid.Empty, x.JournalEntryId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            depreciationService.PrepareComponentCostAllocationAsync(companyId, parentId,
+                new DateTime(2026, 12, 14), "Backdated component allocation",
+                new[] { new AssetComponentAllocationRequest(componentOneId, 10m) }, Guid.NewGuid()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            depreciationService.PrepareComponentCostAllocationAsync(companyId, parentId,
+                new DateTime(2026, 12, 31), "Allocation before component depreciation",
+                new[] { new AssetComponentAllocationRequest(componentOneId, 10m) }, Guid.NewGuid()));
     }
 }
