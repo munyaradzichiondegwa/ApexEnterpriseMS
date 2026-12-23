@@ -196,7 +196,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
             impairmentService.AssessAsync(companyId, parentId, new DateTime(2026, 12, 14),
                 400m, null, 400m, 10m, "Market decline", "Independent valuation",
                 expenseAccountId, Guid.NewGuid()));
-        Assert.Contains("component-allocation event", backdatedImpairment.Message);
+        Assert.Contains("latest depreciation, revaluation, impairment, component-allocation or component-disposal event", backdatedImpairment.Message);
 
         var depreciationService = new FixedAssetService(verify,
             new GlPostingService(verify, new AuditService(verify), new JournalControlOptions()));
