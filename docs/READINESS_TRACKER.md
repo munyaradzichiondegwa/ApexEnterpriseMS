@@ -2158,3 +2158,5 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Employee resource-plan actual hours and cost now reconcile to approved project timesheet evidence and the approved plan rate; unsupported actuals fail closed.
 - Fixed-asset component allocation acceptance now continues through the following monthly depreciation run for the parent and all allocated components.
 - These additions are pending exact-head backend/PostgreSQL and migration workflow results. They are not yet recorded as passed; merge remains blocked until all required checks complete successfully.
+
+- Project closeout actual-cost totals now sum only source records backed by a verified posted, unreversed GL journal. Orphaned or otherwise unreconciled `ProjectCostJournal` rows remain blockers but no longer inflate reported actual cost. Added a PostgreSQL regression asserting the blocked closeout excludes an orphaned journal amount. Exact-head CI is still required.
