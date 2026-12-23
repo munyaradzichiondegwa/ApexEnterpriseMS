@@ -831,9 +831,13 @@ namespace ApexERP.Application.Services
                     {
                         if ((item.RequiresLotTracking || item.RequiresSerialTracking) && selectedLot == null)
                             throw new InvalidOperationException("A negative traceable-stock count variance must identify the exact lot or serial balance being reduced.");
+                        var issueReference = selectedLot?.ExpiryDate.HasValue == true &&
+                            selectedLot.ExpiryDate.Value.Date < count.CountDate.Date
+                            ? $"EXPIRY-WRITEOFF:COUNT:{count.Id:N}:{line.Id:N}"
+                            : reference;
                         movement = await IssueAsync(companyId, item.Id, count.WarehouseId,
                             -variance, count.CountDate, MovementType.Adjustment,
-                            reference, ct: token, lotNumber: selectedLot?.LotNumber,
+                            issueReference, ct: token, lotNumber: selectedLot?.LotNumber,
                             serialNumber: selectedLot?.SerialNumber, traceBalanceId: selectedLot?.Id);
                         if (selectedLot != null)
                             selectedLot.QuantityOnHand = line.CountedQuantity;
