@@ -18,6 +18,17 @@ public sealed class AddProjectCostJournalReversalEvidence : Migration
             type: "uuid",
             nullable: true);
 
+        migrationBuilder.DropIndex(
+            name: "IX_ProjectCostJournals_CompanyId_SourceType_SourceId",
+            table: "ProjectCostJournals");
+
+        migrationBuilder.CreateIndex(
+            name: "IX_ProjectCostJournals_CompanyId_SourceType_SourceId",
+            table: "ProjectCostJournals",
+            columns: new[] { "CompanyId", "SourceType", "SourceId" },
+            unique: true,
+            filter: "\"Status\" <> 'Reversed'");
+
         migrationBuilder.CreateIndex(
             name: "IX_ProjectCostJournals_CompanyId_ReversalJournalEntryId",
             table: "ProjectCostJournals",
@@ -31,6 +42,14 @@ public sealed class AddProjectCostJournalReversalEvidence : Migration
         migrationBuilder.DropIndex(
             name: "IX_ProjectCostJournals_CompanyId_ReversalJournalEntryId",
             table: "ProjectCostJournals");
+        migrationBuilder.DropIndex(
+            name: "IX_ProjectCostJournals_CompanyId_SourceType_SourceId",
+            table: "ProjectCostJournals");
+        migrationBuilder.CreateIndex(
+            name: "IX_ProjectCostJournals_CompanyId_SourceType_SourceId",
+            table: "ProjectCostJournals",
+            columns: new[] { "CompanyId", "SourceType", "SourceId" },
+            unique: true);
         migrationBuilder.DropColumn(
             name: "ReversalJournalEntryId",
             table: "ProjectCostJournals");
