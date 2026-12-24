@@ -550,6 +550,11 @@ LANGUAGE plpgsql AS $fn$
 DECLARE v_lines numeric; v_amount numeric;
 BEGIN
     IF NEW."CustomerReturnId" IS NOT NULL AND NEW."Status"='Posted' AND OLD."Status"<>'Posted' THEN
+        IF EXISTS (SELECT 1 FROM "ArCreditNotes" n WHERE n."CompanyId"=NEW."CompanyId"
+            AND n."ArInvoiceId"=NEW."ArInvoiceId" AND n."CustomerReturnId" IS NULL
+            AND n."Status" NOT IN ('Cancelled','Rejected')) THEN
+            RAISE EXCEPTION 'An aggregate credit note without line source evidence exists for this invoice; return-linked credit posting is blocked.';
+        END IF;
         SELECT COALESCE(SUM("TotalAmount"),0) INTO v_lines FROM "ArCreditNoteLines"
          WHERE "ArCreditNoteId"=NEW."Id" AND "CompanyId"=NEW."CompanyId";
         IF v_lines<=0 OR v_lines<>NEW."Amount" THEN
