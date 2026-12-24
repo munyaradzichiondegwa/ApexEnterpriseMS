@@ -374,7 +374,11 @@ CREATE OR REPLACE FUNCTION fn_guard_customer_return_line_edit() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
 DECLARE v_status text; v_return_id uuid;
 BEGIN
-    v_return_id := CASE WHEN TG_OP='DELETE' THEN OLD."CustomerReturnId" ELSE NEW."CustomerReturnId" END;
+    IF TG_OP='DELETE' THEN
+        v_return_id := OLD."CustomerReturnId";
+    ELSE
+        v_return_id := NEW."CustomerReturnId";
+    END IF;
     SELECT "Status" INTO v_status FROM "CustomerReturns" WHERE "Id"=v_return_id;
     IF v_status IN ('Inspected','Posted','Cancelled') THEN
         RAISE EXCEPTION 'Inspected, posted or cancelled return lines are immutable.';
@@ -482,8 +486,7 @@ LANGUAGE plpgsql AS $fn$
 DECLARE v_source_journal uuid; v_source_company uuid; v_cogs_account uuid; v_cogs_count integer;
         v_asset_account uuid; v_asset_count integer; v_debit numeric; v_credit numeric; v_amount numeric; v_journal_company uuid; v_journal_status integer;
 BEGIN
-    IF NEW."MovementType"=7 AND NEW."JournalEntryId" IS NOT NULL
-       AND (TG_OP='INSERT' OR NEW."JournalEntryId" IS DISTINCT FROM OLD."JournalEntryId") THEN
+    IF NEW."MovementType"=7 AND NEW."JournalEntryId" IS NOT NULL THEN
         SELECT src."JournalEntryId",src."CompanyId"
           INTO v_source_journal,v_source_company
           FROM "CustomerReturnLines" rl
@@ -527,6 +530,21 @@ CREATE TRIGGER "TR_InventoryMovements_CustomerReturnJournal"
 BEFORE INSERT OR UPDATE OF "JournalEntryId" ON "InventoryMovements"
 FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_journal();
 
+CREATE OR REPLACE FUNCTION fn_guard_ar_credit_note_line_delete() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+DECLARE v_status text;
+BEGIN
+    SELECT "Status" INTO v_status FROM "ArCreditNotes" WHERE "Id"=OLD."ArCreditNoteId" AND "CompanyId"=OLD."CompanyId";
+    IF v_status IS DISTINCT FROM 'Draft' THEN
+        RAISE EXCEPTION 'Credit note lines cannot be deleted after approval.';
+    END IF;
+    RETURN OLD;
+END;
+$fn$;
+CREATE TRIGGER "TR_ArCreditNoteLines_DeleteDraftOnly"
+BEFORE DELETE ON "ArCreditNoteLines"
+FOR EACH ROW EXECUTE FUNCTION fn_guard_ar_credit_note_line_delete();
+
 CREATE OR REPLACE FUNCTION fn_guard_return_credit_note_posting() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
 DECLARE v_lines numeric; v_amount numeric;
@@ -558,6 +576,7 @@ FOR EACH ROW EXECUTE FUNCTION fn_guard_return_credit_note_posting();
 DROP TRIGGER IF EXISTS "TR_InventoryMovements_CustomerReturnJournal" ON "InventoryMovements";
 DROP TRIGGER IF EXISTS "TR_CustomerReturns_PostedInventoryReconciled" ON "CustomerReturns";
 DROP TRIGGER IF EXISTS "TR_InventoryMovements_CustomerReturnSource" ON "InventoryMovements";
+DROP TRIGGER IF EXISTS "TR_ArCreditNoteLines_DeleteDraftOnly" ON "ArCreditNoteLines";
 DROP TRIGGER IF EXISTS "TR_ArCreditNotes_ReturnPosting" ON "ArCreditNotes";
 DROP TRIGGER IF EXISTS "TR_ArInvoiceLines_SalesOrderSource" ON "ArInvoiceLines";
 DROP TRIGGER IF EXISTS "TR_CustomerReturnLines_ImmutableAfterInspection" ON "CustomerReturnLines";
@@ -569,6 +588,7 @@ DROP TRIGGER IF EXISTS "TR_CustomerReturns_Source" ON "CustomerReturns";
 DROP FUNCTION IF EXISTS fn_guard_customer_return_journal();
 DROP FUNCTION IF EXISTS fn_guard_customer_return_posted_inventory();
 DROP FUNCTION IF EXISTS fn_guard_customer_return_inventory_movement();
+DROP FUNCTION IF EXISTS fn_guard_ar_credit_note_line_delete();
 DROP FUNCTION IF EXISTS fn_guard_return_credit_note_posting();
 DROP FUNCTION IF EXISTS fn_guard_ar_invoice_sales_order_line();
 DROP FUNCTION IF EXISTS fn_guard_customer_return_line_edit();
