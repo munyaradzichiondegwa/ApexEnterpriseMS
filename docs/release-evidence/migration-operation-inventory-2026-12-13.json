@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 97,
-  "migrationIdCount": 97,
+  "sourceFileCount": 98,
+  "migrationIdCount": 98,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2168,6 +2168,26 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261224010000"
+    },
+    {
+      "migrationId": "20261224020000_GuardInventoryQuarantineStateTransitions",
+      "className": "GuardInventoryQuarantineStateTransitions",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224020000_GuardInventoryQuarantineStateTransitions.cs",
+      "sourceSha": "198107118c1c1d92a1c7cf6ef9049b166be3bf90",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "InventoryLotBalances",
+        "InventoryLotQuarantineEvents",
+        "IsQuarantined",
+        "QuarantinedBy",
+        "QuarantinedAt",
+        "apex_guard_inventory_lot_quarantine_state_transition",
+        "CT_InventoryLotBalances_QuarantineEvidence"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261224020000"
     }
   ],
   "verificationBaseline": {
