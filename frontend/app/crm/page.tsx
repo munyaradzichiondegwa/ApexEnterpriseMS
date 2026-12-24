@@ -23,6 +23,8 @@ export default function CrmPage() {
   const [fulfillmentWarehouseId, setFulfillmentWarehouseId] = useState("");
   const [selectedDispatchOrderId, setSelectedDispatchOrderId] = useState("");
   const [deliveryNotes, setDeliveryNotes] = useState<any[]>([]);
+  const [traceDispatch, setTraceDispatch] = useState<{ noteId: string; lines: any[] } | null>(null);
+  const [traceSelections, setTraceSelections] = useState<Record<string, string>>({});
   const [deliveryQuantities, setDeliveryQuantities] = useState<Record<string, number>>({});
   const [deliveryCancelReason, setDeliveryCancelReason] = useState("");
   const [deliveryEvidence, setDeliveryEvidence] = useState({
@@ -192,9 +194,32 @@ export default function CrmPage() {
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
-  async function postDeliveryNote(noteId: string) {
+  async function openTraceDispatch(noteId: string) {
     try {
-      await api.post(`/crm/delivery-notes/${noteId}/post`);
+      const response = await api.get(`/crm/delivery-notes/${noteId}/trace-balances`);
+      setTraceDispatch({ noteId, lines: response.data });
+      setTraceSelections(Object.fromEntries(response.data
+        .filter((line: any) => line.required && line.balances.length === 1 &&
+          Number(line.balances[0].quantityOnHand) >= Number(line.quantity))
+        .map((line: any) => [line.deliveryNoteLineId, line.balances[0].id])));
+      setError(null);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function postDeliveryNote(noteId: string) {
+    const allocationLines = traceDispatch?.noteId === noteId ? traceDispatch.lines : [];
+    const missing = allocationLines.filter((line: any) => line.required && !traceSelections[line.deliveryNoteLineId]);
+    if (missing.length) {
+      setError(`Select an available lot or serial balance for every tracked line: ${missing.map((x: any) => x.sku).join(", ")}.`);
+      return;
+    }
+    try {
+      await api.post(`/crm/delivery-notes/${noteId}/post`, {
+        traceSelections: allocationLines.filter((line: any) => line.required)
+          .map((line: any) => ({ deliveryNoteLineId: line.deliveryNoteLineId, traceBalanceId: traceSelections[line.deliveryNoteLineId] }))
+      });
+      setTraceDispatch(null);
+      setTraceSelections({});
       setError(null);
       await refreshDeliveryNotes();
     } catch (err) { setError(extractErrorMessage(err)); }
@@ -336,9 +361,27 @@ export default function CrmPage() {
                   {deliveryNotes.map((note: any) => <div key={note.id} className="flex flex-wrap items-center justify-between gap-2 border rounded p-2">
                     <div className="text-sm"><span className="font-mono">{note.noteNumber}</span> · {note.status} · {new Date(note.dispatchDate).toLocaleDateString()} · {note.lines?.length ?? 0} lines</div>
                     <div className="flex gap-2">
-                      {note.status === "Draft" && <button type="button" className="btn-primary text-xs" onClick={() => postDeliveryNote(note.id)}>Post dispatch</button>}
+                      {note.status === "Draft" && <button type="button" className="btn-primary text-xs" onClick={() => openTraceDispatch(note.id)}>Allocate & post</button>}
                       {note.status === "Draft" && <button type="button" className="btn-secondary text-xs" onClick={() => cancelDeliveryNote(note.id)}>Cancel draft</button>}
                     </div>
+                    {traceDispatch?.noteId === note.id && <div className="basis-full mt-2 border-t pt-3 space-y-3">
+                      <p className="text-xs text-slate-600">Select the exact stock lot or serial being dispatched. Quarantined and expired balances are excluded; the selection is revalidated during posting.</p>
+                      {traceDispatch.lines.filter((line: any) => line.required).map((line: any) => <div key={line.deliveryNoteLineId} className="grid grid-cols-1 md:grid-cols-2 gap-2 items-center">
+                        <div className="text-xs"><strong>{line.sku}</strong> — {line.itemName}; dispatch {Number(line.quantity).toFixed(6)}</div>
+                        <select className="input text-xs" value={traceSelections[line.deliveryNoteLineId] ?? ""} onChange={e => setTraceSelections(current => ({ ...current, [line.deliveryNoteLineId]: e.target.value }))}>
+                          <option value="">Select lot / serial</option>
+                          {line.balances.filter((balance: any) => Number(balance.quantityOnHand) >= Number(line.quantity))
+                            .map((balance: any) => <option key={balance.id} value={balance.id}>
+                              {balance.lotNumber || "No lot"}{balance.serialNumber ? ` · ${balance.serialNumber}` : ""}{balance.expiryDate ? ` · expires ${new Date(balance.expiryDate).toLocaleDateString()}` : ""} · available {Number(balance.quantityOnHand).toFixed(6)}
+                            </option>)}
+                        </select>
+                        {!line.balances.some((balance: any) => Number(balance.quantityOnHand) >= Number(line.quantity)) && <p className="text-xs text-red-600 md:col-span-2">No single eligible trace balance can cover this line. Split the dispatch across separately traceable lines or replenish eligible stock.</p>}
+                      </div>)}
+                      <div className="flex gap-2">
+                        <button type="button" className="btn-primary text-xs" onClick={() => postDeliveryNote(note.id)}>Confirm and post dispatch</button>
+                        <button type="button" className="btn-secondary text-xs" onClick={() => setTraceDispatch(null)}>Close</button>
+                      </div>
+                    </div>}
                   </div>)}
                   {!deliveryNotes.length && <p className="text-xs text-slate-500">No delivery notes have been created for this order.</p>}
                   {deliveryNotes.some((note: any) => note.status === "Draft") && <input className="input max-w-md" value={deliveryCancelReason} onChange={e=>setDeliveryCancelReason(e.target.value)} placeholder="Reason for cancelling a draft delivery note" aria-label="Delivery note cancellation reason" />}
