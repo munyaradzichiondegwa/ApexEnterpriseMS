@@ -373,7 +373,8 @@ namespace ApexERP.Application.Services
             return _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" + creditNoteId.ToString("N"), token);
-                await _db.TryAcquireTransactionLockAsync("ap-settlement:" + companyId.ToString("N") + ":" + targetInvoiceId.ToString("N"), token);
+                if (!await _db.TryAcquireTransactionLockAsync("ap-settlement:" + companyId.ToString("N") + ":" + targetInvoiceId.ToString("N"), token))
+                    throw new InvalidOperationException("Another AP settlement is already changing the target invoice; retry this credit application.");
                 var note = await _db.ApSupplierCreditNotes.FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == creditNoteId, token)
                     ?? throw new InvalidOperationException("Supplier credit note not found.");
                 var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == targetInvoiceId, token)
@@ -415,8 +416,9 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Supplier credit application not found.");
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" +
                     application.ApSupplierCreditNoteId.ToString("N"), token);
-                await _db.TryAcquireTransactionLockAsync("ap-settlement:" + companyId.ToString("N") + ":" +
-                    application.ApInvoiceId.ToString("N"), token);
+                if (!await _db.TryAcquireTransactionLockAsync("ap-settlement:" + companyId.ToString("N") + ":" +
+                    application.ApInvoiceId.ToString("N"), token))
+                    throw new InvalidOperationException("Another AP settlement is already changing the target invoice; retry this application reversal.");
                 if (application.ReversedAtUtc.HasValue || reversalDate.Date < application.ApplicationDate.Date)
                     throw new InvalidOperationException("The application is already reversed or the reversal date precedes its application.");
                 var note = await _db.ApSupplierCreditNotes.FirstOrDefaultAsync(x =>
