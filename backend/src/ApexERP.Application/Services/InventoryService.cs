@@ -144,7 +144,7 @@ namespace ApexERP.Application.Services
             Guid? costCentreId = null, CancellationToken ct = default, Guid? projectId = null,
             Guid? fundCentreId = null, Guid? grantId = null, string? lotNumber = null,
             string? serialNumber = null, DateTime? expiryDate = null, Guid? traceBalanceId = null,
-            Guid? customerReturnId = null, Guid? customerReturnLineId = null, Guid? customerReturnCogsAccountId = null)
+            Guid? customerReturnId = null, Guid? customerReturnLineId = null, Guid? customerReturnCogsAccountId = null, Guid? customerReturnAssetAccountId = null)
         {
             if (quantity <= 0m || unitCost < 0m || date == default)
                 throw new InvalidOperationException("A valid receipt date, positive quantity and non-negative unit cost are required.");
@@ -182,11 +182,15 @@ namespace ApexERP.Application.Services
                         a.Id == customerReturnCogsAccountId.Value && a.CompanyId == companyId && a.IsActive &&
                         a.IsPostable && a.Type == GlAccountType.Expense, token))
                         throw new InvalidOperationException("The original sale's COGS account must remain active, postable and in this company before a customer-return reversal.");
+                    if (!customerReturnAssetAccountId.HasValue || !await _db.GlAccounts.AnyAsync(a =>
+                        a.Id == customerReturnAssetAccountId.Value && a.CompanyId == companyId && a.IsActive &&
+                        a.IsPostable && a.Type == GlAccountType.Asset, token))
+                        throw new InvalidOperationException("The original inventory asset account must remain active, postable and in this company before a customer-return reversal.");
                     if (await _db.InventoryMovements.AnyAsync(x =>
                         x.CompanyId == companyId && x.CustomerReturnLineId == sourceLine.Id, token))
                         throw new InvalidOperationException("This customer-return line already has an inventory receipt.");
                 }
-                else if (customerReturnId.HasValue || customerReturnLineId.HasValue || customerReturnCogsAccountId.HasValue)
+                else if (customerReturnId.HasValue || customerReturnLineId.HasValue || customerReturnCogsAccountId.HasValue || customerReturnAssetAccountId.HasValue)
                     throw new InvalidOperationException("Customer-return source references may only be used for customer-return receipts.");
                 if ((item.RequiresLotTracking || item.RequiresExpiryTracking) && string.IsNullOrWhiteSpace(lotNumber))
                     throw new InvalidOperationException("This inventory item requires a lot number on every receipt.");
@@ -254,11 +258,14 @@ namespace ApexERP.Application.Services
                 var offsetAccountId = type == MovementType.CustomerReturn
                     ? customerReturnCogsAccountId!.Value
                     : await ResolveReceiptOffsetAccountAsync(companyId, item, type, token);
+                var assetAccountId = type == MovementType.CustomerReturn
+                    ? customerReturnAssetAccountId!.Value
+                    : item.AssetAccountId;
                 var journal = await _gl.PostAsync(companyId, date, MapSource(type),
                     $"Stock receipt: {item.Sku} x{quantity}", reference,
                     new[]
                     {
-                        new GlLineRequest(item.AssetAccountId, totalValue, 0m, functionalCurrency, 1m, costCentreId, "Inventory asset increase", fundCentreId, grantId, ProjectId: projectId),
+                        new GlLineRequest(assetAccountId, totalValue, 0m, functionalCurrency, 1m, costCentreId, "Inventory asset increase", fundCentreId, grantId, ProjectId: projectId),
                         new GlLineRequest(offsetAccountId, 0m, totalValue, functionalCurrency, 1m, costCentreId, "GRNI / WIP / inventory adjustment offset", fundCentreId, grantId, ProjectId: projectId)
                     }, token);
 
