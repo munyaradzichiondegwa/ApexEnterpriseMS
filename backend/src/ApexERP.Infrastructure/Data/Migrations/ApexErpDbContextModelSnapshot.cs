@@ -5175,6 +5175,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid>("CustomerReturnId").HasColumnType("uuid");
                     b.Property<Guid>("DeliveryNoteLineId").HasColumnType("uuid");
                     b.Property<Guid>("InventoryItemId").HasColumnType("uuid");
+                    b.Property<Guid?>("WarehouseId").HasColumnType("uuid");
                     b.Property<decimal>("QuantityReturned").HasColumnType("numeric(20,6)");
                     b.Property<decimal>("QuantityAccepted").HasColumnType("numeric(20,6)");
                     b.Property<decimal>("QuantityRejected").HasColumnType("numeric(20,6)");
@@ -5195,6 +5196,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasIndex("CustomerReturnId");
                     b.HasIndex("DeliveryNoteLineId");
                     b.HasIndex("InventoryItemId");
+                    b.HasIndex("WarehouseId");
                     b.HasIndex("InventoryLotBalanceId");
                     b.HasIndex("ArInvoiceLineId");
                     b.ToTable("CustomerReturnLines", t =>
@@ -5242,6 +5244,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasOne("ApexERP.Domain.Entities.CustomerReturn", null).WithMany("Lines").HasForeignKey("CustomerReturnId").OnDelete(DeleteBehavior.Cascade).IsRequired();
                     b.HasOne("ApexERP.Domain.Entities.DeliveryNoteLine", null).WithMany().HasForeignKey("DeliveryNoteLineId").OnDelete(DeleteBehavior.Restrict).IsRequired();
                     b.HasOne("ApexERP.Domain.Entities.InventoryItem", null).WithMany().HasForeignKey("InventoryItemId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.Warehouse", null).WithMany().HasForeignKey("WarehouseId").OnDelete(DeleteBehavior.Restrict);
                     b.HasOne("ApexERP.Domain.Entities.InventoryLotBalance", null).WithMany().HasForeignKey("InventoryLotBalanceId").OnDelete(DeleteBehavior.Restrict);
                     b.HasOne("ApexERP.Domain.Entities.ArInvoiceLine", null).WithMany().HasForeignKey("ArInvoiceLineId").OnDelete(DeleteBehavior.Restrict);
                 });
