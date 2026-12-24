@@ -5157,6 +5157,9 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasKey("Id");
                     b.HasIndex("CompanyId", "ReturnNumber").IsUnique();
                     b.HasIndex("CompanyId", "DeliveryNoteId", "Status");
+                    b.HasIndex("SalesOrderId");
+                    b.HasIndex("DeliveryNoteId");
+                    b.HasIndex("CustomerId");
                     b.ToTable("CustomerReturns", t =>
                     {
                         t.HasCheckConstraint("CK_CustomerReturns_Status", "\"Status\" IN ('Draft','Received','Inspected','Posted','Cancelled')");
@@ -5189,6 +5192,11 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
                     b.HasIndex("CompanyId", "DeliveryNoteLineId");
+                    b.HasIndex("CustomerReturnId");
+                    b.HasIndex("DeliveryNoteLineId");
+                    b.HasIndex("InventoryItemId");
+                    b.HasIndex("InventoryLotBalanceId");
+                    b.HasIndex("ArInvoiceLineId");
                     b.ToTable("CustomerReturnLines", t =>
                     {
                         t.HasCheckConstraint("CK_CustomerReturnLines_Quantity", "\"QuantityReturned\" > 0 AND \"QuantityAccepted\" >= 0 AND \"QuantityRejected\" >= 0 AND \"QuantityAccepted\" + \"QuantityRejected\" <= \"QuantityReturned\"");
@@ -5214,6 +5222,8 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
                     b.HasIndex("CompanyId", "CustomerReturnLineId");
+                    b.HasIndex("ArCreditNoteId");
+                    b.HasIndex("ArInvoiceLineId");
                     b.ToTable("ArCreditNoteLines", t =>
                         t.HasCheckConstraint("CK_ArCreditNoteLines_Amounts", "\"Quantity\" > 0 AND \"NetAmount\" >= 0 AND \"VatAmount\" >= 0 AND \"TotalAmount\" = \"NetAmount\" + \"VatAmount\""));
                 });
@@ -5269,6 +5279,8 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasForeignKey("DeliveryNoteLineId").OnDelete(DeleteBehavior.Restrict);
                     b.HasOne("ApexERP.Domain.Entities.CustomerReturn", null).WithMany().HasForeignKey("CustomerReturnId").OnDelete(DeleteBehavior.Restrict);
                     b.HasOne("ApexERP.Domain.Entities.CustomerReturnLine", null).WithMany().HasForeignKey("CustomerReturnLineId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasIndex("CustomerReturnId");
+                    b.HasIndex("CustomerReturnLineId");
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.PublicSectorBudgetVersionLine", b =>
