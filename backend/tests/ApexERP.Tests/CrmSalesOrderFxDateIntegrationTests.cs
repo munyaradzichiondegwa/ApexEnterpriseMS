@@ -527,4 +527,116 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
         Assert.True((await verify.InventoryLotBalances.SingleAsync(x => x.Id == expiredLotId)).IsQuarantined);
     }
 
+    [PostgresFact]
+    public async Task Sales_quote_versions_require_independent_approval_and_convert_idempotently()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var creatorId = Guid.NewGuid();
+        var approverId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+                { Id = tenantId, Name = "Quote lifecycle tenant", IsActive = true });
+            seed.Companies.Add(new Company
+                { Id = companyId, TenantId = tenantId, Name = "Quote lifecycle company",
+                  BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
+            seed.Customers.Add(new Customer
+                { Id = customerId, CompanyId = companyId, Code = "QUOTE-CUSTOMER",
+                  Name = "Quote customer", Currency = "USD", IsActive = true });
+            seed.InventoryItems.Add(new InventoryItem
+                { Id = itemId, CompanyId = companyId, Sku = "QUOTE-ITEM",
+                  Name = "Quote item", IsActive = true });
+            await seed.SaveChangesAsync();
+        }
+
+        async Task<IActionResult> ActAsync(Guid actorId, Func<CrmController, Task<IActionResult>> action)
+        {
+            await using var context = db.NewContext(companyId, actorId, tenantId);
+            var audit = new AuditService(context);
+            var gl = new GlPostingService(context, audit, new JournalControlOptions());
+            var crm = new CrmService(context, new ArService(context, gl));
+            var controller = new CrmController(context, crm, audit)
+            {
+                ControllerContext = new ControllerContext
+                {
+                    HttpContext = new DefaultHttpContext
+                    {
+                        User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                        {
+                            new Claim("sub", actorId.ToString()),
+                            new Claim("company_id", companyId.ToString()),
+                            new Claim("tenant_id", tenantId.ToString()),
+                            new Claim("role", "Administrator")
+                        }, "sales-quote-lifecycle-test"))
+                    }
+                }
+            };
+            return await action(controller);
+        }
+
+        var quoteDate = new DateTime(2026, 12, 24, 0, 0, 0, DateTimeKind.Utc);
+        var expiry = quoteDate.AddDays(30);
+        var created = Assert.IsType<SalesQuote>(Assert.IsType<OkObjectResult>(
+            await ActAsync(creatorId, c => c.CreateSalesQuote(
+                new CreateSalesQuoteRequest(customerId, quoteDate, expiry,
+                    new List<SalesQuoteLineRequest> { new(itemId, 2m, 15m) }, "Initial offer"),
+                CancellationToken.None))).Value);
+        Assert.Equal("Draft", created.Status);
+        Assert.Equal(1, created.CurrentVersion);
+
+        var submitted = Assert.IsType<SalesQuote>(Assert.IsType<OkObjectResult>(
+            await ActAsync(creatorId, c => c.SubmitSalesQuote(created.Id, CancellationToken.None))).Value);
+        Assert.Equal("PendingApproval", submitted.Status);
+
+        var selfApproval = await ActAsync(creatorId, c => c.ApproveSalesQuote(created.Id, CancellationToken.None));
+        Assert.IsType<ConflictObjectResult>(selfApproval);
+
+        var rejected = Assert.IsType<SalesQuote>(Assert.IsType<OkObjectResult>(
+            await ActAsync(approverId, c => c.RejectSalesQuote(created.Id,
+                new SalesQuoteDecisionRequest("Commercial terms need correction."), CancellationToken.None))).Value);
+        Assert.Equal("Rejected", rejected.Status);
+        Assert.Equal("Commercial terms need correction.", rejected.DecisionReason);
+
+        var revised = Assert.IsType<SalesQuote>(Assert.IsType<OkObjectResult>(
+            await ActAsync(creatorId, c => c.ReviseSalesQuote(created.Id,
+                new ReviseSalesQuoteRequest(expiry,
+                    new List<SalesQuoteLineRequest> { new(itemId, 3m, 14m) }, "Revised offer"),
+                CancellationToken.None))).Value);
+        Assert.Equal(2, revised.CurrentVersion);
+        Assert.Equal("Draft", revised.Status);
+        var history = System.Text.Json.JsonSerializer.Deserialize<List<SalesQuoteVersionSnapshot>>(revised.VersionsJson)!;
+        Assert.Equal(2, history.Count);
+        Assert.Equal(2m, history[0].Lines.Single().Quantity);
+        Assert.Equal(15m, history[0].Lines.Single().UnitPrice);
+        Assert.Equal(3m, history[1].Lines.Single().Quantity);
+        Assert.Equal(14m, history[1].Lines.Single().UnitPrice);
+
+        await ActAsync(creatorId, c => c.SubmitSalesQuote(created.Id, CancellationToken.None));
+        var approved = Assert.IsType<SalesQuote>(Assert.IsType<OkObjectResult>(
+            await ActAsync(approverId, c => c.ApproveSalesQuote(created.Id, CancellationToken.None))).Value);
+        Assert.Equal("Approved", approved.Status);
+        Assert.Equal(approverId, approved.ApprovedBy);
+
+        var firstOrder = Assert.IsType<SalesOrder>(Assert.IsType<OkObjectResult>(
+            await ActAsync(approverId, c => c.ConvertSalesQuote(created.Id, CancellationToken.None))).Value);
+        var retryOrder = Assert.IsType<SalesOrder>(Assert.IsType<OkObjectResult>(
+            await ActAsync(approverId, c => c.ConvertSalesQuote(created.Id, CancellationToken.None))).Value);
+        Assert.Equal(firstOrder.Id, retryOrder.Id);
+        Assert.Equal(3m, firstOrder.Lines.Single().Quantity);
+        Assert.Equal(14m, firstOrder.Lines.Single().UnitPrice);
+
+        await using var verify = db.NewContext(companyId, tenantId: tenantId);
+        var persisted = await verify.SalesQuotes.SingleAsync(x => x.Id == created.Id);
+        Assert.Equal("Converted", persisted.Status);
+        Assert.Equal(firstOrder.Id, persisted.ConvertedSalesOrderId);
+        Assert.Equal(2, persisted.CurrentVersion);
+        Assert.Equal(1, await verify.SalesOrders.CountAsync(x => x.CompanyId == companyId));
+        Assert.Equal(1, await verify.AuditLogs.CountAsync(x => x.CompanyId == companyId &&
+            x.EntityId == created.Id && x.Action == "CRM.SalesQuoteConverted"));
+    }
+
 }
