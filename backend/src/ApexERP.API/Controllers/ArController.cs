@@ -17,6 +17,8 @@ namespace ApexERP.API.Controllers
     public record ArReceiptRequest(Guid CustomerId, DateTime ReceiptDate, string Currency, decimal Amount,
         PaymentMethod Method, string? Reference, Guid BankGlAccountId, Guid ArControlAccountId, Dictionary<Guid, decimal> Allocations,
         IReadOnlyCollection<SettlementComponentRequest>? ComponentAllocations = null);
+    public record CreateReturnCreditNoteRequest(Guid CustomerReturnId, IReadOnlyCollection<CustomerReturnCreditInput> Lines,
+        Guid ArControlAccountId, Guid? VatOutputAccountId, string Reason);
 
     public record CreateCustomerRequest(string Code, string Name, string? Email, string? Phone, string? Currency, decimal CreditLimit, Guid? ArAccountId, string? VatNo,
         int PaymentTermsDays, string? Tin = null, string? LegalName = null, string? FiscalAddress = null);
@@ -164,6 +166,34 @@ namespace ApexERP.API.Controllers
             var query = _db.ArReceipts.Where(x => x.CompanyId == CompanyId);
             if (year.HasValue) query = query.Where(x => x.ReceiptDate.Year == year.Value);
             return Ok(await query.OrderByDescending(x => x.ReceiptDate).Take(500).ToListAsync(ct));
+        }
+
+        [HttpPost("credit-notes/from-customer-return")]
+        [HasPermission(Permissions.ArInvoicesPost)]
+        public async Task<IActionResult> CreateReturnCreditNote(CreateReturnCreditNoteRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _credit.CreateCreditNoteFromReturnAsync(CompanyId, req.CustomerReturnId,
+                    req.Lines, req.ArControlAccountId, req.VatOutputAccountId, req.Reason, UserId, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("credit-notes/{id:guid}/approve")]
+        [HasPermission(Permissions.ArInvoicesPost)]
+        public async Task<IActionResult> ApproveCreditNote(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _credit.ApproveCreditNoteAsync(CompanyId, id, UserId, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("credit-notes/{id:guid}/post")]
+        [HasPermission(Permissions.ArInvoicesPost)]
+        public async Task<IActionResult> PostCreditNote(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _credit.PostCreditNoteAsync(CompanyId, id, UserId, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpGet("ageing")]
