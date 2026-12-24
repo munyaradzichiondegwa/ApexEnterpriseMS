@@ -268,7 +268,7 @@ public sealed class ApAgeingWithholdingTaxIntegrationTests
 
         var after = await service.GetAgeingAsync(companyId, afterReversal);
         Assert.Equal(100m, Assert.Single(after).Total);
-        Assert.Equal(100m, after.Single().Days30);
+        Assert.Equal(100m, after.Single().Days60);
     }
 
 }
