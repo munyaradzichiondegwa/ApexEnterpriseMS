@@ -106,12 +106,14 @@ public sealed class CustomerReturnService
                 var item = await _db.InventoryItems.FirstAsync(x =>
                     x.Id == deliveryLine.InventoryItemId && x.CompanyId == companyId, token);
                 var selectedIssues = issued;
+                Guid? sourceWarehouseId = note.WarehouseId;
                 if (input.InventoryLotBalanceId.HasValue)
                 {
                     var trace = await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
                         x.Id == input.InventoryLotBalanceId.Value && x.CompanyId == companyId &&
                         x.InventoryItemId == deliveryLine.InventoryItemId, token)
                         ?? throw new InvalidOperationException("The selected original lot or serial balance does not belong to the returned item and company.");
+                    sourceWarehouseId = trace.WarehouseId;
                     var traceReference = $"|TRACE:{trace.Id:N}";
                     selectedIssues = issued.Where(x => x.Reference != null &&
                         x.Reference.EndsWith(traceReference, StringComparison.Ordinal)).ToList();
@@ -150,6 +152,7 @@ public sealed class CustomerReturnService
                     InspectionStatus = "Pending",
                     Disposition = "Quarantine",
                     InventoryLotBalanceId = input.InventoryLotBalanceId,
+                    WarehouseId = sourceWarehouseId,
                     UnitCost = unitCost,
                     CostOfSalesReversal = 0m,
                     ArInvoiceLineId = input.ArInvoiceLineId,
@@ -279,7 +282,7 @@ public sealed class CustomerReturnService
                 if (line.Disposition is "Quarantine" or "Rework" && trace == null)
                     throw new InvalidOperationException("Quarantine or rework posting requires an original lot or serial identity.");
 
-                var movement = await _inventory.ReceiveAsync(companyId, line.InventoryItemId, trace?.WarehouseId,
+                var movement = await _inventory.ReceiveAsync(companyId, line.InventoryItemId, line.WarehouseId,
                     line.QuantityAccepted, line.UnitCost, result.ReturnDate, MovementType.CustomerReturn,
                     $"CR-{result.Id:N}-{line.Id:N}", ct: token,
                     lotNumber: trace?.LotNumber, serialNumber: trace?.SerialNumber, expiryDate: trace?.ExpiryDate,
