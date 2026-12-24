@@ -4,7 +4,13 @@ import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
 
-const STAGES = ["New", "Contacted", "Qualified", "Won", "Lost"];
+const NEXT_STAGES: Record<string, string[]> = {
+  New: ["New", "Contacted", "Lost"],
+  Contacted: ["Contacted", "Qualified", "Lost"],
+  Qualified: ["Qualified", "Won", "Lost"],
+  Lost: ["Lost", "Contacted"],
+  Won: ["Won"],
+};
 
 export default function CrmPage() {
   const [leads, setLeads] = useState<any[]>([]);
@@ -108,7 +114,7 @@ export default function CrmPage() {
                     <td>{l.name}</td><td>{l.companyName}</td><td className="text-right">{Number(l.valueEstimate).toFixed(2)}</td>
                     <td>
                       <select className="input py-1" value={l.status} onChange={(e) => updateStatus(l.id, e.target.value)}>
-                        {STAGES.map((s) => <option key={s}>{s}</option>)}
+                        {(NEXT_STAGES[l.status] ?? [l.status]).map((s) => <option key={s}>{s}</option>)}
                       </select>
                     </td>
                   </tr>
