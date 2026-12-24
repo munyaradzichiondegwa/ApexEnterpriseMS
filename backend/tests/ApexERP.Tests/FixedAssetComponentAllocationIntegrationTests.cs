@@ -24,6 +24,8 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         var componentAccumulatedDepreciationAccountId = Guid.NewGuid();
         var expenseAccountId = Guid.NewGuid();
         var revaluationEquityAccountId = Guid.NewGuid();
+        var openingPeriodId = Guid.NewGuid();
+        var openingBankId = Guid.NewGuid();
         var parentId = Guid.NewGuid();
         var componentOneId = Guid.NewGuid();
         var componentTwoId = Guid.NewGuid();
@@ -45,7 +47,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                 });
             seed.AccountingPeriods.Add(new AccountingPeriod
             {
-                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                Id = openingPeriodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
                 StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
                 Status = PeriodStatus.Open
             });
@@ -62,6 +64,20 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                 new GlAccount { Id = componentAccumulatedDepreciationAccountId, CompanyId = companyId, Code = "1591", Name = "Component accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = revaluationEquityAccountId, CompanyId = companyId, Code = "3500", Name = "Revaluation surplus", Type = GlAccountType.Equity, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.GlAccounts.Add(new GlAccount { Id = openingBankId, CompanyId = companyId, Code = "1100", Name = "Opening bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = Guid.NewGuid(), CompanyId = companyId, EntryNo = "FA-OPENING",
+                EntryDate = new DateTime(2026, 12, 1), PeriodId = openingPeriodId,
+                Source = JournalSource.Assets, Reference = "FA-PARENT", Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new() { Id = Guid.NewGuid(), GlAccountId = parentAssetAccountId, Debit = 1120m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 1120m, Narrative = "Opening asset carrying value before depreciation" },
+                    new() { Id = Guid.NewGuid(), GlAccountId = parentAccumulatedDepreciationAccountId, Credit = 200m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 200m, Narrative = "Opening accumulated depreciation" },
+                    new() { Id = Guid.NewGuid(), GlAccountId = revaluationEquityAccountId, Credit = 120m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 120m, Narrative = "Opening revaluation surplus" },
+                    new() { Id = Guid.NewGuid(), GlAccountId = openingBankId, Credit = 800m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 800m, Narrative = "Opening acquisition funding" }
+                }
+            });
             seed.AssetCategories.AddRange(
                 new AssetCategory { Id = parentCategoryId, CompanyId = companyId, Name = "Plant and equipment", AssetAccountId = parentAssetAccountId, AccumulatedDepreciationAccountId = parentAccumulatedDepreciationAccountId, DepreciationExpenseAccountId = expenseAccountId, RevaluationSurplusEquityAccountId = revaluationEquityAccountId, DefaultUsefulLifeMonths = 120 },
                 new AssetCategory { Id = componentCategoryId, CompanyId = companyId, Name = "Plant components", AssetAccountId = componentAssetAccountId, AccumulatedDepreciationAccountId = componentAccumulatedDepreciationAccountId, DepreciationExpenseAccountId = expenseAccountId, RevaluationSurplusEquityAccountId = revaluationEquityAccountId, DefaultUsefulLifeMonths = 60 });
