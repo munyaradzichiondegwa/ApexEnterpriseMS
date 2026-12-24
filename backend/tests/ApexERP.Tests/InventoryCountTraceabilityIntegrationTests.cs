@@ -249,9 +249,12 @@ public sealed class InventoryCountTraceabilityIntegrationTests
             TryConcurrentQuarantineAsync(Guid.NewGuid()));
         Assert.Single(quarantineOutcomes.Where(x => x));
         Assert.Single(quarantineOutcomes.Where(x => !x));
-        Assert.True((await ctx.InventoryLotBalances.SingleAsync(x =>
+        await using var quarantineVerify = db.NewContext(companyId, tenantId: tenantId);
+        Assert.True((await quarantineVerify.InventoryLotBalances.SingleAsync(x =>
             x.Id == dueLot.LotBalanceId)).IsQuarantined);
-        var concurrentHistory = await service.GetLotQuarantineHistoryAsync(companyId, dueLot.LotBalanceId);
+        var quarantineVerifyService = new InventoryService(quarantineVerify,
+            new GlPostingService(quarantineVerify, new AuditService(quarantineVerify), new JournalControlOptions()));
+        var concurrentHistory = await quarantineVerifyService.GetLotQuarantineHistoryAsync(companyId, dueLot.LotBalanceId);
         Assert.Equal(new[] { "Quarantined", "Released", "Quarantined" },
             concurrentHistory.Select(x => x.Action).ToArray());
 
