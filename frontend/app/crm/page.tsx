@@ -329,12 +329,7 @@ export default function CrmPage() {
                     </div>
                   ))}
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  <input className="input" value={deliveryEvidence.recipientName} onChange={e=>setDeliveryEvidence({...deliveryEvidence,recipientName:e.target.value})} placeholder="Receiving person" aria-label="Delivery recipient" />
-                  <input className="input" value={deliveryEvidence.signedBy} onChange={e=>setDeliveryEvidence({...deliveryEvidence,signedBy:e.target.value})} placeholder="Person who signed" aria-label="Delivery signatory" />
-                  <input className="input" type="datetime-local" value={deliveryEvidence.signedAt} onChange={e=>setDeliveryEvidence({...deliveryEvidence,signedAt:e.target.value})} aria-label="Delivery signed at" />
-                  <input className="input" value={deliveryEvidence.evidenceReference} onChange={e=>setDeliveryEvidence({...deliveryEvidence,evidenceReference:e.target.value})} placeholder="Evidence record URI / reference" aria-label="Signed delivery evidence reference" />
-                </div>
+                <p className="text-xs text-slate-500">Use the signed-delivery evidence fields below the orders table for this dispatch. The same evidence is used by the all-remaining fulfilment action.</p>
                 <button type="button" className="btn-primary" onClick={createPartialDeliveryNote}>Create partial delivery note</button>
                 <div className="border-t pt-3 space-y-2">
                   <p className="text-sm font-medium">Existing delivery notes</p>
