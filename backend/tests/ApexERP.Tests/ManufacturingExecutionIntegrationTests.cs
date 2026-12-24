@@ -435,6 +435,14 @@ public sealed class ManufacturingExecutionIntegrationTests
             var first = await service.ScheduleOperationAsync(companyId, firstWorkOrderId, 1,
                 centre.Id, "First operation", 0m, 6m, dayOne, dayOne);
             firstOperationId = first.Id;
+            var invalidSchedule = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ScheduleOperationAsync(companyId, secondWorkOrderId, 1, centre.Id,
+                    "Invalid operation", 0m, 1m, dayTwo.AddHours(12), dayTwo.AddHours(11)));
+            Assert.Contains("valid schedule dates", invalidSchedule.Message);
+            var invalidReschedule = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RescheduleOperationAsync(companyId, firstOperationId,
+                    dayOne.AddHours(12), dayOne.AddHours(11)));
+            Assert.Contains("valid start and end dates", invalidReschedule.Message);
             var second = await service.ScheduleOperationAsync(companyId, secondWorkOrderId, 1,
                 centre.Id, "Second operation", 0m, 6m, dayTwo, dayTwo);
             secondOperationId = second.Id;
