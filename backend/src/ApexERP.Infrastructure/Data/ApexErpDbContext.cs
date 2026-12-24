@@ -127,6 +127,8 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<SalesQuote> SalesQuotes => Set<SalesQuote>();
         public DbSet<SalesOrder> SalesOrders => Set<SalesOrder>();
         public DbSet<SalesOrderLine> SalesOrderLines => Set<SalesOrderLine>();
+        public DbSet<DeliveryNote> DeliveryNotes => Set<DeliveryNote>();
+        public DbSet<DeliveryNoteLine> DeliveryNoteLines => Set<DeliveryNoteLine>();
 
         // Manufacturing
         public DbSet<BomHeader> BomHeaders => Set<BomHeader>();
@@ -1005,6 +1007,32 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<SalesQuote>().HasOne<SalesOrder>().WithMany()
                 .HasForeignKey(x => x.ConvertedSalesOrderId).OnDelete(DeleteBehavior.Restrict);
 
+            modelBuilder.Entity<DeliveryNote>().Property(x => x.NoteNumber).HasMaxLength(40);
+            modelBuilder.Entity<DeliveryNote>().Property(x => x.Status).HasMaxLength(16);
+            modelBuilder.Entity<DeliveryNote>().Property(x => x.RecipientName).HasMaxLength(200);
+            modelBuilder.Entity<DeliveryNote>().Property(x => x.SignedBy).HasMaxLength(200);
+            modelBuilder.Entity<DeliveryNote>().Property(x => x.EvidenceReference).HasMaxLength(500);
+            modelBuilder.Entity<DeliveryNote>().ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_DeliveryNotes_Status", "\"Status\" IN ('Draft', 'Posted', 'Cancelled')");
+                t.HasCheckConstraint("CK_DeliveryNotes_PostedEvidence", "\"Status\" <> 'Posted' OR (length(trim(\"RecipientName\")) > 0 AND length(trim(coalesce(\"SignedBy\", ''))) > 0 AND \"SignedAt\" IS NOT NULL AND length(trim(coalesce(\"EvidenceReference\", ''))) > 0 AND \"PostedAt\" IS NOT NULL AND \"PostedBy\" IS NOT NULL)");
+            });
+            modelBuilder.Entity<DeliveryNote>().HasIndex(x => new { x.CompanyId, x.NoteNumber }).IsUnique();
+            modelBuilder.Entity<DeliveryNote>().HasIndex(x => new { x.CompanyId, x.SalesOrderId, x.Status });
+            modelBuilder.Entity<DeliveryNote>().HasMany(x => x.Lines).WithOne()
+                .HasForeignKey(x => x.DeliveryNoteId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<DeliveryNote>().HasOne<SalesOrder>().WithMany()
+                .HasForeignKey(x => x.SalesOrderId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<DeliveryNote>().HasOne<Warehouse>().WithMany()
+                .HasForeignKey(x => x.WarehouseId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<DeliveryNoteLine>().HasIndex(x => new { x.CompanyId, x.SalesOrderLineId, x.DeliveryNoteId }).IsUnique();
+            modelBuilder.Entity<DeliveryNoteLine>().ToTable(t =>
+                t.HasCheckConstraint("CK_DeliveryNoteLines_Quantity", "\"Quantity\" > 0"));
+            modelBuilder.Entity<DeliveryNoteLine>().HasOne<SalesOrderLine>().WithMany()
+                .HasForeignKey(x => x.SalesOrderLineId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<DeliveryNoteLine>().HasOne<InventoryItem>().WithMany()
+                .HasForeignKey(x => x.InventoryItemId).OnDelete(DeleteBehavior.Restrict);
+
             modelBuilder.Entity<SalesOrder>()
                 .HasMany(o => o.Lines)
                 .WithOne()
@@ -1084,6 +1112,8 @@ namespace ApexERP.Infrastructure.Data
             ApplyTenantFilter<InventoryItem>(modelBuilder);
             ApplyTenantFilter<InventoryCostLayer>(modelBuilder);
             ApplyTenantFilter<InventoryMovement>(modelBuilder);
+            ApplyTenantFilter<DeliveryNote>(modelBuilder);
+            ApplyTenantFilter<DeliveryNoteLine>(modelBuilder);
             ApplyTenantFilter<AssetCategory>(modelBuilder);
             ApplyTenantFilter<FixedAsset>(modelBuilder);
             ApplyTenantFilter<DepreciationEntry>(modelBuilder);
