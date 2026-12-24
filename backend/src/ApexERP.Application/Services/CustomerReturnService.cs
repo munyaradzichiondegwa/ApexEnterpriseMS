@@ -87,6 +87,10 @@ public sealed class CustomerReturnService
             {
                 var deliveryLine = note.Lines.SingleOrDefault(x => x.Id == input.DeliveryNoteLineId)
                     ?? throw new InvalidOperationException("A return line must reference a line on the selected delivery note.");
+                var salesOrderLine = orderLines.Single(x => x.Id == deliveryLine.SalesOrderLineId);
+                if (salesOrderLine.InventoryItemId != deliveryLine.InventoryItemId ||
+                    deliveryLine.Quantity > salesOrderLine.Quantity)
+                    throw new InvalidOperationException("The posted delivery line does not match the original sales-order line item or quantity.");
                 var issued = await _db.InventoryMovements.Where(x =>
                     x.CompanyId == companyId && x.MovementType == MovementType.Sale &&
                     x.DeliveryNoteLineId == deliveryLine.Id && x.Quantity < 0m)
