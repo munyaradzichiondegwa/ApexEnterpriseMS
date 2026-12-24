@@ -31,6 +31,13 @@ public sealed class CustomerReturnsController : ApiControllerBase
         catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
     }
 
+    [HttpGet("delivery-notes/{deliveryNoteId:guid}/candidates")]
+    public async Task<IActionResult> GetCandidates(Guid deliveryNoteId, CancellationToken ct)
+    {
+        try { return Ok(await _returns.GetReturnCandidatesAsync(CompanyId, deliveryNoteId, ct)); }
+        catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+    }
+
     [HttpGet]
     public async Task<IActionResult> Get([FromQuery] Guid? deliveryNoteId, CancellationToken ct) =>
         Ok(await _returns.GetAsync(CompanyId, deliveryNoteId, ct));
