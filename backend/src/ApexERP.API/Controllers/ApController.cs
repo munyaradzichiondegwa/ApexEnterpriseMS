@@ -217,6 +217,28 @@ namespace ApexERP.API.Controllers
             return Ok(notes);
         }
 
+        [HttpGet("supplier-credit-notes/{id:guid}/applications")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetSupplierCreditApplications(Guid id, CancellationToken ct)
+        {
+            var noteExists = await _db.ApSupplierCreditNotes.AnyAsync(x =>
+                x.CompanyId == CompanyId && x.Id == id, ct);
+            if (!noteExists) return NotFound(new { error = "Supplier credit note not found." });
+            var applications = await (
+                from application in _db.ApSupplierCreditApplications
+                join invoice in _db.ApInvoices on application.ApInvoiceId equals invoice.Id
+                where application.CompanyId == CompanyId && application.ApSupplierCreditNoteId == id &&
+                    invoice.CompanyId == CompanyId
+                orderby application.ApplicationDate, application.Id
+                select new
+                {
+                    application.Id, application.ApSupplierCreditNoteId, application.ApInvoiceId,
+                    invoice.InvoiceNo, application.AppliedAmount, application.ApplicationDate,
+                    application.ReversedAtUtc, application.ReversedBy, application.ReversalReason
+                }).ToListAsync(ct);
+            return Ok(applications);
+        }
+
         [HttpPost("supplier-returns/{id:guid}/credit-notes")]
         [HasPermission(Permissions.ApInvoicesPost)]
         public async Task<IActionResult> CreateSupplierCreditNotes(Guid id, CreateSupplierCreditNotesRequest request, CancellationToken ct)
