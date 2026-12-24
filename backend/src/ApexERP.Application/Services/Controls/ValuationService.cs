@@ -439,6 +439,10 @@ namespace ApexERP.Application.Services
             Db.InTransactionAsync(async token =>
             {
                 var cn = await Db.ArCreditNotes.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, token) ?? throw new InvalidOperationException("Credit note not found.");
+                // Serialize all credit-note postings against the same invoice. Without this
+                // invoice-scoped lock, two approved notes can both observe the same outstanding
+                // balance and jointly over-credit the receivable.
+                await Db.AcquireTransactionLockAsync($"ar-credit-note-invoice:{companyId:N}:{cn.ArInvoiceId:N}", token);
                 if (cn.Status != "Approved") throw new InvalidOperationException("Only approved credit notes can be posted.");
                 var inv = await Db.ArInvoices.FirstAsync(i => i.Id == cn.ArInvoiceId && i.CompanyId == companyId, token);
                 if (cn.Amount > inv.Outstanding) throw new InvalidOperationException("The invoice's outstanding balance is now lower than the credit amount.");
