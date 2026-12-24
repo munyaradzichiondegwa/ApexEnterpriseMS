@@ -164,7 +164,7 @@ BEGIN
 END;
 $fn$;
 CREATE TRIGGER "TR_ArInvoiceLines_SalesOrderSource"
-BEFORE INSERT OR UPDATE OF "ArInvoiceId","SalesOrderLineId" ON "ArInvoiceLines"
+BEFORE INSERT OR UPDATE OF "ArInvoiceId","SalesOrderLineId","InventoryItemId" ON "ArInvoiceLines"
 FOR EACH ROW EXECUTE FUNCTION fn_guard_ar_invoice_sales_order_line();
 
 CREATE OR REPLACE FUNCTION fn_guard_customer_return_header() RETURNS trigger
@@ -186,39 +186,69 @@ ON "CustomerReturns" FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_head
 
 CREATE OR REPLACE FUNCTION fn_guard_customer_return_line_source() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
-DECLARE v_note_id uuid; v_item_id uuid; v_delivery_qty numeric; v_returned numeric; v_parent_note uuid; v_order_invoice uuid; v_requires_trace boolean;
+DECLARE
+    v_note_id uuid; v_item_id uuid; v_delivery_qty numeric; v_returned numeric; v_parent_note uuid;
+    v_order_invoice uuid; v_requires_trace boolean; v_source_company uuid; v_source_line uuid;
+    v_source_item uuid; v_source_type integer; v_source_qty numeric; v_source_warehouse uuid;
+    v_source_reference text; v_source_cost numeric; v_returned_source numeric;
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(NEW."DeliveryNoteLineId"::text, 0));
+    PERFORM pg_advisory_xact_lock(hashtextextended(NEW."SourceInventoryMovementId"::text, 1));
     SELECT l."DeliveryNoteId",l."InventoryItemId",l."Quantity" INTO v_note_id,v_item_id,v_delivery_qty
       FROM "DeliveryNoteLines" l JOIN "DeliveryNotes" n ON n."Id"=l."DeliveryNoteId"
-     WHERE l."Id"=NEW."DeliveryNoteLineId" AND l."CompanyId"=NEW."CompanyId" AND n."CompanyId"=NEW."CompanyId" AND n."Status"='Posted';
-    SELECT "DeliveryNoteId" INTO v_parent_note FROM "CustomerReturns" WHERE "Id"=NEW."CustomerReturnId" AND "CompanyId"=NEW."CompanyId";
+     WHERE l."Id"=NEW."DeliveryNoteLineId" AND l."CompanyId"=NEW."CompanyId"
+       AND n."CompanyId"=NEW."CompanyId" AND n."Status"='Posted';
+    SELECT "DeliveryNoteId" INTO v_parent_note FROM "CustomerReturns"
+     WHERE "Id"=NEW."CustomerReturnId" AND "CompanyId"=NEW."CompanyId";
     IF NOT FOUND OR v_note_id IS DISTINCT FROM v_parent_note OR v_item_id IS DISTINCT FROM NEW."InventoryItemId" THEN
         RAISE EXCEPTION 'Return line must reference the exact item and line from its posted delivery note.';
     END IF;
+
+    SELECT "CompanyId","DeliveryNoteLineId","InventoryItemId","MovementType","Quantity","WarehouseId","Reference","UnitCost"
+      INTO v_source_company,v_source_line,v_source_item,v_source_type,v_source_qty,v_source_warehouse,v_source_reference,v_source_cost
+      FROM "InventoryMovements" WHERE "Id"=NEW."SourceInventoryMovementId";
+    IF v_source_company IS DISTINCT FROM NEW."CompanyId" OR v_source_line IS DISTINCT FROM NEW."DeliveryNoteLineId"
+       OR v_source_item IS DISTINCT FROM NEW."InventoryItemId" OR v_source_type IS DISTINCT FROM 1
+       OR v_source_qty>=0 OR v_source_warehouse IS DISTINCT FROM NEW."WarehouseId"
+       OR v_source_cost IS DISTINCT FROM NEW."UnitCost" THEN
+        RAISE EXCEPTION 'Return line must identify the exact same-company original sale issue movement, warehouse and unit cost.';
+    END IF;
+
     SELECT ("RequiresLotTracking" OR "RequiresSerialTracking" OR "RequiresExpiryTracking") INTO v_requires_trace
       FROM "InventoryItems" WHERE "Id"=NEW."InventoryItemId" AND "CompanyId"=NEW."CompanyId";
+    IF v_requires_trace IS NULL THEN RAISE EXCEPTION 'Returned inventory item must belong to the same company.'; END IF;
     IF v_requires_trace AND NEW."InventoryLotBalanceId" IS NULL THEN
         RAISE EXCEPTION 'Lot-, serial- and expiry-controlled returns must retain the original traceability balance.';
     END IF;
     IF NEW."InventoryLotBalanceId" IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM "InventoryLotBalances" b
-        JOIN "InventoryMovements" m ON m."DeliveryNoteLineId"=NEW."DeliveryNoteLineId"
-          AND m."CompanyId"=NEW."CompanyId" AND m."MovementType"=1 AND m."Quantity"<0
         WHERE b."Id"=NEW."InventoryLotBalanceId" AND b."CompanyId"=NEW."CompanyId"
           AND b."InventoryItemId"=NEW."InventoryItemId" AND b."WarehouseId" IS NOT DISTINCT FROM NEW."WarehouseId"
-          AND right(m."Reference", length('|TRACE:'||replace(b."Id"::text,'-',''))) = '|TRACE:'||replace(b."Id"::text,'-','')
+          AND right(v_source_reference, length('|TRACE:'||replace(b."Id"::text,'-',''))) = '|TRACE:'||replace(b."Id"::text,'-','')
     ) THEN
-        RAISE EXCEPTION 'The selected lot or serial must be evidenced on the original delivery-line inventory issue.';
+        RAISE EXCEPTION 'The selected lot or serial must be evidenced on the exact original delivery-line issue movement.';
+    END IF;
+    IF NEW."InventoryLotBalanceId" IS NULL AND v_source_reference LIKE '%|TRACE:%' THEN
+        RAISE EXCEPTION 'The original issue is trace-linked; its exact lot or serial must be selected on the return.';
     END IF;
     IF NEW."WarehouseId" IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM "Warehouses" w WHERE w."Id"=NEW."WarehouseId" AND w."CompanyId"=NEW."CompanyId"
     ) THEN RAISE EXCEPTION 'Customer return warehouse must belong to the same company.'; END IF;
-    IF NOT EXISTS (
-        SELECT 1 FROM "InventoryMovements" m WHERE m."CompanyId"=NEW."CompanyId"
-          AND m."DeliveryNoteLineId"=NEW."DeliveryNoteLineId" AND m."MovementType"=1
-          AND m."Quantity"<0 AND m."WarehouseId" IS NOT DISTINCT FROM NEW."WarehouseId"
-    ) THEN RAISE EXCEPTION 'Customer return warehouse must match the original delivery-line stock issue.'; END IF;
+
+    SELECT COALESCE(SUM(x."QuantityReturned"),0) INTO v_returned_source
+      FROM "CustomerReturnLines" x JOIN "CustomerReturns" r ON r."Id"=x."CustomerReturnId"
+     WHERE x."SourceInventoryMovementId"=NEW."SourceInventoryMovementId"
+       AND x."CompanyId"=NEW."CompanyId" AND r."Status"<>'Cancelled' AND x."Id"<>NEW."Id";
+    IF v_returned_source+NEW."QuantityReturned">(-v_source_qty) THEN
+        RAISE EXCEPTION 'Cumulative customer returns cannot exceed the quantity on the exact source inventory issue movement.';
+    END IF;
+    SELECT COALESCE(SUM(x."QuantityReturned"),0) INTO v_returned
+      FROM "CustomerReturnLines" x JOIN "CustomerReturns" r ON r."Id"=x."CustomerReturnId"
+     WHERE x."DeliveryNoteLineId"=NEW."DeliveryNoteLineId" AND x."CompanyId"=NEW."CompanyId"
+       AND r."Status"<>'Cancelled' AND x."Id"<>NEW."Id";
+    IF v_returned+NEW."QuantityReturned">v_delivery_qty THEN
+        RAISE EXCEPTION 'Cumulative customer returns cannot exceed the original dispatched delivery quantity.';
+    END IF;
     IF NEW."ArInvoiceLineId" IS NOT NULL THEN
         SELECT o."ArInvoiceId" INTO v_order_invoice
           FROM "CustomerReturns" r JOIN "SalesOrders" o ON o."Id"=r."SalesOrderId" AND o."CompanyId"=r."CompanyId"
@@ -231,13 +261,6 @@ BEGIN
         ) THEN
             RAISE EXCEPTION 'Return invoice line must match the original sales order invoice and returned item.';
         END IF;
-    END IF;
-    SELECT COALESCE(SUM(x."QuantityReturned"),0) INTO v_returned
-      FROM "CustomerReturnLines" x JOIN "CustomerReturns" r ON r."Id"=x."CustomerReturnId"
-     WHERE x."DeliveryNoteLineId"=NEW."DeliveryNoteLineId" AND x."CompanyId"=NEW."CompanyId"
-       AND r."Status"<>'Cancelled' AND x."Id"<>NEW."Id";
-    IF v_returned+NEW."QuantityReturned">v_delivery_qty THEN
-        RAISE EXCEPTION 'Cumulative customer returns cannot exceed the original dispatched quantity.';
     END IF;
     RETURN NEW;
 END;
@@ -330,22 +353,27 @@ ON "CustomerReturnLines" FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_
 
 CREATE OR REPLACE FUNCTION fn_guard_customer_return_inventory_movement() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
-DECLARE v_company uuid; v_return uuid; v_item uuid; v_accepted numeric; v_cost numeric; v_disposition text; v_status text; v_trace uuid; v_used numeric; v_line_warehouse uuid;
+DECLARE v_company uuid; v_return uuid; v_item uuid; v_accepted numeric; v_cost numeric; v_disposition text; v_status text; v_trace uuid; v_used numeric; v_line_warehouse uuid; v_source_costcentre uuid; v_source_project uuid; v_source_fund uuid; v_source_grant uuid;
 BEGIN
     IF NEW."MovementType"=7 THEN
         IF NEW."CustomerReturnId" IS NULL OR NEW."CustomerReturnLineId" IS NULL THEN
             RAISE EXCEPTION 'Customer-return movement type requires both source identifiers.';
         END IF;
         PERFORM pg_advisory_xact_lock(hashtextextended(NEW."CustomerReturnLineId"::text, 2));
-        SELECT l."CompanyId",l."CustomerReturnId",l."InventoryItemId",l."QuantityAccepted",l."UnitCost",l."Disposition",r."Status",l."InventoryLotBalanceId",l."WarehouseId"
-          INTO v_company,v_return,v_item,v_accepted,v_cost,v_disposition,v_status,v_trace,v_line_warehouse
+        SELECT l."CompanyId",l."CustomerReturnId",l."InventoryItemId",l."QuantityAccepted",l."UnitCost",l."Disposition",r."Status",l."InventoryLotBalanceId",l."WarehouseId",src."CostCentreId",src."ProjectId",src."FundCentreId",src."GrantId"
+          INTO v_company,v_return,v_item,v_accepted,v_cost,v_disposition,v_status,v_trace,v_line_warehouse,v_source_costcentre,v_source_project,v_source_fund,v_source_grant
           FROM "CustomerReturnLines" l JOIN "CustomerReturns" r ON r."Id"=l."CustomerReturnId"
+          JOIN "InventoryMovements" src ON src."Id"=l."SourceInventoryMovementId"
          WHERE l."Id"=NEW."CustomerReturnLineId";
         IF v_company IS DISTINCT FROM NEW."CompanyId" OR v_return IS DISTINCT FROM NEW."CustomerReturnId"
            OR v_item IS DISTINCT FROM NEW."InventoryItemId" OR v_status IS DISTINCT FROM 'Inspected'
            OR v_accepted<=0 OR v_disposition NOT IN ('Restock','Quarantine','Rework')
            OR NEW."Quantity"<=0 OR NEW."UnitCost"<>v_cost
            OR NEW."WarehouseId" IS DISTINCT FROM v_line_warehouse
+           OR NEW."CostCentreId" IS DISTINCT FROM v_source_costcentre
+           OR NEW."ProjectId" IS DISTINCT FROM v_source_project
+           OR NEW."FundCentreId" IS DISTINCT FROM v_source_fund
+           OR NEW."GrantId" IS DISTINCT FROM v_source_grant
            OR NEW."Reference" IS DISTINCT FROM ('CR-'||replace(NEW."CustomerReturnId"::text,'-','')||'-'||replace(NEW."CustomerReturnLineId"::text,'-','')) THEN
             RAISE EXCEPTION 'Customer-return inventory movement must match the inspected return line, cost, quantity and source.';
         END IF;
