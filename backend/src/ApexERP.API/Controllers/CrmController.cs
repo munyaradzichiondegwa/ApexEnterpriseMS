@@ -1,4 +1,5 @@
 using ApexERP.Application.Services;
+using ApexERP.Application.Security;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
@@ -260,6 +261,7 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPost("sales-quotes/{id}/approve")]
+        [HasPermission(Permissions.CrmSalesQuotesApprove)]
         public async Task<IActionResult> ApproveSalesQuote(Guid id, CancellationToken ct)
         {
             try
@@ -291,6 +293,7 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPost("sales-quotes/{id}/reject")]
+        [HasPermission(Permissions.CrmSalesQuotesApprove)]
         public async Task<IActionResult> RejectSalesQuote(Guid id, [FromBody] SalesQuoteDecisionRequest request,
             CancellationToken ct)
         {
