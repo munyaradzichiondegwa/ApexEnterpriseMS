@@ -185,6 +185,8 @@ namespace ApexERP.API.Controllers
     {
         private readonly DashboardService _dash;
         public DashboardController(DashboardService dash) { _dash = dash; }
-        [HttpGet] public async Task<IActionResult> Get([FromQuery] DateTime? asOf) => Ok(await _dash.GetAsync(CompanyId, DateOrToday(asOf)));
+        [HttpGet]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> Get([FromQuery] DateTime? asOf) => Ok(await _dash.GetAsync(CompanyId, DateOrToday(asOf)));
     }
 }
