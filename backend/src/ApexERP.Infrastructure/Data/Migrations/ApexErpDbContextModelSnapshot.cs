@@ -5469,7 +5469,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
             modelBuilder.Entity("ApexERP.Domain.Entities.ApSupplierCreditNoteLine", b =>
                 {
-                    b.HasOne("ApexERP.Domain.Entities.ApSupplierCreditNote", "ApSupplierCreditNote")
+                    b.HasOne("ApexERP.Domain.Entities.ApSupplierCreditNote", null)
                         .WithMany("Lines").HasForeignKey("ApSupplierCreditNoteId")
                         .OnDelete(DeleteBehavior.Restrict).IsRequired();
                     b.HasOne("ApexERP.Domain.Entities.SupplierReturnLine", null).WithMany()
