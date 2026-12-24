@@ -275,7 +275,7 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
                     "Receiving officer", "Receiving officer", DateTime.UtcNow, "acceptance://signed-proof/partial-1",
                     new List<DeliveryNoteLineRequest> { new(orderLine.Id, 2m) }), CancellationToken.None);
             var note = Assert.IsType<DeliveryNote>(Assert.IsType<OkObjectResult>(draftNote).Value);
-            var postedNote = await fulfilmentController.PostDeliveryNote(note.Id, CancellationToken.None);
+            var postedNote = await fulfilmentController.PostDeliveryNote(note.Id, null, CancellationToken.None);
             Assert.IsType<OkObjectResult>(postedNote);
             Assert.Equal("Posted", (await fulfilmentContext.DeliveryNotes.SingleAsync(x => x.Id == note.Id)).Status);
             Assert.Equal(2m, await fulfilmentContext.InventoryMovements.Where(x =>
