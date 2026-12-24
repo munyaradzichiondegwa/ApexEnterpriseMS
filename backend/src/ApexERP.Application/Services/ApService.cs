@@ -759,7 +759,7 @@ namespace ApexERP.Application.Services
             var endExclusive = ReportingDates.EndExclusive(asOfDate);
             var invoices = await _db.ApInvoices.IgnoreQueryFilters().Include(x => x.Supplier)
                 .Where(x => x.CompanyId == companyId && x.InvoiceDate < endExclusive &&
-                    x.Status is (InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid) && x.JournalEntryId.HasValue)
+                    (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial || x.Status == InvoiceStatus.Paid) && x.JournalEntryId.HasValue)
                 .ToListAsync(ct);
             if (invoices.Count == 0)
                 return new List<(Guid, string, decimal, decimal, decimal, decimal, decimal)>();
