@@ -138,7 +138,7 @@ public sealed class CustomerReturnService
                     where line.CompanyId == companyId && line.SourceInventoryMovementId == sourceMovement.Id &&
                         header.CompanyId == companyId && header.Status != "Cancelled"
                     select (decimal?)line.QuantityReturned).SumAsync(token) ?? 0m;
-                if (alreadyReturnedFromSource + input.QuantityReturned > sourceMovement.Quantity * -1m)
+                if (alreadyReturnedFromSource + input.QuantityReturned > sourceMovement.Quantity)
                     throw new InvalidOperationException("Cumulative returns cannot exceed the quantity on the exact source inventory issue movement.");
                 var sourceWarehouseId = sourceMovement.WarehouseId;
                 var selectedQuantity = sourceMovement.Quantity;
