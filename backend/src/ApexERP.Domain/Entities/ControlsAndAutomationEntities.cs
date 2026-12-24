@@ -323,6 +323,18 @@ namespace ApexERP.Domain.Entities
         public Guid? RevenueReversalAccountId { get; set; }
         public Guid? ArControlAccountId { get; set; }
         public Guid? VatOutputAccountId { get; set; }
+        public Guid? CustomerReturnId { get; set; }
+    }
+
+    public class ArCreditNoteLine : TenantEntity
+    {
+        public Guid ArCreditNoteId { get; set; }
+        public Guid CustomerReturnLineId { get; set; }
+        public Guid ArInvoiceLineId { get; set; }
+        public decimal Quantity { get; set; }
+        public decimal NetAmount { get; set; }
+        public decimal VatAmount { get; set; }
+        public decimal TotalAmount { get; set; }
     }
 
     // =================================================================================================

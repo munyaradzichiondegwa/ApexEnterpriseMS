@@ -66,6 +66,8 @@ namespace ApexERP.Domain.Entities
         public Guid? SalesOrderId { get; set; }
         public Guid? DeliveryNoteId { get; set; }
         public Guid? DeliveryNoteLineId { get; set; }
+        public Guid? CustomerReturnId { get; set; }
+        public Guid? CustomerReturnLineId { get; set; }
     }
 
     public class AssetCategory : TenantEntity

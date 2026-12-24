@@ -199,6 +199,44 @@ namespace ApexERP.Domain.Entities
         public Guid? InventoryMovementId { get; set; }
     }
 
+    /// <summary>Customer return against posted dispatch evidence; financial credit and stock disposition are separate stages.</summary>
+    public class CustomerReturn : TenantEntity
+    {
+        public string ReturnNumber { get; set; } = string.Empty;
+        public Guid SalesOrderId { get; set; }
+        public Guid DeliveryNoteId { get; set; }
+        public Guid CustomerId { get; set; }
+        public DateTime ReturnDate { get; set; }
+        public string Reason { get; set; } = string.Empty;
+        public string Status { get; set; } = "Draft";
+        public Guid PreparedBy { get; set; }
+        public Guid? ReceivedBy { get; set; }
+        public DateTime? ReceivedAt { get; set; }
+        public Guid? InspectedBy { get; set; }
+        public DateTime? InspectedAt { get; set; }
+        public Guid? PostedBy { get; set; }
+        public DateTime? PostedAt { get; set; }
+        public ICollection<CustomerReturnLine> Lines { get; set; } = new List<CustomerReturnLine>();
+    }
+
+    public class CustomerReturnLine : TenantEntity
+    {
+        public Guid CustomerReturnId { get; set; }
+        public Guid DeliveryNoteLineId { get; set; }
+        public Guid InventoryItemId { get; set; }
+        public decimal QuantityReturned { get; set; }
+        public decimal QuantityAccepted { get; set; }
+        public decimal QuantityRejected { get; set; }
+        public string InspectionStatus { get; set; } = "Pending";
+        public string Disposition { get; set; } = "Quarantine";
+        public string? InspectionNotes { get; set; }
+        public Guid? InventoryLotBalanceId { get; set; }
+        public Guid? InventoryMovementId { get; set; }
+        public decimal UnitCost { get; set; }
+        public decimal CostOfSalesReversal { get; set; }
+        public Guid? ArInvoiceLineId { get; set; }
+    }
+
     // ---------- Manufacturing & Production ----------
 
     public class BomHeader : TenantEntity
