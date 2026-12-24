@@ -330,7 +330,8 @@ namespace ApexERP.Application.Services
                         var orderedQuantity = salesOrder.Lines.Where(x => x.InventoryItemId == itemId).Sum(x => x.Quantity);
                         var previouslyIssued = await _db.InventoryMovements.Where(x =>
                             x.CompanyId == companyId && x.InventoryItemId == itemId &&
-                            x.MovementType == MovementType.Sale && x.Reference == expectedReference)
+                            x.MovementType == MovementType.Sale &&
+                            (x.SalesOrderId == salesOrder.Id || x.Reference == expectedReference))
                             .SumAsync(x => (decimal?)(-x.Quantity), token) ?? 0m;
                         if (orderedQuantity <= 0m || previouslyIssued + quantity > orderedQuantity)
                             throw new InvalidOperationException("The sale issue exceeds the remaining quantity reserved by its sales order.");
