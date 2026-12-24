@@ -8435,6 +8435,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasIndex("SupplierReturnId");
                     b.HasIndex("CompanyId", "SupplierReturnId", "GoodsReceiptLineId").IsUnique();
                     b.HasIndex("CompanyId", "ApInvoiceLineId");
+                    b.HasIndex("ApInvoiceLineId");
                     b.ToTable("SupplierReturnLines");
                 });
 
