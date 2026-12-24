@@ -95,6 +95,25 @@ namespace ApexERP.Tests
         }
     }
 
+    public class CrmSalesQuotePermissionTests
+    {
+        [Fact]
+        public void Quote_approval_and_rejection_require_explicit_independent_approval_permission()
+        {
+            Assert.True(Permissions.IsKnown(Permissions.CrmSalesQuotesApprove));
+            foreach (var name in new[] { "ApproveSalesQuote", "RejectSalesQuote" })
+            {
+                var method = typeof(CrmController).GetMethod(name);
+                Assert.NotNull(method);
+                var permission = method!.GetCustomAttribute<HasPermissionAttribute>();
+                Assert.NotNull(permission);
+                Assert.Equal(Permissions.CrmSalesQuotesApprove, permission!.Permission);
+                Assert.False(PermissionEvaluator.Has(new HashSet<string> { "crm.write" }, permission.Permission));
+                Assert.True(PermissionEvaluator.Has(new HashSet<string> { Permissions.CrmSalesQuotesApprove }, permission.Permission));
+            }
+        }
+    }
+
     public class Ifrs18PresentationPermissionTests
     {
         [Fact]
