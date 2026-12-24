@@ -189,6 +189,28 @@ public sealed class AddApSupplierCreditLifecycle : Migration
                         RAISE EXCEPTION 'AP supplier credit note WHT account must belong to the same company.';
                     END IF;
                 END IF;
+                IF NEW."SourceWhtTaxComponentId" IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM "InvoiceTaxComponents" t
+                    WHERE t."Id" = NEW."SourceWhtTaxComponentId" AND t."CompanyId" = NEW."CompanyId"
+                      AND t."InvoiceKind" = 'AP' AND t."InvoiceId" = NEW."ApInvoiceId" AND t."TaxType" = 1
+                ) THEN
+                    RAISE EXCEPTION 'AP supplier credit note WHT source must be the same-company source invoice WHT component.';
+                END IF;
+                IF NEW."FundCentreId" IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM "FundCentres" f WHERE f."Id" = NEW."FundCentreId" AND f."CompanyId" = NEW."CompanyId"
+                ) THEN
+                    RAISE EXCEPTION 'AP supplier credit note fund centre must belong to the same company.';
+                END IF;
+                IF NEW."GrantId" IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM "Grants" g WHERE g."Id" = NEW."GrantId" AND g."CompanyId" = NEW."CompanyId"
+                ) THEN
+                    RAISE EXCEPTION 'AP supplier credit note grant must belong to the same company.';
+                END IF;
+                IF NEW."ProjectId" IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM "Projects" p WHERE p."Id" = NEW."ProjectId" AND p."CompanyId" = NEW."CompanyId"
+                ) THEN
+                    RAISE EXCEPTION 'AP supplier credit note project must belong to the same company.';
+                END IF;
                 RETURN NEW;
             END;
             $function$;
@@ -212,6 +234,8 @@ public sealed class AddApSupplierCreditLifecycle : Migration
                 v_tax_company uuid;
                 v_tax_kind text;
                 v_tax_invoice_id uuid;
+                v_tax_type integer;
+                v_cost_centre_company uuid;
             BEGIN
                 SELECT "CompanyId", "SupplierReturnId", "ApInvoiceId"
                     INTO v_note_company, v_note_return_id, v_note_invoice_id
@@ -234,12 +258,19 @@ public sealed class AddApSupplierCreditLifecycle : Migration
                     RAISE EXCEPTION 'AP supplier credit note line must reference the exact source invoice in the same company.';
                 END IF;
                 IF NEW."SourceVatTaxComponentId" IS NOT NULL THEN
-                    SELECT "CompanyId", "InvoiceKind", "InvoiceId"
-                        INTO v_tax_company, v_tax_kind, v_tax_invoice_id
+                    SELECT "CompanyId", "InvoiceKind", "InvoiceId", "TaxType"
+                        INTO v_tax_company, v_tax_kind, v_tax_invoice_id, v_tax_type
                         FROM "InvoiceTaxComponents" WHERE "Id" = NEW."SourceVatTaxComponentId";
                     IF NOT FOUND OR v_tax_company IS DISTINCT FROM NEW."CompanyId" OR
-                        v_tax_kind IS DISTINCT FROM 'AP' OR v_tax_invoice_id IS DISTINCT FROM v_note_invoice_id THEN
+                        v_tax_kind IS DISTINCT FROM 'AP' OR v_tax_invoice_id IS DISTINCT FROM v_note_invoice_id OR
+                        v_tax_type IS DISTINCT FROM 0 THEN
                         RAISE EXCEPTION 'AP supplier credit VAT source must belong to the same source invoice and company.';
+                    END IF;
+                END IF;
+                IF NEW."CostCentreId" IS NOT NULL THEN
+                    SELECT "CompanyId" INTO v_cost_centre_company FROM "CostCentres" WHERE "Id" = NEW."CostCentreId";
+                    IF NOT FOUND OR v_cost_centre_company IS DISTINCT FROM NEW."CompanyId" THEN
+                        RAISE EXCEPTION 'AP supplier credit note cost centre must belong to the same company.';
                     END IF;
                 END IF;
                 RETURN NEW;
