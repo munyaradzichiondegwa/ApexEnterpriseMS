@@ -15,6 +15,7 @@ const NEXT_STAGES: Record<string, string[]> = {
 export default function CrmPage() {
   const [leads, setLeads] = useState<any[]>([]);
   const [orders, setOrders] = useState<any[]>([]);
+  const [quotes, setQuotes] = useState<any[]>([]);
   const [customers, setCustomers] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
@@ -23,13 +24,15 @@ export default function CrmPage() {
   const [cancellationReason, setCancellationReason] = useState("");
   const [orderForm, setOrderForm] = useState({ customerId: "", orderDate: new Date().toISOString().slice(0, 10), inventoryItemId: "", quantity: 1, unitPrice: 0 });
   const [invoiceAccounts, setInvoiceAccounts] = useState({ incomeAccountId: "", vatControlAccountId: "" });
-  const [tab, setTab] = useState<"leads" | "orders">("leads");
+  const [tab, setTab] = useState<"leads" | "quotes" | "orders">("leads");
+  const [quoteForm, setQuoteForm] = useState({ customerId: "", quoteDate: new Date().toISOString().slice(0, 10), validUntil: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10), inventoryItemId: "", quantity: 1, unitPrice: 0, notes: "" });
   const [error, setError] = useState<string | null>(null);
   const [newLead, setNewLead] = useState({ name: "", email: "", phone: "", companyName: "", source: "", valueEstimate: 0 });
 
   function load() {
     api.get("/crm/leads").then((r) => setLeads(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/crm/sales-orders").then((r) => setOrders(r.data)).catch((e) => setError(extractErrorMessage(e)));
+    api.get("/crm/sales-quotes").then((r) => setQuotes(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/ar/customers").then((r) => setCustomers(r.data)).catch(() => {});
     api.get("/inventory/items").then((r) => setItems(r.data.filter((x: any) => x.isActive))).catch(() => {});
     api.get("/gl/accounts").then((r) => setAccounts(r.data.filter((x: any) => x.isActive))).catch(() => {});
@@ -56,6 +59,34 @@ export default function CrmPage() {
       });
       setOrderForm({ ...orderForm, inventoryItemId: "", quantity: 1, unitPrice: 0 });
       load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function saveQuote(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await api.post("/crm/sales-quotes", {
+        customerId: quoteForm.customerId, quoteDate: quoteForm.quoteDate,
+        validUntil: quoteForm.validUntil, notes: quoteForm.notes,
+        lines: [{ inventoryItemId: quoteForm.inventoryItemId, quantity: quoteForm.quantity, unitPrice: quoteForm.unitPrice }]
+      });
+      setQuoteForm({ ...quoteForm, inventoryItemId: "", quantity: 1, unitPrice: 0, notes: "" });
+      setError(null); load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function quoteAction(id: string, action: "submit" | "approve" | "convert" | "revise") {
+    try {
+      if (action === "revise") {
+        await api.post(`/crm/sales-quotes/${id}/revise`, {
+          validUntil: quoteForm.validUntil,
+          notes: quoteForm.notes,
+          lines: [{ inventoryItemId: quoteForm.inventoryItemId, quantity: quoteForm.quantity, unitPrice: quoteForm.unitPrice }]
+        });
+      } else {
+        await api.post(`/crm/sales-quotes/${id}/${action}`);
+      }
+      setError(null); load();
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
@@ -97,9 +128,9 @@ export default function CrmPage() {
   return (
     <AppShell>
       <h1 className="text-2xl font-bold mb-1">CRM & Sales</h1>
-      <p className="text-slate-500 mb-6">Lead pipeline, stock-reserved sales orders, fulfilment and AR invoicing.</p>
+      <p className="text-slate-500 mb-6">Lead pipeline, quotation approval, stock-reserved sales orders, fulfilment and AR invoicing.</p>
       <div className="flex gap-2 mb-6">
-        {(["leads", "orders"] as const).map((t) => (<button key={t} className={tab === t ? "btn-primary" : "btn-secondary"} onClick={() => setTab(t)}>{t === "leads" ? "Leads" : "Sales Orders"}</button>))}
+        {(["leads", "quotes", "orders"] as const).map((t) => (<button key={t} className={tab === t ? "btn-primary" : "btn-secondary"} onClick={() => setTab(t)}>{t === "leads" ? "Leads" : t === "quotes" ? "Quotations" : "Sales Orders"}</button>))}
       </div>
       {error && <div className="text-sm text-red-600 mb-4">{error}</div>}
 
@@ -128,6 +159,41 @@ export default function CrmPage() {
             <div><label className="label">Company</label><input className="input" value={newLead.companyName} onChange={(e) => setNewLead({ ...newLead, companyName: e.target.value })} /></div>
             <div><label className="label">Value Estimate</label><input className="input" type="number" value={newLead.valueEstimate} onChange={(e) => setNewLead({ ...newLead, valueEstimate: Number(e.target.value) })} /></div>
             <button className="btn-primary w-full">Add Lead</button>
+          </form>
+        </div>
+      )}
+
+      {tab === "quotes" && (
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+          <div className="xl:col-span-2 card overflow-x-auto">
+            <table className="table-base">
+              <thead><tr><th>Quote #</th><th>Date / expiry</th><th>Version</th><th>Status</th><th>Workflow</th></tr></thead>
+              <tbody>{quotes.map((q) => (
+                <tr key={q.id}>
+                  <td className="font-mono">{q.quoteNo}</td>
+                  <td>{new Date(q.quoteDate).toLocaleDateString()} / {new Date(q.validUntil).toLocaleDateString()}</td>
+                  <td>{q.currentVersion}</td><td>{q.status}</td>
+                  <td className="space-x-2">
+                    {q.status === "Draft" && <button className="btn-secondary text-xs" onClick={() => quoteAction(q.id, "submit")}>Submit</button>}
+                    {q.status === "Rejected" && <button className="btn-secondary text-xs" onClick={() => quoteAction(q.id, "revise")}>Revise using form</button>}
+                    {q.status === "PendingApproval" && <button className="btn-secondary text-xs" onClick={() => quoteAction(q.id, "approve")}>Approve</button>}
+                    {q.status === "Approved" && <button className="btn-primary text-xs" onClick={() => quoteAction(q.id, "convert")}>Convert to order</button>}
+                    {q.convertedSalesOrderId && <span className="text-xs text-green-700">Order linked</span>}
+                  </td>
+                </tr>
+              ))}</tbody>
+            </table>
+            {!quotes.length && <p className="text-sm text-slate-500 py-4">No quotations have been created.</p>}
+            <p className="text-xs text-slate-500 mt-3">Approval is separate from quote creation. The creator cannot approve or reject their own quote. Approved quotes convert to draft sales orders; stock is reserved only when the order is confirmed.</p>
+          </div>
+          <form onSubmit={saveQuote} className="card space-y-3 h-fit">
+            <h2 className="font-semibold">Create quotation</h2>
+            <div><label className="label">Customer</label><select className="input" required value={quoteForm.customerId} onChange={e=>setQuoteForm({...quoteForm,customerId:e.target.value})}><option value="">Select customer</option>{customers.filter(x=>x.isActive).map(x=><option key={x.id} value={x.id}>{x.code} — {x.name}</option>)}</select></div>
+            <div className="grid grid-cols-2 gap-2"><div><label className="label">Quote date</label><input className="input" type="date" required value={quoteForm.quoteDate} onChange={e=>setQuoteForm({...quoteForm,quoteDate:e.target.value})}/></div><div><label className="label">Valid until</label><input className="input" type="date" required value={quoteForm.validUntil} onChange={e=>setQuoteForm({...quoteForm,validUntil:e.target.value})}/></div></div>
+            <div><label className="label">Inventory item</label><select className="input" required value={quoteForm.inventoryItemId} onChange={e=>{const item=items.find(x=>x.id===e.target.value);setQuoteForm({...quoteForm,inventoryItemId:e.target.value,unitPrice:Number(item?.standardSalesPrice||0)})}}><option value="">Select item</option>{items.map(x=><option key={x.id} value={x.id}>{x.sku} — {x.name}</option>)}</select></div>
+            <div className="grid grid-cols-2 gap-2"><div><label className="label">Quantity</label><input className="input" type="number" min="0.000001" step="0.000001" required value={quoteForm.quantity} onChange={e=>setQuoteForm({...quoteForm,quantity:Number(e.target.value)})}/></div><div><label className="label">Unit price</label><input className="input" type="number" min="0" step="0.01" required value={quoteForm.unitPrice} onChange={e=>setQuoteForm({...quoteForm,unitPrice:Number(e.target.value)})}/></div></div>
+            <div><label className="label">Terms / notes</label><textarea className="input" rows={2} value={quoteForm.notes} onChange={e=>setQuoteForm({...quoteForm,notes:e.target.value})}/></div>
+            <button className="btn-primary w-full" disabled={!customers.length||!items.length}>Save draft quotation</button>
           </form>
         </div>
       )}
