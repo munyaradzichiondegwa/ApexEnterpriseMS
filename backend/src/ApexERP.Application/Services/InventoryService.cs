@@ -196,7 +196,8 @@ namespace ApexERP.Application.Services
                 {
                     CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
                     MovementDate = date, MovementType = type, Quantity = quantity, UnitCost = unitCost, Reference = reference,
-                    CostCentreId = costCentreId, ProjectId = projectId, FundCentreId = fundCentreId, GrantId = grantId
+                    CostCentreId = costCentreId, ProjectId = projectId, FundCentreId = fundCentreId, GrantId = grantId,
+                    SalesOrderId = salesOrderId, DeliveryNoteId = deliveryNoteId, DeliveryNoteLineId = deliveryNoteLineId
                 };
                 _db.InventoryMovements.Add(movement);
 
@@ -275,7 +276,7 @@ namespace ApexERP.Application.Services
             Guid? costCentreId = null, CancellationToken ct = default, Guid? projectId = null,
             Guid? fundCentreId = null, Guid? grantId = null, Guid? salesOrderId = null,
             string? lotNumber = null, string? serialNumber = null, Guid? traceBalanceId = null,
-            Guid? sourceMovementId = null)
+            Guid? sourceMovementId = null, Guid? deliveryNoteId = null, Guid? deliveryNoteLineId = null)
         {
             if (quantity <= 0m || date == default)
                 throw new InvalidOperationException("A valid issue date and positive issue quantity are required.");
@@ -299,16 +300,41 @@ namespace ApexERP.Application.Services
                         x.Id == salesOrderId.Value && x.CompanyId == companyId &&
                         (x.Status == SalesOrderStatus.Confirmed || x.Status == SalesOrderStatus.Invoiced), token)
                         ?? throw new InvalidOperationException("The linked sales order must remain confirmed or invoiced in this company.");
-                    var expectedReference = $"SO-FULFILL-{salesOrder.Id:N}-{itemId:N}";
-                    if (!string.Equals(reference, expectedReference, StringComparison.Ordinal))
-                        throw new InvalidOperationException("The sale movement reference must identify the exact sales-order and item fulfilment.");
-                    var orderedQuantity = salesOrder.Lines.Where(x => x.InventoryItemId == itemId).Sum(x => x.Quantity);
-                    var previouslyIssued = await _db.InventoryMovements.Where(x =>
-                        x.CompanyId == companyId && x.InventoryItemId == itemId &&
-                        x.MovementType == MovementType.Sale && x.Reference == expectedReference)
-                        .SumAsync(x => (decimal?)(-x.Quantity), token) ?? 0m;
-                    if (orderedQuantity <= 0m || previouslyIssued + quantity > orderedQuantity)
-                        throw new InvalidOperationException("The sale issue exceeds the remaining quantity reserved by its sales order.");
+                    if (deliveryNoteId.HasValue || deliveryNoteLineId.HasValue)
+                    {
+                        if (!deliveryNoteId.HasValue || !deliveryNoteLineId.HasValue)
+                            throw new InvalidOperationException("A delivery-note sale issue must identify both its header and exact line.");
+                        var note = await _db.DeliveryNotes.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                            x.Id == deliveryNoteId.Value && x.CompanyId == companyId &&
+                            x.SalesOrderId == salesOrder.Id && x.Status == "Draft", token)
+                            ?? throw new InvalidOperationException("The delivery note must be a draft for this sales order.");
+                        var noteLine = note.Lines.SingleOrDefault(x => x.Id == deliveryNoteLineId.Value &&
+                            x.InventoryItemId == itemId && salesOrder.Lines.Any(orderLine =>
+                                orderLine.Id == x.SalesOrderLineId && orderLine.InventoryItemId == itemId))
+                            ?? throw new InvalidOperationException("The delivery-note line must reference an exact line on this sales order.");
+                        var expectedReference = $"DN-{note.Id:N}-{noteLine.Id:N}";
+                        if (!string.Equals(reference, expectedReference, StringComparison.Ordinal))
+                            throw new InvalidOperationException("The sale movement reference must identify the exact delivery-note line.");
+                        var previouslyIssued = await _db.InventoryMovements.Where(x =>
+                            x.CompanyId == companyId && x.MovementType == MovementType.Sale &&
+                            x.DeliveryNoteLineId == noteLine.Id)
+                            .SumAsync(x => (decimal?)(-x.Quantity), token) ?? 0m;
+                        if (previouslyIssued + quantity > noteLine.Quantity)
+                            throw new InvalidOperationException("The sale issue exceeds the quantity authorised by its delivery-note line.");
+                    }
+                    else
+                    {
+                        var expectedReference = $"SO-FULFILL-{salesOrder.Id:N}-{itemId:N}";
+                        if (!string.Equals(reference, expectedReference, StringComparison.Ordinal))
+                            throw new InvalidOperationException("The sale movement reference must identify the exact sales-order and item fulfilment.");
+                        var orderedQuantity = salesOrder.Lines.Where(x => x.InventoryItemId == itemId).Sum(x => x.Quantity);
+                        var previouslyIssued = await _db.InventoryMovements.Where(x =>
+                            x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                            x.MovementType == MovementType.Sale && x.Reference == expectedReference)
+                            .SumAsync(x => (decimal?)(-x.Quantity), token) ?? 0m;
+                        if (orderedQuantity <= 0m || previouslyIssued + quantity > orderedQuantity)
+                            throw new InvalidOperationException("The sale issue exceeds the remaining quantity reserved by its sales order.");
+                    }
                 }
                 else
                 {
