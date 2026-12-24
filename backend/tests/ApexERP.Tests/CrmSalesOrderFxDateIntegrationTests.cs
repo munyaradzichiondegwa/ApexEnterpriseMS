@@ -381,7 +381,8 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
         var reservation = ((System.Collections.IEnumerable)reservationResponse.Value!)
             .Cast<object>().Single();
         Assert.Equal(0m, reservation.GetType().GetProperty("ReservedQuantity")!.GetValue(reservation));
-        Assert.Equal(1m, reservation.GetType().GetProperty("AvailableQuantity")!.GetValue(reservation));
+        // Both remaining units were dispatched or issued as an adjustment.
+        Assert.Equal(0m, reservation.GetType().GetProperty("AvailableQuantity")!.GetValue(reservation));
     }
 
     [PostgresFact]
