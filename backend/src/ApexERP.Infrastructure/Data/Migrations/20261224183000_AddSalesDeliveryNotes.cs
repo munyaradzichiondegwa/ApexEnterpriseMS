@@ -86,10 +86,46 @@ namespace ApexERP.Infrastructure.Data.Migrations
             migrationBuilder.AddForeignKey("FK_InventoryMovements_SalesOrders_SalesOrderId", "InventoryMovements", "SalesOrderId", "SalesOrders", "Id", onDelete: ReferentialAction.Restrict);
             migrationBuilder.AddForeignKey("FK_InventoryMovements_DeliveryNotes_DeliveryNoteId", "InventoryMovements", "DeliveryNoteId", "DeliveryNotes", "Id", onDelete: ReferentialAction.Restrict);
             migrationBuilder.AddForeignKey("FK_InventoryMovements_DeliveryNoteLines_DeliveryNoteLineId", "InventoryMovements", "DeliveryNoteLineId", "DeliveryNoteLines", "Id", onDelete: ReferentialAction.Restrict);
+
+            migrationBuilder.Sql(@"
+CREATE OR REPLACE FUNCTION fn_guard_posted_delivery_note() RETURNS trigger
+LANGUAGE plpgsql AS $
+BEGIN
+    IF OLD.\"Status\" = 'Posted' THEN
+        RAISE EXCEPTION 'Posted delivery notes are immutable.' USING ERRCODE = 'P0001';
+    END IF;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+END;
+$;
+CREATE TRIGGER \"TR_DeliveryNotes_PostedImmutable\"
+BEFORE UPDATE OR DELETE ON \"DeliveryNotes\"
+FOR EACH ROW EXECUTE FUNCTION fn_guard_posted_delivery_note();
+
+CREATE OR REPLACE FUNCTION fn_guard_posted_delivery_note_line() RETURNS trigger
+LANGUAGE plpgsql AS $
+DECLARE note_id uuid; note_status text;
+BEGIN
+    IF TG_OP = 'DELETE' THEN note_id := OLD.\"DeliveryNoteId\";
+    ELSE note_id := NEW.\"DeliveryNoteId\"; END IF;
+    SELECT \"Status\" INTO note_status FROM \"DeliveryNotes\" WHERE \"Id\" = note_id;
+    IF note_status = 'Posted' THEN
+        RAISE EXCEPTION 'Lines on posted delivery notes are immutable.' USING ERRCODE = 'P0001';
+    END IF;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+END;
+$;
+CREATE TRIGGER \"TR_DeliveryNoteLines_PostedImmutable\"
+BEFORE INSERT OR UPDATE OR DELETE ON \"DeliveryNoteLines\"
+FOR EACH ROW EXECUTE FUNCTION fn_guard_posted_delivery_note_line();
+");
+
         }
 
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.Sql(@"DROP TRIGGER IF EXISTS \"TR_DeliveryNoteLines_PostedImmutable\" ON \"DeliveryNoteLines\"; DROP TRIGGER IF EXISTS \"TR_DeliveryNotes_PostedImmutable\" ON \"DeliveryNotes\"; DROP FUNCTION IF EXISTS fn_guard_posted_delivery_note_line(); DROP FUNCTION IF EXISTS fn_guard_posted_delivery_note();");
             migrationBuilder.DropForeignKey("FK_InventoryMovements_DeliveryNoteLines_DeliveryNoteLineId", "InventoryMovements");
             migrationBuilder.DropForeignKey("FK_InventoryMovements_DeliveryNotes_DeliveryNoteId", "InventoryMovements");
             migrationBuilder.DropForeignKey("FK_InventoryMovements_SalesOrders_SalesOrderId", "InventoryMovements");
