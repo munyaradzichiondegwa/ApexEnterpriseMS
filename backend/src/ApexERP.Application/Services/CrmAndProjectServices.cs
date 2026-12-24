@@ -141,7 +141,8 @@ namespace ApexERP.Application.Services
                 var lineRequests = order.Lines.Select(l =>
                 {
                     var item = items.First(i => i.Id == l.InventoryItemId);
-                    return new ArInvoiceLineRequest(item.Name, l.Quantity, l.UnitPrice, null, item.SalesAccountId ?? incomeAccountId);
+                    return new ArInvoiceLineRequest(item.Name, l.Quantity, l.UnitPrice, null,
+                        item.SalesAccountId ?? incomeAccountId, SalesOrderLineId: l.Id);
                 });
 
                 var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, token)
