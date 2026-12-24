@@ -722,6 +722,8 @@ namespace ApexERP.Tests
                 var svc = new ReceivablesControlService(ctx, Gl(ctx), Gov(ctx), new AuditService(ctx));
                 var credit = await svc.CreateCreditNoteAsync(company, invoiceId, 40m, "Return", revenue, asset, null, Preparer);
                 await svc.ApproveCreditNoteAsync(company, credit.Id, Approver);
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    svc.ApproveCreditNoteAsync(company, credit.Id, Approver));
                 creditId = credit.Id;
             }
             await using (var ctx = db.NewContext(company))
