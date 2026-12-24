@@ -299,7 +299,7 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.ParentAssetId, x.Status });
 
             modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.CreditNoteNo }).IsUnique();
-            modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.SupplierReturnId, x.ApInvoiceId }).IsUnique();
+            modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.SupplierReturnId, x.ApInvoiceId });
             modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.SupplierId, x.Status, x.CreditNoteDate });
             modelBuilder.Entity<ApSupplierCreditNote>().Property(x => x.Currency).HasMaxLength(3);
             modelBuilder.Entity<ApSupplierCreditNote>().HasOne<Supplier>().WithMany()
@@ -326,7 +326,7 @@ namespace ApexERP.Infrastructure.Data
                     "\"Subtotal\" >= 0 AND \"VatAmount\" >= 0 AND \"WhtAmount\" >= 0 AND \"Total\" = \"Subtotal\" + \"VatAmount\" AND \"SupplierCreditAmount\" = \"Total\" - \"WhtAmount\" AND \"CreditBalance\" >= 0 AND \"CreditBalance\" <= \"SupplierCreditAmount\"");
                 t.HasCheckConstraint("CK_ApSupplierCreditNotes_Wht", "\"WhtAmount\" <= \"Total\"");
             });
-            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasIndex(x => new { x.CompanyId, x.SupplierReturnLineId }).IsUnique();
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasIndex(x => new { x.CompanyId, x.SupplierReturnLineId });
             modelBuilder.Entity<ApSupplierCreditNoteLine>().HasIndex(x => new { x.CompanyId, x.ApSupplierCreditNoteId, x.ApInvoiceLineId });
             modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<ApSupplierCreditNote>().WithMany(x => x.Lines)
                 .HasForeignKey(x => x.ApSupplierCreditNoteId).OnDelete(DeleteBehavior.Restrict);
