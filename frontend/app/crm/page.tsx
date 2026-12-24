@@ -17,6 +17,7 @@ export default function CrmPage() {
   const [orders, setOrders] = useState<any[]>([]);
   const [quotes, setQuotes] = useState<any[]>([]);
   const [customers, setCustomers] = useState<any[]>([]);
+  const [invoices, setInvoices] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
   const [warehouses, setWarehouses] = useState<any[]>([]);
@@ -31,6 +32,12 @@ export default function CrmPage() {
   const [returnReason, setReturnReason] = useState("");
   const [inspectionReturnId, setInspectionReturnId] = useState("");
   const [inspectionDrafts, setInspectionDrafts] = useState<Record<string, { quantityAccepted: number; quantityRejected: number; disposition: string; notes: string }>>({});
+  const [creditReturnId, setCreditReturnId] = useState("");
+  const [creditArControlAccountId, setCreditArControlAccountId] = useState("");
+  const [creditVatOutputAccountId, setCreditVatOutputAccountId] = useState("");
+  const [creditReason, setCreditReason] = useState("");
+  const [creditQuantities, setCreditQuantities] = useState<Record<string, number>>({});
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [traceDispatch, setTraceDispatch] = useState<{ noteId: string; lines: any[] } | null>(null);
   const [traceSelections, setTraceSelections] = useState<Record<string, Array<{ traceBalanceId: string; quantity: number }>>>({});
   const [deliveryQuantities, setDeliveryQuantities] = useState<Record<string, number>>({});
@@ -53,6 +60,7 @@ export default function CrmPage() {
     api.get("/crm/sales-quotes").then((r) => setQuotes(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/crm/customer-returns").then((r) => setReturns(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/ar/customers").then((r) => setCustomers(r.data)).catch(() => {});
+    api.get("/ar/invoices").then((r) => setInvoices(r.data)).catch(() => {});
     api.get("/inventory/items").then((r) => setItems(r.data.filter((x: any) => x.isActive))).catch(() => {});
     api.get("/gl/accounts").then((r) => setAccounts(r.data.filter((x: any) => x.isActive))).catch(() => {});
     api.get("/inventory/warehouses").then((r) => setWarehouses(r.data.filter((x: any) => x.isActive))).catch(() => {});
@@ -344,6 +352,49 @@ export default function CrmPage() {
     catch (err) { setError(extractErrorMessage(err)); }
   }
 
+  function openReturnCreditNote(returnRecord: any) {
+    const customer = customers.find(x => x.id === returnRecord.customerId);
+    const order = orders.find(x => x.id === returnRecord.salesOrderId);
+    const invoice = invoices.find(x => x.id === order?.arInvoiceId);
+    setCreditReturnId(returnRecord.id);
+    setCreditArControlAccountId(customer?.arAccountId ?? "");
+    setCreditVatOutputAccountId(invoice?.vatOutputAccountId ?? "");
+    setCreditReason(`Credit for customer return ${returnRecord.returnNumber}`);
+    setCreditQuantities(Object.fromEntries((returnRecord.lines ?? [])
+      .filter((line: any) => line.arInvoiceLineId && Number(line.quantityAccepted) > 0)
+      .map((line: any) => [line.id, Number(line.quantityAccepted)])));
+  }
+
+  async function createReturnCreditNote(returnRecord: any) {
+    const lines = (returnRecord.lines ?? []).map((line: any) => ({
+      customerReturnLineId: line.id,
+      quantity: Number(creditQuantities[line.id] ?? 0)
+    })).filter((line: any) => line.quantity > 0);
+    if (!creditArControlAccountId || !creditReason.trim() || !lines.length) {
+      setError("Select an AR control account, enter a reason and specify at least one accepted return quantity to credit.");
+      return;
+    }
+    if (lines.some((line: any) => {
+      const source = returnRecord.lines.find((x: any) => x.id === line.customerReturnLineId);
+      return !source?.arInvoiceLineId || line.quantity > Number(source.quantityAccepted);
+    })) {
+      setError("Credit quantities must be linked to the original invoice line and cannot exceed inspected accepted quantities.");
+      return;
+    }
+    try {
+      const response = await api.post("/ar/credit-notes/from-customer-return", {
+        customerReturnId: returnRecord.id,
+        lines,
+        arControlAccountId: creditArControlAccountId,
+        vatOutputAccountId: creditVatOutputAccountId || null,
+        reason: creditReason.trim()
+      });
+      setSuccessMessage(`Draft credit note ${response.data.creditNote.creditNoteNo} created with ${response.data.lines.length} source-linked lines. Approval and posting remain in Accounts Receivable.`);
+      setCreditReturnId("");
+      setError(null);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
   function openReturnInspection(returnRecord: any) {
     setInspectionReturnId(returnRecord.id);
     setInspectionDrafts(Object.fromEntries((returnRecord.lines ?? []).map((line: any) => {
@@ -380,6 +431,7 @@ export default function CrmPage() {
         {(["leads", "quotes", "orders", "returns"] as const).map((t) => (<button key={t} className={tab === t ? "btn-primary" : "btn-secondary"} onClick={() => setTab(t)}>{t === "leads" ? "Leads" : t === "quotes" ? "Quotations" : t === "orders" ? "Sales Orders" : "Customer Returns"}</button>))}
       </div>
       {error && <div className="text-sm text-red-600 mb-4">{error}</div>}
+      {successMessage && <div className="text-sm text-green-700 mb-4">{successMessage}</div>}
 
       {tab === "leads" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -656,6 +708,8 @@ export default function CrmPage() {
                   <div className="flex flex-wrap gap-2">
                     {record.status === "Draft" && <><button type="button" className="btn-secondary text-xs" onClick={() => receiveCustomerReturn(record.id)}>Receive goods</button><button type="button" className="btn-secondary text-xs" onClick={() => cancelCustomerReturn(record.id)}>Cancel</button></>}
                     {record.status === "Received" && <button type="button" className="btn-primary text-xs" onClick={() => openReturnInspection(record)}>Inspect</button>}
+                    {(record.status === "Inspected" || record.status === "Posted") && record.lines?.some((line: any) => line.arInvoiceLineId && Number(line.quantityAccepted) > 0) &&
+                      <button type="button" className="btn-secondary text-xs" onClick={() => openReturnCreditNote(record)}>Prepare AR credit</button>}
                     {record.status === "Inspected" && <button type="button" className="btn-primary text-xs" onClick={() => postCustomerReturnInventory(record.id)}>Post accepted stock</button>}
                   </div>
                 </div>
@@ -667,6 +721,35 @@ export default function CrmPage() {
                     </div>
                   ))}
                 </div>
+                {creditReturnId === record.id && (record.status === "Inspected" || record.status === "Posted") && (
+                  <div className="border-t pt-3 space-y-3">
+                    <h3 className="text-sm font-semibold">Source-linked AR credit note</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      <div><label className="label">AR control account</label><select className="input" value={creditArControlAccountId} onChange={e => setCreditArControlAccountId(e.target.value)}>
+                        <option value="">Select AR control account</option>{accounts.filter((a: any) => a.type === "Asset").map((a: any) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
+                      </select></div>
+                      <div><label className="label">VAT output account</label><select className="input" value={creditVatOutputAccountId} onChange={e => setCreditVatOutputAccountId(e.target.value)}>
+                        <option value="">Use no VAT account / invoice mapping</option>{accounts.filter((a: any) => a.type === "Liability").map((a: any) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
+                      </select></div>
+                    </div>
+                    <div><label className="label">Credit note reason</label><input className="input" maxLength={1000} value={creditReason} onChange={e => setCreditReason(e.target.value)} /></div>
+                    {(record.lines ?? []).filter((line: any) => line.arInvoiceLineId && Number(line.quantityAccepted) > 0).map((line: any) => (
+                      <div key={line.id} className="grid grid-cols-1 md:grid-cols-[1fr_140px] gap-2 items-center">
+                        <span className="text-xs">Accepted {Number(line.quantityAccepted).toFixed(3)} · invoice line {line.arInvoiceLineId.slice(0, 8)}</span>
+                        <input className="input" type="number" min="0" max={line.quantityAccepted} step="0.000001"
+                          aria-label={`Credit quantity for return line ${line.id}`}
+                          value={creditQuantities[line.id] ?? 0}
+                          onChange={e => setCreditQuantities(current => ({ ...current, [line.id]: Number(e.target.value) }))} />
+                      </div>
+                    ))}
+                    {record.lines?.some((line: any) => Number(line.quantityAccepted) > 0 && !line.arInvoiceLineId) &&
+                      <p className="text-xs text-amber-700">Some accepted quantities have no original invoice-line link and cannot be credited until reconciled.</p>}
+                    <div className="flex gap-2">
+                      <button type="button" className="btn-primary text-xs" onClick={() => createReturnCreditNote(record)}>Create draft credit note</button>
+                      <button type="button" className="btn-secondary text-xs" onClick={() => setCreditReturnId("")}>Close</button>
+                    </div>
+                  </div>
+                )}
                 {inspectionReturnId === record.id && record.status === "Received" && (
                   <div className="border-t pt-3 space-y-3">
                     <h3 className="text-sm font-semibold">Inspection decisions</h3>
