@@ -1403,6 +1403,10 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<decimal>("CreditBalance").HasColumnType("numeric(20,6)");
                     b.Property<Guid>("ApControlAccountId").HasColumnType("uuid");
                     b.Property<Guid?>("WhtPayableAccountId").HasColumnType("uuid");
+                    b.Property<Guid?>("SourceWhtTaxComponentId").HasColumnType("uuid");
+                    b.Property<Guid?>("FundCentreId").HasColumnType("uuid");
+                    b.Property<Guid?>("GrantId").HasColumnType("uuid");
+                    b.Property<Guid?>("ProjectId").HasColumnType("uuid");
                     b.Property<Guid?>("JournalEntryId").HasColumnType("uuid");
                     b.Property<Guid?>("ReversalJournalEntryId").HasColumnType("uuid");
                     b.Property<DateTime?>("ReversedAtUtc").HasColumnType("timestamp with time zone");
@@ -1419,6 +1423,10 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.HasIndex("SupplierId");
                     b.HasIndex("SupplierReturnId");
                     b.HasIndex("WhtPayableAccountId");
+                    b.HasIndex("SourceWhtTaxComponentId");
+                    b.HasIndex("FundCentreId");
+                    b.HasIndex("GrantId");
+                    b.HasIndex("ProjectId");
                     b.HasIndex("CompanyId", "CreditNoteNo").IsUnique();
                     b.HasIndex("CompanyId", "SupplierReturnId", "ApInvoiceId").IsUnique();
                     b.HasIndex("CompanyId", "SupplierId", "Status", "CreditNoteDate");
@@ -1448,6 +1456,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid?>("PriceVarianceAccountId").HasColumnType("uuid");
                     b.Property<Guid?>("VatInputAccountId").HasColumnType("uuid");
                     b.Property<Guid?>("TaxCodeId").HasColumnType("uuid");
+                    b.Property<Guid?>("CostCentreId").HasColumnType("uuid");
                     b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
                     b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
@@ -1457,6 +1466,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.HasIndex("ApSupplierCreditNoteId");
                     b.HasIndex("SourceVatTaxComponentId");
                     b.HasIndex("SupplierReturnLineId");
+                    b.HasIndex("CostCentreId");
                     b.HasIndex("CompanyId", "SupplierReturnLineId").IsUnique();
                     b.HasIndex("CompanyId", "ApSupplierCreditNoteId", "ApInvoiceLineId");
                     b.ToTable("ApSupplierCreditNoteLines", t =>
@@ -5435,6 +5445,14 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasForeignKey("ApControlAccountId").OnDelete(DeleteBehavior.Restrict).IsRequired();
                     b.HasOne("ApexERP.Domain.Entities.GlAccount", null).WithMany()
                         .HasForeignKey("WhtPayableAccountId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.InvoiceTaxComponent", null).WithMany()
+                        .HasForeignKey("SourceWhtTaxComponentId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.FundCentre", null).WithMany()
+                        .HasForeignKey("FundCentreId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.Grant", null).WithMany()
+                        .HasForeignKey("GrantId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.Project", null).WithMany()
+                        .HasForeignKey("ProjectId").OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.ApSupplierCreditNoteLine", b =>
@@ -5448,6 +5466,8 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasForeignKey("ApInvoiceLineId").OnDelete(DeleteBehavior.Restrict).IsRequired();
                     b.HasOne("ApexERP.Domain.Entities.InvoiceTaxComponent", null).WithMany()
                         .HasForeignKey("SourceVatTaxComponentId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.CostCentre", null).WithMany()
+                        .HasForeignKey("CostCentreId").OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.ApSupplierCreditApplication", b =>
