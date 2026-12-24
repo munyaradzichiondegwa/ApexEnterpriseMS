@@ -1461,7 +1461,6 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.HasIndex("CompanyId", "ApSupplierCreditNoteId", "ApInvoiceLineId");
                     b.ToTable("ApSupplierCreditNoteLines", t =>
                         t.HasCheckConstraint("CK_ApSupplierCreditNoteLines_Amounts", "\"Quantity\" > 0 AND \"Subtotal\" >= 0 AND \"VatAmount\" >= 0 AND \"WhtAmount\" >= 0 AND \"GrniAmount\" >= 0"));
-                    b.Navigation("ApSupplierCreditNote");
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.ApSupplierCreditApplication", b =>
