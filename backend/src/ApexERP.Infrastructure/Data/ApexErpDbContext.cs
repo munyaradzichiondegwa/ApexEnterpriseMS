@@ -124,6 +124,7 @@ namespace ApexERP.Infrastructure.Data
 
         // CRM & Sales
         public DbSet<CrmLead> CrmLeads => Set<CrmLead>();
+        public DbSet<SalesQuote> SalesQuotes => Set<SalesQuote>();
         public DbSet<SalesOrder> SalesOrders => Set<SalesOrder>();
         public DbSet<SalesOrderLine> SalesOrderLines => Set<SalesOrderLine>();
 
@@ -981,6 +982,16 @@ namespace ApexERP.Infrastructure.Data
                 .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("FK_PurchaseOrders_Projects_ProjectId");
 
+            modelBuilder.Entity<SalesQuote>().Property(x => x.VersionsJson).HasColumnType("jsonb");
+            modelBuilder.Entity<SalesQuote>().Property(x => x.QuoteNo).HasMaxLength(40);
+            modelBuilder.Entity<SalesQuote>().Property(x => x.Status).HasMaxLength(24);
+            modelBuilder.Entity<SalesQuote>().HasIndex(x => new { x.CompanyId, x.QuoteNo }).IsUnique();
+            modelBuilder.Entity<SalesQuote>().HasIndex(x => new { x.CompanyId, x.CustomerId, x.Status });
+            modelBuilder.Entity<SalesQuote>().HasOne<Customer>().WithMany()
+                .HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<SalesQuote>().HasOne<SalesOrder>().WithMany()
+                .HasForeignKey(x => x.ConvertedSalesOrderId).OnDelete(DeleteBehavior.Restrict);
+
             modelBuilder.Entity<SalesOrder>()
                 .HasMany(o => o.Lines)
                 .WithOne()
@@ -1071,6 +1082,7 @@ namespace ApexERP.Infrastructure.Data
             ApplyTenantFilter<PurchaseOrder>(modelBuilder);
             ApplyTenantFilter<GoodsReceipt>(modelBuilder);
             ApplyTenantFilter<CrmLead>(modelBuilder);
+            ApplyTenantFilter<SalesQuote>(modelBuilder);
             ApplyTenantFilter<SalesOrder>(modelBuilder);
             ApplyTenantFilter<BomHeader>(modelBuilder);
             ApplyTenantFilter<WorkOrder>(modelBuilder);
