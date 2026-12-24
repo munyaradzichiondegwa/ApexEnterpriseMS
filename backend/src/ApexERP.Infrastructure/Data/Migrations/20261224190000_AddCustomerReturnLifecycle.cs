@@ -191,7 +191,7 @@ DECLARE
     v_order_invoice uuid; v_requires_trace boolean; v_source_company uuid; v_source_line uuid;
     v_source_item uuid; v_source_type integer; v_source_qty numeric; v_source_warehouse uuid;
     v_source_reference text; v_source_cost numeric; v_returned_source numeric;
-    v_sales_order_line uuid; v_order_qty numeric; v_returned_order numeric;
+    v_sales_order_line uuid; v_order_qty numeric; v_returned_order numeric; v_parent_order uuid; v_line_order uuid; v_line_item uuid; v_order_delivered numeric;
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(NEW."DeliveryNoteLineId"::text, 0));
     PERFORM pg_advisory_xact_lock(hashtextextended(NEW."SourceInventoryMovementId"::text, 1));
@@ -199,7 +199,7 @@ BEGIN
       FROM "DeliveryNoteLines" l JOIN "DeliveryNotes" n ON n."Id"=l."DeliveryNoteId"
      WHERE l."Id"=NEW."DeliveryNoteLineId" AND l."CompanyId"=NEW."CompanyId"
        AND n."CompanyId"=NEW."CompanyId" AND n."Status"='Posted';
-    SELECT "DeliveryNoteId" INTO v_parent_note FROM "CustomerReturns"
+    SELECT "DeliveryNoteId","SalesOrderId" INTO v_parent_note,v_parent_order FROM "CustomerReturns"
      WHERE "Id"=NEW."CustomerReturnId" AND "CompanyId"=NEW."CompanyId";
     IF NOT FOUND OR v_note_id IS DISTINCT FROM v_parent_note OR v_item_id IS DISTINCT FROM NEW."InventoryItemId" THEN
         RAISE EXCEPTION 'Return line must reference the exact item and line from its posted delivery note.';
@@ -251,7 +251,19 @@ BEGIN
         RAISE EXCEPTION 'Cumulative customer returns cannot exceed the original dispatched delivery quantity.';
     END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended(v_sales_order_line::text, 3));
-    SELECT "Quantity" INTO v_order_qty FROM "SalesOrderLines" WHERE "Id"=v_sales_order_line;
+    SELECT "SalesOrderId","InventoryItemId","Quantity" INTO v_line_order,v_line_item,v_order_qty
+      FROM "SalesOrderLines" WHERE "Id"=v_sales_order_line;
+    IF v_line_order IS DISTINCT FROM v_parent_order OR v_line_item IS DISTINCT FROM NEW."InventoryItemId"
+       OR v_order_qty IS NULL OR v_delivery_qty>v_order_qty THEN
+        RAISE EXCEPTION 'Delivery line must match an item and quantity on the return sales order.';
+    END IF;
+    SELECT COALESCE(SUM(dl."Quantity"),0) INTO v_order_delivered
+      FROM "DeliveryNoteLines" dl JOIN "DeliveryNotes" dn ON dn."Id"=dl."DeliveryNoteId"
+     WHERE dl."SalesOrderLineId"=v_sales_order_line AND dl."CompanyId"=NEW."CompanyId"
+       AND dn."CompanyId"=NEW."CompanyId" AND dn."Status"='Posted';
+    IF v_order_delivered>v_order_qty THEN
+        RAISE EXCEPTION 'Cumulative posted deliveries exceed the original sales-order line quantity.';
+    END IF;
     SELECT COALESCE(SUM(x."QuantityReturned"),0) INTO v_returned_order
       FROM "CustomerReturnLines" x
       JOIN "DeliveryNoteLines" dl ON dl."Id"=x."DeliveryNoteLineId"
