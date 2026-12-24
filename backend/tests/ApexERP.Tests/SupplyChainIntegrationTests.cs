@@ -104,7 +104,6 @@ public sealed class SupplyChainIntegrationTests
     public async Task Project_tagged_purchase_order_and_goods_receipt_preserve_project_on_inventory_journals()
     {
         await using var db = await TestDb.CreateAsync();
-        static DateTime UtcDate(int day) => new(2026, 12, day, 0, 0, 0, DateTimeKind.Utc);
         var companyId = Guid.NewGuid();
         var seeded = await SeedCompanyAsync(db, companyId);
         var roleId = Guid.NewGuid();
@@ -1490,6 +1489,7 @@ public sealed class SupplyChainIntegrationTests
     [PostgresFact]
     public async Task Supplier_return_creates_tax_source_linked_credit_applies_reverses_and_reissues_with_historical_ageing()
     {
+        static DateTime UtcDate(int day) => new(2026, 12, day, 0, 0, 0, DateTimeKind.Utc);
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
         var seeded = await SeedCompanyAsync(db, companyId);
