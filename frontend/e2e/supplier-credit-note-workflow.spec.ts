@@ -22,7 +22,7 @@ test("supplier return workspace creates, posts, applies and reverses AP supplier
   let notes: any[] = [];
   let applications: any[] = [];
   let invoiceOutstanding = 25;
-  let returnNumber = "SR-2026-00001";
+  const returnNumber = "SR-2026-00001";
   const supplierReturn = {
     id: returnId, returnNumber, goodsReceiptId: "bc000000-0000-4000-8000-000000000010",
     purchaseOrderId: "bc000000-0000-4000-8000-000000000011",
@@ -113,7 +113,7 @@ test("supplier return workspace creates, posts, applies and reverses AP supplier
   await page.getByRole("button", { name: "Create AP credit note" }).click();
   await expect(page.getByText("SCN-2026-00001")).toBeVisible();
   await page.getByRole("button", { name: "Post", exact: true }).click();
-  await expect(page.getByText("Posted", { exact: true })).toBeVisible();
+  await expect(page.locator("tr").filter({ hasText: "SCN-2026-00001" }).getByText("Posted", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Applications" }).click();
   await page.getByLabel("Target invoice").selectOption(invoiceId);
