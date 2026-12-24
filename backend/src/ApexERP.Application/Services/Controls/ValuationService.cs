@@ -449,7 +449,7 @@ namespace ApexERP.Application.Services
                     select (Guid?)o.ArInvoiceId).FirstOrDefaultAsync(token)
                     ?? throw new InvalidOperationException("The customer return must be linked to an invoiced sales order.");
                 await Db.AcquireTransactionLockAsync($"sales-return:{companyId:N}:{customerReturnId:N}", token);
-                await Db.AcquireTransactionLockAsync($"ar-settlement:{companyId:N}:{invoiceId.Value:N}", token);
+                await Db.AcquireTransactionLockAsync($"ar-settlement:{companyId:N}:{invoiceId:N}", token);
 
                 var customerReturn = await Db.CustomerReturns.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.Id == customerReturnId && x.CompanyId == companyId, token)
@@ -460,7 +460,7 @@ namespace ApexERP.Application.Services
                 if (order.ArInvoiceId != invoiceId)
                     throw new InvalidOperationException("The original sales invoice link changed; refresh the return before creating a credit note.");
                 var invoice = await Db.ArInvoices.Include(x => x.Lines).FirstOrDefaultAsync(x =>
-                    x.Id == invoiceId.Value && x.CompanyId == companyId && x.CustomerId == customerReturn.CustomerId, token)
+                    x.Id == invoiceId && x.CompanyId == companyId && x.CustomerId == customerReturn.CustomerId, token)
                     ?? throw new InvalidOperationException("The original customer invoice was not found.");
                 if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial))
                     throw new InvalidOperationException("Only an open posted invoice can be credited.");
@@ -473,7 +473,7 @@ namespace ApexERP.Application.Services
                 var pendingCredits = await (from line in Db.ArCreditNoteLines
                     join note in Db.ArCreditNotes on line.ArCreditNoteId equals note.Id
                     where line.CompanyId == companyId && note.CompanyId == companyId &&
-                        note.ArInvoiceId == invoiceId.Value && note.Status != "Cancelled" && note.Status != "Rejected"
+                        note.ArInvoiceId == invoiceId && note.Status != "Cancelled" && note.Status != "Rejected"
                     group line by line.CustomerReturnLineId into grouped
                     select new { ReturnLineId = grouped.Key, Quantity = grouped.Sum(x => x.Quantity) })
                     .ToDictionaryAsync(x => x.ReturnLineId, x => x.Quantity, token);
