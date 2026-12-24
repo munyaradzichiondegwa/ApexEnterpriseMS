@@ -58,8 +58,8 @@ public sealed class CustomerReturnService
                 header.CompanyId == companyId && header.Status != "Cancelled"
             select new { line.DeliveryNoteLineId, line.SourceInventoryMovementId, line.QuantityReturned }).ToListAsync(ct);
         var movements = await _db.InventoryMovements.Where(x => x.CompanyId == companyId &&
-            x.DeliveryNoteId == deliveryNoteId && x.DeliveryNoteLineId.HasValue &&
-            lineIds.Contains(x.DeliveryNoteLineId.Value) && x.MovementType == MovementType.Sale && x.Quantity < 0m)
+            x.DeliveryNoteLineId.HasValue && lineIds.Contains(x.DeliveryNoteLineId.Value) &&
+            x.MovementType == MovementType.Sale && x.Quantity < 0m)
             .OrderBy(x => x.MovementDate).ThenBy(x => x.Id).ToListAsync(ct);
         var traceIds = movements.Select(x =>
         {
