@@ -706,7 +706,8 @@ namespace ApexERP.API.Controllers
                         nameof(DeliveryNote), current.Id, new { status = "Draft" },
                         new { status = current.Status, current.SalesOrderId, current.DispatchDate,
                             current.WarehouseId, current.RecipientName, current.SignedBy,
-                            current.SignedAt, current.EvidenceReference, orderStatus = order.Status,\n                            traceSelections = traceSelections.Select(x => new { x.DeliveryNoteLineId, x.TraceBalanceId }) });
+                            current.SignedAt, current.EvidenceReference, orderStatus = order.Status,
+                            traceSelections = traceSelections.Select(x => new { x.DeliveryNoteLineId, x.TraceBalanceId }) });
                     await _db.SaveChangesAsync(token);
                     return current;
                 }, ct);
