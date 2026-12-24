@@ -52,11 +52,16 @@ public sealed class AddSalesQuoteLifecycle : Migration
         migrationBuilder.CreateIndex("IX_SalesQuotes_ConvertedSalesOrderId", "SalesQuotes", "ConvertedSalesOrderId");
 
         migrationBuilder.Sql("""
-            ALTER TABLE "SalesQuotes" ENABLE ROW LEVEL SECURITY;
-            ALTER TABLE "SalesQuotes" FORCE ROW LEVEL SECURITY;
-            CREATE POLICY apex_tenant_isolation ON "SalesQuotes"
-                USING (public.apex_rls_bypass_allowed() OR public.apex_rls_allowed("CompanyId"))
-                WITH CHECK (public.apex_rls_allowed("CompanyId"));
+            DO $apex$
+            BEGIN
+                IF to_regprocedure('public.apex_rls_allowed(uuid)') IS NOT NULL THEN
+                    ALTER TABLE "SalesQuotes" ENABLE ROW LEVEL SECURITY;
+                    ALTER TABLE "SalesQuotes" FORCE ROW LEVEL SECURITY;
+                    CREATE POLICY apex_tenant_isolation ON "SalesQuotes"
+                        USING (public.apex_rls_bypass_allowed() OR public.apex_rls_allowed("CompanyId"))
+                        WITH CHECK (public.apex_rls_allowed("CompanyId"));
+                END IF;
+            END $apex$;
 
             CREATE OR REPLACE FUNCTION fn_guard_sales_quote_company()
             RETURNS trigger LANGUAGE plpgsql AS $function$
