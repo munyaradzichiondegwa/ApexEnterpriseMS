@@ -14,7 +14,7 @@ public sealed record CustomerReturnSourceMovementCandidate(Guid Id, decimal Quan
     bool LedgerEvidenceAvailable);
 public sealed record CustomerReturnDeliveryLineCandidate(Guid DeliveryNoteLineId, Guid SalesOrderLineId, Guid InventoryItemId,
     string Sku, string ItemName, decimal QuantityDispatched, decimal QuantityPreviouslyReturned, decimal QuantityRemaining,
-    Guid? ArInvoiceLineId, bool FinancialCreditAvailable, bool RequiresTraceability,
+    Guid? ArInvoiceLineId, bool InvoiceExists, bool FinancialCreditAvailable, bool RequiresTraceability,
     IReadOnlyList<CustomerReturnSourceMovementCandidate> SourceMovements);
 public sealed record CustomerReturnCandidates(Guid DeliveryNoteId, Guid SalesOrderId, string DeliveryStatus,
     IReadOnlyList<CustomerReturnDeliveryLineCandidate> Lines);
@@ -111,7 +111,7 @@ public sealed class CustomerReturnService
             return new CustomerReturnDeliveryLineCandidate(
                 line.Id, line.SalesOrderLineId, line.InventoryItemId, item.Sku, item.Name,
                 line.Quantity, linePrior, Math.Max(0m, line.Quantity - linePrior),
-                invoiceLine?.Id, order.ArInvoiceId.HasValue && invoiceLine != null,
+                invoiceLine?.Id, order.ArInvoiceId.HasValue, order.ArInvoiceId.HasValue && invoiceLine != null,
                 item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking,
                 sourceCandidates);
         }).ToList();
