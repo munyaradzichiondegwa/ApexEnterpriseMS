@@ -313,8 +313,9 @@ namespace ApexERP.Application.Services
             Guid companyId, Guid creditNoteId, Guid targetInvoiceId, decimal amount, DateTime applicationDate,
             Guid appliedBy, CancellationToken ct = default)
         {
-            if (amount <= 0m || applicationDate == default || appliedBy == Guid.Empty)
-                throw new InvalidOperationException("A positive amount, application date and authenticated actor are required.");
+            if (amount <= 0m || applicationDate == default || appliedBy == Guid.Empty ||
+                applicationDate.Date > DateTime.UtcNow.Date)
+                throw new InvalidOperationException("A positive amount, non-future application date and authenticated actor are required.");
             return _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" + creditNoteId.ToString("N"), token);
@@ -350,8 +351,9 @@ namespace ApexERP.Application.Services
             Guid companyId, Guid applicationId, DateTime reversalDate, Guid reversedBy, string reason,
             CancellationToken ct = default)
         {
-            if (reversalDate == default || reversedBy == Guid.Empty || string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 1000)
-                throw new InvalidOperationException("A reversal date, authenticated actor and reason are required.");
+            if (reversalDate == default || reversalDate.Date > DateTime.UtcNow.Date || reversedBy == Guid.Empty ||
+                string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 1000)
+                throw new InvalidOperationException("A non-future reversal date, authenticated actor and reason are required.");
             return _db.InTransactionAsync(async token =>
             {
                 var application = await _db.ApSupplierCreditApplications.FirstOrDefaultAsync(x =>
@@ -390,8 +392,9 @@ namespace ApexERP.Application.Services
             Guid companyId, Guid creditNoteId, DateTime reversalDate, Guid reversedBy, string reason,
             CancellationToken ct = default)
         {
-            if (reversalDate == default || reversedBy == Guid.Empty || string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 1000)
-                throw new InvalidOperationException("A reversal date, authenticated actor and reason are required.");
+            if (reversalDate == default || reversalDate.Date > DateTime.UtcNow.Date || reversedBy == Guid.Empty ||
+                string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 1000)
+                throw new InvalidOperationException("A non-future reversal date, authenticated actor and reason are required.");
             return _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" + creditNoteId.ToString("N"), token);
