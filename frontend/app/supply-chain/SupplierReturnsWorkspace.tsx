@@ -18,6 +18,7 @@ export default function SupplierReturnsWorkspace() {
   const [items, setItems] = useState<Item[]>([]);
   const [returns, setReturns] = useState<SupplierReturn[]>([]);
   const [creditNotes, setCreditNotes] = useState<SupplierCreditNote[]>([]);
+  const [creditError, setCreditError] = useState<string | null>(null);
   const [apInvoices, setApInvoices] = useState<ApInvoice[]>([]);
   const [creditNoteDate, setCreditNoteDate] = useState(today());
   const [creditTargetInvoices, setCreditTargetInvoices] = useState<Record<string, string>>({});
@@ -35,15 +36,19 @@ export default function SupplierReturnsWorkspace() {
   const [message, setMessage] = useState<string | null>(null);
 
   async function load() {
-    const [r, i, s, notes, invoices] = await Promise.all([
+    const [r, i, s] = await Promise.all([
       api.get("/supply-chain/goods-receipts"),
       api.get("/inventory/items"),
-      api.get("/supply-chain/supplier-returns"),
+      api.get("/supply-chain/supplier-returns")
+    ]);
+    const [notes, invoices] = await Promise.allSettled([
       api.get("/ap/supplier-credit-notes"),
       api.get("/ap/invoices")
     ]);
     setReceipts(r.data); setItems(i.data); setReturns(s.data);
-    setCreditNotes(notes.data); setApInvoices(invoices.data);
+    if (notes.status === "fulfilled") { setCreditNotes(notes.value.data); setCreditError(null); }
+    else { setCreditNotes([]); setCreditError(extractErrorMessage(notes.reason)); }
+    if (invoices.status === "fulfilled") setApInvoices(invoices.value.data);
     setReceiptId(v => v || r.data[0]?.id || "");
   }
   useEffect(() => { void load().catch(e => setError(extractErrorMessage(e))); }, []);
@@ -156,6 +161,7 @@ export default function SupplierReturnsWorkspace() {
       </form>
     </div>
     <section className="card space-y-3 overflow-x-auto">
+      {creditError && <p role="alert" className="text-xs text-amber-700">Supplier-credit register is unavailable with the current permissions: {creditError}</p>}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div><h2 className="font-semibold">Supplier credit notes and applications</h2><p className="text-xs text-slate-500">Credit notes retain exact supplier-return, AP invoice-line and tax-component attribution.</p></div>
         <div><label className="label">Credit-note date</label><input className="input" type="date" value={creditNoteDate} onChange={e=>setCreditNoteDate(e.target.value)}/></div>
