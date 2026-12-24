@@ -95,6 +95,8 @@ namespace ApexERP.Domain.Entities
         public DateTime? DisposalDate { get; set; }
         public decimal? DisposalProceeds { get; set; }
         public Guid? DisposalJournalEntryId { get; set; }
+        /// <summary>Posted asset-cost debit supporting the original acquisition; one source line per asset.</summary>
+        public Guid? AcquisitionJournalLineId { get; set; }
         public Guid? CostCentreId { get; set; }
 
         /// <summary>Public Sector (Module 16): barcode or RFID tag value for physical verification audits.</summary>
