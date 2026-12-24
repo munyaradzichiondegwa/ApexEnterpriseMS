@@ -1,3 +1,8 @@
+using System.Text.Json;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Http;
+using ApexERP.API.Controllers;
 using ApexERP.Application.Services;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
@@ -272,6 +277,29 @@ public sealed class InventoryReconciliationIntegrationTests
 
         Assert.Equal(2m, issue.UnitCost);
         Assert.Equal(9m, (await ctx.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+
+        var controller = new InventoryController(ctx, inventory)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(
+                        new[] { new Claim("company_id", companyId.ToString()) }, "acceptance"))
+                }
+            }
+        };
+        var balancesResult = Assert.IsType<OkObjectResult>(
+            await controller.GetWarehouseBalances(itemId, CancellationToken.None));
+        using var balancesJson = JsonDocument.Parse(JsonSerializer.Serialize(
+            balancesResult.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        var warehouseValues = balancesJson.RootElement.GetProperty("warehouseBalances")
+            .EnumerateArray().ToDictionary(
+                row => row.GetProperty("id").GetGuid(),
+                row => row.GetProperty("inventoryValue").GetDecimal());
+        Assert.Equal(4m, warehouseValues[warehouseAId]);
+        Assert.Equal(56m, warehouseValues[warehouseBId]);
+
         var journal = await ctx.JournalEntries.Include(x => x.Lines).SingleAsync();
         Assert.Equal(2m, journal.Lines.Sum(x => x.Debit));
         Assert.Equal(2m, journal.Lines.Sum(x => x.Credit));
