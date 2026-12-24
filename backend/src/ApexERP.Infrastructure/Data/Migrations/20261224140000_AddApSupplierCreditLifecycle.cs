@@ -147,8 +147,133 @@ public sealed class AddApSupplierCreditLifecycle : Migration
         migrationBuilder.CreateIndex("IX_ApSupplierCreditApplications_ApSupplierCreditNoteId", "ApSupplierCreditApplications", "ApSupplierCreditNoteId");
     }
 
+        migrationBuilder.Sql("""
+            CREATE OR REPLACE FUNCTION fn_guard_ap_supplier_credit_note_company()
+            RETURNS trigger LANGUAGE plpgsql AS $function$
+            DECLARE v_company uuid;
+            BEGIN
+                SELECT "CompanyId" INTO v_company FROM "Suppliers" WHERE "Id" = NEW."SupplierId";
+                IF NOT FOUND OR v_company IS DISTINCT FROM NEW."CompanyId" THEN
+                    RAISE EXCEPTION 'AP supplier credit note supplier must belong to the same company.';
+                END IF;
+                SELECT "CompanyId" INTO v_company FROM "SupplierReturns" WHERE "Id" = NEW."SupplierReturnId";
+                IF NOT FOUND OR v_company IS DISTINCT FROM NEW."CompanyId" THEN
+                    RAISE EXCEPTION 'AP supplier credit note return must belong to the same company.';
+                END IF;
+                SELECT "CompanyId" INTO v_company FROM "ApInvoices" WHERE "Id" = NEW."ApInvoiceId";
+                IF NOT FOUND OR v_company IS DISTINCT FROM NEW."CompanyId" THEN
+                    RAISE EXCEPTION 'AP supplier credit note source invoice must belong to the same company.';
+                END IF;
+                SELECT "CompanyId" INTO v_company FROM "GlAccounts" WHERE "Id" = NEW."ApControlAccountId";
+                IF NOT FOUND OR v_company IS DISTINCT FROM NEW."CompanyId" THEN
+                    RAISE EXCEPTION 'AP supplier credit note control account must belong to the same company.';
+                END IF;
+                IF NEW."WhtPayableAccountId" IS NOT NULL THEN
+                    SELECT "CompanyId" INTO v_company FROM "GlAccounts" WHERE "Id" = NEW."WhtPayableAccountId";
+                    IF NOT FOUND OR v_company IS DISTINCT FROM NEW."CompanyId" THEN
+                        RAISE EXCEPTION 'AP supplier credit note WHT account must belong to the same company.';
+                    END IF;
+                END IF;
+                RETURN NEW;
+            END;
+            $function$;
+
+            CREATE TRIGGER TR_ApSupplierCreditNotes_Company
+            BEFORE INSERT OR UPDATE OF "CompanyId", "SupplierId", "SupplierReturnId", "ApInvoiceId", "ApControlAccountId", "WhtPayableAccountId"
+            ON "ApSupplierCreditNotes"
+            FOR EACH ROW EXECUTE FUNCTION fn_guard_ap_supplier_credit_note_company();
+
+            CREATE OR REPLACE FUNCTION fn_guard_ap_supplier_credit_note_line_source()
+            RETURNS trigger LANGUAGE plpgsql AS $function$
+            DECLARE
+                v_note_company uuid;
+                v_note_return_id uuid;
+                v_note_invoice_id uuid;
+                v_return_company uuid;
+                v_return_id uuid;
+                v_return_invoice_line_id uuid;
+                v_line_company uuid;
+                v_line_invoice_id uuid;
+                v_tax_company uuid;
+                v_tax_kind text;
+                v_tax_invoice_id uuid;
+            BEGIN
+                SELECT "CompanyId", "SupplierReturnId", "ApInvoiceId"
+                    INTO v_note_company, v_note_return_id, v_note_invoice_id
+                    FROM "ApSupplierCreditNotes" WHERE "Id" = NEW."ApSupplierCreditNoteId";
+                IF NOT FOUND OR v_note_company IS DISTINCT FROM NEW."CompanyId" THEN
+                    RAISE EXCEPTION 'AP supplier credit note line header must belong to the same company.';
+                END IF;
+                SELECT "CompanyId", "SupplierReturnId", "ApInvoiceLineId"
+                    INTO v_return_company, v_return_id, v_return_invoice_line_id
+                    FROM "SupplierReturnLines" WHERE "Id" = NEW."SupplierReturnLineId";
+                IF NOT FOUND OR v_return_company IS DISTINCT FROM NEW."CompanyId" OR
+                    v_return_invoice_line_id IS DISTINCT FROM NEW."ApInvoiceLineId" OR
+                    v_return_id IS DISTINCT FROM v_note_return_id THEN
+                    RAISE EXCEPTION 'AP supplier credit note line must match its exact same-company supplier return line.';
+                END IF;
+                SELECT "CompanyId", "ApInvoiceId" INTO v_line_company, v_line_invoice_id
+                    FROM "ApInvoiceLines" WHERE "Id" = NEW."ApInvoiceLineId";
+                IF NOT FOUND OR v_line_company IS DISTINCT FROM NEW."CompanyId" OR
+                    v_line_invoice_id IS DISTINCT FROM v_note_invoice_id THEN
+                    RAISE EXCEPTION 'AP supplier credit note line must reference the exact source invoice in the same company.';
+                END IF;
+                IF NEW."SourceVatTaxComponentId" IS NOT NULL THEN
+                    SELECT "CompanyId", "InvoiceKind", "InvoiceId"
+                        INTO v_tax_company, v_tax_kind, v_tax_invoice_id
+                        FROM "InvoiceTaxComponents" WHERE "Id" = NEW."SourceVatTaxComponentId";
+                    IF NOT FOUND OR v_tax_company IS DISTINCT FROM NEW."CompanyId" OR
+                        v_tax_kind IS DISTINCT FROM 'AP' OR v_tax_invoice_id IS DISTINCT FROM v_note_invoice_id THEN
+                        RAISE EXCEPTION 'AP supplier credit VAT source must belong to the same source invoice and company.';
+                    END IF;
+                END IF;
+                RETURN NEW;
+            END;
+            $function$;
+
+            CREATE TRIGGER TR_ApSupplierCreditNoteLines_SourceCompany
+            BEFORE INSERT OR UPDATE OF "CompanyId", "ApSupplierCreditNoteId", "SupplierReturnLineId", "ApInvoiceLineId", "SourceVatTaxComponentId"
+            ON "ApSupplierCreditNoteLines"
+            FOR EACH ROW EXECUTE FUNCTION fn_guard_ap_supplier_credit_note_line_source();
+
+            CREATE OR REPLACE FUNCTION fn_guard_ap_supplier_credit_application_company()
+            RETURNS trigger LANGUAGE plpgsql AS $function$
+            DECLARE
+                v_company uuid;
+                v_supplier uuid;
+                v_currency text;
+            BEGIN
+                SELECT "CompanyId", "SupplierId", "Currency"
+                    INTO v_company, v_supplier, v_currency
+                    FROM "ApSupplierCreditNotes" WHERE "Id" = NEW."ApSupplierCreditNoteId";
+                IF NOT FOUND OR v_company IS DISTINCT FROM NEW."CompanyId" THEN
+                    RAISE EXCEPTION 'AP supplier credit application note must belong to the same company.';
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM "ApInvoices" i
+                    WHERE i."Id" = NEW."ApInvoiceId" AND i."CompanyId" = NEW."CompanyId"
+                      AND i."SupplierId" = v_supplier AND upper(i."Currency") = upper(v_currency)) THEN
+                    RAISE EXCEPTION 'AP supplier credit application invoice must belong to the same supplier, company and currency.';
+                END IF;
+                RETURN NEW;
+            END;
+            $function$;
+
+            CREATE TRIGGER TR_ApSupplierCreditApplications_Company
+            BEFORE INSERT OR UPDATE OF "CompanyId", "ApSupplierCreditNoteId", "ApInvoiceId"
+            ON "ApSupplierCreditApplications"
+            FOR EACH ROW EXECUTE FUNCTION fn_guard_ap_supplier_credit_application_company();
+            """);
+
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.Sql("""
+            DROP TRIGGER IF EXISTS TR_ApSupplierCreditApplications_Company ON "ApSupplierCreditApplications";
+            DROP FUNCTION IF EXISTS fn_guard_ap_supplier_credit_application_company();
+            DROP TRIGGER IF EXISTS TR_ApSupplierCreditNoteLines_SourceCompany ON "ApSupplierCreditNoteLines";
+            DROP FUNCTION IF EXISTS fn_guard_ap_supplier_credit_note_line_source();
+            DROP TRIGGER IF EXISTS TR_ApSupplierCreditNotes_Company ON "ApSupplierCreditNotes";
+            DROP FUNCTION IF EXISTS fn_guard_ap_supplier_credit_note_company();
+            """);
         migrationBuilder.DropTable(name: "ApSupplierCreditApplications");
         migrationBuilder.DropTable(name: "ApSupplierCreditNoteLines");
         migrationBuilder.DropTable(name: "ApSupplierCreditNotes");
