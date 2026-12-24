@@ -21,8 +21,30 @@ namespace ApexERP.Application.Services
 
         public async Task<CrmLead> ConvertLeadStatusAsync(Guid companyId, Guid leadId, LeadStatus newStatus, CancellationToken ct = default)
         {
+            if (!Enum.IsDefined(newStatus))
+                throw new InvalidOperationException("The requested lead status is not recognised.");
+
             var lead = await _db.CrmLeads.FirstOrDefaultAsync(l => l.Id == leadId && l.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Lead not found.");
+
+            var allowed = lead.Status switch
+            {
+                LeadStatus.New => newStatus is LeadStatus.Contacted or LeadStatus.Lost,
+                LeadStatus.Contacted => newStatus is LeadStatus.Qualified or LeadStatus.Lost,
+                LeadStatus.Qualified => newStatus is LeadStatus.Won or LeadStatus.Lost,
+                // A lost prospect may be deliberately re-opened after a new engagement.
+                LeadStatus.Lost => newStatus == LeadStatus.Contacted,
+                // Won is terminal; subsequent commercial activity belongs to the customer
+                // and sales-order lifecycle, not to a prospect lead.
+                LeadStatus.Won => false,
+                _ => false
+            };
+
+            if (newStatus == lead.Status)
+                return lead;
+            if (!allowed)
+                throw new InvalidOperationException($"Lead status cannot move from {lead.Status} to {newStatus}.");
+
             lead.Status = newStatus;
             await _db.SaveChangesAsync(ct);
             return lead;
