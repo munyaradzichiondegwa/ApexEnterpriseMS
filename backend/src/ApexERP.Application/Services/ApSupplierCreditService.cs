@@ -432,6 +432,9 @@ namespace ApexERP.Application.Services
                 if (!await _db.TryAcquireTransactionLockAsync("ap-settlement:" + companyId.ToString("N") + ":" +
                     application.ApInvoiceId.ToString("N"), token))
                     throw new InvalidOperationException("Another AP settlement is already changing the target invoice; retry this application reversal.");
+                // The application was read before taking the credit lock. Refresh it after
+                // acquiring both locks so a competing reversal cannot restore balances twice.
+                await _db.Entry(application).ReloadAsync(token);
                 if (application.ReversedAtUtc.HasValue || reversalDate.Date < application.ApplicationDate.Date)
                     throw new InvalidOperationException("The application is already reversed or the reversal date precedes its application.");
                 var note = await _db.ApSupplierCreditNotes.FirstOrDefaultAsync(x =>
