@@ -111,6 +111,8 @@ namespace ApexERP.Domain.Entities
         public Guid? InventoryMovementId { get; set; }
         public Guid? JournalEntryId { get; set; }
         /// <summary>Separate GRNI-to-PPV journal for AVCO returns where carrying cost differs from receipt price.</summary>
+        /// <summary>Exact posted AP invoice line being credited when returned goods were invoiced.</summary>
+        public Guid? ApInvoiceLineId { get; set; }
         public Guid? PriceVarianceJournalEntryId { get; set; }
     }
 
