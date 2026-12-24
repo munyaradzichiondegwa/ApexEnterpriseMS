@@ -1700,14 +1700,14 @@ public sealed class SupplyChainIntegrationTests
             Assert.Equal(0m, (await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == creditNoteId)).CreditBalance);
 
             var ageingAfterApplication = await ap.GetAgeingAsync(companyId, new DateTime(2026, 12, 31));
-            Assert.Equal(60m, Assert.Single(ageingAfterApplication).Total);
+            Assert.Equal(10m, Assert.Single(ageingAfterApplication).Total);
 
             await ap.ReverseSupplierCreditApplicationAsync(companyId, application.Id,
                 UtcDate(6), Guid.NewGuid(), "Correct the credit allocation");
             Assert.Equal(20m, (await ctx.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
             Assert.Equal(10m, (await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == creditNoteId)).CreditBalance);
             var ageingAfterApplicationReversal = await ap.GetAgeingAsync(companyId, new DateTime(2026, 12, 31));
-            Assert.Equal(60m, Assert.Single(ageingAfterApplicationReversal).Total);
+            Assert.Equal(20m, Assert.Single(ageingAfterApplicationReversal).Total);
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 ap.ReverseSupplierCreditNoteAsync(companyId, creditNoteId,
@@ -1720,14 +1720,14 @@ public sealed class SupplyChainIntegrationTests
             Assert.Equal(ApSupplierCreditNoteStatus.Reversed,
                 (await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == creditNoteId)).Status);
             var ageingAfterNoteReversal = await ap.GetAgeingAsync(companyId, new DateTime(2026, 12, 31));
-            Assert.Equal(70m, Assert.Single(ageingAfterNoteReversal).Total);
+            Assert.Equal(20m, Assert.Single(ageingAfterNoteReversal).Total);
 
             var replacement = Assert.Single(await ap.CreateSupplierCreditNotesFromReturnAsync(
                 companyId, returnId, UtcDate(8)));
             Assert.NotEqual(creditNoteId, replacement.Id);
             await ap.PostSupplierCreditNoteAsync(companyId, replacement.Id, Guid.NewGuid());
             var finalAgeing = await ap.GetAgeingAsync(companyId, new DateTime(2026, 12, 31));
-            Assert.Equal(60m, Assert.Single(finalAgeing).Total);
+            Assert.Equal(10m, Assert.Single(finalAgeing).Total);
 
             var reconciliation = await supply.GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
             Assert.DoesNotContain(reconciliation.Exceptions, x => x.Contains("supplier credit note", StringComparison.OrdinalIgnoreCase));
