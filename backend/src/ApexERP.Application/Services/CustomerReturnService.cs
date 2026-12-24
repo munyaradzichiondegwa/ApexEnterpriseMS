@@ -16,11 +16,13 @@ public sealed class CustomerReturnService
 {
     private readonly ApexErpDbContext _db;
     private readonly InventoryService _inventory;
+    private readonly AuditService _audit;
 
-    public CustomerReturnService(ApexErpDbContext db, InventoryService inventory)
+    public CustomerReturnService(ApexErpDbContext db, InventoryService inventory, AuditService audit)
     {
         _db = db;
         _inventory = inventory;
+        _audit = audit;
     }
 
     public Task<CustomerReturn> CreateAsync(Guid companyId, Guid deliveryNoteId, DateTime returnDate,
@@ -156,6 +158,8 @@ public sealed class CustomerReturnService
             }
 
             _db.CustomerReturns.Add(result);
+            _audit.Record(companyId, actorId, "CustomerReturn.Created", "Sales", nameof(CustomerReturn), result.Id, null,
+                new { result.ReturnNumber, result.DeliveryNoteId, result.SalesOrderId, LineCount = result.Lines.Count });
             await _db.SaveChangesAsync(token);
             return result;
         }, ct);
@@ -175,6 +179,8 @@ public sealed class CustomerReturnService
             result.Status = "Received";
             result.ReceivedBy = actorId;
             result.ReceivedAt = DateTime.UtcNow;
+            _audit.Record(companyId, actorId, "CustomerReturn.Received", "Sales", nameof(CustomerReturn), result.Id,
+                new { result.Status }, new { result.Status, result.ReceivedAt });
             await _db.SaveChangesAsync(token);
             return result;
         }, ct);
@@ -205,7 +211,7 @@ public sealed class CustomerReturnService
                     throw new InvalidOperationException("Select a supported customer-return disposition.");
                 if (input.QuantityAccepted > 0m && disposition == "ReturnToCustomer")
                     throw new InvalidOperationException("Accepted quantities cannot be dispositioned as returned to the customer.");
-                if (input.QuantityAccepted == 0m && disposition is "Restock" or "Quarantine" or "Rework")
+                if (input.QuantityAccepted == 0m && (disposition is "Restock" or "Quarantine" or "Rework"))
                     throw new InvalidOperationException("A stock disposition requires an accepted quantity.");
                 var item = await _db.InventoryItems.FirstAsync(x =>
                     x.Id == line.InventoryItemId && x.CompanyId == companyId, token);
@@ -215,7 +221,7 @@ public sealed class CustomerReturnService
                     : null;
                 if (line.InventoryLotBalanceId.HasValue && trace == null)
                     throw new InvalidOperationException("The original lot or serial balance is no longer available.");
-                if (disposition is "Quarantine" or "Rework" && !line.InventoryLotBalanceId.HasValue)
+                if ((disposition is "Quarantine" or "Rework") && !line.InventoryLotBalanceId.HasValue)
                     throw new InvalidOperationException("Quarantine and rework require a traceable lot or serial identity.");
                 if (disposition == "Restock" && trace?.ExpiryDate.HasValue == true &&
                     trace.ExpiryDate.Value.Date < DateTime.UtcNow.Date)
@@ -229,7 +235,7 @@ public sealed class CustomerReturnService
                     input.QuantityRejected == 0m ? "Accepted" : "Partial";
                 line.Disposition = disposition;
                 line.CostOfSalesReversal = input.QuantityAccepted > 0m &&
-                    disposition is "Restock" or "Quarantine" or "Rework"
+                    (disposition is "Restock" or "Quarantine" or "Rework")
                     ? Math.Round(line.UnitCost * input.QuantityAccepted, 6) : 0m;
                 line.InspectionNotes = string.IsNullOrWhiteSpace(input.Notes) ? null : input.Notes.Trim();
                 line.UpdatedBy = inspectorId;
@@ -238,6 +244,10 @@ public sealed class CustomerReturnService
             result.Status = "Inspected";
             result.InspectedBy = inspectorId;
             result.InspectedAt = DateTime.UtcNow;
+            _audit.Record(companyId, inspectorId, "CustomerReturn.Inspected", "Inventory", nameof(CustomerReturn), result.Id,
+                new { result.Status }, new { result.Status, AcceptedQuantity = result.Lines.Sum(x => x.QuantityAccepted),
+                    RejectedQuantity = result.Lines.Sum(x => x.QuantityRejected),
+                    CostOfSalesReversal = result.Lines.Sum(x => x.CostOfSalesReversal) });
             await _db.SaveChangesAsync(token);
             return result;
         }, ct);
@@ -294,7 +304,7 @@ public sealed class CustomerReturnService
             result.Status = "Posted";
             result.PostedBy = actorId;
             result.PostedAt = DateTime.UtcNow;
-            Audit.Record(companyId, actorId, "CustomerReturn.InventoryPosted", "Inventory",
+            _audit.Record(companyId, actorId, "CustomerReturn.InventoryPosted", "Inventory",
                 nameof(CustomerReturn), result.Id, "Inspected", new
                 {
                     result.ReturnNumber,
