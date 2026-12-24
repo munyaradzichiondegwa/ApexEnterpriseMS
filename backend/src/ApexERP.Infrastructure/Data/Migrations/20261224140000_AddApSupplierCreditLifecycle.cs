@@ -61,6 +61,8 @@ public sealed class AddApSupplierCreditLifecycle : Migration
                 table.ForeignKey("FK_ApSupplierCreditNotes_FundCentres_FundCentreId", x => x.FundCentreId, "FundCentres", "Id", onDelete: ReferentialAction.Restrict);
                 table.ForeignKey("FK_ApSupplierCreditNotes_Grants_GrantId", x => x.GrantId, "Grants", "Id", onDelete: ReferentialAction.Restrict);
                 table.ForeignKey("FK_ApSupplierCreditNotes_Projects_ProjectId", x => x.ProjectId, "Projects", "Id", onDelete: ReferentialAction.Restrict);
+                table.ForeignKey("FK_ApSupplierCreditNotes_JournalEntries_JournalEntryId", x => x.JournalEntryId, "JournalEntries", "Id", onDelete: ReferentialAction.Restrict);
+                table.ForeignKey("FK_ApSupplierCreditNotes_JournalEntries_ReversalJournalEntryId", x => x.ReversalJournalEntryId, "JournalEntries", "Id", onDelete: ReferentialAction.Restrict);
                 table.ForeignKey("FK_ApSupplierCreditNotes_SupplierReturns_SupplierReturnId", x => x.SupplierReturnId, "SupplierReturns", "Id", onDelete: ReferentialAction.Restrict);
                 table.ForeignKey("FK_ApSupplierCreditNotes_Suppliers_SupplierId", x => x.SupplierId, "Suppliers", "Id", onDelete: ReferentialAction.Restrict);
             });
@@ -102,6 +104,11 @@ public sealed class AddApSupplierCreditLifecycle : Migration
                 table.ForeignKey("FK_ApSupplierCreditNoteLines_InvoiceTaxComponents_SourceVatTaxComponentId", x => x.SourceVatTaxComponentId, "InvoiceTaxComponents", "Id", onDelete: ReferentialAction.Restrict);
                 table.ForeignKey("FK_ApSupplierCreditNoteLines_SupplierReturnLines_SupplierReturnLineId", x => x.SupplierReturnLineId, "SupplierReturnLines", "Id", onDelete: ReferentialAction.Restrict);
                 table.ForeignKey("FK_ApSupplierCreditNoteLines_CostCentres_CostCentreId", x => x.CostCentreId, "CostCentres", "Id", onDelete: ReferentialAction.Restrict);
+                table.ForeignKey("FK_ApSupplierCreditNoteLines_GlAccounts_ExpenseOrAssetAccountId", x => x.ExpenseOrAssetAccountId, "GlAccounts", "Id", onDelete: ReferentialAction.Restrict);
+                table.ForeignKey("FK_ApSupplierCreditNoteLines_GlAccounts_GrniAccountId", x => x.GrniAccountId, "GlAccounts", "Id", onDelete: ReferentialAction.Restrict);
+                table.ForeignKey("FK_ApSupplierCreditNoteLines_GlAccounts_PriceVarianceAccountId", x => x.PriceVarianceAccountId, "GlAccounts", "Id", onDelete: ReferentialAction.Restrict);
+                table.ForeignKey("FK_ApSupplierCreditNoteLines_GlAccounts_VatInputAccountId", x => x.VatInputAccountId, "GlAccounts", "Id", onDelete: ReferentialAction.Restrict);
+                table.ForeignKey("FK_ApSupplierCreditNoteLines_TaxCodes_TaxCodeId", x => x.TaxCodeId, "TaxCodes", "Id", onDelete: ReferentialAction.Restrict);
             });
 
         migrationBuilder.CreateTable(
@@ -145,6 +152,8 @@ public sealed class AddApSupplierCreditLifecycle : Migration
         migrationBuilder.CreateIndex("IX_ApSupplierCreditNotes_FundCentreId", "ApSupplierCreditNotes", "FundCentreId");
         migrationBuilder.CreateIndex("IX_ApSupplierCreditNotes_GrantId", "ApSupplierCreditNotes", "GrantId");
         migrationBuilder.CreateIndex("IX_ApSupplierCreditNotes_ProjectId", "ApSupplierCreditNotes", "ProjectId");
+        migrationBuilder.CreateIndex("IX_ApSupplierCreditNotes_JournalEntryId", "ApSupplierCreditNotes", "JournalEntryId");
+        migrationBuilder.CreateIndex("IX_ApSupplierCreditNotes_ReversalJournalEntryId", "ApSupplierCreditNotes", "ReversalJournalEntryId");
 
         migrationBuilder.CreateIndex("IX_ApSupplierCreditNoteLines_CompanyId_SupplierReturnLineId",
             "ApSupplierCreditNoteLines", new[] { "CompanyId", "SupplierReturnLineId" });
@@ -155,6 +164,11 @@ public sealed class AddApSupplierCreditLifecycle : Migration
         migrationBuilder.CreateIndex("IX_ApSupplierCreditNoteLines_SourceVatTaxComponentId", "ApSupplierCreditNoteLines", "SourceVatTaxComponentId");
         migrationBuilder.CreateIndex("IX_ApSupplierCreditNoteLines_SupplierReturnLineId", "ApSupplierCreditNoteLines", "SupplierReturnLineId");
         migrationBuilder.CreateIndex("IX_ApSupplierCreditNoteLines_CostCentreId", "ApSupplierCreditNoteLines", "CostCentreId");
+        migrationBuilder.CreateIndex("IX_ApSupplierCreditNoteLines_ExpenseOrAssetAccountId", "ApSupplierCreditNoteLines", "ExpenseOrAssetAccountId");
+        migrationBuilder.CreateIndex("IX_ApSupplierCreditNoteLines_GrniAccountId", "ApSupplierCreditNoteLines", "GrniAccountId");
+        migrationBuilder.CreateIndex("IX_ApSupplierCreditNoteLines_PriceVarianceAccountId", "ApSupplierCreditNoteLines", "PriceVarianceAccountId");
+        migrationBuilder.CreateIndex("IX_ApSupplierCreditNoteLines_VatInputAccountId", "ApSupplierCreditNoteLines", "VatInputAccountId");
+        migrationBuilder.CreateIndex("IX_ApSupplierCreditNoteLines_TaxCodeId", "ApSupplierCreditNoteLines", "TaxCodeId");
 
         migrationBuilder.CreateIndex("IX_ApSupplierCreditApplications_CompanyId_ApSupplierCreditNoteId_ApInvoiceId_ApplicationDate",
             "ApSupplierCreditApplications", new[] { "CompanyId", "ApSupplierCreditNoteId", "ApInvoiceId", "ApplicationDate" });
