@@ -168,14 +168,27 @@ namespace ApexERP.API.Controllers
             return Ok(await query.OrderByDescending(x => x.ReceiptDate).Take(500).ToListAsync(ct));
         }
 
+        [HttpGet("credit-notes/{id:guid}/lines")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetCreditNoteLines(Guid id, CancellationToken ct)
+        {
+            if (!await _db.ArCreditNotes.AnyAsync(x => x.Id == id && x.CompanyId == CompanyId, ct))
+                return NotFound(new { error = "Credit note not found." });
+            return Ok(await _db.ArCreditNoteLines.Where(x => x.CompanyId == CompanyId && x.ArCreditNoteId == id)
+                .OrderBy(x => x.ArInvoiceLineId).ToListAsync(ct));
+        }
+
         [HttpPost("credit-notes/from-customer-return")]
         [HasPermission(Permissions.ArInvoicesPost)]
         public async Task<IActionResult> CreateReturnCreditNote(CreateReturnCreditNoteRequest req, CancellationToken ct)
         {
             try
             {
-                return Ok(await _credit.CreateCreditNoteFromReturnAsync(CompanyId, req.CustomerReturnId,
-                    req.Lines, req.ArControlAccountId, req.VatOutputAccountId, req.Reason, UserId, ct));
+                var note = await _credit.CreateCreditNoteFromReturnAsync(CompanyId, req.CustomerReturnId,
+                    req.Lines, req.ArControlAccountId, req.VatOutputAccountId, req.Reason, UserId, ct);
+                var lines = await _db.ArCreditNoteLines.Where(x => x.CompanyId == CompanyId && x.ArCreditNoteId == note.Id)
+                    .OrderBy(x => x.ArInvoiceLineId).ToListAsync(ct);
+                return Ok(new { creditNote = note, lines });
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
@@ -184,7 +197,13 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.ArInvoicesPost)]
         public async Task<IActionResult> ApproveCreditNote(Guid id, CancellationToken ct)
         {
-            try { return Ok(await _credit.ApproveCreditNoteAsync(CompanyId, id, UserId, ct)); }
+            try
+            {
+                var note = await _credit.ApproveCreditNoteAsync(CompanyId, id, UserId, ct);
+                var lines = await _db.ArCreditNoteLines.Where(x => x.CompanyId == CompanyId && x.ArCreditNoteId == note.Id)
+                    .OrderBy(x => x.ArInvoiceLineId).ToListAsync(ct);
+                return Ok(new { creditNote = note, lines });
+            }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
@@ -192,7 +211,13 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.ArInvoicesPost)]
         public async Task<IActionResult> PostCreditNote(Guid id, CancellationToken ct)
         {
-            try { return Ok(await _credit.PostCreditNoteAsync(CompanyId, id, UserId, ct)); }
+            try
+            {
+                var note = await _credit.PostCreditNoteAsync(CompanyId, id, UserId, ct);
+                var lines = await _db.ArCreditNoteLines.Where(x => x.CompanyId == CompanyId && x.ArCreditNoteId == note.Id)
+                    .OrderBy(x => x.ArInvoiceLineId).ToListAsync(ct);
+                return Ok(new { creditNote = note, lines });
+            }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
