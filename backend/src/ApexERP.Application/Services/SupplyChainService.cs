@@ -863,7 +863,8 @@ namespace ApexERP.Application.Services
 
             foreach (var returnedLine in supplierReturns.SelectMany(x => x.Lines).Where(x => x.ApInvoiceLineId.HasValue))
             {
-                var creditLines = creditNotes.SelectMany(note => note.Lines.Select(line => (Note: note, Line: line)))
+                var creditLines = creditNotes.Where(note => note.Status != ApSupplierCreditNoteStatus.Reversed)
+                    .SelectMany(note => note.Lines.Select(line => (Note: note, Line: line)))
                     .Where(x => x.Line.SupplierReturnLineId == returnedLine.Id).ToList();
                 if (creditLines.Count != 1)
                 {
@@ -923,8 +924,10 @@ namespace ApexERP.Application.Services
                         JournalStatus(note.ReversalJournalEntryId) != "Posted")
                         exceptions.Add("Supplier credit note " + note.CreditNoteNo +
                             " is reversed without its original and compensating journals in the expected states.");
-                    exceptions.Add("Supplier credit note " + note.CreditNoteNo +
-                        " is reversed while its source supplier return remains posted and therefore requires a replacement credit note.");
+                    if (!creditNotes.Any(x => x.Id != note.Id && x.SupplierReturnId == note.SupplierReturnId &&
+                        x.ApInvoiceId == note.ApInvoiceId && x.Status == ApSupplierCreditNoteStatus.Posted))
+                        exceptions.Add("Supplier credit note " + note.CreditNoteNo +
+                            " is reversed while its source supplier return remains posted and has no replacement credit note.");
                 }
                 else
                     exceptions.Add("Supplier credit note " + note.CreditNoteNo + " remains unposted.");
