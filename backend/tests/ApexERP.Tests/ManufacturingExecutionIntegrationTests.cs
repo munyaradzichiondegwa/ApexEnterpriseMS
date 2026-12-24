@@ -98,6 +98,75 @@ public sealed class ManufacturingExecutionIntegrationTests
         Assert.True(reservations.Sum(x => x.PlannedSetupHours + x.PlannedRunHours) <= centre.CapacityHoursPerDay);
     }
 
+
+    [PostgresFact]
+    public async Task Multi_day_routing_capacity_is_reserved_per_calendar_day_and_rejects_overload_on_one_day()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var finishedItemId = Guid.NewGuid();
+        var bomId = Guid.NewGuid();
+        var workOrderIds = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).ToArray();
+        var start = new DateTime(2026, 12, 21);
+        var end = new DateTime(2026, 12, 22);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "Multi-day capacity tenant"
+            });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Multi-day capacity company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = finishedItemId, CompanyId = companyId, Sku = "MULTIDAY-FG",
+                Name = "Multi-day finished good", AssetAccountId = Guid.NewGuid(),
+                CogsAccountId = Guid.NewGuid(), ValuationMethod = ValuationMethod.AVCO,
+                IsActive = true, IsManufactured = true
+            });
+            seed.BomHeaders.Add(new BomHeader
+            {
+                Id = bomId, CompanyId = companyId, FinishedItemId = finishedItemId,
+                EffectiveDate = new DateTime(2026, 12, 1), StandardBatchQty = 1m,
+                Status = BomStatus.Active
+            });
+            seed.WorkOrders.AddRange(workOrderIds.Select((id, index) => new WorkOrder
+            {
+                Id = id, CompanyId = companyId, WoNo = "WO-MULTIDAY-" + (index + 1),
+                BomHeaderId = bomId, QtyToProduce = 1m, Status = WorkOrderStatus.Draft
+            }));
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        var service = new ManufacturingService(ctx, new InventoryService(ctx, gl), gl);
+        var centre = await service.CreateWorkCentreAsync(companyId, "WC-MULTIDAY",
+            "Multi-day capacity centre", 8m, 20m, 5m, null);
+
+        await service.ScheduleOperationAsync(companyId, workOrderIds[0], 1, centre.Id,
+            "Two-day operation", 0m, 12m, start, end);
+        var overload = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ScheduleOperationAsync(companyId, workOrderIds[1], 1, centre.Id,
+                "Overload second day", 0m, 3m, end, end));
+        Assert.Contains("over capacity on 2026-12-22", overload.Message);
+
+        var boundary = await service.ScheduleOperationAsync(companyId, workOrderIds[2], 1, centre.Id,
+            "Exact remaining second-day capacity", 0m, 2m, end, end);
+        Assert.Equal(2m, boundary.PlannedRunHours);
+        var reservations = await ctx.WorkOrderRoutingOperations.Where(x =>
+            x.CompanyId == companyId && x.WorkCentreId == centre.Id).ToListAsync();
+        Assert.Equal(2, reservations.Count);
+        Assert.Equal(6m, reservations.Where(x => x.ScheduledStart.Date <= end.Date &&
+            x.ScheduledEnd.Date >= end.Date).Sum(x => x.PlannedSetupHours + x.PlannedRunHours) /
+            1m - 0m);
+    }
+
     [PostgresFact]
     public async Task Routed_production_posts_rework_scrap_and_standard_cost_variance_before_finished_goods()
     {
