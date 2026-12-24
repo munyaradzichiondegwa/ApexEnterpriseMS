@@ -1427,6 +1427,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.HasIndex("FundCentreId");
                     b.HasIndex("GrantId");
                     b.HasIndex("ProjectId");
+                    b.HasIndex("JournalEntryId");
+                    b.HasIndex("ReversalJournalEntryId");
                     b.HasIndex("CompanyId", "CreditNoteNo").IsUnique();
                     b.HasIndex("CompanyId", "SupplierReturnId", "ApInvoiceId");
                     b.HasIndex("CompanyId", "SupplierId", "Status", "CreditNoteDate");
@@ -1468,6 +1470,11 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.HasIndex("SourceVatTaxComponentId");
                     b.HasIndex("SupplierReturnLineId");
                     b.HasIndex("CostCentreId");
+                    b.HasIndex("ExpenseOrAssetAccountId");
+                    b.HasIndex("GrniAccountId");
+                    b.HasIndex("PriceVarianceAccountId");
+                    b.HasIndex("VatInputAccountId");
+                    b.HasIndex("TaxCodeId");
                     b.HasIndex("CompanyId", "SupplierReturnLineId");
                     b.HasIndex("CompanyId", "ApSupplierCreditNoteId", "ApInvoiceLineId");
                     b.ToTable("ApSupplierCreditNoteLines", t =>
@@ -5448,6 +5455,10 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasForeignKey("WhtPayableAccountId").OnDelete(DeleteBehavior.Restrict);
                     b.HasOne("ApexERP.Domain.Entities.InvoiceTaxComponent", null).WithMany()
                         .HasForeignKey("SourceWhtTaxComponentId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.JournalEntry", null).WithMany()
+                        .HasForeignKey("JournalEntryId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.JournalEntry", null).WithMany()
+                        .HasForeignKey("ReversalJournalEntryId").OnDelete(DeleteBehavior.Restrict);
                     b.HasOne("ApexERP.Domain.Entities.FundCentre", null).WithMany()
                         .HasForeignKey("FundCentreId").OnDelete(DeleteBehavior.Restrict);
                     b.HasOne("ApexERP.Domain.Entities.Grant", null).WithMany()
@@ -5469,6 +5480,16 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasForeignKey("SourceVatTaxComponentId").OnDelete(DeleteBehavior.Restrict);
                     b.HasOne("ApexERP.Domain.Entities.CostCentre", null).WithMany()
                         .HasForeignKey("CostCentreId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.GlAccount", null).WithMany()
+                        .HasForeignKey("ExpenseOrAssetAccountId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.GlAccount", null).WithMany()
+                        .HasForeignKey("GrniAccountId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.GlAccount", null).WithMany()
+                        .HasForeignKey("PriceVarianceAccountId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.GlAccount", null).WithMany()
+                        .HasForeignKey("VatInputAccountId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.TaxCode", null).WithMany()
+                        .HasForeignKey("TaxCodeId").OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.ApSupplierCreditApplication", b =>
