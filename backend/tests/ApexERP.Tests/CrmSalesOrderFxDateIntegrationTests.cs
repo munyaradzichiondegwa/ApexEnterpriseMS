@@ -279,8 +279,7 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
                 await fulfilmentController.CancelDeliveryNote(note.Id,
                     new CancelDeliveryNoteRequest("Attempt to cancel posted dispatch"), CancellationToken.None));
             Assert.Contains("only draft delivery notes", postedCancellation.Value!.GetType()
-                .GetProperty("error")!.GetValue(postedCancellation.Value)!.ToString(),
-                StringComparison.OrdinalIgnoreCase);
+                .GetProperty("error")!.GetValue(postedCancellation.Value)!.ToString()!.ToLowerInvariant());
 
             var cancellableDraftResult = await fulfilmentController.CreateDeliveryNote(firstOrderId,
                 new CreateDeliveryNoteRequest(new DateTime(2026, 12, 21), null, null, null,
