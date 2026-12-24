@@ -336,9 +336,16 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
             (await verify.SalesOrders.SingleAsync(x => x.Id == secondOrderId)).Status);
         Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
         Assert.Equal(2, await verify.InventoryMovements.CountAsync(x => x.MovementType == MovementType.Sale));
-        var deliveryMovement = await verify.InventoryMovements.SingleAsync(x => x.DeliveryNoteId != null);
-        Assert.Equal(firstOrderId, deliveryMovement.SalesOrderId);
-        Assert.NotNull(deliveryMovement.DeliveryNoteLineId);
+        var deliveryMovements = await verify.InventoryMovements
+            .Where(x => x.DeliveryNoteId != null).ToListAsync();
+        Assert.Equal(2, deliveryMovements.Count);
+        Assert.All(deliveryMovements, movement =>
+        {
+            Assert.Equal(firstOrderId, movement.SalesOrderId);
+            Assert.NotNull(movement.DeliveryNoteLineId);
+        });
+        Assert.Equal(2, await verify.DeliveryNotes.CountAsync(x =>
+            x.SalesOrderId == firstOrderId && x.Status == "Posted"));
         Assert.Equal(3, await verify.JournalEntries.CountAsync());
         Assert.Equal(2, await verify.SalesOrders.CountAsync(x => x.CompanyId == companyId));
 
