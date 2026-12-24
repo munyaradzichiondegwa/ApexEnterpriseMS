@@ -1061,6 +1061,7 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.DeliveryNoteLineId);
             modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.InventoryItemId);
             modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.WarehouseId);
+            modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.SourceInventoryMovementId);
             modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.InventoryLotBalanceId);
             modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.ArInvoiceLineId);
             modelBuilder.Entity<CustomerReturnLine>().ToTable(t =>
@@ -1073,6 +1074,7 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<CustomerReturnLine>().HasOne<DeliveryNoteLine>().WithMany().HasForeignKey(x => x.DeliveryNoteLineId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<CustomerReturnLine>().HasOne<InventoryItem>().WithMany().HasForeignKey(x => x.InventoryItemId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<CustomerReturnLine>().HasOne<Warehouse>().WithMany().HasForeignKey(x => x.WarehouseId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<CustomerReturnLine>().HasOne<InventoryMovement>().WithMany().HasForeignKey(x => x.SourceInventoryMovementId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<CustomerReturnLine>().HasOne<InventoryLotBalance>().WithMany().HasForeignKey(x => x.InventoryLotBalanceId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<CustomerReturnLine>().HasOne<ArInvoiceLine>().WithMany().HasForeignKey(x => x.ArInvoiceLineId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<ArCreditNoteLine>().HasIndex(x => new { x.CompanyId, x.CustomerReturnLineId });
