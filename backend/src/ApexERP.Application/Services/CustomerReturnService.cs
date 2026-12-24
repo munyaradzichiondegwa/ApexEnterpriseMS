@@ -115,7 +115,7 @@ public sealed class CustomerReturnService
                 line.Quantity, linePrior, Math.Max(0m, line.Quantity - linePrior),
                 invoiceLine?.Id, invoice != null,
                 invoice != null && invoice.Status is not (InvoiceStatus.Draft or InvoiceStatus.Cancelled) && invoiceLine != null,
-                invoice != null && invoice.Status is InvoiceStatus.Posted or InvoiceStatus.Partial && invoice.Outstanding > 0m && invoiceLine != null,
+                invoice != null && (invoice.Status is InvoiceStatus.Posted or InvoiceStatus.Partial) && invoice.Outstanding > 0m && invoiceLine != null,
                 item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking,
                 sourceCandidates);
         }).ToList();
