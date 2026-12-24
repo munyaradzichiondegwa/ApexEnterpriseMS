@@ -310,6 +310,16 @@ namespace ApexERP.Infrastructure.Data
                 .HasForeignKey(x => x.ApInvoiceId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<ApSupplierCreditNote>().HasOne<GlAccount>().WithMany()
                 .HasForeignKey(x => x.ApControlAccountId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<GlAccount>().WithMany()
+                .HasForeignKey(x => x.WhtPayableAccountId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<InvoiceTaxComponent>().WithMany()
+                .HasForeignKey(x => x.SourceWhtTaxComponentId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<FundCentre>().WithMany()
+                .HasForeignKey(x => x.FundCentreId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<Grant>().WithMany()
+                .HasForeignKey(x => x.GrantId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<Project>().WithMany()
+                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<ApSupplierCreditNote>().ToTable(t =>
             {
                 t.HasCheckConstraint("CK_ApSupplierCreditNotes_Amounts",
@@ -326,6 +336,8 @@ namespace ApexERP.Infrastructure.Data
                 .HasForeignKey(x => x.ApInvoiceLineId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<InvoiceTaxComponent>().WithMany()
                 .HasForeignKey(x => x.SourceVatTaxComponentId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<CostCentre>().WithMany()
+                .HasForeignKey(x => x.CostCentreId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<ApSupplierCreditNoteLine>().ToTable(t =>
             {
                 t.HasCheckConstraint("CK_ApSupplierCreditNoteLines_Amounts",
