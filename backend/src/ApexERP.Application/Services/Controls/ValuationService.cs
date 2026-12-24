@@ -477,6 +477,13 @@ namespace ApexERP.Application.Services
                     group line by line.CustomerReturnLineId into grouped
                     select new { ReturnLineId = grouped.Key, Quantity = grouped.Sum(x => x.Quantity) })
                     .ToDictionaryAsync(x => x.ReturnLineId, x => x.Quantity, token);
+                var pendingInvoiceLineCredits = await (from line in Db.ArCreditNoteLines
+                    join note in Db.ArCreditNotes on line.ArCreditNoteId equals note.Id
+                    where line.CompanyId == companyId && note.CompanyId == companyId &&
+                        note.ArInvoiceId == invoiceId && note.Status != "Cancelled" && note.Status != "Rejected"
+                    group line by line.ArInvoiceLineId into grouped
+                    select new { InvoiceLineId = grouped.Key, Quantity = grouped.Sum(x => x.Quantity) })
+                    .ToDictionaryAsync(x => x.InvoiceLineId, x => x.Quantity, token);
 
                 var prepared = new List<(CustomerReturnLine ReturnLine, ArInvoiceLine InvoiceLine, decimal Quantity, decimal Net, decimal Vat)>();
                 foreach (var input in creditLines)
@@ -495,6 +502,10 @@ namespace ApexERP.Application.Services
                     var remaining = returnLine.QuantityAccepted - pendingCredits.GetValueOrDefault(returnLine.Id);
                     if (input.Quantity > remaining)
                         throw new InvalidOperationException("The requested credit quantity exceeds the accepted return quantity not already credited.");
+                    var alreadyCreditedOnInvoiceLine = pendingInvoiceLineCredits.GetValueOrDefault(invoiceLine.Id) +
+                        prepared.Where(x => x.InvoiceLine.Id == invoiceLine.Id).Sum(x => x.Quantity);
+                    if (alreadyCreditedOnInvoiceLine + input.Quantity > invoiceLine.Quantity)
+                        throw new InvalidOperationException("Cumulative credit quantities cannot exceed the original invoice line quantity.");
                     if (invoiceLine.Quantity <= 0m)
                         throw new InvalidOperationException("The original invoice line has an invalid quantity.");
                     if (!await Db.GlAccounts.AnyAsync(a => a.Id == invoiceLine.GlAccountId &&
