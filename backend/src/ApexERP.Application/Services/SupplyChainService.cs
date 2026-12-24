@@ -608,6 +608,45 @@ namespace ApexERP.Application.Services
                 .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == purchaseOrderId)
                 .OrderBy(x => x.InvoiceDate).ThenBy(x => x.InvoiceNo).ToListAsync(ct);
             var invoiceIds = invoices.Select(x => x.Id).ToList();
+
+            // Cross-module source integrity: an invoiced return must point to one exact,
+            // still-posted AP invoice line for this PO and item. Unattributed returns are
+            // permitted only against the PO line's genuinely unbilled received quantity.
+            var postedInvoiceLines = invoices.Where(x => x.Status == InvoiceStatus.Posted)
+                .SelectMany(x => x.Lines.Select(line => (Invoice: x, Line: line))).ToList();
+            foreach (var returnedLine in supplierReturns.SelectMany(x => x.Lines)
+                .Where(x => x.ApInvoiceLineId.HasValue))
+            {
+                var source = postedInvoiceLines.SingleOrDefault(x => x.Line.Id == returnedLine.ApInvoiceLineId!.Value);
+                if (source.Line == null || source.Invoice.PurchaseOrderId != purchaseOrderId ||
+                    source.Line.InventoryItemId != returnedLine.InventoryItemId ||
+                    !receiptLineById.TryGetValue(returnedLine.GoodsReceiptLineId, out var sourceReceiptLine) ||
+                    source.Line.PurchaseOrderLineId != sourceReceiptLine.PurchaseOrderLineId)
+                    exceptions.Add($"Supplier return line {returnedLine.Id} has an invalid or non-posted AP invoice-line source link.");
+            }
+            foreach (var source in postedInvoiceLines)
+            {
+                var returnedAgainstInvoiceLine = supplierReturns.SelectMany(x => x.Lines)
+                    .Where(x => x.ApInvoiceLineId == source.Line.Id).Sum(x => x.Quantity);
+                if (returnedAgainstInvoiceLine - source.Line.Quantity > quantityTolerance)
+                    exceptions.Add($"Supplier returns credited against AP invoice line {source.Line.Id} exceed its invoiced quantity.");
+            }
+            foreach (var poLine in po.Lines)
+            {
+                var grossReceived = receipts.SelectMany(x => x.Lines)
+                    .Where(x => x.PurchaseOrderLineId == poLine.Id).Sum(x => x.QuantityReceived);
+                var postedInvoiced = postedInvoiceLines
+                    .Where(x => x.Line.PurchaseOrderLineId == poLine.Id ||
+                        (!x.Line.PurchaseOrderLineId.HasValue && x.Line.InventoryItemId == poLine.InventoryItemId &&
+                         po.Lines.Count(y => y.InventoryItemId == poLine.InventoryItemId) == 1))
+                    .Sum(x => x.Line.Quantity);
+                var unbilledReturns = supplierReturns.SelectMany(x => x.Lines)
+                    .Where(x => !x.ApInvoiceLineId.HasValue &&
+                        receiptLineById.TryGetValue(x.GoodsReceiptLineId, out var sourceReceiptLine) &&
+                        sourceReceiptLine.PurchaseOrderLineId == poLine.Id).Sum(x => x.Quantity);
+                if (unbilledReturns - Math.Max(0m, grossReceived - postedInvoiced) > quantityTolerance)
+                    exceptions.Add($"Unattributed supplier returns on PO line {poLine.Id} exceed the received quantity not covered by posted AP invoice lines.");
+            }
             var commitments = await _db.Commitments
                 .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == purchaseOrderId)
                 .ToListAsync(ct);
