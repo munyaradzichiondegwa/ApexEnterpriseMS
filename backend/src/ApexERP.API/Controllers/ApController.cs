@@ -17,6 +17,9 @@ namespace ApexERP.API.Controllers
         int PaymentTermsDays, bool WhtApplicable, decimal WhtRate, string? BankName = null, string? BankAccountNo = null, string? BankBranch = null);
     public record PostApInvoiceRequest(Guid ApControlAccountId, Guid VatInputAccountId, Guid WhtPayableAccountId);
     public record ReverseApInvoiceRequest(DateTime ReversalDate, string Reason);
+    public record CreateSupplierCreditNotesRequest(DateTime CreditNoteDate);
+    public record ApplySupplierCreditRequest(Guid TargetInvoiceId, decimal Amount, DateTime ApplicationDate);
+    public record ReverseSupplierCreditRequest(DateTime ReversalDate, string Reason);
     public record ApPaymentRequest(Guid SupplierId, DateTime PaymentDate, string Currency, decimal Amount,
         PaymentMethod Method, Guid BankGlAccountId, Guid ApControlAccountId, Dictionary<Guid, decimal> Allocations,
         IReadOnlyCollection<SettlementComponentRequest>? ComponentAllocations = null,
@@ -200,6 +203,74 @@ namespace ApexERP.API.Controllers
             var query = _db.ApPayments.Where(x => x.CompanyId == CompanyId);
             if (year.HasValue) query = query.Where(x => x.PaymentDate.Year == year.Value);
             return Ok(await query.OrderByDescending(x => x.PaymentDate).Take(500).ToListAsync(ct));
+        }
+
+
+        [HttpGet("supplier-credit-notes")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetSupplierCreditNotes(CancellationToken ct)
+        {
+            var notes = await _db.ApSupplierCreditNotes.Include(x => x.Lines)
+                .Where(x => x.CompanyId == CompanyId)
+                .OrderByDescending(x => x.CreditNoteDate).ThenBy(x => x.CreditNoteNo)
+                .Take(500).ToListAsync(ct);
+            return Ok(notes);
+        }
+
+        [HttpPost("supplier-returns/{id:guid}/credit-notes")]
+        [HasPermission(Permissions.ApInvoicesPost)]
+        public async Task<IActionResult> CreateSupplierCreditNotes(Guid id, CreateSupplierCreditNotesRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var notes = await _ap.CreateSupplierCreditNotesFromReturnAsync(CompanyId, id, request.CreditNoteDate, ct);
+                return Ok(notes);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("supplier-credit-notes/{id:guid}/post")]
+        [HasPermission(Permissions.ApInvoicesPost)]
+        public async Task<IActionResult> PostSupplierCreditNote(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _ap.PostSupplierCreditNoteAsync(CompanyId, id, UserId, ct)); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("supplier-credit-notes/{id:guid}/apply")]
+        [HasPermission(Permissions.ApPaymentsCreate)]
+        public async Task<IActionResult> ApplySupplierCredit(Guid id, ApplySupplierCreditRequest request, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _ap.ApplySupplierCreditAsync(CompanyId, id, request.TargetInvoiceId,
+                    request.Amount, request.ApplicationDate, UserId, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("supplier-credit-applications/{id:guid}/reverse")]
+        [HasPermission(Permissions.ApPaymentsCreate)]
+        public async Task<IActionResult> ReverseSupplierCreditApplication(Guid id, ReverseSupplierCreditRequest request, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _ap.ReverseSupplierCreditApplicationAsync(CompanyId, id,
+                    request.ReversalDate, UserId, request.Reason, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("supplier-credit-notes/{id:guid}/reverse")]
+        [HasPermission(Permissions.ApInvoicesPost)]
+        public async Task<IActionResult> ReverseSupplierCreditNote(Guid id, ReverseSupplierCreditRequest request, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _ap.ReverseSupplierCreditNoteAsync(CompanyId, id,
+                    request.ReversalDate, UserId, request.Reason, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
         [HttpGet("ageing")]
