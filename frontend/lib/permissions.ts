@@ -56,6 +56,7 @@ export const PATH_MODULES: Record<string, string | null> = {
   "/integrations": "integrations",
   "/security": null,
   "/admin": "admin",
+  "/platform": "admin",
 };
 
 /** Can the user open this page? Unknown paths (login, register, ...) are not gated here. */
