@@ -10,6 +10,7 @@ namespace ApexERP.API.Controllers;
 public sealed record CreateCustomerReturnRequest(Guid DeliveryNoteId, DateTime ReturnDate, string Reason,
     IReadOnlyCollection<CustomerReturnLineInput> Lines);
 public sealed record InspectCustomerReturnRequest(IReadOnlyCollection<CustomerReturnInspectionInput> Lines);
+public sealed record CancelCustomerReturnRequest(string Reason);
 
 [Route("api/v1/crm/customer-returns")]
 public sealed class CustomerReturnsController : ApiControllerBase
@@ -18,9 +19,9 @@ public sealed class CustomerReturnsController : ApiControllerBase
     public CustomerReturnsController(CustomerReturnService returns) => _returns = returns;
 
     [HttpPost("{id:guid}/cancel")]
-    public async Task<IActionResult> Cancel(Guid id, CancellationToken ct)
+    public async Task<IActionResult> Cancel(Guid id, CancelCustomerReturnRequest request, CancellationToken ct)
     {
-        try { return Ok(await _returns.CancelAsync(CompanyId, id, UserId, ct)); }
+        try { return Ok(await _returns.CancelAsync(CompanyId, id, request.Reason, UserId, ct)); }
         catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         catch (DbUpdateException) { return Conflict(new { error = "Return source, quantity or workflow state changed concurrently. Refresh the return and retry." }); }
     }
