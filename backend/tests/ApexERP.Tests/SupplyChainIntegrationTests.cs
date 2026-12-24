@@ -1705,6 +1705,12 @@ public sealed class SupplyChainIntegrationTests
             var ageingAfterApplicationReversal = await ap.GetAgeingAsync(companyId, new DateTime(2026, 12, 31));
             Assert.Equal(60m, Assert.Single(ageingAfterApplicationReversal).Total);
 
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.ReverseSupplierCreditNoteAsync(companyId, creditNoteId,
+                    UtcDate(3), Guid.NewGuid(), "Reject backdated reversal"));
+            Assert.Equal(ApSupplierCreditNoteStatus.Posted,
+                (await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == creditNoteId)).Status);
+
             await ap.ReverseSupplierCreditNoteAsync(companyId, creditNoteId,
                 UtcDate(7), Guid.NewGuid(), "Correct the original credit note");
             Assert.Equal(ApSupplierCreditNoteStatus.Reversed,
