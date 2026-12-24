@@ -307,12 +307,19 @@ public sealed class CustomerReturnService
                     x.Id == line.SourceInventoryMovementId && x.CompanyId == companyId &&
                     x.DeliveryNoteLineId == line.DeliveryNoteLineId && x.MovementType == MovementType.Sale && x.Quantity < 0m, token)
                     ?? throw new InvalidOperationException("The original inventory issue movement for this return line is missing.");
+                var originalCogsAccountId = await (from journalLine in _db.JournalLines
+                    join journal in _db.JournalEntries on journalLine.JournalEntryId equals journal.Id
+                    where journal.CompanyId == companyId && journal.Id == sourceMovement.JournalEntryId &&
+                        journalLine.Debit > 0m
+                    select (Guid?)journalLine.GlAccountId).SingleOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("The original sale issue journal does not identify a single COGS debit account.");
                 var movement = await _inventory.ReceiveAsync(companyId, line.InventoryItemId, line.WarehouseId,
                     line.QuantityAccepted, line.UnitCost, result.ReturnDate, MovementType.CustomerReturn,
                     $"CR-{result.Id:N}-{line.Id:N}", sourceMovement.CostCentreId, token,
                     projectId: sourceMovement.ProjectId, fundCentreId: sourceMovement.FundCentreId, grantId: sourceMovement.GrantId,
                     lotNumber: trace?.LotNumber, serialNumber: trace?.SerialNumber, expiryDate: trace?.ExpiryDate,
-                    traceBalanceId: trace?.Id, customerReturnId: result.Id, customerReturnLineId: line.Id);
+                    traceBalanceId: trace?.Id, customerReturnId: result.Id, customerReturnLineId: line.Id,
+                    customerReturnCogsAccountId: originalCogsAccountId);
 
                 if (line.Disposition is "Quarantine" or "Rework")
                 {
