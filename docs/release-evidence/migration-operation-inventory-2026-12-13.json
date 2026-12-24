@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 102,
-  "migrationIdCount": 102,
+  "sourceFileCount": 103,
+  "migrationIdCount": 103,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2291,6 +2291,32 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261224140000"
+    },
+    {
+      "migrationId": "20261224150000_AddSalesQuoteLifecycle",
+      "className": "AddSalesQuoteLifecycle",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224150000_AddSalesQuoteLifecycle.cs",
+      "sourceSha": "e69b74cf5f1ff3e81f27a6baa317c49930317e0d",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 4,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "SalesQuotes",
+        "Customers",
+        "SalesOrders",
+        "IX_SalesQuotes_CompanyId_QuoteNo",
+        "IX_SalesQuotes_CompanyId_CustomerId_Status",
+        "IX_SalesQuotes_CustomerId",
+        "IX_SalesQuotes_ConvertedSalesOrderId",
+        "fn_guard_sales_quote_company",
+        "TR_SalesQuotes_Company",
+        "apex_rls_allowed",
+        "apex_rls_bypass_allowed"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261224150000"
     }
   ],
   "verificationBaseline": {
