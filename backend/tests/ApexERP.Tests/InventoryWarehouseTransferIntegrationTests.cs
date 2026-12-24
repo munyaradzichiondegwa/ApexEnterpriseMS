@@ -405,6 +405,8 @@ public sealed class InventoryWarehouseTransferIntegrationTests
         var destinationId = Guid.NewGuid();
         var receiptId = Guid.NewGuid();
         var lotId = Guid.NewGuid();
+        var quarantineActorId = Guid.NewGuid();
+        var quarantineDate = new DateTime(2026, 12, 2, 10, 0, 0, DateTimeKind.Utc);
         await using (var seed = db.NewContext(companyId))
         {
             seed.Companies.Add(new Company
@@ -433,8 +435,13 @@ public sealed class InventoryWarehouseTransferIntegrationTests
                 LotNumber = "Q-LOT-001", QuantityOnHand = 5m, UnitCost = 7m,
                 SourceMovementId = receiptId, IsQuarantined = true,
                 QuarantineReason = "Supplier quality nonconformance",
-                QuarantinedAt = new DateTime(2026, 12, 2, 10, 0, 0, DateTimeKind.Utc),
-                QuarantinedBy = Guid.NewGuid()
+                QuarantinedAt = quarantineDate, QuarantinedBy = quarantineActorId
+            });
+            seed.InventoryLotQuarantineEvents.Add(new InventoryLotQuarantineEvent
+            {
+                CompanyId = companyId, InventoryLotBalanceId = lotId,
+                Action = "Quarantined", Reason = "Supplier quality nonconformance",
+                ActorId = quarantineActorId, OccurredAt = quarantineDate
             });
             await seed.SaveChangesAsync();
         }
