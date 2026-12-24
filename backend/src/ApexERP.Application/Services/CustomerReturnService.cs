@@ -293,6 +293,22 @@ public sealed class CustomerReturnService
             return result;
         }, ct);
 
+    public Task<CustomerReturn> CancelAsync(Guid companyId, Guid id, Guid actorId, CancellationToken ct = default) =>
+        _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"sales-return:{companyId:N}:{id:N}", token);
+            var result = await _db.CustomerReturns.FirstOrDefaultAsync(x =>
+                x.Id == id && x.CompanyId == companyId, token)
+                ?? throw new InvalidOperationException("Customer return not found.");
+            if (result.Status != "Draft")
+                throw new InvalidOperationException("Only a draft customer return can be cancelled; received goods require inspection and disposition.");
+            result.Status = "Cancelled";
+            _audit.Record(companyId, actorId, "CustomerReturn.Cancelled", "Sales", nameof(CustomerReturn),
+                result.Id, "Draft", new { result.ReturnNumber, result.Status });
+            await _db.SaveChangesAsync(token);
+            return result;
+        }, ct);
+
     public Task<CustomerReturn> PostInventoryAsync(Guid companyId, Guid id, Guid actorId, CancellationToken ct = default) =>
         _db.InTransactionAsync(async token =>
         {
