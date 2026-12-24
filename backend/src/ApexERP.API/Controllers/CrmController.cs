@@ -610,6 +610,9 @@ namespace ApexERP.API.Controllers
                             deliveryNoteId: current.Id, deliveryNoteLineId: line.Id);
                         line.InventoryMovementId = movement.Id;
                     }
+                    // Persist every source movement link before the database posting trigger
+                    // validates the header's transition to Posted.
+                    await _db.SaveChangesAsync(token);
                     current.Status = "Posted";
                     current.PostedBy = UserId;
                     current.PostedAt = DateTime.UtcNow;
