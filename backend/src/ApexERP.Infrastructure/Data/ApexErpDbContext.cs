@@ -1065,7 +1065,7 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<CustomerReturnLine>().HasOne<InventoryItem>().WithMany().HasForeignKey(x => x.InventoryItemId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<CustomerReturnLine>().HasOne<InventoryLotBalance>().WithMany().HasForeignKey(x => x.InventoryLotBalanceId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<CustomerReturnLine>().HasOne<ArInvoiceLine>().WithMany().HasForeignKey(x => x.ArInvoiceLineId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<ArCreditNoteLine>().HasIndex(x => new { x.CompanyId, x.CustomerReturnLineId }).IsUnique();
+            modelBuilder.Entity<ArCreditNoteLine>().HasIndex(x => new { x.CompanyId, x.CustomerReturnLineId });
             modelBuilder.Entity<ArCreditNoteLine>().ToTable(t => t.HasCheckConstraint("CK_ArCreditNoteLines_Amounts", "\"Quantity\" > 0 AND \"NetAmount\" >= 0 AND \"VatAmount\" >= 0 AND \"TotalAmount\" = \"NetAmount\" + \"VatAmount\""));
             modelBuilder.Entity<ArCreditNoteLine>().HasOne<ArCreditNote>().WithMany().HasForeignKey(x => x.ArCreditNoteId).OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<ArCreditNoteLine>().HasOne<CustomerReturnLine>().WithMany().HasForeignKey(x => x.CustomerReturnLineId).OnDelete(DeleteBehavior.Restrict);
