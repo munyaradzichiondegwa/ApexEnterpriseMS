@@ -485,9 +485,13 @@ namespace ApexERP.Application.Services
                         ?? throw new InvalidOperationException("Every credit quantity must reference a line on this customer return.");
                     if (!returnLine.ArInvoiceLineId.HasValue || returnLine.QuantityAccepted <= 0m)
                         throw new InvalidOperationException("Only accepted return quantities linked to an original invoice line can be credited.");
+                    var deliveryLine = await Db.DeliveryNoteLines.FirstOrDefaultAsync(x =>
+                        x.Id == returnLine.DeliveryNoteLineId && x.CompanyId == companyId, token)
+                        ?? throw new InvalidOperationException("The original delivery line for this return no longer exists.");
                     var invoiceLine = invoice.Lines.SingleOrDefault(x => x.Id == returnLine.ArInvoiceLineId.Value &&
-                        x.InventoryItemId == returnLine.InventoryItemId)
-                        ?? throw new InvalidOperationException("The return line no longer matches an inventory line on the original invoice.");
+                        x.InventoryItemId == returnLine.InventoryItemId &&
+                        x.SalesOrderLineId == deliveryLine.SalesOrderLineId)
+                        ?? throw new InvalidOperationException("The return line must match the exact sales-order line and inventory line on the original invoice.");
                     var remaining = returnLine.QuantityAccepted - pendingCredits.GetValueOrDefault(returnLine.Id);
                     if (input.Quantity > remaining)
                         throw new InvalidOperationException("The requested credit quantity exceeds the accepted return quantity not already credited.");
