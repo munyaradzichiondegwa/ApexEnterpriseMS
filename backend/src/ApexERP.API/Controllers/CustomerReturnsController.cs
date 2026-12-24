@@ -3,6 +3,7 @@ using ApexERP.API.Authorization;
 using ApexERP.Application.Security;
 using ApexERP.Application.Services;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.API.Controllers;
 
@@ -21,6 +22,7 @@ public sealed class CustomerReturnsController : ApiControllerBase
     {
         try { return Ok(await _returns.CancelAsync(CompanyId, id, UserId, ct)); }
         catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        catch (DbUpdateException) { return Conflict(new { error = "Return source, quantity or workflow state changed concurrently. Refresh the return and retry." }); }
     }
 
     [HttpPost("{id:guid}/post-inventory")]
@@ -29,6 +31,7 @@ public sealed class CustomerReturnsController : ApiControllerBase
     {
         try { return Ok(await _returns.PostInventoryAsync(CompanyId, id, UserId, ct)); }
         catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        catch (DbUpdateException) { return Conflict(new { error = "Return source, quantity or workflow state changed concurrently. Refresh the return and retry." }); }
     }
 
     [HttpGet("delivery-notes/{deliveryNoteId:guid}/candidates")]
@@ -36,6 +39,7 @@ public sealed class CustomerReturnsController : ApiControllerBase
     {
         try { return Ok(await _returns.GetReturnCandidatesAsync(CompanyId, deliveryNoteId, ct)); }
         catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        catch (DbUpdateException) { return Conflict(new { error = "Return source, quantity or workflow state changed concurrently. Refresh the return and retry." }); }
     }
 
     [HttpGet]
@@ -52,6 +56,7 @@ public sealed class CustomerReturnsController : ApiControllerBase
             return CreatedAtAction(nameof(Get), new { deliveryNoteId = result.DeliveryNoteId }, result);
         }
         catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        catch (DbUpdateException) { return Conflict(new { error = "Return source, quantity or workflow state changed concurrently. Refresh the return and retry." }); }
     }
 
     [HttpPost("{id:guid}/receive")]
@@ -60,6 +65,7 @@ public sealed class CustomerReturnsController : ApiControllerBase
     {
         try { return Ok(await _returns.ReceiveAsync(CompanyId, id, UserId, ct)); }
         catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        catch (DbUpdateException) { return Conflict(new { error = "Return source, quantity or workflow state changed concurrently. Refresh the return and retry." }); }
     }
 
     [HttpPost("{id:guid}/inspect")]
@@ -68,5 +74,6 @@ public sealed class CustomerReturnsController : ApiControllerBase
     {
         try { return Ok(await _returns.InspectAsync(CompanyId, id, request.Lines, UserId, ct)); }
         catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        catch (DbUpdateException) { return Conflict(new { error = "Return source, quantity or workflow state changed concurrently. Refresh the return and retry." }); }
     }
 }
