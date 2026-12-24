@@ -13,7 +13,8 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
         Guid TenantId, Guid CompanyId, Guid ActorId, Guid CustomerId, Guid ItemId,
         Guid WarehouseId, Guid SalesOrderId, Guid FirstSalesOrderLineId, Guid SecondSalesOrderLineId,
         Guid DeliveryNoteId, Guid FirstDeliveryLineId, Guid SecondDeliveryLineId,
-        Guid FirstIssueMovementId, Guid SecondIssueMovementId);
+        Guid FirstIssueMovementId, Guid SecondIssueMovementId, Guid InvoiceId,
+        Guid FirstInvoiceLineId, Guid SecondInvoiceLineId);
 
     private static async Task<Seed> SeedAsync(TestDb db)
     {
@@ -33,6 +34,10 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
         var secondMovementId = Guid.NewGuid();
         var assetAccountId = Guid.NewGuid();
         var cogsAccountId = Guid.NewGuid();
+        var revenueAccountId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+        var firstInvoiceLineId = Guid.NewGuid();
+        var secondInvoiceLineId = Guid.NewGuid();
 
         await using var seed = db.NewContext(null);
         seed.CustomerOrganisations.Add(new CustomerOrganisation
@@ -49,7 +54,8 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
         await using var context = db.NewContext(companyId, actorId, tenantId);
         context.GlAccounts.AddRange(
             new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
-            new GlAccount { Id = cogsAccountId, CompanyId = companyId, Code = "5100", Name = "Cost of sales", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            new GlAccount { Id = cogsAccountId, CompanyId = companyId, Code = "5100", Name = "Cost of sales", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+            new GlAccount { Id = revenueAccountId, CompanyId = companyId, Code = "4000", Name = "Sales revenue", Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true });
         context.Customers.Add(new Customer
         {
             Id = customerId, CompanyId = companyId, Code = "RETURN-SOURCE-CUSTOMER",
@@ -104,9 +110,33 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
             });
         await context.SaveChangesAsync();
 
+        await using (var invoiceContext = db.NewContext(companyId, actorId, tenantId))
+        {
+            invoiceContext.ArInvoices.Add(new ArInvoice
+            {
+                Id = invoiceId, CompanyId = companyId, InvoiceNo = "AR-RETURN-SOURCE",
+                CustomerId = customerId,
+                InvoiceDate = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+                DueDate = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc),
+                Currency = "USD", ExchangeRate = 1m, Subtotal = 100m, VatAmount = 0m,
+                Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted
+            });
+            invoiceContext.ArInvoiceLines.AddRange(
+                new ArInvoiceLine { Id = firstInvoiceLineId, ArInvoiceId = invoiceId, SalesOrderLineId = firstOrderLineId,
+                    InventoryItemId = itemId, Description = "Order line one", Quantity = 5m, UnitPrice = 10m,
+                    LineSubtotal = 50m, LineVat = 0m, LineTotal = 50m, GlAccountId = revenueAccountId },
+                new ArInvoiceLine { Id = secondInvoiceLineId, ArInvoiceId = invoiceId, SalesOrderLineId = secondOrderLineId,
+                    InventoryItemId = itemId, Description = "Order line two", Quantity = 5m, UnitPrice = 10m,
+                    LineSubtotal = 50m, LineVat = 0m, LineTotal = 50m, GlAccountId = revenueAccountId });
+            var order = await invoiceContext.SalesOrders.SingleAsync(x => x.Id == orderId);
+            order.ArInvoiceId = invoiceId;
+            order.Status = SalesOrderStatus.Invoiced;
+            await invoiceContext.SaveChangesAsync();
+        }
+
         return new Seed(tenantId, companyId, actorId, customerId, itemId, warehouseId, orderId,
             firstOrderLineId, secondOrderLineId, noteId, firstDeliveryLineId, secondDeliveryLineId,
-            firstMovementId, secondMovementId);
+            firstMovementId, secondMovementId, invoiceId, firstInvoiceLineId, secondInvoiceLineId);
     }
 
     private static CustomerReturn NewReturn(Seed seed, string number) => new()
@@ -139,6 +169,27 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
         context.CustomerReturns.Add(NewReturn(seed, "CR-SOURCE-MISMATCH"));
         await context.SaveChangesAsync();
         context.CustomerReturnLines.Add(NewLine(seed, seed.FirstDeliveryLineId, seed.SecondIssueMovementId, 1m));
+
+        var error = await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+        var pg = Assert.IsType<PostgresException>(error.InnerException);
+        Assert.Equal(PostgresErrorCodes.RaiseException, pg.SqlState);
+    }
+
+    [PostgresFact]
+    public async Task Return_line_must_reference_the_exact_invoice_line_for_its_sales_order_line()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seed = await SeedAsync(db);
+
+        await using var context = db.NewContext(seed.CompanyId, seed.ActorId, seed.TenantId);
+        var header = NewReturn(seed, "CR-INVOICE-LINE-MISMATCH");
+        context.CustomerReturns.Add(header);
+        await context.SaveChangesAsync();
+        context.CustomerReturnLines.Add(NewLine(seed, seed.FirstDeliveryLineId, seed.FirstIssueMovementId, 1m)
+        {
+            CustomerReturnId = header.Id,
+            ArInvoiceLineId = seed.SecondInvoiceLineId
+        });
 
         var error = await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
         var pg = Assert.IsType<PostgresException>(error.InnerException);
