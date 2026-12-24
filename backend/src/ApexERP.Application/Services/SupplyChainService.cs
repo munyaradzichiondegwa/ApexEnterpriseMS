@@ -948,11 +948,15 @@ namespace ApexERP.Application.Services
                         " has an invalid source credit note or target AP invoice.");
             }
 
-            var postedInvoiceBaseAmount = postedInvoices.Sum(x => x.Subtotal * x.ExchangeRate);
+            var postedCreditNotes = creditNotes.Where(x => x.Status == ApSupplierCreditNoteStatus.Posted &&
+                JournalStatus(x.JournalEntryId) == "Posted").ToList();
+            var postedInvoiceBaseAmount = postedInvoices.Sum(x => x.Subtotal * x.ExchangeRate) -
+                postedCreditNotes.Sum(x => x.Subtotal * x.ExchangeRate);
             var reversedInvoiceBaseAmount = reversedInvoices.Sum(x => x.Subtotal * x.ExchangeRate);
             var postedInventoryInvoiceAmount = postedInvoices.Sum(x =>
                 x.Lines.Where(line => line.InventoryItemId.HasValue)
-                    .Sum(line => line.LineSubtotal * x.ExchangeRate));
+                    .Sum(line => line.LineSubtotal * x.ExchangeRate)) -
+                postedCreditNotes.Sum(x => x.Subtotal * x.ExchangeRate);
             var receivedQuantityByPoLine = receipts.SelectMany(x => x.Lines)
                 .GroupBy(x => x.PurchaseOrderLineId)
                 .ToDictionary(x => x.Key, x => x.Sum(line => line.QuantityReceived));
@@ -988,11 +992,22 @@ namespace ApexERP.Application.Services
                 invoicedQuantityByPoLine[poLineId] =
                     invoicedQuantityByPoLine.GetValueOrDefault(poLineId) + invoiceLine.Quantity;
             }
+            foreach (var creditLine in postedCreditNotes.SelectMany(x => x.Lines))
+            {
+                var sourceInvoiceLine = postedInvoices.SelectMany(x => x.Lines)
+                    .SingleOrDefault(x => x.Id == creditLine.ApInvoiceLineId);
+                if (sourceInvoiceLine?.PurchaseOrderLineId is Guid sourcePoLineId)
+                    invoicedQuantityByPoLine[sourcePoLineId] =
+                        invoicedQuantityByPoLine.GetValueOrDefault(sourcePoLineId) - creditLine.Quantity;
+            }
             foreach (var invoiced in invoicedQuantityByPoLine)
             {
-                var received = receivedQuantityByPoLine.GetValueOrDefault(invoiced.Key);
+                var returnedQuantity = supplierReturns.SelectMany(x => x.Lines)
+                    .Where(x => receiptLineById.TryGetValue(x.GoodsReceiptLineId, out var receiptLine) &&
+                        receiptLine.PurchaseOrderLineId == invoiced.Key).Sum(x => x.Quantity);
+                var received = Math.Max(0m, receivedQuantityByPoLine.GetValueOrDefault(invoiced.Key) - returnedQuantity);
                 if (invoiced.Value - received > quantityTolerance)
-                    exceptions.Add($"Posted AP invoice quantity for purchase-order line {invoiced.Key} exceeds its cumulative goods-received quantity.");
+                    exceptions.Add($"Net AP invoice quantity after supplier credits for purchase-order line {invoiced.Key} exceeds its net goods-received quantity.");
             }
             if (goodsReceivedAmount > tolerance &&
                 postedInventoryInvoiceAmount > goodsReceivedAmount + tolerance)
