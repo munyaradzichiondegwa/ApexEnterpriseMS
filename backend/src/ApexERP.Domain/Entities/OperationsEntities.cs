@@ -131,6 +131,23 @@ namespace ApexERP.Domain.Entities
         public string? Notes { get; set; }
     }
 
+    /// <summary>Customer quotation aggregate with immutable, append-only version snapshots.</summary>
+    public class SalesQuote : TenantEntity
+    {
+        public string QuoteNo { get; set; } = string.Empty;
+        public Guid CustomerId { get; set; }
+        public DateTime QuoteDate { get; set; }
+        public DateTime ValidUntil { get; set; }
+        public int CurrentVersion { get; set; } = 1;
+        public string Status { get; set; } = "Draft";
+        public string VersionsJson { get; set; } = "[]";
+        public Guid? ConvertedSalesOrderId { get; set; }
+        public DateTime? SubmittedAt { get; set; }
+        public Guid? ApprovedBy { get; set; }
+        public DateTime? ApprovedAt { get; set; }
+        public string? DecisionReason { get; set; }
+    }
+
     public class SalesOrder : TenantEntity
     {
         public string OrderNo { get; set; } = string.Empty;
