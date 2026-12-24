@@ -208,6 +208,18 @@ public sealed class AddApSupplierCreditLifecycle : Migration
                         RAISE EXCEPTION 'AP supplier credit note WHT account must belong to the same company.';
                     END IF;
                 END IF;
+                IF NEW."JournalEntryId" IS NOT NULL THEN
+                    SELECT "CompanyId" INTO v_company FROM "JournalEntries" WHERE "Id" = NEW."JournalEntryId";
+                    IF NOT FOUND OR v_company IS DISTINCT FROM NEW."CompanyId" THEN
+                        RAISE EXCEPTION 'AP supplier credit note journal must belong to the same company.';
+                    END IF;
+                END IF;
+                IF NEW."ReversalJournalEntryId" IS NOT NULL THEN
+                    SELECT "CompanyId" INTO v_company FROM "JournalEntries" WHERE "Id" = NEW."ReversalJournalEntryId";
+                    IF NOT FOUND OR v_company IS DISTINCT FROM NEW."CompanyId" THEN
+                        RAISE EXCEPTION 'AP supplier credit note reversal journal must belong to the same company.';
+                    END IF;
+                END IF;
                 IF NEW."SourceWhtTaxComponentId" IS NOT NULL AND NOT EXISTS (
                     SELECT 1 FROM "InvoiceTaxComponents" t
                     WHERE t."Id" = NEW."SourceWhtTaxComponentId" AND t."CompanyId" = NEW."CompanyId"
@@ -235,7 +247,7 @@ public sealed class AddApSupplierCreditLifecycle : Migration
             $function$;
 
             CREATE TRIGGER TR_ApSupplierCreditNotes_Company
-            BEFORE INSERT OR UPDATE OF "CompanyId", "SupplierId", "SupplierReturnId", "ApInvoiceId", "ApControlAccountId", "WhtPayableAccountId", "SourceWhtTaxComponentId", "FundCentreId", "GrantId", "ProjectId"
+            BEFORE INSERT OR UPDATE OF "CompanyId", "SupplierId", "SupplierReturnId", "ApInvoiceId", "ApControlAccountId", "WhtPayableAccountId", "SourceWhtTaxComponentId", "FundCentreId", "GrantId", "ProjectId", "JournalEntryId", "ReversalJournalEntryId"
             ON "ApSupplierCreditNotes"
             FOR EACH ROW EXECUTE FUNCTION fn_guard_ap_supplier_credit_note_company();
 
@@ -255,6 +267,7 @@ public sealed class AddApSupplierCreditLifecycle : Migration
                 v_tax_invoice_id uuid;
                 v_tax_type integer;
                 v_cost_centre_company uuid;
+                v_account_company uuid;
             BEGIN
                 SELECT "CompanyId", "SupplierReturnId", "ApInvoiceId"
                     INTO v_note_company, v_note_return_id, v_note_invoice_id
@@ -300,12 +313,39 @@ public sealed class AddApSupplierCreditLifecycle : Migration
                         RAISE EXCEPTION 'AP supplier credit note cost centre must belong to the same company.';
                     END IF;
                 END IF;
+                SELECT "CompanyId" INTO v_account_company FROM "GlAccounts" WHERE "Id" = NEW."ExpenseOrAssetAccountId";
+                IF NOT FOUND OR v_account_company IS DISTINCT FROM NEW."CompanyId" THEN
+                    RAISE EXCEPTION 'AP supplier credit note expense/asset account must belong to the same company.';
+                END IF;
+                IF NEW."GrniAccountId" IS NOT NULL THEN
+                    SELECT "CompanyId" INTO v_account_company FROM "GlAccounts" WHERE "Id" = NEW."GrniAccountId";
+                    IF NOT FOUND OR v_account_company IS DISTINCT FROM NEW."CompanyId" THEN
+                        RAISE EXCEPTION 'AP supplier credit note GRNI account must belong to the same company.';
+                    END IF;
+                END IF;
+                IF NEW."PriceVarianceAccountId" IS NOT NULL THEN
+                    SELECT "CompanyId" INTO v_account_company FROM "GlAccounts" WHERE "Id" = NEW."PriceVarianceAccountId";
+                    IF NOT FOUND OR v_account_company IS DISTINCT FROM NEW."CompanyId" THEN
+                        RAISE EXCEPTION 'AP supplier credit note PPV account must belong to the same company.';
+                    END IF;
+                END IF;
+                IF NEW."VatInputAccountId" IS NOT NULL THEN
+                    SELECT "CompanyId" INTO v_account_company FROM "GlAccounts" WHERE "Id" = NEW."VatInputAccountId";
+                    IF NOT FOUND OR v_account_company IS DISTINCT FROM NEW."CompanyId" THEN
+                        RAISE EXCEPTION 'AP supplier credit note VAT account must belong to the same company.';
+                    END IF;
+                END IF;
+                IF NEW."TaxCodeId" IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM "TaxCodes" t WHERE t."Id" = NEW."TaxCodeId" AND t."CompanyId" = NEW."CompanyId"
+                ) THEN
+                    RAISE EXCEPTION 'AP supplier credit note tax code must belong to the same company.';
+                END IF;
                 RETURN NEW;
             END;
             $function$;
 
             CREATE TRIGGER TR_ApSupplierCreditNoteLines_SourceCompany
-            BEFORE INSERT OR UPDATE OF "CompanyId", "ApSupplierCreditNoteId", "SupplierReturnLineId", "ApInvoiceLineId", "SourceVatTaxComponentId", "CostCentreId"
+            BEFORE INSERT OR UPDATE OF "CompanyId", "ApSupplierCreditNoteId", "SupplierReturnLineId", "ApInvoiceLineId", "SourceVatTaxComponentId", "CostCentreId", "ExpenseOrAssetAccountId", "GrniAccountId", "PriceVarianceAccountId", "VatInputAccountId", "TaxCodeId"
             ON "ApSupplierCreditNoteLines"
             FOR EACH ROW EXECUTE FUNCTION fn_guard_ap_supplier_credit_note_line_source();
 
