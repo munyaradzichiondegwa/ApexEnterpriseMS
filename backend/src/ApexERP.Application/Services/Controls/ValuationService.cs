@@ -471,6 +471,11 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The original invoice carries VAT; select its VAT output control account.");
                 if (invoice.VatAmount > 0m && invoice.VatOutputAccountId.HasValue && invoice.VatOutputAccountId != vatOutputAccountId)
                     throw new InvalidOperationException("The VAT output account must match the posted invoice.");
+                var customer = await Db.Customers.FirstOrDefaultAsync(x =>
+                    x.Id == customerReturn.CustomerId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The customer linked to the original invoice was not found.");
+                if (customer.ArAccountId.HasValue && customer.ArAccountId.Value != arControlAccountId)
+                    throw new InvalidOperationException("The credit note must use the customer's configured AR control account.");
                 await EnsureAccountsAsync(companyId, token, arControlAccountId, vatOutputAccountId);
 
                 var pendingCredits = await (from line in Db.ArCreditNoteLines
