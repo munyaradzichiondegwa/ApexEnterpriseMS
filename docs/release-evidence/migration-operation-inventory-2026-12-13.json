@@ -1,7 +1,7 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 106,
+  "sourceFileCount": 105,
   "migrationIdCount": 106,
   "migrations": [
     {
