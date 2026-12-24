@@ -855,7 +855,8 @@ namespace ApexERP.Application.Services
             // Serialise concurrent number generation (the lock lasts until the request's transaction ends).
             await _db.TryAcquireTransactionLockAsync($"docno:{companyId:N}:AP", ct);
             var count = await _db.ApInvoices.IgnoreQueryFilters().CountAsync(i => i.CompanyId == companyId, ct)
-                        + await _db.ApPayments.IgnoreQueryFilters().CountAsync(p => p.CompanyId == companyId, ct);
+                        + await _db.ApPayments.IgnoreQueryFilters().CountAsync(p => p.CompanyId == companyId, ct)
+                        + await _db.ApSupplierCreditNotes.IgnoreQueryFilters().CountAsync(x => x.CompanyId == companyId, ct);
             return $"{yearPrefix}{(count + 1):D5}";
         }
     }
