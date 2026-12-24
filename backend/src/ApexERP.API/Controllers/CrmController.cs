@@ -20,6 +20,7 @@ namespace ApexERP.API.Controllers
         string? VehicleReference, string RecipientName, string SignedBy, DateTime SignedAt,
         string EvidenceReference, List<DeliveryNoteLineRequest> Lines);
     public record CancelSalesOrderRequest(string Reason);
+    public record CancelDeliveryNoteRequest(string Reason);
     public record SalesQuoteLineRequest(Guid InventoryItemId, decimal Quantity, decimal UnitPrice);
     public record CreateSalesQuoteRequest(Guid CustomerId, DateTime QuoteDate, DateTime ValidUntil,
         List<SalesQuoteLineRequest> Lines, string? Notes);
@@ -640,6 +641,55 @@ namespace ApexERP.API.Controllers
                 return note == null ? NotFound() : Ok(note);
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("delivery-notes/{id}/cancel")]
+        public async Task<IActionResult> CancelDeliveryNote(Guid id, [FromBody] CancelDeliveryNoteRequest req,
+            CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(req.Reason) || req.Reason.Trim().Length > 1000)
+                return BadRequest(new { error = "A cancellation reason of 1–1000 characters is required." });
+
+            try
+            {
+                var note = await _db.InTransactionAsync(async token =>
+                {
+                    var initial = await _db.DeliveryNotes.AsNoTracking().FirstOrDefaultAsync(x =>
+                        x.Id == id && x.CompanyId == CompanyId, token);
+                    if (initial == null) return null;
+
+                    await _db.AcquireTransactionLockAsync(
+                        $"sales-order-state:{CompanyId:N}:{initial.SalesOrderId:N}", token);
+                    await _db.AcquireTransactionLockAsync($"delivery-note:{CompanyId:N}:{id:N}", token);
+
+                    var current = await _db.DeliveryNotes.Include(x => x.Lines)
+                        .FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, token);
+                    if (current == null) return null;
+                    if (current.Status == "Cancelled") return current;
+                    if (current.Status != "Draft")
+                        throw new InvalidOperationException(
+                            "Only draft delivery notes can be cancelled. Posted dispatches require a controlled customer-return process.");
+
+                    var movementExists = await _db.InventoryMovements.AnyAsync(x =>
+                        x.CompanyId == CompanyId && x.DeliveryNoteId == current.Id, token);
+                    if (movementExists)
+                        throw new InvalidOperationException(
+                            "A delivery note with posted inventory movements cannot be cancelled.");
+
+                    current.Status = "Cancelled";
+                    _audit.Record(CompanyId, UserId, "CRM.DeliveryNoteCancelled", "CRM",
+                        nameof(DeliveryNote), current.Id, new { status = "Draft" },
+                        new { status = current.Status, reason = req.Reason.Trim(), current.SalesOrderId });
+                    await _db.SaveChangesAsync(token);
+                    return current;
+                }, ct);
+
+                return note == null ? NotFound() : Ok(note);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { error = ex.Message });
+            }
         }
 
         [HttpPost("sales-orders/{id}/fulfill")]
