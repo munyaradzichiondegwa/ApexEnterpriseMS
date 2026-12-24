@@ -274,6 +274,9 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
             Assert.Equal(2m, await fulfilmentContext.InventoryMovements.Where(x =>
                 x.DeliveryNoteId == note.Id && x.MovementType == MovementType.Sale)
                 .SumAsync(x => (decimal?)(-x.Quantity)) ?? 0m);
+            // A partial dispatch releases only the dispatched portion of the order's stock reservation.
+            await fulfilmentInventory.IssueAsync(companyId, itemId, null, 1m,
+                new DateTime(2026, 12, 21), MovementType.Adjustment, "POST-PARTIAL-DISPATCH-AVAILABLE-STOCK");
 
             await using (var tamperContext = db.NewContext(companyId, userId, tenantId))
             {
@@ -310,12 +313,12 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
         Assert.Single(await verify.ArInvoices.Where(x => x.Id == fulfilledOrder.ArInvoiceId).ToListAsync());
         Assert.Equal(SalesOrderStatus.Draft,
             (await verify.SalesOrders.SingleAsync(x => x.Id == secondOrderId)).Status);
-        Assert.Equal(1m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+        Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
         Assert.Equal(2, await verify.InventoryMovements.CountAsync(x => x.MovementType == MovementType.Sale));
         var deliveryMovement = await verify.InventoryMovements.SingleAsync(x => x.DeliveryNoteId != null);
         Assert.Equal(firstOrderId, deliveryMovement.SalesOrderId);
         Assert.NotNull(deliveryMovement.DeliveryNoteLineId);
-        Assert.Single(await verify.JournalEntries.ToListAsync());
+        Assert.Equal(2, await verify.JournalEntries.CountAsync());
         Assert.Equal(2, await verify.SalesOrders.CountAsync(x => x.CompanyId == companyId));
 
         await using var reservationContext = db.NewContext(companyId, userId, tenantId);
