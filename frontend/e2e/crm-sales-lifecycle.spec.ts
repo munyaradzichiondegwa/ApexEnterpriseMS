@@ -112,7 +112,8 @@ test("CRM lead progression and reason-coded sales-order cancellation are exposed
   await page.getByRole("button", { name: "Create partial delivery note" }).click();
   await expect.poll(() => deliveryNoteRequest?.lines?.[0]?.quantity).toBe(1);
   expect(deliveryNoteRequest?.lines?.[0]?.salesOrderLineId).toBe(orderLineId);
-  await page.getByRole("button", { name: "Post dispatch" }).click();
+  await page.getByRole("button", { name: "Allocate & post" }).click();
+  await page.getByRole("button", { name: "Confirm and post dispatch" }).click();
   await expect(page.getByText(/DN-TEST-0001 · Posted/)).toBeVisible();
 
   await fulfilRow.getByRole("button", { name: "Dispatch all remaining" }).click();
