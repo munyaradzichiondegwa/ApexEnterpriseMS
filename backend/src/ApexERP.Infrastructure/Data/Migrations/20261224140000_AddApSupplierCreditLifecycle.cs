@@ -291,8 +291,10 @@ public sealed class AddApSupplierCreditLifecycle : Migration
                 ) THEN
                     RAISE EXCEPTION 'A supplier return line may have only one active AP supplier credit-note attribution.';
                 END IF;
-                SELECT "CompanyId", "ApInvoiceId" INTO v_line_company, v_line_invoice_id
-                    FROM "ApInvoiceLines" WHERE "Id" = NEW."ApInvoiceLineId";
+                SELECT i."CompanyId", l."ApInvoiceId" INTO v_line_company, v_line_invoice_id
+                    FROM "ApInvoiceLines" l
+                    JOIN "ApInvoices" i ON i."Id" = l."ApInvoiceId"
+                    WHERE l."Id" = NEW."ApInvoiceLineId";
                 IF NOT FOUND OR v_line_company IS DISTINCT FROM NEW."CompanyId" OR
                     v_line_invoice_id IS DISTINCT FROM v_note_invoice_id THEN
                     RAISE EXCEPTION 'AP supplier credit note line must reference the exact source invoice in the same company.';
