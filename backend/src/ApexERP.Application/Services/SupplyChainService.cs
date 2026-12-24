@@ -1000,7 +1000,7 @@ namespace ApexERP.Application.Services
             var invoicePaidAmount = postedInvoices.Sum(x => Math.Max(0m, x.Total - x.Outstanding));
             var activeAllocationsByInvoice = new Dictionary<Guid, decimal>();
             var activeCreditApplications = creditApplications.Where(x => !x.ReversedAtUtc.HasValue).ToList();
-            var activeCreditAppliedAmount = activeCreditApplications.Sum(x => x.AppliedAmount);
+            var activeCreditAppliedAmount = activeCreditApplications.Where(x => invoiceIds.Contains(x.ApInvoiceId)).Sum(x => x.AppliedAmount);
             foreach (var payment in payments)
             {
                 var paymentJournalStatus = JournalStatus(payment.JournalEntryId);
