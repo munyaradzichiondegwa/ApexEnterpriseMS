@@ -23,6 +23,14 @@ export default function CrmPage() {
   const [fulfillmentWarehouseId, setFulfillmentWarehouseId] = useState("");
   const [selectedDispatchOrderId, setSelectedDispatchOrderId] = useState("");
   const [deliveryNotes, setDeliveryNotes] = useState<any[]>([]);
+  const [returns, setReturns] = useState<any[]>([]);
+  const [returnDeliveryNotes, setReturnDeliveryNotes] = useState<any[]>([]);
+  const [selectedReturnOrderId, setSelectedReturnOrderId] = useState("");
+  const [returnCandidates, setReturnCandidates] = useState<any | null>(null);
+  const [returnQuantities, setReturnQuantities] = useState<Record<string, number>>({});
+  const [returnReason, setReturnReason] = useState("");
+  const [inspectionReturnId, setInspectionReturnId] = useState("");
+  const [inspectionDrafts, setInspectionDrafts] = useState<Record<string, { quantityAccepted: number; quantityRejected: number; disposition: string; notes: string }>>({});
   const [traceDispatch, setTraceDispatch] = useState<{ noteId: string; lines: any[] } | null>(null);
   const [traceSelections, setTraceSelections] = useState<Record<string, Array<{ traceBalanceId: string; quantity: number }>>>({});
   const [deliveryQuantities, setDeliveryQuantities] = useState<Record<string, number>>({});
@@ -33,7 +41,7 @@ export default function CrmPage() {
   const [cancellationReason, setCancellationReason] = useState("");
   const [orderForm, setOrderForm] = useState({ customerId: "", orderDate: new Date().toISOString().slice(0, 10), inventoryItemId: "", quantity: 1, unitPrice: 0 });
   const [invoiceAccounts, setInvoiceAccounts] = useState({ incomeAccountId: "", vatControlAccountId: "" });
-  const [tab, setTab] = useState<"leads" | "quotes" | "orders">("leads");
+  const [tab, setTab] = useState<"leads" | "quotes" | "orders" | "returns">("leads");
   const [quoteDecisionReason, setQuoteDecisionReason] = useState("");
   const [quoteForm, setQuoteForm] = useState({ customerId: "", quoteDate: new Date().toISOString().slice(0, 10), validUntil: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10), inventoryItemId: "", quantity: 1, unitPrice: 0, notes: "" });
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +51,7 @@ export default function CrmPage() {
     api.get("/crm/leads").then((r) => setLeads(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/crm/sales-orders").then((r) => setOrders(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/crm/sales-quotes").then((r) => setQuotes(r.data)).catch((e) => setError(extractErrorMessage(e)));
+    api.get("/crm/customer-returns").then((r) => setReturns(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/ar/customers").then((r) => setCustomers(r.data)).catch(() => {});
     api.get("/inventory/items").then((r) => setItems(r.data.filter((x: any) => x.isActive))).catch(() => {});
     api.get("/gl/accounts").then((r) => setAccounts(r.data.filter((x: any) => x.isActive))).catch(() => {});
@@ -243,12 +252,132 @@ export default function CrmPage() {
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
+  async function openReturnDeliveryNotes(orderId: string) {
+    setSelectedReturnOrderId(orderId);
+    setReturnDeliveryNotes([]);
+    setReturnCandidates(null);
+    if (!orderId) return;
+    try {
+      const response = await api.get(`/crm/sales-orders/${orderId}/delivery-notes`);
+      setReturnDeliveryNotes(response.data.filter((note: any) => note.status === "Posted"));
+      setError(null);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function openReturnCandidates(noteId: string) {
+    setReturnCandidates(null);
+    setReturnQuantities({});
+    if (!noteId) return;
+    try {
+      const response = await api.get(`/crm/customer-returns/delivery-notes/${noteId}/candidates`);
+      setReturnCandidates(response.data);
+      setError(null);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function refreshReturns() {
+    try {
+      const response = await api.get("/crm/customer-returns");
+      setReturns(response.data);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function createCustomerReturn() {
+    if (!returnCandidates || !returnReason.trim()) {
+      setError("Select a posted delivery note and enter a return reason.");
+      return;
+    }
+    if (returnCandidates.lines.some((line: any) => line.invoiceExists && !line.financialCreditAvailable)) {
+      setError("The original invoice is missing an exact sales-order line link. Reconcile the invoice source before recording a creditable return.");
+      return;
+    }
+    const lines = returnCandidates.lines.flatMap((line: any) => line.sourceMovements.map((movement: any) => {
+      const quantityReturned = Number(returnQuantities[movement.id] ?? 0);
+      return quantityReturned > 0 ? {
+        deliveryNoteLineId: line.deliveryNoteLineId,
+        quantityReturned,
+        sourceInventoryMovementId: movement.id,
+        inventoryLotBalanceId: movement.inventoryLotBalanceId
+      } : null;
+    }).filter(Boolean));
+    if (!lines.length) { setError("Enter a positive quantity against at least one original issue movement."); return; }
+    for (const line of returnCandidates.lines) {
+      for (const movement of line.sourceMovements) {
+        const quantity = Number(returnQuantities[movement.id] ?? 0);
+        if (quantity > Number(movement.quantityRemaining) + 0.000001) {
+          setError(`Return quantity exceeds the remaining source issue quantity for ${line.sku}.`);
+          return;
+        }
+        if (quantity > 0 && movement.traceabilityEvidenceMissing) {
+          setError(`The original lot or serial evidence is missing for ${line.sku}; reconcile it before intake.`);
+          return;
+        }
+      }
+    }
+    try {
+      await api.post("/crm/customer-returns", {
+        deliveryNoteId: returnCandidates.deliveryNoteId,
+        returnDate: new Date().toISOString().slice(0, 10),
+        reason: returnReason.trim(),
+        lines
+      });
+      setReturnReason("");
+      setReturnCandidates(null);
+      setReturnQuantities({});
+      setError(null);
+      await refreshReturns();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function receiveCustomerReturn(id: string) {
+    try { await api.post(`/crm/customer-returns/${id}/receive`); setError(null); await refreshReturns(); }
+    catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function cancelCustomerReturn(id: string) {
+    try { await api.post(`/crm/customer-returns/${id}/cancel`); setError(null); await refreshReturns(); }
+    catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function postCustomerReturnInventory(id: string) {
+    try { await api.post(`/crm/customer-returns/${id}/post-inventory`); setError(null); await refreshReturns(); }
+    catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  function openReturnInspection(returnRecord: any) {
+    setInspectionReturnId(returnRecord.id);
+    setInspectionDrafts(Object.fromEntries((returnRecord.lines ?? []).map((line: any) => {
+      const item = items.find(x => x.id === line.inventoryItemId);
+      const traceable = item?.requiresLotTracking || item?.requiresSerialTracking || item?.requiresExpiryTracking;
+      return [line.id, { quantityAccepted: 0, quantityRejected: 0, disposition: traceable ? "Quarantine" : "Restock", notes: "" }];
+    })));
+  }
+
+  async function inspectCustomerReturn(returnRecord: any) {
+    const lines = (returnRecord.lines ?? []).map((line: any) => {
+      const decision = inspectionDrafts[line.id] ?? { quantityAccepted: 0, quantityRejected: 0, disposition: "Restock", notes: "" };
+      return { lineId: line.id, ...decision };
+    });
+    if (lines.some((line: any, index: number) =>
+      Number(line.quantityAccepted) < 0 || Number(line.quantityRejected) < 0 ||
+      Math.abs(Number(line.quantityAccepted) + Number(line.quantityRejected) - Number(returnRecord.lines[index].quantityReturned)) > 0.000001)) {
+      setError("For every line, accepted plus rejected quantity must equal the quantity physically returned.");
+      return;
+    }
+    try {
+      await api.post(`/crm/customer-returns/${returnRecord.id}/inspect`, { lines });
+      setInspectionReturnId("");
+      setError(null);
+      await refreshReturns();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
   return (
     <AppShell>
       <h1 className="text-2xl font-bold mb-1">CRM & Sales</h1>
       <p className="text-slate-500 mb-6">Lead pipeline, quotation approval, stock-reserved sales orders, fulfilment and AR invoicing.</p>
       <div className="flex gap-2 mb-6">
-        {(["leads", "quotes", "orders"] as const).map((t) => (<button key={t} className={tab === t ? "btn-primary" : "btn-secondary"} onClick={() => setTab(t)}>{t === "leads" ? "Leads" : t === "quotes" ? "Quotations" : "Sales Orders"}</button>))}
+        {(["leads", "quotes", "orders", "returns"] as const).map((t) => (<button key={t} className={tab === t ? "btn-primary" : "btn-secondary"} onClick={() => setTab(t)}>{t === "leads" ? "Leads" : t === "quotes" ? "Quotations" : t === "orders" ? "Sales Orders" : "Customer Returns"}</button>))}
       </div>
       {error && <div className="text-sm text-red-600 mb-4">{error}</div>}
 
@@ -450,6 +579,128 @@ export default function CrmPage() {
             {!customers.length&&<p className="text-xs text-amber-700">Create an active customer before raising a sales order.</p>}
             {!items.length&&<p className="text-xs text-amber-700">Create an active inventory item before raising a sales order.</p>}
           </form>
+        </div>
+      )}
+
+      {tab === "returns" && (
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+          <section className="card space-y-4">
+            <h2 className="font-semibold">Customer return intake</h2>
+            <p className="text-xs text-slate-500">Returns are created only from posted delivery notes. Each quantity is tied to the exact original inventory issue and traceability balance.</p>
+            <div>
+              <label className="label">Sales order</label>
+              <select className="input" value={selectedReturnOrderId} onChange={e => openReturnDeliveryNotes(e.target.value)}>
+                <option value="">Select a sales order</option>
+                {orders.filter((order: any) => order.status !== "Cancelled").map((order: any) =>
+                  <option key={order.id} value={order.id}>{order.orderNo} — {customers.find(x => x.id === order.customerId)?.name ?? order.customerId}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="label">Posted delivery note</label>
+              <select className="input" value={returnCandidates?.deliveryNoteId ?? ""} onChange={e => openReturnCandidates(e.target.value)}>
+                <option value="">Select a posted delivery note</option>
+                {returnDeliveryNotes.map((note: any) =>
+                  <option key={note.id} value={note.id}>{note.noteNumber} — {new Date(note.dispatchDate).toLocaleDateString()}</option>)}
+              </select>
+            </div>
+            {returnCandidates && (
+              <div className="space-y-3">
+                {returnCandidates.lines.map((line: any) => (
+                  <div key={line.deliveryNoteLineId} className="border rounded-lg p-3 space-y-2">
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <div className="font-medium">{line.sku} — {line.itemName}</div>
+                      <div className="text-xs text-slate-500">Dispatched {Number(line.quantityDispatched).toFixed(3)} · returned {Number(line.quantityPreviouslyReturned).toFixed(3)} · remaining {Number(line.quantityRemaining).toFixed(3)}</div>
+                    </div>
+                    {line.invoiceExists && !line.financialCreditAvailable && <p className="text-xs text-red-600">Original invoice line source is missing; reconcile before creating a creditable return.</p>}
+                    {!line.invoiceExists && <p className="text-xs text-amber-700">This order is not invoiced. Physical return intake is available; AR credit requires an invoice.</p>}
+                    {line.sourceMovements.map((movement: any) => (
+                      <div key={movement.id} className="grid grid-cols-1 md:grid-cols-[1fr_130px] gap-2 items-center border-t pt-2">
+                        <div className="text-xs text-slate-600">
+                          <div>Issue {movement.id.slice(0, 8)} · issued {Number(movement.quantityIssued).toFixed(3)} · previously returned {Number(movement.quantityPreviouslyReturned).toFixed(3)} · remaining {Number(movement.quantityRemaining).toFixed(3)} · unit cost {Number(movement.unitCost).toFixed(6)}</div>
+                          <div>{movement.lotNumber ? `Lot ${movement.lotNumber}` : ""}{movement.serialNumber ? ` · Serial ${movement.serialNumber}` : ""}{movement.expiryDate ? ` · Expiry ${new Date(movement.expiryDate).toLocaleDateString()}` : ""}{movement.isQuarantined ? " · quarantined" : ""}</div>
+                          {movement.traceabilityEvidenceMissing && <span className="text-red-600">Original traceability evidence is missing.</span>}
+                          {!movement.ledgerEvidenceAvailable && <span className="text-amber-700">Original issue journal evidence is missing; inventory posting will remain blocked until reconciled.</span>}
+                        </div>
+                        <input className="input" type="number" min="0" max={movement.quantityRemaining} step="0.000001"
+                          aria-label={`Return quantity for source movement ${movement.id}`}
+                          value={returnQuantities[movement.id] ?? 0}
+                          onChange={e => setReturnQuantities(current => ({ ...current, [movement.id]: Number(e.target.value) }))} />
+                      </div>
+                    ))}
+                    {!line.sourceMovements.length && <p className="text-xs text-red-600">No original sale issue movement is linked to this delivery line.</p>}
+                  </div>
+                ))}
+                <div>
+                  <label className="label">Return reason</label>
+                  <textarea className="input" rows={2} maxLength={1000} value={returnReason} onChange={e => setReturnReason(e.target.value)} placeholder="Describe why the customer returned these goods." />
+                </div>
+                <button type="button" className="btn-primary w-full" onClick={createCustomerReturn}
+                  disabled={!returnReason.trim() || !returnCandidates.lines.some((line: any) => line.sourceMovements.some((movement: any) => Number(returnQuantities[movement.id] ?? 0) > 0))}>
+                  Create draft customer return
+                </button>
+              </div>
+            )}
+          </section>
+
+          <section className="card space-y-4">
+            <h2 className="font-semibold">Return workflow</h2>
+            {!returns.length && <p className="text-sm text-slate-500">No customer returns have been recorded.</p>}
+            {returns.map((record: any) => (
+              <div key={record.id} className="border rounded-lg p-3 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="font-medium">{record.returnNumber}</div>
+                    <div className="text-xs text-slate-500">{new Date(record.returnDate).toLocaleDateString()} · {record.status} · {record.lines?.length ?? 0} lines</div>
+                    <div className="text-xs text-slate-600">{record.reason}</div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {record.status === "Draft" && <><button type="button" className="btn-secondary text-xs" onClick={() => receiveCustomerReturn(record.id)}>Receive goods</button><button type="button" className="btn-secondary text-xs" onClick={() => cancelCustomerReturn(record.id)}>Cancel</button></>}
+                    {record.status === "Received" && <button type="button" className="btn-primary text-xs" onClick={() => openReturnInspection(record)}>Inspect</button>}
+                    {record.status === "Inspected" && <button type="button" className="btn-primary text-xs" onClick={() => postCustomerReturnInventory(record.id)}>Post accepted stock</button>}
+                  </div>
+                </div>
+                <div className="text-xs text-slate-600">
+                  {(record.lines ?? []).map((line: any) => (
+                    <div key={line.id} className="flex flex-wrap justify-between gap-2 border-t py-1">
+                      <span>Returned {Number(line.quantityReturned).toFixed(3)} · accepted {Number(line.quantityAccepted).toFixed(3)} · rejected {Number(line.quantityRejected).toFixed(3)}</span>
+                      <span>{line.inspectionStatus} · {line.disposition}</span>
+                    </div>
+                  ))}
+                </div>
+                {inspectionReturnId === record.id && record.status === "Received" && (
+                  <div className="border-t pt-3 space-y-3">
+                    <h3 className="text-sm font-semibold">Inspection decisions</h3>
+                    {(record.lines ?? []).map((line: any) => {
+                      const item = items.find(x => x.id === line.inventoryItemId);
+                      const traceable = item?.requiresLotTracking || item?.requiresSerialTracking || item?.requiresExpiryTracking;
+                      const decision = inspectionDrafts[line.id] ?? { quantityAccepted: 0, quantityRejected: 0, disposition: traceable ? "Quarantine" : "Restock", notes: "" };
+                      return <div key={line.id} className="border rounded p-2 space-y-2">
+                        <div className="text-xs font-medium">Returned {Number(line.quantityReturned).toFixed(3)} · unit cost {Number(line.unitCost).toFixed(6)}</div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div><label className="label">Accepted</label><input className="input" type="number" min="0" max={line.quantityReturned} step="0.000001" value={decision.quantityAccepted} onChange={e => setInspectionDrafts(current => ({ ...current, [line.id]: { ...decision, quantityAccepted: Number(e.target.value) } }))} /></div>
+                          <div><label className="label">Rejected</label><input className="input" type="number" min="0" max={line.quantityReturned} step="0.000001" value={decision.quantityRejected} onChange={e => setInspectionDrafts(current => ({ ...current, [line.id]: { ...decision, quantityRejected: Number(e.target.value) } }))} /></div>
+                        </div>
+                        <div><label className="label">Disposition</label><select className="input" value={decision.disposition} onChange={e => setInspectionDrafts(current => ({ ...current, [line.id]: { ...decision, disposition: e.target.value } }))}>
+                          <option value="Restock">Restock</option>
+                          <option value="Quarantine" disabled={!traceable}>Quarantine</option>
+                          <option value="Rework" disabled={!traceable}>Rework</option>
+                          <option value="Scrap">Scrap</option>
+                          <option value="ReturnToCustomer">Return to customer</option>
+                        </select></div>
+                        <input className="input" maxLength={1000} value={decision.notes} onChange={e => setInspectionDrafts(current => ({ ...current, [line.id]: { ...decision, notes: e.target.value } }))} placeholder="Inspection notes / defect evidence" />
+                        <p className="text-xs text-slate-500">Accepted plus rejected must equal the returned quantity. Quarantine and rework require lot / serial traceability.</p>
+                      </div>;
+                    })}
+                    <div className="flex gap-2">
+                      <button type="button" className="btn-primary" onClick={() => inspectCustomerReturn(record)}>Save inspection</button>
+                      <button type="button" className="btn-secondary" onClick={() => setInspectionReturnId("")}>Close</button>
+                    </div>
+                  </div>
+                )}
+                {record.status === "Posted" && <p className="text-xs text-slate-500">Physical stock disposition is posted. Create the source-linked AR credit note in Accounts Receivable after confirming the accepted quantities.</p>}
+              </div>
+            ))}
+          </section>
         </div>
       )}
     </AppShell>
