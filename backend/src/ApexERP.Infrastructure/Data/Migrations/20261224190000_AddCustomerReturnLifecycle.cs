@@ -142,17 +142,18 @@ public sealed class AddCustomerReturnLifecycle : Migration
         m.Sql("""
 CREATE OR REPLACE FUNCTION fn_guard_ar_invoice_sales_order_line() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
-DECLARE v_invoice_company uuid; v_invoice_customer uuid; v_order_company uuid; v_order_customer uuid;
+DECLARE v_invoice_company uuid; v_invoice_customer uuid; v_order_company uuid; v_order_customer uuid; v_order_item uuid;
 BEGIN
     IF NEW."SalesOrderLineId" IS NULL THEN RETURN NEW; END IF;
-    SELECT i."CompanyId",i."CustomerId",o."CompanyId",o."CustomerId"
-      INTO v_invoice_company,v_invoice_customer,v_order_company,v_order_customer
+    SELECT i."CompanyId",i."CustomerId",o."CompanyId",o."CustomerId",sl."InventoryItemId"
+      INTO v_invoice_company,v_invoice_customer,v_order_company,v_order_customer,v_order_item
       FROM "ArInvoices" i
       JOIN "SalesOrderLines" sl ON sl."Id"=NEW."SalesOrderLineId"
       JOIN "SalesOrders" o ON o."Id"=sl."SalesOrderId"
      WHERE i."Id"=NEW."ArInvoiceId";
     IF v_invoice_company IS NULL OR v_order_company IS DISTINCT FROM v_invoice_company
-       OR v_order_customer IS DISTINCT FROM v_invoice_customer THEN
+       OR v_order_customer IS DISTINCT FROM v_invoice_customer
+       OR NEW."InventoryItemId" IS DISTINCT FROM v_order_item THEN
         RAISE EXCEPTION 'AR invoice line sales-order source must belong to the same company and customer as the invoice.';
     END IF;
     RETURN NEW;
