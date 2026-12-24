@@ -286,6 +286,17 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         var referencedBalance = await ctx.InventoryLotBalances.SingleAsync(x => x.Id == dueLot.LotBalanceId);
         Assert.Throws<InvalidOperationException>(() => ctx.InventoryLotBalances.Remove(referencedBalance));
 
+        await using (var crossCompanyEvidence = db.NewContext(null))
+        {
+            crossCompanyEvidence.InventoryLotQuarantineEvents.Add(new InventoryLotQuarantineEvent
+            {
+                CompanyId = otherCompanyId, InventoryLotBalanceId = dueLot.LotBalanceId,
+                Action = "Quarantined", Reason = "Attempted cross-company evidence",
+                ActorId = Guid.NewGuid(), OccurredAt = DateTime.UtcNow
+            });
+            await Assert.ThrowsAsync<DbUpdateException>(() => crossCompanyEvidence.SaveChangesAsync());
+        }
+
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.GetExpiryAlertsAsync(companyId, today, 366));
     }
