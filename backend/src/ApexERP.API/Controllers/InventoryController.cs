@@ -377,7 +377,12 @@ namespace ApexERP.API.Controllers
             var movementLocations = await _db.InventoryMovements.Where(x =>
                     x.CompanyId == CompanyId && x.InventoryItemId == itemId)
                 .GroupBy(x => x.WarehouseId)
-                .Select(g => new { WarehouseId = g.Key, Quantity = g.Sum(x => x.Quantity) })
+                .Select(g => new
+                {
+                    WarehouseId = g.Key,
+                    Quantity = g.Sum(x => x.Quantity),
+                    Value = g.Sum(x => x.Quantity * x.UnitCost)
+                })
                 .ToListAsync(ct);
 
 
@@ -403,6 +408,7 @@ namespace ApexERP.API.Controllers
             static string LocationKey(Guid? warehouseId) =>
                 warehouseId.HasValue ? warehouseId.Value.ToString("N") : "UNASSIGNED";
             var movementByLocation = movementLocations.ToDictionary(x => LocationKey(x.WarehouseId), x => x.Quantity);
+            var movementValueByLocation = movementLocations.ToDictionary(x => LocationKey(x.WarehouseId), x => x.Value);
             var layerByLocation = layerLocations.ToDictionary(x => LocationKey(x.WarehouseId),
                 x => (Quantity: (decimal)x.Quantity, Value: (decimal)x.Value));
             var traceByLocation = traceLocations.ToDictionary(x => LocationKey(x.WarehouseId),
@@ -412,9 +418,11 @@ namespace ApexERP.API.Controllers
                 var quantity = movementByLocation.GetValueOrDefault(LocationKey(w.Id));
                 var layer = layerByLocation.GetValueOrDefault(LocationKey(w.Id));
                 var trace = traceByLocation.GetValueOrDefault(LocationKey(w.Id));
+                // Warehouse AVCO must use the moving-average value of that location's
+                // own movement ledger; the company-wide average can hide cross-location cost drift.
                 var value = item.ValuationMethod == ValuationMethod.FIFO
                     ? layer.Value
-                    : Math.Round(quantity * item.AverageCost, 6);
+                    : movementValueByLocation.GetValueOrDefault(LocationKey(w.Id));
                 return new
                 {
                     w.Id, w.Code, w.Name, QuantityOnHand = quantity,
