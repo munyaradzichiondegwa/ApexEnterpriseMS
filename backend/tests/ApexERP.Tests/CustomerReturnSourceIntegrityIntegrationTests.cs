@@ -14,7 +14,7 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
         Guid WarehouseId, Guid SalesOrderId, Guid FirstSalesOrderLineId, Guid SecondSalesOrderLineId,
         Guid DeliveryNoteId, Guid FirstDeliveryLineId, Guid SecondDeliveryLineId,
         Guid FirstIssueMovementId, Guid SecondIssueMovementId, Guid InvoiceId,
-        Guid FirstInvoiceLineId, Guid SecondInvoiceLineId);
+        Guid FirstInvoiceLineId, Guid SecondInvoiceLineId, Guid ArControlAccountId);
 
     private static async Task<Seed> SeedAsync(TestDb db)
     {
@@ -35,6 +35,7 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
         var assetAccountId = Guid.NewGuid();
         var cogsAccountId = Guid.NewGuid();
         var revenueAccountId = Guid.NewGuid();
+        var arControlAccountId = Guid.NewGuid();
         var invoiceId = Guid.NewGuid();
         var firstInvoiceLineId = Guid.NewGuid();
         var secondInvoiceLineId = Guid.NewGuid();
@@ -55,7 +56,8 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
         context.GlAccounts.AddRange(
             new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
             new GlAccount { Id = cogsAccountId, CompanyId = companyId, Code = "5100", Name = "Cost of sales", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
-            new GlAccount { Id = revenueAccountId, CompanyId = companyId, Code = "4000", Name = "Sales revenue", Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true });
+            new GlAccount { Id = revenueAccountId, CompanyId = companyId, Code = "4000", Name = "Sales revenue", Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true },
+            new GlAccount { Id = arControlAccountId, CompanyId = companyId, Code = "1200", Name = "Accounts receivable", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
         context.Customers.Add(new Customer
         {
             Id = customerId, CompanyId = companyId, Code = "RETURN-SOURCE-CUSTOMER",
@@ -136,7 +138,7 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
 
         return new Seed(tenantId, companyId, actorId, customerId, itemId, warehouseId, orderId,
             firstOrderLineId, secondOrderLineId, noteId, firstDeliveryLineId, secondDeliveryLineId,
-            firstMovementId, secondMovementId, invoiceId, firstInvoiceLineId, secondInvoiceLineId);
+            firstMovementId, secondMovementId, invoiceId, firstInvoiceLineId, secondInvoiceLineId, arControlAccountId);
     }
 
     private static CustomerReturn NewReturn(Seed seed, string number) => new()
@@ -173,6 +175,91 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
         var error = await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
         var pg = Assert.IsType<PostgresException>(error.InnerException);
         Assert.Equal(PostgresErrorCodes.RaiseException, pg.SqlState);
+    }
+
+    [PostgresFact]
+    public async Task Return_credit_quantities_cannot_exceed_accepted_return_or_invoice_line_quantity()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seed = await SeedAsync(db);
+        Guid returnId;
+        Guid returnLineId;
+
+        await using (var prepare = db.NewContext(seed.CompanyId, seed.ActorId, seed.TenantId))
+        {
+            var header = NewReturn(seed, "CR-CREDIT-QUANTITY");
+            prepare.CustomerReturns.Add(header);
+            await prepare.SaveChangesAsync();
+            returnId = header.Id;
+            var line = NewLine(seed, seed.FirstDeliveryLineId, seed.FirstIssueMovementId, 5m);
+            line.CustomerReturnId = returnId;
+            line.QuantityAccepted = 5m;
+            line.QuantityRejected = 0m;
+            line.InspectionStatus = "Accepted";
+            line.Disposition = "Restock";
+            line.CostOfSalesReversal = 20m;
+            line.ArInvoiceLineId = seed.FirstInvoiceLineId;
+            prepare.CustomerReturnLines.Add(line);
+            await prepare.SaveChangesAsync();
+
+            header.Status = "Received";
+            header.ReceivedBy = seed.ActorId;
+            header.ReceivedAt = DateTime.UtcNow;
+            await prepare.SaveChangesAsync();
+            header.Status = "Inspected";
+            header.InspectedBy = seed.ActorId;
+            header.InspectedAt = DateTime.UtcNow;
+            await prepare.SaveChangesAsync();
+            returnLineId = line.Id;
+        }
+
+        await using (var firstCredit = db.NewContext(seed.CompanyId, seed.ActorId, seed.TenantId))
+        {
+            firstCredit.ArCreditNotes.Add(new ArCreditNote
+            {
+                CompanyId = seed.CompanyId, CreditNoteNo = "CN-RETURN-CREDIT-001",
+                ArInvoiceId = seed.InvoiceId, CustomerId = seed.CustomerId,
+                CustomerReturnId = returnId, Amount = 50m, Reason = "Accepted returned goods",
+                PreparedBy = seed.ActorId, RevenueReversalAccountId = (await firstCredit.ArInvoiceLines
+                    .Where(x => x.Id == seed.FirstInvoiceLineId).Select(x => x.GlAccountId).SingleAsync()),
+                ArControlAccountId = seed.ArControlAccountId, CreatedBy = seed.ActorId
+            });
+            await firstCredit.SaveChangesAsync();
+            var noteId = await firstCredit.ArCreditNotes.Where(x => x.CreditNoteNo == "CN-RETURN-CREDIT-001")
+                .Select(x => x.Id).SingleAsync();
+            firstCredit.ArCreditNoteLines.Add(new ArCreditNoteLine
+            {
+                CompanyId = seed.CompanyId, ArCreditNoteId = noteId,
+                CustomerReturnLineId = returnLineId, ArInvoiceLineId = seed.FirstInvoiceLineId,
+                Quantity = 5m, NetAmount = 50m, VatAmount = 0m, TotalAmount = 50m,
+                CreatedBy = seed.ActorId
+            });
+            await firstCredit.SaveChangesAsync();
+        }
+
+        await using (var excessCredit = db.NewContext(seed.CompanyId, seed.ActorId, seed.TenantId))
+        {
+            var note = new ArCreditNote
+            {
+                CompanyId = seed.CompanyId, CreditNoteNo = "CN-RETURN-CREDIT-002",
+                ArInvoiceId = seed.InvoiceId, CustomerId = seed.CustomerId,
+                CustomerReturnId = returnId, Amount = 10m, Reason = "Attempted excess credit",
+                PreparedBy = seed.ActorId, ArControlAccountId = seed.ArControlAccountId,
+                CreatedBy = seed.ActorId
+            };
+            excessCredit.ArCreditNotes.Add(note);
+            await excessCredit.SaveChangesAsync();
+            excessCredit.ArCreditNoteLines.Add(new ArCreditNoteLine
+            {
+                CompanyId = seed.CompanyId, ArCreditNoteId = note.Id,
+                CustomerReturnLineId = returnLineId, ArInvoiceLineId = seed.FirstInvoiceLineId,
+                Quantity = 1m, NetAmount = 10m, VatAmount = 0m, TotalAmount = 10m,
+                CreatedBy = seed.ActorId
+            });
+            var error = await Assert.ThrowsAsync<DbUpdateException>(() => excessCredit.SaveChangesAsync());
+            var pg = Assert.IsType<PostgresException>(error.InnerException);
+            Assert.Equal(PostgresErrorCodes.RaiseException, pg.SqlState);
+        }
     }
 
     [PostgresFact]
