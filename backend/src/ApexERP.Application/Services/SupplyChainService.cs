@@ -612,7 +612,8 @@ namespace ApexERP.Application.Services
             // Cross-module source integrity: an invoiced return must point to one exact,
             // still-posted AP invoice line for this PO and item. Unattributed returns are
             // permitted only against the PO line's genuinely unbilled received quantity.
-            var postedInvoiceLines = invoices.Where(x => x.Status == InvoiceStatus.Posted)
+            var postedInvoiceLines = invoices.Where(x => x.Status == InvoiceStatus.Posted ||
+                x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Partial)
                 .SelectMany(x => x.Lines.Select(line => (Invoice: x, Line: line))).ToList();
             foreach (var returnedLine in supplierReturns.SelectMany(x => x.Lines)
                 .Where(x => x.ApInvoiceLineId.HasValue))
