@@ -372,7 +372,9 @@ namespace ApexERP.Application.Services
                         source.GlAccountId != category.AssetAccountId || source.BaseCredit != 0m ||
                         source.BaseDebit != acquisitionCost || source.EntryDate.Date > acquisitionDate.Date)
                         throw new InvalidOperationException("Acquisition source must be a posted asset-cost debit in this company matching the functional-currency cost and date.");
-                    if (await _db.JournalEntries.AnyAsync(j => j.CompanyId == companyId &&
+                    await _db.AcquireTransactionLockAsync($"journal:{source.JournalId:N}", token);
+                    if (!await _db.JournalEntries.AnyAsync(j => j.Id == source.JournalId && j.CompanyId == companyId && j.Status == JournalStatus.Posted, token) ||
+                        await _db.JournalEntries.AnyAsync(j => j.CompanyId == companyId &&
                         j.ReversalOfId == source.JournalId, token))
                         throw new InvalidOperationException("The acquisition source journal has been reversed.");
                     if (await _db.FixedAssets.AnyAsync(a => a.CompanyId == companyId &&
