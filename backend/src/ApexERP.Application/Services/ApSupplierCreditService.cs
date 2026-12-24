@@ -64,6 +64,9 @@ namespace ApexERP.Application.Services
                         !invoice.JournalEntryId.HasValue || !journalById.TryGetValue(invoice.JournalEntryId.Value, out var sourceJournal) ||
                         sourceJournal.Status != JournalStatus.Posted)
                         throw new InvalidOperationException("A supplier credit requires an unreversed, posted source AP invoice.");
+                    if (await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                        x.ReversalOfId == sourceJournal.Id && x.Status == JournalStatus.Posted, token))
+                        throw new InvalidOperationException("The source AP invoice journal has already been reversed.");
                     if (creditNoteDate.Date < invoice.InvoiceDate.Date || invoice.Subtotal <= 0m ||
                         invoice.PurchaseOrderId != supplierReturn.PurchaseOrderId)
                         throw new InvalidOperationException("The credit-note date, source invoice subtotal and source purchase order must agree with the posted supplier return.");
@@ -247,6 +250,9 @@ namespace ApexERP.Application.Services
                 var sourceJournal = await _db.JournalEntries.Include(x => x.Lines).SingleOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value && x.Status == JournalStatus.Posted, token)
                     ?? throw new InvalidOperationException("The original AP invoice journal is no longer posted.");
+                if (await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                    x.ReversalOfId == sourceJournal.Id && x.Status == JournalStatus.Posted, token))
+                    throw new InvalidOperationException("The original AP invoice journal has already been reversed.");
                 var sourceApControl = sourceJournal.Lines.SingleOrDefault(x =>
                     x.Narrative == "AP: " + invoice.InvoiceNo && x.Credit > 0m);
                 if (sourceApControl == null || sourceApControl.GlAccountId != note.ApControlAccountId)
@@ -488,7 +494,9 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("All credit applications must be reversed before the credit note.");
                 var originalJournalPosted = await _db.JournalEntries.AnyAsync(x =>
                     x.CompanyId == companyId && x.Id == note.JournalEntryId.Value && x.Status == JournalStatus.Posted, token);
-                if (!originalJournalPosted)
+                if (!originalJournalPosted || await _db.JournalEntries.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ReversalOfId == note.JournalEntryId.Value &&
+                    x.Status == JournalStatus.Posted, token))
                     throw new InvalidOperationException("The original supplier credit journal is not in a reversible posted state.");
                 var reversal = await _gl.ReverseAsync(companyId, note.JournalEntryId.Value, reversalDate,
                     "AP supplier credit note " + note.CreditNoteNo + " reversal: " + reason.Trim(), token, reversedBy);
