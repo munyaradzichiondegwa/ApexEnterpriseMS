@@ -499,7 +499,8 @@ LANGUAGE plpgsql AS $fn$
 DECLARE v_source_journal uuid; v_source_company uuid; v_cogs_account uuid; v_cogs_count integer;
         v_asset_account uuid; v_asset_count integer; v_debit numeric; v_credit numeric; v_amount numeric; v_journal_company uuid; v_journal_status integer;
 BEGIN
-    IF NEW."MovementType"=7 AND NEW."JournalEntryId" IS NOT NULL THEN
+    IF NEW."MovementType"=7 THEN
+        IF NEW."JournalEntryId" IS NULL THEN RAISE EXCEPTION 'Customer-return inventory movements require a posted GL journal.'; END IF;
         SELECT src."JournalEntryId",src."CompanyId"
           INTO v_source_journal,v_source_company
           FROM "CustomerReturnLines" rl
