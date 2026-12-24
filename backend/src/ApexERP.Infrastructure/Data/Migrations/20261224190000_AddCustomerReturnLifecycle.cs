@@ -446,15 +446,14 @@ FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_posted_inventory();
 CREATE OR REPLACE FUNCTION fn_guard_customer_return_journal() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
 DECLARE v_source_journal uuid; v_source_company uuid; v_cogs_account uuid; v_cogs_count integer;
-        v_asset_account uuid; v_debit numeric; v_credit numeric; v_amount numeric; v_journal_company uuid; v_journal_status integer;
+        v_asset_account uuid; v_asset_count integer; v_debit numeric; v_credit numeric; v_amount numeric; v_journal_company uuid; v_journal_status integer;
 BEGIN
     IF NEW."MovementType"=7 AND NEW."JournalEntryId" IS NOT NULL
        AND (TG_OP='INSERT' OR NEW."JournalEntryId" IS DISTINCT FROM OLD."JournalEntryId") THEN
-        SELECT src."JournalEntryId",src."CompanyId",item."AssetAccountId"
-          INTO v_source_journal,v_source_company,v_asset_account
+        SELECT src."JournalEntryId",src."CompanyId"
+          INTO v_source_journal,v_source_company
           FROM "CustomerReturnLines" rl
           JOIN "InventoryMovements" src ON src."Id"=rl."SourceInventoryMovementId"
-          JOIN "InventoryItems" item ON item."Id"=rl."InventoryItemId"
          WHERE rl."Id"=NEW."CustomerReturnLineId" AND rl."CompanyId"=NEW."CompanyId";
         IF v_source_journal IS NULL OR v_source_company IS DISTINCT FROM NEW."CompanyId" THEN
             RAISE EXCEPTION 'Customer-return journal must retain the original sale issue journal as its source.';
@@ -470,6 +469,13 @@ BEGIN
          WHERE "JournalEntryId"=v_source_journal AND "Debit">0 LIMIT 1;
         IF v_cogs_count<>1 OR v_cogs_account IS NULL THEN
             RAISE EXCEPTION 'Original sale issue journal must identify exactly one COGS debit account.';
+        END IF;
+        SELECT COUNT(*) INTO v_asset_count FROM "JournalLines"
+         WHERE "JournalEntryId"=v_source_journal AND "Credit">0;
+        SELECT "GlAccountId" INTO v_asset_account FROM "JournalLines"
+         WHERE "JournalEntryId"=v_source_journal AND "Credit">0 LIMIT 1;
+        IF v_asset_count<>1 OR v_asset_account IS NULL THEN
+            RAISE EXCEPTION 'Original sale issue journal must identify exactly one inventory asset credit account.';
         END IF;
         v_amount := ROUND(NEW."Quantity"*NEW."UnitCost",6);
         SELECT COALESCE(SUM("Debit"),0) INTO v_debit FROM "JournalLines"
