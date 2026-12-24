@@ -315,6 +315,11 @@ BEGIN
       INTO v_cn_company,v_cn_return,v_cn_invoice,v_cn_customer,v_cn_status
       FROM "ArCreditNotes" WHERE "Id"=NEW."ArCreditNoteId";
     IF v_cn_status IS DISTINCT FROM 'Draft' THEN RAISE EXCEPTION 'Credit note lines may only be prepared while the credit note is Draft.'; END IF;
+    IF EXISTS (SELECT 1 FROM "ArCreditNotes" n WHERE n."CompanyId"=NEW."CompanyId"
+        AND n."ArInvoiceId"=v_cn_invoice AND n."CustomerReturnId" IS NULL
+        AND n."Status" NOT IN ('Cancelled','Rejected')) THEN
+        RAISE EXCEPTION 'An aggregate credit note without line source evidence exists for this invoice; return-linked credits are blocked until reconciled.';
+    END IF;
     SELECT "CompanyId","CustomerReturnId","ArInvoiceLineId","QuantityAccepted" INTO v_line_company,v_line_return,v_return_invoice_line,v_accepted FROM "CustomerReturnLines" WHERE "Id"=NEW."CustomerReturnLineId";
     SELECT "Status","CustomerId" INTO v_return_status,v_return_customer FROM "CustomerReturns" WHERE "Id"=v_line_return AND "CompanyId"=NEW."CompanyId";
     SELECT "CustomerId" INTO v_invoice_customer FROM "ArInvoices" WHERE "Id"=v_cn_invoice AND "CompanyId"=NEW."CompanyId";
