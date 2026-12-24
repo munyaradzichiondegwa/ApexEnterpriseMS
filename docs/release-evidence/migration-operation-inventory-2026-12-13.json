@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 105,
-  "migrationIdCount": 105,
+  "sourceFileCount": 106,
+  "migrationIdCount": 106,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2355,6 +2355,50 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261224170000"
+    },
+    {
+      "migrationId": "20261224183000_AddSalesDeliveryNotes",
+      "className": "AddSalesDeliveryNotes",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224183000_AddSalesDeliveryNotes.cs",
+      "sourceSha": "32f96914cae6d086467b3b57f595bac37bb7806d",
+      "operations": {
+        "AddColumn": 3,
+        "CreateTable": 2,
+        "CreateIndex": 11,
+        "AddForeignKey": 3,
+        "Sql": 2
+      },
+      "referencedIdentifiers": [
+        "InventoryMovements",
+        "SalesOrderId",
+        "DeliveryNoteId",
+        "DeliveryNoteLineId",
+        "DeliveryNotes",
+        "DeliveryNoteLines",
+        "SalesOrders",
+        "SalesOrderLines",
+        "Warehouses",
+        "InventoryItems",
+        "InventoryMovementId",
+        "NoteNumber",
+        "DispatchDate",
+        "Status",
+        "RecipientName",
+        "SignedBy",
+        "SignedAt",
+        "EvidenceReference",
+        "PostedBy",
+        "PostedAt",
+        "CK_DeliveryNotes_Status",
+        "CK_DeliveryNotes_PostedEvidence",
+        "CK_DeliveryNoteLines_Quantity",
+        "fn_guard_posted_delivery_note",
+        "TR_DeliveryNotes_PostedImmutable",
+        "fn_guard_posted_delivery_note_line",
+        "TR_DeliveryNoteLines_PostedImmutable"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261224183000"
     }
   ],
   "verificationBaseline": {
