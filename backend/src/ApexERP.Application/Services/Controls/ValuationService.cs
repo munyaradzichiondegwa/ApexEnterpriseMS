@@ -451,6 +451,8 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Credit note not found.");
                 if (cn.Status != "Approved") throw new InvalidOperationException("Only approved credit notes can be posted.");
                 var inv = await Db.ArInvoices.FirstAsync(i => i.Id == cn.ArInvoiceId && i.CompanyId == companyId, token);
+                if (inv.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial))
+                    throw new InvalidOperationException("Only an open posted invoice can be credited.");
                 if (cn.Amount > inv.Outstanding) throw new InvalidOperationException("The invoice's outstanding balance is now lower than the credit amount.");
                 var vat = inv.VatAmount > 0 && inv.Total > 0 ? Math.Round(cn.Amount * inv.VatAmount / inv.Total, 2, MidpointRounding.ToEven) : 0m;
                 var net = cn.Amount - vat;
@@ -458,7 +460,7 @@ namespace ApexERP.Application.Services
                 if (vat > 0) lines.Add(new GlLineRequest(cn.VatOutputAccountId!.Value, vat, 0, inv.Currency, inv.ExchangeRate, null, "VAT output reversed"));
                 lines.Add(new GlLineRequest(cn.ArControlAccountId!.Value, 0, cn.Amount, inv.Currency, inv.ExchangeRate, null, $"Receivable reduced: {inv.InvoiceNo}"));
                 var je = await Gl.PostAsync(companyId, DateTime.UtcNow.Date, JournalSource.AR, $"Credit note {cn.CreditNoteNo}", cn.CreditNoteNo, lines, token, userId);
-                inv.Outstanding -= cn.Amount; if (inv.Outstanding == 0) inv.Status = InvoiceStatus.Paid;
+                inv.Outstanding -= cn.Amount; inv.Status = inv.Outstanding == 0 ? InvoiceStatus.Paid : InvoiceStatus.Partial;
                 cn.Status = "Posted"; cn.JournalEntryId = je.Id;
                 Audit.Record(companyId, userId, "CreditNote.Posted", "AR", nameof(ArCreditNote), cn.Id, null, new { je.EntryNo });
                 await Db.SaveChangesAsync(token); return cn;
