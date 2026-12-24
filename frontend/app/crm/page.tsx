@@ -21,6 +21,9 @@ export default function CrmPage() {
   const [accounts, setAccounts] = useState<any[]>([]);
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [fulfillmentWarehouseId, setFulfillmentWarehouseId] = useState("");
+  const [deliveryEvidence, setDeliveryEvidence] = useState({
+    recipientName: "", signedBy: "", signedAt: new Date().toISOString().slice(0, 16), evidenceReference: ""
+  });
   const [cancellationReason, setCancellationReason] = useState("");
   const [orderForm, setOrderForm] = useState({ customerId: "", orderDate: new Date().toISOString().slice(0, 10), inventoryItemId: "", quantity: 1, unitPrice: 0 });
   const [invoiceAccounts, setInvoiceAccounts] = useState({ incomeAccountId: "", vatControlAccountId: "" });
@@ -101,10 +104,19 @@ export default function CrmPage() {
   }
 
   async function fulfillOrder(id: string) {
+    if (!deliveryEvidence.recipientName.trim() || !deliveryEvidence.signedBy.trim() ||
+        !deliveryEvidence.signedAt || !deliveryEvidence.evidenceReference.trim()) {
+      setError("Record the receiving person, signatory, sign-off time and durable signed-delivery evidence reference before fulfilment.");
+      return;
+    }
     try {
       await api.post(`/crm/sales-orders/${id}/fulfill`, {
         warehouseId: fulfillmentWarehouseId || null,
-        fulfillmentDate: new Date().toISOString().slice(0, 10)
+        fulfillmentDate: new Date().toISOString().slice(0, 10),
+        recipientName: deliveryEvidence.recipientName.trim(),
+        signedBy: deliveryEvidence.signedBy.trim(),
+        signedAt: new Date(deliveryEvidence.signedAt).toISOString(),
+        evidenceReference: deliveryEvidence.evidenceReference.trim()
       });
       setError(null); load();
     } catch (err) { setError(extractErrorMessage(err)); }
@@ -229,7 +241,19 @@ export default function CrmPage() {
               <label className="label">Cancellation reason (required for Draft / Confirmed orders)</label>
               <input className="input" value={cancellationReason} onChange={e => setCancellationReason(e.target.value)} placeholder="Record why the customer order is being cancelled" />
             </div>
-            <div className="mt-5 border-t pt-4 max-w-md"><label className="label">Fulfilment warehouse</label><select className="input" value={fulfillmentWarehouseId} onChange={e=>setFulfillmentWarehouseId(e.target.value)}><option value="">Unassigned / general stock</option>{warehouses.map(w=><option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select><p className="text-xs text-slate-500 mt-1">The selected warehouse is used for sales issues; unassigned stock is used when no warehouse is selected.</p></div>
+            <div className="mt-5 border-t pt-4 max-w-md space-y-3">
+              <label className="label">Fulfilment warehouse</label>
+              <select className="input" value={fulfillmentWarehouseId} onChange={e=>setFulfillmentWarehouseId(e.target.value)}>
+                <option value="">Unassigned / general stock</option>{warehouses.map(w=><option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}
+              </select>
+              <p className="text-xs text-slate-500">The selected warehouse is used for sales issues; unassigned stock is used when no warehouse is selected.</p>
+              <p className="text-sm font-medium">Signed delivery evidence (required)</p>
+              <input className="input" value={deliveryEvidence.recipientName} onChange={e=>setDeliveryEvidence({...deliveryEvidence,recipientName:e.target.value})} placeholder="Receiving person" aria-label="Delivery recipient" />
+              <input className="input" value={deliveryEvidence.signedBy} onChange={e=>setDeliveryEvidence({...deliveryEvidence,signedBy:e.target.value})} placeholder="Person who signed" aria-label="Delivery signatory" />
+              <input className="input" type="datetime-local" value={deliveryEvidence.signedAt} onChange={e=>setDeliveryEvidence({...deliveryEvidence,signedAt:e.target.value})} aria-label="Delivery signed at" />
+              <input className="input" value={deliveryEvidence.evidenceReference} onChange={e=>setDeliveryEvidence({...deliveryEvidence,evidenceReference:e.target.value})} placeholder="Evidence record URI / reference" aria-label="Signed delivery evidence reference" />
+              <p className="text-xs text-slate-500">The reference must identify durable proof stored in your approved records system. Do not enter a fabricated reference.</p>
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-5 border-t pt-4">
               <div><label className="label">Sales income account</label><select className="input" value={invoiceAccounts.incomeAccountId} onChange={e => setInvoiceAccounts({...invoiceAccounts,incomeAccountId:e.target.value})}><option value="">Select Income account</option>{accounts.filter(a=>a.type==="Income").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
               <div><label className="label">VAT output control account</label><select className="input" value={invoiceAccounts.vatControlAccountId} onChange={e => setInvoiceAccounts({...invoiceAccounts,vatControlAccountId:e.target.value})}><option value="">Select Liability account</option>{accounts.filter(a=>a.type==="Liability").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
