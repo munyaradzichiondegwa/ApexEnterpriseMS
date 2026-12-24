@@ -574,16 +574,22 @@ namespace ApexERP.API.Controllers
                     if (current.Status == "Posted") return current;
                     if (current.Status != "Draft")
                         throw new InvalidOperationException("Only a draft delivery note can be posted.");
-                    if (string.IsNullOrWhiteSpace(current.RecipientName) ||
-                        string.IsNullOrWhiteSpace(current.SignedBy) || !current.SignedAt.HasValue ||
-                        current.SignedAt.Value > DateTime.UtcNow.AddMinutes(5) ||
-                        string.IsNullOrWhiteSpace(current.EvidenceReference))
+                    if (string.IsNullOrWhiteSpace(current.RecipientName) || current.RecipientName.Length > 200 ||
+                        string.IsNullOrWhiteSpace(current.SignedBy) || current.SignedBy.Length > 200 ||
+                        !current.SignedAt.HasValue || current.SignedAt.Value > DateTime.UtcNow.AddMinutes(5) ||
+                        current.SignedAt.Value.Date < current.DispatchDate.Date ||
+                        string.IsNullOrWhiteSpace(current.EvidenceReference) || current.EvidenceReference.Length > 500)
                         throw new InvalidOperationException("Posting requires recipient, signatory, valid sign-off time and a durable signed-delivery evidence reference.");
                     var order = await _db.SalesOrders.Include(x => x.Lines)
                         .FirstOrDefaultAsync(x => x.Id == current.SalesOrderId && x.CompanyId == CompanyId, token)
                         ?? throw new InvalidOperationException("The source sales order no longer exists in this company.");
                     if (order.Status is not (SalesOrderStatus.Confirmed or SalesOrderStatus.Invoiced))
                         throw new InvalidOperationException("The source sales order is not open for dispatch.");
+                    if (!await _db.Customers.AnyAsync(x => x.Id == order.CustomerId &&
+                        x.CompanyId == CompanyId && x.IsActive, token))
+                        throw new InvalidOperationException("The sales-order customer must remain active when the delivery note is posted.");
+                    foreach (var itemId in current.Lines.Select(x => x.InventoryItemId).Distinct().OrderBy(x => x))
+                        await _db.AcquireTransactionLockAsync($"inventory:item:{CompanyId:N}:{itemId:N}", token);
                     foreach (var line in current.Lines.OrderBy(x => x.SalesOrderLineId))
                     {
                         var orderLine = order.Lines.SingleOrDefault(x => x.Id == line.SalesOrderLineId &&
