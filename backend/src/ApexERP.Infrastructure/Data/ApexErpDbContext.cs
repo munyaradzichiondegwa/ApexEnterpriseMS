@@ -1041,6 +1041,9 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<CustomerReturn>().Property(x => x.Reason).HasMaxLength(1000);
             modelBuilder.Entity<CustomerReturn>().HasIndex(x => new { x.CompanyId, x.ReturnNumber }).IsUnique();
             modelBuilder.Entity<CustomerReturn>().HasIndex(x => new { x.CompanyId, x.DeliveryNoteId, x.Status });
+            modelBuilder.Entity<CustomerReturn>().HasIndex(x => x.SalesOrderId);
+            modelBuilder.Entity<CustomerReturn>().HasIndex(x => x.DeliveryNoteId);
+            modelBuilder.Entity<CustomerReturn>().HasIndex(x => x.CustomerId);
             modelBuilder.Entity<CustomerReturn>().ToTable(t =>
             {
                 t.HasCheckConstraint("CK_CustomerReturns_Status", "\"Status\" IN ('Draft','Received','Inspected','Posted','Cancelled')");
@@ -1054,6 +1057,11 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<CustomerReturn>().HasOne<DeliveryNote>().WithMany().HasForeignKey(x => x.DeliveryNoteId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<CustomerReturn>().HasOne<Customer>().WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => new { x.CompanyId, x.DeliveryNoteLineId });
+            modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.CustomerReturnId);
+            modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.DeliveryNoteLineId);
+            modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.InventoryItemId);
+            modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.InventoryLotBalanceId);
+            modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.ArInvoiceLineId);
             modelBuilder.Entity<CustomerReturnLine>().ToTable(t =>
             {
                 t.HasCheckConstraint("CK_CustomerReturnLines_Quantity", "\"QuantityReturned\" > 0 AND \"QuantityAccepted\" >= 0 AND \"QuantityRejected\" >= 0 AND \"QuantityAccepted\" + \"QuantityRejected\" <= \"QuantityReturned\"");
@@ -1066,6 +1074,8 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<CustomerReturnLine>().HasOne<InventoryLotBalance>().WithMany().HasForeignKey(x => x.InventoryLotBalanceId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<CustomerReturnLine>().HasOne<ArInvoiceLine>().WithMany().HasForeignKey(x => x.ArInvoiceLineId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<ArCreditNoteLine>().HasIndex(x => new { x.CompanyId, x.CustomerReturnLineId });
+            modelBuilder.Entity<ArCreditNoteLine>().HasIndex(x => x.ArCreditNoteId);
+            modelBuilder.Entity<ArCreditNoteLine>().HasIndex(x => x.ArInvoiceLineId);
             modelBuilder.Entity<ArCreditNoteLine>().ToTable(t => t.HasCheckConstraint("CK_ArCreditNoteLines_Amounts", "\"Quantity\" > 0 AND \"NetAmount\" >= 0 AND \"VatAmount\" >= 0 AND \"TotalAmount\" = \"NetAmount\" + \"VatAmount\""));
             modelBuilder.Entity<ArCreditNoteLine>().HasOne<ArCreditNote>().WithMany().HasForeignKey(x => x.ArCreditNoteId).OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<ArCreditNoteLine>().HasOne<CustomerReturnLine>().WithMany().HasForeignKey(x => x.CustomerReturnLineId).OnDelete(DeleteBehavior.Restrict);
@@ -1080,6 +1090,8 @@ namespace ApexERP.Infrastructure.Data
                 .HasForeignKey(x => x.DeliveryNoteLineId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<InventoryMovement>().HasOne<CustomerReturn>().WithMany().HasForeignKey(x => x.CustomerReturnId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<InventoryMovement>().HasOne<CustomerReturnLine>().WithMany().HasForeignKey(x => x.CustomerReturnLineId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<InventoryMovement>().HasIndex(x => x.CustomerReturnId);
+            modelBuilder.Entity<InventoryMovement>().HasIndex(x => x.CustomerReturnLineId);
 
             modelBuilder.Entity<SalesOrder>()
                 .HasMany(o => o.Lines)
