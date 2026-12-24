@@ -130,10 +130,10 @@ namespace ApexERP.Application.Services
                         {
                             var returned = returns[i];
                             var last = i == returns.Count - 1;
-                            var lineSubtotal = last ? remainingSubtotal :
-                                decimal.Round(currentSubtotal * returned.Quantity / currentQuantity, 2, MidpointRounding.AwayFromZero);
-                            var lineVat = last ? remainingVat :
-                                decimal.Round(currentVat * returned.Quantity / currentQuantity, 2, MidpointRounding.AwayFromZero);
+                            var lineSubtotal = last ? remainingSubtotal : Math.Min(remainingSubtotal,
+                                decimal.Round(currentSubtotal * returned.Quantity / currentQuantity, 2, MidpointRounding.AwayFromZero));
+                            var lineVat = last ? remainingVat : Math.Min(remainingVat,
+                                decimal.Round(currentVat * returned.Quantity / currentQuantity, 2, MidpointRounding.AwayFromZero));
                             remainingSubtotal -= lineSubtotal;
                             remainingVat -= lineVat;
                             decimal grni = 0m, variance = 0m;
@@ -175,8 +175,8 @@ namespace ApexERP.Application.Services
                         var item = calculated[i];
                         var last = i == calculated.Count - 1;
                         var lineWht = last ? remainingWht :
-                            currentSubtotalTotal == 0m ? 0m :
-                            decimal.Round(currentWht * item.Subtotal / currentSubtotalTotal, 2, MidpointRounding.AwayFromZero);
+                            currentSubtotalTotal == 0m ? 0m : Math.Min(remainingWht,
+                                decimal.Round(currentWht * item.Subtotal / currentSubtotalTotal, 2, MidpointRounding.AwayFromZero));
                         remainingWht -= lineWht;
                         note.Lines.Add(new ApSupplierCreditNoteLine
                         {
