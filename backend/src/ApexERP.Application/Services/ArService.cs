@@ -7,7 +7,7 @@ namespace ApexERP.Application.Services
 {
     public record SettlementComponentInput(Guid InvoiceId, Guid? InvoiceLineId, Guid? TaxComponentId, decimal AmountApplied);
 
-    public record ArInvoiceLineRequest(string Description, decimal Quantity, decimal UnitPrice, Guid? TaxCodeId, Guid GlAccountId, Guid? CostCentreId = null, Guid? ProjectId = null, Guid? SalesOrderLineId = null);
+    public record ArInvoiceLineRequest(string Description, decimal Quantity, decimal UnitPrice, Guid? TaxCodeId, Guid GlAccountId, Guid? CostCentreId = null, Guid? ProjectId = null, Guid? SalesOrderLineId = null, Guid? InventoryItemId = null);
 
     /// <summary>PRD Module 3 (Accounts Receivable): invoicing, VAT calculation on standard/zero/exempt
     /// codes, receipting with multi-invoice allocation, ageing, and GL auto-posting.</summary>
@@ -64,6 +64,7 @@ namespace ApexERP.Application.Services
                     LineTotal = lineSubtotal + lineVat,
                     GlAccountId = lr.GlAccountId,
                     SalesOrderLineId = lr.SalesOrderLineId,
+                    InventoryItemId = lr.InventoryItemId,
                     CostCentreId = lr.CostCentreId,
                     ProjectId = lr.ProjectId
                 });
