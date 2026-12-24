@@ -356,8 +356,9 @@ namespace ApexERP.Application.Services
                     var invoiced = GetInvoicedQuantityForPurchaseOrderLine(invoices, po.Lines, poLine);
                     var draftReturnsForPoLine = returnHeaders.Where(x => x.Status == "Draft")
                         .SelectMany(x => x.Lines)
-                        .Where(x => allReceiptLines.Any(r => r.Id == x.GoodsReceiptLineId &&
-                            r.PurchaseOrderLineId == poLine.Id)).Sum(x => x.Quantity);
+                        .Where(x => !x.ApInvoiceLineId.HasValue && allReceiptLines.Any(r =>
+                            r.Id == x.GoodsReceiptLineId && r.PurchaseOrderLineId == poLine.Id))
+                        .Sum(x => x.Quantity);
                     if (request.ApInvoiceLineId.HasValue)
                     {
                         var sourceInvoiceLine = invoices.SelectMany(x => x.Lines)
@@ -378,7 +379,8 @@ namespace ApexERP.Application.Services
                         if (request.Quantity > availableUnbilled)
                             throw new InvalidOperationException("A return of invoiced goods must identify the exact posted AP invoice line; otherwise only unbilled received quantities may be returned.");
                     }
-                    pendingReturnByPoLine[poLine.Id] = pendingReturnByPoLine.GetValueOrDefault(poLine.Id) + request.Quantity;
+                    if (!request.ApInvoiceLineId.HasValue)
+                        pendingReturnByPoLine[poLine.Id] = pendingReturnByPoLine.GetValueOrDefault(poLine.Id) + request.Quantity;
                     header.Lines.Add(new SupplierReturnLine
                     {
                         CompanyId = companyId, GoodsReceiptLineId = receiptLine.Id,
