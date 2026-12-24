@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 103,
-  "migrationIdCount": 103,
+  "sourceFileCount": 104,
+  "migrationIdCount": 104,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2317,6 +2317,29 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261224150000"
+    },
+    {
+      "migrationId": "20261224160000_HardenSalesQuoteLifecycle",
+      "className": "HardenSalesQuoteLifecycle",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224160000_HardenSalesQuoteLifecycle.cs",
+      "sourceSha": "74c61cd2ba2193748d5931e8a0655de86a62cedd",
+      "operations": {
+        "AddCheckConstraint": 6,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "SalesQuotes",
+        "CK_SalesQuotes_Status",
+        "CK_SalesQuotes_Conversion",
+        "CK_SalesQuotes_Approval",
+        "CK_SalesQuotes_Submission",
+        "CK_SalesQuotes_IndependentApproval",
+        "CK_SalesQuotes_RejectionReason",
+        "fn_guard_sales_quote_versions",
+        "TR_SalesQuotes_Versions"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261224160000"
     }
   ],
   "verificationBaseline": {
