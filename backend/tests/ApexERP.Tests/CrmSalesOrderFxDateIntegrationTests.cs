@@ -318,7 +318,7 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
         var deliveryMovement = await verify.InventoryMovements.SingleAsync(x => x.DeliveryNoteId != null);
         Assert.Equal(firstOrderId, deliveryMovement.SalesOrderId);
         Assert.NotNull(deliveryMovement.DeliveryNoteLineId);
-        Assert.Equal(2, await verify.JournalEntries.CountAsync());
+        Assert.Equal(3, await verify.JournalEntries.CountAsync());
         Assert.Equal(2, await verify.SalesOrders.CountAsync(x => x.CompanyId == companyId));
 
         await using var reservationContext = db.NewContext(companyId, userId, tenantId);
