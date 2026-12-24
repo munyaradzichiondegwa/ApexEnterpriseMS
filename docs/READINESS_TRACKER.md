@@ -131,8 +131,11 @@ See [GL and Period Close acceptance record](GL_PERIOD_CLOSE_ACCEPTANCE_2026-12-1
 
 ### CRM & Sales
 - Sales-order creation validates an active same-company customer and active same-company inventory items, requires at least one line, positive quantity and non-negative price.
-- Number generation, order confirmation and invoice conversion are transaction-serialized. Only Draft orders can be confirmed; invoice conversion remains restricted to Confirmed orders.
-- CRM UI now creates sales orders from customer and inventory registers, shows draft/confirmed/invoiced states, supports confirmation and AR invoice conversion with explicit income/VAT control account selection.
+- Number generation, order confirmation, fulfilment, cancellation and invoice conversion are transaction-serialized. Only Draft orders can be confirmed; cancellation is restricted to Draft or Confirmed orders without an AR invoice or posted stock issue. Fulfilled/invoiced orders require controlled return and credit-note processing.
+- Lead progression now enforces an explicit pipeline: New -> Contacted -> Qualified -> Won/Lost, with Lost -> Contacted as a deliberate re-opening path. Won is terminal; skipped/invalid transitions are rejected. Status changes and audit events commit atomically under a lead-scoped lock; repeated same-status requests are idempotent.
+- Sales-order cancellation requires a reason, records it in the audit event, prevents cancellation after stock issue or invoice linkage, and releases a confirmed order's stock reservation without changing physical inventory.
+- CRM UI exposes reason-coded cancellation for Draft and Confirmed orders alongside order confirmation, stock fulfilment and AR invoice conversion.
+- Still open: quotation/quote versioning and approval, delivery-note and dispatch evidence, customer-return authorisation/receipt/inspection, return-to-inventory disposition, source-linked AR credit-note/VAT/COGS reversal, and complete end-to-end CRM browser/tenant/permission acceptance.
 
 ### Grants, Donors & NGO Management
 - Grant setup validates donor, amount, date range, currency, indirect-cost rate and unique company grant number.
