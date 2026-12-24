@@ -4,6 +4,7 @@ using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 
 namespace ApexERP.API.Controllers
 {
@@ -13,6 +14,15 @@ namespace ApexERP.API.Controllers
     public record ConvertToInvoiceRequest(Guid IncomeAccountId, Guid VatControlAccountId);
     public record FulfillSalesOrderRequest(Guid? WarehouseId, DateTime FulfillmentDate);
     public record CancelSalesOrderRequest(string Reason);
+    public record SalesQuoteLineRequest(Guid InventoryItemId, decimal Quantity, decimal UnitPrice);
+    public record CreateSalesQuoteRequest(Guid CustomerId, DateTime QuoteDate, DateTime ValidUntil,
+        List<SalesQuoteLineRequest> Lines, string? Notes);
+    public record ReviseSalesQuoteRequest(DateTime ValidUntil, List<SalesQuoteLineRequest> Lines, string? Notes);
+    public record SalesQuoteLineSnapshot(Guid InventoryItemId, string Sku, string Description,
+        decimal Quantity, decimal UnitPrice, decimal LineTotal);
+    public record SalesQuoteVersionSnapshot(int Version, DateTime CreatedAtUtc, DateTime ValidUntil,
+        string? Notes, List<SalesQuoteLineSnapshot> Lines);
+    public record SalesQuoteDecisionRequest(string Reason);
 
     [Route("api/v1/crm")]
     public class CrmController : ApiControllerBase
@@ -96,6 +106,258 @@ namespace ApexERP.API.Controllers
             {
                 return Conflict(new { error = ex.Message });
             }
+        }
+
+        [HttpGet("sales-quotes")]
+        public async Task<IActionResult> GetSalesQuotes(CancellationToken ct)
+        {
+            var quotes = await _db.SalesQuotes.AsNoTracking()
+                .Where(q => q.CompanyId == CompanyId)
+                .OrderByDescending(q => q.QuoteDate)
+                .ToListAsync(ct);
+            return Ok(quotes);
+        }
+
+        [HttpPost("sales-quotes")]
+        public async Task<IActionResult> CreateSalesQuote([FromBody] CreateSalesQuoteRequest request,
+            CancellationToken ct)
+        {
+            if (request.CustomerId == Guid.Empty || request.QuoteDate == default ||
+                request.ValidUntil.Date < request.QuoteDate.Date || request.Lines == null ||
+                request.Lines.Count == 0 ||
+                request.Lines.Any(x => x.InventoryItemId == Guid.Empty || x.Quantity <= 0m || x.UnitPrice < 0m))
+                return BadRequest(new { error = "A customer, valid date range and at least one valid quote line are required." });
+
+            try
+            {
+                var quote = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"crm:sales-quote-create:{CompanyId:N}", token);
+                    if (!await _db.Customers.AnyAsync(x => x.Id == request.CustomerId &&
+                        x.CompanyId == CompanyId && x.IsActive, token))
+                        throw new InvalidOperationException("The quote customer must be active and belong to this company.");
+
+                    var itemIds = request.Lines.Select(x => x.InventoryItemId).Distinct().ToList();
+                    var items = await _db.InventoryItems.Where(x => itemIds.Contains(x.Id) &&
+                        x.CompanyId == CompanyId && x.IsActive).ToDictionaryAsync(x => x.Id, token);
+                    if (items.Count != itemIds.Count)
+                        throw new InvalidOperationException("Every quoted item must be active and belong to this company.");
+
+                    var prefix = $"QT-{DateTime.UtcNow:yyyy}-";
+                    await _db.TryAcquireTransactionLockAsync($"docno:{CompanyId:N}:{prefix}", token);
+                    var count = await _db.SalesQuotes.IgnoreQueryFilters()
+                        .CountAsync(x => x.CompanyId == CompanyId && x.QuoteNo.StartsWith(prefix), token);
+                    var lines = request.Lines.Select(x =>
+                    {
+                        var item = items[x.InventoryItemId];
+                        return new SalesQuoteLineSnapshot(item.Id, item.Sku, item.Name, x.Quantity,
+                            x.UnitPrice, Math.Round(x.Quantity * x.UnitPrice, 6));
+                    }).ToList();
+                    var snapshot = new SalesQuoteVersionSnapshot(1, DateTime.UtcNow, request.ValidUntil,
+                        string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim(), lines);
+                    var created = new SalesQuote
+                    {
+                        CompanyId = CompanyId,
+                        QuoteNo = $"{prefix}{count + 1:D5}",
+                        CustomerId = request.CustomerId,
+                        QuoteDate = request.QuoteDate,
+                        ValidUntil = request.ValidUntil,
+                        CurrentVersion = 1,
+                        Status = "Draft",
+                        VersionsJson = JsonSerializer.Serialize(new[] { snapshot })
+                    };
+                    _db.SalesQuotes.Add(created);
+                    _audit.Record(CompanyId, UserId, "CRM.SalesQuoteCreated", "CRM", nameof(SalesQuote),
+                        created.Id, null, new { created.QuoteNo, created.CustomerId, created.CurrentVersion });
+                    await _db.SaveChangesAsync(token);
+                    return created;
+                }, ct);
+                return Ok(quote);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("sales-quotes/{id}/revise")]
+        public async Task<IActionResult> ReviseSalesQuote(Guid id, [FromBody] ReviseSalesQuoteRequest request,
+            CancellationToken ct)
+        {
+            if (request.Lines == null || request.Lines.Count == 0 ||
+                request.Lines.Any(x => x.InventoryItemId == Guid.Empty || x.Quantity <= 0m || x.UnitPrice < 0m))
+                return BadRequest(new { error = "A revised quote requires at least one valid line." });
+            try
+            {
+                var quote = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"crm:sales-quote:{CompanyId:N}:{id:N}", token);
+                    var current = await _db.SalesQuotes.FirstOrDefaultAsync(x =>
+                        x.Id == id && x.CompanyId == CompanyId, token);
+                    if (current == null) return null;
+                    if (current.Status is not ("Draft" or "Rejected") || current.ConvertedSalesOrderId.HasValue)
+                        throw new InvalidOperationException("Only an unconverted draft or rejected quote can be revised.");
+                    if (request.ValidUntil.Date < current.QuoteDate.Date)
+                        throw new InvalidOperationException("Quote expiry cannot precede the quote date.");
+                    var itemIds = request.Lines.Select(x => x.InventoryItemId).Distinct().ToList();
+                    var items = await _db.InventoryItems.Where(x => itemIds.Contains(x.Id) &&
+                        x.CompanyId == CompanyId && x.IsActive).ToDictionaryAsync(x => x.Id, token);
+                    if (items.Count != itemIds.Count)
+                        throw new InvalidOperationException("Every revised quote item must be active and belong to this company.");
+                    var history = JsonSerializer.Deserialize<List<SalesQuoteVersionSnapshot>>(current.VersionsJson)
+                        ?? throw new InvalidOperationException("The quote version history is invalid.");
+                    if (history.Count != current.CurrentVersion)
+                        throw new InvalidOperationException("The quote version history does not reconcile to its version number.");
+                    var nextVersion = current.CurrentVersion + 1;
+                    var lines = request.Lines.Select(x =>
+                    {
+                        var item = items[x.InventoryItemId];
+                        return new SalesQuoteLineSnapshot(item.Id, item.Sku, item.Name, x.Quantity,
+                            x.UnitPrice, Math.Round(x.Quantity * x.UnitPrice, 6));
+                    }).ToList();
+                    history.Add(new SalesQuoteVersionSnapshot(nextVersion, DateTime.UtcNow, request.ValidUntil,
+                        string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim(), lines));
+                    current.CurrentVersion = nextVersion;
+                    current.ValidUntil = request.ValidUntil;
+                    current.VersionsJson = JsonSerializer.Serialize(history);
+                    current.Status = "Draft";
+                    current.SubmittedAt = null;
+                    current.ApprovedAt = null;
+                    current.ApprovedBy = null;
+                    current.DecisionReason = null;
+                    _audit.Record(CompanyId, UserId, "CRM.SalesQuoteRevised", "CRM", nameof(SalesQuote),
+                        current.Id, new { version = nextVersion - 1 }, new { version = nextVersion });
+                    await _db.SaveChangesAsync(token);
+                    return current;
+                }, ct);
+                return quote == null ? NotFound() : Ok(quote);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("sales-quotes/{id}/submit")]
+        public async Task<IActionResult> SubmitSalesQuote(Guid id, CancellationToken ct)
+        {
+            try
+            {
+                var quote = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"crm:sales-quote:{CompanyId:N}:{id:N}", token);
+                    var current = await _db.SalesQuotes.FirstOrDefaultAsync(x =>
+                        x.Id == id && x.CompanyId == CompanyId, token);
+                    if (current == null) return null;
+                    if (current.Status != "Draft" || current.ConvertedSalesOrderId.HasValue)
+                        throw new InvalidOperationException("Only an unconverted draft quote can be submitted.");
+                    if (current.ValidUntil.Date < DateTime.UtcNow.Date)
+                        throw new InvalidOperationException("An expired quote cannot be submitted for approval.");
+                    current.Status = "PendingApproval";
+                    current.SubmittedAt = DateTime.UtcNow;
+                    _audit.Record(CompanyId, UserId, "CRM.SalesQuoteSubmitted", "CRM", nameof(SalesQuote),
+                        current.Id, new { status = "Draft" }, new { status = current.Status, current.CurrentVersion });
+                    await _db.SaveChangesAsync(token);
+                    return current;
+                }, ct);
+                return quote == null ? NotFound() : Ok(quote);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("sales-quotes/{id}/approve")]
+        public async Task<IActionResult> ApproveSalesQuote(Guid id, CancellationToken ct)
+        {
+            try
+            {
+                var quote = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"crm:sales-quote:{CompanyId:N}:{id:N}", token);
+                    var current = await _db.SalesQuotes.FirstOrDefaultAsync(x =>
+                        x.Id == id && x.CompanyId == CompanyId, token);
+                    if (current == null) return null;
+                    if (current.Status != "PendingApproval")
+                        throw new InvalidOperationException("Only a quote pending approval can be approved.");
+                    if (current.CreatedBy == UserId)
+                        throw new InvalidOperationException("The quote creator cannot approve their own quote.");
+                    if (current.ValidUntil.Date < DateTime.UtcNow.Date)
+                        throw new InvalidOperationException("An expired quote cannot be approved.");
+                    current.Status = "Approved";
+                    current.ApprovedBy = UserId;
+                    current.ApprovedAt = DateTime.UtcNow;
+                    current.DecisionReason = null;
+                    _audit.Record(CompanyId, UserId, "CRM.SalesQuoteApproved", "CRM", nameof(SalesQuote),
+                        current.Id, new { status = "PendingApproval" }, new { status = current.Status, current.CurrentVersion });
+                    await _db.SaveChangesAsync(token);
+                    return current;
+                }, ct);
+                return quote == null ? NotFound() : Ok(quote);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("sales-quotes/{id}/reject")]
+        public async Task<IActionResult> RejectSalesQuote(Guid id, [FromBody] SalesQuoteDecisionRequest request,
+            CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(request.Reason))
+                return BadRequest(new { error = "A rejection reason is required." });
+            try
+            {
+                var quote = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"crm:sales-quote:{CompanyId:N}:{id:N}", token);
+                    var current = await _db.SalesQuotes.FirstOrDefaultAsync(x =>
+                        x.Id == id && x.CompanyId == CompanyId, token);
+                    if (current == null) return null;
+                    if (current.Status != "PendingApproval")
+                        throw new InvalidOperationException("Only a quote pending approval can be rejected.");
+                    if (current.CreatedBy == UserId)
+                        throw new InvalidOperationException("The quote creator cannot reject their own quote.");
+                    current.Status = "Rejected";
+                    current.DecisionReason = request.Reason.Trim();
+                    _audit.Record(CompanyId, UserId, "CRM.SalesQuoteRejected", "CRM", nameof(SalesQuote),
+                        current.Id, new { status = "PendingApproval" },
+                        new { status = current.Status, reason = current.DecisionReason, current.CurrentVersion });
+                    await _db.SaveChangesAsync(token);
+                    return current;
+                }, ct);
+                return quote == null ? NotFound() : Ok(quote);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("sales-quotes/{id}/convert")]
+        public async Task<IActionResult> ConvertSalesQuote(Guid id, CancellationToken ct)
+        {
+            try
+            {
+                var order = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"crm:sales-quote:{CompanyId:N}:{id:N}", token);
+                    var quote = await _db.SalesQuotes.FirstOrDefaultAsync(x =>
+                        x.Id == id && x.CompanyId == CompanyId, token);
+                    if (quote == null) return null;
+                    if (quote.ConvertedSalesOrderId.HasValue)
+                        return await _db.SalesOrders.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                            x.Id == quote.ConvertedSalesOrderId.Value && x.CompanyId == CompanyId, token)
+                            ?? throw new InvalidOperationException("The quote conversion link points to a missing sales order.");
+                    if (quote.Status != "Approved")
+                        throw new InvalidOperationException("Only an approved quote can be converted to a sales order.");
+                    if (quote.ValidUntil.Date < DateTime.UtcNow.Date)
+                        throw new InvalidOperationException("An expired quote cannot be converted.");
+                    var history = JsonSerializer.Deserialize<List<SalesQuoteVersionSnapshot>>(quote.VersionsJson)
+                        ?? throw new InvalidOperationException("The quote version history is invalid.");
+                    var version = history.SingleOrDefault(x => x.Version == quote.CurrentVersion)
+                        ?? throw new InvalidOperationException("The current quote version snapshot is missing.");
+                    var lines = version.Lines.Select(x =>
+                        new SalesOrderLineRequest(x.InventoryItemId, x.Quantity, x.UnitPrice)).ToList();
+                    var created = await _crm.CreateSalesOrderAsync(CompanyId, quote.CustomerId,
+                        quote.QuoteDate, lines, token);
+                    quote.Status = "Converted";
+                    quote.ConvertedSalesOrderId = created.Id;
+                    _audit.Record(CompanyId, UserId, "CRM.SalesQuoteConverted", "CRM", nameof(SalesQuote),
+                        quote.Id, new { quote.CurrentVersion }, new { salesOrderId = created.Id, quote.CurrentVersion });
+                    await _db.SaveChangesAsync(token);
+                    return created;
+                }, ct);
+                return order == null ? NotFound() : Ok(order);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpGet("sales-orders")]
