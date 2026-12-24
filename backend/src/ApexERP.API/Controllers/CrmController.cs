@@ -800,8 +800,9 @@ namespace ApexERP.API.Controllers
                         throw new InvalidOperationException("The selected fulfilment warehouse must be active in this company.");
                     if (current.Lines.Count == 0)
                         throw new InvalidOperationException("A sales order without item lines cannot be fulfilled.");
+                    var orderItemIds = current.Lines.Select(line => line.InventoryItemId).Distinct().ToList();
                     var trackedItems = await _db.InventoryItems.Where(x =>
-                        x.CompanyId == CompanyId && current.Lines.Select(line => line.InventoryItemId).Contains(x.Id) &&
+                        x.CompanyId == CompanyId && orderItemIds.Contains(x.Id) &&
                         (x.RequiresLotTracking || x.RequiresSerialTracking || x.RequiresExpiryTracking))
                         .Select(x => x.Sku).ToListAsync(token);
                     if (trackedItems.Count > 0)
