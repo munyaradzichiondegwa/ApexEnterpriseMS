@@ -130,6 +130,7 @@ public sealed class AddCustomerReturnLifecycle : Migration
         m.CreateIndex("IX_ArCreditNoteLines_ArCreditNoteId", "ArCreditNoteLines", "ArCreditNoteId");
         m.CreateIndex("IX_ArCreditNoteLines_ArInvoiceLineId", "ArCreditNoteLines", "ArInvoiceLineId");
         m.CreateIndex("IX_ArInvoiceLines_SalesOrderLineId", "ArInvoiceLines", "SalesOrderLineId");
+        m.CreateIndex("IX_ArInvoiceLines_ArInvoiceId_SalesOrderLineId", "ArInvoiceLines", new[] { "ArInvoiceId", "SalesOrderLineId" }, unique: true, filter: "\"SalesOrderLineId\" IS NOT NULL");
         m.CreateIndex("IX_ArCreditNotes_CustomerReturnId", "ArCreditNotes", "CustomerReturnId");
         m.CreateIndex("IX_InventoryMovements_CustomerReturnId", "InventoryMovements", "CustomerReturnId");
         m.CreateIndex("IX_InventoryMovements_CustomerReturnLineId", "InventoryMovements", "CustomerReturnLineId");
@@ -450,6 +451,7 @@ DROP FUNCTION IF EXISTS fn_guard_customer_return_header();
         m.DropIndex("IX_InventoryMovements_CustomerReturnLineId", "InventoryMovements");
         m.DropIndex("IX_InventoryMovements_CustomerReturnId", "InventoryMovements");
         m.DropIndex("IX_ArCreditNotes_CustomerReturnId", "ArCreditNotes");
+        m.DropIndex("IX_ArInvoiceLines_ArInvoiceId_SalesOrderLineId", "ArInvoiceLines");
         m.DropIndex("IX_ArInvoiceLines_SalesOrderLineId", "ArInvoiceLines");
         m.DropColumn("SalesOrderLineId", "ArInvoiceLines");
         m.DropColumn("CustomerReturnLineId", "InventoryMovements");
