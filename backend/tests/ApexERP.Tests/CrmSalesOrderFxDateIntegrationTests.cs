@@ -253,6 +253,12 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
             var invoice = await fulfilmentController.ConvertToInvoice(firstOrderId,
                 new ConvertToInvoiceRequest(incomeAccountId, vatControlAccountId));
             Assert.IsType<OkObjectResult>(invoice);
+
+            var cancellationBlocked = Assert.IsType<ConflictObjectResult>(
+                await fulfilmentController.CancelSalesOrder(firstOrderId,
+                    new CancelSalesOrderRequest("Attempt to cancel fulfilled order"), CancellationToken.None));
+            Assert.Contains("Only draft or confirmed", cancellationBlocked.Value!.GetType()
+                .GetProperty("error")!.GetValue(cancellationBlocked.Value)!.ToString());
         }
 
         var secondResponse = await ConfirmAsync(secondOrderId);
