@@ -1032,6 +1032,12 @@ namespace ApexERP.Infrastructure.Data
                 .HasForeignKey(x => x.SalesOrderLineId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<DeliveryNoteLine>().HasOne<InventoryItem>().WithMany()
                 .HasForeignKey(x => x.InventoryItemId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<InventoryMovement>().HasOne<SalesOrder>().WithMany()
+                .HasForeignKey(x => x.SalesOrderId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<InventoryMovement>().HasOne<DeliveryNote>().WithMany()
+                .HasForeignKey(x => x.DeliveryNoteId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<InventoryMovement>().HasOne<DeliveryNoteLine>().WithMany()
+                .HasForeignKey(x => x.DeliveryNoteLineId).OnDelete(DeleteBehavior.Restrict);
 
             modelBuilder.Entity<SalesOrder>()
                 .HasMany(o => o.Lines)
