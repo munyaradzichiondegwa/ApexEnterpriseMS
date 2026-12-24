@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.Application.Services;
 
-public sealed record CustomerReturnLineInput(Guid DeliveryNoteLineId, decimal QuantityReturned, Guid? ArInvoiceLineId = null);
+public sealed record CustomerReturnLineInput(Guid DeliveryNoteLineId, decimal QuantityReturned, Guid? ArInvoiceLineId = null, Guid? InventoryLotBalanceId = null);
 public sealed record CustomerReturnInspectionInput(Guid LineId, decimal QuantityAccepted, decimal QuantityRejected, string Disposition, string? Notes = null);
 
 /// <summary>
@@ -15,8 +15,13 @@ public sealed record CustomerReturnInspectionInput(Guid LineId, decimal Quantity
 public sealed class CustomerReturnService
 {
     private readonly ApexErpDbContext _db;
+    private readonly InventoryService _inventory;
 
-    public CustomerReturnService(ApexErpDbContext db) => _db = db;
+    public CustomerReturnService(ApexErpDbContext db, InventoryService inventory)
+    {
+        _db = db;
+        _inventory = inventory;
+    }
 
     public Task<CustomerReturn> CreateAsync(Guid companyId, Guid deliveryNoteId, DateTime returnDate,
         string reason, IReadOnlyCollection<CustomerReturnLineInput> lines, Guid actorId, CancellationToken ct = default)
@@ -82,18 +87,47 @@ public sealed class CustomerReturnService
                 var issued = await _db.InventoryMovements.Where(x =>
                     x.CompanyId == companyId && x.MovementType == MovementType.Sale &&
                     x.DeliveryNoteLineId == deliveryLine.Id && x.Quantity < 0m)
-                    .Select(x => new { Quantity = -x.Quantity, Value = -x.Quantity * x.UnitCost })
+                    .Select(x => new { Quantity = -x.Quantity, Value = -x.Quantity * x.UnitCost, x.Reference })
                     .ToListAsync(token);
                 var issuedQuantity = issued.Sum(x => x.Quantity);
                 if (issuedQuantity <= 0m)
                     throw new InvalidOperationException("The selected delivery line has no posted inventory issue evidence.");
+                var requestedForDeliveryLine = lines.Where(x => x.DeliveryNoteLineId == deliveryLine.Id).Sum(x => x.QuantityReturned);
                 var alreadyReturned = await (from line in _db.CustomerReturnLines
                     join header in _db.CustomerReturns on line.CustomerReturnId equals header.Id
                     where line.CompanyId == companyId && line.DeliveryNoteLineId == deliveryLine.Id &&
                         header.CompanyId == companyId && header.Status != "Cancelled"
                     select (decimal?)line.QuantityReturned).SumAsync(token) ?? 0m;
-                if (alreadyReturned + input.QuantityReturned > issuedQuantity)
+                if (alreadyReturned + requestedForDeliveryLine > issuedQuantity)
                     throw new InvalidOperationException("The requested return exceeds the quantity actually dispatched and not previously returned.");
+
+                var item = await _db.InventoryItems.FirstAsync(x =>
+                    x.Id == deliveryLine.InventoryItemId && x.CompanyId == companyId, token);
+                var selectedIssues = issued;
+                if (input.InventoryLotBalanceId.HasValue)
+                {
+                    var trace = await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
+                        x.Id == input.InventoryLotBalanceId.Value && x.CompanyId == companyId &&
+                        x.InventoryItemId == deliveryLine.InventoryItemId, token)
+                        ?? throw new InvalidOperationException("The selected original lot or serial balance does not belong to the returned item and company.");
+                    var traceReference = $"|TRACE:{trace.Id:N}";
+                    selectedIssues = issued.Where(x => x.Reference != null &&
+                        x.Reference.EndsWith(traceReference, StringComparison.Ordinal)).ToList();
+                    var traceIssued = selectedIssues.Sum(x => x.Quantity);
+                    var traceAlreadyReturned = await (from line in _db.CustomerReturnLines
+                        join header in _db.CustomerReturns on line.CustomerReturnId equals header.Id
+                        where line.CompanyId == companyId && line.DeliveryNoteLineId == deliveryLine.Id &&
+                            line.InventoryLotBalanceId == trace.Id && header.CompanyId == companyId &&
+                            header.Status != "Cancelled"
+                        select (decimal?)line.QuantityReturned).SumAsync(token) ?? 0m;
+                    if (traceIssued <= 0m || traceAlreadyReturned + input.QuantityReturned > traceIssued)
+                        throw new InvalidOperationException("The requested quantity exceeds the remaining quantity issued from the selected original lot or serial.");
+                }
+                else if (item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking)
+                    throw new InvalidOperationException("A lot-, serial- or expiry-controlled return must identify the exact original traceability balance.");
+                var selectedQuantity = selectedIssues.Sum(x => x.Quantity);
+                if (selectedQuantity <= 0m || input.QuantityReturned > selectedQuantity)
+                    throw new InvalidOperationException("The return quantity exceeds the original issue quantity for the selected trace identity.");
 
                 if (input.ArInvoiceLineId.HasValue)
                 {
@@ -102,7 +136,7 @@ public sealed class CustomerReturnService
                         throw new InvalidOperationException("The selected AR invoice line must be an inventory line on the original posted invoice for this order and customer.");
                 }
 
-                var unitCost = Math.Round(issued.Sum(x => x.Value) / issuedQuantity, 6);
+                var unitCost = Math.Round(selectedIssues.Sum(x => x.Value) / selectedQuantity, 6);
                 result.Lines.Add(new CustomerReturnLine
                 {
                     CompanyId = companyId,
@@ -113,8 +147,9 @@ public sealed class CustomerReturnService
                     QuantityRejected = 0m,
                     InspectionStatus = "Pending",
                     Disposition = "Quarantine",
+                    InventoryLotBalanceId = input.InventoryLotBalanceId,
                     UnitCost = unitCost,
-                    CostOfSalesReversal = Math.Round(unitCost * input.QuantityReturned, 6),
+                    CostOfSalesReversal = 0m,
                     ArInvoiceLineId = input.ArInvoiceLineId,
                     CreatedBy = actorId
                 });
@@ -172,12 +207,30 @@ public sealed class CustomerReturnService
                     throw new InvalidOperationException("Accepted quantities cannot be dispositioned as returned to the customer.");
                 if (input.QuantityAccepted == 0m && disposition is "Restock" or "Quarantine" or "Rework")
                     throw new InvalidOperationException("A stock disposition requires an accepted quantity.");
+                var item = await _db.InventoryItems.FirstAsync(x =>
+                    x.Id == line.InventoryItemId && x.CompanyId == companyId, token);
+                var trace = line.InventoryLotBalanceId.HasValue
+                    ? await _db.InventoryLotBalances.FirstOrDefaultAsync(x => x.Id == line.InventoryLotBalanceId.Value &&
+                        x.CompanyId == companyId && x.InventoryItemId == line.InventoryItemId, token)
+                    : null;
+                if (line.InventoryLotBalanceId.HasValue && trace == null)
+                    throw new InvalidOperationException("The original lot or serial balance is no longer available.");
+                if (disposition is "Quarantine" or "Rework" && !line.InventoryLotBalanceId.HasValue)
+                    throw new InvalidOperationException("Quarantine and rework require a traceable lot or serial identity.");
+                if (disposition == "Restock" && trace?.ExpiryDate.HasValue == true &&
+                    trace.ExpiryDate.Value.Date < DateTime.UtcNow.Date)
+                    throw new InvalidOperationException("Expired returned stock cannot be restocked; quarantine, scrap or return it to the customer.");
+                if (item.RequiresExpiryTracking && trace?.ExpiryDate == null)
+                    throw new InvalidOperationException("Expiry-controlled returned stock must retain its original expiry evidence.");
 
                 line.QuantityAccepted = input.QuantityAccepted;
                 line.QuantityRejected = input.QuantityRejected;
                 line.InspectionStatus = input.QuantityAccepted == 0m ? "Rejected" :
                     input.QuantityRejected == 0m ? "Accepted" : "Partial";
                 line.Disposition = disposition;
+                line.CostOfSalesReversal = input.QuantityAccepted > 0m &&
+                    disposition is "Restock" or "Quarantine" or "Rework"
+                    ? Math.Round(line.UnitCost * input.QuantityAccepted, 6) : 0m;
                 line.InspectionNotes = string.IsNullOrWhiteSpace(input.Notes) ? null : input.Notes.Trim();
                 line.UpdatedBy = inspectorId;
             }
@@ -185,6 +238,70 @@ public sealed class CustomerReturnService
             result.Status = "Inspected";
             result.InspectedBy = inspectorId;
             result.InspectedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync(token);
+            return result;
+        }, ct);
+
+    public Task<CustomerReturn> PostInventoryAsync(Guid companyId, Guid id, Guid actorId, CancellationToken ct = default) =>
+        _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"sales-return:{companyId:N}:{id:N}", token);
+            var result = await _db.CustomerReturns.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                x.Id == id && x.CompanyId == companyId, token)
+                ?? throw new InvalidOperationException("Customer return not found.");
+            if (result.Status != "Inspected")
+                throw new InvalidOperationException("Only an inspected customer return can be posted to inventory.");
+
+            foreach (var line in result.Lines.OrderBy(x => x.Id))
+            {
+                if (line.QuantityAccepted <= 0m || line.Disposition is not ("Restock" or "Quarantine" or "Rework"))
+                    continue;
+                var item = await _db.InventoryItems.FirstAsync(x =>
+                    x.Id == line.InventoryItemId && x.CompanyId == companyId, token);
+                var trace = line.InventoryLotBalanceId.HasValue
+                    ? await _db.InventoryLotBalances.FirstOrDefaultAsync(x => x.Id == line.InventoryLotBalanceId.Value &&
+                        x.CompanyId == companyId && x.InventoryItemId == line.InventoryItemId, token)
+                    : null;
+                if (line.InventoryLotBalanceId.HasValue && trace == null)
+                    throw new InvalidOperationException("The original lot or serial balance cannot be found for inventory receipt.");
+                if ((item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking) && trace == null)
+                    throw new InvalidOperationException("A traceability-controlled return must restore its exact original lot or serial balance.");
+                if (line.Disposition is "Quarantine" or "Rework" && trace == null)
+                    throw new InvalidOperationException("Quarantine or rework posting requires an original lot or serial identity.");
+
+                var movement = await _inventory.ReceiveAsync(companyId, line.InventoryItemId, trace?.WarehouseId,
+                    line.QuantityAccepted, line.UnitCost, result.ReturnDate, MovementType.CustomerReturn,
+                    $"CR-{result.Id:N}-{line.Id:N}", ct: token,
+                    lotNumber: trace?.LotNumber, serialNumber: trace?.SerialNumber, expiryDate: trace?.ExpiryDate,
+                    traceBalanceId: trace?.Id, customerReturnId: result.Id, customerReturnLineId: line.Id);
+
+                if (line.Disposition is "Quarantine" or "Rework")
+                {
+                    var balanceId = trace?.Id ?? await _db.InventoryLotBalances.Where(x =>
+                        x.CompanyId == companyId && x.SourceMovementId == movement.Id)
+                        .Select(x => (Guid?)x.Id).FirstOrDefaultAsync(token);
+                    if (!balanceId.HasValue)
+                        throw new InvalidOperationException("The returned stock could not be assigned a traceability balance for quarantine.");
+                    var balance = await _db.InventoryLotBalances.FirstAsync(x =>
+                        x.Id == balanceId.Value && x.CompanyId == companyId, token);
+                    if (!balance.IsQuarantined)
+                        await _inventory.SetLotQuarantineAsync(companyId, balance.Id, true,
+                            line.Disposition == "Rework" ? "Customer return pending controlled rework" : "Customer return pending inspection release",
+                            actorId, line.InspectionNotes ?? result.Reason, token);
+                }
+            }
+
+            result.Status = "Posted";
+            result.PostedBy = actorId;
+            result.PostedAt = DateTime.UtcNow;
+            Audit.Record(companyId, actorId, "CustomerReturn.InventoryPosted", "Inventory",
+                nameof(CustomerReturn), result.Id, "Inspected", new
+                {
+                    result.ReturnNumber,
+                    AcceptedQuantity = result.Lines.Sum(x => x.QuantityAccepted),
+                    StockedQuantity = result.Lines.Where(x => x.Disposition is "Restock" or "Quarantine" or "Rework").Sum(x => x.QuantityAccepted),
+                    CostOfSalesReversal = result.Lines.Sum(x => x.CostOfSalesReversal)
+                });
             await _db.SaveChangesAsync(token);
             return result;
         }, ct);
