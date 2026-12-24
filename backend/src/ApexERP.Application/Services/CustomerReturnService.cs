@@ -136,13 +136,20 @@ public sealed class CustomerReturnService
                 if (selectedQuantity <= 0m || input.QuantityReturned > selectedQuantity)
                     throw new InvalidOperationException("The return quantity exceeds the original issue quantity for the selected trace identity.");
 
-                if (input.ArInvoiceLineId.HasValue)
+                Guid? sourceInvoiceLineId = input.ArInvoiceLineId;
+                if (order.ArInvoiceId.HasValue)
                 {
-                    if (!invoiceLines.TryGetValue(input.ArInvoiceLineId.Value, out var invoiceLine) ||
-                        invoiceLine.InventoryItemId != deliveryLine.InventoryItemId ||
-                        invoiceLine.SalesOrderLineId != deliveryLine.SalesOrderLineId)
-                        throw new InvalidOperationException("The selected AR invoice line must be the exact inventory line generated from this sales-order line on the original posted invoice.");
+                    var exactInvoiceLines = invoiceLines.Values.Where(x =>
+                        x.SalesOrderLineId == deliveryLine.SalesOrderLineId &&
+                        x.InventoryItemId == deliveryLine.InventoryItemId).ToList();
+                    if (exactInvoiceLines.Count != 1)
+                        throw new InvalidOperationException("The original invoice must contain exactly one source-linked line for this sales-order line; reconcile legacy or ambiguous invoice lines before accepting a creditable return.");
+                    if (sourceInvoiceLineId.HasValue && sourceInvoiceLineId.Value != exactInvoiceLines[0].Id)
+                        throw new InvalidOperationException("The selected AR invoice line is not the exact source line for this delivery line.");
+                    sourceInvoiceLineId = exactInvoiceLines[0].Id;
                 }
+                else if (sourceInvoiceLineId.HasValue)
+                    throw new InvalidOperationException("An uninvoiced sales order cannot reference an AR invoice line.");
 
                 var unitCost = Math.Round(selectedIssues.Sum(x => x.Value) / selectedQuantity, 6);
                 result.Lines.Add(new CustomerReturnLine
@@ -159,7 +166,7 @@ public sealed class CustomerReturnService
                     WarehouseId = sourceWarehouseId,
                     UnitCost = unitCost,
                     CostOfSalesReversal = 0m,
-                    ArInvoiceLineId = input.ArInvoiceLineId,
+                    ArInvoiceLineId = sourceInvoiceLineId,
                     CreatedBy = actorId
                 });
             }
