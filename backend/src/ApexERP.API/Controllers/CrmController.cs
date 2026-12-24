@@ -14,7 +14,9 @@ namespace ApexERP.API.Controllers
         string? Source, decimal ValueEstimate, string? Notes);
     public record CreateSalesOrderRequest(Guid CustomerId, DateTime OrderDate, List<SalesOrderLineRequest> Lines);
     public record ConvertToInvoiceRequest(Guid IncomeAccountId, Guid VatControlAccountId);
-    public record FulfillSalesOrderRequest(Guid? WarehouseId, DateTime FulfillmentDate);
+    public record FulfillSalesOrderRequest(Guid? WarehouseId, DateTime FulfillmentDate,
+        string? RecipientName = null, string? SignedBy = null, DateTime? SignedAt = null,
+        string? EvidenceReference = null);
     public record DeliveryNoteLineRequest(Guid SalesOrderLineId, decimal Quantity);
     public record CreateDeliveryNoteRequest(DateTime DispatchDate, Guid? WarehouseId, string? Carrier,
         string? VehicleReference, string RecipientName, string SignedBy, DateTime SignedAt,
@@ -698,6 +700,11 @@ namespace ApexERP.API.Controllers
         {
             if (_inventory == null)
                 return StatusCode(503, new { error = "Inventory fulfilment is not configured." });
+            if (req.FulfillmentDate == default || string.IsNullOrWhiteSpace(req.RecipientName) ||
+                string.IsNullOrWhiteSpace(req.SignedBy) || !req.SignedAt.HasValue ||
+                string.IsNullOrWhiteSpace(req.EvidenceReference))
+                return BadRequest(new { error = "Fulfilment requires a valid date, recipient, signatory, sign-off timestamp and durable signed-delivery evidence reference. Use the delivery-note workflow for partial dispatches." });
+
             try
             {
                 var order = await _db.InTransactionAsync(async token =>
@@ -712,41 +719,86 @@ namespace ApexERP.API.Controllers
                     if (!await _db.Customers.AnyAsync(customer =>
                         customer.Id == current.CustomerId && customer.CompanyId == CompanyId && customer.IsActive, token))
                         throw new InvalidOperationException("The sales-order customer must remain active in this company at fulfilment.");
-                    if (req.FulfillmentDate == default || req.FulfillmentDate.Date < current.OrderDate.Date)
-                        throw new InvalidOperationException("The fulfilment date must be valid and cannot precede the sales-order date.");
+                    if (req.FulfillmentDate.Date < current.OrderDate.Date ||
+                        req.SignedAt.Value > DateTime.UtcNow.AddMinutes(5) ||
+                        req.SignedAt.Value.Date < req.FulfillmentDate.Date ||
+                        req.RecipientName.Trim().Length > 200 || req.SignedBy.Trim().Length > 200 ||
+                        req.EvidenceReference.Trim().Length > 500)
+                        throw new InvalidOperationException("Fulfilment dates or signed-delivery evidence details are invalid.");
                     if (req.WarehouseId.HasValue && !await _db.Warehouses.AnyAsync(x =>
                         x.Id == req.WarehouseId.Value && x.CompanyId == CompanyId && x.IsActive, token))
                         throw new InvalidOperationException("The selected fulfilment warehouse must be active in this company.");
-
-                    var itemGroups = current.Lines.GroupBy(x => x.InventoryItemId)
-                        .OrderBy(group => group.Key).ToList();
-                    if (itemGroups.Count == 0)
+                    if (current.Lines.Count == 0)
                         throw new InvalidOperationException("A sales order without item lines cannot be fulfilled.");
-                    foreach (var group in itemGroups)
-                        await _db.AcquireTransactionLockAsync($"inventory:item:{CompanyId:N}:{group.Key:N}", token);
 
-                    foreach (var group in itemGroups)
+                    foreach (var itemId in current.Lines.Select(x => x.InventoryItemId).Distinct().OrderBy(x => x))
+                        await _db.AcquireTransactionLockAsync($"inventory:item:{CompanyId:N}:{itemId:N}", token);
+
+                    var remainingLines = new List<(SalesOrderLine OrderLine, decimal Quantity)>();
+                    foreach (var orderLine in current.Lines.OrderBy(x => x.Id))
                     {
-                        var reference = $"SO-FULFILL-{current.Id:N}-{group.Key:N}";
-                        var alreadyIssued = await _db.InventoryMovements.Where(x =>
-                            x.CompanyId == CompanyId && x.InventoryItemId == group.Key &&
-                            x.MovementType == MovementType.Sale &&
-                            (x.SalesOrderId == current.Id || x.Reference == reference))
-                            .SumAsync(x => (decimal?)(-x.Quantity), token) ?? 0m;
-                        var remaining = group.Sum(x => x.Quantity) - alreadyIssued;
+                        var dispatched = await (
+                            from deliveryLine in _db.DeliveryNoteLines
+                            join movement in _db.InventoryMovements
+                                on (Guid?)deliveryLine.Id equals movement.DeliveryNoteLineId
+                            join note in _db.DeliveryNotes
+                                on deliveryLine.DeliveryNoteId equals note.Id
+                            where deliveryLine.CompanyId == CompanyId &&
+                                deliveryLine.SalesOrderLineId == orderLine.Id &&
+                                note.CompanyId == CompanyId && note.Status == "Posted" &&
+                                movement.CompanyId == CompanyId && movement.MovementType == MovementType.Sale
+                            select (decimal?)(-movement.Quantity)).SumAsync(token) ?? 0m;
+                        var remaining = orderLine.Quantity - dispatched;
                         if (remaining < 0m)
-                            throw new InvalidOperationException("Existing sale movements exceed the sales-order item quantity; reconcile fulfilment before retrying.");
-                        if (remaining > 0m)
-                            await _inventory.IssueAsync(CompanyId, group.Key, req.WarehouseId,
-                                remaining, req.FulfillmentDate, MovementType.Sale, reference,
-                                null, token, salesOrderId: current.Id);
+                            throw new InvalidOperationException("Existing delivery-note movements exceed the sales-order line quantity; reconcile dispatch before retrying.");
+                        if (remaining > 0m) remainingLines.Add((orderLine, remaining));
                     }
 
-                    var previousStatus = current.Status;
+                    if (remainingLines.Count == 0)
+                    {
+                        current.Status = SalesOrderStatus.Fulfilled;
+                        await _db.SaveChangesAsync(token);
+                        return current;
+                    }
+
+                    var note = new DeliveryNote
+                    {
+                        CompanyId = CompanyId, SalesOrderId = current.Id,
+                        NoteNumber = $"DN-{Guid.NewGuid():N}",
+                        DispatchDate = req.FulfillmentDate.Date, WarehouseId = req.WarehouseId,
+                        Status = "Draft", RecipientName = req.RecipientName.Trim(),
+                        SignedBy = req.SignedBy.Trim(), SignedAt = req.SignedAt.Value,
+                        EvidenceReference = req.EvidenceReference.Trim()
+                    };
+                    foreach (var remaining in remainingLines)
+                        note.Lines.Add(new DeliveryNoteLine
+                        {
+                            CompanyId = CompanyId, SalesOrderLineId = remaining.OrderLine.Id,
+                            InventoryItemId = remaining.OrderLine.InventoryItemId,
+                            Quantity = remaining.Quantity
+                        });
+                    _db.DeliveryNotes.Add(note);
+                    await _db.SaveChangesAsync(token);
+
+                    foreach (var line in note.Lines.OrderBy(x => x.SalesOrderLineId))
+                    {
+                        var movement = await _inventory.IssueAsync(CompanyId, line.InventoryItemId,
+                            note.WarehouseId, line.Quantity, note.DispatchDate, MovementType.Sale,
+                            $"DN-{note.Id:N}-{line.Id:N}", null, token, salesOrderId: current.Id,
+                            deliveryNoteId: note.Id, deliveryNoteLineId: line.Id);
+                        line.InventoryMovementId = movement.Id;
+                    }
+                    await _db.SaveChangesAsync(token);
+
+                    note.Status = "Posted";
+                    note.PostedBy = UserId;
+                    note.PostedAt = DateTime.UtcNow;
                     current.Status = SalesOrderStatus.Fulfilled;
-                    _audit.Record(CompanyId, UserId, "CRM.SalesOrderFulfilled", "CRM",
-                        nameof(SalesOrder), current.Id, new { status = previousStatus },
-                        new { status = current.Status, req.FulfillmentDate, req.WarehouseId });
+                    _audit.Record(CompanyId, UserId, "CRM.DeliveryNotePosted", "CRM",
+                        nameof(DeliveryNote), note.Id, new { status = "Draft" },
+                        new { status = note.Status, note.SalesOrderId, note.DispatchDate,
+                            note.WarehouseId, note.RecipientName, note.SignedBy, note.SignedAt,
+                            note.EvidenceReference, legacyFulfilmentEndpoint = true });
                     await _db.SaveChangesAsync(token);
                     return current;
                 }, ct);
