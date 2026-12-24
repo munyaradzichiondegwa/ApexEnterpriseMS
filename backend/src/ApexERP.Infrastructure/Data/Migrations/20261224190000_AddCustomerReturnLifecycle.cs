@@ -13,6 +13,7 @@ public sealed class AddCustomerReturnLifecycle : Migration
 {
     protected override void Up(MigrationBuilder m)
     {
+        m.AddColumn<Guid?>(name: "SalesOrderLineId", table: "ArInvoiceLines", type: "uuid", nullable: true);
         m.AddColumn<Guid>(name: "CustomerReturnId", table: "ArCreditNotes", type: "uuid", nullable: true);
         m.AddColumn<Guid>(name: "CustomerReturnId", table: "InventoryMovements", type: "uuid", nullable: true);
         m.AddColumn<Guid>(name: "CustomerReturnLineId", table: "InventoryMovements", type: "uuid", nullable: true);
@@ -128,15 +129,39 @@ public sealed class AddCustomerReturnLifecycle : Migration
         m.CreateIndex("IX_ArCreditNoteLines_CompanyId_CustomerReturnLineId", "ArCreditNoteLines", new[] { "CompanyId", "CustomerReturnLineId" });
         m.CreateIndex("IX_ArCreditNoteLines_ArCreditNoteId", "ArCreditNoteLines", "ArCreditNoteId");
         m.CreateIndex("IX_ArCreditNoteLines_ArInvoiceLineId", "ArCreditNoteLines", "ArInvoiceLineId");
+        m.CreateIndex("IX_ArInvoiceLines_SalesOrderLineId", "ArInvoiceLines", "SalesOrderLineId");
         m.CreateIndex("IX_ArCreditNotes_CustomerReturnId", "ArCreditNotes", "CustomerReturnId");
         m.CreateIndex("IX_InventoryMovements_CustomerReturnId", "InventoryMovements", "CustomerReturnId");
         m.CreateIndex("IX_InventoryMovements_CustomerReturnLineId", "InventoryMovements", "CustomerReturnLineId");
 
+        m.AddForeignKey("FK_ArInvoiceLines_SalesOrderLines_SalesOrderLineId", "ArInvoiceLines", "SalesOrderLineId", "SalesOrderLines", principalColumn: "Id", onDelete: ReferentialAction.Restrict);
         m.AddForeignKey("FK_ArCreditNotes_CustomerReturns_CustomerReturnId", "ArCreditNotes", "CustomerReturnId", "CustomerReturns", principalColumn: "Id", onDelete: ReferentialAction.Restrict);
         m.AddForeignKey("FK_InventoryMovements_CustomerReturns_CustomerReturnId", "InventoryMovements", "CustomerReturnId", "CustomerReturns", principalColumn: "Id", onDelete: ReferentialAction.Restrict);
         m.AddForeignKey("FK_InventoryMovements_CustomerReturnLines_CustomerReturnLineId", "InventoryMovements", "CustomerReturnLineId", "CustomerReturnLines", principalColumn: "Id", onDelete: ReferentialAction.Restrict);
 
         m.Sql("""
+CREATE OR REPLACE FUNCTION fn_guard_ar_invoice_sales_order_line() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+DECLARE v_invoice_company uuid; v_invoice_customer uuid; v_order_company uuid; v_order_customer uuid;
+BEGIN
+    IF NEW."SalesOrderLineId" IS NULL THEN RETURN NEW; END IF;
+    SELECT i."CompanyId",i."CustomerId",o."CompanyId",o."CustomerId"
+      INTO v_invoice_company,v_invoice_customer,v_order_company,v_order_customer
+      FROM "ArInvoices" i
+      JOIN "SalesOrderLines" sl ON sl."Id"=NEW."SalesOrderLineId"
+      JOIN "SalesOrders" o ON o."Id"=sl."SalesOrderId"
+     WHERE i."Id"=NEW."ArInvoiceId";
+    IF v_invoice_company IS NULL OR v_order_company IS DISTINCT FROM v_invoice_company
+       OR v_order_customer IS DISTINCT FROM v_invoice_customer THEN
+        RAISE EXCEPTION 'AR invoice line sales-order source must belong to the same company and customer as the invoice.';
+    END IF;
+    RETURN NEW;
+END;
+$fn$;
+CREATE TRIGGER "TR_ArInvoiceLines_SalesOrderSource"
+BEFORE INSERT OR UPDATE OF "ArInvoiceId","SalesOrderLineId" ON "ArInvoiceLines"
+FOR EACH ROW EXECUTE FUNCTION fn_guard_ar_invoice_sales_order_line();
+
 CREATE OR REPLACE FUNCTION fn_guard_customer_return_header() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
 DECLARE v_order_customer uuid; v_note_order uuid; v_note_customer uuid; v_note_status text;
@@ -197,6 +222,7 @@ BEGIN
             SELECT 1 FROM "ArInvoiceLines" il
              WHERE il."Id"=NEW."ArInvoiceLineId" AND il."ArInvoiceId"=v_order_invoice
                AND il."InventoryItemId"=NEW."InventoryItemId"
+               AND il."SalesOrderLineId"=(SELECT dl."SalesOrderLineId" FROM "DeliveryNoteLines" dl WHERE dl."Id"=NEW."DeliveryNoteLineId")
         ) THEN
             RAISE EXCEPTION 'Return invoice line must match the original sales order invoice and returned item.';
         END IF;
@@ -394,6 +420,7 @@ FOR EACH ROW EXECUTE FUNCTION fn_guard_return_credit_note_posting();
 DROP TRIGGER IF EXISTS "TR_CustomerReturns_PostedInventoryReconciled" ON "CustomerReturns";
 DROP TRIGGER IF EXISTS "TR_InventoryMovements_CustomerReturnSource" ON "InventoryMovements";
 DROP TRIGGER IF EXISTS "TR_ArCreditNotes_ReturnPosting" ON "ArCreditNotes";
+DROP TRIGGER IF EXISTS "TR_ArInvoiceLines_SalesOrderSource" ON "ArInvoiceLines";
 DROP TRIGGER IF EXISTS "TR_CustomerReturnLines_ImmutableAfterInspection" ON "CustomerReturnLines";
 DROP TRIGGER IF EXISTS "TR_CustomerReturns_Immutable" ON "CustomerReturns";
 DROP TRIGGER IF EXISTS "TR_ArCreditNoteLines_SourceQuantity" ON "ArCreditNoteLines";
@@ -403,6 +430,7 @@ DROP TRIGGER IF EXISTS "TR_CustomerReturns_Source" ON "CustomerReturns";
 DROP FUNCTION IF EXISTS fn_guard_customer_return_posted_inventory();
 DROP FUNCTION IF EXISTS fn_guard_customer_return_inventory_movement();
 DROP FUNCTION IF EXISTS fn_guard_return_credit_note_posting();
+DROP FUNCTION IF EXISTS fn_guard_ar_invoice_sales_order_line();
 DROP FUNCTION IF EXISTS fn_guard_customer_return_line_edit();
 DROP FUNCTION IF EXISTS fn_guard_posted_customer_return();
 DROP FUNCTION IF EXISTS fn_guard_ar_credit_note_return_line();
@@ -411,6 +439,7 @@ DROP FUNCTION IF EXISTS fn_guard_customer_return_line_source();
 DROP FUNCTION IF EXISTS fn_guard_customer_return_header();
 """);
         m.DropForeignKey("FK_InventoryMovements_CustomerReturnLines_CustomerReturnLineId", "InventoryMovements");
+        m.DropForeignKey("FK_ArInvoiceLines_SalesOrderLines_SalesOrderLineId", "ArInvoiceLines");
         m.DropForeignKey("FK_CustomerReturnLines_Warehouses_WarehouseId", "CustomerReturnLines");
         m.DropForeignKey("FK_InventoryMovements_CustomerReturns_CustomerReturnId", "InventoryMovements");
         m.DropForeignKey("FK_ArCreditNotes_CustomerReturns_CustomerReturnId", "ArCreditNotes");
@@ -420,6 +449,8 @@ DROP FUNCTION IF EXISTS fn_guard_customer_return_header();
         m.DropIndex("IX_InventoryMovements_CustomerReturnLineId", "InventoryMovements");
         m.DropIndex("IX_InventoryMovements_CustomerReturnId", "InventoryMovements");
         m.DropIndex("IX_ArCreditNotes_CustomerReturnId", "ArCreditNotes");
+        m.DropIndex("IX_ArInvoiceLines_SalesOrderLineId", "ArInvoiceLines");
+        m.DropColumn("SalesOrderLineId", "ArInvoiceLines");
         m.DropColumn("CustomerReturnLineId", "InventoryMovements");
         m.DropColumn("CustomerReturnId", "InventoryMovements");
         m.DropColumn("CustomerReturnId", "ArCreditNotes");
