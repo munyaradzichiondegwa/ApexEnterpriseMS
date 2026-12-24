@@ -61,20 +61,40 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPost("leads/{id}/status")]
-        public async Task<IActionResult> UpdateLeadStatus(Guid id, [FromBody] LeadStatus status)
+        public async Task<IActionResult> UpdateLeadStatus(Guid id, [FromBody] LeadStatus status,
+            CancellationToken ct)
         {
+            if (!Enum.IsDefined(status))
+                return BadRequest(new { error = "The requested lead status is not recognised." });
+
             try
             {
-                var existing = await _db.CrmLeads.FirstOrDefaultAsync(l => l.Id == id && l.CompanyId == CompanyId);
-                if (existing == null) return NotFound(new { error = "Lead not found." });
-                var previousStatus = existing.Status;
-                var lead = await _crm.ConvertLeadStatusAsync(CompanyId, id, status);
-                _audit.Record(CompanyId, UserId, "CRM.LeadStatusChanged", "CRM", nameof(CrmLead),
-                    lead.Id, new { status = previousStatus }, new { status = lead.Status });
-                await _db.SaveChangesAsync();
-                return Ok(lead);
+                var lead = await _db.InTransactionAsync(async token =>
+                {
+                    // Serialize lead progression across API instances and keep the status
+                    // change and its audit event in the same transaction.
+                    await _db.AcquireTransactionLockAsync($"crm:lead-status:{CompanyId:N}:{id:N}", token);
+                    var existing = await _db.CrmLeads.FirstOrDefaultAsync(l =>
+                        l.Id == id && l.CompanyId == CompanyId, token);
+                    if (existing == null) return null;
+
+                    var previousStatus = existing.Status;
+                    var updated = await _crm.ConvertLeadStatusAsync(CompanyId, id, status, token);
+                    if (updated.Status != previousStatus)
+                    {
+                        _audit.Record(CompanyId, UserId, "CRM.LeadStatusChanged", "CRM", nameof(CrmLead),
+                            updated.Id, new { status = previousStatus }, new { status = updated.Status });
+                        await _db.SaveChangesAsync(token);
+                    }
+                    return updated;
+                }, ct);
+
+                return lead == null ? NotFound(new { error = "Lead not found." }) : Ok(lead);
             }
-            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { error = ex.Message });
+            }
         }
 
         [HttpGet("sales-orders")]
