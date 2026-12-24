@@ -1384,6 +1384,109 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.ToTable("AccrualSchedules");
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.ApSupplierCreditNote", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<string>("CreditNoteNo").IsRequired().HasColumnType("text");
+                    b.Property<Guid>("SupplierId").HasColumnType("uuid");
+                    b.Property<Guid>("SupplierReturnId").HasColumnType("uuid");
+                    b.Property<Guid>("ApInvoiceId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreditNoteDate").HasColumnType("timestamp with time zone");
+                    b.Property<string>("Currency").IsRequired().HasMaxLength(3).HasColumnType("character varying(3)");
+                    b.Property<decimal>("ExchangeRate").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("Subtotal").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("VatAmount").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("WhtAmount").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("Total").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("SupplierCreditAmount").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("CreditBalance").HasColumnType("numeric(20,6)");
+                    b.Property<Guid>("ApControlAccountId").HasColumnType("uuid");
+                    b.Property<Guid?>("WhtPayableAccountId").HasColumnType("uuid");
+                    b.Property<Guid?>("JournalEntryId").HasColumnType("uuid");
+                    b.Property<Guid?>("ReversalJournalEntryId").HasColumnType("uuid");
+                    b.Property<DateTime?>("ReversedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("ReversedBy").HasColumnType("uuid");
+                    b.Property<string>("ReversalReason").HasColumnType("text");
+                    b.Property<int>("Status").HasColumnType("integer");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("ApInvoiceId");
+                    b.HasIndex("ApControlAccountId");
+                    b.HasIndex("SupplierId");
+                    b.HasIndex("SupplierReturnId");
+                    b.HasIndex("WhtPayableAccountId");
+                    b.HasIndex("CompanyId", "CreditNoteNo").IsUnique();
+                    b.HasIndex("CompanyId", "SupplierReturnId", "ApInvoiceId").IsUnique();
+                    b.HasIndex("CompanyId", "SupplierId", "Status", "CreditNoteDate");
+                    b.ToTable("ApSupplierCreditNotes", t =>
+                    {
+                        t.HasCheckConstraint("CK_ApSupplierCreditNotes_Amounts", "\"Subtotal\" >= 0 AND \"VatAmount\" >= 0 AND \"WhtAmount\" >= 0 AND \"Total\" = \"Subtotal\" + \"VatAmount\" AND \"SupplierCreditAmount\" = \"Total\" - \"WhtAmount\" AND \"CreditBalance\" >= 0 AND \"CreditBalance\" <= \"SupplierCreditAmount\"");
+                        t.HasCheckConstraint("CK_ApSupplierCreditNotes_Wht", "\"WhtAmount\" <= \"Total\"");
+                    });
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ApSupplierCreditNoteLine", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("ApSupplierCreditNoteId").HasColumnType("uuid");
+                    b.Property<Guid>("SupplierReturnLineId").HasColumnType("uuid");
+                    b.Property<Guid>("ApInvoiceLineId").HasColumnType("uuid");
+                    b.Property<Guid?>("SourceVatTaxComponentId").HasColumnType("uuid");
+                    b.Property<decimal>("Quantity").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("Subtotal").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("VatAmount").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("WhtAmount").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("GrniAmount").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("PriceVarianceAmount").HasColumnType("numeric(20,6)");
+                    b.Property<Guid>("ExpenseOrAssetAccountId").HasColumnType("uuid");
+                    b.Property<Guid?>("GrniAccountId").HasColumnType("uuid");
+                    b.Property<Guid?>("PriceVarianceAccountId").HasColumnType("uuid");
+                    b.Property<Guid?>("VatInputAccountId").HasColumnType("uuid");
+                    b.Property<Guid?>("TaxCodeId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("ApInvoiceLineId");
+                    b.HasIndex("ApSupplierCreditNoteId");
+                    b.HasIndex("SourceVatTaxComponentId");
+                    b.HasIndex("SupplierReturnLineId");
+                    b.HasIndex("CompanyId", "SupplierReturnLineId").IsUnique();
+                    b.HasIndex("CompanyId", "ApSupplierCreditNoteId", "ApInvoiceLineId");
+                    b.ToTable("ApSupplierCreditNoteLines", t =>
+                        t.HasCheckConstraint("CK_ApSupplierCreditNoteLines_Amounts", "\"Quantity\" > 0 AND \"Subtotal\" >= 0 AND \"VatAmount\" >= 0 AND \"WhtAmount\" >= 0 AND \"GrniAmount\" >= 0"));
+                    b.Navigation("ApSupplierCreditNote");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ApSupplierCreditApplication", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("ApSupplierCreditNoteId").HasColumnType("uuid");
+                    b.Property<Guid>("ApInvoiceId").HasColumnType("uuid");
+                    b.Property<decimal>("AppliedAmount").HasColumnType("numeric(20,6)");
+                    b.Property<DateTime>("ApplicationDate").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("ReversedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("ReversedBy").HasColumnType("uuid");
+                    b.Property<string>("ReversalReason").HasColumnType("text");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("ApInvoiceId");
+                    b.HasIndex("ApSupplierCreditNoteId");
+                    b.HasIndex("CompanyId", "ApSupplierCreditNoteId", "ApInvoiceId", "ApplicationDate");
+                    b.ToTable("ApSupplierCreditApplications", t =>
+                        t.HasCheckConstraint("CK_ApSupplierCreditApplications_Amount", "\"AppliedAmount\" > 0"));
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.ApInvoice", b =>
                 {
                     b.Property<Guid>("Id")
@@ -5319,6 +5422,41 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .IsUnique();
 
                     b.ToTable("Grants");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ApSupplierCreditNote", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.Supplier", null).WithMany()
+                        .HasForeignKey("SupplierId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.SupplierReturn", null).WithMany()
+                        .HasForeignKey("SupplierReturnId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.ApInvoice", null).WithMany()
+                        .HasForeignKey("ApInvoiceId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.GlAccount", null).WithMany()
+                        .HasForeignKey("ApControlAccountId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.GlAccount", null).WithMany()
+                        .HasForeignKey("WhtPayableAccountId").OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ApSupplierCreditNoteLine", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.ApSupplierCreditNote", "ApSupplierCreditNote")
+                        .WithMany("Lines").HasForeignKey("ApSupplierCreditNoteId")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.SupplierReturnLine", null).WithMany()
+                        .HasForeignKey("SupplierReturnLineId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.ApInvoiceLine", null).WithMany()
+                        .HasForeignKey("ApInvoiceLineId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.InvoiceTaxComponent", null).WithMany()
+                        .HasForeignKey("SourceVatTaxComponentId").OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ApSupplierCreditApplication", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.ApSupplierCreditNote", null).WithMany()
+                        .HasForeignKey("ApSupplierCreditNoteId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.ApInvoice", null).WithMany()
+                        .HasForeignKey("ApInvoiceId").OnDelete(DeleteBehavior.Restrict).IsRequired();
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.SupplierReturnLine", b =>
