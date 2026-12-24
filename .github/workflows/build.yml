@@ -101,14 +101,12 @@ jobs:
             cat src/ApexERP.Infrastructure/Data/Migrations/*CiDriftCheck.cs
             exit 1
           fi
-          # EF emits no temporary migration when the model and snapshot agree. Only remove
-          # the CI probe if it was actually discovered; otherwise migrations remove would
-          # delete the repository's latest real migration.
-          if dotnet ef migrations list --no-connect -p src/ApexERP.Infrastructure -s src/ApexERP.API | grep -q CiDriftCheck; then
-            dotnet ef migrations remove -p src/ApexERP.Infrastructure -s src/ApexERP.API --force
-            # EF tooling may leave the empty generated designer alongside the removed migration.
-            rm -f src/ApexERP.Infrastructure/Data/Migrations/*CiDriftCheck*.cs
-          fi
+          # EF can timestamp this temporary probe earlier than a future-dated
+          # migration already in the branch. "dotnet ef migrations remove" removes the
+          # latest migration by ID, not necessarily the probe, so it can delete real work.
+          # Remove only files named for this probe and restore the committed snapshot.
+          rm -f src/ApexERP.Infrastructure/Data/Migrations/*CiDriftCheck*.cs
+          git checkout -- src/ApexERP.Infrastructure/Data/Migrations/ApexErpDbContextModelSnapshot.cs
           if dotnet ef migrations list --no-connect -p src/ApexERP.Infrastructure -s src/ApexERP.API | grep -q CiDriftCheck; then
             echo "::error::Temporary CiDriftCheck migration leaked into the migration assembly."
             exit 1
