@@ -58,6 +58,7 @@ namespace ApexERP.Domain.Entities
     public class ArInvoiceLine : BaseEntity
     {
         public Guid ArInvoiceId { get; set; }
+        public Guid? SalesOrderLineId { get; set; }
         public string Description { get; set; } = string.Empty;
         public Guid? InventoryItemId { get; set; }
         public decimal Quantity { get; set; } = 1;
