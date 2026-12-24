@@ -24,7 +24,7 @@ export default function CrmPage() {
   const [selectedDispatchOrderId, setSelectedDispatchOrderId] = useState("");
   const [deliveryNotes, setDeliveryNotes] = useState<any[]>([]);
   const [traceDispatch, setTraceDispatch] = useState<{ noteId: string; lines: any[] } | null>(null);
-  const [traceSelections, setTraceSelections] = useState<Record<string, string>>({});
+  const [traceSelections, setTraceSelections] = useState<Record<string, Array<{ traceBalanceId: string; quantity: number }>>>({});
   const [deliveryQuantities, setDeliveryQuantities] = useState<Record<string, number>>({});
   const [deliveryCancelReason, setDeliveryCancelReason] = useState("");
   const [deliveryEvidence, setDeliveryEvidence] = useState({
@@ -201,22 +201,30 @@ export default function CrmPage() {
       setTraceSelections(Object.fromEntries(response.data
         .filter((line: any) => line.required && line.balances.length === 1 &&
           Number(line.balances[0].quantityOnHand) >= Number(line.quantity))
-        .map((line: any) => [line.deliveryNoteLineId, line.balances[0].id])));
+        .map((line: any) => [line.deliveryNoteLineId, [{
+          traceBalanceId: line.balances[0].id, quantity: Number(line.quantity)
+        }]])));
       setError(null);
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
   async function postDeliveryNote(noteId: string) {
     const allocationLines = traceDispatch?.noteId === noteId ? traceDispatch.lines : [];
-    const missing = allocationLines.filter((line: any) => line.required && !traceSelections[line.deliveryNoteLineId]);
-    if (missing.length) {
-      setError(`Select an available lot or serial balance for every tracked line: ${missing.map((x: any) => x.sku).join(", ")}.`);
+    const invalid = allocationLines.filter((line: any) => line.required &&
+      (!traceSelections[line.deliveryNoteLineId]?.length ||
+       Math.abs(traceSelections[line.deliveryNoteLineId].reduce((sum, allocation) => sum + Number(allocation.quantity), 0) - Number(line.quantity)) > 0.000001));
+    if (invalid.length) {
+      setError(`Allocate the full dispatch quantity across eligible lots or serials for: ${invalid.map((x: any) => x.sku).join(", ")}.`);
       return;
     }
     try {
       await api.post(`/crm/delivery-notes/${noteId}/post`, {
         traceSelections: allocationLines.filter((line: any) => line.required)
-          .map((line: any) => ({ deliveryNoteLineId: line.deliveryNoteLineId, traceBalanceId: traceSelections[line.deliveryNoteLineId] }))
+          .flatMap((line: any) => (traceSelections[line.deliveryNoteLineId] ?? []).map(allocation => ({
+            deliveryNoteLineId: line.deliveryNoteLineId,
+            traceBalanceId: allocation.traceBalanceId,
+            quantity: Number(allocation.quantity)
+          })))
       });
       setTraceDispatch(null);
       setTraceSelections({});
@@ -367,17 +375,36 @@ export default function CrmPage() {
                     </div>
                     {traceDispatch?.noteId === note.id && <div className="basis-full mt-2 border-t pt-3 space-y-3">
                       <p className="text-xs text-slate-600">Select the exact stock lot or serial being dispatched. Quarantined and expired balances are excluded; the selection is revalidated during posting.</p>
-                      {traceDispatch?.lines.filter((line: any) => line.required).map((line: any) => <div key={line.deliveryNoteLineId} className="grid grid-cols-1 md:grid-cols-2 gap-2 items-center">
-                        <div className="text-xs"><strong>{line.sku}</strong> — {line.itemName}; dispatch {Number(line.quantity).toFixed(6)}</div>
-                        <select className="input text-xs" value={traceSelections[line.deliveryNoteLineId] ?? ""} onChange={e => setTraceSelections(current => ({ ...current, [line.deliveryNoteLineId]: e.target.value }))}>
-                          <option value="">Select lot / serial</option>
-                          {line.balances.filter((balance: any) => Number(balance.quantityOnHand) >= Number(line.quantity))
-                            .map((balance: any) => <option key={balance.id} value={balance.id}>
-                              {balance.lotNumber || "No lot"}{balance.serialNumber ? ` · ${balance.serialNumber}` : ""}{balance.expiryDate ? ` · expires ${new Date(balance.expiryDate).toLocaleDateString()}` : ""} · available {Number(balance.quantityOnHand).toFixed(6)}
-                            </option>)}
-                        </select>
-                        {!line.balances.some((balance: any) => Number(balance.quantityOnHand) >= Number(line.quantity)) && <p className="text-xs text-red-600 md:col-span-2">No single eligible trace balance can cover this line. Split the dispatch across separately traceable lines or replenish eligible stock.</p>}
-                      </div>)}
+                      {traceDispatch?.lines.filter((line: any) => line.required).map((line: any) => {
+                        const allocations = traceSelections[line.deliveryNoteLineId] ?? [];
+                        const allocated = allocations.reduce((sum, allocation) => sum + Number(allocation.quantity), 0);
+                        return <div key={line.deliveryNoteLineId} className="border rounded p-2 space-y-2">
+                          <div className="text-xs"><strong>{line.sku}</strong> — {line.itemName}; dispatch {Number(line.quantity).toFixed(6)} · allocated {allocated.toFixed(6)}</div>
+                          {allocations.map((allocation, index) => <div key={`${line.deliveryNoteLineId}-${index}`} className="grid grid-cols-1 md:grid-cols-[1fr_120px_auto] gap-2 items-center">
+                            <select className="input text-xs" value={allocation.traceBalanceId} onChange={e => setTraceSelections(current => ({
+                              ...current, [line.deliveryNoteLineId]: (current[line.deliveryNoteLineId] ?? []).map((entry, i) => i === index ? { ...entry, traceBalanceId: e.target.value } : entry)
+                            }))}>
+                              <option value="">Select lot / serial</option>
+                              {line.balances.filter((balance: any) => Number(balance.quantityOnHand) >= Number(allocation.quantity) || balance.id === allocation.traceBalanceId)
+                                .map((balance: any) => <option key={balance.id} value={balance.id}>
+                                  {balance.lotNumber || "No lot"}{balance.serialNumber ? ` · ${balance.serialNumber}` : ""}{balance.expiryDate ? ` · expires ${new Date(balance.expiryDate).toLocaleDateString()}` : ""} · available {Number(balance.quantityOnHand).toFixed(6)}
+                                </option>)}
+                            </select>
+                            <input className="input text-xs" type="number" min="0.000001" step="0.000001" value={allocation.quantity}
+                              onChange={e => setTraceSelections(current => ({
+                                ...current, [line.deliveryNoteLineId]: (current[line.deliveryNoteLineId] ?? []).map((entry, i) => i === index ? { ...entry, quantity: Number(e.target.value) } : entry)
+                              }))} />
+                            <button type="button" className="btn-secondary text-xs" onClick={() => setTraceSelections(current => ({
+                              ...current, [line.deliveryNoteLineId]: (current[line.deliveryNoteLineId] ?? []).filter((_, i) => i !== index)
+                            }))}>Remove</button>
+                          </div>)}
+                          <button type="button" className="btn-secondary text-xs" onClick={() => setTraceSelections(current => ({
+                            ...current, [line.deliveryNoteLineId]: [...(current[line.deliveryNoteLineId] ?? []), { traceBalanceId: "", quantity: 0 }]
+                          }))}>Add lot / serial allocation</button>
+                          {Math.abs(allocated - Number(line.quantity)) > 0.000001 && <p className="text-xs text-amber-700">Allocate exactly {Number(line.quantity).toFixed(6)} across the selected balances.</p>}
+                          {line.balances.length === 0 && <p className="text-xs text-red-600">No eligible trace balances are available for this line.</p>}
+                        </div>;
+                      })}
                       <div className="flex gap-2">
                         <button type="button" className="btn-primary text-xs" onClick={() => postDeliveryNote(note.id)}>Confirm and post dispatch</button>
                         <button type="button" className="btn-secondary text-xs" onClick={() => setTraceDispatch(null)}>Close</button>
