@@ -324,7 +324,7 @@ namespace ApexERP.Application.Services
         public Task<FixedAsset> RegisterAssetAsync(Guid companyId, string assetNo, string name, Guid categoryId,
             DateTime acquisitionDate, decimal acquisitionCost, DepreciationMethod method, int usefulLifeMonths,
             decimal residualValue, Guid? costCentreId, CancellationToken ct = default,
-            Guid? parentAssetId = null)
+            Guid? parentAssetId = null, Guid? acquisitionJournalLineId = null)
         {
             if (string.IsNullOrWhiteSpace(assetNo) || string.IsNullOrWhiteSpace(name))
                 throw new InvalidOperationException("An asset number and name are required.");
@@ -359,6 +359,27 @@ namespace ApexERP.Application.Services
                 if (await _db.FixedAssets.AnyAsync(a => a.CompanyId == companyId && a.AssetNo == assetNo.Trim(), token))
                     throw new InvalidOperationException("The asset number already exists in this company.");
 
+                if (acquisitionJournalLineId.HasValue)
+                {
+                    var sourceId = acquisitionJournalLineId.Value;
+                    await _db.AcquireTransactionLockAsync($"fixed-assets:acquisition:{companyId:N}:{sourceId:N}", token);
+                    var source = await (from line in _db.JournalLines
+                        join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                        where line.Id == sourceId && journal.CompanyId == companyId
+                        select new { line.GlAccountId, line.BaseDebit, line.BaseCredit, journal.Status,
+                            journal.ReversalOfId, journal.EntryDate, JournalId = journal.Id }).SingleOrDefaultAsync(token);
+                    if (source == null || source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
+                        source.GlAccountId != category.AssetAccountId || source.BaseCredit != 0m ||
+                        source.BaseDebit != acquisitionCost || source.EntryDate.Date > acquisitionDate.Date)
+                        throw new InvalidOperationException("Acquisition source must be a posted asset-cost debit in this company matching the functional-currency cost and date.");
+                    if (await _db.JournalEntries.AnyAsync(j => j.CompanyId == companyId &&
+                        j.ReversalOfId == source.JournalId, token))
+                        throw new InvalidOperationException("The acquisition source journal has been reversed.");
+                    if (await _db.FixedAssets.AnyAsync(a => a.CompanyId == companyId &&
+                        a.AcquisitionJournalLineId == sourceId, token))
+                        throw new InvalidOperationException("The acquisition source line is already linked to an asset.");
+                }
+
                 var asset = new FixedAsset
                 {
                     CompanyId = companyId,
@@ -374,7 +395,8 @@ namespace ApexERP.Application.Services
                     CurrentNbv = acquisitionCost,
                     Status = AssetStatus.Active,
                     CostCentreId = costCentreId,
-                    ParentAssetId = parentAssetId
+                    ParentAssetId = parentAssetId,
+                    AcquisitionJournalLineId = acquisitionJournalLineId
                 };
                 _db.FixedAssets.Add(asset);
                 await _db.SaveChangesAsync(token);
