@@ -385,13 +385,15 @@ BEGIN
     END IF;
     IF v_status='Received' THEN
         IF TG_OP<>'UPDATE' THEN RAISE EXCEPTION 'Return lines cannot be added or deleted after physical receipt.'; END IF;
-        IF NEW."CustomerReturnId" IS DISTINCT FROM OLD."CustomerReturnId"
+        IF NEW."CompanyId" IS DISTINCT FROM OLD."CompanyId"
+           OR NEW."CustomerReturnId" IS DISTINCT FROM OLD."CustomerReturnId"
            OR NEW."DeliveryNoteLineId" IS DISTINCT FROM OLD."DeliveryNoteLineId"
            OR NEW."InventoryItemId" IS DISTINCT FROM OLD."InventoryItemId"
            OR NEW."SourceInventoryMovementId" IS DISTINCT FROM OLD."SourceInventoryMovementId"
            OR NEW."WarehouseId" IS DISTINCT FROM OLD."WarehouseId"
            OR NEW."QuantityReturned" IS DISTINCT FROM OLD."QuantityReturned"
            OR NEW."InventoryLotBalanceId" IS DISTINCT FROM OLD."InventoryLotBalanceId"
+           OR NEW."InventoryMovementId" IS DISTINCT FROM OLD."InventoryMovementId"
            OR NEW."ArInvoiceLineId" IS DISTINCT FROM OLD."ArInvoiceLineId"
            OR NEW."UnitCost" IS DISTINCT FROM OLD."UnitCost" THEN
             RAISE EXCEPTION 'Received return source, quantity and valuation evidence cannot be changed during inspection.';
