@@ -9505,6 +9505,19 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.SalesQuote", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.SalesOrder", null)
+                        .WithMany()
+                        .HasForeignKey("ConvertedSalesOrderId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.SalesOrderLine", b =>
                 {
                     b.HasOne("ApexERP.Domain.Entities.SalesOrder", null)
