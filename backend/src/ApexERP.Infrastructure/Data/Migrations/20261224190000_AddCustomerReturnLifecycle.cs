@@ -394,9 +394,11 @@ BEGIN
     IF v_status IN ('Inspected','Posted','Cancelled') THEN
         RAISE EXCEPTION 'Inspected, posted or cancelled return lines are immutable.';
     END IF;
-    IF v_status='Draft' AND TG_OP<>'DELETE' AND
-       (NEW."InspectionStatus"<>'Pending' OR NEW."QuantityAccepted"<>0 OR NEW."QuantityRejected"<>0 OR NEW."CostOfSalesReversal"<>0) THEN
-        RAISE EXCEPTION 'Inspection decisions cannot be recorded before the return is received.';
+    IF v_status='Draft' AND TG_OP<>'DELETE' THEN
+        IF NEW."InspectionStatus"<>'Pending' OR NEW."QuantityAccepted"<>0 OR
+           NEW."QuantityRejected"<>0 OR NEW."CostOfSalesReversal"<>0 THEN
+            RAISE EXCEPTION 'Inspection decisions cannot be recorded before the return is received.';
+        END IF;
     END IF;
     IF v_status='Received' THEN
         IF TG_OP<>'UPDATE' THEN RAISE EXCEPTION 'Return lines cannot be added or deleted after physical receipt.'; END IF;
