@@ -7901,15 +7901,15 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasIndex("CustomerId");
                     b.ToTable("SalesQuotes", t =>
                         {
-                            t.HasCheckConstraint("CK_SalesQuotes_Version", "\\"CurrentVersion\\" >= 1");
-                            t.HasCheckConstraint("CK_SalesQuotes_Validity", "\\"ValidUntil\\" >= \\"QuoteDate\\"");
-                            t.HasCheckConstraint("CK_SalesQuotes_VersionsJson", "jsonb_typeof(\\"VersionsJson\\") = 'array' AND jsonb_array_length(\\"VersionsJson\\") = \\"CurrentVersion\\"");
-                            t.HasCheckConstraint("CK_SalesQuotes_Status", "\\"Status\\" IN ('Draft', 'PendingApproval', 'Approved', 'Rejected', 'Converted')");
-                            t.HasCheckConstraint("CK_SalesQuotes_Conversion", "(\\"Status\\" = 'Converted') = (\\"ConvertedSalesOrderId\\" IS NOT NULL)");
-                            t.HasCheckConstraint("CK_SalesQuotes_Approval", "(\\"Status\\" IN ('Approved', 'Converted') AND \\"ApprovedBy\\" IS NOT NULL AND \\"ApprovedAt\\" IS NOT NULL) OR (\\"Status\\" NOT IN ('Approved', 'Converted') AND \\"ApprovedBy\\" IS NULL AND \\"ApprovedAt\\" IS NULL)");
-                            t.HasCheckConstraint("CK_SalesQuotes_Submission", "(\\"Status\\" = 'Draft' AND \\"SubmittedAt\\" IS NULL) OR (\\"Status\\" <> 'Draft' AND \\"SubmittedAt\\" IS NOT NULL)");
-                            t.HasCheckConstraint("CK_SalesQuotes_IndependentApproval", "\\"ApprovedBy\\" IS NULL OR \\"CreatedBy\\" IS NULL OR \\"ApprovedBy\\" <> \\"CreatedBy\\"");
-                            t.HasCheckConstraint("CK_SalesQuotes_RejectionReason", "\\"Status\\" <> 'Rejected' OR length(trim(coalesce(\\"DecisionReason\\", ''))) > 0");
+                            t.HasCheckConstraint("CK_SalesQuotes_Version", "\"CurrentVersion\" >= 1");
+                            t.HasCheckConstraint("CK_SalesQuotes_Validity", "\"ValidUntil\" >= \"QuoteDate\"");
+                            t.HasCheckConstraint("CK_SalesQuotes_VersionsJson", "jsonb_typeof(\"VersionsJson\") = 'array' AND jsonb_array_length(\"VersionsJson\") = \"CurrentVersion\"");
+                            t.HasCheckConstraint("CK_SalesQuotes_Status", "\"Status\" IN ('Draft', 'PendingApproval', 'Approved', 'Rejected', 'Converted')");
+                            t.HasCheckConstraint("CK_SalesQuotes_Conversion", "(\"Status\" = 'Converted') = (\"ConvertedSalesOrderId\" IS NOT NULL)");
+                            t.HasCheckConstraint("CK_SalesQuotes_Approval", "(\"Status\" IN ('Approved', 'Converted') AND \"ApprovedBy\" IS NOT NULL AND \"ApprovedAt\" IS NOT NULL) OR (\"Status\" NOT IN ('Approved', 'Converted') AND \"ApprovedBy\" IS NULL AND \"ApprovedAt\" IS NULL)");
+                            t.HasCheckConstraint("CK_SalesQuotes_Submission", "(\"Status\" = 'Draft' AND \"SubmittedAt\" IS NULL) OR (\"Status\" <> 'Draft' AND \"SubmittedAt\" IS NOT NULL)");
+                            t.HasCheckConstraint("CK_SalesQuotes_IndependentApproval", "\"ApprovedBy\" IS NULL OR \"CreatedBy\" IS NULL OR \"ApprovedBy\" <> \"CreatedBy\"");
+                            t.HasCheckConstraint("CK_SalesQuotes_RejectionReason", "\"Status\" <> 'Rejected' OR length(trim(coalesce(\"DecisionReason\", ''))) > 0");
                         });
                 });
 
