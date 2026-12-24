@@ -14,7 +14,7 @@ public sealed record CustomerReturnSourceMovementCandidate(Guid Id, decimal Quan
     bool LedgerEvidenceAvailable);
 public sealed record CustomerReturnDeliveryLineCandidate(Guid DeliveryNoteLineId, Guid SalesOrderLineId, Guid InventoryItemId,
     string Sku, string ItemName, decimal QuantityDispatched, decimal QuantityPreviouslyReturned, decimal QuantityRemaining,
-    Guid? ArInvoiceLineId, bool InvoiceExists, bool FinancialCreditAvailable, bool RequiresTraceability,
+    Guid? ArInvoiceLineId, bool InvoiceExists, bool InvoiceLineSourceAvailable, bool FinancialCreditAvailable, bool RequiresTraceability,
     IReadOnlyList<CustomerReturnSourceMovementCandidate> SourceMovements);
 public sealed record CustomerReturnCandidates(Guid DeliveryNoteId, Guid SalesOrderId, string DeliveryStatus,
     IReadOnlyList<CustomerReturnDeliveryLineCandidate> Lines);
@@ -72,9 +72,11 @@ public sealed class CustomerReturnService
             ? new Dictionary<Guid, InventoryLotBalance>()
             : await _db.InventoryLotBalances.Where(x => x.CompanyId == companyId && traceIds.Contains(x.Id))
                 .ToDictionaryAsync(x => x.Id, ct);
-        var invoiceLines = order.ArInvoiceId.HasValue
-            ? await _db.ArInvoiceLines.Where(x => x.ArInvoiceId == order.ArInvoiceId.Value &&
-                x.SalesOrderLineId.HasValue).ToListAsync(ct)
+        var invoice = order.ArInvoiceId.HasValue
+            ? await _db.ArInvoices.FirstOrDefaultAsync(x => x.Id == order.ArInvoiceId.Value && x.CompanyId == companyId, ct)
+            : null;
+        var invoiceLines = invoice != null && invoice.Status is not (InvoiceStatus.Draft or InvoiceStatus.Cancelled)
+            ? await _db.ArInvoiceLines.Where(x => x.ArInvoiceId == invoice.Id && x.SalesOrderLineId.HasValue).ToListAsync(ct)
             : new List<ArInvoiceLine>();
         var sourceJournalIds = movements.Where(x => x.JournalEntryId.HasValue)
             .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
@@ -111,7 +113,9 @@ public sealed class CustomerReturnService
             return new CustomerReturnDeliveryLineCandidate(
                 line.Id, line.SalesOrderLineId, line.InventoryItemId, item.Sku, item.Name,
                 line.Quantity, linePrior, Math.Max(0m, line.Quantity - linePrior),
-                invoiceLine?.Id, order.ArInvoiceId.HasValue, order.ArInvoiceId.HasValue && invoiceLine != null,
+                invoiceLine?.Id, invoice != null,
+                invoice != null && invoice.Status is not (InvoiceStatus.Draft or InvoiceStatus.Cancelled) && invoiceLine != null,
+                invoice != null && invoice.Status is InvoiceStatus.Posted or InvoiceStatus.Partial && invoice.Outstanding > 0m && invoiceLine != null,
                 item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking,
                 sourceCandidates);
         }).ToList();
