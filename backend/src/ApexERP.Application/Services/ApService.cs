@@ -757,36 +757,93 @@ namespace ApexERP.Application.Services
             GetAgeingAsync(Guid companyId, DateTime asOfDate, CancellationToken ct = default)
         {
             var endExclusive = ReportingDates.EndExclusive(asOfDate);
-            var invoices = await _db.ApInvoices.IgnoreQueryFilters().Include(x => x.Supplier)
+            var invoiceCandidates = await _db.ApInvoices.IgnoreQueryFilters().Include(x => x.Supplier)
                 .Where(x => x.CompanyId == companyId && x.InvoiceDate < endExclusive &&
-                    (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial || x.Status == InvoiceStatus.Paid) &&
+                    (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
+                     x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Cancelled) &&
                     x.JournalEntryId.HasValue)
                 .ToListAsync(ct);
+            var candidateJournalIds = invoiceCandidates.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+            var invoiceJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && candidateJournalIds.Contains(x.Id))
+                .Select(x => new { x.Id, x.Status, x.EntryDate })
+                .ToListAsync(ct);
+            var invoiceJournalById = invoiceJournals.ToDictionary(x => x.Id);
+            var invoiceReversalIds = invoiceCandidates.Where(x => x.Status == InvoiceStatus.Cancelled &&
+                x.ReversalJournalEntryId.HasValue).Select(x => x.ReversalJournalEntryId!.Value).Distinct().ToArray();
+            var invoiceReversalJournals = invoiceReversalIds.Length == 0
+                ? new List<(Guid Id, JournalStatus Status, DateTime EntryDate)>()
+                : await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && invoiceReversalIds.Contains(x.Id))
+                    .Select(x => new ValueTuple<Guid, JournalStatus, DateTime>(x.Id, x.Status, x.EntryDate))
+                    .ToListAsync(ct);
+            var invoiceReversalById = invoiceReversalJournals.ToDictionary(x => x.Id);
+            var invoices = new List<ApInvoice>();
+            foreach (var invoice in invoiceCandidates)
+            {
+                if (!invoiceJournalById.TryGetValue(invoice.JournalEntryId!.Value, out var sourceJournal))
+                    throw new InvalidOperationException("AP ageing requires every invoice to have a same-company source journal.");
+                if (sourceJournal.EntryDate >= endExclusive)
+                    continue; // The invoice had not yet posted at the requested reporting date.
+                if (invoice.Status == InvoiceStatus.Cancelled)
+                {
+                    if (!invoice.ReversalJournalEntryId.HasValue ||
+                        !invoiceReversalById.TryGetValue(invoice.ReversalJournalEntryId.Value, out var reversalJournal) ||
+                        sourceJournal.Status != JournalStatus.Reversed || reversalJournal.Status != JournalStatus.Posted)
+                        throw new InvalidOperationException("A cancelled AP invoice requires its original reversed journal and same-company posted reversal journal.");
+                    if (reversalJournal.EntryDate < endExclusive)
+                        continue; // Its liability had already been reversed at the reporting date.
+                }
+                else if (sourceJournal.Status != JournalStatus.Posted)
+                {
+                    throw new InvalidOperationException("AP ageing requires an unreversed source invoice journal at the reporting date.");
+                }
+                invoices.Add(invoice);
+            }
             var invoiceIds = invoices.Select(x => x.Id).ToArray();
             var journalIds = invoices.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
-            var invoiceJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
-                .Where(x => x.CompanyId == companyId && journalIds.Contains(x.Id) &&
-                    x.EntryDate < endExclusive)
-                .Select(x => new { x.Id, x.Status })
-                .ToListAsync(ct);
-            if (invoices.Any(x => !invoiceJournals.Any(j => j.Id == x.JournalEntryId &&
-                (j.Status == JournalStatus.Posted || x.Status == InvoiceStatus.Cancelled))))
-                throw new InvalidOperationException("AP ageing requires every invoice to have a same-company source journal posted at the reporting date.");
 
-            var allocationRows = await (
+            var rawAllocationRows = await (
                 from allocation in _db.ApPaymentAllocations.IgnoreQueryFilters()
                 join payment in _db.ApPayments.IgnoreQueryFilters() on allocation.ApPaymentId equals payment.Id
                 join journal in _db.JournalEntries.IgnoreQueryFilters() on payment.JournalEntryId equals (Guid?)journal.Id
                 where payment.CompanyId == companyId && payment.JournalEntryId.HasValue &&
-                    journal.CompanyId == companyId && journal.Status == JournalStatus.Posted &&
-                    invoiceIds.Contains(allocation.ApInvoiceId)
-                select new { allocation.ApInvoiceId, payment.PaymentDate, journal.EntryDate, allocation.AmountApplied }
+                    journal.CompanyId == companyId && invoiceIds.Contains(allocation.ApInvoiceId)
+                select new
+                {
+                    allocation.ApInvoiceId, payment.PaymentDate, journal.Id, journal.EntryDate,
+                    JournalStatus = journal.Status, allocation.AmountApplied
+                }
             ).ToListAsync(ct);
             var allocationCounts = await _db.ApPaymentAllocations.IgnoreQueryFilters()
                 .Where(x => invoiceIds.Contains(x.ApInvoiceId)).GroupBy(x => x.ApInvoiceId)
                 .Select(group => new { InvoiceId = group.Key, Count = group.Count() }).ToListAsync(ct);
-            if (allocationCounts.Any(x => allocationRows.Count(row => row.ApInvoiceId == x.InvoiceId) != x.Count))
-                throw new InvalidOperationException("AP ageing is blocked by payment allocations without valid same-company posted payment journals.");
+            if (allocationCounts.Any(x => rawAllocationRows.Count(row => row.ApInvoiceId == x.InvoiceId) != x.Count))
+                throw new InvalidOperationException("AP ageing is blocked by payment allocations without valid same-company payment journals.");
+            var paymentJournalIds = rawAllocationRows.Select(x => x.Id).Distinct().ToArray();
+            var paymentReversals = paymentJournalIds.Length == 0
+                ? new List<(Guid OriginalId, JournalStatus Status, DateTime EntryDate)>()
+                : await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                        paymentJournalIds.Contains(x.ReversalOfId.Value))
+                    .Select(x => new ValueTuple<Guid, JournalStatus, DateTime>(x.ReversalOfId!.Value, x.Status, x.EntryDate))
+                    .ToListAsync(ct);
+            var paymentReversalsByOriginal = paymentReversals.GroupBy(x => x.OriginalId)
+                .ToDictionary(x => x.Key, x => x.ToList());
+            if (paymentReversalsByOriginal.Any(x => x.Value.Count != 1) ||
+                rawAllocationRows.Any(x =>
+                    (x.JournalStatus != JournalStatus.Posted && x.JournalStatus != JournalStatus.Reversed) ||
+                    (x.JournalStatus == JournalStatus.Reversed &&
+                        (!paymentReversalsByOriginal.TryGetValue(x.Id, out var reversal) ||
+                         reversal[0].Status != JournalStatus.Posted)) ||
+                    (x.JournalStatus == JournalStatus.Posted && paymentReversalsByOriginal.ContainsKey(x.Id))))
+                throw new InvalidOperationException("AP ageing is blocked by payment allocations with an invalid or incomplete payment-reversal journal history.");
+            var allocationRows = rawAllocationRows.Select(x => new
+            {
+                x.ApInvoiceId, x.PaymentDate, x.EntryDate, x.AmountApplied, x.JournalStatus,
+                ReversalEntryDate = paymentReversalsByOriginal.TryGetValue(x.Id, out var reversal)
+                    ? (DateTime?)reversal[0].EntryDate : null
+            }).ToList();
 
             var creditApplicationRows = await (
                 from application in _db.ApSupplierCreditApplications.IgnoreQueryFilters()
@@ -865,17 +922,21 @@ namespace ApexERP.Application.Services
             {
                 var payments = allocationRows.Where(x => x.ApInvoiceId == invoice.Id).ToArray();
                 var creditApps = activeCreditApplications.Where(x => x.ApInvoiceId == invoice.Id).ToArray();
-                var paidNow = payments.Sum(x => x.AmountApplied);
+                var paidNow = payments.Where(x => x.JournalStatus == JournalStatus.Posted).Sum(x => x.AmountApplied);
                 var creditedNow = creditApps.Sum(x => x.AppliedAmount);
                 var supplierPayable = invoice.Total - invoice.WhtAmount;
                 if (invoice.Total < 0m || invoice.WhtAmount < 0m || invoice.WhtAmount > invoice.Total ||
                     payments.Any(x => x.AmountApplied < 0m) || creditApps.Any(x => x.AppliedAmount <= 0m) ||
                     paidNow + creditedNow > supplierPayable ||
-                    Math.Abs(invoice.Outstanding - Math.Max(0m, supplierPayable - paidNow - creditedNow)) > 0.01m)
+                    (invoice.Status == InvoiceStatus.Cancelled
+                        ? invoice.Outstanding != 0m || paidNow != 0m || creditedNow != 0m
+                        : Math.Abs(invoice.Outstanding - Math.Max(0m, supplierPayable - paidNow - creditedNow)) > 0.01m))
                     throw new InvalidOperationException("AP invoice " + invoice.InvoiceNo +
-                        " does not reconcile to its posted payment and supplier-credit application history.");
+                        " does not reconcile to its current reversal, posted payment and supplier-credit application history.");
 
-                var paidAtDate = payments.Where(x => x.PaymentDate < endExclusive && x.EntryDate < endExclusive)
+                var paidAtDate = payments.Where(x => x.PaymentDate < endExclusive && x.EntryDate < endExclusive &&
+                    (x.JournalStatus == JournalStatus.Posted ||
+                     (x.JournalStatus == JournalStatus.Reversed && x.ReversalEntryDate >= endExclusive)))
                     .Sum(x => x.AmountApplied);
                 var creditedAtDate = creditApplicationRows.Where(x => x.ApInvoiceId == invoice.Id &&
                     x.ApplicationDate < endExclusive &&
