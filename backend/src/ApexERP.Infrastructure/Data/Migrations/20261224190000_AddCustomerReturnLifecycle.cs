@@ -191,10 +191,11 @@ DECLARE
     v_order_invoice uuid; v_requires_trace boolean; v_source_company uuid; v_source_line uuid;
     v_source_item uuid; v_source_type integer; v_source_qty numeric; v_source_warehouse uuid;
     v_source_reference text; v_source_cost numeric; v_returned_source numeric;
+    v_sales_order_line uuid; v_order_qty numeric; v_returned_order numeric;
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(NEW."DeliveryNoteLineId"::text, 0));
     PERFORM pg_advisory_xact_lock(hashtextextended(NEW."SourceInventoryMovementId"::text, 1));
-    SELECT l."DeliveryNoteId",l."InventoryItemId",l."Quantity" INTO v_note_id,v_item_id,v_delivery_qty
+    SELECT l."DeliveryNoteId",l."InventoryItemId",l."Quantity",l."SalesOrderLineId" INTO v_note_id,v_item_id,v_delivery_qty,v_sales_order_line
       FROM "DeliveryNoteLines" l JOIN "DeliveryNotes" n ON n."Id"=l."DeliveryNoteId"
      WHERE l."Id"=NEW."DeliveryNoteLineId" AND l."CompanyId"=NEW."CompanyId"
        AND n."CompanyId"=NEW."CompanyId" AND n."Status"='Posted';
@@ -249,6 +250,17 @@ BEGIN
     IF v_returned+NEW."QuantityReturned">v_delivery_qty THEN
         RAISE EXCEPTION 'Cumulative customer returns cannot exceed the original dispatched delivery quantity.';
     END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended(v_sales_order_line::text, 3));
+    SELECT "Quantity" INTO v_order_qty FROM "SalesOrderLines" WHERE "Id"=v_sales_order_line;
+    SELECT COALESCE(SUM(x."QuantityReturned"),0) INTO v_returned_order
+      FROM "CustomerReturnLines" x
+      JOIN "DeliveryNoteLines" dl ON dl."Id"=x."DeliveryNoteLineId"
+      JOIN "CustomerReturns" r ON r."Id"=x."CustomerReturnId"
+     WHERE dl."SalesOrderLineId"=v_sales_order_line AND x."CompanyId"=NEW."CompanyId"
+       AND r."Status"<>'Cancelled' AND x."Id"<>NEW."Id";
+    IF v_order_qty IS NULL OR v_returned_order+NEW."QuantityReturned">v_order_qty THEN
+        RAISE EXCEPTION 'Cumulative returns across all deliveries cannot exceed the original sales-order line quantity.';
+    END IF;
     IF NEW."ArInvoiceLineId" IS NOT NULL THEN
         SELECT o."ArInvoiceId" INTO v_order_invoice
           FROM "CustomerReturns" r JOIN "SalesOrders" o ON o."Id"=r."SalesOrderId" AND o."CompanyId"=r."CompanyId"
@@ -283,9 +295,10 @@ ON "CustomerReturnLines" FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_
 
 CREATE OR REPLACE FUNCTION fn_guard_ar_credit_note_return_line() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
-DECLARE v_cn_company uuid; v_cn_return uuid; v_cn_invoice uuid; v_cn_status text; v_line_company uuid; v_line_return uuid; v_return_invoice_line uuid; v_accepted numeric; v_already numeric; v_return_status text;
+DECLARE v_cn_company uuid; v_cn_return uuid; v_cn_invoice uuid; v_cn_status text; v_line_company uuid; v_line_return uuid; v_return_invoice_line uuid; v_accepted numeric; v_already numeric; v_return_status text; v_invoice_qty numeric; v_already_invoice numeric;
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(NEW."CustomerReturnLineId"::text, 1));
+    PERFORM pg_advisory_xact_lock(hashtextextended(NEW."ArInvoiceLineId"::text, 4));
     SELECT "CompanyId","CustomerReturnId","ArInvoiceId","Status" INTO v_cn_company,v_cn_return,v_cn_invoice,v_cn_status FROM "ArCreditNotes" WHERE "Id"=NEW."ArCreditNoteId";
     IF v_cn_status IS DISTINCT FROM 'Draft' THEN RAISE EXCEPTION 'Credit note lines may only be prepared while the credit note is Draft.'; END IF;
     SELECT "CompanyId","CustomerReturnId","ArInvoiceLineId","QuantityAccepted" INTO v_line_company,v_line_return,v_return_invoice_line,v_accepted FROM "CustomerReturnLines" WHERE "Id"=NEW."CustomerReturnLineId";
@@ -301,6 +314,14 @@ BEGIN
      WHERE cl."CustomerReturnLineId"=NEW."CustomerReturnLineId" AND cl."Id"<>NEW."Id"
        AND cn."CompanyId"=NEW."CompanyId" AND cn."Status" NOT IN ('Cancelled','Rejected');
     IF v_already+NEW."Quantity">v_accepted THEN RAISE EXCEPTION 'Cumulative credited quantity exceeds accepted returned quantity.'; END IF;
+    SELECT "Quantity" INTO v_invoice_qty FROM "ArInvoiceLines" WHERE "Id"=NEW."ArInvoiceLineId";
+    SELECT COALESCE(SUM(cl."Quantity"),0) INTO v_already_invoice
+      FROM "ArCreditNoteLines" cl JOIN "ArCreditNotes" cn ON cn."Id"=cl."ArCreditNoteId"
+     WHERE cl."ArInvoiceLineId"=NEW."ArInvoiceLineId" AND cl."Id"<>NEW."Id"
+       AND cn."CompanyId"=NEW."CompanyId" AND cn."Status" NOT IN ('Cancelled','Rejected');
+    IF v_invoice_qty IS NULL OR v_already_invoice+NEW."Quantity">v_invoice_qty THEN
+        RAISE EXCEPTION 'Cumulative credit quantities cannot exceed the original invoice line quantity.';
+    END IF;
     RETURN NEW;
 END;
 $fn$;
