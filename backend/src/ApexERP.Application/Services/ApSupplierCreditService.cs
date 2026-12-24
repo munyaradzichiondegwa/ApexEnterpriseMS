@@ -85,6 +85,10 @@ namespace ApexERP.Application.Services
                         ExchangeRate = invoice.ExchangeRate,
                         ApControlAccountId = apControlLine.GlAccountId,
                         WhtPayableAccountId = sourceWht?.GlAccountId,
+                        SourceWhtTaxComponentId = sourceWht?.Id,
+                        FundCentreId = invoice.FundCentreId,
+                        GrantId = invoice.GrantId,
+                        ProjectId = invoice.ProjectId,
                         Status = ApSupplierCreditNoteStatus.Draft
                     };
 
@@ -186,7 +190,8 @@ namespace ApexERP.Application.Services
                             GrniAccountId = item.GrniAccount,
                             PriceVarianceAccountId = item.VarianceAccount,
                             VatInputAccountId = item.Vat?.GlAccountId,
-                            TaxCodeId = item.SourceLine.TaxCodeId
+                            TaxCodeId = item.SourceLine.TaxCodeId,
+                            CostCentreId = item.SourceLine.CostCentreId
                         });
                     }
 
@@ -237,6 +242,18 @@ namespace ApexERP.Application.Services
                 var sourceJournal = await _db.JournalEntries.Include(x => x.Lines).SingleOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value && x.Status == JournalStatus.Posted, token)
                     ?? throw new InvalidOperationException("The original AP invoice journal is no longer posted.");
+                var sourceApControl = sourceJournal.Lines.SingleOrDefault(x =>
+                    x.Narrative == "AP: " + invoice.InvoiceNo && x.Credit > 0m);
+                if (sourceApControl == null || sourceApControl.GlAccountId != note.ApControlAccountId)
+                    throw new InvalidOperationException("The credit note AP control account no longer matches the original invoice journal.");
+                var sourceWht = note.SourceWhtTaxComponentId.HasValue
+                    ? await _db.InvoiceTaxComponents.SingleOrDefaultAsync(x => x.CompanyId == companyId &&
+                        x.Id == note.SourceWhtTaxComponentId.Value && x.InvoiceKind == "AP" &&
+                        x.InvoiceId == invoice.Id && x.TaxType == TaxType.WHT, token)
+                    : null;
+                if (note.WhtAmount > 0m && (sourceWht == null || sourceWht.GlAccountId != note.WhtPayableAccountId ||
+                    sourceWht.Amount != invoice.WhtAmount))
+                    throw new InvalidOperationException("The source WHT component no longer agrees with the credit note.");
 
                 var glLines = new List<GlLineRequest>
                 {
@@ -248,26 +265,34 @@ namespace ApexERP.Application.Services
                     if (!note.WhtPayableAccountId.HasValue)
                         throw new InvalidOperationException("The source WHT payable account is required.");
                     glLines.Add(new GlLineRequest(note.WhtPayableAccountId.Value, note.WhtAmount, 0m,
-                        note.Currency, note.ExchangeRate, null, "WHT reversal for " + note.CreditNoteNo));
+                        note.Currency, note.ExchangeRate, null, "WHT reversal for " + note.CreditNoteNo,
+                        note.FundCentreId, note.GrantId));
                 }
-                foreach (var group in note.Lines.Where(x => x.GrniAccountId.HasValue).GroupBy(x => x.GrniAccountId!.Value))
-                    glLines.Add(new GlLineRequest(group.Key, 0m, group.Sum(x => x.GrniAmount),
-                        note.Currency, note.ExchangeRate, null, "GRNI reversal for supplier return"));
-                foreach (var group in note.Lines.Where(x => !x.GrniAccountId.HasValue).GroupBy(x => x.ExpenseOrAssetAccountId))
-                    glLines.Add(new GlLineRequest(group.Key, 0m, group.Sum(x => x.Subtotal),
-                        note.Currency, note.ExchangeRate, null, "Expense/asset reversal for supplier return"));
+                foreach (var group in note.Lines.Where(x => x.GrniAccountId.HasValue)
+                    .GroupBy(x => new { Account = x.GrniAccountId!.Value, x.CostCentreId }))
+                    glLines.Add(new GlLineRequest(group.Key.Account, 0m, group.Sum(x => x.GrniAmount),
+                        note.Currency, note.ExchangeRate, group.Key.CostCentreId, "GRNI reversal for supplier return",
+                        note.FundCentreId, note.GrantId, ProjectId: note.ProjectId));
+                foreach (var group in note.Lines.Where(x => !x.GrniAccountId.HasValue)
+                    .GroupBy(x => new { x.ExpenseOrAssetAccountId, x.CostCentreId }))
+                    glLines.Add(new GlLineRequest(group.Key.ExpenseOrAssetAccountId, 0m, group.Sum(x => x.Subtotal),
+                        note.Currency, note.ExchangeRate, group.Key.CostCentreId, "Expense/asset reversal for supplier return",
+                        note.FundCentreId, note.GrantId, ProjectId: note.ProjectId));
                 foreach (var group in note.Lines.Where(x => x.PriceVarianceAmount > 0m && x.PriceVarianceAccountId.HasValue)
-                    .GroupBy(x => x.PriceVarianceAccountId!.Value))
-                    glLines.Add(new GlLineRequest(group.Key, 0m, group.Sum(x => x.PriceVarianceAmount),
-                        note.Currency, note.ExchangeRate, null, "Purchase price variance reversal"));
+                    .GroupBy(x => new { Account = x.PriceVarianceAccountId!.Value, x.CostCentreId }))
+                    glLines.Add(new GlLineRequest(group.Key.Account, 0m, group.Sum(x => x.PriceVarianceAmount),
+                        note.Currency, note.ExchangeRate, group.Key.CostCentreId, "Purchase price variance reversal",
+                        note.FundCentreId, note.GrantId, ProjectId: note.ProjectId));
                 foreach (var group in note.Lines.Where(x => x.PriceVarianceAmount < 0m && x.PriceVarianceAccountId.HasValue)
-                    .GroupBy(x => x.PriceVarianceAccountId!.Value))
-                    glLines.Add(new GlLineRequest(group.Key, group.Sum(x => -x.PriceVarianceAmount), 0m,
-                        note.Currency, note.ExchangeRate, null, "Purchase price variance reversal"));
+                    .GroupBy(x => new { Account = x.PriceVarianceAccountId!.Value, x.CostCentreId }))
+                    glLines.Add(new GlLineRequest(group.Key.Account, group.Sum(x => -x.PriceVarianceAmount), 0m,
+                        note.Currency, note.ExchangeRate, group.Key.CostCentreId, "Purchase price variance reversal",
+                        note.FundCentreId, note.GrantId, ProjectId: note.ProjectId));
                 foreach (var group in note.Lines.Where(x => x.VatAmount > 0m && x.VatInputAccountId.HasValue)
                     .GroupBy(x => new { Account = x.VatInputAccountId!.Value, x.TaxCodeId }))
                     glLines.Add(new GlLineRequest(group.Key.Account, 0m, group.Sum(x => x.VatAmount),
-                        note.Currency, note.ExchangeRate, null, "VAT input reversal", TaxCodeId: group.Key.TaxCodeId));
+                        note.Currency, note.ExchangeRate, null, "VAT input reversal",
+                        note.FundCentreId, note.GrantId, group.Key.TaxCodeId));
                 if (note.Lines.Any(x => x.VatAmount > 0m && !x.VatInputAccountId.HasValue))
                     throw new InvalidOperationException("Every VAT reversal requires its exact source VAT input account.");
 
