@@ -608,6 +608,17 @@ namespace ApexERP.Application.Services
                 .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == purchaseOrderId)
                 .OrderBy(x => x.InvoiceDate).ThenBy(x => x.InvoiceNo).ToListAsync(ct);
             var invoiceIds = invoices.Select(x => x.Id).ToList();
+            var creditNotes = invoiceIds.Count == 0
+                ? new List<ApSupplierCreditNote>()
+                : await _db.ApSupplierCreditNotes.Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && invoiceIds.Contains(x.ApInvoiceId))
+                    .OrderBy(x => x.CreditNoteDate).ThenBy(x => x.CreditNoteNo).ToListAsync(ct);
+            var creditNoteIds = creditNotes.Select(x => x.Id).ToArray();
+            var creditApplications = creditNoteIds.Length == 0
+                ? new List<ApSupplierCreditApplication>()
+                : await _db.ApSupplierCreditApplications
+                    .Where(x => x.CompanyId == companyId && creditNoteIds.Contains(x.ApSupplierCreditNoteId))
+                    .ToListAsync(ct);
 
             // Cross-module source integrity: an invoiced return must point to one exact,
             // still-posted AP invoice line for this PO and item. Unattributed returns are
@@ -675,6 +686,8 @@ namespace ApexERP.Application.Services
                     .Select(x => x.PriceVarianceJournalEntryId!.Value))
                 .Concat(invoices.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
                 .Concat(payments.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Concat(creditNotes.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Concat(creditNotes.Where(x => x.ReversalJournalEntryId.HasValue).Select(x => x.ReversalJournalEntryId!.Value))
                 .Concat(accruals.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
                 .Concat(accruals.Where(x => x.ReversalJournalEntryId.HasValue).Select(x => x.ReversalJournalEntryId!.Value))
                 .Distinct().ToList();
@@ -846,6 +859,90 @@ namespace ApexERP.Application.Services
                 }
                 else if (journalStatus == "Posted")
                     exceptions.Add($"AP invoice {invoice.InvoiceNo} has a posted journal but remains in {status} status.");
+            }
+
+            foreach (var returnedLine in supplierReturns.SelectMany(x => x.Lines).Where(x => x.ApInvoiceLineId.HasValue))
+            {
+                var creditLines = creditNotes.SelectMany(note => note.Lines.Select(line => (Note: note, Line: line)))
+                    .Where(x => x.Line.SupplierReturnLineId == returnedLine.Id).ToList();
+                if (creditLines.Count != 1)
+                {
+                    exceptions.Add("Invoiced supplier return line " + returnedLine.Id +
+                        " must have exactly one source-linked AP supplier credit-note line.");
+                    continue;
+                }
+                var credited = creditLines[0];
+                if (credited.Line.ApInvoiceLineId != returnedLine.ApInvoiceLineId ||
+                    credited.Line.Quantity != returnedLine.Quantity ||
+                    credited.Note.SupplierReturnId != supplierReturns.Single(x => x.Lines.Any(l => l.Id == returnedLine.Id)).Id)
+                    exceptions.Add("Supplier credit note line " + credited.Line.Id +
+                        " does not exactly match its source supplier return line and AP invoice line.");
+                if (credited.Note.Status != ApSupplierCreditNoteStatus.Posted ||
+                    JournalStatus(credited.Note.JournalEntryId) != "Posted")
+                    exceptions.Add("Supplier return line " + returnedLine.Id +
+                        " has no posted AP supplier credit-note journal.");
+            }
+
+            var creditAppliedByNote = creditApplications.Where(x => !x.ReversedAtUtc.HasValue)
+                .GroupBy(x => x.ApSupplierCreditNoteId)
+                .ToDictionary(x => x.Key, x => x.Sum(a => a.AppliedAmount));
+            foreach (var note in creditNotes)
+            {
+                if (note.Subtotal != note.Lines.Sum(x => x.Subtotal) ||
+                    note.VatAmount != note.Lines.Sum(x => x.VatAmount) ||
+                    note.WhtAmount != note.Lines.Sum(x => x.WhtAmount) ||
+                    note.Total != note.Subtotal + note.VatAmount ||
+                    note.SupplierCreditAmount != note.Total - note.WhtAmount)
+                    exceptions.Add("Supplier credit note " + note.CreditNoteNo +
+                        " header totals do not reconcile to its source-linked lines.");
+                var applied = creditAppliedByNote.GetValueOrDefault(note.Id);
+                if (applied - note.SupplierCreditAmount > tolerance ||
+                    (note.Status == ApSupplierCreditNoteStatus.Posted &&
+                     Math.Abs(note.CreditBalance - (note.SupplierCreditAmount - applied)) > tolerance))
+                    exceptions.Add("Supplier credit note " + note.CreditNoteNo +
+                        " unapplied balance does not reconcile to its application history.");
+                var sourceInvoice = invoices.FirstOrDefault(x => x.Id == note.ApInvoiceId);
+                if (sourceInvoice == null || sourceInvoice.SupplierId != note.SupplierId ||
+                    sourceInvoice.Currency != note.Currency)
+                    exceptions.Add("Supplier credit note " + note.CreditNoteNo +
+                        " no longer agrees with its source AP invoice supplier and currency.");
+                var noteJournalStatus = JournalStatus(note.JournalEntryId);
+                if (note.Status == ApSupplierCreditNoteStatus.Posted)
+                {
+                    if (noteJournalStatus != "Posted" || !note.JournalEntryId.HasValue ||
+                        !journalById.TryGetValue(note.JournalEntryId.Value, out var creditJournal) ||
+                        Math.Abs(creditJournal.Lines.Sum(x => x.Debit) - creditJournal.Lines.Sum(x => x.Credit)) > tolerance ||
+                        Math.Abs(creditJournal.Lines.Where(x => x.GlAccountId == note.ApControlAccountId).Sum(x => x.Debit) -
+                            note.SupplierCreditAmount) > tolerance)
+                        exceptions.Add("Supplier credit note " + note.CreditNoteNo +
+                            " does not have a balanced posted journal with the exact AP control debit.");
+                }
+                else if (note.Status == ApSupplierCreditNoteStatus.Reversed)
+                {
+                    if (noteJournalStatus != "Reversed" || !HasPostedReversal(note.JournalEntryId) ||
+                        JournalStatus(note.ReversalJournalEntryId) != "Posted")
+                        exceptions.Add("Supplier credit note " + note.CreditNoteNo +
+                            " is reversed without its original and compensating journals in the expected states.");
+                    exceptions.Add("Supplier credit note " + note.CreditNoteNo +
+                        " is reversed while its source supplier return remains posted and therefore requires a replacement credit note.");
+                }
+                else
+                    exceptions.Add("Supplier credit note " + note.CreditNoteNo + " remains unposted.");
+            }
+
+            var targetInvoiceIds = creditApplications.Select(x => x.ApInvoiceId).Distinct().ToArray();
+            var targetInvoices = targetInvoiceIds.Length == 0
+                ? new List<ApInvoice>()
+                : await _db.ApInvoices.Where(x => x.CompanyId == companyId && targetInvoiceIds.Contains(x.Id)).ToListAsync(ct);
+            foreach (var application in creditApplications.Where(x => !x.ReversedAtUtc.HasValue))
+            {
+                var note = creditNotes.SingleOrDefault(x => x.Id == application.ApSupplierCreditNoteId);
+                var target = targetInvoices.SingleOrDefault(x => x.Id == application.ApInvoiceId);
+                if (note == null || note.Status != ApSupplierCreditNoteStatus.Posted ||
+                    target == null || target.SupplierId != note.SupplierId ||
+                    !string.Equals(target.Currency, note.Currency, StringComparison.OrdinalIgnoreCase))
+                    exceptions.Add("Supplier credit application " + application.Id +
+                        " has an invalid source credit note or target AP invoice.");
             }
 
             var postedInvoiceBaseAmount = postedInvoices.Sum(x => x.Subtotal * x.ExchangeRate);
