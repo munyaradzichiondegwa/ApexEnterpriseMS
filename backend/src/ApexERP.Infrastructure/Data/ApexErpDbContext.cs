@@ -296,6 +296,10 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.ParentAssetId, x.Status });
             modelBuilder.Entity<SupplierReturn>().HasIndex(x => new { x.CompanyId, x.ReturnNumber }).IsUnique();
             modelBuilder.Entity<SupplierReturnLine>().HasIndex(x => new { x.CompanyId, x.SupplierReturnId, x.GoodsReceiptLineId }).IsUnique();
+            modelBuilder.Entity<SupplierReturnLine>().HasIndex(x => new { x.CompanyId, x.ApInvoiceLineId });
+            modelBuilder.Entity<SupplierReturnLine>().HasOne<ApInvoiceLine>().WithMany()
+                .HasForeignKey(x => x.ApInvoiceLineId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_SupplierReturnLines_ApInvoiceLines_ApInvoiceLineId");
             modelBuilder.Entity<SupplierReturn>().HasMany(x => x.Lines).WithOne()
                 .HasForeignKey(x => x.SupplierReturnId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.WarehouseId, x.LotNumber });
