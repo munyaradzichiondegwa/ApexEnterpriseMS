@@ -108,8 +108,9 @@ public sealed class CustomerReturnService
                     movement.JournalEntryId.HasValue && sourceJournals.TryGetValue(movement.JournalEntryId.Value, out var journal) &&
                         journal.Status == JournalStatus.Posted);
             }).ToList();
-            var invoiceLine = invoiceLines.SingleOrDefault(x => x.SalesOrderLineId == line.SalesOrderLineId &&
-                x.InventoryItemId == line.InventoryItemId);
+            var matchingInvoiceLines = invoiceLines.Where(x => x.SalesOrderLineId == line.SalesOrderLineId &&
+                x.InventoryItemId == line.InventoryItemId).Take(2).ToList();
+            var invoiceLine = matchingInvoiceLines.Count == 1 ? matchingInvoiceLines[0] : null;
             return new CustomerReturnDeliveryLineCandidate(
                 line.Id, line.SalesOrderLineId, line.InventoryItemId, item.Sku, item.Name,
                 line.Quantity, linePrior, Math.Max(0m, line.Quantity - linePrior),
