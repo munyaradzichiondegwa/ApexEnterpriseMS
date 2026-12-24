@@ -295,8 +295,8 @@ export default function CrmPage() {
       setError("Select a posted delivery note and enter a return reason.");
       return;
     }
-    if (returnCandidates.lines.some((line: any) => line.invoiceExists && !line.financialCreditAvailable)) {
-      setError("The original invoice is missing an exact sales-order line link. Reconcile the invoice source before recording a creditable return.");
+    if (returnCandidates.lines.some((line: any) => line.invoiceExists && !line.invoiceLineSourceAvailable)) {
+      setError("The original invoice is missing an exact sales-order line link. Reconcile the invoice source before recording this return.");
       return;
     }
     const lines = returnCandidates.lines.flatMap((line: any) => line.sourceMovements.map((movement: any) => {
@@ -356,6 +356,10 @@ export default function CrmPage() {
     const customer = customers.find(x => x.id === returnRecord.customerId);
     const order = orders.find(x => x.id === returnRecord.salesOrderId);
     const invoice = invoices.find(x => x.id === order?.arInvoiceId);
+    if (!invoice || !["Posted", "Partial"].includes(invoice.status) || Number(invoice.outstanding) <= 0) {
+      setError("This return has no open posted receivable balance for a credit note. Process any customer refund or credit-balance settlement separately.");
+      return;
+    }
     setCreditReturnId(returnRecord.id);
     setCreditArControlAccountId(customer?.arAccountId ?? "");
     setCreditVatOutputAccountId(invoice?.vatOutputAccountId ?? "");
@@ -663,7 +667,8 @@ export default function CrmPage() {
                       <div className="font-medium">{line.sku} — {line.itemName}</div>
                       <div className="text-xs text-slate-500">Dispatched {Number(line.quantityDispatched).toFixed(3)} · returned {Number(line.quantityPreviouslyReturned).toFixed(3)} · remaining {Number(line.quantityRemaining).toFixed(3)}</div>
                     </div>
-                    {line.invoiceExists && !line.financialCreditAvailable && <p className="text-xs text-red-600">Original invoice line source is missing; reconcile before creating a creditable return.</p>}
+                    {line.invoiceExists && !line.invoiceLineSourceAvailable && <p className="text-xs text-red-600">Original invoice line source is missing; reconcile before recording this return.</p>}
+                    {line.invoiceLineSourceAvailable && !line.financialCreditAvailable && <p className="text-xs text-amber-700">The invoice line is linked, but the invoice has no open receivable balance. Physical return can proceed; a customer refund / credit-balance workflow is not yet supported here.</p>}
                     {!line.invoiceExists && <p className="text-xs text-amber-700">This order is not invoiced. Physical return intake is available; AR credit requires an invoice.</p>}
                     {line.sourceMovements.map((movement: any) => (
                       <div key={movement.id} className="grid grid-cols-1 md:grid-cols-[1fr_130px] gap-2 items-center border-t pt-2">
