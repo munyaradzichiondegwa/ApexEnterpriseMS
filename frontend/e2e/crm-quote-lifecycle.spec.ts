@@ -7,7 +7,7 @@ const customerId = "c1470000-0000-4000-8000-000000000004";
 const itemId = "c1470000-0000-4000-8000-000000000005";
 
 test("CRM quotation draft, independent approval and conversion are available in the browser", async ({ page }) => {
-  const permissions = ["crm.read", "crm.write", "ar.read", "inventory.read", "gl.read"];
+  const permissions = ["crm.read", "crm.write", "crm.sales-quotes.approve", "ar.read", "inventory.read", "gl.read"];
   await page.addInitScript(({ companyId, userId, permissions }) => {
     localStorage.setItem("apexerp_user", JSON.stringify({
       userId, companyId, email: "crm-quote-e2e@example.test",
