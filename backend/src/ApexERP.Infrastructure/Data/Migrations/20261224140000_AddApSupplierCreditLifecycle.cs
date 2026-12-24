@@ -183,6 +183,11 @@ public sealed class AddApSupplierCreditLifecycle : Migration
                 IF NOT FOUND OR v_company IS DISTINCT FROM NEW."CompanyId" THEN
                     RAISE EXCEPTION 'AP supplier credit note control account must belong to the same company.';
                 END IF;
+                IF EXISTS (SELECT 1 FROM "ApSupplierCreditNotes" n
+                    WHERE n."CompanyId" = NEW."CompanyId" AND n."SupplierReturnId" = NEW."SupplierReturnId"
+                      AND n."ApInvoiceId" = NEW."ApInvoiceId" AND n."Status" <> 2 AND n."Id" <> NEW."Id") THEN
+                    RAISE EXCEPTION 'Only one active AP supplier credit note is allowed per supplier return and source invoice.';
+                END IF;
                 IF NEW."WhtPayableAccountId" IS NOT NULL THEN
                     SELECT "CompanyId" INTO v_company FROM "GlAccounts" WHERE "Id" = NEW."WhtPayableAccountId";
                     IF NOT FOUND OR v_company IS DISTINCT FROM NEW."CompanyId" THEN
@@ -250,6 +255,14 @@ public sealed class AddApSupplierCreditLifecycle : Migration
                     v_return_invoice_line_id IS DISTINCT FROM NEW."ApInvoiceLineId" OR
                     v_return_id IS DISTINCT FROM v_note_return_id THEN
                     RAISE EXCEPTION 'AP supplier credit note line must match its exact same-company supplier return line.';
+                END IF;
+                IF EXISTS (
+                    SELECT 1 FROM "ApSupplierCreditNoteLines" l
+                    JOIN "ApSupplierCreditNotes" n ON n."Id" = l."ApSupplierCreditNoteId"
+                    WHERE l."CompanyId" = NEW."CompanyId" AND l."SupplierReturnLineId" = NEW."SupplierReturnLineId"
+                      AND n."Status" <> 2 AND l."Id" <> NEW."Id"
+                ) THEN
+                    RAISE EXCEPTION 'A supplier return line may have only one active AP supplier credit-note attribution.';
                 END IF;
                 SELECT "CompanyId", "ApInvoiceId" INTO v_line_company, v_line_invoice_id
                     FROM "ApInvoiceLines" WHERE "Id" = NEW."ApInvoiceLineId";
