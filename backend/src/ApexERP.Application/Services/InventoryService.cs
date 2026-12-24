@@ -348,7 +348,7 @@ namespace ApexERP.Application.Services
                     var dispatchedByLine = reservedLineIds.Count == 0
                         ? new Dictionary<Guid, decimal>()
                         : (await (from deliveryLine in _db.DeliveryNoteLines
-                            join movement in _db.InventoryMovements on deliveryLine.Id equals movement.DeliveryNoteLineId
+                            join movement in _db.InventoryMovements on (Guid?)deliveryLine.Id equals movement.DeliveryNoteLineId
                             where deliveryLine.CompanyId == companyId && reservedLineIds.Contains(deliveryLine.SalesOrderLineId) &&
                                 movement.CompanyId == companyId && movement.MovementType == MovementType.Sale
                             group movement by deliveryLine.SalesOrderLineId into grouped
