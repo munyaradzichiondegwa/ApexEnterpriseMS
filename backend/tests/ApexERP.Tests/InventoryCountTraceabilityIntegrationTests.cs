@@ -258,6 +258,17 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         Assert.Equal(new[] { "Quarantined", "Released", "Quarantined" },
             concurrentHistory.Select(x => x.Action).ToArray());
 
+        await using (var bypass = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var bypassBalance = await bypass.InventoryLotBalances.SingleAsync(x =>
+                x.Id == dueLot.LotBalanceId);
+            bypassBalance.IsQuarantined = false;
+            bypassBalance.QuarantineReason = null;
+            bypassBalance.QuarantinedAt = null;
+            bypassBalance.QuarantinedBy = null;
+            await Assert.ThrowsAsync<DbUpdateException>(() => bypass.SaveChangesAsync());
+        }
+
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetLotQuarantineAsync(
             companyId, otherLotBalanceId,
             true, "Cross-company quarantine attempt", Guid.NewGuid()));
