@@ -477,13 +477,20 @@ namespace ApexERP.Application.Services
                     group line by line.CustomerReturnLineId into grouped
                     select new { ReturnLineId = grouped.Key, Quantity = grouped.Sum(x => x.Quantity) })
                     .ToDictionaryAsync(x => x.ReturnLineId, x => x.Quantity, token);
-                var pendingInvoiceLineCredits = await (from line in Db.ArCreditNoteLines
+                var pendingInvoiceLineCreditRows = await (from line in Db.ArCreditNoteLines
                     join note in Db.ArCreditNotes on line.ArCreditNoteId equals note.Id
                     where line.CompanyId == companyId && note.CompanyId == companyId &&
                         note.ArInvoiceId == invoiceId && note.Status != "Cancelled" && note.Status != "Rejected"
                     group line by line.ArInvoiceLineId into grouped
-                    select new { InvoiceLineId = grouped.Key, Quantity = grouped.Sum(x => x.Quantity) })
-                    .ToDictionaryAsync(x => x.InvoiceLineId, x => x.Quantity, token);
+                    select new
+                    {
+                        InvoiceLineId = grouped.Key,
+                        Quantity = grouped.Sum(x => x.Quantity),
+                        Net = grouped.Sum(x => x.NetAmount),
+                        Vat = grouped.Sum(x => x.VatAmount)
+                    }).ToListAsync(token);
+                var pendingInvoiceLineCredits = pendingInvoiceLineCreditRows.ToDictionary(
+                    x => x.InvoiceLineId, x => (x.Quantity, x.Net, x.Vat));
 
                 var prepared = new List<(CustomerReturnLine ReturnLine, ArInvoiceLine InvoiceLine, decimal Quantity, decimal Net, decimal Vat)>();
                 foreach (var input in creditLines)
@@ -502,8 +509,9 @@ namespace ApexERP.Application.Services
                     var remaining = returnLine.QuantityAccepted - pendingCredits.GetValueOrDefault(returnLine.Id);
                     if (input.Quantity > remaining)
                         throw new InvalidOperationException("The requested credit quantity exceeds the accepted return quantity not already credited.");
-                    var alreadyCreditedOnInvoiceLine = pendingInvoiceLineCredits.GetValueOrDefault(invoiceLine.Id) +
-                        prepared.Where(x => x.InvoiceLine.Id == invoiceLine.Id).Sum(x => x.Quantity);
+                    var priorInvoiceLine = pendingInvoiceLineCredits.GetValueOrDefault(invoiceLine.Id);
+                    var preparedForInvoiceLine = prepared.Where(x => x.InvoiceLine.Id == invoiceLine.Id).ToList();
+                    var alreadyCreditedOnInvoiceLine = priorInvoiceLine.Quantity + preparedForInvoiceLine.Sum(x => x.Quantity);
                     if (alreadyCreditedOnInvoiceLine + input.Quantity > invoiceLine.Quantity)
                         throw new InvalidOperationException("Cumulative credit quantities cannot exceed the original invoice line quantity.");
                     if (invoiceLine.Quantity <= 0m)
@@ -511,11 +519,12 @@ namespace ApexERP.Application.Services
                     if (!await Db.GlAccounts.AnyAsync(a => a.Id == invoiceLine.GlAccountId &&
                         a.CompanyId == companyId && a.IsActive && a.IsPostable && a.Type == GlAccountType.Income, token))
                         throw new InvalidOperationException("An original invoice revenue account is no longer active and postable.");
-                    var net = input.Quantity == invoiceLine.Quantity
-                        ? invoiceLine.LineSubtotal
+                    var isFinalInvoiceLineCredit = alreadyCreditedOnInvoiceLine + input.Quantity == invoiceLine.Quantity;
+                    var net = isFinalInvoiceLineCredit
+                        ? invoiceLine.LineSubtotal - priorInvoiceLine.Net - preparedForInvoiceLine.Sum(x => x.Net)
                         : Math.Round(invoiceLine.LineSubtotal * input.Quantity / invoiceLine.Quantity, 6, MidpointRounding.ToEven);
-                    var vat = input.Quantity == invoiceLine.Quantity
-                        ? invoiceLine.LineVat
+                    var vat = isFinalInvoiceLineCredit
+                        ? invoiceLine.LineVat - priorInvoiceLine.Vat - preparedForInvoiceLine.Sum(x => x.Vat)
                         : Math.Round(invoiceLine.LineVat * input.Quantity / invoiceLine.Quantity, 6, MidpointRounding.ToEven);
                     prepared.Add((returnLine, invoiceLine, input.Quantity, net, vat));
                 }
