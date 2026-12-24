@@ -14,6 +14,13 @@ public sealed class CustomerReturnsController : ApiControllerBase
     private readonly CustomerReturnService _returns;
     public CustomerReturnsController(CustomerReturnService returns) => _returns = returns;
 
+    [HttpPost("{id:guid}/cancel")]
+    public async Task<IActionResult> Cancel(Guid id, CancellationToken ct)
+    {
+        try { return Ok(await _returns.CancelAsync(CompanyId, id, UserId, ct)); }
+        catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+    }
+
     [HttpPost("{id:guid}/post-inventory")]
     public async Task<IActionResult> PostInventory(Guid id, CancellationToken ct)
     {
