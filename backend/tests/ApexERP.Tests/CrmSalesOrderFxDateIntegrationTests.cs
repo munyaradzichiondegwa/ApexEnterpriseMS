@@ -275,6 +275,19 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
                     "Receiving officer", "Receiving officer", DateTime.UtcNow, "acceptance://signed-proof/partial-1",
                     new List<DeliveryNoteLineRequest> { new(orderLine.Id, 2m) }), CancellationToken.None);
             var note = Assert.IsType<DeliveryNote>(Assert.IsType<OkObjectResult>(draftNote).Value);
+            // Untracked items must not accept arbitrary trace selections, and a rejected
+            // posting must leave the draft and inventory untouched.
+            var invalidTrace = await fulfilmentController.PostDeliveryNote(note.Id,
+                new PostDeliveryNoteRequest(new List<DeliveryNoteTraceSelection>
+                {
+                    new(note.Lines.Single().Id, Guid.NewGuid(), 2m)
+                }), CancellationToken.None);
+            Assert.IsType<ConflictObjectResult>(invalidTrace);
+            Assert.Equal("Draft", (await fulfilmentContext.DeliveryNotes.AsNoTracking()
+                .SingleAsync(x => x.Id == note.Id)).Status);
+            Assert.False(await fulfilmentContext.InventoryMovements.AnyAsync(x =>
+                x.DeliveryNoteId == note.Id && x.MovementType == MovementType.Sale));
+
             var postedNote = await fulfilmentController.PostDeliveryNote(note.Id, null, CancellationToken.None);
             Assert.IsType<OkObjectResult>(postedNote);
             Assert.Equal("Posted", (await fulfilmentContext.DeliveryNotes.SingleAsync(x => x.Id == note.Id)).Status);
