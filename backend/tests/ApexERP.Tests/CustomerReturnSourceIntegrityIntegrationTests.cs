@@ -1,0 +1,182 @@
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class CustomerReturnSourceIntegrityIntegrationTests
+{
+    private sealed record Seed(
+        Guid TenantId, Guid CompanyId, Guid ActorId, Guid CustomerId, Guid ItemId,
+        Guid WarehouseId, Guid SalesOrderId, Guid FirstSalesOrderLineId, Guid SecondSalesOrderLineId,
+        Guid DeliveryNoteId, Guid FirstDeliveryLineId, Guid SecondDeliveryLineId,
+        Guid FirstIssueMovementId, Guid SecondIssueMovementId);
+
+    private static async Task<Seed> SeedAsync(TestDb db)
+    {
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var orderId = Guid.NewGuid();
+        var firstOrderLineId = Guid.NewGuid();
+        var secondOrderLineId = Guid.NewGuid();
+        var noteId = Guid.NewGuid();
+        var firstDeliveryLineId = Guid.NewGuid();
+        var secondDeliveryLineId = Guid.NewGuid();
+        var firstMovementId = Guid.NewGuid();
+        var secondMovementId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var cogsAccountId = Guid.NewGuid();
+
+        await using var seed = db.NewContext(null);
+        seed.CustomerOrganisations.Add(new CustomerOrganisation
+        {
+            Id = tenantId, Name = "Customer return source tenant", IsActive = true
+        });
+        seed.Companies.Add(new Company
+        {
+            Id = companyId, TenantId = tenantId, Name = "Customer return source company",
+            FunctionalCurrency = "USD", BaseCurrency = "USD", IsActive = true
+        });
+        await seed.SaveChangesAsync();
+
+        await using var context = db.NewContext(companyId, actorId, tenantId);
+        context.GlAccounts.AddRange(
+            new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+            new GlAccount { Id = cogsAccountId, CompanyId = companyId, Code = "5100", Name = "Cost of sales", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+        context.Customers.Add(new Customer
+        {
+            Id = customerId, CompanyId = companyId, Code = "RETURN-SOURCE-CUSTOMER",
+            Name = "Return source customer", Currency = "USD", IsActive = true
+        });
+        context.Warehouses.Add(new Warehouse
+        {
+            Id = warehouseId, CompanyId = companyId, Code = "RETURN-SOURCE-WH",
+            Name = "Return source warehouse", IsActive = true
+        });
+        context.InventoryItems.Add(new InventoryItem
+        {
+            Id = itemId, CompanyId = companyId, Sku = "RETURN-SOURCE-ITEM",
+            Name = "Return source item", AssetAccountId = assetAccountId, CogsAccountId = cogsAccountId,
+            ValuationMethod = ValuationMethod.AVCO, IsActive = true
+        });
+        context.SalesOrders.Add(new SalesOrder
+        {
+            Id = orderId, CompanyId = companyId, OrderNo = "SO-RETURN-SOURCE",
+            CustomerId = customerId, OrderDate = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+            Currency = "USD", Status = SalesOrderStatus.Confirmed, Total = 100m
+        });
+        context.SalesOrderLines.AddRange(
+            new SalesOrderLine { Id = firstOrderLineId, SalesOrderId = orderId, InventoryItemId = itemId, Quantity = 5m, UnitPrice = 10m, LineTotal = 50m },
+            new SalesOrderLine { Id = secondOrderLineId, SalesOrderId = orderId, InventoryItemId = itemId, Quantity = 5m, UnitPrice = 10m, LineTotal = 50m });
+        context.DeliveryNotes.Add(new DeliveryNote
+        {
+            Id = noteId, CompanyId = companyId, NoteNumber = "DN-RETURN-SOURCE",
+            SalesOrderId = orderId, DispatchDate = new DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc),
+            WarehouseId = warehouseId, Status = "Posted", RecipientName = "Customer",
+            PostedBy = actorId, PostedAt = new DateTime(2026, 12, 2, 1, 0, 0, DateTimeKind.Utc)
+        });
+        context.DeliveryNoteLines.AddRange(
+            new DeliveryNoteLine { Id = firstDeliveryLineId, CompanyId = companyId, DeliveryNoteId = noteId, SalesOrderLineId = firstOrderLineId, InventoryItemId = itemId, Quantity = 5m },
+            new DeliveryNoteLine { Id = secondDeliveryLineId, CompanyId = companyId, DeliveryNoteId = noteId, SalesOrderLineId = secondOrderLineId, InventoryItemId = itemId, Quantity = 5m });
+        context.InventoryMovements.AddRange(
+            new InventoryMovement
+            {
+                Id = firstMovementId, CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                MovementDate = new DateTime(2026, 12, 2, 1, 0, 0, DateTimeKind.Utc),
+                MovementType = MovementType.Sale, Quantity = -5m, UnitCost = 4m,
+                Reference = "DN-RETURN-SOURCE-LINE-1", SalesOrderId = orderId,
+                DeliveryNoteId = noteId, DeliveryNoteLineId = firstDeliveryLineId
+            },
+            new InventoryMovement
+            {
+                Id = secondMovementId, CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                MovementDate = new DateTime(2026, 12, 2, 1, 1, 0, DateTimeKind.Utc),
+                MovementType = MovementType.Sale, Quantity = -5m, UnitCost = 4m,
+                Reference = "DN-RETURN-SOURCE-LINE-2", SalesOrderId = orderId,
+                DeliveryNoteId = noteId, DeliveryNoteLineId = secondDeliveryLineId
+            });
+        await context.SaveChangesAsync();
+
+        return new Seed(tenantId, companyId, actorId, customerId, itemId, warehouseId, orderId,
+            firstOrderLineId, secondOrderLineId, noteId, firstDeliveryLineId, secondDeliveryLineId,
+            firstMovementId, secondMovementId);
+    }
+
+    private static CustomerReturn NewReturn(Seed seed, string number) => new()
+    {
+        CompanyId = seed.CompanyId, ReturnNumber = number,
+        SalesOrderId = seed.SalesOrderId, DeliveryNoteId = seed.DeliveryNoteId,
+        CustomerId = seed.CustomerId,
+        ReturnDate = new DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc),
+        Reason = "Customer return source integrity test",
+        Status = "Draft", PreparedBy = seed.ActorId, CreatedBy = seed.ActorId
+    };
+
+    private static CustomerReturnLine NewLine(Seed seed, Guid deliveryLineId, Guid sourceMovementId, decimal quantity) => new()
+    {
+        CompanyId = seed.CompanyId, DeliveryNoteLineId = deliveryLineId,
+        InventoryItemId = seed.ItemId, SourceInventoryMovementId = sourceMovementId,
+        WarehouseId = seed.WarehouseId, QuantityReturned = quantity,
+        QuantityAccepted = 0m, QuantityRejected = 0m,
+        InspectionStatus = "Pending", Disposition = "Quarantine",
+        UnitCost = 4m, CostOfSalesReversal = 0m, CreatedBy = seed.ActorId
+    };
+
+    [PostgresFact]
+    public async Task Return_line_rejects_a_source_movement_from_another_delivery_line()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seed = await SeedAsync(db);
+
+        await using var context = db.NewContext(seed.CompanyId, seed.ActorId, seed.TenantId);
+        context.CustomerReturns.Add(NewReturn(seed, "CR-SOURCE-MISMATCH"));
+        await context.SaveChangesAsync();
+        context.CustomerReturnLines.Add(NewLine(seed, seed.FirstDeliveryLineId, seed.SecondIssueMovementId, 1m));
+
+        var error = await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+        var pg = Assert.IsType<PostgresException>(error.InnerException);
+        Assert.Equal(PostgresErrorCodes.RaiseException, pg.SqlState);
+    }
+
+    [PostgresFact]
+    public async Task Cumulative_return_quantity_cannot_exceed_the_exact_original_issue_movement()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seed = await SeedAsync(db);
+
+        await using (var first = db.NewContext(seed.CompanyId, seed.ActorId, seed.TenantId))
+        {
+            first.CustomerReturns.Add(NewReturn(seed, "CR-SOURCE-FIRST"));
+            await first.SaveChangesAsync();
+            var headerId = await first.CustomerReturns.Where(x => x.ReturnNumber == "CR-SOURCE-FIRST")
+                .Select(x => x.Id).SingleAsync();
+            first.CustomerReturnLines.Add(NewLine(seed, seed.FirstDeliveryLineId, seed.FirstIssueMovementId, 4m)
+            {
+                CustomerReturnId = headerId
+            });
+            await first.SaveChangesAsync();
+        }
+
+        await using (var second = db.NewContext(seed.CompanyId, seed.ActorId, seed.TenantId))
+        {
+            second.CustomerReturns.Add(NewReturn(seed, "CR-SOURCE-SECOND"));
+            await second.SaveChangesAsync();
+            var headerId = await second.CustomerReturns.Where(x => x.ReturnNumber == "CR-SOURCE-SECOND")
+                .Select(x => x.Id).SingleAsync();
+            second.CustomerReturnLines.Add(NewLine(seed, seed.FirstDeliveryLineId, seed.FirstIssueMovementId, 2m)
+            {
+                CustomerReturnId = headerId
+            });
+            var error = await Assert.ThrowsAsync<DbUpdateException>(() => second.SaveChangesAsync());
+            var pg = Assert.IsType<PostgresException>(error.InnerException);
+            Assert.Equal(PostgresErrorCodes.RaiseException, pg.SqlState);
+        }
+    }
+}
