@@ -35,6 +35,10 @@ namespace ApexERP.Domain.Entities
         public decimal CreditBalance { get; set; }
         public Guid ApControlAccountId { get; set; }
         public Guid? WhtPayableAccountId { get; set; }
+        public Guid? SourceWhtTaxComponentId { get; set; }
+        public Guid? FundCentreId { get; set; }
+        public Guid? GrantId { get; set; }
+        public Guid? ProjectId { get; set; }
         public Guid? JournalEntryId { get; set; }
         public Guid? ReversalJournalEntryId { get; set; }
         public DateTime? ReversedAtUtc { get; set; }
@@ -62,6 +66,7 @@ namespace ApexERP.Domain.Entities
         public Guid? PriceVarianceAccountId { get; set; }
         public Guid? VatInputAccountId { get; set; }
         public Guid? TaxCodeId { get; set; }
+        public Guid? CostCentreId { get; set; }
     }
 
     /// <summary>
