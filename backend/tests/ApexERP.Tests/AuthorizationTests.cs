@@ -90,8 +90,8 @@ namespace ApexERP.Tests
             var permission = method!.GetCustomAttribute<HasPermissionAttribute>();
             Assert.NotNull(permission);
             Assert.Equal(Permissions.ReportsFinancialRead, permission!.Permission);
-            Assert.True(PermissionEvaluator.Has("[\\"reports.financial.read\\"]", permission.Permission));
-            Assert.False(PermissionEvaluator.Has("[\\"reports.export\\"]", permission.Permission));
+            Assert.True(PermissionEvaluator.Has(new HashSet<string> { Permissions.ReportsFinancialRead }, permission.Permission));
+            Assert.False(PermissionEvaluator.Has(new HashSet<string> { Permissions.ReportsExport }, permission.Permission));
         }
     }
 
