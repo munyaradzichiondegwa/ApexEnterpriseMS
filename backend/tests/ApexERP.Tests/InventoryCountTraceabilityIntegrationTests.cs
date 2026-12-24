@@ -384,13 +384,13 @@ public sealed class InventoryCountTraceabilityIntegrationTests
                 LotNumber = "EXPIRED-LOT", ExpiryDate = new DateTime(2026, 12, 22),
                 QuantityOnHand = 1m, UnitCost = 5m, SourceMovementId = sourceMovementId,
                 IsQuarantined = true, QuarantineReason = "Expired stock held for disposal",
-                QuarantinedAt = countDate.AddDays(-1), QuarantinedBy = initialQuarantineActorId
+                QuarantinedAt = DateTime.SpecifyKind(countDate.AddDays(-1), DateTimeKind.Utc), QuarantinedBy = initialQuarantineActorId
             });
             seed.InventoryLotQuarantineEvents.Add(new InventoryLotQuarantineEvent
             {
                 CompanyId = companyId, InventoryLotBalanceId = lotBalanceId,
                 Action = "Quarantined", Reason = "Expired stock held for disposal",
-                ActorId = initialQuarantineActorId, OccurredAt = countDate.AddDays(-1)
+                ActorId = initialQuarantineActorId, OccurredAt = DateTime.SpecifyKind(countDate.AddDays(-1), DateTimeKind.Utc)
             });
             await seed.SaveChangesAsync();
         }
