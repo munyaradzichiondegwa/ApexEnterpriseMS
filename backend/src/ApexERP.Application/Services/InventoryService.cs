@@ -339,11 +339,23 @@ namespace ApexERP.Application.Services
                 }
                 else
                 {
-                    var reservedQuantity = await (from line in _db.SalesOrderLines
+                    var reservedLines = await (from line in _db.SalesOrderLines
                         join order in _db.SalesOrders on line.SalesOrderId equals order.Id
                         where order.CompanyId == companyId && line.InventoryItemId == itemId &&
                             (order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.Invoiced)
-                        select (decimal?)line.Quantity).SumAsync(token) ?? 0m;
+                        select new { line.Id, line.Quantity }).ToListAsync(token);
+                    var reservedLineIds = reservedLines.Select(x => x.Id).ToList();
+                    var dispatchedByLine = reservedLineIds.Count == 0
+                        ? new Dictionary<Guid, decimal>()
+                        : (await (from deliveryLine in _db.DeliveryNoteLines
+                            join movement in _db.InventoryMovements on deliveryLine.Id equals movement.DeliveryNoteLineId
+                            where deliveryLine.CompanyId == companyId && reservedLineIds.Contains(deliveryLine.SalesOrderLineId) &&
+                                movement.CompanyId == companyId && movement.MovementType == MovementType.Sale
+                            group movement by deliveryLine.SalesOrderLineId into grouped
+                            select new { SalesOrderLineId = grouped.Key, Quantity = grouped.Sum(x => -x.Quantity) })
+                            .ToListAsync(token)).ToDictionary(x => x.SalesOrderLineId, x => x.Quantity);
+                    var reservedQuantity = reservedLines.Sum(x =>
+                        Math.Max(0m, x.Quantity - dispatchedByLine.GetValueOrDefault(x.Id)));
                     // Distinguish a genuine reservation conflict from ordinary stock shortage.
                     // When physical stock itself is insufficient, let the stock validation below
                     // report that condition; reservation protection applies only when stock exists
