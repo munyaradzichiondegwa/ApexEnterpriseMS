@@ -1505,6 +1505,7 @@ public sealed class SupplyChainIntegrationTests
         var vatInputId = Guid.NewGuid();
         var whtPayableId = Guid.NewGuid();
         var expenseId = Guid.NewGuid();
+        var bankAccountId = Guid.NewGuid();
         var taxCodeId = Guid.NewGuid();
         var vatMappingId = Guid.NewGuid();
         var whtMappingId = Guid.NewGuid();
@@ -1529,7 +1530,8 @@ public sealed class SupplyChainIntegrationTests
                 new GlAccount { Id = apControlId, CompanyId = companyId, Code = "2100", Name = "AP control", Type = GlAccountType.Liability, Currency = "USD" },
                 new GlAccount { Id = vatInputId, CompanyId = companyId, Code = "1415", Name = "VAT input", Type = GlAccountType.Asset, Currency = "USD" },
                 new GlAccount { Id = whtPayableId, CompanyId = companyId, Code = "2215", Name = "WHT payable", Type = GlAccountType.Liability, Currency = "USD" },
-                new GlAccount { Id = expenseId, CompanyId = companyId, Code = "5200", Name = "Operating expense", Type = GlAccountType.Expense, Currency = "USD" });
+                new GlAccount { Id = expenseId, CompanyId = companyId, Code = "5200", Name = "Operating expense", Type = GlAccountType.Expense, Currency = "USD" },
+                new GlAccount { Id = bankAccountId, CompanyId = companyId, Code = "1010", Name = "Operating bank", Type = GlAccountType.Asset, Currency = "USD" });
             ctx.TaxCodes.Add(new TaxCode
             {
                 Id = taxCodeId, CompanyId = companyId, Code = "VAT-10-CREDIT",
@@ -1581,7 +1583,7 @@ public sealed class SupplyChainIntegrationTests
                 CompanyId = companyId, SupplierId = supplierId, InvoiceNo = invoiceNo,
                 InvoiceDate = invoiceDate, DueDate = UtcDate(31),
                 Currency = "USD", ExchangeRate = 1m, Subtotal = 50m, VatAmount = 5m,
-                WhtAmount = 5m, Total = 55m, Outstanding = 50m, Status = InvoiceStatus.Posted,
+                WhtAmount = 5m, Total = 55m, Outstanding = 0m, Status = InvoiceStatus.Paid,
                 JournalEntryId = sourceJournal.Id, PurchaseOrderId = po.Id,
                 Lines = new List<ApInvoiceLine>
                 {
@@ -1598,6 +1600,21 @@ public sealed class SupplyChainIntegrationTests
             await ctx.SaveChangesAsync();
             sourceInvoiceId = sourceInvoice.Id;
             sourceInvoiceLineId = sourceInvoice.Lines.Single().Id;
+            var paymentJournal = await gl.PostAsync(companyId, UtcDate(3), JournalSource.AP,
+                "Settlement of source AP invoice", "PAY-CREDIT-SOURCE-001",
+                new[]
+                {
+                    new GlLineRequest(apControlId, 50m, 0m, "USD", 1m, null, "AP payment allocation"),
+                    new GlLineRequest(bankAccountId, 0m, 50m, "USD", 1m, null, "Bank settlement")
+                });
+            ctx.ApPayments.Add(new ApPayment
+            {
+                CompanyId = companyId, SupplierId = supplierId, PaymentNo = "PAY-CREDIT-SOURCE-001",
+                PaymentDate = UtcDate(3), Currency = "USD", Amount = 50m,
+                JournalEntryId = paymentJournal.Id,
+                Allocations = { new ApPaymentAllocation { Id = Guid.NewGuid(), ApInvoiceId = sourceInvoiceId, AmountApplied = 50m } }
+            });
+            await ctx.SaveChangesAsync();
             var vatJournalLine = sourceJournal.Lines.Single(x => x.GlAccountId == vatInputId);
             var whtJournalLine = sourceJournal.Lines.Single(x => x.GlAccountId == whtPayableId);
             ctx.InvoiceTaxComponents.AddRange(
@@ -1727,7 +1744,7 @@ public sealed class SupplyChainIntegrationTests
         await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
         Assert.Equal(2m, (await verify.SupplierReturnLines.SingleAsync(x => x.ApInvoiceLineId == sourceInvoiceLineId)).Quantity);
         Assert.Equal(10m, (await verify.ApSupplierCreditNotes.SingleAsync(x => x.Id != creditNoteId)).CreditBalance);
-        Assert.Equal(70m, (await verify.ApInvoices.SingleAsync(x => x.Id == sourceInvoiceId)).Outstanding +
+        Assert.Equal(20m, (await verify.ApInvoices.SingleAsync(x => x.Id == sourceInvoiceId)).Outstanding +
             (await verify.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
     }
 
