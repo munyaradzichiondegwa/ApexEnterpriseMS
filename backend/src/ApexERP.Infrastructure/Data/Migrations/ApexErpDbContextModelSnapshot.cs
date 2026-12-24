@@ -2161,6 +2161,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.HasIndex("CompanyId", "CreditNoteNo")
                         .IsUnique();
+                    b.HasIndex("CustomerReturnId");
 
                     b.ToTable("ArCreditNotes");
                 });
@@ -5212,9 +5213,13 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
-                    b.HasIndex("CompanyId", "CustomerReturnLineId").IsUnique();
+                    b.HasIndex("CompanyId", "CustomerReturnLineId");
                     b.ToTable("ArCreditNoteLines", t =>
                         t.HasCheckConstraint("CK_ArCreditNoteLines_Amounts", "\"Quantity\" > 0 AND \"NetAmount\" >= 0 AND \"VatAmount\" >= 0 AND \"TotalAmount\" = \"NetAmount\" + \"VatAmount\""));
+                });
+            modelBuilder.Entity("ApexERP.Domain.Entities.ArCreditNote", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.CustomerReturn", null).WithMany().HasForeignKey("CustomerReturnId").OnDelete(DeleteBehavior.Restrict);
                 });
             modelBuilder.Entity("ApexERP.Domain.Entities.CustomerReturn", b =>
                 {
