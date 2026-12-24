@@ -84,6 +84,17 @@ public sealed class CustomerReturnService
             ? new Dictionary<Guid, JournalEntry>()
             : await _db.JournalEntries.Where(x => x.CompanyId == companyId && sourceJournalIds.Contains(x.Id))
                 .ToDictionaryAsync(x => x.Id, ct);
+        var sourceJournalLineCounts = sourceJournalIds.Length == 0
+            ? new Dictionary<Guid, (int DebitLines, int CreditLines)>()
+            : (await _db.JournalLines.Where(x => sourceJournalIds.Contains(x.JournalEntryId))
+                .GroupBy(x => x.JournalEntryId)
+                .Select(g => new
+                {
+                    JournalEntryId = g.Key,
+                    DebitLines = g.Count(x => x.Debit > 0m),
+                    CreditLines = g.Count(x => x.Credit > 0m)
+                }).ToListAsync(ct))
+                .ToDictionary(x => x.JournalEntryId, x => (x.DebitLines, x.CreditLines));
 
         var candidates = note.Lines.OrderBy(x => x.Id).Select(line =>
         {
@@ -106,7 +117,9 @@ public sealed class CustomerReturnService
                     movement.WarehouseId, trace?.Id, trace?.LotNumber, trace?.SerialNumber, trace?.ExpiryDate,
                     trace?.IsQuarantined ?? false, requiresTraceability && trace == null,
                     movement.JournalEntryId.HasValue && sourceJournals.TryGetValue(movement.JournalEntryId.Value, out var journal) &&
-                        journal.Status == JournalStatus.Posted);
+                        journal.Status == JournalStatus.Posted &&
+                        sourceJournalLineCounts.TryGetValue(movement.JournalEntryId.Value, out var counts) &&
+                        counts.DebitLines == 1 && counts.CreditLines == 1);
             }).ToList();
             var matchingInvoiceLines = invoiceLines.Where(x => x.SalesOrderLineId == line.SalesOrderLineId &&
                 x.InventoryItemId == line.InventoryItemId).Take(2).ToList();
