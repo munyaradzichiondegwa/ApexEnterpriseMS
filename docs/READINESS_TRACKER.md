@@ -2184,3 +2184,21 @@ Implementation added to PR #144; verification pending exact-head CI:
 - Serialize matching, posting and override using transaction-scoped invoice/PO locks; reload state after lock acquisition and reject competing/stale approvals.
 - Re-evaluate the discrepancy at posting; invalidate overrides when the reviewed evidence changes.
 - Added PostgreSQL tests for averaging concealment, discrepancy persistence/no journal, competing reviewers and stale override invalidation. This is not closed until exact-head backend/PostgreSQL, migration and frontend CI pass.
+
+
+## Customer returns and source-linked AR credit lifecycle — 2026-12-24
+
+Implementation added to PR #146; **not release-accepted and not yet verified on the exact current head**.
+
+- Customer returns are created only from posted delivery notes and link each return line to the exact original sales-order line, delivery-note line and inventory sale-issue movement.
+- Partial-return quantities are serialized and guarded at source-movement, delivery-line and sales-order-line levels. Cancelled draft returns release the reserved return quantity; received or inspected returns cannot be cancelled.
+- Receipt and inspection are separate states. Source, quantity and valuation evidence becomes immutable after physical receipt; inspection decisions must reconcile accepted plus rejected quantity to the quantity received.
+- Accepted stock can be restocked, quarantined or routed to rework only with required lot/serial evidence. Scrap and return-to-customer dispositions do not create available inventory.
+- Customer-return inventory movements require a posted GL journal and preserve the original sale's COGS and inventory-asset accounts. Posting is checked against accepted quantities, source movement, valuation and return-line references.
+- AR credit notes are source-linked to accepted return quantities and exact original invoice lines. Net and VAT are calculated from invoice-line amounts; cumulative credit quantities cannot exceed accepted return quantities or original invoice-line quantities. Aggregate invoice-level credits without line evidence block return-linked credit creation/approval/posting until reconciled.
+- CRM now exposes return candidate selection, intake, inspection, inventory posting and credit preparation. AR exposes the credit-note register, source-line evidence, approval and posting workflow.
+- Existing Automation, Reconciliation, Payables Controls and Receivables Controls pages are now reachable from navigation under their owning module permissions. Platform administration routes are gated by admin permissions.
+
+Acceptance tests added for wrong delivery-issue linkage, cumulative return quantity, invalid lifecycle transition, wrong invoice-line linkage and excess credit quantity. The migration operation inventory now matches the current migration assembly.
+
+**Outstanding release evidence and limitations:** exact-head backend build and PostgreSQL tests; EF model-drift check; clean migration install and rollback/reapply; frontend build and browser/tenant/permission acceptance; verification of the inventory and AR journal postings on a clean database. A fresh CI run for the current PR head has not been observed. Settled invoices with no receivable balance still require a customer-refund/credit-balance workflow, which is not implemented here. Legacy invoice lines without exact sales-order-line attribution and original issue movements without valid posted journals fail closed and require reconciliation.
