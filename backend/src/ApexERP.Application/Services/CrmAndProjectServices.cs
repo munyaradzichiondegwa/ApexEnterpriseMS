@@ -152,6 +152,13 @@ namespace ApexERP.Application.Services
 
     /// <summary>PRD Module 13 (Project Management): project cost tracking via approved timesheets
     /// rolled up against budget, feeding cost-centre reporting.</summary>
+    public record ProjectCloseoutReadiness(
+        Guid ProjectId, string ProjectNo, DateTime ProposedCloseoutDate, bool ReadyToClose,
+        int OpenTaskCount, int UnapprovedTimesheetCount, int UnallocatedApprovedTimesheetCount,
+        int OpenWorkOrderCount, int OpenPurchaseOrderCount, int OutstandingApInvoiceCount, decimal OutstandingApAmount,
+        decimal OutstandingCommitmentAmount, decimal ProjectWipBalance,
+        IReadOnlyList<string> Exceptions);
+
     public class ProjectService
     {
         private readonly ApexErpDbContext _db;
@@ -169,35 +176,38 @@ namespace ApexERP.Application.Services
             _gl = gl;
         }
 
-        public async Task<Timesheet> SubmitTimesheetAsync(Guid companyId, Guid employeeId, Guid projectId, Guid? taskId,
+        public Task<Timesheet> SubmitTimesheetAsync(Guid companyId, Guid employeeId, Guid projectId, Guid? taskId,
             DateTime date, decimal hours, string? description, decimal? billRate = null, CancellationToken ct = default)
         {
             if (date == default || hours <= 0m || hours > 24m || (billRate.HasValue && billRate.Value < 0m))
                 throw new InvalidOperationException("A valid date, hours between 0 and 24, and a non-negative hourly cost rate are required.");
 
-            if (!await _db.Employees.AnyAsync(e => e.Id == employeeId && e.CompanyId == companyId && e.IsActive, ct))
-                throw new InvalidOperationException("The employee must be active and belong to this company.");
-            if (!await _db.Projects.AnyAsync(p => p.Id == projectId && p.CompanyId == companyId, ct))
-                throw new InvalidOperationException("The project does not belong to this company.");
-            if (taskId.HasValue && !await _db.ProjectTasks.AnyAsync(t =>
-                t.Id == taskId.Value && t.ProjectId == projectId && t.CompanyId == companyId, ct))
-                throw new InvalidOperationException("The selected task does not belong to this project and company.");
-
-            var ts = new Timesheet
+            return _db.InTransactionAsync(async token =>
             {
-                CompanyId = companyId,
-                EmployeeId = employeeId,
-                ProjectId = projectId,
-                TaskId = taskId,
-                Date = date,
-                Hours = hours,
-                Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
-                BillRate = billRate,
-                IsApproved = false
-            };
-            _db.Timesheets.Add(ts);
-            await _db.SaveChangesAsync(ct);
-            return ts;
+                await _db.AcquireTransactionLockAsync($"project:closeout:{companyId:N}:{projectId:N}", token);
+                if (!await _db.Employees.AnyAsync(e => e.Id == employeeId && e.CompanyId == companyId && e.IsActive, token))
+                    throw new InvalidOperationException("The employee must be active and belong to this company.");
+                var project = await _db.Projects.FirstOrDefaultAsync(p =>
+                    p.Id == projectId && p.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The project does not belong to this company.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active) ||
+                    date.Date < project.StartDate.Date || (project.EndDate.HasValue && date.Date > project.EndDate.Value.Date))
+                    throw new InvalidOperationException("Timesheets can only be submitted for dates within an open project.");
+                if (taskId.HasValue && !await _db.ProjectTasks.AnyAsync(t =>
+                    t.Id == taskId.Value && t.ProjectId == projectId && t.CompanyId == companyId, token))
+                    throw new InvalidOperationException("The selected task does not belong to this project and company.");
+
+                var ts = new Timesheet
+                {
+                    CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId,
+                    TaskId = taskId, Date = date, Hours = hours,
+                    Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
+                    BillRate = billRate, IsApproved = false
+                };
+                _db.Timesheets.Add(ts);
+                await _db.SaveChangesAsync(token);
+                return ts;
+            }, ct);
         }
 
         public Task<Timesheet> ApproveTimesheetAsync(Guid companyId, Guid timesheetId, Guid approvedBy, CancellationToken ct = default)
@@ -208,6 +218,13 @@ namespace ApexERP.Application.Services
                 var ts = await _db.Timesheets.FirstOrDefaultAsync(
                     t => t.Id == timesheetId && t.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Timesheet not found.");
+                await _db.AcquireTransactionLockAsync($"project:closeout:{companyId:N}:{ts.ProjectId:N}", token);
+                var project = await _db.Projects.FirstOrDefaultAsync(p =>
+                    p.Id == ts.ProjectId && p.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The timesheet project no longer belongs to this company.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active) ||
+                    ts.Date.Date < project.StartDate.Date || (project.EndDate.HasValue && ts.Date.Date > project.EndDate.Value.Date))
+                    throw new InvalidOperationException("Timesheets cannot be approved after project closeout or outside the project dates.");
                 if (ts.IsApproved)
                     throw new InvalidOperationException("The timesheet has already been approved.");
                 if (ts.CreatedBy.HasValue && ts.CreatedBy.Value == approvedBy)
@@ -239,6 +256,7 @@ namespace ApexERP.Application.Services
                 var timesheet = await _db.Timesheets.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == timesheetId, token)
                     ?? throw new InvalidOperationException("Timesheet not found in this company.");
+                await _db.AcquireTransactionLockAsync($"project:closeout:{companyId:N}:{timesheet.ProjectId:N}", token);
                 if (!timesheet.IsApproved || !timesheet.ApprovedBy.HasValue)
                     throw new InvalidOperationException("Only independently approved timesheets can be allocated to payroll labour cost.");
                 if (timesheet.CreatedBy == actorId || timesheet.ApprovedBy == actorId)
@@ -391,6 +409,142 @@ namespace ApexERP.Application.Services
             audit.Record(companyId, actorId, "Project.TimesheetLabourAllocated", "Projects", nameof(Timesheet),
                 timesheet.Id, before: new { labourAllocationJournalId = (Guid?)null },
                 after: new { payrollRunId, projectId, amount, currency, journalId });
+        }
+
+        /// <summary>
+        /// Evaluates project closeout against operational source records, outstanding AP and procurement
+        /// commitments, and project-tagged posted WIP. This is a readiness control, not an independent
+        /// accounting certification.
+        /// </summary>
+        public async Task<ProjectCloseoutReadiness> GetCloseoutReadinessAsync(
+            Guid companyId, Guid projectId, DateTime proposedCloseoutDate, CancellationToken ct = default)
+        {
+            var project = await _db.Projects.FirstOrDefaultAsync(p =>
+                p.Id == projectId && p.CompanyId == companyId, ct)
+                ?? throw new InvalidOperationException("Project not found in this company.");
+            var exceptions = new List<string>();
+            if (project.Status == ProjectStatus.Completed)
+                exceptions.Add("The project is already completed.");
+            if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active or ProjectStatus.OnHold))
+                exceptions.Add("The project status does not permit closeout.");
+            if (proposedCloseoutDate == default || proposedCloseoutDate.Date < project.StartDate.Date ||
+                proposedCloseoutDate.Date > DateTime.UtcNow.Date)
+                exceptions.Add("The proposed closeout date must be on or after the project start date and cannot be in the future.");
+
+            var openTaskCount = await _db.ProjectTasks.CountAsync(t =>
+                t.CompanyId == companyId && t.ProjectId == projectId && !t.IsComplete, ct);
+            if (openTaskCount > 0)
+                exceptions.Add($"{openTaskCount} project task(s) remain incomplete.");
+
+            var unapprovedTimesheetCount = await _db.Timesheets.CountAsync(t =>
+                t.CompanyId == companyId && t.ProjectId == projectId && !t.IsApproved, ct);
+            if (unapprovedTimesheetCount > 0)
+                exceptions.Add($"{unapprovedTimesheetCount} project timesheet(s) remain unapproved.");
+
+            var approvedTimesheets = await _db.Timesheets.Where(t =>
+                t.CompanyId == companyId && t.ProjectId == projectId && t.IsApproved).ToListAsync(ct);
+            var approvedTimesheetIds = approvedTimesheets.Select(t => t.Id).ToArray();
+            var allocatedTimesheetIds = approvedTimesheetIds.Length == 0 ? new HashSet<Guid>() :
+                (await _db.AuditLogs.Where(a => a.CompanyId == companyId &&
+                    a.EntityType == nameof(Timesheet) && a.Action == "Project.TimesheetLabourAllocated" &&
+                    approvedTimesheetIds.Contains(a.EntityId)).Select(a => a.EntityId).ToListAsync(ct)).ToHashSet();
+            var directProjectPayroll = await (from line in _db.PayrollLines
+                join run in _db.PayrollRuns on line.PayrollRunId equals run.Id
+                where line.ProjectId == projectId &&
+                    run.CompanyId == companyId && run.Status == PayrollRunStatus.Posted
+                select new { line.EmployeeId, run.PeriodYear, run.PeriodMonth }).ToListAsync(ct);
+            var unallocatedApprovedTimesheetCount = approvedTimesheets.Count(t =>
+                !allocatedTimesheetIds.Contains(t.Id) &&
+                !directProjectPayroll.Any(p => p.EmployeeId == t.EmployeeId &&
+                    p.PeriodYear == t.Date.Year && p.PeriodMonth == t.Date.Month));
+            if (unallocatedApprovedTimesheetCount > 0)
+                exceptions.Add($"{unallocatedApprovedTimesheetCount} approved project timesheet(s) have no posted payroll cost allocation.");
+
+            var openWorkOrderCount = await _db.WorkOrders.CountAsync(w =>
+                w.CompanyId == companyId && w.ProjectId == projectId &&
+                w.Status != WorkOrderStatus.Completed && w.Status != WorkOrderStatus.Cancelled, ct);
+            if (openWorkOrderCount > 0)
+                exceptions.Add($"{openWorkOrderCount} manufacturing work order(s) remain open.");
+
+            var apInvoices = await _db.ApInvoices.Where(i => i.CompanyId == companyId &&
+                i.ProjectId == projectId && i.Outstanding > 0m).ToListAsync(ct);
+            var outstandingApAmount = apInvoices.Sum(i => i.Outstanding);
+            if (apInvoices.Count > 0)
+                exceptions.Add($"{apInvoices.Count} project AP invoice(s) retain an outstanding balance of {outstandingApAmount:N2}.");
+
+            var projectPurchaseOrders = await _db.PurchaseOrders.Where(p =>
+                p.CompanyId == companyId && p.ProjectId == projectId).ToListAsync(ct);
+            var openPurchaseOrderCount = projectPurchaseOrders.Count(p =>
+                p.Status != PurchaseOrderStatus.Fulfilled && p.Status != PurchaseOrderStatus.Cancelled);
+            if (openPurchaseOrderCount > 0)
+                exceptions.Add($"{openPurchaseOrderCount} project purchase order(s) remain open or partially received.");
+            var purchaseOrderIds = projectPurchaseOrders.Select(p => p.Id).ToArray();
+            var commitments = purchaseOrderIds.Length == 0 ? new List<Commitment>() :
+                await _db.Commitments.Where(c => c.CompanyId == companyId &&
+                    purchaseOrderIds.Contains(c.PurchaseOrderId) && c.Status == CommitmentStatus.Active)
+                    .ToListAsync(ct);
+            var outstandingCommitmentAmount = commitments.Sum(c => Math.Max(0m, c.Amount - c.RealisedAmount));
+            if (outstandingCommitmentAmount > 0.01m)
+                exceptions.Add($"Project procurement commitments retain {outstandingCommitmentAmount:N2} outstanding.");
+
+            var wipBalance = 0m;
+            var wipSetting = await _db.CompanySettings.FirstOrDefaultAsync(s =>
+                s.CompanyId == companyId && s.Key == "inventory.accounting.wipAccountId", ct);
+            if (wipSetting == null || !Guid.TryParse(wipSetting.Value, out var wipAccountId) ||
+                !await _db.GlAccounts.AnyAsync(a => a.CompanyId == companyId && a.Id == wipAccountId &&
+                    a.IsActive && a.IsPostable && a.Type == GlAccountType.Asset, ct))
+            {
+                if (openWorkOrderCount > 0 || await _db.JournalLines.AnyAsync(l =>
+                    l.ProjectId == projectId && _db.JournalEntries.Any(j =>
+                        j.Id == l.JournalEntryId && j.CompanyId == companyId &&
+                        j.Status == JournalStatus.Posted && j.Source == JournalSource.Manufacturing), ct))
+                    exceptions.Add("The project has manufacturing activity but no valid active WIP asset account is configured; project WIP cannot be certified.");
+            }
+            else
+            {
+                wipBalance = await _db.JournalLines.Where(l => l.ProjectId == projectId &&
+                    l.GlAccountId == wipAccountId && _db.JournalEntries.Any(j =>
+                        j.Id == l.JournalEntryId && j.CompanyId == companyId && j.Status == JournalStatus.Posted))
+                    .SumAsync(l => l.BaseDebit - l.BaseCredit, ct);
+                if (Math.Abs(wipBalance) > 0.01m)
+                    exceptions.Add($"Project WIP remains uncleared at {wipBalance:N2}.");
+            }
+
+            var orderedExceptions = exceptions.Distinct(StringComparer.Ordinal)
+                .OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            return new ProjectCloseoutReadiness(project.Id, project.ProjectNo, proposedCloseoutDate.Date,
+                orderedExceptions.Length == 0, openTaskCount, unapprovedTimesheetCount,
+                unallocatedApprovedTimesheetCount, openWorkOrderCount, openPurchaseOrderCount,
+                apInvoices.Count, outstandingApAmount, outstandingCommitmentAmount,
+                wipBalance, orderedExceptions);
+        }
+
+        /// <summary>
+        /// Closes a project only after a transaction-locked readiness check. Source workflows share the
+        /// project closeout lock so no new tasks, timesheets, POs, work orders or AP invoices can race closure.
+        /// </summary>
+        public Task<Project> CloseProjectAsync(Guid companyId, Guid projectId, DateTime closeoutDate,
+            string reason, Guid actorId, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 500 || actorId == Guid.Empty)
+                throw new InvalidOperationException("An authenticated actor and closeout reason of 500 characters or fewer are required.");
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"project:closeout:{companyId:N}:{projectId:N}", token);
+                var readiness = await GetCloseoutReadinessAsync(companyId, projectId, closeoutDate, token);
+                if (!readiness.ReadyToClose)
+                    throw new InvalidOperationException("Project closeout is blocked: " + string.Join(" ", readiness.Exceptions));
+                var project = await _db.Projects.FirstAsync(p =>
+                    p.Id == projectId && p.CompanyId == companyId, token);
+                var before = new { project.Status, project.EndDate };
+                project.Status = ProjectStatus.Completed;
+                project.EndDate = closeoutDate.Date;
+                new AuditService(_db).Record(companyId, actorId, "Project.Closed", "Projects",
+                    nameof(Project), project.Id, before,
+                    new { project.Status, project.EndDate, reason = reason.Trim(), readiness });
+                await _db.SaveChangesAsync(token);
+                return project;
+            }, ct);
         }
 
         /// <summary>Budget vs actual: sums approved timesheet hours multiplied by bill rate against the project budget.</summary>

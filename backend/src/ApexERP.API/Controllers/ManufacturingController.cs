@@ -9,7 +9,7 @@ namespace ApexERP.API.Controllers
 {
     public record CreateBomLineRequest(Guid ComponentItemId, decimal QtyPerUnit, string UnitOfMeasure, decimal ScrapFactor);
     public record CreateBomRequest(Guid FinishedItemId, DateTime EffectiveDate, decimal StandardBatchQty, List<CreateBomLineRequest> Lines);
-    public record CreateWorkOrderRequest(Guid BomHeaderId, decimal QtyToProduce, DateTime? ScheduledStart, DateTime? ScheduledEnd, Guid? CostCentreId, Guid? ProjectId = null);
+    public record CreateWorkOrderRequest(Guid BomHeaderId, decimal QtyToProduce, DateTime? ScheduledStart, DateTime? ScheduledEnd, Guid? CostCentreId, Guid? ProjectId = null, Guid? WarehouseId = null);
     public record CompleteWorkOrderRequest(decimal QtyProduced, decimal LabourCost, decimal OverheadCost, DateTime Date);
 
     [Route("api/v1/manufacturing")]
@@ -140,18 +140,34 @@ namespace ApexERP.API.Controllers
             if (req.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(
                 c => c.Id == req.CostCentreId.Value && c.CompanyId == CompanyId, ct))
                 return BadRequest(new { error = "The selected cost centre does not belong to this company." });
+            if (req.WarehouseId.HasValue && !await _db.Warehouses.AnyAsync(
+                w => w.Id == req.WarehouseId.Value && w.CompanyId == CompanyId && w.IsActive, ct))
+                return BadRequest(new { error = "Select an active warehouse belonging to this company." });
             if (req.ProjectId.HasValue)
             {
                 var project = await _db.Projects.FirstOrDefaultAsync(
                     p => p.Id == req.ProjectId.Value && p.CompanyId == CompanyId, ct);
                 if (project == null)
                     return BadRequest(new { error = "The selected project does not belong to this company." });
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                    return Conflict(new { error = "A work order cannot be created for a completed or on-hold project." });
                 if (project.CostCentreId.HasValue && project.CostCentreId != req.CostCentreId)
                     return BadRequest(new { error = "The work order cost centre must match the selected project's configured cost centre." });
             }
 
             var wo = await _db.InTransactionAsync(async token =>
             {
+                if (req.ProjectId.HasValue)
+                {
+                    await _db.AcquireTransactionLockAsync($"project:closeout:{CompanyId:N}:{req.ProjectId.Value:N}", token);
+                    var lockedProject = await _db.Projects.FirstOrDefaultAsync(p =>
+                        p.Id == req.ProjectId.Value && p.CompanyId == CompanyId, token);
+                    if (lockedProject == null || lockedProject.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                        throw new InvalidOperationException("A work order cannot be created for a missing, completed or on-hold project.");
+                    if ((req.ScheduledStart.HasValue && req.ScheduledStart.Value.Date < lockedProject.StartDate.Date) ||
+                        (req.ScheduledEnd.HasValue && lockedProject.EndDate.HasValue && req.ScheduledEnd.Value.Date > lockedProject.EndDate.Value.Date))
+                        throw new InvalidOperationException("The work-order schedule must remain within the linked project dates.");
+                }
                 var prefix = $"WO-{DateTime.UtcNow:yyyy}-";
                 await _db.AcquireTransactionLockAsync($"docno:{CompanyId:N}:{prefix}", token);
                 var count = await _db.WorkOrders.IgnoreQueryFilters()
@@ -166,6 +182,7 @@ namespace ApexERP.API.Controllers
                     ScheduledEnd = req.ScheduledEnd,
                     CostCentreId = req.CostCentreId,
                     ProjectId = req.ProjectId,
+                    WarehouseId = req.WarehouseId,
                     Status = WorkOrderStatus.Draft
                 };
                 _db.WorkOrders.Add(created);

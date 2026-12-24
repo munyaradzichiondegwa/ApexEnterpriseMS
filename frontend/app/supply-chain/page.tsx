@@ -9,7 +9,9 @@ type Item = { id: string; sku: string; name: string; unitOfMeasure: string; isAc
 type Warehouse = { id: string; code: string; name: string; isActive: boolean };
 type PoLine = { id: string; inventoryItemId: string; quantityOrdered: number; quantityReceived: number; unitCost: number; lineTotal: number };
 type PurchaseOrder = { id: string; poNo: string; vendorId: string; issueDate: string; expectedDelivery?: string | null; status: string; currency?: string | null; total: number; lines: PoLine[] };
+type GoodsReceipt = { id: string; grnNo: string; purchaseOrderId: string; receiptDate: string; warehouseId?: string | null; isReversed: boolean; lines: { id: string; purchaseOrderLineId: string; inventoryItemId: string; quantityReceived: number; unitCost: number }[] };
 type LineDraft = { inventoryItemId: string; quantity: number; unitCost: number };
+type VendorPerformance = { vendorId: string; vendorCode: string; vendorName: string; asOfDate: string; purchaseOrderCount: number; completedOrderCount: number; overdueOpenOrderCount: number; orderedQuantity: number; receivedQuantity: number; fulfilmentRatePct: number; onTimeCompletedOrderCount: number; onTimeEligibleOrderCount: number; onTimeDeliveryRatePct: number; goodsReceiptValue: number; orders: { purchaseOrderId: string; purchaseOrderNo: string; status: string; expectedDelivery?: string | null; lastReceiptDate?: string | null; orderedQuantity: number; receivedQuantity: number; deliveredOnTime?: boolean | null }[]; exceptions: string[] };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -18,7 +20,8 @@ export default function SupplyChainPage() {
   const [items, setItems] = useState<Item[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
-  const [tab, setTab] = useState<"orders" | "vendors">("orders");
+  const [goodsReceipts, setGoodsReceipts] = useState<GoodsReceipt[]>([]);
+  const [tab, setTab] = useState<"orders" | "vendors" | "receipts">("orders");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -29,12 +32,15 @@ export default function SupplyChainPage() {
   const [receiptDate, setReceiptDate] = useState(today());
   const [warehouseId, setWarehouseId] = useState("");
   const [receiptQuantities, setReceiptQuantities] = useState<Record<string, number>>({});
+  const [vendorPerformance, setVendorPerformance] = useState<VendorPerformance | null>(null);
+  const [performanceLoading, setPerformanceLoading] = useState(false);
+  const [reversalForm, setReversalForm] = useState({ receiptId: "", reversalDate: today(), reason: "" });
 
   async function load() {
     setError(null);
     try {
-      const [v, i, p, w] = await Promise.all([api.get("/supply-chain/vendors"), api.get("/inventory/items"), api.get("/supply-chain/purchase-orders"), api.get("/inventory/warehouses")]);
-      setVendors(v.data); setItems(i.data.filter((x: Item) => x.isActive)); setOrders(p.data); setWarehouses(w.data);
+      const [v, i, p, w, g] = await Promise.all([api.get("/supply-chain/vendors"), api.get("/inventory/items"), api.get("/supply-chain/purchase-orders"), api.get("/inventory/warehouses"), api.get("/supply-chain/goods-receipts")]);
+      setVendors(v.data); setItems(i.data.filter((x: Item) => x.isActive)); setOrders(p.data); setWarehouses(w.data); setGoodsReceipts(g.data);
       setPoForm(current => ({ ...current, vendorId: current.vendorId || v.data.find((x: Vendor) => x.isApproved && !x.isBlacklisted)?.id || "", lines: current.lines.map(line => ({ ...line, inventoryItemId: line.inventoryItemId || i.data[0]?.id || "" })) }));
       setSelectedPoId(current => current || (p.data as PurchaseOrder[]).find(x => x.status === "Approved" || x.status === "Partial")?.id || "");
     } catch (e) { setError(extractErrorMessage(e)); }
@@ -53,6 +59,12 @@ export default function SupplyChainPage() {
       await api.post("/supply-chain/vendors", vendorForm);
       setVendorForm({ code: "", name: "", email: "", phone: "", currency: "USD", category: "" });
     }, "Vendor created as Pending. A different authorised user must verify the documents and approve eligibility.");
+  }
+  async function loadVendorPerformance(vendorId: string) {
+    setPerformanceLoading(true); setError(null);
+    try { setVendorPerformance((await api.get("/supply-chain/vendors/" + vendorId + "/performance")).data); }
+    catch (e) { setError(extractErrorMessage(e)); setVendorPerformance(null); }
+    finally { setPerformanceLoading(false); }
   }
   async function updateEligibility(e: React.FormEvent) {
     e.preventDefault();
@@ -88,6 +100,17 @@ export default function SupplyChainPage() {
     if (!window.confirm("Cancel this purchase order? Orders with receipts or AP invoices cannot be cancelled.")) return;
     await run(async () => { await api.post("/supply-chain/purchase-orders/" + id + "/cancel"); }, "Purchase order cancelled.");
   }
+  async function reverseGoodsReceipt(e: React.FormEvent) {
+    e.preventDefault();
+    const receipt = goodsReceipts.find(x => x.id === reversalForm.receiptId);
+    if (!receipt || receipt.isReversed) return;
+    await run(async () => {
+      await api.post("/supply-chain/goods-receipts/" + receipt.id + "/reverse", {
+        reversalDate: reversalForm.reversalDate, reason: reversalForm.reason
+      });
+      setReversalForm({ receiptId: "", reversalDate: today(), reason: "" });
+    }, "Goods receipt reversed. Inventory, FIFO/AVCO valuation, original GRN journals and PO received quantities were restored together.");
+  }
   async function receiveGoods(e: React.FormEvent) {
     e.preventDefault();
     const po = orders.find(x => x.id === selectedPoId);
@@ -120,15 +143,39 @@ export default function SupplyChainPage() {
       <div className="card"><div className="text-xs text-slate-500">Open purchase orders</div><div className="text-2xl font-semibold">{openOrders.length}</div></div>
       <div className="card"><div className="text-xs text-slate-500">Outstanding order value</div><div className="text-2xl font-semibold">{fmt(openOrders.reduce((s,p)=>s+p.total,0))}</div></div>
     </div>
-    <div className="flex gap-2 mb-5"><button className={tab==="orders"?"btn-primary":"btn-secondary"} onClick={()=>setTab("orders")}>Purchase orders & receipts</button><button className={tab==="vendors"?"btn-primary":"btn-secondary"} onClick={()=>setTab("vendors")}>Vendor register & eligibility</button></div>
+    <div className="flex gap-2 mb-5"><button className={tab==="orders"?"btn-primary":"btn-secondary"} onClick={()=>setTab("orders")}>Purchase orders & receipts</button><button className={tab==="vendors"?"btn-primary":"btn-secondary"} onClick={()=>setTab("vendors")}>Vendor register & eligibility</button><button className={tab==="receipts"?"btn-primary":"btn-secondary"} onClick={()=>setTab("receipts")}>Goods receipts</button></div>
 
     {tab === "vendors" && <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Vendor register</h2><table className="table-base"><thead><tr><th>Code / Vendor</th><th>Currency</th><th>Category</th><th>Eligibility</th><th>Tax clearance</th><th>Registration</th><th>Action</th></tr></thead><tbody>
-        {vendors.map(v=><tr key={v.id}><td><div className="font-mono text-xs">{v.code}</div><div className="font-medium">{v.name}</div><div className="text-xs text-slate-500">{v.email||""}</div></td><td>{v.currency}</td><td>{v.category||"—"}</td><td>{v.isBlacklisted?"Blacklisted":v.isApproved?"Approved":"Pending"}</td><td>{v.taxClearanceValidTo?new Date(v.taxClearanceValidTo).toLocaleDateString():"Not recorded"}</td><td>{v.registrationValidTo?new Date(v.registrationValidTo).toLocaleDateString():"Not recorded"}</td><td>{!v.isApproved&&!v.isBlacklisted&&<button className="btn-secondary text-xs" onClick={()=>setEligibility(x=>({...x,vendorId:v.id}))}>Review</button>}</td></tr>)}
-      </tbody></table></section>
+        {vendors.map(v=><tr key={v.id}><td><div className="font-mono text-xs">{v.code}</div><div className="font-medium">{v.name}</div><div className="text-xs text-slate-500">{v.email||""}</div></td><td>{v.currency}</td><td>{v.category||"—"}</td><td>{v.isBlacklisted?"Blacklisted":v.isApproved?"Approved":"Pending"}</td><td>{v.taxClearanceValidTo?new Date(v.taxClearanceValidTo).toLocaleDateString():"Not recorded"}</td><td>{v.registrationValidTo?new Date(v.registrationValidTo).toLocaleDateString():"Not recorded"}</td><td><div className="flex flex-wrap gap-1"><button className="btn-secondary text-xs" disabled={performanceLoading} onClick={()=>void loadVendorPerformance(v.id)}>Performance</button>{!v.isApproved&&!v.isBlacklisted&&<button className="btn-secondary text-xs" onClick={()=>setEligibility(x=>({...x,vendorId:v.id}))}>Review</button>}</div></td></tr>)}
+      </tbody></table>
+        {vendorPerformance&&<div className="border-t mt-4 pt-4">
+          <h3 className="font-semibold mb-3">Delivery performance — {vendorPerformance.vendorCode} / {vendorPerformance.vendorName}</h3>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 mb-3">
+            <div className="rounded bg-slate-50 p-3"><div className="text-xs text-slate-500">Fulfilment</div><div className="text-lg font-semibold">{fmt(vendorPerformance.fulfilmentRatePct)}%</div></div>
+            <div className="rounded bg-slate-50 p-3"><div className="text-xs text-slate-500">On-time delivery</div><div className="text-lg font-semibold">{vendorPerformance.onTimeEligibleOrderCount>0?fmt(vendorPerformance.onTimeDeliveryRatePct)+"%":"N/A"}</div></div>
+            <div className="rounded bg-slate-50 p-3"><div className="text-xs text-slate-500">Overdue open POs</div><div className="text-lg font-semibold">{vendorPerformance.overdueOpenOrderCount}</div></div>
+            <div className="rounded bg-slate-50 p-3"><div className="text-xs text-slate-500">GRN value</div><div className="text-lg font-semibold">{fmt(vendorPerformance.goodsReceiptValue)}</div></div>
+          </div>
+          <p className="text-xs text-slate-500 mb-2">As of {new Date(vendorPerformance.asOfDate).toLocaleDateString()}. Delivery measures are derived from PO dates and GRN line evidence; this is not a supplier quality certification.</p>
+          {vendorPerformance.exceptions.length>0&&<ul className="text-xs text-amber-700 list-disc pl-5 mb-3">{vendorPerformance.exceptions.map((x,i)=><li key={i}>{x}</li>)}</ul>}
+          <table className="table-base"><thead><tr><th>Purchase order</th><th>Status</th><th>Expected</th><th>Last receipt</th><th>Received / ordered</th><th>On time</th></tr></thead><tbody>
+            {vendorPerformance.orders.map(o=><tr key={o.purchaseOrderId}><td className="font-mono text-xs">{o.purchaseOrderNo}</td><td>{o.status}</td><td>{o.expectedDelivery?new Date(o.expectedDelivery).toLocaleDateString():"—"}</td><td>{o.lastReceiptDate?new Date(o.lastReceiptDate).toLocaleDateString():"—"}</td><td className="text-right">{fmt(o.receivedQuantity)} / {fmt(o.orderedQuantity)}</td><td>{o.deliveredOnTime===null?"Not measured":o.deliveredOnTime?"Yes":"No"}</td></tr>)}
+          </tbody></table>
+        </div>}
+      </section>
       <div className="space-y-4">
         <form onSubmit={createVendor} className="card space-y-3"><h2 className="font-semibold">Register vendor</h2><div><label className="label">Vendor code</label><input className="input" required value={vendorForm.code} onChange={e=>setVendorForm({...vendorForm,code:e.target.value})}/></div><div><label className="label">Legal / trading name</label><input className="input" required value={vendorForm.name} onChange={e=>setVendorForm({...vendorForm,name:e.target.value})}/></div><div><label className="label">Email</label><input className="input" type="email" value={vendorForm.email} onChange={e=>setVendorForm({...vendorForm,email:e.target.value})}/></div><div className="grid grid-cols-2 gap-2"><div><label className="label">Currency</label><input className="input" maxLength={3} required value={vendorForm.currency} onChange={e=>setVendorForm({...vendorForm,currency:e.target.value.toUpperCase()})}/></div><div><label className="label">Category</label><input className="input" value={vendorForm.category} onChange={e=>setVendorForm({...vendorForm,category:e.target.value})}/></div></div><button className="btn-primary w-full" disabled={busy}>Create pending vendor</button></form>
         {eligibility.vendorId&&<form onSubmit={updateEligibility} className="card space-y-3"><h2 className="font-semibold">Independent eligibility review</h2><p className="text-xs text-slate-500">The vendor creator cannot approve their own record. Current tax-clearance and company-registration validity dates are mandatory for approval.</p><div><label className="label">Tax clearance valid to</label><input className="input" type="date" required={!eligibility.isBlacklisted} value={eligibility.taxClearanceValidTo} onChange={e=>setEligibility({...eligibility,taxClearanceValidTo:e.target.value})}/></div><div><label className="label">Company registration valid to</label><input className="input" type="date" required={!eligibility.isBlacklisted} value={eligibility.registrationValidTo} onChange={e=>setEligibility({...eligibility,registrationValidTo:e.target.value})}/></div><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={eligibility.isBlacklisted} onChange={e=>setEligibility({...eligibility,isBlacklisted:e.target.checked})}/> Blacklist vendor</label>{eligibility.isBlacklisted&&<div><label className="label">Blacklisting reason</label><textarea className="input" required value={eligibility.blacklistedReason} onChange={e=>setEligibility({...eligibility,blacklistedReason:e.target.value})}/></div>}<div className="flex gap-2"><button className="btn-primary flex-1" disabled={busy}>{eligibility.isBlacklisted?"Record blacklist":"Approve eligibility"}</button><button type="button" className="btn-secondary" onClick={()=>setEligibility({vendorId:"",taxClearanceValidTo:"",registrationValidTo:"",isBlacklisted:false,blacklistedReason:""})}>Close</button></div></form>}
+      </div>
+    </div>}
+
+    {tab === "receipts" && <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+      <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Goods receipt register</h2><table className="table-base"><thead><tr><th>GRN</th><th>Purchase order</th><th>Receipt date</th><th>Lines / quantity</th><th>Status</th><th>Action</th></tr></thead><tbody>
+        {goodsReceipts.map(g=>{const po=orders.find(x=>x.id===g.purchaseOrderId);const qty=g.lines.reduce((s,l)=>s+l.quantityReceived,0);return <tr key={g.id}><td className="font-mono text-xs">{g.grnNo}</td><td>{po?.poNo||g.purchaseOrderId}</td><td>{new Date(g.receiptDate).toLocaleDateString()}</td><td>{g.lines.length} / {fmt(qty)}</td><td>{g.isReversed?"Reversed":"Posted"}</td><td>{!g.isReversed&&<button className="btn-secondary text-xs" onClick={()=>setReversalForm(v=>({...v,receiptId:g.id}))}>Reverse GRN</button>}</td></tr>})}
+      </tbody></table>{!goodsReceipts.length&&<p className="text-sm text-slate-500 py-4">No goods receipts have been recorded.</p>}</section>
+      <div className="space-y-4">
+        {reversalForm.receiptId&&<form onSubmit={reverseGoodsReceipt} className="card space-y-3"><h2 className="font-semibold">Reverse goods receipt</h2><p className="text-xs text-amber-700">Reversal is blocked when a linked AP invoice exists, a FIFO receipt layer has been consumed, or subsequent AVCO movements prevent reliable reconstruction. Reverse downstream activity first.</p><div><label className="label">GRN</label><div className="input bg-slate-50">{goodsReceipts.find(g=>g.id===reversalForm.receiptId)?.grnNo}</div></div><div><label className="label">Reversal date</label><input className="input" type="date" required value={reversalForm.reversalDate} onChange={e=>setReversalForm({...reversalForm,reversalDate:e.target.value})}/></div><div><label className="label">Reason</label><textarea className="input" required maxLength={1000} value={reversalForm.reason} onChange={e=>setReversalForm({...reversalForm,reason:e.target.value})}/></div><div className="flex gap-2"><button className="btn-primary flex-1" disabled={busy}>Reverse GRN</button><button type="button" className="btn-secondary" onClick={()=>setReversalForm({receiptId:"",reversalDate:today(),reason:""})}>Cancel</button></div></form>}
       </div>
     </div>}
 

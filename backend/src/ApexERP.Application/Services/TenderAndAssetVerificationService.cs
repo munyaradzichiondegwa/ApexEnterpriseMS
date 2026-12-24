@@ -1201,7 +1201,7 @@ namespace ApexERP.Application.Services
                     ScannedTagValue = tag,
                     ConditionNotes = string.IsNullOrWhiteSpace(observedConditionNotes) ? null : observedConditionNotes.Trim(),
                     Result = asset == null
-                        ? AssetVerificationResult.Found
+                        ? AssetVerificationResult.Unregistered
                         : (!string.IsNullOrWhiteSpace(observedConditionNotes) ? AssetVerificationResult.ConditionChanged : AssetVerificationResult.Found)
                 };
                 _db.AssetVerificationScans.Add(scan);
@@ -1211,7 +1211,7 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>Closes the batch and flags every active, tagged asset that was never scanned as Missing.</summary>
-        public Task<AssetVerificationBatch> CompleteBatchAsync(Guid companyId, Guid batchId, CancellationToken ct = default)
+        public Task<AssetVerificationBatch> CompleteBatchAsync(Guid companyId, Guid batchId, CancellationToken ct = default, Guid? completedBy = null)
         {
             return _db.InTransactionAsync(async token =>
             {
@@ -1219,7 +1219,13 @@ namespace ApexERP.Application.Services
                 var batch = await _db.AssetVerificationBatches.Include(b => b.Scans)
                     .FirstOrDefaultAsync(b => b.Id == batchId && b.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Verification batch not found.");
-                if (batch.IsComplete) return batch;
+                if (batch.IsComplete || await _db.AuditLogs.AnyAsync(a => a.CompanyId == companyId &&
+                    a.EntityType == nameof(AssetVerificationBatch) && a.EntityId == batchId &&
+                    a.Action == "AssetVerificationBatch.Completed", token))
+                {
+                    batch.IsComplete = true;
+                    return batch;
+                }
 
                 var scannedAssetIds = batch.Scans.Where(s => s.FixedAssetId.HasValue)
                     .Select(s => s.FixedAssetId!.Value).ToHashSet();
@@ -1227,19 +1233,35 @@ namespace ApexERP.Application.Services
                     .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active && a.AssetTagValue != null)
                     .ToListAsync(token);
 
+                var existingScans = batch.Scans.ToList();
+                var missingScans = new List<AssetVerificationScan>();
                 foreach (var asset in allTaggedAssets.Where(a => !scannedAssetIds.Contains(a.Id)))
                 {
-                    batch.Scans.Add(new AssetVerificationScan
+                    var missingScan = new AssetVerificationScan
                     {
                         AssetVerificationBatchId = batch.Id,
                         FixedAssetId = asset.Id,
                         ScannedTagValue = asset.AssetTagValue!,
                         Result = AssetVerificationResult.Missing
-                    });
+                    };
+                    _db.AssetVerificationScans.Add(missingScan);
+                    missingScans.Add(missingScan);
                 }
 
-                batch.IsComplete = true;
+                // The batch is append-only under the tenant security policy. Insert child scans
+                // directly (without mutating the tracked parent collection), then record
+                // completion as an immutable audit event rather than updating the batch row.
                 await _db.SaveChangesAsync(token);
+                var finalScans = existingScans.Concat(missingScans).ToList();
+                new AuditService(_db).Record(companyId, completedBy, "AssetVerificationBatch.Completed",
+                    "FixedAssets", nameof(AssetVerificationBatch), batch.Id,
+                    before: new { IsComplete = false },
+                    after: new { IsComplete = true, ScanCount = finalScans.Count,
+                        MissingCount = finalScans.Count(s => s.Result == AssetVerificationResult.Missing),
+                        UnregisteredCount = finalScans.Count(s => s.Result == AssetVerificationResult.Unregistered) });
+                await _db.SaveChangesAsync(token);
+                batch.Scans = finalScans;
+                batch.IsComplete = true;
                 return batch;
             }, ct);
         }

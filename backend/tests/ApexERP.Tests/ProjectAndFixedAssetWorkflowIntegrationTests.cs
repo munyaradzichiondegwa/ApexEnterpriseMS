@@ -10,6 +10,450 @@ namespace ApexERP.Tests;
 public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
 {
     [PostgresFact]
+    public async Task Asset_revaluation_decrease_reverses_prior_oci_surplus_before_recognising_excess_loss_in_profit_or_loss()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var depreciationExpenseId = Guid.NewGuid();
+        var accumulatedDepreciationId = Guid.NewGuid();
+        var revaluationEquityId = Guid.NewGuid();
+        var revaluationLossExpenseId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "IAS 16 revaluation test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "PPE", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = depreciationExpenseId, CompanyId = companyId, Code = "6100", Name = "Depreciation", Type = GlAccountType.Expense, Currency = "USD" },
+                new GlAccount { Id = accumulatedDepreciationId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = revaluationEquityId, CompanyId = companyId, Code = "3200", Name = "Revaluation surplus", Type = GlAccountType.Equity, Currency = "USD" },
+                new GlAccount { Id = revaluationLossExpenseId, CompanyId = companyId, Code = "6190", Name = "Revaluation loss", Type = GlAccountType.Expense, Currency = "USD" });
+            seed.CompanySettings.Add(new CompanySetting
+            {
+                CompanyId = companyId, Key = "fixed-assets.accounting.revaluationLossExpenseAccountId",
+                Value = revaluationLossExpenseId.ToString()
+            });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Revalued PPE",
+                AssetAccountId = assetAccountId, DepreciationExpenseAccountId = depreciationExpenseId,
+                AccumulatedDepreciationAccountId = accumulatedDepreciationId,
+                RevaluationSurplusEquityAccountId = revaluationEquityId
+            });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = assetId, CompanyId = companyId, AssetNo = "PPE-REVAL-001", Name = "Revalued asset",
+                CategoryId = categoryId, AcquisitionDate = new DateTime(2025, 1, 1),
+                AcquisitionCost = 100m, DepreciationMethod = DepreciationMethod.StraightLine,
+                UsefulLifeMonths = 120, ResidualValue = 0m, AccumulatedDepreciation = 0m,
+                CurrentNbv = 120m, CumulativeRevaluationSurplus = 30m, Status = AssetStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var audit = new AuditService(ctx);
+        var service = new FixedAssetService(ctx,
+            new GlPostingService(ctx, audit, new JournalControlOptions()));
+
+        var revaluation = await service.RevalueAsync(companyId, assetId,
+            new DateTime(2026, 12, 15), 80m, "Independent valuer");
+
+        Assert.Equal(-40m, revaluation.SurplusAmount);
+        var asset = await ctx.FixedAssets.SingleAsync(x => x.Id == assetId);
+        Assert.Equal(80m, asset.CurrentNbv);
+        Assert.Equal(0m, asset.CumulativeRevaluationSurplus);
+        var journal = await ctx.JournalEntries.Include(x => x.Lines).SingleAsync();
+        Assert.Equal(JournalStatus.Posted, journal.Status);
+        Assert.Equal(30m, journal.Lines.Where(x => x.GlAccountId == revaluationEquityId).Sum(x => x.Debit));
+        Assert.Equal(10m, journal.Lines.Where(x => x.GlAccountId == revaluationLossExpenseId).Sum(x => x.Debit));
+        Assert.Equal(40m, journal.Lines.Where(x => x.GlAccountId == assetAccountId).Sum(x => x.Credit));
+        Assert.Equal(40m, journal.Lines.Sum(x => x.Debit));
+        Assert.Equal(40m, journal.Lines.Sum(x => x.Credit));
+    }
+
+    [PostgresFact]
+    public async Task Fixed_asset_components_are_company_scoped_and_parent_disposal_waits_for_active_components()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Asset component test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Plant and machinery",
+                AssetAccountId = Guid.NewGuid(), DepreciationExpenseAccountId = Guid.NewGuid(),
+                AccumulatedDepreciationAccountId = Guid.NewGuid()
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var audit = new AuditService(ctx);
+        var service = new FixedAssetService(ctx,
+            new GlPostingService(ctx, audit, new JournalControlOptions()));
+        var parent = await service.RegisterAssetAsync(companyId, "PLANT-001", "Production line",
+            categoryId, new DateTime(2025, 1, 1), 100000m, DepreciationMethod.StraightLine,
+            120, 10000m, null);
+        var component = await service.RegisterAssetAsync(companyId, "PLANT-001-MOTOR",
+            "Production line motor", categoryId, new DateTime(2025, 3, 1), 12000m,
+            DepreciationMethod.StraightLine, 60, 0m, null, default,
+            parent.Id, "TAG-MOTOR-001");
+
+        Assert.Equal(parent.Id, component.ParentAssetId);
+        Assert.Equal("TAG-MOTOR-001", component.AssetTagValue);
+        Assert.Equal(60, component.UsefulLifeMonths);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.DisposeAsync(companyId, parent.Id, new DateTime(2026, 12, 1),
+                0m, Guid.NewGuid(), Guid.NewGuid()));
+        Assert.Contains("component assets", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(AssetStatus.Active, (await ctx.FixedAssets.SingleAsync(x => x.Id == parent.Id)).Status);
+    }
+
+    [PostgresFact]
+    public async Task Fixed_asset_subledger_reconciles_acquisition_and_accumulated_depreciation_to_posted_gl()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var accumulatedDepreciationId = Guid.NewGuid();
+        var depreciationExpenseId = Guid.NewGuid();
+        var payableAccountId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Fixed asset reconciliation test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "PPE cost", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = accumulatedDepreciationId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = depreciationExpenseId, CompanyId = companyId, Code = "6100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "USD" },
+                new GlAccount { Id = payableAccountId, CompanyId = companyId, Code = "2100", Name = "Trade payables", Type = GlAccountType.Liability, Currency = "USD" });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Equipment",
+                AssetAccountId = assetAccountId, AccumulatedDepreciationAccountId = accumulatedDepreciationId,
+                DepreciationExpenseAccountId = depreciationExpenseId
+            });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = assetId, CompanyId = companyId, AssetNo = "RECON-001", Name = "Recon equipment",
+                CategoryId = categoryId, AcquisitionDate = new DateTime(2026, 1, 1),
+                AcquisitionCost = 100m, DepreciationMethod = DepreciationMethod.StraightLine,
+                UsefulLifeMonths = 60, ResidualValue = 0m, AccumulatedDepreciation = 20m,
+                CurrentNbv = 80m, Status = AssetStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var audit = new AuditService(ctx);
+        var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+        await gl.PostAsync(companyId, new DateTime(2026, 12, 1), JournalSource.Assets,
+            "Asset acquisition", "RECON-001",
+            new[]
+            {
+                new GlLineRequest(assetAccountId, 100m, 0m, "USD", 1m, null, "PPE acquisition"),
+                new GlLineRequest(payableAccountId, 0m, 100m, "USD", 1m, null, "Supplier payable")
+            });
+        await gl.PostAsync(companyId, new DateTime(2026, 12, 15), JournalSource.Assets,
+            "Monthly depreciation", "RECON-001",
+            new[]
+            {
+                new GlLineRequest(depreciationExpenseId, 20m, 0m, "USD", 1m, null, "Depreciation charge"),
+                new GlLineRequest(accumulatedDepreciationId, 0m, 20m, "USD", 1m, null, "Accumulated depreciation")
+            });
+
+        var service = new FixedAssetService(ctx, gl);
+        var result = await service.GetSubledgerReconciliationAsync(companyId);
+
+        Assert.True(result.Reconciled, string.Join(Environment.NewLine, result.Exceptions));
+        Assert.Equal(1, result.ActiveAssetCount);
+        Assert.Equal(100m, result.AcquisitionCost);
+        Assert.Equal(20m, result.AccumulatedDepreciation);
+        Assert.Equal(80m, result.NetBookValue);
+        Assert.Equal(80m, result.GlNetBookValue);
+        Assert.Equal(0m, result.NetBookValueVariance);
+        Assert.All(result.Accounts, account => Assert.Equal(0m, account.Variance));
+    }
+
+    [PostgresFact]
+    public async Task Downward_revaluation_without_prior_surplus_does_not_require_an_oci_equity_mapping()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var depreciationExpenseId = Guid.NewGuid();
+        var accumulatedDepreciationId = Guid.NewGuid();
+        var revaluationLossExpenseId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "P&L revaluation test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "PPE", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = depreciationExpenseId, CompanyId = companyId, Code = "6100", Name = "Depreciation", Type = GlAccountType.Expense, Currency = "USD" },
+                new GlAccount { Id = accumulatedDepreciationId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = revaluationLossExpenseId, CompanyId = companyId, Code = "6190", Name = "Revaluation loss", Type = GlAccountType.Expense, Currency = "USD" });
+            seed.CompanySettings.Add(new CompanySetting
+            {
+                CompanyId = companyId, Key = "fixed-assets.accounting.revaluationLossExpenseAccountId",
+                Value = revaluationLossExpenseId.ToString()
+            });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Non-revalued category",
+                AssetAccountId = assetAccountId, DepreciationExpenseAccountId = depreciationExpenseId,
+                AccumulatedDepreciationAccountId = accumulatedDepreciationId,
+                RevaluationSurplusEquityAccountId = null
+            });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = assetId, CompanyId = companyId, AssetNo = "PPE-LOSS-001", Name = "PPE without surplus",
+                CategoryId = categoryId, AcquisitionDate = new DateTime(2025, 1, 1),
+                AcquisitionCost = 100m, DepreciationMethod = DepreciationMethod.StraightLine,
+                UsefulLifeMonths = 120, ResidualValue = 0m, AccumulatedDepreciation = 0m,
+                CurrentNbv = 100m, CumulativeRevaluationSurplus = 0m, Status = AssetStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var audit = new AuditService(ctx);
+        var service = new FixedAssetService(ctx,
+            new GlPostingService(ctx, audit, new JournalControlOptions()));
+        await service.RevalueAsync(companyId, assetId, new DateTime(2026, 12, 15), 80m, "Valuation evidence");
+
+        var journal = await ctx.JournalEntries.Include(x => x.Lines).SingleAsync();
+        Assert.Equal(20m, journal.Lines.Where(x => x.GlAccountId == revaluationLossExpenseId).Sum(x => x.Debit));
+        Assert.Equal(20m, journal.Lines.Where(x => x.GlAccountId == assetAccountId).Sum(x => x.Credit));
+        Assert.Equal(2, journal.Lines.Count);
+    }
+
+    [PostgresFact]
+    public async Task Project_closeout_requires_clean_operational_balances_and_records_controlled_completion()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Closeout tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Closeout company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project manager", PermissionsJson = "[\"projects.read\",\"projects.write\"]" });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, Email = "closeout-manager@example.test",
+                PasswordHash = "test-hash", RoleId = roleId, FirstName = "Closeout", LastName = "Manager", IsActive = true
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-CLOSE-01",
+                Name = "Ready project", ManagerId = managerId, StartDate = new DateTime(2026, 1, 1),
+                Budget = 1000m, Status = ProjectStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var service = new ProjectService(ctx);
+        var closeoutDate = new DateTime(2026, 12, 20);
+        var readiness = await service.GetCloseoutReadinessAsync(companyId, projectId, closeoutDate);
+        Assert.True(readiness.ReadyToClose, string.Join(Environment.NewLine, readiness.Exceptions));
+        var closed = await service.CloseProjectAsync(companyId, projectId, closeoutDate,
+            "Delivery completed and all operational balances cleared.", managerId);
+        Assert.Equal(ProjectStatus.Completed, closed.Status);
+        Assert.Equal(closeoutDate, closed.EndDate);
+        Assert.True(await ctx.AuditLogs.AnyAsync(x => x.EntityId == projectId && x.Action == "Project.Closed"));
+    }
+
+    [PostgresFact]
+    public async Task Project_closeout_is_blocked_by_nonzero_project_tagged_manufacturing_wip()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var wipAccountId = Guid.NewGuid();
+        var offsetAccountId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "WIP closeout tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "WIP closeout company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project manager", PermissionsJson = "[\"projects.read\",\"projects.write\"]" });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, Email = "wip-closeout-manager@example.test",
+                PasswordHash = "test-hash", RoleId = roleId, FirstName = "WIP", LastName = "Manager", IsActive = true
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-WIP-CLOSE",
+                Name = "Project with WIP", ManagerId = managerId, StartDate = new DateTime(2026, 1, 1),
+                Budget = 1000m, Status = ProjectStatus.Active
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = wipAccountId, CompanyId = companyId, Code = "1450", Name = "Manufacturing WIP", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = offsetAccountId, CompanyId = companyId, Code = "6150", Name = "Manufacturing absorption", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.CompanySettings.Add(new CompanySetting
+            {
+                CompanyId = companyId, Key = "inventory.accounting.wipAccountId", Value = wipAccountId.ToString()
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        await gl.PostAsync(companyId, new DateTime(2026, 12, 15), JournalSource.Manufacturing,
+            "Project WIP", "PRJ-WIP-CLOSE",
+            new[]
+            {
+                new GlLineRequest(wipAccountId, 50m, 0m, "USD", 1m, null, "WIP balance", ProjectId: projectId),
+                new GlLineRequest(offsetAccountId, 0m, 50m, "USD", 1m, null, "WIP offset", ProjectId: projectId)
+            });
+
+        var readiness = await new ProjectService(ctx).GetCloseoutReadinessAsync(companyId, projectId,
+            new DateTime(2026, 12, 20));
+        Assert.False(readiness.ReadyToClose);
+        Assert.Equal(50m, readiness.ProjectWipBalance);
+        Assert.Contains(readiness.Exceptions, x => x.Contains("WIP", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [PostgresFact]
+    public async Task Project_closeout_is_blocked_by_incomplete_tasks_and_unapproved_timesheets()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var taskId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Blocked closeout tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Blocked closeout company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project manager", PermissionsJson = "[\"projects.read\",\"projects.write\"]" });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, Email = "blocked-closeout-manager@example.test",
+                PasswordHash = "test-hash", RoleId = roleId, FirstName = "Blocked", LastName = "Manager", IsActive = true
+            });
+            seed.Employees.Add(new Employee
+            {
+                Id = employeeId, CompanyId = companyId, EmployeeNo = "CLOSE-EMP",
+                FirstName = "Project", LastName = "Worker", StartDate = new DateTime(2025, 1, 1),
+                BasicSalary = 1000m, Currency = "USD", IsActive = true
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-CLOSE-02",
+                Name = "Blocked project", ManagerId = managerId, StartDate = new DateTime(2026, 1, 1),
+                Budget = 1000m, Status = ProjectStatus.Active
+            });
+            seed.ProjectTasks.Add(new ProjectTask
+            {
+                Id = taskId, CompanyId = companyId, ProjectId = projectId, Name = "Unfinished task", IsComplete = false
+            });
+            seed.Timesheets.AddRange(
+                new Timesheet
+                {
+                    CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId, TaskId = taskId,
+                    Date = new DateTime(2026, 12, 15), Hours = 4m, IsApproved = false
+                },
+                new Timesheet
+                {
+                    CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId, TaskId = taskId,
+                    Date = new DateTime(2026, 12, 16), Hours = 3m, IsApproved = true
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var service = new ProjectService(ctx);
+        var readiness = await service.GetCloseoutReadinessAsync(companyId, projectId, new DateTime(2026, 12, 20));
+        Assert.False(readiness.ReadyToClose);
+        Assert.Equal(1, readiness.OpenTaskCount);
+        Assert.Equal(1, readiness.UnapprovedTimesheetCount);
+        Assert.Equal(1, readiness.UnallocatedApprovedTimesheetCount);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CloseProjectAsync(companyId,
+            projectId, new DateTime(2026, 12, 20), "Attempted early closeout.", managerId));
+        Assert.Equal(ProjectStatus.Active, (await ctx.Projects.SingleAsync(x => x.Id == projectId)).Status);
+    }
+
+    [PostgresFact]
     public async Task Timesheet_requires_employee_and_task_to_belong_to_the_same_company_and_project()
     {
         await using var db = await TestDb.CreateAsync();

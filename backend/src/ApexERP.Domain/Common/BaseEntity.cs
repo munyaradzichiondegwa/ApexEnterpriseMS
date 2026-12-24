@@ -116,7 +116,8 @@ namespace ApexERP.Domain.Common
         Adjustment,
         Transfer,
         ProductionIssue,
-        ProductionReceipt
+        ProductionReceipt,
+        OpeningBalance
     }
 
     public enum DepreciationMethod

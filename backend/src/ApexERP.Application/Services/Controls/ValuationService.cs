@@ -51,21 +51,54 @@ namespace ApexERP.Application.Services
         public Task<ImpairmentAssessment> PostAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
-                var a = await Load(companyId, id, token);
-                if (a.Status != "Approved") throw new InvalidOperationException("Only approved assessments can be posted.");
-                if (a.ImpairmentLoss <= 0) { a.Status = "Posted"; await Db.SaveChangesAsync(token); return a; }   // nothing to book: recoverable amount covers carrying amount
-                var asset = await Db.FixedAssets.Include(x => x.Category).FirstAsync(x => x.Id == a.FixedAssetId && x.CompanyId == companyId, token);
-                if (asset.CurrentNbv < a.ImpairmentLoss) throw new InvalidOperationException("The asset's carrying amount has fallen since the assessment; reassess.");
-                var je = await Gl.PostAsync(companyId, a.AssessmentDate, JournalSource.Impairment, $"Impairment of {asset.AssetNo}", $"IMP-{a.Id.ToString("N")[..8]}",
+                var assessment = await Load(companyId, id, token);
+                if (assessment.Status != "Approved")
+                    throw new InvalidOperationException("Only approved assessments can be posted.");
+
+                await Db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{assessment.FixedAssetId:N}", token);
+                var asset = await Db.FixedAssets.Include(x => x.Category)
+                    .FirstOrDefaultAsync(x => x.Id == assessment.FixedAssetId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The assessed fixed asset no longer exists in this company.");
+                if (asset.Status != AssetStatus.Active)
+                    throw new InvalidOperationException("Only active fixed assets can receive an impairment posting.");
+                if (Math.Abs(asset.CurrentNbv - assessment.CarryingAmount) > 0.01m)
+                    throw new InvalidOperationException("The asset carrying amount changed after this impairment assessment. Reassess against the current register value before posting.");
+                if (assessment.ImpairmentLoss < 0m || assessment.ImpairmentLoss > asset.CurrentNbv)
+                    throw new InvalidOperationException("The approved impairment loss is outside the asset's current carrying amount.");
+
+                if (assessment.ImpairmentLoss == 0m)
+                {
+                    assessment.Status = "Posted";
+                    await Db.SaveChangesAsync(token);
+                    return assessment;
+                }
+
+                var functionalCurrency = await Db.Companies.IgnoreQueryFilters()
+                    .Where(x => x.Id == companyId).Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("Company functional currency is not configured for fixed-asset impairment posting.");
+                if (asset.Category == null || asset.Category.CompanyId != companyId)
+                    throw new InvalidOperationException("The asset's same-company category is unavailable for impairment posting.");
+
+                var journal = await Gl.PostAsync(companyId, assessment.AssessmentDate, JournalSource.Impairment,
+                    $"Impairment of {asset.AssetNo}", $"IMP-{assessment.Id.ToString("N")[..8]}",
                     new[]
                     {
-                        new GlLineRequest(a.ImpairmentLossAccountId!.Value, a.ImpairmentLoss, 0, "USD", 1m, asset.CostCentreId, "Impairment loss"),
-                        new GlLineRequest(asset.Category!.AccumulatedDepreciationAccountId, 0, a.ImpairmentLoss, "USD", 1m, null, "Accumulated impairment")
+                        new GlLineRequest(assessment.ImpairmentLossAccountId!.Value, assessment.ImpairmentLoss,
+                            0m, functionalCurrency, 1m, asset.CostCentreId, "Impairment loss"),
+                        new GlLineRequest(asset.Category.AccumulatedDepreciationAccountId, 0m,
+                            assessment.ImpairmentLoss, functionalCurrency, 1m, null, "Accumulated impairment")
                     }, token, userId);
-                asset.AccumulatedDepreciation += a.ImpairmentLoss; asset.CurrentNbv -= a.ImpairmentLoss;
-                a.Status = "Posted"; a.JournalEntryId = je.Id;
-                Audit.Record(companyId, userId, "Impairment.Posted", "FixedAssets", nameof(ImpairmentAssessment), a.Id, null, new { je.EntryNo, a.ImpairmentLoss });
-                await Db.SaveChangesAsync(token); return a;
+
+                asset.AccumulatedDepreciation += assessment.ImpairmentLoss;
+                asset.CurrentNbv -= assessment.ImpairmentLoss;
+                assessment.Status = "Posted";
+                assessment.JournalEntryId = journal.Id;
+                Audit.Record(companyId, userId, "Impairment.Posted", "FixedAssets",
+                    nameof(ImpairmentAssessment), assessment.Id, null,
+                    new { journal.EntryNo, assessment.ImpairmentLoss, functionalCurrency });
+                await Db.SaveChangesAsync(token);
+                return assessment;
             }, ct);
 
         public Task<List<ImpairmentAssessment>> ListAsync(Guid companyId, CancellationToken ct = default) =>

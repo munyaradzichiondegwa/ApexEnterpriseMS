@@ -10,6 +10,27 @@ namespace ApexERP.Tests;
 public sealed class ManufacturingWorkflowIntegrationTests
 {
     [PostgresFact]
+    public async Task Work_order_release_rejects_a_warehouse_outside_the_company()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+        await using (var seed = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var order = await seed.WorkOrders.SingleAsync(w => w.Id == scenario.WorkOrderId);
+            order.WarehouseId = Guid.NewGuid();
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var service = CreateService(ctx);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 16)));
+        Assert.Contains("warehouse", error.Message);
+        Assert.Empty(await ctx.InventoryMovements.ToListAsync());
+        Assert.Empty(await ctx.JournalEntries.ToListAsync());
+        Assert.Equal(WorkOrderStatus.Draft, (await ctx.WorkOrders.SingleAsync(w => w.Id == scenario.WorkOrderId)).Status);
+    }
+
+    [PostgresFact]
     public async Task Work_order_release_rolls_back_every_component_issue_when_a_later_component_is_short()
     {
         await using var db = await TestDb.CreateAsync();

@@ -8,7 +8,8 @@ import { api, extractErrorMessage } from "@/lib/api";
 type Item = { id: string; sku: string; name: string; unitOfMeasure: string; quantityOnHand: number; averageCost: number; valuationMethod: string; reorderLevel: number; reorderQuantity: number; isActive: boolean; isManufactured: boolean };
 type Warehouse = { id: string; code: string; name: string; location?: string | null; isActive: boolean };
 type Account = { id: string; code: string; name: string; type: string; isActive: boolean };
-type Movement = { id: string; movementDate: string; movementType: string; quantity: number; unitCost: number; reference?: string | null; journalEntryId?: string | null };
+type Movement = { id: string; movementDate: string; movementType: string; quantity: number; unitCost: number; reference?: string | null; journalEntryId?: string | null; warehouseId?: string | null };
+type WarehouseBalance = { id: string; sku: string; name: string; unitOfMeasure: string; valuationMethod: string; quantityOnHand: number; fifoLayerQuantity?: number | null; averageCost: number; inventoryValue: number; valuationException: boolean; unallocatedOpeningQuantity: number; openingBalanceAllocationException: boolean };
 type AccountingSettings = { grniAccountId: string; wipAccountId: string; adjustmentGainAccountId: string; adjustmentLossAccountId: string; purchasePriceVarianceAccountId: string };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
@@ -21,6 +22,10 @@ export default function InventoryPage() {
   const [lowStock, setLowStock] = useState<Item[]>([]);
   const [selected, setSelected] = useState("");
   const [movements, setMovements] = useState<Movement[]>([]);
+  const [balanceWarehouseId, setBalanceWarehouseId] = useState("");
+  const [warehouseBalances, setWarehouseBalances] = useState<WarehouseBalance[]>([]);
+  const [transferForm, setTransferForm] = useState({ itemId: "", sourceWarehouseId: "", destinationWarehouseId: "", quantity: 1, date: today(), reference: "" });
+  const [openingAllocationForm, setOpeningAllocationForm] = useState({ itemId: "", warehouseId: "", quantity: 1, openingDate: today(), evidenceReference: "", fifoUnitCost: 0 });
   const [tab, setTab] = useState<"items" | "movements" | "warehouses" | "reorder" | "accounting">("items");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -48,6 +53,14 @@ export default function InventoryPage() {
       }
       setSelected(v => v || i.data[0]?.id || "");
       setMoveForm(v => ({ ...v, itemId: v.itemId || i.data[0]?.id || "" }));
+      setTransferForm(v => {
+        const activeWarehouses = (w.data as Warehouse[]).filter(x => x.isActive);
+        const sourceWarehouseId = v.sourceWarehouseId || activeWarehouses[0]?.id || "";
+        const destinationWarehouseId = v.destinationWarehouseId || activeWarehouses.find(x => x.id !== sourceWarehouseId)?.id || "";
+        return { ...v, itemId: v.itemId || i.data[0]?.id || "", sourceWarehouseId, destinationWarehouseId };
+      });
+      setBalanceWarehouseId(v => v || w.data.find((x: Warehouse) => x.isActive)?.id || "");
+      setOpeningAllocationForm(v => ({ ...v, itemId: v.itemId || i.data[0]?.id || "", warehouseId: v.warehouseId || w.data.find((x: Warehouse) => x.isActive)?.id || "" }));
     } catch (e) { setError(extractErrorMessage(e)); }
   }
   async function loadMovements(id: string) {
@@ -57,6 +70,12 @@ export default function InventoryPage() {
   }
   useEffect(() => { void load(); }, []);
   useEffect(() => { void loadMovements(selected); }, [selected]);
+  useEffect(() => {
+    if (!balanceWarehouseId) { setWarehouseBalances([]); return; }
+    api.get("/inventory/warehouses/" + balanceWarehouseId + "/balances")
+      .then(r => setWarehouseBalances(r.data))
+      .catch(e => setError(extractErrorMessage(e)));
+  }, [balanceWarehouseId]);
 
   async function submit(action: () => Promise<unknown>, success: string) {
     setBusy(true); setError(null); setMessage(null);
@@ -87,6 +106,30 @@ export default function InventoryPage() {
       setSelected(moveForm.itemId);
       await loadMovements(moveForm.itemId);
     }, kind === "receive" ? "Receipt posted to inventory and the general ledger." : "Issue posted using the configured valuation method.");
+  }
+  async function allocateOpeningStock(e: React.FormEvent) {
+    e.preventDefault();
+    const item = items.find(x => x.id === openingAllocationForm.itemId);
+    await submit(async () => {
+      await api.post("/inventory/movements/allocate-opening", {
+        itemId: openingAllocationForm.itemId, warehouseId: openingAllocationForm.warehouseId,
+        quantity: Number(openingAllocationForm.quantity), openingDate: openingAllocationForm.openingDate,
+        evidenceReference: openingAllocationForm.evidenceReference,
+        fifoUnitCost: item?.valuationMethod === "FIFO" ? Number(openingAllocationForm.fifoUnitCost) : null
+      });
+    }, "Existing opening stock allocated to the selected warehouse without changing company-wide quantity or GL value.");
+  }
+  async function transferStock(e: React.FormEvent) {
+    e.preventDefault();
+    await submit(async () => {
+      await api.post("/inventory/movements/transfer", {
+        itemId: transferForm.itemId, sourceWarehouseId: transferForm.sourceWarehouseId,
+        destinationWarehouseId: transferForm.destinationWarehouseId, quantity: Number(transferForm.quantity),
+        date: transferForm.date, reference: transferForm.reference || null
+      });
+      setSelected(transferForm.itemId);
+      await loadMovements(transferForm.itemId);
+    }, "Warehouse transfer posted. Company-wide inventory quantity and valuation are unchanged.");
   }
   const selectedItem = items.find(i => i.id === selected);
   const bookValue = items.reduce((sum, i) => sum + i.quantityOnHand * i.averageCost, 0);
@@ -140,12 +183,40 @@ export default function InventoryPage() {
           <div><label className="label">Issue quantity</label><input className="input" type="number" min="0.000001" step="0.000001" required value={moveForm.quantity} onChange={e=>setMoveForm({...moveForm,quantity:Number(e.target.value)})}/></div>
           <button className="btn-secondary w-full" disabled={busy||!moveForm.itemId||!accounting.adjustmentLossAccountId}>Post issue</button>{!accounting.adjustmentLossAccountId&&<p className="text-xs text-amber-700">Configure the inventory adjustment loss account in Accounting setup first.</p>}
         </form>
+        <form onSubmit={transferStock} className="card space-y-3"><h2 className="font-semibold">Transfer between warehouses</h2>
+          <p className="text-xs text-slate-500">Transfers preserve FIFO layer costs and do not create artificial expense or receipt postings.</p>
+          <div><label className="label">Item</label><select className="input" required value={transferForm.itemId} onChange={e=>setTransferForm({...transferForm,itemId:e.target.value})}><option value="">Select item</option>{items.map(i=><option key={i.id} value={i.id}>{i.sku} — {i.name}</option>)}</select></div>
+          <div><label className="label">From warehouse</label><select className="input" required value={transferForm.sourceWarehouseId} onChange={e=>setTransferForm({...transferForm,sourceWarehouseId:e.target.value})}><option value="">Select source</option>{warehouses.filter(w=>w.isActive).map(w=><option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select></div>
+          <div><label className="label">To warehouse</label><select className="input" required value={transferForm.destinationWarehouseId} onChange={e=>setTransferForm({...transferForm,destinationWarehouseId:e.target.value})}><option value="">Select destination</option>{warehouses.filter(w=>w.isActive&&w.id!==transferForm.sourceWarehouseId).map(w=><option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select></div>
+          <div className="grid grid-cols-2 gap-2"><div><label className="label">Quantity</label><input className="input" type="number" min="0.000001" step="0.000001" required value={transferForm.quantity} onChange={e=>setTransferForm({...transferForm,quantity:Number(e.target.value)})}/></div><div><label className="label">Date</label><input className="input" type="date" required value={transferForm.date} onChange={e=>setTransferForm({...transferForm,date:e.target.value})}/></div></div>
+          <div><label className="label">Reference</label><input className="input" value={transferForm.reference} onChange={e=>setTransferForm({...transferForm,reference:e.target.value})}/></div>
+          <button className="btn-primary w-full" disabled={busy||!transferForm.itemId||!transferForm.sourceWarehouseId||!transferForm.destinationWarehouseId||transferForm.sourceWarehouseId===transferForm.destinationWarehouseId}>Transfer stock</button>
+        </form>
       </div>
     </div>}
 
     {tab === "warehouses" && <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
       <section className="lg:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Warehouse register</h2><table className="table-base"><thead><tr><th>Code</th><th>Name</th><th>Location</th><th>Status</th></tr></thead><tbody>{warehouses.map(w=><tr key={w.id}><td className="font-mono">{w.code}</td><td>{w.name}</td><td>{w.location||"—"}</td><td>{w.isActive?"Active":"Inactive"}</td></tr>)}</tbody></table></section>
-      <form onSubmit={createWarehouse} className="card space-y-3 h-fit"><h2 className="font-semibold">Create warehouse</h2><div><label className="label">Code</label><input className="input" required value={warehouseForm.code} onChange={e=>setWarehouseForm({...warehouseForm,code:e.target.value})}/></div><div><label className="label">Name</label><input className="input" required value={warehouseForm.name} onChange={e=>setWarehouseForm({...warehouseForm,name:e.target.value})}/></div><div><label className="label">Location</label><input className="input" value={warehouseForm.location} onChange={e=>setWarehouseForm({...warehouseForm,location:e.target.value})}/></div><button className="btn-primary w-full" disabled={busy}>Create warehouse</button></form>
+      <section className="lg:col-span-2 card overflow-x-auto">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3"><h2 className="font-semibold">Warehouse stock balances</h2>
+          <select className="input max-w-sm" value={balanceWarehouseId} onChange={e=>setBalanceWarehouseId(e.target.value)}><option value="">Select warehouse</option>{warehouses.filter(w=>w.isActive).map(w=><option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select>
+        </div>
+        <table className="table-base"><thead><tr><th>SKU / Item</th><th>On hand</th><th>Valuation</th><th>Inventory value</th><th>Unallocated opening</th><th>Control</th></tr></thead><tbody>
+          {warehouseBalances.filter(x=>x.quantityOnHand!==0||x.inventoryValue!==0).map(x=><tr key={x.id}><td><span className="font-mono text-xs">{x.sku}</span><div>{x.name}</div></td><td className="text-right">{fmt(x.quantityOnHand)} {x.unitOfMeasure}</td><td>{x.valuationMethod}</td><td className="text-right">{fmt(x.inventoryValue)}</td><td className="text-right">{fmt(x.unallocatedOpeningQuantity)}</td><td>{x.valuationException||x.openingBalanceAllocationException?<span className="text-amber-700">Reconciliation required</span>:"Reconciled"}</td></tr>)}
+        </tbody></table>
+        {!warehouseBalances.some(x=>x.quantityOnHand!==0||x.inventoryValue!==0)&&<p className="text-sm text-slate-500 py-3">No recorded stock in this warehouse.</p>}
+      </section>
+      <div className="space-y-4">
+        <form onSubmit={createWarehouse} className="card space-y-3 h-fit"><h2 className="font-semibold">Create warehouse</h2><div><label className="label">Code</label><input className="input" required value={warehouseForm.code} onChange={e=>setWarehouseForm({...warehouseForm,code:e.target.value})}/></div><div><label className="label">Name</label><input className="input" required value={warehouseForm.name} onChange={e=>setWarehouseForm({...warehouseForm,name:e.target.value})}/></div><div><label className="label">Location</label><input className="input" value={warehouseForm.location} onChange={e=>setWarehouseForm({...warehouseForm,location:e.target.value})}/></div><button className="btn-primary w-full" disabled={busy}>Create warehouse</button></form>
+        <form onSubmit={allocateOpeningStock} className="card space-y-3"><h2 className="font-semibold">Allocate unassigned opening stock</h2><p className="text-xs text-slate-500">Assign stock already included in the company balance to a warehouse. This does not post a second GL receipt. FIFO allocations preserve existing unassigned layers or require evidenced unit cost for any unlayered quantity.</p>
+          <div><label className="label">Item</label><select className="input" required value={openingAllocationForm.itemId} onChange={e=>setOpeningAllocationForm({...openingAllocationForm,itemId:e.target.value})}><option value="">Select item</option>{items.map(i=><option key={i.id} value={i.id}>{i.sku} — {i.name}</option>)}</select></div>
+          <div><label className="label">Warehouse</label><select className="input" required value={openingAllocationForm.warehouseId} onChange={e=>setOpeningAllocationForm({...openingAllocationForm,warehouseId:e.target.value})}><option value="">Select warehouse</option>{warehouses.filter(w=>w.isActive).map(w=><option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select></div>
+          <div className="grid grid-cols-2 gap-2"><div><label className="label">Quantity</label><input className="input" type="number" min="0.000001" step="0.000001" required value={openingAllocationForm.quantity} onChange={e=>setOpeningAllocationForm({...openingAllocationForm,quantity:Number(e.target.value)})}/></div><div><label className="label">Opening date</label><input className="input" type="date" required value={openingAllocationForm.openingDate} onChange={e=>setOpeningAllocationForm({...openingAllocationForm,openingDate:e.target.value})}/></div></div>
+          {items.find(i=>i.id===openingAllocationForm.itemId)?.valuationMethod==="FIFO"&&<div><label className="label">Evidence-backed FIFO unit cost (for any unlayered quantity)</label><input className="input" type="number" min="0" step="0.000001" value={openingAllocationForm.fifoUnitCost} onChange={e=>setOpeningAllocationForm({...openingAllocationForm,fifoUnitCost:Number(e.target.value)})}/></div>}
+          <div><label className="label">Opening-balance evidence reference</label><input className="input" required value={openingAllocationForm.evidenceReference} onChange={e=>setOpeningAllocationForm({...openingAllocationForm,evidenceReference:e.target.value})}/></div>
+          <button className="btn-primary w-full" disabled={busy||!openingAllocationForm.itemId||!openingAllocationForm.warehouseId}>Allocate opening stock</button>
+        </form>
+      </div>
     </div>}
 
     {tab === "accounting" && <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
