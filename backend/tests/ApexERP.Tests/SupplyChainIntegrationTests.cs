@@ -1506,6 +1506,7 @@ public sealed class SupplyChainIntegrationTests
         var whtPayableId = Guid.NewGuid();
         var expenseId = Guid.NewGuid();
         var bankAccountId = Guid.NewGuid();
+        var bankSubledgerId = Guid.NewGuid();
         var taxCodeId = Guid.NewGuid();
         var vatMappingId = Guid.NewGuid();
         var whtMappingId = Guid.NewGuid();
@@ -1532,6 +1533,12 @@ public sealed class SupplyChainIntegrationTests
                 new GlAccount { Id = whtPayableId, CompanyId = companyId, Code = "2215", Name = "WHT payable", Type = GlAccountType.Liability, Currency = "USD" },
                 new GlAccount { Id = expenseId, CompanyId = companyId, Code = "5200", Name = "Operating expense", Type = GlAccountType.Expense, Currency = "USD" },
                 new GlAccount { Id = bankAccountId, CompanyId = companyId, Code = "1010", Name = "Operating bank", Type = GlAccountType.Asset, Currency = "USD" });
+            ctx.BankAccounts.Add(new BankAccount
+            {
+                Id = bankSubledgerId, CompanyId = companyId, Name = "Operating bank",
+                AccountNo = "CREDIT-TEST-001", BankName = "Test bank", Currency = "USD",
+                GlAccountId = bankAccountId
+            });
             ctx.TaxCodes.Add(new TaxCode
             {
                 Id = taxCodeId, CompanyId = companyId, Code = "VAT-10-CREDIT",
@@ -1611,6 +1618,8 @@ public sealed class SupplyChainIntegrationTests
             {
                 CompanyId = companyId, SupplierId = supplierId, PaymentNo = "PAY-CREDIT-SOURCE-001",
                 PaymentDate = UtcDate(3), Currency = "USD", Amount = 50m,
+                PaymentMethod = PaymentMethod.BankTransfer, BankAccountId = bankSubledgerId,
+                PreparedBy = Guid.NewGuid(), AuthorisedBy = Guid.NewGuid(), AuthorisedAt = UtcDate(3),
                 JournalEntryId = paymentJournal.Id,
                 Allocations = { new ApPaymentAllocation { Id = Guid.NewGuid(), ApInvoiceId = sourceInvoiceId, AmountApplied = 50m } }
             });
