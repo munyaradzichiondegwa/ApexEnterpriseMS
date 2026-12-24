@@ -242,8 +242,10 @@ BEGIN
        OR NOT EXISTS (SELECT 1 FROM "ArInvoiceLines" l WHERE l."Id"=NEW."ArInvoiceLineId" AND l."ArInvoiceId"=v_cn_invoice) THEN
         RAISE EXCEPTION 'Credit note line must match the same-company return and original AR invoice line.';
     END IF;
-    SELECT COALESCE(SUM("Quantity"),0) INTO v_already FROM "ArCreditNoteLines"
-      WHERE "CustomerReturnLineId"=NEW."CustomerReturnLineId" AND "Id"<>NEW."Id";
+    SELECT COALESCE(SUM(cl."Quantity"),0) INTO v_already
+      FROM "ArCreditNoteLines" cl JOIN "ArCreditNotes" cn ON cn."Id"=cl."ArCreditNoteId"
+     WHERE cl."CustomerReturnLineId"=NEW."CustomerReturnLineId" AND cl."Id"<>NEW."Id"
+       AND cn."CompanyId"=NEW."CompanyId" AND cn."Status" NOT IN ('Cancelled','Rejected');
     IF v_already+NEW."Quantity">v_accepted THEN RAISE EXCEPTION 'Cumulative credited quantity exceeds accepted returned quantity.'; END IF;
     RETURN NEW;
 END;
