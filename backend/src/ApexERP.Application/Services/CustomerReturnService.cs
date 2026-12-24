@@ -139,8 +139,9 @@ public sealed class CustomerReturnService
                 if (input.ArInvoiceLineId.HasValue)
                 {
                     if (!invoiceLines.TryGetValue(input.ArInvoiceLineId.Value, out var invoiceLine) ||
-                        invoiceLine.InventoryItemId != deliveryLine.InventoryItemId)
-                        throw new InvalidOperationException("The selected AR invoice line must be an inventory line on the original posted invoice for this order and customer.");
+                        invoiceLine.InventoryItemId != deliveryLine.InventoryItemId ||
+                        invoiceLine.SalesOrderLineId != deliveryLine.SalesOrderLineId)
+                        throw new InvalidOperationException("The selected AR invoice line must be the exact inventory line generated from this sales-order line on the original posted invoice.");
                 }
 
                 var unitCost = Math.Round(selectedIssues.Sum(x => x.Value) / selectedQuantity, 6);
