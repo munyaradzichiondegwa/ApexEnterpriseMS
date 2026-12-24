@@ -171,6 +171,34 @@ namespace ApexERP.Domain.Entities
         public decimal LineTotal { get; set; }
     }
 
+    /// <summary>Dispatch document for a sales order. Posted notes are immutable source evidence for stock issues.</summary>
+    public class DeliveryNote : TenantEntity
+    {
+        public string NoteNumber { get; set; } = string.Empty;
+        public Guid SalesOrderId { get; set; }
+        public DateTime DispatchDate { get; set; }
+        public Guid? WarehouseId { get; set; }
+        public string Status { get; set; } = "Draft";
+        public string? Carrier { get; set; }
+        public string? VehicleReference { get; set; }
+        public string RecipientName { get; set; } = string.Empty;
+        public string? SignedBy { get; set; }
+        public DateTime? SignedAt { get; set; }
+        public string? EvidenceReference { get; set; }
+        public Guid? PostedBy { get; set; }
+        public DateTime? PostedAt { get; set; }
+        public ICollection<DeliveryNoteLine> Lines { get; set; } = new List<DeliveryNoteLine>();
+    }
+
+    public class DeliveryNoteLine : TenantEntity
+    {
+        public Guid DeliveryNoteId { get; set; }
+        public Guid SalesOrderLineId { get; set; }
+        public Guid InventoryItemId { get; set; }
+        public decimal Quantity { get; set; }
+        public Guid? InventoryMovementId { get; set; }
+    }
+
     // ---------- Manufacturing & Production ----------
 
     public class BomHeader : TenantEntity
