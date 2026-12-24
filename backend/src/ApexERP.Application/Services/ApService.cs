@@ -795,11 +795,14 @@ namespace ApexERP.Application.Services
             {
                 var allocations = allocationRows.Where(x => x.ApInvoiceId == invoice.Id).ToArray();
                 var appliedNow = allocations.Sum(x => x.AmountApplied);
-                if (allocations.Any(x => x.AmountApplied < 0m) || invoice.Total < 0m ||
-                    appliedNow > invoice.Total ||
-                    Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - appliedNow)) > 0.01m)
-                    throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} does not reconcile to its posted payment-allocation history.");
-                var outstandingAtDate = Math.Max(0m, invoice.Total -
+                // Supplier cash payable excludes withholding tax: WHT is a separate
+                // liability to the tax authority, not an amount owed to the supplier.
+                var supplierPayable = invoice.Total - invoice.WhtAmount;
+                if (invoice.Total < 0m || invoice.WhtAmount < 0m || invoice.WhtAmount > invoice.Total ||
+                    allocations.Any(x => x.AmountApplied < 0m) || appliedNow > supplierPayable ||
+                    Math.Abs(invoice.Outstanding - Math.Max(0m, supplierPayable - appliedNow)) > 0.01m)
+                    throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} does not reconcile to its posted supplier-payment allocation history.");
+                var outstandingAtDate = Math.Max(0m, supplierPayable -
                     allocations.Where(x => x.PaymentDate < endExclusive && x.EntryDate < endExclusive)
                         .Sum(x => x.AmountApplied));
                 if (outstandingAtDate <= 0m) continue;
