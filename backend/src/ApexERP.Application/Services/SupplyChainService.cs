@@ -999,6 +999,8 @@ namespace ApexERP.Application.Services
             var reversedPaymentAppliedAmount = 0m;
             var invoicePaidAmount = postedInvoices.Sum(x => Math.Max(0m, x.Total - x.Outstanding));
             var activeAllocationsByInvoice = new Dictionary<Guid, decimal>();
+            var activeCreditApplications = creditApplications.Where(x => !x.ReversedAtUtc.HasValue).ToList();
+            var activeCreditAppliedAmount = activeCreditApplications.Sum(x => x.AppliedAmount);
             foreach (var payment in payments)
             {
                 var paymentJournalStatus = JournalStatus(payment.JournalEntryId);
@@ -1024,6 +1026,9 @@ namespace ApexERP.Application.Services
                 else
                     exceptions.Add($"AP payment {payment.PaymentNo} has no posted or reversed source journal.");
             }
+            foreach (var application in activeCreditApplications)
+                activeAllocationsByInvoice[application.ApInvoiceId] =
+                    activeAllocationsByInvoice.GetValueOrDefault(application.ApInvoiceId) + application.AppliedAmount;
             foreach (var invoice in postedInvoices)
             {
                 var applied = activeAllocationsByInvoice.GetValueOrDefault(invoice.Id);
@@ -1034,9 +1039,9 @@ namespace ApexERP.Application.Services
             foreach (var invoice in reversedInvoices)
             {
                 if (activeAllocationsByInvoice.GetValueOrDefault(invoice.Id) > tolerance)
-                    exceptions.Add($"AP invoice {invoice.InvoiceNo} remains allocated to an active payment after invoice reversal.");
+                    exceptions.Add($"AP invoice {invoice.InvoiceNo} remains allocated to an active payment or supplier credit after invoice reversal.");
             }
-            var paymentAllocationVariance = netPaymentAppliedAmount - invoicePaidAmount;
+            var paymentAllocationVariance = netPaymentAppliedAmount - (invoicePaidAmount - activeCreditAppliedAmount);
 
             var openAccrualAmount = 0m;
             var reversedAccrualAmount = 0m;
