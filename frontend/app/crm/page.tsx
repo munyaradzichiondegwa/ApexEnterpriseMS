@@ -25,6 +25,7 @@ export default function CrmPage() {
   const [orderForm, setOrderForm] = useState({ customerId: "", orderDate: new Date().toISOString().slice(0, 10), inventoryItemId: "", quantity: 1, unitPrice: 0 });
   const [invoiceAccounts, setInvoiceAccounts] = useState({ incomeAccountId: "", vatControlAccountId: "" });
   const [tab, setTab] = useState<"leads" | "quotes" | "orders">("leads");
+  const [quoteDecisionReason, setQuoteDecisionReason] = useState("");
   const [quoteForm, setQuoteForm] = useState({ customerId: "", quoteDate: new Date().toISOString().slice(0, 10), validUntil: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10), inventoryItemId: "", quantity: 1, unitPrice: 0, notes: "" });
   const [error, setError] = useState<string | null>(null);
   const [newLead, setNewLead] = useState({ name: "", email: "", phone: "", companyName: "", source: "", valueEstimate: 0 });
@@ -75,7 +76,7 @@ export default function CrmPage() {
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
-  async function quoteAction(id: string, action: "submit" | "approve" | "convert" | "revise") {
+  async function quoteAction(id: string, action: "submit" | "approve" | "reject" | "convert" | "revise") {
     try {
       if (action === "revise") {
         await api.post(`/crm/sales-quotes/${id}/revise`, {
@@ -83,6 +84,10 @@ export default function CrmPage() {
           notes: quoteForm.notes,
           lines: [{ inventoryItemId: quoteForm.inventoryItemId, quantity: quoteForm.quantity, unitPrice: quoteForm.unitPrice }]
         });
+      } else if (action === "reject") {
+        if (!quoteDecisionReason.trim()) { setError("Enter a rejection reason."); return; }
+        await api.post(`/crm/sales-quotes/${id}/reject`, { reason: quoteDecisionReason.trim() });
+        setQuoteDecisionReason("");
       } else {
         await api.post(`/crm/sales-quotes/${id}/${action}`);
       }
@@ -176,7 +181,7 @@ export default function CrmPage() {
                   <td className="space-x-2">
                     {q.status === "Draft" && <button className="btn-secondary text-xs" onClick={() => quoteAction(q.id, "submit")}>Submit</button>}
                     {q.status === "Rejected" && <button className="btn-secondary text-xs" onClick={() => quoteAction(q.id, "revise")}>Revise using form</button>}
-                    {q.status === "PendingApproval" && <button className="btn-secondary text-xs" onClick={() => quoteAction(q.id, "approve")}>Approve</button>}
+                    {q.status === "PendingApproval" && <><button className="btn-secondary text-xs" onClick={() => quoteAction(q.id, "approve")}>Approve</button><button className="btn-secondary text-xs" onClick={() => quoteAction(q.id, "reject")}>Reject</button></>}
                     {q.status === "Approved" && <button className="btn-primary text-xs" onClick={() => quoteAction(q.id, "convert")}>Convert to order</button>}
                     {q.convertedSalesOrderId && <span className="text-xs text-green-700">Order linked</span>}
                   </td>
@@ -184,6 +189,7 @@ export default function CrmPage() {
               ))}</tbody>
             </table>
             {!quotes.length && <p className="text-sm text-slate-500 py-4">No quotations have been created.</p>}
+            <div className="mt-4 max-w-md"><label className="label">Rejection reason (required)</label><input className="input" value={quoteDecisionReason} onChange={e=>setQuoteDecisionReason(e.target.value)} placeholder="Explain why the quotation is rejected"/></div>
             <p className="text-xs text-slate-500 mt-3">Approval is separate from quote creation. The creator cannot approve or reject their own quote. Approved quotes convert to draft sales orders; stock is reserved only when the order is confirmed.</p>
           </div>
           <form onSubmit={saveQuote} className="card space-y-3 h-fit">
