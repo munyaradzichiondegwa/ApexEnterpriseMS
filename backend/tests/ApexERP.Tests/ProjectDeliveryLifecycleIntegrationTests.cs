@@ -711,8 +711,27 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             Assert.Equal(10.5m, afterCredit.BilledAmount);
             Assert.Equal(10m, afterCredit.CreditedAmount);
 
-            var second = await service.BillMilestoneAsync(companyId, milestoneId, biller,
-                amountToBill: 99.5m);
+            async Task<(bool Success, string? Error)> TryConcurrentBillingAsync()
+            {
+                await using var independent = db.NewContext(companyId, tenantId: tenantId);
+                var independentGl = new GlPostingService(independent,
+                    new AuditService(independent), new JournalControlOptions());
+                var independentService = new ProjectService(independent, independentGl,
+                    new ArService(independent, independentGl));
+                try
+                {
+                    await independentService.BillMilestoneAsync(companyId, milestoneId, biller,
+                        amountToBill: 99.5m);
+                    return (true, null);
+                }
+                catch (InvalidOperationException ex) { return (false, ex.Message); }
+            }
+            var concurrentBilling = await Task.WhenAll(
+                TryConcurrentBillingAsync(), TryConcurrentBillingAsync());
+            Assert.Single(concurrentBilling.Where(x => x.Success));
+            Assert.Single(concurrentBilling.Where(x => !x.Success));
+            await ctx.Entry(afterCredit).ReloadAsync();
+            var second = afterCredit;
             Assert.Equal("Billed", second.Status);
             Assert.Equal(110m, second.BilledAmount);
             Assert.Equal(10m, second.CreditedAmount);
