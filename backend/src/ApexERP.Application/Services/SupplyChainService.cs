@@ -411,6 +411,23 @@ namespace ApexERP.Application.Services
                     .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == po.Id &&
                         x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled).ToListAsync(token);
 
+                // A receipt may contain several lines for the same PO line. Validate the
+                // entire return as a group before issuing stock, not each line in isolation.
+                foreach (var group in header.Lines.GroupBy(line =>
+                    receipt.Lines.FirstOrDefault(r => r.Id == line.GoodsReceiptLineId)?.PurchaseOrderLineId
+                    ?? throw new InvalidOperationException("A supplier-return line no longer belongs to its source receipt.")))
+                {
+                    var poLine = po.Lines.FirstOrDefault(x => x.Id == group.Key)
+                        ?? throw new InvalidOperationException("The source purchase-order line no longer exists.");
+                    var invoiced = GetInvoicedQuantityForPurchaseOrderLine(invoices, po.Lines, poLine);
+                    var otherDraftQuantity = otherReturns.Where(x => x.Status == "Draft")
+                        .SelectMany(x => x.Lines)
+                        .Where(x => allReceiptLines.Any(r => r.Id == x.GoodsReceiptLineId &&
+                            r.PurchaseOrderLineId == poLine.Id)).Sum(x => x.Quantity);
+                    if (group.Sum(x => x.Quantity) > poLine.QuantityReceived - invoiced - otherDraftQuantity)
+                        throw new InvalidOperationException("The combined return quantity exceeds the remaining unbilled quantity on the purchase-order line.");
+                }
+
                 foreach (var line in header.Lines)
                 {
                     var receiptLine = receipt.Lines.FirstOrDefault(x => x.Id == line.GoodsReceiptLineId)
