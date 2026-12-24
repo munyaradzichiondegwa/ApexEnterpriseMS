@@ -1,4 +1,6 @@
 using ApexERP.API.Common;
+using ApexERP.API.Authorization;
+using ApexERP.Application.Security;
 using ApexERP.Application.Services;
 using Microsoft.AspNetCore.Mvc;
 
@@ -8,7 +10,7 @@ public sealed record CreateCustomerReturnRequest(Guid DeliveryNoteId, DateTime R
     IReadOnlyCollection<CustomerReturnLineInput> Lines);
 public sealed record InspectCustomerReturnRequest(IReadOnlyCollection<CustomerReturnInspectionInput> Lines);
 
-[Route("api/v1/customer-returns")]
+[Route("api/v1/crm/customer-returns")]
 public sealed class CustomerReturnsController : ApiControllerBase
 {
     private readonly CustomerReturnService _returns;
@@ -22,6 +24,7 @@ public sealed class CustomerReturnsController : ApiControllerBase
     }
 
     [HttpPost("{id:guid}/post-inventory")]
+    [HasPermission(Permissions.InventoryWrite)]
     public async Task<IActionResult> PostInventory(Guid id, CancellationToken ct)
     {
         try { return Ok(await _returns.PostInventoryAsync(CompanyId, id, UserId, ct)); }
@@ -45,6 +48,7 @@ public sealed class CustomerReturnsController : ApiControllerBase
     }
 
     [HttpPost("{id:guid}/receive")]
+    [HasPermission(Permissions.InventoryWrite)]
     public async Task<IActionResult> Receive(Guid id, CancellationToken ct)
     {
         try { return Ok(await _returns.ReceiveAsync(CompanyId, id, UserId, ct)); }
@@ -52,6 +56,7 @@ public sealed class CustomerReturnsController : ApiControllerBase
     }
 
     [HttpPost("{id:guid}/inspect")]
+    [HasPermission(Permissions.InventoryWrite)]
     public async Task<IActionResult> Inspect(Guid id, InspectCustomerReturnRequest request, CancellationToken ct)
     {
         try { return Ok(await _returns.InspectAsync(CompanyId, id, request.Lines, UserId, ct)); }
