@@ -12,6 +12,7 @@ namespace ApexERP.API.Controllers
     public record CreateSalesOrderRequest(Guid CustomerId, DateTime OrderDate, List<SalesOrderLineRequest> Lines);
     public record ConvertToInvoiceRequest(Guid IncomeAccountId, Guid VatControlAccountId);
     public record FulfillSalesOrderRequest(Guid? WarehouseId, DateTime FulfillmentDate);
+    public record CancelSalesOrderRequest(string Reason);
 
     [Route("api/v1/crm")]
     public class CrmController : ApiControllerBase
@@ -255,6 +256,56 @@ namespace ApexERP.API.Controllers
                 return order == null ? NotFound() : Ok(order);
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("sales-orders/{id}/cancel")]
+        public async Task<IActionResult> CancelSalesOrder(Guid id, CancelSalesOrderRequest req,
+            CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(req.Reason))
+                return BadRequest(new { error = "A cancellation reason is required." });
+
+            try
+            {
+                var order = await _db.InTransactionAsync(async token =>
+                {
+                    // Use both lifecycle locks so cancellation cannot race with fulfilment,
+                    // invoice conversion, or confirmation on another API instance.
+                    await _db.AcquireTransactionLockAsync($"sales-order-state:{CompanyId:N}:{id:N}", token);
+                    await _db.AcquireTransactionLockAsync($"sales-order-invoice:{CompanyId:N}:{id:N}", token);
+                    var current = await _db.SalesOrders.Include(x => x.Lines)
+                        .FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, token);
+                    if (current == null) return null;
+                    if (current.Status == SalesOrderStatus.Cancelled) return current;
+                    if (current.Status is not (SalesOrderStatus.Draft or SalesOrderStatus.Confirmed) ||
+                        current.ArInvoiceId.HasValue)
+                        throw new InvalidOperationException(
+                            "Only draft or confirmed sales orders without an AR invoice can be cancelled. Fulfilled or invoiced orders require a controlled return or credit-note workflow.");
+
+                    var references = current.Lines.Select(line =>
+                        $"SO-FULFILL-{current.Id:N}-{line.InventoryItemId:N}").Distinct().ToList();
+                    var hasSaleIssue = await _db.InventoryMovements.AnyAsync(x =>
+                        x.CompanyId == CompanyId && x.MovementType == MovementType.Sale &&
+                        references.Contains(x.Reference!), token);
+                    if (hasSaleIssue)
+                        throw new InvalidOperationException(
+                            "A sales order with posted stock issues cannot be cancelled; process a controlled customer return instead.");
+
+                    var previousStatus = current.Status;
+                    current.Status = SalesOrderStatus.Cancelled;
+                    _audit.Record(CompanyId, UserId, "CRM.SalesOrderCancelled", "CRM",
+                        nameof(SalesOrder), current.Id, new { status = previousStatus },
+                        new { status = current.Status, reason = req.Reason.Trim() });
+                    await _db.SaveChangesAsync(token);
+                    return current;
+                }, ct);
+
+                return order == null ? NotFound() : Ok(order);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { error = ex.Message });
+            }
         }
 
         [HttpPost("sales-orders/{id}/invoice")]
