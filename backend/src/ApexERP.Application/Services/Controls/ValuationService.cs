@@ -370,6 +370,8 @@ namespace ApexERP.Application.Services
     // =================================================================================================
     // IFRS 9 expected credit loss, credit limits, credit notes (spec 17)
     // =================================================================================================
+    public sealed record CustomerReturnCreditInput(Guid CustomerReturnLineId, decimal Quantity);
+
     public class ReceivablesControlService : PostingServiceBase
     {
         public ReceivablesControlService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, AuditService audit) : base(db, gl, gov, audit) { }
