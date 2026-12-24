@@ -71,6 +71,19 @@ describe("module navigation", () => {
     expect(canView("/admin", ["admin.users.manage"])).toBe(true);
   });
 
+  it("exposes shared accounting workspaces through their owning module permissions", () => {
+    expect(canView("/automation", ["ar.write"])).toBe(true);
+    expect(canView("/automation", ["payroll.read"])).toBe(false);
+    expect(canView("/reconciliation", ["controls.read"])).toBe(true);
+    expect(canView("/payables-controls", ["ap.read"])).toBe(true);
+    expect(canView("/receivables-controls", ["ar.read"])).toBe(true);
+  });
+
+  it("gates platform administration with admin permissions", () => {
+    expect(canView("/platform/admin", ["admin.users.manage"])).toBe(true);
+    expect(canView("/platform/admin", ["gl.accounts.read"])).toBe(false);
+  });
+
   it("maps the cash-bank page to the API's cashbank module", () => {
     expect(canView("/cash-bank", ["cashbank.read"])).toBe(true);
     expect(canView("/cash-bank", ["cash-bank.read"])).toBe(false);
