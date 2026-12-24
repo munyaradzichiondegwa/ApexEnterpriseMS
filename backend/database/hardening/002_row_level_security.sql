@@ -270,6 +270,8 @@ BEGIN
             ('PurchaseOrderLines','PurchaseOrders','PurchaseOrderId'),
             ('RevenueScheduleLines','PerformanceObligations','PerformanceObligationId'),
             ('SalesOrderLines','SalesOrders','SalesOrderId'),
+            ('DeliveryNotes','SalesOrders','SalesOrderId'),
+            ('DeliveryNoteLines','DeliveryNotes','DeliveryNoteId'),
             ('SubAwardDisbursements','SubAwards','SubAwardId'),
             ('WorkflowApprovals','WorkflowRequests','WorkflowRequestId')
         ) AS x(child_table,parent_table,parent_key)
