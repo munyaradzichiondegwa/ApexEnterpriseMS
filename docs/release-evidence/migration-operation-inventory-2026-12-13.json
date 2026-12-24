@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 96,
-  "migrationIdCount": 96,
+  "sourceFileCount": 97,
+  "migrationIdCount": 97,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2149,6 +2149,25 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261223290000"
+    },
+    {
+      "migrationId": "20261224010000_EnforceQuarantineEventCompanyScope",
+      "className": "EnforceQuarantineEventCompanyScope",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224010000_EnforceQuarantineEventCompanyScope.cs",
+      "sourceSha": "cbdce028be69e5194f0d21888a1960221ccd459f",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "InventoryLotQuarantineEvents",
+        "InventoryLotBalanceId",
+        "InventoryLotBalances",
+        "CompanyId",
+        "TR_InventoryLotQuarantineEvents_ValidateCompany",
+        "apex_validate_inventory_lot_quarantine_event_company"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261224010000"
     }
   ],
   "verificationBaseline": {
