@@ -67,7 +67,7 @@ test("CRM lead progression and reason-coded sales-order cancellation are exposed
   await expect(orderRow).toBeVisible();
   await orderRow.getByRole("button", { name: "Cancel order" }).click();
   await expect(page.getByText("Enter a reason before cancelling a sales order.")).toBeVisible();
-  await page.getByLabel("Cancellation reason (required for Draft / Confirmed orders)").fill("Customer withdrew the confirmed order");
+  await page.getByPlaceholder("Record why the customer order is being cancelled").fill("Customer withdrew the confirmed order");
   await orderRow.getByRole("button", { name: "Cancel order" }).click();
   await expect.poll(() => cancellationRequest?.reason).toBe("Customer withdrew the confirmed order");
   await expect(orderRow).toContainText("Cancelled");
