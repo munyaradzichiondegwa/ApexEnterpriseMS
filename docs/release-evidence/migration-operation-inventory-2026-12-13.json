@@ -2322,7 +2322,7 @@
       "migrationId": "20261224160000_HardenSalesQuoteLifecycle",
       "className": "HardenSalesQuoteLifecycle",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224160000_HardenSalesQuoteLifecycle.cs",
-      "sourceSha": "74c61cd2ba2193748d5931e8a0655de86a62cedd",
+      "sourceSha": "32169785926cb3baf932e7d486f9aa99fbd33872",
       "operations": {
         "AddCheckConstraint": 6,
         "Sql": 1
