@@ -14,6 +14,7 @@ export default function CrmPage() {
   const [accounts, setAccounts] = useState<any[]>([]);
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [fulfillmentWarehouseId, setFulfillmentWarehouseId] = useState("");
+  const [cancellationReason, setCancellationReason] = useState("");
   const [orderForm, setOrderForm] = useState({ customerId: "", orderDate: new Date().toISOString().slice(0, 10), inventoryItemId: "", quantity: 1, unitPrice: 0 });
   const [invoiceAccounts, setInvoiceAccounts] = useState({ incomeAccountId: "", vatControlAccountId: "" });
   const [tab, setTab] = useState<"leads" | "orders">("leads");
@@ -77,6 +78,16 @@ export default function CrmPage() {
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
+  async function cancelOrder(id: string) {
+    if (!cancellationReason.trim()) {
+      setError("Enter a reason before cancelling a sales order."); return;
+    }
+    try {
+      await api.post(`/crm/sales-orders/${id}/cancel`, { reason: cancellationReason.trim() });
+      setError(null); setCancellationReason(""); load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
   return (
     <AppShell>
       <h1 className="text-2xl font-bold mb-1">CRM & Sales</h1>
@@ -127,6 +138,7 @@ export default function CrmPage() {
                   <td className="space-x-2">
                     {o.status === "Draft" && <button className="btn-secondary text-xs" onClick={() => confirmOrder(o.id)}>Confirm</button>}
                     {(o.status === "Confirmed" || o.status === "Invoiced") && <button className="btn-secondary text-xs" onClick={() => fulfillOrder(o.id)}>Fulfil stock</button>}
+                    {(o.status === "Draft" || o.status === "Confirmed") && <button className="btn-secondary text-xs" onClick={() => cancelOrder(o.id)}>Cancel order</button>}
                     {(o.status === "Confirmed" || o.status === "Fulfilled") && !o.arInvoiceId && <button className="btn-primary text-xs" onClick={() => invoiceOrder(o.id)}>Create AR invoice</button>}
                     {o.arInvoiceId && <span className="text-xs text-green-700">Invoice linked</span>}
                     {o.status === "Fulfilled" && !o.arInvoiceId && <span className="text-xs text-slate-500">Stock fulfilled</span>}
@@ -135,6 +147,10 @@ export default function CrmPage() {
               ))}</tbody>
             </table>
             {!orders.length && <p className="text-sm text-slate-500 py-4">No sales orders have been created.</p>}
+            <div className="mt-5 border-t pt-4 max-w-md">
+              <label className="label">Cancellation reason (required for Draft / Confirmed orders)</label>
+              <input className="input" value={cancellationReason} onChange={e => setCancellationReason(e.target.value)} placeholder="Record why the customer order is being cancelled" />
+            </div>
             <div className="mt-5 border-t pt-4 max-w-md"><label className="label">Fulfilment warehouse</label><select className="input" value={fulfillmentWarehouseId} onChange={e=>setFulfillmentWarehouseId(e.target.value)}><option value="">Unassigned / general stock</option>{warehouses.map(w=><option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select><p className="text-xs text-slate-500 mt-1">The selected warehouse is used for sales issues; unassigned stock is used when no warehouse is selected.</p></div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-5 border-t pt-4">
               <div><label className="label">Sales income account</label><select className="input" value={invoiceAccounts.incomeAccountId} onChange={e => setInvoiceAccounts({...invoiceAccounts,incomeAccountId:e.target.value})}><option value="">Select Income account</option>{accounts.filter(a=>a.type==="Income").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
