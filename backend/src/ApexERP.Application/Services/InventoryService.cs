@@ -358,6 +358,11 @@ namespace ApexERP.Application.Services
                 }
                 if (availableInSelectedLocation < quantity)
                     throw new InvalidOperationException($"Insufficient stock in the selected warehouse or unassigned location for {item.Sku}: available {availableInSelectedLocation}, requested {quantity}.");
+                var selectedLocationValue = await _db.InventoryMovements
+                    .Where(x => x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                        x.WarehouseId == warehouseId)
+                    .Select(x => (decimal?)(x.Quantity * x.UnitCost))
+                    .SumAsync(token) ?? 0m;
 
                 var traceBalances = new List<InventoryLotBalance>();
                 var hasTraceBalances = await _db.InventoryLotBalances.AnyAsync(x =>
@@ -445,9 +450,13 @@ namespace ApexERP.Application.Services
                 var fifoSourceMovementIds = traceBalances.Count > 0
                     ? traceBalances.Select(x => x.SourceMovementId).Distinct().ToList()
                     : sourceMovementId.HasValue ? new List<Guid> { sourceMovementId.Value } : null;
+                var avcoUnitCost = (warehouseId.HasValue || hasWarehouseMovements) &&
+                    availableInSelectedLocation > 0m
+                    ? Math.Round(selectedLocationValue / availableInSelectedLocation, 6)
+                    : item.AverageCost;
                 var costOfIssue = item.ValuationMethod == ValuationMethod.FIFO
                     ? await ConsumeFifoLayersAsync(companyId, itemId, warehouseId, quantity, token, fifoSourceMovementIds)
-                    : Math.Round(quantity * item.AverageCost, 6);
+                    : Math.Round(quantity * avcoUnitCost, 6);
                 item.QuantityOnHand -= quantity;
                 var traceRemaining = quantity;
                 foreach (var traceBalance in traceBalances)
