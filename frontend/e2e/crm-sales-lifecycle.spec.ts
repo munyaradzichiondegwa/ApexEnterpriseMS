@@ -119,6 +119,6 @@ test("CRM lead progression and reason-coded sales-order cancellation are exposed
   await expect.poll(() => fulfilmentRequest?.recipientName).toBe("Receiving officer");
   expect(fulfilmentRequest?.signedBy).toBe("Warehouse supervisor");
   expect(fulfilmentRequest?.evidenceReference).toBe("records://delivery/receipt-002");
-  expect(fulfilmentRequest?.signedAt).toMatch(/^2026-12-24T\\d{2}:00:00\\.000Z$/);
+  expect(fulfilmentRequest?.signedAt).toMatch(/^2026-12-24T\d{2}:00:00\.000Z$/);
   await expect(fulfilRow).toContainText("Fulfilled");
 });
