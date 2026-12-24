@@ -405,16 +405,20 @@ namespace ApexERP.Application.Services
         }
 
         // ---- credit notes ----
-        public async Task<ArCreditNote> CreateCreditNoteAsync(Guid companyId, Guid invoiceId, decimal amount, string reason, Guid revenueReversalAccountId, Guid arControlAccountId,
-            Guid? vatOutputAccountId, Guid userId, CancellationToken ct = default)
+        public Task<ArCreditNote> CreateCreditNoteAsync(Guid companyId, Guid invoiceId, decimal amount, string reason, Guid revenueReversalAccountId, Guid arControlAccountId,
+            Guid? vatOutputAccountId, Guid userId, CancellationToken ct = default) =>
+            Db.InTransactionAsync(async token =>
         {
-            var inv = await Db.ArInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Invoice not found.");
+            var inv = await Db.ArInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, token) ?? throw new InvalidOperationException("Invoice not found.");
             if (inv.Status is InvoiceStatus.Draft or InvoiceStatus.Cancelled) throw new InvalidOperationException("Only posted invoices can be credited.");
             if (amount <= 0 || amount > inv.Outstanding) throw new InvalidOperationException("The credit amount must be positive and no more than the invoice's outstanding balance.");
             if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("A reason is required.");
             if (inv.VatAmount > 0 && vatOutputAccountId == null) throw new InvalidOperationException("This invoice carries VAT; supply the VAT output account.");
-            await EnsureAccountsAsync(companyId, ct, revenueReversalAccountId, arControlAccountId, vatOutputAccountId);
-            var count = await Db.ArCreditNotes.IgnoreQueryFilters().CountAsync(n => n.CompanyId == companyId, ct);
+            if (inv.VatAmount > 0 && inv.VatOutputAccountId.HasValue && inv.VatOutputAccountId != vatOutputAccountId)
+                throw new InvalidOperationException("VAT output account must match the posted invoice.");
+            await EnsureAccountsAsync(companyId, token, revenueReversalAccountId, arControlAccountId, vatOutputAccountId);
+            await Db.AcquireTransactionLockAsync($"docno:{companyId:N}:AR-CN", token);
+            var count = await Db.ArCreditNotes.IgnoreQueryFilters().CountAsync(n => n.CompanyId == companyId, token);
             var cn = new ArCreditNote
             {
                 CompanyId = companyId, CreditNoteNo = $"CN-{DateTime.UtcNow:yyyy}-{count + 1:D5}", ArInvoiceId = invoiceId, CustomerId = inv.CustomerId, Amount = amount, Reason = reason,
@@ -422,8 +426,8 @@ namespace ApexERP.Application.Services
             };
             Db.ArCreditNotes.Add(cn);
             Audit.Record(companyId, userId, "CreditNote.Created", "AR", nameof(ArCreditNote), cn.Id, null, new { cn.CreditNoteNo, amount });
-            await Db.SaveChangesAsync(ct); return cn;
-        }
+            await Db.SaveChangesAsync(token); return cn;
+        }, ct);
 
         public async Task<ArCreditNote> ApproveCreditNoteAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default)
         {
