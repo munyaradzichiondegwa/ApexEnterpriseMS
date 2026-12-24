@@ -21,6 +21,10 @@ export default function CrmPage() {
   const [accounts, setAccounts] = useState<any[]>([]);
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [fulfillmentWarehouseId, setFulfillmentWarehouseId] = useState("");
+  const [selectedDispatchOrderId, setSelectedDispatchOrderId] = useState("");
+  const [deliveryNotes, setDeliveryNotes] = useState<any[]>([]);
+  const [deliveryQuantities, setDeliveryQuantities] = useState<Record<string, number>>({});
+  const [deliveryCancelReason, setDeliveryCancelReason] = useState("");
   const [deliveryEvidence, setDeliveryEvidence] = useState({
     recipientName: "", signedBy: "", signedAt: new Date().toISOString().slice(0, 16), evidenceReference: ""
   });
@@ -142,6 +146,70 @@ export default function CrmPage() {
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
+  async function openDeliveryNotes(orderId: string) {
+    setSelectedDispatchOrderId(orderId);
+    setDeliveryQuantities({});
+    try {
+      const response = await api.get(`/crm/sales-orders/${orderId}/delivery-notes`);
+      setDeliveryNotes(response.data);
+      setError(null);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function refreshDeliveryNotes() {
+    if (!selectedDispatchOrderId) return;
+    try {
+      const response = await api.get(`/crm/sales-orders/${selectedDispatchOrderId}/delivery-notes`);
+      setDeliveryNotes(response.data);
+      load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function createPartialDeliveryNote() {
+    const order = orders.find(x => x.id === selectedDispatchOrderId);
+    const lines = (order?.lines ?? []).filter((line: any) => Number(deliveryQuantities[line.id] ?? 0) > 0)
+      .map((line: any) => ({ salesOrderLineId: line.id, quantity: Number(deliveryQuantities[line.id]) }));
+    if (!lines.length) { setError("Enter a positive dispatch quantity for at least one sales-order line."); return; }
+    if (!deliveryEvidence.recipientName.trim() || !deliveryEvidence.signedBy.trim() ||
+        !deliveryEvidence.signedAt || !deliveryEvidence.evidenceReference.trim()) {
+      setError("Record the receiving person, signatory, sign-off time and durable signed-delivery evidence reference.");
+      return;
+    }
+    try {
+      await api.post(`/crm/sales-orders/${selectedDispatchOrderId}/delivery-notes`, {
+        dispatchDate: new Date().toISOString().slice(0, 10),
+        warehouseId: fulfillmentWarehouseId || null,
+        carrier: null, vehicleReference: null,
+        recipientName: deliveryEvidence.recipientName.trim(),
+        signedBy: deliveryEvidence.signedBy.trim(),
+        signedAt: new Date(deliveryEvidence.signedAt).toISOString(),
+        evidenceReference: deliveryEvidence.evidenceReference.trim(),
+        lines
+      });
+      setDeliveryQuantities({});
+      setError(null);
+      await refreshDeliveryNotes();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function postDeliveryNote(noteId: string) {
+    try {
+      await api.post(`/crm/delivery-notes/${noteId}/post`);
+      setError(null);
+      await refreshDeliveryNotes();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function cancelDeliveryNote(noteId: string) {
+    if (!deliveryCancelReason.trim()) { setError("Enter a reason before cancelling a draft delivery note."); return; }
+    try {
+      await api.post(`/crm/delivery-notes/${noteId}/cancel`, { reason: deliveryCancelReason.trim() });
+      setDeliveryCancelReason("");
+      setError(null);
+      await refreshDeliveryNotes();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
   return (
     <AppShell>
       <h1 className="text-2xl font-bold mb-1">CRM & Sales</h1>
@@ -227,7 +295,10 @@ export default function CrmPage() {
                   <td>{o.status}</td><td className="text-right">{Number(o.total).toFixed(2)}</td>
                   <td className="space-x-2">
                     {o.status === "Draft" && <button className="btn-secondary text-xs" onClick={() => confirmOrder(o.id)}>Confirm</button>}
-                    {(o.status === "Confirmed" || o.status === "Invoiced") && <button className="btn-secondary text-xs" onClick={() => fulfillOrder(o.id)}>Fulfil stock</button>}
+                    {(o.status === "Confirmed" || o.status === "Invoiced") && <>
+                      <button className="btn-secondary text-xs" onClick={() => openDeliveryNotes(o.id)}>Delivery notes</button>
+                      <button className="btn-secondary text-xs" onClick={() => fulfillOrder(o.id)}>Dispatch all remaining</button>
+                    </>}
                     {(o.status === "Draft" || o.status === "Confirmed") && <button className="btn-secondary text-xs" onClick={() => cancelOrder(o.id)}>Cancel order</button>}
                     {(o.status === "Confirmed" || o.status === "Fulfilled") && !o.arInvoiceId && <button className="btn-primary text-xs" onClick={() => invoiceOrder(o.id)}>Create AR invoice</button>}
                     {o.arInvoiceId && <span className="text-xs text-green-700">Invoice linked</span>}
@@ -237,6 +308,48 @@ export default function CrmPage() {
               ))}</tbody>
             </table>
             {!orders.length && <p className="text-sm text-slate-500 py-4">No sales orders have been created.</p>}
+            {selectedDispatchOrderId && (() => {
+              const selectedOrder = orders.find(x => x.id === selectedDispatchOrderId);
+              if (!selectedOrder) return null;
+              return <section className="mt-6 border rounded-lg p-4 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="font-semibold">Delivery notes — {selectedOrder.orderNo}</h3>
+                  <button type="button" className="btn-secondary text-xs" onClick={() => setSelectedDispatchOrderId("")}>Close</button>
+                </div>
+                <div className="space-y-2">
+                  <p className="text-sm font-medium">Dispatch quantities by sales-order line</p>
+                  {(selectedOrder.lines ?? []).map((line: any) => (
+                    <div key={line.id} className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+                      <span className="text-sm">{items.find(x => x.id === line.inventoryItemId)?.sku ?? line.inventoryItemId} · ordered {Number(line.quantity).toFixed(3)}</span>
+                      <span className="text-xs text-slate-500">Line {line.id.slice(0, 8)}</span>
+                      <input className="input" type="number" min="0" max={line.quantity} step="0.000001"
+                        aria-label={"Dispatch quantity for line " + line.id}
+                        value={deliveryQuantities[line.id] ?? 0}
+                        onChange={e => setDeliveryQuantities({ ...deliveryQuantities, [line.id]: Number(e.target.value) })} />
+                    </div>
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  <input className="input" value={deliveryEvidence.recipientName} onChange={e=>setDeliveryEvidence({...deliveryEvidence,recipientName:e.target.value})} placeholder="Receiving person" aria-label="Delivery recipient" />
+                  <input className="input" value={deliveryEvidence.signedBy} onChange={e=>setDeliveryEvidence({...deliveryEvidence,signedBy:e.target.value})} placeholder="Person who signed" aria-label="Delivery signatory" />
+                  <input className="input" type="datetime-local" value={deliveryEvidence.signedAt} onChange={e=>setDeliveryEvidence({...deliveryEvidence,signedAt:e.target.value})} aria-label="Delivery signed at" />
+                  <input className="input" value={deliveryEvidence.evidenceReference} onChange={e=>setDeliveryEvidence({...deliveryEvidence,evidenceReference:e.target.value})} placeholder="Evidence record URI / reference" aria-label="Signed delivery evidence reference" />
+                </div>
+                <button type="button" className="btn-primary" onClick={createPartialDeliveryNote}>Create partial delivery note</button>
+                <div className="border-t pt-3 space-y-2">
+                  <p className="text-sm font-medium">Existing delivery notes</p>
+                  {deliveryNotes.map((note: any) => <div key={note.id} className="flex flex-wrap items-center justify-between gap-2 border rounded p-2">
+                    <div className="text-sm"><span className="font-mono">{note.noteNumber}</span> · {note.status} · {new Date(note.dispatchDate).toLocaleDateString()} · {note.lines?.length ?? 0} lines</div>
+                    <div className="flex gap-2">
+                      {note.status === "Draft" && <button type="button" className="btn-primary text-xs" onClick={() => postDeliveryNote(note.id)}>Post dispatch</button>}
+                      {note.status === "Draft" && <button type="button" className="btn-secondary text-xs" onClick={() => cancelDeliveryNote(note.id)}>Cancel draft</button>}
+                    </div>
+                  </div>)}
+                  {!deliveryNotes.length && <p className="text-xs text-slate-500">No delivery notes have been created for this order.</p>}
+                  {deliveryNotes.some((note: any) => note.status === "Draft") && <input className="input max-w-md" value={deliveryCancelReason} onChange={e=>setDeliveryCancelReason(e.target.value)} placeholder="Reason for cancelling a draft delivery note" aria-label="Delivery note cancellation reason" />}
+                </div>
+              </section>;
+            })()}
             <div className="mt-5 border-t pt-4 max-w-md">
               <label className="label">Cancellation reason (required for Draft / Confirmed orders)</label>
               <input className="input" value={cancellationReason} onChange={e => setCancellationReason(e.target.value)} placeholder="Record why the customer order is being cancelled" />
