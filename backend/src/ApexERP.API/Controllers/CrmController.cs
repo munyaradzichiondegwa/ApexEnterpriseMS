@@ -15,6 +15,10 @@ namespace ApexERP.API.Controllers
     public record CreateSalesOrderRequest(Guid CustomerId, DateTime OrderDate, List<SalesOrderLineRequest> Lines);
     public record ConvertToInvoiceRequest(Guid IncomeAccountId, Guid VatControlAccountId);
     public record FulfillSalesOrderRequest(Guid? WarehouseId, DateTime FulfillmentDate);
+    public record DeliveryNoteLineRequest(Guid SalesOrderLineId, decimal Quantity);
+    public record CreateDeliveryNoteRequest(DateTime DispatchDate, Guid? WarehouseId, string? Carrier,
+        string? VehicleReference, string RecipientName, string SignedBy, DateTime SignedAt,
+        string EvidenceReference, List<DeliveryNoteLineRequest> Lines);
     public record CancelSalesOrderRequest(string Reason);
     public record SalesQuoteLineRequest(Guid InventoryItemId, decimal Quantity, decimal UnitPrice);
     public record CreateSalesQuoteRequest(Guid CustomerId, DateTime QuoteDate, DateTime ValidUntil,
@@ -479,6 +483,152 @@ namespace ApexERP.API.Controllers
                     return current;
                 });
                 return order == null ? NotFound() : Ok(order);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpGet("sales-orders/{id}/delivery-notes")]
+        public async Task<IActionResult> GetDeliveryNotes(Guid id)
+        {
+            if (!await _db.SalesOrders.AnyAsync(x => x.Id == id && x.CompanyId == CompanyId))
+                return NotFound();
+            return Ok(await _db.DeliveryNotes.Include(x => x.Lines)
+                .Where(x => x.CompanyId == CompanyId && x.SalesOrderId == id)
+                .OrderByDescending(x => x.DispatchDate).ToListAsync());
+        }
+
+        [HttpPost("sales-orders/{id}/delivery-notes")]
+        public async Task<IActionResult> CreateDeliveryNote(Guid id, CreateDeliveryNoteRequest req,
+            CancellationToken ct)
+        {
+            try
+            {
+                var note = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"sales-order-state:{CompanyId:N}:{id:N}", token);
+                    var order = await _db.SalesOrders.Include(x => x.Lines)
+                        .FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, token);
+                    if (order == null) return null;
+                    if (order.Status is not (SalesOrderStatus.Confirmed or SalesOrderStatus.Invoiced))
+                        throw new InvalidOperationException("Delivery notes require a confirmed or invoiced sales order.");
+                    if (req.DispatchDate == default || req.DispatchDate.Date < order.OrderDate.Date ||
+                        req.Lines == null || req.Lines.Count == 0)
+                        throw new InvalidOperationException("A valid dispatch date and at least one dispatch line are required.");
+                    if (req.WarehouseId.HasValue && !await _db.Warehouses.AnyAsync(x =>
+                        x.Id == req.WarehouseId.Value && x.CompanyId == CompanyId && x.IsActive, token))
+                        throw new InvalidOperationException("The selected dispatch warehouse must be active in this company.");
+                    var orderLines = order.Lines.ToDictionary(x => x.Id);
+                    if (req.Lines.Any(x => x.SalesOrderLineId == Guid.Empty || x.Quantity <= 0m ||
+                        !orderLines.ContainsKey(x.SalesOrderLineId)) ||
+                        req.Lines.Select(x => x.SalesOrderLineId).Distinct().Count() != req.Lines.Count)
+                        throw new InvalidOperationException("Each delivery-note line must identify one distinct sales-order line and a positive quantity.");
+                    var note = new DeliveryNote
+                    {
+                        CompanyId = CompanyId, SalesOrderId = order.Id,
+                        NoteNumber = $"DN-{order.OrderNo}-{DateTime.UtcNow:yyyyMMdd}-{Guid.NewGuid():N}"[..Math.Min(40, $"DN-{order.OrderNo}-{DateTime.UtcNow:yyyyMMdd}-{Guid.NewGuid():N}".Length)],
+                        DispatchDate = req.DispatchDate.Date, WarehouseId = req.WarehouseId,
+                        Carrier = string.IsNullOrWhiteSpace(req.Carrier) ? null : req.Carrier.Trim(),
+                        VehicleReference = string.IsNullOrWhiteSpace(req.VehicleReference) ? null : req.VehicleReference.Trim(),
+                        RecipientName = req.RecipientName?.Trim() ?? string.Empty,
+                        SignedBy = req.SignedBy?.Trim(), SignedAt = req.SignedAt,
+                        EvidenceReference = req.EvidenceReference?.Trim()
+                    };
+                    foreach (var line in req.Lines)
+                    {
+                        var orderLine = orderLines[line.SalesOrderLineId];
+                        note.Lines.Add(new DeliveryNoteLine
+                        {
+                            CompanyId = CompanyId, SalesOrderLineId = orderLine.Id,
+                            InventoryItemId = orderLine.InventoryItemId, Quantity = line.Quantity
+                        });
+                    }
+                    _db.DeliveryNotes.Add(note);
+                    await _db.SaveChangesAsync(token);
+                    _audit.Record(CompanyId, UserId, "CRM.DeliveryNoteCreated", "CRM",
+                        nameof(DeliveryNote), note.Id, null, new { note.NoteNumber, note.SalesOrderId, lineCount = note.Lines.Count });
+                    await _db.SaveChangesAsync(token);
+                    return note;
+                }, ct);
+                return note == null ? NotFound() : Ok(note);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("delivery-notes/{id}/post")]
+        public async Task<IActionResult> PostDeliveryNote(Guid id, CancellationToken ct)
+        {
+            if (_inventory == null)
+                return StatusCode(503, new { error = "Inventory dispatch posting is not configured." });
+            try
+            {
+                var note = await _db.InTransactionAsync(async token =>
+                {
+                    var initial = await _db.DeliveryNotes.FirstOrDefaultAsync(x =>
+                        x.Id == id && x.CompanyId == CompanyId, token);
+                    if (initial == null) return null;
+                    await _db.AcquireTransactionLockAsync($"sales-order-state:{CompanyId:N}:{initial.SalesOrderId:N}", token);
+                    await _db.AcquireTransactionLockAsync($"delivery-note:{CompanyId:N}:{id:N}", token);
+                    var current = await _db.DeliveryNotes.Include(x => x.Lines)
+                        .FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, token);
+                    if (current == null) return null;
+                    if (current.Status == "Posted") return current;
+                    if (current.Status != "Draft")
+                        throw new InvalidOperationException("Only a draft delivery note can be posted.");
+                    if (string.IsNullOrWhiteSpace(current.RecipientName) ||
+                        string.IsNullOrWhiteSpace(current.SignedBy) || !current.SignedAt.HasValue ||
+                        current.SignedAt.Value > DateTime.UtcNow.AddMinutes(5) ||
+                        string.IsNullOrWhiteSpace(current.EvidenceReference))
+                        throw new InvalidOperationException("Posting requires recipient, signatory, valid sign-off time and a durable signed-delivery evidence reference.");
+                    var order = await _db.SalesOrders.Include(x => x.Lines)
+                        .FirstOrDefaultAsync(x => x.Id == current.SalesOrderId && x.CompanyId == CompanyId, token)
+                        ?? throw new InvalidOperationException("The source sales order no longer exists in this company.");
+                    if (order.Status is not (SalesOrderStatus.Confirmed or SalesOrderStatus.Invoiced))
+                        throw new InvalidOperationException("The source sales order is not open for dispatch.");
+                    foreach (var line in current.Lines.OrderBy(x => x.SalesOrderLineId))
+                    {
+                        var orderLine = order.Lines.SingleOrDefault(x => x.Id == line.SalesOrderLineId &&
+                            x.InventoryItemId == line.InventoryItemId)
+                            ?? throw new InvalidOperationException("A delivery-note line no longer matches its source sales-order line.");
+                        var priorLineIds = await _db.DeliveryNoteLines.Where(x =>
+                            x.CompanyId == CompanyId && x.SalesOrderLineId == orderLine.Id &&
+                            x.DeliveryNoteId != current.Id).Select(x => x.Id).ToListAsync(token);
+                        var alreadyDispatched = priorLineIds.Count == 0 ? 0m :
+                            await _db.InventoryMovements.Where(x => x.CompanyId == CompanyId &&
+                                x.MovementType == MovementType.Sale && priorLineIds.Contains(x.DeliveryNoteLineId!.Value))
+                                .SumAsync(x => (decimal?)(-x.Quantity), token) ?? 0m;
+                        if (alreadyDispatched + line.Quantity > orderLine.Quantity)
+                            throw new InvalidOperationException($"Delivery quantity exceeds the remaining quantity for sales-order line {orderLine.Id}.");
+                        var movement = await _inventory.IssueAsync(CompanyId, line.InventoryItemId,
+                            current.WarehouseId, line.Quantity, current.DispatchDate, MovementType.Sale,
+                            $"DN-{current.Id:N}-{line.Id:N}", null, token, salesOrderId: order.Id,
+                            deliveryNoteId: current.Id, deliveryNoteLineId: line.Id);
+                        line.InventoryMovementId = movement.Id;
+                    }
+                    current.Status = "Posted";
+                    current.PostedBy = UserId;
+                    current.PostedAt = DateTime.UtcNow;
+                    var allDispatched = true;
+                    foreach (var orderLine in order.Lines)
+                    {
+                        var noteLineIds = await _db.DeliveryNoteLines.Where(x =>
+                            x.CompanyId == CompanyId && x.SalesOrderLineId == orderLine.Id)
+                            .Select(x => x.Id).ToListAsync(token);
+                        var dispatched = noteLineIds.Count == 0 ? 0m :
+                            await _db.InventoryMovements.Where(x => x.CompanyId == CompanyId &&
+                                x.MovementType == MovementType.Sale && noteLineIds.Contains(x.DeliveryNoteLineId!.Value))
+                                .SumAsync(x => (decimal?)(-x.Quantity), token) ?? 0m;
+                        if (dispatched < orderLine.Quantity) allDispatched = false;
+                    }
+                    if (allDispatched) order.Status = SalesOrderStatus.Fulfilled;
+                    _audit.Record(CompanyId, UserId, "CRM.DeliveryNotePosted", "CRM",
+                        nameof(DeliveryNote), current.Id, new { status = "Draft" },
+                        new { status = current.Status, current.SalesOrderId, current.DispatchDate,
+                            current.WarehouseId, current.RecipientName, current.SignedBy,
+                            current.SignedAt, current.EvidenceReference, orderStatus = order.Status });
+                    await _db.SaveChangesAsync(token);
+                    return current;
+                }, ct);
+                return note == null ? NotFound() : Ok(note);
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
