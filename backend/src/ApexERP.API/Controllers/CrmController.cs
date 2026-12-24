@@ -23,7 +23,7 @@ namespace ApexERP.API.Controllers
         string EvidenceReference, List<DeliveryNoteLineRequest> Lines);
     public record CancelSalesOrderRequest(string Reason);
     public record CancelDeliveryNoteRequest(string Reason);
-    public record DeliveryNoteTraceSelection(Guid DeliveryNoteLineId, Guid TraceBalanceId);
+    public record DeliveryNoteTraceSelection(Guid DeliveryNoteLineId, Guid TraceBalanceId, decimal Quantity);
     public record PostDeliveryNoteRequest(List<DeliveryNoteTraceSelection>? TraceSelections = null);
     public record SalesQuoteLineRequest(Guid InventoryItemId, decimal Quantity, decimal UnitPrice);
     public record CreateSalesQuoteRequest(Guid CustomerId, DateTime QuoteDate, DateTime ValidUntil,
@@ -641,11 +641,12 @@ namespace ApexERP.API.Controllers
                     foreach (var itemId in current.Lines.Select(x => x.InventoryItemId).Distinct().OrderBy(x => x))
                         await _db.AcquireTransactionLockAsync($"inventory:item:{CompanyId:N}:{itemId:N}", token);
                     var traceSelections = request?.TraceSelections ?? new List<DeliveryNoteTraceSelection>();
-                    if (traceSelections.Any(x => x.DeliveryNoteLineId == Guid.Empty || x.TraceBalanceId == Guid.Empty) ||
-                        traceSelections.Select(x => x.DeliveryNoteLineId).Distinct().Count() != traceSelections.Count ||
+                    if (traceSelections.Any(x => x.DeliveryNoteLineId == Guid.Empty || x.TraceBalanceId == Guid.Empty || x.Quantity <= 0m) ||
+                        traceSelections.GroupBy(x => new { x.DeliveryNoteLineId, x.TraceBalanceId }).Any(g => g.Count() > 1) ||
                         traceSelections.Any(x => current.Lines.All(line => line.Id != x.DeliveryNoteLineId)))
-                        throw new InvalidOperationException("Trace allocations must identify distinct lines on this delivery note and valid trace balances.");
-                    var traceByLine = traceSelections.ToDictionary(x => x.DeliveryNoteLineId, x => x.TraceBalanceId);
+                        throw new InvalidOperationException("Trace allocations must identify valid delivery-note lines and distinct positive-quantity trace balances.");
+                    var traceByLine = traceSelections.GroupBy(x => x.DeliveryNoteLineId)
+                        .ToDictionary(g => g.Key, g => g.ToList());
                     foreach (var line in current.Lines.OrderBy(x => x.SalesOrderLineId))
                     {
                         var orderLine = order.Lines.SingleOrDefault(x => x.Id == line.SalesOrderLineId &&
@@ -663,25 +664,39 @@ namespace ApexERP.API.Controllers
                         var item = await _db.InventoryItems.FirstAsync(x =>
                             x.Id == line.InventoryItemId && x.CompanyId == CompanyId, token);
                         var requiresTrace = item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking;
-                        var selectedTraceId = traceByLine.GetValueOrDefault(line.Id);
-                        if (requiresTrace && selectedTraceId == Guid.Empty)
-                            throw new InvalidOperationException($"Select an exact non-quarantined lot/serial balance for tracked item {item.Sku} before posting this delivery line.");
-                        var selectedTrace = selectedTraceId == Guid.Empty ? null :
-                            await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
-                                x.Id == selectedTraceId && x.CompanyId == CompanyId &&
-                                x.InventoryItemId == line.InventoryItemId && x.WarehouseId == current.WarehouseId &&
-                                x.QuantityOnHand >= line.Quantity && !x.IsQuarantined &&
-                                (!x.ExpiryDate.HasValue || x.ExpiryDate.Value.Date >= current.DispatchDate.Date), token);
-                        if (selectedTraceId != Guid.Empty && selectedTrace == null)
-                            throw new InvalidOperationException($"The selected lot/serial balance for {item.Sku} is unavailable, quarantined, expired, or insufficient.");
-                        var traceReference = selectedTraceId == Guid.Empty ? "" : $"|TRACE:{selectedTraceId:N}";
-                        var movement = await _inventory.IssueAsync(CompanyId, line.InventoryItemId,
-                            current.WarehouseId, line.Quantity, current.DispatchDate, MovementType.Sale,
-                            $"DN-{current.Id:N}-{line.Id:N}{traceReference}", null, token, salesOrderId: order.Id,
-                            lotNumber: selectedTrace?.LotNumber, serialNumber: selectedTrace?.SerialNumber,
-                            traceBalanceId: selectedTraceId == Guid.Empty ? null : selectedTraceId,
-                            deliveryNoteId: current.Id, deliveryNoteLineId: line.Id);
-                        line.InventoryMovementId = movement.Id;
+                        var lineAllocations = traceByLine.GetValueOrDefault(line.Id) ?? new List<DeliveryNoteTraceSelection>();
+                        if (!requiresTrace && lineAllocations.Count > 0)
+                            throw new InvalidOperationException($"Untracked item {item.Sku} cannot receive trace allocations.");
+                        if (requiresTrace && (lineAllocations.Count == 0 ||
+                            Math.Abs(lineAllocations.Sum(x => x.Quantity) - line.Quantity) > 0.000001m))
+                            throw new InvalidOperationException($"Trace allocations for {item.Sku} must total exactly the delivery-note line quantity.");
+                        if (item.RequiresSerialTracking && lineAllocations.Any(x => x.Quantity != 1m))
+                            throw new InvalidOperationException($"Serial-tracked item {item.Sku} must be allocated one unit per serial number.");
+                        var issueAllocations = requiresTrace ? lineAllocations : new List<DeliveryNoteTraceSelection>
+                        {
+                            new(line.Id, Guid.Empty, line.Quantity)
+                        };
+                        foreach (var allocation in issueAllocations)
+                        {
+                            var selectedTraceId = allocation.TraceBalanceId;
+                            var selectedTrace = selectedTraceId == Guid.Empty ? null :
+                                await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
+                                    x.Id == selectedTraceId && x.CompanyId == CompanyId &&
+                                    x.InventoryItemId == line.InventoryItemId && x.WarehouseId == current.WarehouseId &&
+                                    x.QuantityOnHand >= allocation.Quantity && !x.IsQuarantined &&
+                                    (!x.ExpiryDate.HasValue || x.ExpiryDate.Value.Date >= current.DispatchDate.Date) &&
+                                    (!item.RequiresExpiryTracking || x.ExpiryDate.HasValue), token);
+                            if (requiresTrace && selectedTrace == null)
+                                throw new InvalidOperationException($"The selected lot/serial balance for {item.Sku} is unavailable, quarantined, expired, or insufficient.");
+                            var traceReference = selectedTraceId == Guid.Empty ? "" : $"|TRACE:{selectedTraceId:N}";
+                            var movement = await _inventory.IssueAsync(CompanyId, line.InventoryItemId,
+                                current.WarehouseId, allocation.Quantity, current.DispatchDate, MovementType.Sale,
+                                $"DN-{current.Id:N}-{line.Id:N}{traceReference}", null, token, salesOrderId: order.Id,
+                                lotNumber: selectedTrace?.LotNumber, serialNumber: selectedTrace?.SerialNumber,
+                                traceBalanceId: selectedTraceId == Guid.Empty ? null : selectedTraceId,
+                                deliveryNoteId: current.Id, deliveryNoteLineId: line.Id);
+                            line.InventoryMovementId ??= movement.Id;
+                        }
                     }
                     // Persist every source movement link before the database posting trigger
                     // validates the header's transition to Posted.
@@ -707,7 +722,7 @@ namespace ApexERP.API.Controllers
                         new { status = current.Status, current.SalesOrderId, current.DispatchDate,
                             current.WarehouseId, current.RecipientName, current.SignedBy,
                             current.SignedAt, current.EvidenceReference, orderStatus = order.Status,
-                            traceSelections = traceSelections.Select(x => new { x.DeliveryNoteLineId, x.TraceBalanceId }) });
+                            traceSelections = traceSelections.Select(x => new { x.DeliveryNoteLineId, x.TraceBalanceId, x.Quantity }) });
                     await _db.SaveChangesAsync(token);
                     return current;
                 }, ct);
