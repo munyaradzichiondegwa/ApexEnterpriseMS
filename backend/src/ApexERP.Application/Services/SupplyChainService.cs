@@ -7,7 +7,7 @@ namespace ApexERP.Application.Services
 {
     public record PoLineRequest(Guid InventoryItemId, decimal Quantity, decimal UnitCost);
     public record GrnLineRequest(Guid PurchaseOrderLineId, Guid InventoryItemId, decimal QuantityReceived, decimal UnitCost, string? LotNumber = null, string? SerialNumber = null, DateTime? ExpiryDate = null);
-    public record SupplierReturnLineRequest(Guid GoodsReceiptLineId, decimal Quantity);
+    public record SupplierReturnLineRequest(Guid GoodsReceiptLineId, decimal Quantity, Guid? ApInvoiceLineId = null);
 
     /// <summary>PRD Module 11 (Supply Chain & Procurement): PO creation and approval, goods receipt
     /// (which increases inventory via InventoryService and posts a GRN accrual to the GL), feeding
@@ -358,15 +358,32 @@ namespace ApexERP.Application.Services
                         .SelectMany(x => x.Lines)
                         .Where(x => allReceiptLines.Any(r => r.Id == x.GoodsReceiptLineId &&
                             r.PurchaseOrderLineId == poLine.Id)).Sum(x => x.Quantity);
-                    var availableUnbilled = poLine.QuantityReceived - invoiced - draftReturnsForPoLine - pendingReturnByPoLine.GetValueOrDefault(poLine.Id);
-                    if (request.Quantity > availableUnbilled)
-                        throw new InvalidOperationException("The return quantity exceeds the unbilled, net-received quantity remaining on the purchase-order line.");
+                    if (request.ApInvoiceLineId.HasValue)
+                    {
+                        var sourceInvoiceLine = invoices.SelectMany(x => x.Lines)
+                            .SingleOrDefault(x => x.Id == request.ApInvoiceLineId.Value)
+                            ?? throw new InvalidOperationException("An invoiced supplier return must identify a posted AP invoice line belonging to this purchase order.");
+                        if (sourceInvoiceLine.PurchaseOrderLineId != poLine.Id ||
+                            sourceInvoiceLine.InventoryItemId != receiptLine.InventoryItemId)
+                            throw new InvalidOperationException("The AP invoice line must belong to the same purchase-order line and inventory item as the returned receipt line.");
+                        var alreadyReturned = returnHeaders.SelectMany(x => x.Lines)
+                            .Where(x => x.ApInvoiceLineId == sourceInvoiceLine.Id).Sum(x => x.Quantity);
+                        var pendingForInvoiceLine = header.Lines.Where(x => x.ApInvoiceLineId == sourceInvoiceLine.Id).Sum(x => x.Quantity);
+                        if (request.Quantity + alreadyReturned + pendingForInvoiceLine > sourceInvoiceLine.Quantity + 0.000001m)
+                            throw new InvalidOperationException("The return exceeds the unreturned quantity on its exact AP invoice line.");
+                    }
+                    else
+                    {
+                        var availableUnbilled = poLine.QuantityReceived - invoiced - draftReturnsForPoLine - pendingReturnByPoLine.GetValueOrDefault(poLine.Id);
+                        if (request.Quantity > availableUnbilled)
+                            throw new InvalidOperationException("A return of invoiced goods must identify the exact posted AP invoice line; otherwise only unbilled received quantities may be returned.");
+                    }
                     pendingReturnByPoLine[poLine.Id] = pendingReturnByPoLine.GetValueOrDefault(poLine.Id) + request.Quantity;
                     header.Lines.Add(new SupplierReturnLine
                     {
                         CompanyId = companyId, GoodsReceiptLineId = receiptLine.Id,
                         InventoryItemId = receiptLine.InventoryItemId, Quantity = request.Quantity,
-                        UnitCost = receiptLine.UnitCost
+                        UnitCost = receiptLine.UnitCost, ApInvoiceLineId = request.ApInvoiceLineId
                     });
                 }
 
@@ -420,12 +437,26 @@ namespace ApexERP.Application.Services
                     var poLine = po.Lines.FirstOrDefault(x => x.Id == group.Key)
                         ?? throw new InvalidOperationException("The source purchase-order line no longer exists.");
                     var invoiced = GetInvoicedQuantityForPurchaseOrderLine(invoices, po.Lines, poLine);
-                    var otherDraftQuantity = otherReturns.Where(x => x.Status == "Draft")
+                    var unbilledReturnQuantity = group.Where(x => !x.ApInvoiceLineId.HasValue).Sum(x => x.Quantity);
+                    var priorDraftUnbilled = otherReturns.Where(x => x.Status == "Draft")
                         .SelectMany(x => x.Lines)
-                        .Where(x => allReceiptLines.Any(r => r.Id == x.GoodsReceiptLineId &&
-                            r.PurchaseOrderLineId == poLine.Id)).Sum(x => x.Quantity);
-                    if (group.Sum(x => x.Quantity) > poLine.QuantityReceived - invoiced - otherDraftQuantity)
-                        throw new InvalidOperationException("The combined return quantity exceeds the remaining unbilled quantity on the purchase-order line.");
+                        .Where(x => !x.ApInvoiceLineId.HasValue && allReceiptLines.Any(r =>
+                            r.Id == x.GoodsReceiptLineId && r.PurchaseOrderLineId == poLine.Id)).Sum(x => x.Quantity);
+                    var priorPostedCredited = otherReturns.Where(x => x.Status == "Posted")
+                        .SelectMany(x => x.Lines)
+                        .Where(x => x.ApInvoiceLineId.HasValue && allReceiptLines.Any(r =>
+                            r.Id == x.GoodsReceiptLineId && r.PurchaseOrderLineId == poLine.Id)).Sum(x => x.Quantity);
+                    if (unbilledReturnQuantity > poLine.QuantityReceived - invoiced + priorPostedCredited - priorDraftUnbilled)
+                        throw new InvalidOperationException("The combined unbilled return quantity exceeds the remaining unbilled quantity on the purchase-order line.");
+                    foreach (var invoiceGroup in group.Where(x => x.ApInvoiceLineId.HasValue).GroupBy(x => x.ApInvoiceLineId))
+                    {
+                        var invoiceLine = invoices.SelectMany(x => x.Lines).SingleOrDefault(x => x.Id == invoiceGroup.Key!.Value)
+                            ?? throw new InvalidOperationException("The linked AP invoice line is no longer posted and available for return credit.");
+                        var previouslyReturned = otherReturns.SelectMany(x => x.Lines)
+                            .Where(x => x.ApInvoiceLineId == invoiceLine.Id).Sum(x => x.Quantity);
+                        if (invoiceGroup.Sum(x => x.Quantity) + previouslyReturned > invoiceLine.Quantity + 0.000001m)
+                            throw new InvalidOperationException("The combined return exceeds the remaining quantity on its exact AP invoice line.");
+                    }
                 }
 
                 foreach (var line in header.Lines)
@@ -442,12 +473,32 @@ namespace ApexERP.Application.Services
                     if (line.Quantity > receiptLine.QuantityReceived - priorReceiptReturns)
                         throw new InvalidOperationException("The supplier return exceeds the remaining quantity on its goods-receipt line.");
                     var invoiced = GetInvoicedQuantityForPurchaseOrderLine(invoices, po.Lines, poLine);
-                    var otherDraftReturnsForPoLine = otherReturns.Where(x => x.Status == "Draft")
-                        .SelectMany(x => x.Lines)
-                        .Where(x => allReceiptLines.Any(r => r.Id == x.GoodsReceiptLineId &&
-                            r.PurchaseOrderLineId == poLine.Id)).Sum(x => x.Quantity);
-                    if (line.Quantity > poLine.QuantityReceived - invoiced - otherDraftReturnsForPoLine)
-                        throw new InvalidOperationException("The return quantity is no longer available after AP invoice and concurrent return matching.");
+                    if (line.ApInvoiceLineId.HasValue)
+                    {
+                        var sourceInvoiceLine = invoices.SelectMany(x => x.Lines)
+                            .SingleOrDefault(x => x.Id == line.ApInvoiceLineId.Value)
+                            ?? throw new InvalidOperationException("The linked AP invoice line is no longer posted and available for return credit.");
+                        if (sourceInvoiceLine.PurchaseOrderLineId != poLine.Id ||
+                            sourceInvoiceLine.InventoryItemId != line.InventoryItemId)
+                            throw new InvalidOperationException("The linked AP invoice line no longer matches the returned purchase-order line and item.");
+                        var priorCreditedQuantity = otherReturns.SelectMany(x => x.Lines)
+                            .Where(x => x.ApInvoiceLineId == sourceInvoiceLine.Id).Sum(x => x.Quantity);
+                        if (line.Quantity + priorCreditedQuantity > sourceInvoiceLine.Quantity + 0.000001m)
+                            throw new InvalidOperationException("The return exceeds the remaining quantity on its exact AP invoice line.");
+                    }
+                    else
+                    {
+                        var otherDraftReturnsForPoLine = otherReturns.Where(x => x.Status == "Draft")
+                            .SelectMany(x => x.Lines)
+                            .Where(x => !x.ApInvoiceLineId.HasValue && allReceiptLines.Any(r =>
+                                r.Id == x.GoodsReceiptLineId && r.PurchaseOrderLineId == poLine.Id)).Sum(x => x.Quantity);
+                        var postedCreditedQuantity = otherReturns.Where(x => x.Status == "Posted")
+                            .SelectMany(x => x.Lines)
+                            .Where(x => x.ApInvoiceLineId.HasValue && allReceiptLines.Any(r =>
+                                r.Id == x.GoodsReceiptLineId && r.PurchaseOrderLineId == poLine.Id)).Sum(x => x.Quantity);
+                        if (line.Quantity > poLine.QuantityReceived - invoiced + postedCreditedQuantity - otherDraftReturnsForPoLine)
+                            throw new InvalidOperationException("The return quantity is no longer available after AP invoice and concurrent return matching.");
+                    }
 
                     var item = await _db.InventoryItems.FirstOrDefaultAsync(x =>
                         x.Id == line.InventoryItemId && x.CompanyId == companyId && x.IsActive, token)
