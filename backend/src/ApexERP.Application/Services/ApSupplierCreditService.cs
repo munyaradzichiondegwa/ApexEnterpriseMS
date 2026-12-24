@@ -455,6 +455,9 @@ namespace ApexERP.Application.Services
                 var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == application.ApInvoiceId, token)
                     ?? throw new InvalidOperationException("The target AP invoice no longer exists.");
+                // Refresh tracked balances after acquiring both settlement locks.
+                await _db.Entry(note).ReloadAsync(token);
+                await _db.Entry(invoice).ReloadAsync(token);
                 var noteJournalPosted = note.JournalEntryId.HasValue && await _db.JournalEntries.AnyAsync(x =>
                     x.CompanyId == companyId && x.Id == note.JournalEntryId.Value && x.Status == JournalStatus.Posted, token);
                 if (noteJournalPosted && await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
@@ -496,6 +499,8 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Supplier credit note not found.");
                 if (note.Status != ApSupplierCreditNoteStatus.Posted || !note.JournalEntryId.HasValue)
                     throw new InvalidOperationException("Only a posted supplier credit note can be reversed.");
+                if (reversalDate.Date < note.CreditNoteDate.Date)
+                    throw new InvalidOperationException("A credit note reversal cannot precede its posting date.");
                 var activeApplications = await _db.ApSupplierCreditApplications.Where(x =>
                     x.CompanyId == companyId && x.ApSupplierCreditNoteId == note.Id && !x.ReversedAtUtc.HasValue)
                     .SumAsync(x => (decimal?)x.AppliedAmount, token) ?? 0m;
