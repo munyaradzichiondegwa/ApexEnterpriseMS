@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.Application.Services;
 
-public sealed record CustomerReturnLineInput(Guid DeliveryNoteLineId, decimal QuantityReturned, Guid? ArInvoiceLineId = null, Guid? InventoryLotBalanceId = null);
+public sealed record CustomerReturnLineInput(Guid DeliveryNoteLineId, decimal QuantityReturned, Guid? ArInvoiceLineId = null, Guid? InventoryLotBalanceId = null, Guid? SourceInventoryMovementId = null);
 public sealed record CustomerReturnInspectionInput(Guid LineId, decimal QuantityAccepted, decimal QuantityRejected, string Disposition, string? Notes = null);
 
 /// <summary>
@@ -33,7 +33,7 @@ public sealed class CustomerReturnService
             returnDate.Date > DateTime.UtcNow.Date || lines == null || lines.Count == 0)
             throw new InvalidOperationException("A posted delivery, return date, reason and at least one return line are required.");
         if (lines.Any(x => x.DeliveryNoteLineId == Guid.Empty || x.QuantityReturned <= 0m) ||
-            lines.GroupBy(x => new { x.DeliveryNoteLineId, x.InventoryLotBalanceId }).Any(g => g.Count() > 1))
+            lines.GroupBy(x => new { x.DeliveryNoteLineId, x.InventoryLotBalanceId, x.SourceInventoryMovementId }).Any(g => g.Count() > 1))
             throw new InvalidOperationException("Return lines must have unique delivery-line and traceability references with positive quantities.");
         var normalizedReturnDate = DateTime.SpecifyKind(returnDate.Date, DateTimeKind.Utc);
 
@@ -90,7 +90,7 @@ public sealed class CustomerReturnService
                 var issued = await _db.InventoryMovements.Where(x =>
                     x.CompanyId == companyId && x.MovementType == MovementType.Sale &&
                     x.DeliveryNoteLineId == deliveryLine.Id && x.Quantity < 0m)
-                    .Select(x => new { Quantity = -x.Quantity, Value = -x.Quantity * x.UnitCost, x.Reference, x.WarehouseId })
+                    .Select(x => new { x.Id, Quantity = -x.Quantity, Value = -x.Quantity * x.UnitCost, x.UnitCost, x.Reference, x.WarehouseId, x.CostCentreId, x.ProjectId, x.FundCentreId, x.GrantId })
                     .ToListAsync(token);
                 var issuedQuantity = issued.Sum(x => x.Quantity);
                 if (issuedQuantity <= 0m)
@@ -107,35 +107,43 @@ public sealed class CustomerReturnService
                 var item = await _db.InventoryItems.FirstAsync(x =>
                     x.Id == deliveryLine.InventoryItemId && x.CompanyId == companyId, token);
                 var selectedIssues = issued;
-                var issueWarehouses = issued.Select(x => x.WarehouseId).Distinct().ToList();
-                if (issueWarehouses.Count > 1 || (note.WarehouseId.HasValue && issueWarehouses.Any(x => x != note.WarehouseId)))
-                    throw new InvalidOperationException("The original delivery line has inconsistent warehouse issue evidence; reconcile the dispatch before accepting a return.");
-                Guid? sourceWarehouseId = note.WarehouseId ?? issueWarehouses.SingleOrDefault();
+                if (input.SourceInventoryMovementId.HasValue)
+                    selectedIssues = issued.Where(x => x.Id == input.SourceInventoryMovementId.Value).ToList();
+                else if (input.InventoryLotBalanceId.HasValue)
+                {
+                    var traceReference = $"|TRACE:{input.InventoryLotBalanceId.Value:N}";
+                    selectedIssues = issued.Where(x => x.Reference != null &&
+                        x.Reference.EndsWith(traceReference, StringComparison.Ordinal)).ToList();
+                }
+                if (selectedIssues.Count != 1)
+                    throw new InvalidOperationException("A customer return line must identify exactly one original inventory issue movement; split returns across source movements into separate lines.");
+                var sourceMovement = selectedIssues[0];
                 if (input.InventoryLotBalanceId.HasValue)
                 {
                     var trace = await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
                         x.Id == input.InventoryLotBalanceId.Value && x.CompanyId == companyId &&
-                        x.InventoryItemId == deliveryLine.InventoryItemId, token)
-                        ?? throw new InvalidOperationException("The selected original lot or serial balance does not belong to the returned item and company.");
-                    sourceWarehouseId = trace.WarehouseId;
+                        x.InventoryItemId == deliveryLine.InventoryItemId &&
+                        x.WarehouseId == sourceMovement.WarehouseId, token)
+                        ?? throw new InvalidOperationException("The selected original lot or serial balance does not match the source issue movement and company.");
                     var traceReference = $"|TRACE:{trace.Id:N}";
-                    selectedIssues = issued.Where(x => x.Reference != null &&
-                        x.Reference.EndsWith(traceReference, StringComparison.Ordinal)).ToList();
-                    var traceIssued = selectedIssues.Sum(x => x.Quantity);
-                    var traceAlreadyReturned = await (from line in _db.CustomerReturnLines
-                        join header in _db.CustomerReturns on line.CustomerReturnId equals header.Id
-                        where line.CompanyId == companyId && line.DeliveryNoteLineId == deliveryLine.Id &&
-                            line.InventoryLotBalanceId == trace.Id && header.CompanyId == companyId &&
-                            header.Status != "Cancelled"
-                        select (decimal?)line.QuantityReturned).SumAsync(token) ?? 0m;
-                    if (traceIssued <= 0m || traceAlreadyReturned + input.QuantityReturned > traceIssued)
-                        throw new InvalidOperationException("The requested quantity exceeds the remaining quantity issued from the selected original lot or serial.");
+                    if (sourceMovement.Reference == null || !sourceMovement.Reference.EndsWith(traceReference, StringComparison.Ordinal))
+                        throw new InvalidOperationException("The selected traceability balance is not the lot or serial issued on this source movement.");
                 }
                 else if (item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking)
                     throw new InvalidOperationException("A lot-, serial- or expiry-controlled return must identify the exact original traceability balance.");
-                var selectedQuantity = selectedIssues.Sum(x => x.Quantity);
+                if (note.WarehouseId.HasValue && sourceMovement.WarehouseId != note.WarehouseId)
+                    throw new InvalidOperationException("The source inventory issue warehouse differs from the posted delivery-note warehouse.");
+                var alreadyReturnedFromSource = await (from line in _db.CustomerReturnLines
+                    join header in _db.CustomerReturns on line.CustomerReturnId equals header.Id
+                    where line.CompanyId == companyId && line.SourceInventoryMovementId == sourceMovement.Id &&
+                        header.CompanyId == companyId && header.Status != "Cancelled"
+                    select (decimal?)line.QuantityReturned).SumAsync(token) ?? 0m;
+                if (alreadyReturnedFromSource + input.QuantityReturned > sourceMovement.Quantity * -1m)
+                    throw new InvalidOperationException("Cumulative returns cannot exceed the quantity on the exact source inventory issue movement.");
+                var sourceWarehouseId = sourceMovement.WarehouseId;
+                var selectedQuantity = sourceMovement.Quantity;
                 if (selectedQuantity <= 0m || input.QuantityReturned > selectedQuantity)
-                    throw new InvalidOperationException("The return quantity exceeds the original issue quantity for the selected trace identity.");
+                    throw new InvalidOperationException("The return quantity exceeds the original issue quantity for the selected source movement.");
 
                 Guid? sourceInvoiceLineId = input.ArInvoiceLineId;
                 if (order.ArInvoiceId.HasValue)
@@ -152,7 +160,7 @@ public sealed class CustomerReturnService
                 else if (sourceInvoiceLineId.HasValue)
                     throw new InvalidOperationException("An uninvoiced sales order cannot reference an AR invoice line.");
 
-                var unitCost = Math.Round(selectedIssues.Sum(x => x.Value) / selectedQuantity, 6);
+                var unitCost = sourceMovement.UnitCost;
                 result.Lines.Add(new CustomerReturnLine
                 {
                     CompanyId = companyId,
@@ -164,6 +172,7 @@ public sealed class CustomerReturnService
                     InspectionStatus = "Pending",
                     Disposition = "Quarantine",
                     InventoryLotBalanceId = input.InventoryLotBalanceId,
+                    SourceInventoryMovementId = sourceMovement.Id,
                     WarehouseId = sourceWarehouseId,
                     UnitCost = unitCost,
                     CostOfSalesReversal = 0m,
@@ -294,9 +303,14 @@ public sealed class CustomerReturnService
                 if (line.Disposition is "Quarantine" or "Rework" && trace == null)
                     throw new InvalidOperationException("Quarantine or rework posting requires an original lot or serial identity.");
 
+                var sourceMovement = await _db.InventoryMovements.FirstOrDefaultAsync(x =>
+                    x.Id == line.SourceInventoryMovementId && x.CompanyId == companyId &&
+                    x.DeliveryNoteLineId == line.DeliveryNoteLineId && x.MovementType == MovementType.Sale && x.Quantity < 0m, token)
+                    ?? throw new InvalidOperationException("The original inventory issue movement for this return line is missing.");
                 var movement = await _inventory.ReceiveAsync(companyId, line.InventoryItemId, line.WarehouseId,
                     line.QuantityAccepted, line.UnitCost, result.ReturnDate, MovementType.CustomerReturn,
-                    $"CR-{result.Id:N}-{line.Id:N}", ct: token,
+                    $"CR-{result.Id:N}-{line.Id:N}", sourceMovement.CostCentreId, token,
+                    projectId: sourceMovement.ProjectId, fundCentreId: sourceMovement.FundCentreId, grantId: sourceMovement.GrantId,
                     lotNumber: trace?.LotNumber, serialNumber: trace?.SerialNumber, expiryDate: trace?.ExpiryDate,
                     traceBalanceId: trace?.Id, customerReturnId: result.Id, customerReturnLineId: line.Id);
 
