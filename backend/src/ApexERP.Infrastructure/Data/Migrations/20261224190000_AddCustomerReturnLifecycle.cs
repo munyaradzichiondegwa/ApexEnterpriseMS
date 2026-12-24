@@ -153,7 +153,7 @@ ON "CustomerReturns" FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_head
 
 CREATE OR REPLACE FUNCTION fn_guard_customer_return_line_source() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
-DECLARE v_note_id uuid; v_item_id uuid; v_delivery_qty numeric; v_returned numeric; v_parent_note uuid;
+DECLARE v_note_id uuid; v_item_id uuid; v_delivery_qty numeric; v_returned numeric; v_parent_note uuid; v_order_invoice uuid;
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(NEW."DeliveryNoteLineId"::text, 0));
     SELECT l."DeliveryNoteId",l."InventoryItemId",l."Quantity" INTO v_note_id,v_item_id,v_delivery_qty
@@ -162,6 +162,18 @@ BEGIN
     SELECT "DeliveryNoteId" INTO v_parent_note FROM "CustomerReturns" WHERE "Id"=NEW."CustomerReturnId" AND "CompanyId"=NEW."CompanyId";
     IF NOT FOUND OR v_note_id IS DISTINCT FROM v_parent_note OR v_item_id IS DISTINCT FROM NEW."InventoryItemId" THEN
         RAISE EXCEPTION 'Return line must reference the exact item and line from its posted delivery note.';
+    END IF;
+    IF NEW."ArInvoiceLineId" IS NOT NULL THEN
+        SELECT o."ArInvoiceId" INTO v_order_invoice
+          FROM "CustomerReturns" r JOIN "SalesOrders" o ON o."Id"=r."SalesOrderId" AND o."CompanyId"=r."CompanyId"
+         WHERE r."Id"=NEW."CustomerReturnId" AND r."CompanyId"=NEW."CompanyId";
+        IF v_order_invoice IS NULL OR NOT EXISTS (
+            SELECT 1 FROM "ArInvoiceLines" il
+             WHERE il."Id"=NEW."ArInvoiceLineId" AND il."ArInvoiceId"=v_order_invoice
+               AND il."InventoryItemId"=NEW."InventoryItemId"
+        ) THEN
+            RAISE EXCEPTION 'Return invoice line must match the original sales order invoice and returned item.';
+        END IF;
     END IF;
     SELECT COALESCE(SUM(x."QuantityReturned"),0) INTO v_returned
       FROM "CustomerReturnLines" x JOIN "CustomerReturns" r ON r."Id"=x."CustomerReturnId"
@@ -191,11 +203,13 @@ ON "CustomerReturnLines" FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_
 
 CREATE OR REPLACE FUNCTION fn_guard_ar_credit_note_return_line() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
-DECLARE v_cn_company uuid; v_cn_return uuid; v_cn_invoice uuid; v_line_company uuid; v_line_return uuid; v_return_invoice_line uuid; v_accepted numeric; v_already numeric;
+DECLARE v_cn_company uuid; v_cn_return uuid; v_cn_invoice uuid; v_line_company uuid; v_line_return uuid; v_return_invoice_line uuid; v_accepted numeric; v_already numeric; v_return_status text;
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(NEW."CustomerReturnLineId"::text, 1));
     SELECT "CompanyId","CustomerReturnId","ArInvoiceId" INTO v_cn_company,v_cn_return,v_cn_invoice FROM "ArCreditNotes" WHERE "Id"=NEW."ArCreditNoteId";
     SELECT "CompanyId","CustomerReturnId","ArInvoiceLineId","QuantityAccepted" INTO v_line_company,v_line_return,v_return_invoice_line,v_accepted FROM "CustomerReturnLines" WHERE "Id"=NEW."CustomerReturnLineId";
+    SELECT "Status" INTO v_return_status FROM "CustomerReturns" WHERE "Id"=v_line_return AND "CompanyId"=NEW."CompanyId";
+    IF v_return_status NOT IN ('Inspected','Posted') THEN RAISE EXCEPTION 'A customer return must be inspected before it can be credited.'; END IF;
     IF v_cn_company IS DISTINCT FROM NEW."CompanyId" OR v_line_company IS DISTINCT FROM NEW."CompanyId"
        OR v_cn_return IS DISTINCT FROM v_line_return OR v_return_invoice_line IS DISTINCT FROM NEW."ArInvoiceLineId"
        OR NOT EXISTS (SELECT 1 FROM "ArInvoiceLines" l WHERE l."Id"=NEW."ArInvoiceLineId" AND l."ArInvoiceId"=v_cn_invoice) THEN
@@ -235,18 +249,43 @@ END;
 $fn$;
 CREATE TRIGGER "TR_CustomerReturnLines_ImmutableAfterInspection" BEFORE INSERT OR UPDATE OR DELETE
 ON "CustomerReturnLines" FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_line_edit();
+
+CREATE OR REPLACE FUNCTION fn_guard_return_credit_note_posting() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+DECLARE v_lines numeric; v_amount numeric;
+BEGIN
+    IF NEW."CustomerReturnId" IS NOT NULL AND NEW."Status"='Posted' AND OLD."Status"<>'Posted' THEN
+        SELECT COALESCE(SUM("TotalAmount"),0) INTO v_lines FROM "ArCreditNoteLines"
+         WHERE "ArCreditNoteId"=NEW."Id" AND "CompanyId"=NEW."CompanyId";
+        IF v_lines<=0 OR v_lines<>NEW."Amount" THEN
+            RAISE EXCEPTION 'A return-linked credit note must post with source lines that reconcile exactly to its header amount.';
+        END IF;
+        IF EXISTS (
+            SELECT 1 FROM "ArCreditNoteLines" cl
+            JOIN "CustomerReturnLines" rl ON rl."Id"=cl."CustomerReturnLineId"
+            WHERE cl."ArCreditNoteId"=NEW."Id" AND rl."CustomerReturnId"<>NEW."CustomerReturnId"
+        ) THEN RAISE EXCEPTION 'Credit note lines must all belong to the linked customer return.'; END IF;
+    END IF;
+    RETURN NEW;
+END;
+$fn$;
+CREATE TRIGGER "TR_ArCreditNotes_ReturnPosting"
+BEFORE UPDATE OF "Status","Amount","CustomerReturnId" ON "ArCreditNotes"
+FOR EACH ROW EXECUTE FUNCTION fn_guard_return_credit_note_posting();
 """);
     }
 
     protected override void Down(MigrationBuilder m)
     {
         m.Sql("""
+DROP TRIGGER IF EXISTS "TR_ArCreditNotes_ReturnPosting" ON "ArCreditNotes";
 DROP TRIGGER IF EXISTS "TR_CustomerReturnLines_ImmutableAfterInspection" ON "CustomerReturnLines";
 DROP TRIGGER IF EXISTS "TR_CustomerReturns_Immutable" ON "CustomerReturns";
 DROP TRIGGER IF EXISTS "TR_ArCreditNoteLines_SourceQuantity" ON "ArCreditNoteLines";
 DROP TRIGGER IF EXISTS "TR_CustomerReturnLines_Company" ON "CustomerReturnLines";
 DROP TRIGGER IF EXISTS "TR_CustomerReturnLines_SourceQuantity" ON "CustomerReturnLines";
 DROP TRIGGER IF EXISTS "TR_CustomerReturns_Source" ON "CustomerReturns";
+DROP FUNCTION IF EXISTS fn_guard_return_credit_note_posting();
 DROP FUNCTION IF EXISTS fn_guard_customer_return_line_edit();
 DROP FUNCTION IF EXISTS fn_guard_posted_customer_return();
 DROP FUNCTION IF EXISTS fn_guard_ar_credit_note_return_line();
