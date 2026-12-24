@@ -75,7 +75,11 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
         var crm = new CrmService(context, new ArService(context, gl));
         var order = await crm.CreateSalesOrderAsync(companyId, customerId, orderDate,
             new[] { new SalesOrderLineRequest(itemId, 2m, 50m) });
+        Assert.Equal("EUR", order.Currency);
         order.Status = SalesOrderStatus.Confirmed;
+        await context.SaveChangesAsync();
+        var customer = await context.Customers.SingleAsync(x => x.Id == customerId);
+        customer.Currency = "GBP";
         await context.SaveChangesAsync();
 
         async Task<ArInvoice> ConvertFromIndependentRequestAsync()
@@ -119,6 +123,7 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
         Assert.Equal(orderDate, invoice.InvoiceDate);
         Assert.Equal(1.10m, invoice.ExchangeRate);
         Assert.Equal("EUR", invoice.Currency);
+        Assert.Equal("EUR", persistedOrder.Currency);
         Assert.Equal(SalesOrderStatus.Invoiced, persistedOrder.Status);
         Assert.Equal(invoice.Id, persistedOrder.ArInvoiceId);
     }
@@ -587,6 +592,7 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
                 CancellationToken.None))).Value);
         Assert.Equal("Draft", created.Status);
         Assert.Equal(1, created.CurrentVersion);
+        Assert.Equal("USD", System.Text.Json.JsonSerializer.Deserialize<List<SalesQuoteVersionSnapshot>>(created.VersionsJson)!.Single().Currency);
 
         var submitted = Assert.IsType<SalesQuote>(Assert.IsType<OkObjectResult>(
             await ActAsync(creatorId, c => c.SubmitSalesQuote(created.Id, CancellationToken.None))).Value);
@@ -620,6 +626,23 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
             await ActAsync(approverId, c => c.ApproveSalesQuote(created.Id, CancellationToken.None))).Value);
         Assert.Equal("Approved", approved.Status);
         Assert.Equal(approverId, approved.ApprovedBy);
+
+        await using (var changedCurrency = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var customer = await changedCurrency.Customers.SingleAsync(x => x.Id == customerId);
+            customer.Currency = "EUR";
+            await changedCurrency.SaveChangesAsync();
+        }
+        var currencyDrift = Assert.IsType<ConflictObjectResult>(
+            await ActAsync(approverId, c => c.ConvertSalesQuote(created.Id, CancellationToken.None)));
+        Assert.Contains("customer currency changed", currencyDrift.Value!.GetType()
+            .GetProperty("error")!.GetValue(currencyDrift.Value)!.ToString());
+        await using (var restoredCurrency = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var customer = await restoredCurrency.Customers.SingleAsync(x => x.Id == customerId);
+            customer.Currency = "USD";
+            await restoredCurrency.SaveChangesAsync();
+        }
 
         var firstOrder = Assert.IsType<SalesOrder>(Assert.IsType<OkObjectResult>(
             await ActAsync(approverId, c => c.ConvertSalesQuote(created.Id, CancellationToken.None))).Value);

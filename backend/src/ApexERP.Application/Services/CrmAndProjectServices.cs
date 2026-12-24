@@ -56,8 +56,12 @@ namespace ApexERP.Application.Services
             var requestedLines = lines.ToList();
             if (requestedLines.Count == 0 || requestedLines.Any(l => l.InventoryItemId == Guid.Empty || l.Quantity <= 0m || l.UnitPrice < 0m))
                 throw new InvalidOperationException("A sales order requires at least one valid item line with positive quantity and non-negative unit price.");
-            if (!await _db.Customers.AnyAsync(c => c.Id == customerId && c.CompanyId == companyId && c.IsActive, ct))
-                throw new InvalidOperationException("The customer must be active and belong to this company.");
+            var customer = await _db.Customers.FirstOrDefaultAsync(c => c.Id == customerId &&
+                c.CompanyId == companyId && c.IsActive, ct)
+                ?? throw new InvalidOperationException("The customer must be active and belong to this company.");
+            var orderCurrency = customer.Currency.Trim().ToUpperInvariant();
+            if (orderCurrency.Length != 3 || orderCurrency.Any(c => c < 'A' || c > 'Z'))
+                throw new InvalidOperationException("The customer must have a valid three-letter transaction currency.");
             var itemIds = requestedLines.Select(l => l.InventoryItemId).Distinct().ToList();
             var items = await _db.InventoryItems.Where(i => itemIds.Contains(i.Id) && i.CompanyId == companyId && i.IsActive).ToListAsync(ct);
             if (items.Count != itemIds.Count)
@@ -81,6 +85,7 @@ namespace ApexERP.Application.Services
                 OrderNo = $"{prefix}{(count + 1):D5}",
                 CustomerId = customerId,
                 OrderDate = orderDate,
+                Currency = orderCurrency,
                 Status = SalesOrderStatus.Draft,
                 Total = lineEntities.Sum(l => l.LineTotal),
                 Lines = lineEntities
@@ -142,7 +147,7 @@ namespace ApexERP.Application.Services
                 var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, token)
                     ?? throw new InvalidOperationException("Company not found.");
                 var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
-                var invoiceCurrency = customer.Currency.Trim().ToUpperInvariant();
+                var invoiceCurrency = (order.Currency ?? customer.Currency).Trim().ToUpperInvariant();
                 var fxRate = 1m;
                 if (!string.Equals(invoiceCurrency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
                 {

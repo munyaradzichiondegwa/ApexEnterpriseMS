@@ -982,6 +982,7 @@ namespace ApexERP.Infrastructure.Data
                 .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("FK_PurchaseOrders_Projects_ProjectId");
 
+            modelBuilder.Entity<SalesOrder>().Property(x => x.Currency).HasMaxLength(3);
             modelBuilder.Entity<SalesQuote>().Property(x => x.VersionsJson).HasColumnType("jsonb");
             modelBuilder.Entity<SalesQuote>().Property(x => x.QuoteNo).HasMaxLength(40);
             modelBuilder.Entity<SalesQuote>().Property(x => x.Status).HasMaxLength(24);

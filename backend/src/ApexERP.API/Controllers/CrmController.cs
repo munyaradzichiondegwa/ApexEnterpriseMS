@@ -23,7 +23,7 @@ namespace ApexERP.API.Controllers
     public record SalesQuoteLineSnapshot(Guid InventoryItemId, string Sku, string Description,
         decimal Quantity, decimal UnitPrice, decimal LineTotal);
     public record SalesQuoteVersionSnapshot(int Version, DateTime CreatedAtUtc, DateTime ValidUntil,
-        string? Notes, List<SalesQuoteLineSnapshot> Lines);
+        string Currency, string? Notes, List<SalesQuoteLineSnapshot> Lines);
     public record SalesQuoteDecisionRequest(string Reason);
 
     [Route("api/v1/crm")]
@@ -137,9 +137,12 @@ namespace ApexERP.API.Controllers
                 var quote = await _db.InTransactionAsync(async token =>
                 {
                     await _db.AcquireTransactionLockAsync($"crm:sales-quote-create:{CompanyId:N}", token);
-                    if (!await _db.Customers.AnyAsync(x => x.Id == request.CustomerId &&
-                        x.CompanyId == CompanyId && x.IsActive, token))
-                        throw new InvalidOperationException("The quote customer must be active and belong to this company.");
+                    var customer = await _db.Customers.FirstOrDefaultAsync(x => x.Id == request.CustomerId &&
+                        x.CompanyId == CompanyId && x.IsActive, token)
+                        ?? throw new InvalidOperationException("The quote customer must be active and belong to this company.");
+                    var quoteCurrency = customer.Currency.Trim().ToUpperInvariant();
+                    if (quoteCurrency.Length != 3 || quoteCurrency.Any(c => c < 'A' || c > 'Z'))
+                        throw new InvalidOperationException("The customer must have a valid three-letter transaction currency.");
 
                     var itemIds = request.Lines.Select(x => x.InventoryItemId).Distinct().ToList();
                     var items = await _db.InventoryItems.Where(x => itemIds.Contains(x.Id) &&
@@ -158,7 +161,7 @@ namespace ApexERP.API.Controllers
                             x.UnitPrice, Math.Round(x.Quantity * x.UnitPrice, 6));
                     }).ToList();
                     var snapshot = new SalesQuoteVersionSnapshot(1, DateTime.UtcNow, validUntilUtc,
-                        string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim(), lines);
+                        quoteCurrency, string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim(), lines);
                     var created = new SalesQuote
                     {
                         CompanyId = CompanyId,
@@ -201,6 +204,12 @@ namespace ApexERP.API.Controllers
                     var validUntilUtc = DateTime.SpecifyKind(request.ValidUntil.Date, DateTimeKind.Utc);
                     if (validUntilUtc.Date < current.QuoteDate.Date)
                         throw new InvalidOperationException("Quote expiry cannot precede the quote date.");
+                    var customer = await _db.Customers.FirstOrDefaultAsync(x => x.Id == current.CustomerId &&
+                        x.CompanyId == CompanyId && x.IsActive, token)
+                        ?? throw new InvalidOperationException("The quote customer must remain active in this company.");
+                    var quoteCurrency = customer.Currency.Trim().ToUpperInvariant();
+                    if (quoteCurrency.Length != 3 || quoteCurrency.Any(c => c < 'A' || c > 'Z'))
+                        throw new InvalidOperationException("The customer must have a valid three-letter transaction currency.");
                     var itemIds = request.Lines.Select(x => x.InventoryItemId).Distinct().ToList();
                     var items = await _db.InventoryItems.Where(x => itemIds.Contains(x.Id) &&
                         x.CompanyId == CompanyId && x.IsActive).ToDictionaryAsync(x => x.Id, token);
@@ -218,7 +227,7 @@ namespace ApexERP.API.Controllers
                             x.UnitPrice, Math.Round(x.Quantity * x.UnitPrice, 6));
                     }).ToList();
                     history.Add(new SalesQuoteVersionSnapshot(nextVersion, DateTime.UtcNow, validUntilUtc,
-                        string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim(), lines));
+                        quoteCurrency, string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim(), lines));
                     current.CurrentVersion = nextVersion;
                     current.ValidUntil = validUntilUtc;
                     current.VersionsJson = JsonSerializer.Serialize(history);
@@ -351,6 +360,11 @@ namespace ApexERP.API.Controllers
                         ?? throw new InvalidOperationException("The quote version history is invalid.");
                     var version = history.SingleOrDefault(x => x.Version == quote.CurrentVersion)
                         ?? throw new InvalidOperationException("The current quote version snapshot is missing.");
+                    var customerCurrency = await _db.Customers.Where(x => x.Id == quote.CustomerId &&
+                        x.CompanyId == CompanyId && x.IsActive).Select(x => x.Currency).SingleOrDefaultAsync(token)
+                        ?? throw new InvalidOperationException("The quote customer must remain active in this company.");
+                    if (!string.Equals(version.Currency, customerCurrency.Trim(), StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("The customer currency changed after this quote version was approved; revise and reapprove the quote before conversion.");
                     var lines = version.Lines.Select(x =>
                         new SalesOrderLineRequest(x.InventoryItemId, x.Quantity, x.UnitPrice)).ToList();
                     var created = await _crm.CreateSalesOrderAsync(CompanyId, quote.CustomerId,

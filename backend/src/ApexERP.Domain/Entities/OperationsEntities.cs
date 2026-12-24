@@ -153,6 +153,8 @@ namespace ApexERP.Domain.Entities
         public string OrderNo { get; set; } = string.Empty;
         public Guid CustomerId { get; set; }
         public DateTime OrderDate { get; set; }
+        /// <summary>Immutable transaction currency captured from the customer when the order is created; null only for legacy orders.</summary>
+        public string? Currency { get; set; }
         public SalesOrderStatus Status { get; set; } = SalesOrderStatus.Draft;
         public decimal Total { get; set; }
         public Guid? ArInvoiceId { get; set; }

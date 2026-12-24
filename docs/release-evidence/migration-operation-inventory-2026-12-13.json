@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 104,
-  "migrationIdCount": 104,
+  "sourceFileCount": 105,
+  "migrationIdCount": 105,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2340,6 +2340,21 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261224160000"
+    },
+    {
+      "migrationId": "20261224170000_SnapshotSalesOrderCurrency",
+      "className": "SnapshotSalesOrderCurrency",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224170000_SnapshotSalesOrderCurrency.cs",
+      "sourceSha": "48948c0884fafd685fa217b4715e7be54e69d858",
+      "operations": {
+        "AddColumn": 1
+      },
+      "referencedIdentifiers": [
+        "SalesOrders",
+        "Currency"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261224170000"
     }
   ],
   "verificationBaseline": {
