@@ -27,7 +27,7 @@ export default function FixedAssetsPage() {
   const [error,setError]=useState<string|null>(null);
   const [message,setMessage]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
-  const [assetForm,setAssetForm]=useState({assetNo:"",name:"",categoryId:"",acquisitionDate:today(),acquisitionCost:0,method:"StraightLine",usefulLifeMonths:60,residualValue:0,costCentreId:"",parentAssetId:""});
+  const [assetForm,setAssetForm]=useState({assetNo:"",name:"",categoryId:"",acquisitionDate:today(),acquisitionCost:0,method:"StraightLine",usefulLifeMonths:60,residualValue:0,costCentreId:"",parentAssetId:"",acquisitionJournalLineId:""});
   const [categoryForm,setCategoryForm]=useState({name:"",defaultMethod:"StraightLine",defaultUsefulLifeMonths:60,assetAccountId:"",depreciationExpenseAccountId:"",accumulatedDepreciationAccountId:"",revaluationSurplusEquityAccountId:""});
   const [depreciationMonth,setDepreciationMonth]=useState(today().slice(0,7));
   const [disposal,setDisposal]=useState({assetId:"",date:today(),proceeds:0,bankAccountId:"",gainLossAccountId:""});
@@ -103,7 +103,7 @@ export default function FixedAssetsPage() {
   }
   async function createAsset(e:React.FormEvent){
     e.preventDefault();
-    await run(async()=>{await api.post("/fixed-assets/assets",{...assetForm,costCentreId:assetForm.costCentreId||null,parentAssetId:assetForm.parentAssetId||null,acquisitionCost:Number(assetForm.acquisitionCost),usefulLifeMonths:Number(assetForm.usefulLifeMonths),residualValue:Number(assetForm.residualValue)});setAssetForm(v=>({...v,assetNo:"",name:"",acquisitionDate:today(),acquisitionCost:0,residualValue:0}));},"Asset registered.");
+    await run(async()=>{await api.post("/fixed-assets/assets",{...assetForm,costCentreId:assetForm.costCentreId||null,parentAssetId:assetForm.parentAssetId||null,acquisitionJournalLineId:assetForm.acquisitionJournalLineId.trim()||null,acquisitionCost:Number(assetForm.acquisitionCost),usefulLifeMonths:Number(assetForm.usefulLifeMonths),residualValue:Number(assetForm.residualValue)});setAssetForm(v=>({...v,assetNo:"",name:"",acquisitionDate:today(),acquisitionCost:0,residualValue:0}));},"Asset registered.");
   }
   async function runDepreciation(e:React.FormEvent){
     e.preventDefault();
@@ -164,6 +164,7 @@ export default function FixedAssetsPage() {
         <div><label className="label">Asset number</label><input className="input" required value={assetForm.assetNo} onChange={e=>setAssetForm({...assetForm,assetNo:e.target.value})}/></div>
         <div><label className="label">Asset name</label><input className="input" required value={assetForm.name} onChange={e=>setAssetForm({...assetForm,name:e.target.value})}/></div>
         <div><label className="label">Category</label><select className="input" required value={assetForm.categoryId} onChange={e=>setAssetForm({...assetForm,categoryId:e.target.value})}><option value="">Select category</option>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+        <div><label className="label">Posted acquisition journal line ID</label><input className="input" value={assetForm.acquisitionJournalLineId} onChange={e=>setAssetForm({...assetForm,acquisitionJournalLineId:e.target.value})} placeholder="Journal line UUID"/><p className="text-xs text-slate-500 mt-1">Link the posted asset-cost debit in functional currency. Leave blank only for legacy or separately controlled component registration.</p></div>
         <div><label className="label">Acquisition date</label><input className="input" type="date" required value={assetForm.acquisitionDate} onChange={e=>setAssetForm({...assetForm,acquisitionDate:e.target.value})}/></div>
         <div className="grid grid-cols-2 gap-2"><div><label className="label">Acquisition cost</label><input className="input" type="number" min="0.01" step="0.01" required value={assetForm.acquisitionCost} onChange={e=>setAssetForm({...assetForm,acquisitionCost:Number(e.target.value)})}/></div><div><label className="label">Residual value</label><input className="input" type="number" min="0" step="0.01" value={assetForm.residualValue} onChange={e=>setAssetForm({...assetForm,residualValue:Number(e.target.value)})}/></div></div>
         <div className="grid grid-cols-2 gap-2"><div><label className="label">Depreciation method</label><select className="input" value={assetForm.method} onChange={e=>setAssetForm({...assetForm,method:e.target.value})}><option value="StraightLine">Straight line</option><option value="ReducingBalance">Reducing balance</option></select></div><div><label className="label">Useful life (months)</label><input className="input" type="number" min="1" required value={assetForm.usefulLifeMonths} onChange={e=>setAssetForm({...assetForm,usefulLifeMonths:Number(e.target.value)})}/></div></div>
