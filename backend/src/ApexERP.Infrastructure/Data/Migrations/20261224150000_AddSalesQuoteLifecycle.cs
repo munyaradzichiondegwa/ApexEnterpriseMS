@@ -42,7 +42,6 @@ public sealed class AddSalesQuoteLifecycle : Migration
                 table.CheckConstraint("CK_SalesQuotes_Version", "\"CurrentVersion\" >= 1");
                 table.CheckConstraint("CK_SalesQuotes_Validity", "\"ValidUntil\" >= \"QuoteDate\"");
                 table.CheckConstraint("CK_SalesQuotes_VersionsJson", "jsonb_typeof(\"VersionsJson\") = 'array' AND jsonb_array_length(\"VersionsJson\") = \"CurrentVersion\"");
-                table.ForeignKey("FK_SalesQuotes_Companies_CompanyId", x => x.CompanyId, "Companies", "Id", onDelete: ReferentialAction.Restrict);
                 table.ForeignKey("FK_SalesQuotes_Customers_CustomerId", x => x.CustomerId, "Customers", "Id", onDelete: ReferentialAction.Restrict);
                 table.ForeignKey("FK_SalesQuotes_SalesOrders_ConvertedSalesOrderId", x => x.ConvertedSalesOrderId, "SalesOrders", "Id", onDelete: ReferentialAction.Restrict);
             });
