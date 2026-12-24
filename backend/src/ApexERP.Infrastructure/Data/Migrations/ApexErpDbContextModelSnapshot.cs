@@ -5377,10 +5377,6 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid>("GoodsReceiptId")
                         .HasColumnType("uuid");
 
-                    b.Property<Guid?>("SalesOrderId").HasColumnType("uuid");
-                    b.Property<Guid?>("DeliveryNoteId").HasColumnType("uuid");
-                    b.Property<Guid?>("DeliveryNoteLineId").HasColumnType("uuid");
-
                     b.Property<Guid>("InventoryItemId")
                         .HasColumnType("uuid");
 
@@ -6247,6 +6243,10 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
                     b.Property<Guid?>("CreatedBy")
                         .HasColumnType("uuid");
+
+                    b.Property<Guid?>("SalesOrderId").HasColumnType("uuid");
+                    b.Property<Guid?>("DeliveryNoteId").HasColumnType("uuid");
+                    b.Property<Guid?>("DeliveryNoteLineId").HasColumnType("uuid");
 
                     b.Property<Guid>("InventoryItemId")
                         .HasColumnType("uuid");
