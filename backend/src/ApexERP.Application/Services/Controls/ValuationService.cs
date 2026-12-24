@@ -409,6 +409,7 @@ namespace ApexERP.Application.Services
             Guid? vatOutputAccountId, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
         {
+            await Db.AcquireTransactionLockAsync($"ar-settlement:{companyId:N}:{invoiceId:N}", token);
             var inv = await Db.ArInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, token) ?? throw new InvalidOperationException("Invoice not found.");
             if (inv.Status is InvoiceStatus.Draft or InvoiceStatus.Cancelled) throw new InvalidOperationException("Only posted invoices can be credited.");
             if (amount <= 0 || amount > inv.Outstanding) throw new InvalidOperationException("The credit amount must be positive and no more than the invoice's outstanding balance.");
@@ -429,15 +430,22 @@ namespace ApexERP.Application.Services
             await Db.SaveChangesAsync(token); return cn;
         }, ct);
 
-        public async Task<ArCreditNote> ApproveCreditNoteAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default)
-        {
-            var cn = await Db.ArCreditNotes.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Credit note not found.");
-            if (cn.Status != "Draft") throw new InvalidOperationException("Only draft credit notes can be approved.");
-            await RequireApprovalAsync(companyId, approver, "ArCreditNote", cn.Amount, cn.PreparedBy, ct);
-            cn.Status = "Approved"; cn.ApprovedBy = approver;
-            Audit.Record(companyId, approver, "CreditNote.Approved", "AR", nameof(ArCreditNote), cn.Id, null, new { cn.Amount });
-            await Db.SaveChangesAsync(ct); return cn;
-        }
+        public Task<ArCreditNote> ApproveCreditNoteAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default) =>
+            Db.InTransactionAsync(async token =>
+            {
+                var invoiceId = await Db.ArCreditNotes.AsNoTracking()
+                    .Where(x => x.Id == id && x.CompanyId == companyId)
+                    .Select(x => (Guid?)x.ArInvoiceId).FirstOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("Credit note not found.");
+                await Db.AcquireTransactionLockAsync($"ar-settlement:{companyId:N}:{invoiceId:N}", token);
+                var cn = await Db.ArCreditNotes.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId && x.ArInvoiceId == invoiceId, token)
+                    ?? throw new InvalidOperationException("Credit note not found.");
+                if (cn.Status != "Draft") throw new InvalidOperationException("Only draft credit notes can be approved.");
+                await RequireApprovalAsync(companyId, approver, "ArCreditNote", cn.Amount, cn.PreparedBy, token);
+                cn.Status = "Approved"; cn.ApprovedBy = approver;
+                Audit.Record(companyId, approver, "CreditNote.Approved", "AR", nameof(ArCreditNote), cn.Id, null, new { cn.Amount });
+                await Db.SaveChangesAsync(token); return cn;
+            }, ct);
 
         public Task<ArCreditNote> PostCreditNoteAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
