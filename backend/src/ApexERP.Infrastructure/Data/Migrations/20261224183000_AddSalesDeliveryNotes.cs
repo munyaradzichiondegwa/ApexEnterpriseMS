@@ -83,9 +83,27 @@ namespace ApexERP.Infrastructure.Data.Migrations
             migrationBuilder.CreateIndex("IX_DeliveryNoteLines_InventoryItemId", "DeliveryNoteLines", "InventoryItemId");
             migrationBuilder.CreateIndex("IX_DeliveryNoteLines_CompanyId_SalesOrderLineId_DeliveryNoteId", "DeliveryNoteLines", new[] { "CompanyId", "SalesOrderLineId", "DeliveryNoteId" }, unique: true);
 
-            migrationBuilder.AddForeignKey("FK_InventoryMovements_SalesOrders_SalesOrderId", "InventoryMovements", "SalesOrderId", "SalesOrders", "Id", onDelete: ReferentialAction.Restrict);
-            migrationBuilder.AddForeignKey("FK_InventoryMovements_DeliveryNotes_DeliveryNoteId", "InventoryMovements", "DeliveryNoteId", "DeliveryNotes", "Id", onDelete: ReferentialAction.Restrict);
-            migrationBuilder.AddForeignKey("FK_InventoryMovements_DeliveryNoteLines_DeliveryNoteLineId", "InventoryMovements", "DeliveryNoteLineId", "DeliveryNoteLines", "Id", onDelete: ReferentialAction.Restrict);
+            migrationBuilder.AddForeignKey(
+                name: "FK_InventoryMovements_SalesOrders_SalesOrderId",
+                table: "InventoryMovements",
+                column: "SalesOrderId",
+                principalTable: "SalesOrders",
+                principalColumn: "Id",
+                onDelete: ReferentialAction.Restrict);
+            migrationBuilder.AddForeignKey(
+                name: "FK_InventoryMovements_DeliveryNotes_DeliveryNoteId",
+                table: "InventoryMovements",
+                column: "DeliveryNoteId",
+                principalTable: "DeliveryNotes",
+                principalColumn: "Id",
+                onDelete: ReferentialAction.Restrict);
+            migrationBuilder.AddForeignKey(
+                name: "FK_InventoryMovements_DeliveryNoteLines_DeliveryNoteLineId",
+                table: "InventoryMovements",
+                column: "DeliveryNoteLineId",
+                principalTable: "DeliveryNoteLines",
+                principalColumn: "Id",
+                onDelete: ReferentialAction.Restrict);
 
             migrationBuilder.Sql("""
 CREATE OR REPLACE FUNCTION fn_guard_posted_delivery_note() RETURNS trigger
