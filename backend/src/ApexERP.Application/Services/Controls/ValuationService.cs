@@ -454,8 +454,8 @@ namespace ApexERP.Application.Services
                 var customerReturn = await Db.CustomerReturns.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.Id == customerReturnId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Customer return not found.");
-                if (customerReturn.Status != "Inspected")
-                    throw new InvalidOperationException("Only an inspected customer return can be credited.");
+                if (customerReturn.Status is not ("Inspected" or "Posted"))
+                    throw new InvalidOperationException("Only an inspected or physically posted customer return can be credited.");
                 var order = await Db.SalesOrders.FirstAsync(x => x.Id == customerReturn.SalesOrderId && x.CompanyId == companyId, token);
                 if (order.ArInvoiceId != invoiceId)
                     throw new InvalidOperationException("The original sales invoice link changed; refresh the return before creating a credit note.");
