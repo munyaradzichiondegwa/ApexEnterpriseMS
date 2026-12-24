@@ -30,6 +30,7 @@ export default function CrmPage() {
   const [returnCandidates, setReturnCandidates] = useState<any | null>(null);
   const [returnQuantities, setReturnQuantities] = useState<Record<string, number>>({});
   const [returnReason, setReturnReason] = useState("");
+  const [returnCancelReason, setReturnCancelReason] = useState("");
   const [inspectionReturnId, setInspectionReturnId] = useState("");
   const [inspectionDrafts, setInspectionDrafts] = useState<Record<string, { quantityAccepted: number; quantityRejected: number; disposition: string; notes: string }>>({});
   const [creditReturnId, setCreditReturnId] = useState("");
@@ -343,8 +344,13 @@ export default function CrmPage() {
   }
 
   async function cancelCustomerReturn(id: string) {
-    try { await api.post(`/crm/customer-returns/${id}/cancel`); setError(null); await refreshReturns(); }
-    catch (err) { setError(extractErrorMessage(err)); }
+    if (!returnCancelReason.trim()) { setError("Enter a reason before cancelling a draft customer return."); return; }
+    try {
+      await api.post(`/crm/customer-returns/${id}/cancel`, { reason: returnCancelReason.trim() });
+      setReturnCancelReason("");
+      setError(null);
+      await refreshReturns();
+    } catch (err) { setError(extractErrorMessage(err)); }
   }
 
   async function postCustomerReturnInventory(id: string) {
@@ -711,7 +717,8 @@ export default function CrmPage() {
                     <div className="text-xs text-slate-600">{record.reason}</div>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {record.status === "Draft" && <><button type="button" className="btn-secondary text-xs" onClick={() => receiveCustomerReturn(record.id)}>Receive goods</button><button type="button" className="btn-secondary text-xs" onClick={() => cancelCustomerReturn(record.id)}>Cancel</button></>}
+                    {record.status === "Draft" && <button type="button" className="btn-secondary text-xs" onClick={() => receiveCustomerReturn(record.id)}>Receive goods</button>}
+                    {record.status === "Draft" && <button type="button" className="btn-secondary text-xs" disabled={!returnCancelReason.trim()} onClick={() => cancelCustomerReturn(record.id)}>Cancel draft</button>}
                     {record.status === "Received" && <button type="button" className="btn-primary text-xs" onClick={() => openReturnInspection(record)}>Inspect</button>}
                     {(record.status === "Inspected" || record.status === "Posted") &&
                       record.lines?.some((line: any) => line.arInvoiceLineId && Number(line.quantityAccepted) > 0) &&
@@ -724,6 +731,7 @@ export default function CrmPage() {
                     {record.status === "Inspected" && <button type="button" className="btn-primary text-xs" onClick={() => postCustomerReturnInventory(record.id)}>Post accepted stock</button>}
                   </div>
                 </div>
+                {record.status === "Draft" && <input className="input text-xs" maxLength={1000} value={returnCancelReason} onChange={e => setReturnCancelReason(e.target.value)} placeholder="Reason for cancelling a draft return" aria-label="Customer return cancellation reason" />}
                 <div className="text-xs text-slate-600">
                   {(record.lines ?? []).map((line: any) => (
                     <div key={line.id} className="flex flex-wrap justify-between gap-2 border-t py-1">
