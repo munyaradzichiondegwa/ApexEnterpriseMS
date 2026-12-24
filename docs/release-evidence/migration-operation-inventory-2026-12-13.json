@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 101,
-  "migrationIdCount": 101,
+  "sourceFileCount": 102,
+  "migrationIdCount": 102,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2245,6 +2245,52 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261224130000"
+    },
+    {
+      "migrationId": "20261224140000_AddApSupplierCreditLifecycle",
+      "className": "AddApSupplierCreditLifecycle",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224140000_AddApSupplierCreditLifecycle.cs",
+      "sourceSha": "127c4edd16a9c92a496b27f3fa1b1394318a5e00",
+      "operations": {
+        "CreateTable": 3,
+        "CreateIndex": 29,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "ApSupplierCreditNotes",
+        "ApSupplierCreditNoteLines",
+        "ApSupplierCreditApplications",
+        "SupplierReturns",
+        "SupplierReturnLines",
+        "ApInvoices",
+        "ApInvoiceLines",
+        "InvoiceTaxComponents",
+        "TaxAccountMappings",
+        "TaxCodes",
+        "GlAccounts",
+        "JournalEntries",
+        "Suppliers",
+        "FundCentres",
+        "Grants",
+        "Projects",
+        "CostCentres",
+        "IX_ApSupplierCreditNotes_CompanyId_CreditNoteNo",
+        "IX_ApSupplierCreditNotes_CompanyId_SupplierReturnId_ApInvoiceId",
+        "IX_ApSupplierCreditNotes_JournalEntryId",
+        "IX_ApSupplierCreditNotes_ReversalJournalEntryId",
+        "IX_ApSupplierCreditNoteLines_CompanyId_SupplierReturnLineId",
+        "IX_ApSupplierCreditNoteLines_CompanyId_ApSupplierCreditNoteId_ApInvoiceLineId",
+        "IX_ApSupplierCreditApplications_CompanyId_ApSupplierCreditNoteId_ApplicationDate",
+        "IX_ApSupplierCreditApplications_CompanyId_ApInvoiceId",
+        "fn_guard_ap_supplier_credit_note_company",
+        "TR_ApSupplierCreditNotes_Company",
+        "fn_guard_ap_supplier_credit_note_line_source",
+        "TR_ApSupplierCreditNoteLines_Source",
+        "fn_guard_ap_supplier_credit_application_company",
+        "TR_ApSupplierCreditApplications_Company"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261224140000"
     }
   ],
   "verificationBaseline": {
