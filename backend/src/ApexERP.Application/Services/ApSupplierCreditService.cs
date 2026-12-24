@@ -389,6 +389,9 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Target AP invoice not found.");
                 var noteJournalPosted = note.JournalEntryId.HasValue && await _db.JournalEntries.AnyAsync(x =>
                     x.CompanyId == companyId && x.Id == note.JournalEntryId.Value && x.Status == JournalStatus.Posted, token);
+                if (noteJournalPosted && await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                    x.ReversalOfId == note.JournalEntryId && x.Status == JournalStatus.Posted, token))
+                    noteJournalPosted = false;
                 var activeNoteApplications = await _db.ApSupplierCreditApplications.Where(x =>
                     x.CompanyId == companyId && x.ApSupplierCreditNoteId == note.Id && !x.ReversedAtUtc.HasValue)
                     .SumAsync(x => (decimal?)x.AppliedAmount, token) ?? 0m;
@@ -400,6 +403,9 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Supplier credit can only be applied to an invoice for the same supplier and currency.");
                 var targetJournalPosted = invoice.JournalEntryId.HasValue && await _db.JournalEntries.AnyAsync(x =>
                     x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value && x.Status == JournalStatus.Posted, token);
+                if (targetJournalPosted && await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                    x.ReversalOfId == invoice.JournalEntryId && x.Status == JournalStatus.Posted, token))
+                    targetJournalPosted = false;
                 var supplierPayable = invoice.Total - invoice.WhtAmount;
                 if (!targetJournalPosted || invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial) ||
                     invoice.MatchStatus == "Discrepancy" || invoice.Outstanding <= 0m ||
@@ -451,6 +457,9 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The target AP invoice no longer exists.");
                 var noteJournalPosted = note.JournalEntryId.HasValue && await _db.JournalEntries.AnyAsync(x =>
                     x.CompanyId == companyId && x.Id == note.JournalEntryId.Value && x.Status == JournalStatus.Posted, token);
+                if (noteJournalPosted && await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                    x.ReversalOfId == note.JournalEntryId && x.Status == JournalStatus.Posted, token))
+                    noteJournalPosted = false;
                 if (note.Status != ApSupplierCreditNoteStatus.Posted || !noteJournalPosted)
                     throw new InvalidOperationException("A supplier credit application can only be reversed while its source credit note journal remains posted.");
                 var activeAppliedBeforeReversal = await _db.ApSupplierCreditApplications.Where(x =>
