@@ -162,9 +162,11 @@ public sealed class ManufacturingExecutionIntegrationTests
         var reservations = await ctx.WorkOrderRoutingOperations.Where(x =>
             x.CompanyId == companyId && x.WorkCentreId == centre.Id).ToListAsync();
         Assert.Equal(2, reservations.Count);
-        Assert.Equal(6m, reservations.Where(x => x.ScheduledStart.Date <= end.Date &&
-            x.ScheduledEnd.Date >= end.Date).Sum(x => x.PlannedSetupHours + x.PlannedRunHours) /
-            1m - 0m);
+        var bookedOnSecondDay = reservations.Where(x => x.ScheduledStart.Date <= end.Date &&
+            x.ScheduledEnd.Date >= end.Date).Sum(x =>
+                (x.PlannedSetupHours + x.PlannedRunHours) /
+                ((x.ScheduledEnd.Date - x.ScheduledStart.Date).Days + 1));
+        Assert.Equal(8m, bookedOnSecondDay);
     }
 
     [PostgresFact]
