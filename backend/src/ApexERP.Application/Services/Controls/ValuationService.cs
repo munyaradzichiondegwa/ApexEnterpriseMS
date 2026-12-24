@@ -464,6 +464,9 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The original customer invoice was not found.");
                 if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial))
                     throw new InvalidOperationException("Only an open posted invoice can be credited.");
+                if (await Db.ArCreditNotes.AnyAsync(x => x.CompanyId == companyId && x.ArInvoiceId == invoiceId &&
+                    x.CustomerReturnId == null && x.Status != "Cancelled" && x.Status != "Rejected", token))
+                    throw new InvalidOperationException("This invoice has an existing aggregate credit note without line-level source evidence; reconcile it before issuing a return-linked credit.");
                 if (invoice.VatAmount > 0m && !vatOutputAccountId.HasValue)
                     throw new InvalidOperationException("The original invoice carries VAT; select its VAT output control account.");
                 if (invoice.VatAmount > 0m && invoice.VatOutputAccountId.HasValue && invoice.VatOutputAccountId != vatOutputAccountId)
