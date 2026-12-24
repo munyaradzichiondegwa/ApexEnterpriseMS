@@ -196,6 +196,7 @@ namespace ApexERP.API.Controllers
                 return Ok(new { creditNote = note, lines });
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+            catch (DbUpdateException) { return Conflict(new { error = "Credit note source or invoice settlement changed concurrently. Refresh and retry." }); }
         }
 
         [HttpPost("credit-notes/{id:guid}/approve")]
@@ -210,6 +211,7 @@ namespace ApexERP.API.Controllers
                 return Ok(new { creditNote = note, lines });
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+            catch (DbUpdateException) { return Conflict(new { error = "Credit note approval state or invoice settlement changed concurrently. Refresh and retry." }); }
         }
 
         [HttpPost("credit-notes/{id:guid}/post")]
