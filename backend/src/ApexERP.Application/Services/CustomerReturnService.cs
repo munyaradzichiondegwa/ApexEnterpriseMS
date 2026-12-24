@@ -89,7 +89,7 @@ public sealed class CustomerReturnService
                 var issued = await _db.InventoryMovements.Where(x =>
                     x.CompanyId == companyId && x.MovementType == MovementType.Sale &&
                     x.DeliveryNoteLineId == deliveryLine.Id && x.Quantity < 0m)
-                    .Select(x => new { Quantity = -x.Quantity, Value = -x.Quantity * x.UnitCost, x.Reference })
+                    .Select(x => new { Quantity = -x.Quantity, Value = -x.Quantity * x.UnitCost, x.Reference, x.WarehouseId })
                     .ToListAsync(token);
                 var issuedQuantity = issued.Sum(x => x.Quantity);
                 if (issuedQuantity <= 0m)
@@ -106,7 +106,10 @@ public sealed class CustomerReturnService
                 var item = await _db.InventoryItems.FirstAsync(x =>
                     x.Id == deliveryLine.InventoryItemId && x.CompanyId == companyId, token);
                 var selectedIssues = issued;
-                Guid? sourceWarehouseId = note.WarehouseId;
+                var issueWarehouses = issued.Select(x => x.WarehouseId).Distinct().ToList();
+                if (issueWarehouses.Count > 1 || (note.WarehouseId.HasValue && issueWarehouses.Any(x => x != note.WarehouseId)))
+                    throw new InvalidOperationException("The original delivery line has inconsistent warehouse issue evidence; reconcile the dispatch before accepting a return.");
+                Guid? sourceWarehouseId = note.WarehouseId ?? issueWarehouses.SingleOrDefault();
                 if (input.InventoryLotBalanceId.HasValue)
                 {
                     var trace = await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
