@@ -1,1884 +1,980 @@
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
-namespace ApexERP.Infrastructure.Data
+namespace ApexERP.Application.Services
 {
-    /// <summary>
-    /// Central EF Core context. Multi-tenancy is enforced with two layers of global query filters:
-    /// CurrentTenantId scopes customer organisations and legal companies; CurrentCompanyId scopes
-    /// company-owned business records. Both identities are resolved from the signed access token.
-    ///
-    /// The filters FAIL CLOSED when either required identity is missing. Code that legitimately
-    /// operates across companies must use IgnoreQueryFilters() with explicit company predicates and
-    /// a narrowly scoped CrossTenantScope or SystemAccessScope when PostgreSQL RLS is enabled.
-    /// IgnoreQueryFilters() alone never bypasses database-level RLS.
-    /// </summary>
-    public class ApexErpDbContext : DbContext
+    public record PoLineRequest(Guid InventoryItemId, decimal Quantity, decimal UnitCost);
+    public record GrnLineRequest(Guid PurchaseOrderLineId, Guid InventoryItemId, decimal QuantityReceived, decimal UnitCost, string? LotNumber = null, string? SerialNumber = null, DateTime? ExpiryDate = null);
+    public record SupplierReturnLineRequest(Guid GoodsReceiptLineId, decimal Quantity);
+
+    /// <summary>PRD Module 11 (Supply Chain & Procurement): PO creation and approval, goods receipt
+    /// (which increases inventory via InventoryService and posts a GRN accrual to the GL), feeding
+    /// the three-way match (PO / GRN / AP Invoice).</summary>
+    public record ProcurementLifecycleReconciliation(
+        Guid PurchaseOrderId, string PurchaseOrderNo, string PurchaseOrderStatus,
+        decimal PurchaseOrderAmount, decimal PurchaseOrderLineAmount,
+        decimal GoodsReceivedAmount, decimal InventoryReceiptJournalAmount,
+        decimal PostedApInvoiceBaseAmount, decimal ReversedApInvoiceBaseAmount,
+        decimal PostedInventoryInvoiceAmount,
+        decimal NetPaymentAppliedAmount, decimal ReversedPaymentAppliedAmount, decimal InvoicePaidAmount,
+        decimal OpenAccrualAmount, decimal ReversedAccrualAmount, decimal AccrualDoubleCountAmount,
+        decimal CommitmentAmount, decimal CommitmentRealisedAmount, decimal CommitmentLedgerAmount,
+        decimal CommitmentLedgerRealisedAmount, decimal CommitmentOutstandingAmount,
+        decimal CommitmentLedgerOutstandingAmount, int ReleasedCommitmentCount,
+        decimal ReceiptVariance, decimal InvoiceReceiptVariance, decimal CommitmentAmountVariance,
+        decimal CommitmentRealisationVariance, decimal PaymentAllocationVariance,
+        bool Reconciled, IReadOnlyList<string> Exceptions);
+
+    public class SupplyChainService
     {
-        /// <summary>Resolved once per request from the authenticated user's JWT claims.</summary>
-        public Guid? CurrentCompanyId { get; set; }
+        private readonly ApexErpDbContext _db;
+        private readonly InventoryService _inventory;
 
-        /// <summary>Customer organisation (tenant) resolved from the signed access token.</summary>
-        public Guid? CurrentTenantId { get; set; }
-
-        /// <summary>The signed-in user for this request (from the JWT "sub" claim). Used to stamp
-        /// CreatedBy/UpdatedBy on every saved row, which segregation-of-duties checks rely on.</summary>
-        public Guid? CurrentUserId { get; set; }
-
-        /// <summary>Client IP of the current request (set by the tenant middleware). Audit rows use it when no
-        /// address is passed explicitly, so every audited action records where it came from (spec 12.2).</summary>
-        public string? CurrentIpAddress { get; set; }
-
-        /// <summary>True only inside a <see cref="CrossTenantScope"/>: the code deliberately reads across companies (group consolidation,
-        /// inter-company postings). With row-level security enabled this is what lets the database allow it.</summary>
-        public bool AllowCrossTenant { get; set; }
-
-        /// <summary>True only inside an explicitly named platform/system operation (authentication, tenant resolution,
-        /// webhook verification, or background-job discovery). A missing company identity alone never grants RLS bypass.</summary>
-        internal bool AllowSystemAccess { get; set; }
-
-        internal string? SystemAccessReason { get; set; }
-
-        public ApexErpDbContext(DbContextOptions<ApexErpDbContext> options) : base(options) { }
-
-        // Core / tenancy
-        public DbSet<CustomerOrganisation> CustomerOrganisations => Set<CustomerOrganisation>();
-        public DbSet<Company> Companies => Set<Company>();
-        public DbSet<Role> Roles => Set<Role>();
-        public DbSet<User> Users => Set<User>();
-        public DbSet<AuditLogEntry> AuditLogs => Set<AuditLogEntry>();
-        public DbSet<WorkflowRequest> WorkflowRequests => Set<WorkflowRequest>();
-        public DbSet<WorkflowApproval> WorkflowApprovals => Set<WorkflowApproval>();
-        public DbSet<ApprovalChain> ApprovalChains => Set<ApprovalChain>();
-        public DbSet<ApprovalChainTier> ApprovalChainTiers => Set<ApprovalChainTier>();
-
-        // Financial / GL
-        public DbSet<GlAccount> GlAccounts => Set<GlAccount>();
-        public DbSet<AccountingPeriod> AccountingPeriods => Set<AccountingPeriod>();
-        public DbSet<CostCentre> CostCentres => Set<CostCentre>();
-        public DbSet<Segment> Segments => Set<Segment>();
-        public DbSet<StatisticalAccount> StatisticalAccounts => Set<StatisticalAccount>();
-        public DbSet<JournalEntry> JournalEntries => Set<JournalEntry>();
-        public DbSet<JournalLine> JournalLines => Set<JournalLine>();
-        public DbSet<ExchangeRate> ExchangeRates => Set<ExchangeRate>();
-        public DbSet<TaxCode> TaxCodes => Set<TaxCode>();
-        public DbSet<TaxAccountMapping> TaxAccountMappings => Set<TaxAccountMapping>();
-        public DbSet<InvoiceTaxComponent> InvoiceTaxComponents => Set<InvoiceTaxComponent>();
-        public DbSet<PayeTaxBand> PayeTaxBands => Set<PayeTaxBand>();
-        public DbSet<DividendDeclaration> DividendDeclarations => Set<DividendDeclaration>();
-        public DbSet<FinancialStatementNote> FinancialStatementNotes => Set<FinancialStatementNote>();
-
-        // AR / AP / Cash
-        public DbSet<Customer> Customers => Set<Customer>();
-        public DbSet<ArInvoice> ArInvoices => Set<ArInvoice>();
-        public DbSet<ArInvoiceLine> ArInvoiceLines => Set<ArInvoiceLine>();
-        public DbSet<ArReceipt> ArReceipts => Set<ArReceipt>();
-        public DbSet<ArReceiptAllocation> ArReceiptAllocations => Set<ArReceiptAllocation>();
-        public DbSet<Supplier> Suppliers => Set<Supplier>();
-        public DbSet<ApInvoice> ApInvoices => Set<ApInvoice>();
-        public DbSet<ApInvoiceLine> ApInvoiceLines => Set<ApInvoiceLine>();
-        public DbSet<ApPayment> ApPayments => Set<ApPayment>();
-        public DbSet<ZimbabweDswtWithholdingRecord> ZimbabweDswtWithholdingRecords => Set<ZimbabweDswtWithholdingRecord>();
-        public DbSet<ZimbabweDswtFiling> ZimbabweDswtFilings => Set<ZimbabweDswtFiling>();
-        public DbSet<ZimbabweElectronicCommerceOperator> ZimbabweElectronicCommerceOperators => Set<ZimbabweElectronicCommerceOperator>();
-        public DbSet<ZimbabweElectronicCommerceRevenueRecord> ZimbabweElectronicCommerceRevenueRecords => Set<ZimbabweElectronicCommerceRevenueRecord>();
-        public DbSet<ZimbabweElectronicCommerceFiling> ZimbabweElectronicCommerceFilings => Set<ZimbabweElectronicCommerceFiling>();
-        public DbSet<ApPaymentAllocation> ApPaymentAllocations => Set<ApPaymentAllocation>();
-        public DbSet<BankAccount> BankAccounts => Set<BankAccount>();
-        public DbSet<BankTransaction> BankTransactions => Set<BankTransaction>();
-
-        // Inventory / Fixed Assets
-        public DbSet<Warehouse> Warehouses => Set<Warehouse>();
-        public DbSet<InventoryItem> InventoryItems => Set<InventoryItem>();
-        public DbSet<InventoryCostLayer> InventoryCostLayers => Set<InventoryCostLayer>();
-        public DbSet<InventoryMovement> InventoryMovements => Set<InventoryMovement>();
-        public DbSet<InventoryLotBalance> InventoryLotBalances => Set<InventoryLotBalance>();
-        public DbSet<InventoryLotQuarantineEvent> InventoryLotQuarantineEvents => Set<InventoryLotQuarantineEvent>();
-        public DbSet<InventoryCount> InventoryCounts => Set<InventoryCount>();
-        public DbSet<InventoryCountLine> InventoryCountLines => Set<InventoryCountLine>();
-        public DbSet<AssetCategory> AssetCategories => Set<AssetCategory>();
-        public DbSet<FixedAsset> FixedAssets => Set<FixedAsset>();
-        public DbSet<FixedAssetComponentAllocation> FixedAssetComponentAllocations => Set<FixedAssetComponentAllocation>();
-        public DbSet<DepreciationEntry> DepreciationEntries => Set<DepreciationEntry>();
-
-        // HR / Payroll
-        public DbSet<Department> Departments => Set<Department>();
-        public DbSet<Employee> Employees => Set<Employee>();
-        public DbSet<PayrollRun> PayrollRuns => Set<PayrollRun>();
-        public DbSet<PayrollLine> PayrollLines => Set<PayrollLine>();
-        public DbSet<LeaveRequest> LeaveRequests => Set<LeaveRequest>();
-
-        // Supply Chain
-        public DbSet<Vendor> Vendors => Set<Vendor>();
-        public DbSet<PurchaseOrder> PurchaseOrders => Set<PurchaseOrder>();
-        public DbSet<PurchaseOrderLine> PurchaseOrderLines => Set<PurchaseOrderLine>();
-        public DbSet<GoodsReceipt> GoodsReceipts => Set<GoodsReceipt>();
-        public DbSet<GoodsReceiptLine> GoodsReceiptLines => Set<GoodsReceiptLine>();
-        public DbSet<SupplierReturn> SupplierReturns => Set<SupplierReturn>();
-        public DbSet<SupplierReturnLine> SupplierReturnLines => Set<SupplierReturnLine>();
-
-        // CRM & Sales
-        public DbSet<CrmLead> CrmLeads => Set<CrmLead>();
-        public DbSet<SalesOrder> SalesOrders => Set<SalesOrder>();
-        public DbSet<SalesOrderLine> SalesOrderLines => Set<SalesOrderLine>();
-
-        // Manufacturing
-        public DbSet<BomHeader> BomHeaders => Set<BomHeader>();
-        public DbSet<BomLine> BomLines => Set<BomLine>();
-        public DbSet<WorkOrder> WorkOrders => Set<WorkOrder>();
-        public DbSet<ManufacturingWorkCentre> ManufacturingWorkCentres => Set<ManufacturingWorkCentre>();
-        public DbSet<WorkOrderRoutingOperation> WorkOrderRoutingOperations => Set<WorkOrderRoutingOperation>();
-        public DbSet<ManufacturingInspection> ManufacturingInspections => Set<ManufacturingInspection>();
-        public DbSet<ManufacturingScrapRecord> ManufacturingScrapRecords => Set<ManufacturingScrapRecord>();
-        public DbSet<ManufacturingReworkRecord> ManufacturingReworkRecords => Set<ManufacturingReworkRecord>();
-        public DbSet<ManufacturingVariance> ManufacturingVariances => Set<ManufacturingVariance>();
-
-        // Projects
-        public DbSet<Project> Projects => Set<Project>();
-        public DbSet<ProjectTask> ProjectTasks => Set<ProjectTask>();
-        public DbSet<ProjectResourcePlan> ProjectResourcePlans => Set<ProjectResourcePlan>();
-        public DbSet<ProjectMilestone> ProjectMilestones => Set<ProjectMilestone>();
-        public DbSet<ProjectMilestoneBilling> ProjectMilestoneBillings => Set<ProjectMilestoneBilling>();
-        public DbSet<ProjectMilestoneCredit> ProjectMilestoneCredits => Set<ProjectMilestoneCredit>();
-        public DbSet<ProjectCostJournal> ProjectCostJournals => Set<ProjectCostJournal>();
-        public DbSet<ProjectCloseout> ProjectCloseouts => Set<ProjectCloseout>();
-        public DbSet<Timesheet> Timesheets => Set<Timesheet>();
-
-        // FDMS fiscalisation
-        public DbSet<FdmsSubmission> FdmsSubmissions => Set<FdmsSubmission>();
-
-        // Group / Inter-Company / Consolidation
-        public DbSet<InterCompanyRule> InterCompanyRules => Set<InterCompanyRule>();
-        public DbSet<IntercompanyTransaction> IntercompanyTransactions => Set<IntercompanyTransaction>();
-        public DbSet<NettingBatch> NettingBatches => Set<NettingBatch>();
-
-        // Controls: visible exception queue (failed inter-company mirrors, etc.)
-        public DbSet<ExceptionItem> ExceptionItems => Set<ExceptionItem>();
-
-        // ---- Controls, automation and integrations (APEXERP spec) ----
-        public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
-        public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
-        public DbSet<MfaRecoveryCode> MfaRecoveryCodes => Set<MfaRecoveryCode>();
-        public DbSet<CompanySetting> CompanySettings => Set<CompanySetting>();
-        public DbSet<SoDConflictRule> SoDConflictRules => Set<SoDConflictRule>();
-        public DbSet<ApprovalDelegation> ApprovalDelegations => Set<ApprovalDelegation>();
-        public DbSet<ApprovalMatrixTier> ApprovalMatrixTiers => Set<ApprovalMatrixTier>();
-        public DbSet<MaterialityConfiguration> MaterialityConfigurations => Set<MaterialityConfiguration>();
-        public DbSet<ControlException> ControlExceptions => Set<ControlException>();
-        public DbSet<AccountingPolicyVersion> AccountingPolicyVersions => Set<AccountingPolicyVersion>();
-        public DbSet<AccrualSchedule> AccrualSchedules => Set<AccrualSchedule>();
-        public DbSet<PrepaymentSchedule> PrepaymentSchedules => Set<PrepaymentSchedule>();
-        public DbSet<PrepaymentScheduleLine> PrepaymentScheduleLines => Set<PrepaymentScheduleLine>();
-        public DbSet<RevenueContract> RevenueContracts => Set<RevenueContract>();
-        public DbSet<PerformanceObligation> PerformanceObligations => Set<PerformanceObligation>();
-        public DbSet<RevenueScheduleLine> RevenueScheduleLines => Set<RevenueScheduleLine>();
-        public DbSet<ImpairmentAssessment> ImpairmentAssessments => Set<ImpairmentAssessment>();
-        public DbSet<InventoryNrvAssessment> InventoryNrvAssessments => Set<InventoryNrvAssessment>();
-        public DbSet<EclLossRate> EclLossRates => Set<EclLossRate>();
-        public DbSet<EclProvisionRun> EclProvisionRuns => Set<EclProvisionRun>();
-        public DbSet<CreditLimitOverride> CreditLimitOverrides => Set<CreditLimitOverride>();
-        public DbSet<ArCreditNote> ArCreditNotes => Set<ArCreditNote>();
-        public DbSet<ApPaymentRun> ApPaymentRuns => Set<ApPaymentRun>();
-        public DbSet<ApPaymentRunItem> ApPaymentRunItems => Set<ApPaymentRunItem>();
-        public DbSet<SupplierBankChange> SupplierBankChanges => Set<SupplierBankChange>();
-        public DbSet<BankReconciliation> BankReconciliations => Set<BankReconciliation>();
-        public DbSet<PettyCashFund> PettyCashFunds => Set<PettyCashFund>();
-        public DbSet<PettyCashVoucher> PettyCashVouchers => Set<PettyCashVoucher>();
-        public DbSet<ReconciliationRun> ReconciliationRuns => Set<ReconciliationRun>();
-        public DbSet<PeriodCloseTask> PeriodCloseTasks => Set<PeriodCloseTask>();
-        public DbSet<AuditEvidenceReference> AuditEvidenceReferences => Set<AuditEvidenceReference>();
-        public DbSet<ControlTestResult> ControlTestResults => Set<ControlTestResult>();
-        public DbSet<JobExecution> JobExecutions => Set<JobExecution>();
-        public DbSet<StatutoryRate> StatutoryRates => Set<StatutoryRate>();
-        public DbSet<IntegrationEndpoint> IntegrationEndpoints => Set<IntegrationEndpoint>();
-        public DbSet<IntegrationMessage> IntegrationMessages => Set<IntegrationMessage>();
-
-        // Public Sector & Government
-        public DbSet<FundCentre> FundCentres => Set<FundCentre>();
-        public DbSet<PublicSectorBudgetAllocation> PublicSectorBudgetAllocations => Set<PublicSectorBudgetAllocation>();
-        public DbSet<PublicSectorBudgetVersion> PublicSectorBudgetVersions => Set<PublicSectorBudgetVersion>();
-        public DbSet<PublicSectorBudgetVersionLine> PublicSectorBudgetVersionLines => Set<PublicSectorBudgetVersionLine>();
-        public DbSet<PublicSectorBudgetReconciliation> PublicSectorBudgetReconciliations => Set<PublicSectorBudgetReconciliation>();
-        public DbSet<PublicSectorBudgetExecutionActual> PublicSectorBudgetExecutionActuals => Set<PublicSectorBudgetExecutionActual>();
-        public DbSet<PublicSectorCashPeriodAttestation> PublicSectorCashPeriodAttestations => Set<PublicSectorCashPeriodAttestation>();
-        public DbSet<PublicSectorExpectedCashSource> PublicSectorExpectedCashSources => Set<PublicSectorExpectedCashSource>();
-        public DbSet<PublicSectorCashSourceSubmission> PublicSectorCashSourceSubmissions => Set<PublicSectorCashSourceSubmission>();
-        public DbSet<PublicSectorCashSourceReconciliationLine> PublicSectorCashSourceReconciliationLines => Set<PublicSectorCashSourceReconciliationLine>();
-        public DbSet<PublicSectorExpectedCashSourceRegisterAttestation> PublicSectorExpectedCashSourceRegisterAttestations => Set<PublicSectorExpectedCashSourceRegisterAttestation>();
-        public DbSet<PublicSectorBudgetVarianceExplanation> PublicSectorBudgetVarianceExplanations => Set<PublicSectorBudgetVarianceExplanation>();
-        public DbSet<PublicSectorTaxBudgetPolicy> PublicSectorTaxBudgetPolicies => Set<PublicSectorTaxBudgetPolicy>();
-        public DbSet<SettlementComponentAllocation> SettlementComponentAllocations => Set<SettlementComponentAllocation>();
-        public DbSet<Commitment> Commitments => Set<Commitment>();
-        public DbSet<CommitmentLedgerEntry> CommitmentLedgerEntries => Set<CommitmentLedgerEntry>();
-        public DbSet<ModifiedCashRecognitionPolicy> ModifiedCashRecognitionPolicies => Set<ModifiedCashRecognitionPolicy>();
-        public DbSet<ModifiedCashRecognitionMapping> ModifiedCashRecognitionMappings => Set<ModifiedCashRecognitionMapping>();
-        public DbSet<ModifiedCashRecognitionLedgerEvent> ModifiedCashRecognitionLedgerEvents => Set<ModifiedCashRecognitionLedgerEvent>();
-        public DbSet<PublicSectorGoodsReceiptAcceptance> PublicSectorGoodsReceiptAcceptances => Set<PublicSectorGoodsReceiptAcceptance>();
-        public DbSet<BankStatementImportBatch> BankStatementImportBatches => Set<BankStatementImportBatch>();
-        public DbSet<BankStatementImportedTransaction> BankStatementImportedTransactions => Set<BankStatementImportedTransaction>();
-        public DbSet<ExternalCashbookImportBatch> ExternalCashbookImportBatches => Set<ExternalCashbookImportBatch>();
-        public DbSet<ExternalCashbookImportedTransaction> ExternalCashbookImportedTransactions => Set<ExternalCashbookImportedTransaction>();
-        public DbSet<ExternalCashbookTransferPair> ExternalCashbookTransferPairs => Set<ExternalCashbookTransferPair>();
-        public DbSet<TenderNotice> TenderNotices => Set<TenderNotice>();
-        public DbSet<TenderBid> TenderBids => Set<TenderBid>();
-        public DbSet<ProcurementLifecycleEvent> ProcurementLifecycleEvents => Set<ProcurementLifecycleEvent>();
-        public DbSet<AssetVerificationBatch> AssetVerificationBatches => Set<AssetVerificationBatch>();
-        public DbSet<AssetVerificationScan> AssetVerificationScans => Set<AssetVerificationScan>();
-        public DbSet<AssetRevaluation> AssetRevaluations => Set<AssetRevaluation>();
-
-        // Grants, Donors & NGO
-        public DbSet<Grant> Grants => Set<Grant>();
-        public DbSet<GrantBudgetLine> GrantBudgetLines => Set<GrantBudgetLine>();
-        public DbSet<SubAward> SubAwards => Set<SubAward>();
-        public DbSet<SubAwardDisbursement> SubAwardDisbursements => Set<SubAwardDisbursement>();
-        public DbSet<Beneficiary> Beneficiaries => Set<Beneficiary>();
-        public DbSet<Distribution> Distributions => Set<Distribution>();
-        public DbSet<GrantCloseoutChecklist> GrantCloseoutChecklists => Set<GrantCloseoutChecklist>();
-
-        // Enterprise platform: tenant operations and platform control-plane records.
-        public DbSet<OrganisationalBranch> OrganisationalBranches => Set<OrganisationalBranch>();
-        public DbSet<CompanyMembership> CompanyMemberships => Set<CompanyMembership>();
-        public DbSet<SubscriptionPlan> SubscriptionPlans => Set<SubscriptionPlan>();
-        public DbSet<TenantSubscription> TenantSubscriptions => Set<TenantSubscription>();
-        public DbSet<JurisdictionProfile> JurisdictionProfiles => Set<JurisdictionProfile>();
-        public DbSet<TenantJurisdiction> TenantJurisdictions => Set<TenantJurisdiction>();
-        public DbSet<DeploymentProfile> DeploymentProfiles => Set<DeploymentProfile>();
-        public DbSet<TenantOnboarding> TenantOnboardings => Set<TenantOnboarding>();
-        public DbSet<TenantAdministratorInvitation> TenantAdministratorInvitations => Set<TenantAdministratorInvitation>();
-        public DbSet<CompanyUserInvitation> CompanyUserInvitations => Set<CompanyUserInvitation>();
-        public DbSet<PlatformAuditEvent> PlatformAuditEvents => Set<PlatformAuditEvent>();
-        public DbSet<TenantSupportGrant> TenantSupportGrants => Set<TenantSupportGrant>();
-        public DbSet<TenantOperationalCheck> TenantOperationalChecks => Set<TenantOperationalCheck>();
-        public DbSet<TenantLifecycleJob> TenantLifecycleJobs => Set<TenantLifecycleJob>();
-        public DbSet<TenantSlaPolicy> TenantSlaPolicies => Set<TenantSlaPolicy>();
-        public DbSet<TenantSlaIncident> TenantSlaIncidents => Set<TenantSlaIncident>();
-
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        public SupplyChainService(ApexErpDbContext db, InventoryService inventory)
         {
-            base.OnModelCreating(modelBuilder);
-
-            modelBuilder.Entity<ProjectTask>()
-                .HasAlternateKey(x => new { x.Id, x.CompanyId, x.ProjectId });
-            modelBuilder.Entity<ProjectTask>()
-                .HasOne(x => x.PredecessorTask)
-                .WithMany(x => x.DependentTasks)
-                .HasForeignKey(x => new { x.PredecessorTaskId, x.CompanyId, x.ProjectId })
-                .HasPrincipalKey(x => new { x.Id, x.CompanyId, x.ProjectId })
-                .OnDelete(DeleteBehavior.Restrict);
-
-            modelBuilder.Entity<ManufacturingWorkCentre>().HasIndex(x => new { x.CompanyId, x.Code }).IsUnique();
-            modelBuilder.Entity<WorkOrderRoutingOperation>().HasIndex(x => new { x.CompanyId, x.WorkOrderId, x.Sequence }).IsUnique();
-            modelBuilder.Entity<ManufacturingInspection>().HasIndex(x => new { x.CompanyId, x.WorkOrderId, x.InspectionType, x.InspectionDate });
-            modelBuilder.Entity<ManufacturingScrapRecord>().HasIndex(x => new { x.CompanyId, x.WorkOrderId, x.Status });
-            modelBuilder.Entity<ManufacturingReworkRecord>().HasIndex(x => new { x.CompanyId, x.WorkOrderId, x.Status });
-            modelBuilder.Entity<ManufacturingVariance>().HasIndex(x => new { x.CompanyId, x.WorkOrderId }).IsUnique();
-            modelBuilder.Entity<ProjectResourcePlan>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.Status });
-            modelBuilder.Entity<ProjectMilestone>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.MilestoneNumber }).IsUnique();
-            modelBuilder.Entity<ProjectMilestoneBilling>().HasIndex(x => new { x.CompanyId, x.InvoiceId }).IsUnique();
-            modelBuilder.Entity<ProjectMilestoneBilling>().HasIndex(x => new { x.CompanyId, x.ProjectMilestoneId, x.BilledAt });
-            modelBuilder.Entity<ProjectMilestoneCredit>().HasIndex(x => new { x.CompanyId, x.CreditNoteId }).IsUnique();
-            modelBuilder.Entity<ProjectMilestoneCredit>().HasIndex(x => new { x.CompanyId, x.ProjectMilestoneBillingId });
-            modelBuilder.Entity<ProjectMilestoneCredit>().HasIndex(x => new { x.CompanyId, x.ProjectMilestoneId, x.LinkedAt });
-            modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.JournalEntryId }).IsUnique();
-            modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.ReversalJournalEntryId })
-                .IsUnique().HasFilter("\"ReversalJournalEntryId\" IS NOT NULL");
-            modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.SourceType, x.SourceId })
-                .IsUnique().HasFilter("\"Status\" <> 'Reversed'");
-            modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.CostDate });
-            modelBuilder.Entity<ProjectCloseout>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.Status });
-            modelBuilder.Entity<FixedAsset>().HasIndex(x => new { x.CompanyId, x.AcquisitionJournalLineId })
-                .IsUnique().HasFilter("\"AcquisitionJournalLineId\" IS NOT NULL");
-            modelBuilder.Entity<FixedAsset>().HasIndex(x => new { x.CompanyId, x.DisposalJournalEntryId })
-                .IsUnique().HasFilter("\"DisposalJournalEntryId\" IS NOT NULL");
-            modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.BatchId, x.ComponentAssetId }).IsUnique();
-            modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.ParentAssetId, x.Status });
-            modelBuilder.Entity<SupplierReturn>().HasIndex(x => new { x.CompanyId, x.ReturnNumber }).IsUnique();
-            modelBuilder.Entity<SupplierReturnLine>().HasIndex(x => new { x.CompanyId, x.SupplierReturnId, x.GoodsReceiptLineId }).IsUnique();
-            modelBuilder.Entity<SupplierReturnLine>().HasIndex(x => new { x.CompanyId, x.ApInvoiceLineId });
-            modelBuilder.Entity<SupplierReturnLine>().HasOne<ApInvoiceLine>().WithMany()
-                .HasForeignKey(x => x.ApInvoiceLineId).OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_SupplierReturnLines_ApInvoiceLines_ApInvoiceLineId");
-            modelBuilder.Entity<SupplierReturn>().HasMany(x => x.Lines).WithOne()
-                .HasForeignKey(x => x.SupplierReturnId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.WarehouseId, x.LotNumber });
-            modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.SerialNumber }).IsUnique().HasFilter("\"SerialNumber\" IS NOT NULL");
-            modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.ExpiryDate });
-            modelBuilder.Entity<InventoryLotQuarantineEvent>().HasIndex(x =>
-                new { x.CompanyId, x.InventoryLotBalanceId, x.OccurredAt });
-            modelBuilder.Entity<InventoryLotQuarantineEvent>().HasOne<InventoryLotBalance>()
-                .WithMany().HasForeignKey(x => x.InventoryLotBalanceId)
-                .OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_InventoryLotQuarantineEvents_InventoryLotBalances_InventoryLotBalanceId");
-            modelBuilder.Entity<InventoryCount>().HasIndex(x => new { x.CompanyId, x.CountNumber }).IsUnique();
-            modelBuilder.Entity<InventoryCountLine>().HasIndex(x => new { x.CompanyId, x.InventoryCountId, x.InventoryItemId, x.InventoryLotBalanceId });
-
-            modelBuilder.Entity<WorkOrder>()
-                .HasOne<Warehouse>()
-                .WithMany()
-                .HasForeignKey(x => x.WarehouseId)
-                .OnDelete(DeleteBehavior.Restrict);
-
-            // Customer organisation (tenant) owns one or more legal entities (companies).
-            // Restrict delete so tenant removal cannot cascade into accounting records.
-            modelBuilder.Entity<CustomerOrganisation>()
-                .HasMany(t => t.Companies)
-                .WithOne(c => c.Tenant)
-                .HasForeignKey(c => c.TenantId)
-                .OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<CustomerOrganisation>()
-                .HasIndex(t => t.RegistrationNumber);
-            modelBuilder.Entity<Company>()
-                .HasIndex(c => c.TenantId);
-            modelBuilder.Entity<CustomerOrganisation>()
-                .HasQueryFilter(t => CurrentTenantId != null && t.Id == CurrentTenantId);
-            modelBuilder.Entity<Company>()
-                .HasQueryFilter(c => CurrentTenantId != null && c.TenantId == CurrentTenantId);
-
-            // Enterprise platform constraints. Platform catalogue/audit rows are deliberately
-            // outside tenant query filters and must only be exposed through platform-admin policies.
-            modelBuilder.Entity<OrganisationalBranch>().HasIndex(x => new { x.CompanyId, x.Code }).IsUnique();
-            modelBuilder.Entity<Department>().Property(x => x.IsActive).HasDefaultValue(true);
-            modelBuilder.Entity<Department>().HasIndex(x => new { x.CompanyId, x.BranchId });
-            modelBuilder.Entity<CostCentre>().HasIndex(x => new { x.CompanyId, x.BranchId });
-            modelBuilder.Entity<CompanyMembership>().HasIndex(x => new { x.CompanyId, x.UserId }).IsUnique();
-            modelBuilder.Entity<CompanyMembership>().HasIndex(x => new { x.UserId, x.IsActive });
-            modelBuilder.Entity<SubscriptionPlan>().HasIndex(x => x.Code).IsUnique();
-            modelBuilder.Entity<TenantSubscription>().HasIndex(x => new { x.TenantId, x.Status });
-            modelBuilder.Entity<DeploymentProfile>().HasIndex(x => new { x.Code, x.Version }).IsUnique();
-            modelBuilder.Entity<JurisdictionProfile>().HasIndex(x => x.CountryCode).IsUnique();
-            modelBuilder.Entity<TenantJurisdiction>().HasIndex(x => new { x.TenantId, x.CompanyId, x.CountryCode }).IsUnique();
-            modelBuilder.Entity<TenantOnboarding>().HasIndex(x => x.TenantId).IsUnique();
-            modelBuilder.Entity<TenantAdministratorInvitation>().HasIndex(x => x.TokenHash).IsUnique();
-            modelBuilder.Entity<CompanyUserInvitation>().HasIndex(x => x.TokenHash).IsUnique();
-            modelBuilder.Entity<CompanyUserInvitation>().HasIndex(x => new { x.TenantId, x.Email, x.AcceptedAt });
-            modelBuilder.Entity<TenantSupportGrant>().HasIndex(x => new { x.TenantId, x.Status, x.ExpiresAt });
-            modelBuilder.Entity<TenantOperationalCheck>().HasIndex(x => new { x.TenantId, x.CheckCode, x.CheckedAt });
-            modelBuilder.Entity<TenantLifecycleJob>().HasIndex(x => new { x.TenantId, x.Status, x.CreatedAt });
-            modelBuilder.Entity<TenantSlaPolicy>().HasIndex(x => x.TenantId).IsUnique();
-            modelBuilder.Entity<TenantSlaIncident>().HasIndex(x => new { x.TenantId, x.IncidentNumber }).IsUnique();
-            modelBuilder.Entity<TenantSlaIncident>().HasIndex(x => new { x.TenantId, x.Status, x.OpenedAt });
-            // FK indexes are explicit so the migration, snapshot and production query plan remain aligned.
-            modelBuilder.Entity<OrganisationalBranch>().HasIndex(x => x.ParentBranchId);
-            modelBuilder.Entity<CompanyMembership>().HasIndex(x => x.RoleId);
-            modelBuilder.Entity<TenantSubscription>().HasIndex(x => x.PlanId);
-            modelBuilder.Entity<TenantSubscription>().HasIndex(x => x.PendingPlanId);
-            modelBuilder.Entity<TenantSubscription>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_TenantSubscriptions_PendingPlanSchedule",
-                    "(\"PendingPlanId\" IS NULL) = (\"PendingPlanEffectiveAt\" IS NULL) AND (\"PendingPlanId\" IS NOT NULL OR (\"PendingSeatOverride\" IS NULL AND \"PendingCompanyOverride\" IS NULL))");
-                t.HasCheckConstraint("CK_TenantSubscriptions_PendingSeatOverride",
-                    "\"PendingSeatOverride\" IS NULL OR \"PendingSeatOverride\" > 0");
-                t.HasCheckConstraint("CK_TenantSubscriptions_PendingCompanyOverride",
-                    "\"PendingCompanyOverride\" IS NULL OR \"PendingCompanyOverride\" > 0");
-            });
-            modelBuilder.Entity<TenantLifecycleJob>().HasIndex(x => new { x.TenantId, x.JobType, x.IdempotencyKey })
-                .IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
-            modelBuilder.Entity<TenantLifecycleJob>().ToTable(t =>
-                t.HasCheckConstraint("CK_TenantLifecycleJobs_RenewalIdempotencyKey",
-                    "\"IdempotencyKey\" IS NULL OR (\"JobType\" = 'Renewal' AND length(\"IdempotencyKey\") BETWEEN 8 AND 128 AND \"IdempotencyKey\" ~ '^[A-Za-z0-9_.:-]+$')"));
-            modelBuilder.Entity<TenantJurisdiction>().HasIndex(x => x.CompanyId);
-            modelBuilder.Entity<TenantJurisdiction>().HasIndex(x => x.CountryCode);
-            modelBuilder.Entity<TenantOnboarding>().HasIndex(x => x.DeploymentProfileId);
-            modelBuilder.Entity<TenantAdministratorInvitation>().HasIndex(x => x.AcceptedUserId);
-            modelBuilder.Entity<TenantAdministratorInvitation>().HasIndex(x => x.CompanyId);
-            modelBuilder.Entity<TenantAdministratorInvitation>().HasIndex(x => x.TenantId);
-            modelBuilder.Entity<CompanyUserInvitation>().HasIndex(x => x.AcceptedUserId);
-            modelBuilder.Entity<CompanyUserInvitation>().HasIndex(x => x.CompanyId);
-            modelBuilder.Entity<CompanyUserInvitation>().HasIndex(x => x.InvitedBy);
-            modelBuilder.Entity<CompanyUserInvitation>().HasIndex(x => x.RoleId);
-            modelBuilder.Entity<Department>().HasIndex(x => x.BranchId);
-            modelBuilder.Entity<CostCentre>().HasIndex(x => x.BranchId);
-            modelBuilder.Entity<TenantSlaPolicy>().Property(x => x.BusinessHoursJson).HasColumnType("jsonb");
-            modelBuilder.Entity<PlatformAuditEvent>().HasIndex(x => new { x.TenantId, x.CreatedAt });
-            modelBuilder.Entity<OrganisationalBranch>().Property(x => x.Code).HasMaxLength(40);
-            modelBuilder.Entity<SubscriptionPlan>().Property(x => x.ModuleCodesJson).HasColumnType("jsonb");
-            modelBuilder.Entity<DeploymentProfile>().Property(x => x.ConfigurationJson).HasColumnType("jsonb");
-            modelBuilder.Entity<DeploymentProfile>().Property(x => x.Version).HasDefaultValue(1);
-            modelBuilder.Entity<DeploymentProfile>().Property(x => x.ConfigurationSchemaVersion).HasDefaultValue(1);
-            modelBuilder.Entity<TenantJurisdiction>().Property(x => x.TaxConfigurationJson).HasColumnType("jsonb");
-            modelBuilder.Entity<TenantOnboarding>().Property(x => x.CompletedStepsJson).HasColumnType("jsonb");
-            modelBuilder.Entity<PlatformAuditEvent>().Property(x => x.DetailsJson).HasColumnType("jsonb");
-            modelBuilder.Entity<TenantOperationalCheck>().Property(x => x.DetailsJson).HasColumnType("jsonb");
-
-            // Explicitly model every FK created by the enterprise platform migration.
-            modelBuilder.Entity<WorkflowRequest>().HasOne<FundCentre>().WithMany()
-                .HasForeignKey(x => x.FundCentreId).OnDelete(DeleteBehavior.Restrict);
-                        modelBuilder.Entity<WorkflowApproval>().HasOne<Company>().WithMany()
-                .HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<OrganisationalBranch>().HasOne<Company>().WithMany()
-                .HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<OrganisationalBranch>().HasOne<OrganisationalBranch>().WithMany()
-                .HasForeignKey(x => x.ParentBranchId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<CompanyMembership>().HasOne<Company>().WithMany()
-                .HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<CompanyMembership>().HasOne<User>().WithMany()
-                .HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<CompanyMembership>().HasOne<Role>().WithMany()
-                .HasForeignKey(x => x.RoleId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<TenantSubscription>().HasOne<CustomerOrganisation>().WithMany()
-                .HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<TenantSubscription>().HasOne<SubscriptionPlan>().WithMany()
-                .HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<TenantSubscription>().HasOne<SubscriptionPlan>().WithMany()
-                .HasForeignKey(x => x.PendingPlanId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<TenantJurisdiction>().HasOne<CustomerOrganisation>().WithMany()
-                .HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<TenantJurisdiction>().HasOne<Company>().WithMany()
-                .HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<TenantJurisdiction>().HasOne<JurisdictionProfile>().WithMany()
-                .HasForeignKey(x => x.CountryCode).HasPrincipalKey(x => x.CountryCode).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<TenantOnboarding>().HasOne<CustomerOrganisation>().WithMany()
-                .HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<TenantOnboarding>().HasOne<DeploymentProfile>().WithMany()
-                .HasForeignKey(x => x.DeploymentProfileId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<TenantAdministratorInvitation>().HasOne<CustomerOrganisation>().WithMany()
-                .HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<TenantAdministratorInvitation>().HasOne<Company>().WithMany()
-                .HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<TenantAdministratorInvitation>().HasOne<User>().WithMany()
-                .HasForeignKey(x => x.AcceptedUserId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<CompanyUserInvitation>().HasOne<CustomerOrganisation>().WithMany()
-                .HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<CompanyUserInvitation>().HasOne<Company>().WithMany()
-                .HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<CompanyUserInvitation>().HasOne<Role>().WithMany()
-                .HasForeignKey(x => x.RoleId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<CompanyUserInvitation>().HasOne<User>().WithMany()
-                .HasForeignKey(x => x.InvitedBy).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<CompanyUserInvitation>().HasOne<User>().WithMany()
-                .HasForeignKey(x => x.AcceptedUserId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<Department>().HasOne<OrganisationalBranch>().WithMany()
-                .HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<CostCentre>().HasOne<OrganisationalBranch>().WithMany()
-                .HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<TenantSlaPolicy>().HasOne<CustomerOrganisation>().WithMany()
-                .HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<TenantSlaIncident>().HasOne<CustomerOrganisation>().WithMany()
-                .HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
-
-            // ---- Decimal precision: NUMERIC(20,6) everywhere per PRD Section 5 ----
-            // ---- Dates: every DateTime is stored/read as UTC. Npgsql refuses to write a DateTime whose
-            //      Kind is Unspecified (e.g. "2026-10-31" bound from JSON, or new DateTime(y, m, 1)) to a
-            //      `timestamp with time zone` column, which would otherwise fail the first posting of a month.
-            foreach (var entityType in modelBuilder.Model.GetEntityTypes())
-            {
-                foreach (var property in entityType.GetProperties())
-                {
-                    if (property.ClrType == typeof(decimal) || property.ClrType == typeof(decimal?))
-                    {
-                        property.SetColumnType("numeric(20,6)");
-                    }
-                    else if (property.ClrType == typeof(DateTime))
-                    {
-                        property.SetValueConverter(UtcConverter);
-                    }
-                    else if (property.ClrType == typeof(DateTime?))
-                    {
-                        property.SetValueConverter(NullableUtcConverter);
-                    }
-                }
-            }
-
-            // ---- Unique/business indexes ----
-            modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.StatementReference }).IsUnique().HasDatabaseName("UX_ExternalCashbookBatch_StatementIdentity");
-            modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => x.ExpectedCashSourceId);
-            modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => new { x.CompanyId, x.ExpectedCashSourceId })
-                .HasDatabaseName("IX_ExternalCashbookBatch_ExpectedCashSource");
-            modelBuilder.Entity<ExternalCashbookImportBatch>()
-                .HasOne<PublicSectorExpectedCashSource>().WithMany().HasForeignKey(x => x.ExpectedCashSourceId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookBatch_ExpectedCashSource");
-            modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.PeriodStart, x.PeriodEnd })
-                .HasDatabaseName("IX_ExternalCashbookBatch_SourcePeriod");
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>().HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.ExternalTransactionId }).IsUnique()
-                .HasDatabaseName("UX_ExternalCashbookTransaction_ExternalIdentity");
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>().HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.TransactionFingerprint }).IsUnique()
-                .HasDatabaseName("UX_ExternalCashbookTransaction_Fingerprint");
-            modelBuilder.Entity<ExternalCashbookImportBatch>()
-                .Property(x => x.SourceLedgerIdentifier).HasMaxLength(160).HasDefaultValue("");
-            modelBuilder.Entity<ExternalCashbookImportBatch>()
-                .Property(x => x.SourceSystemCode).HasMaxLength(80);
-            modelBuilder.Entity<ExternalCashbookImportBatch>()
-                .Property(x => x.SourceSystemName).HasMaxLength(160);
-            modelBuilder.Entity<ExternalCashbookImportBatch>()
-                .Property(x => x.SourceAccountCode).HasMaxLength(100);
-            modelBuilder.Entity<ExternalCashbookImportBatch>()
-                .Property(x => x.StatementReference).HasMaxLength(160);
-            modelBuilder.Entity<ExternalCashbookImportBatch>()
-                .Property(x => x.Currency).HasMaxLength(3);
-            modelBuilder.Entity<ExternalCashbookImportBatch>()
-                .Property(x => x.OriginalFileName).HasMaxLength(255);
-            modelBuilder.Entity<ExternalCashbookImportBatch>()
-                .Property(x => x.MediaType).HasMaxLength(128);
-            modelBuilder.Entity<ExternalCashbookImportBatch>()
-                .Property(x => x.ParserVersion).HasMaxLength(64);
-            modelBuilder.Entity<ExternalCashbookImportBatch>()
-                .Property(x => x.Sha256).HasMaxLength(64);
-            modelBuilder.Entity<ExternalCashbookImportBatch>()
-                .Property(x => x.IndependentEvidenceReference).HasMaxLength(1000);
-            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.ExternalSourceSystemCode).HasMaxLength(80);
-            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.ExternalLedgerIdentifier).HasMaxLength(160);
-            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.ExternalAccountCode).HasMaxLength(100);
-            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.ExternalCurrency).HasMaxLength(3);
-            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.SourceOwnerName).HasMaxLength(160);
-            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.SourceOwnerRole).HasMaxLength(120);
-            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.SourceOwnerWorkContact).HasMaxLength(200);
-            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.SourceOwnerAuthorityEvidenceReference).HasMaxLength(1000);
-            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.SourceOwnerAuthorityReviewStatus).HasMaxLength(40).HasDefaultValue("NotRequired");
-            modelBuilder.Entity<PublicSectorExpectedCashSource>().ToTable(t => t.HasCheckConstraint("CK_ExpectedCashSource_ExternalRegistration",
-                "(\"SourceKind\" <> 'ExternalCashbook') OR (\"ExternalSourceSystemCode\" IS NOT NULL AND length(trim(\"ExternalSourceSystemCode\")) > 0 AND \"ExternalLedgerIdentifier\" IS NOT NULL AND length(trim(\"ExternalLedgerIdentifier\")) > 0 AND \"ExternalAccountCode\" IS NOT NULL AND length(trim(\"ExternalAccountCode\")) > 0 AND \"ExternalCurrency\" IS NOT NULL AND char_length(\"ExternalCurrency\") = 3 AND \"ExternalCreditsIncreaseBalance\" IS NOT NULL AND \"SourceOwnerName\" IS NOT NULL AND length(trim(\"SourceOwnerName\")) > 0 AND \"SourceOwnerRole\" IS NOT NULL AND length(trim(\"SourceOwnerRole\")) > 0 AND \"SourceOwnerWorkContact\" IS NOT NULL AND length(trim(\"SourceOwnerWorkContact\")) > 0 AND \"SourceOwnerAuthorityEvidenceReference\" IS NOT NULL AND length(trim(\"SourceOwnerAuthorityEvidenceReference\")) > 0 AND (\"Status\" <> 'Approved' OR (\"SourceOwnerAuthorityReviewStatus\" = 'DocumentaryEvidenceReviewed' AND \"SourceOwnerAuthorityReviewedBy\" IS NOT NULL AND \"SourceOwnerAuthorityReviewedAt\" IS NOT NULL)))"));
-            modelBuilder.Entity<ExternalCashbookImportBatch>()
-                .HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.StatementReference }).IsUnique();
-            modelBuilder.Entity<ExternalCashbookImportBatch>()
-                .HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.PeriodStart, x.PeriodEnd });
-            modelBuilder.Entity<ExternalCashbookImportBatch>()
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookBatch_Period", "\"PeriodEnd\" > \"PeriodStart\""))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookBatch_ByteLength", "\"ByteLength\" > 0 AND octet_length(\"OriginalBytes\") = \"ByteLength\""))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookBatch_Totals", "\"TotalDebits\" >= 0 AND \"TotalCredits\" >= 0 AND \"TransactionCount\" >= 0"))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookBatch_Balance", "CASE WHEN \"CreditsIncreaseBalance\" THEN \"OpeningBalance\" + \"TotalCredits\" - \"TotalDebits\" ELSE \"OpeningBalance\" + \"TotalDebits\" - \"TotalCredits\" END = \"ClosingBalance\""))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookBatch_Review", "(\"Status\" = 0 AND \"IndependentEvidenceReference\" IS NULL AND \"IndependentlyReviewedBy\" IS NULL AND \"IndependentlyReviewedAt\" IS NULL) OR (\"Status\" = 1 AND \"ReviewWorkflowId\" IS NOT NULL AND length(trim(\"IndependentEvidenceReference\")) > 0 AND \"IndependentlyReviewedBy\" IS NOT NULL AND \"IndependentlyReviewedAt\" IS NOT NULL) OR \"Status\" = 2"));
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .Property(x => x.ExternalTransactionId).HasMaxLength(160);
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .Property(x => x.SourceDocumentReference).HasMaxLength(160);
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .Property(x => x.Description).HasMaxLength(500);
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .Property(x => x.Currency).HasMaxLength(3);
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .Property(x => x.ExternalAccountCode).HasMaxLength(100);
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .Property(x => x.OriginalTransactionId).HasMaxLength(160);
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .Property(x => x.TransactionFingerprint).HasMaxLength(64);
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .Property(x => x.ExclusionReason).HasMaxLength(1000);
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.ExternalTransactionId }).IsUnique();
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.TransactionFingerprint }).IsUnique();
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .HasIndex(x => x.MatchedBankTransactionId).IsUnique()
-                .HasFilter("\"MatchedBankTransactionId\" IS NOT NULL")
-                .HasDatabaseName("UX_ExternalCashbookTransaction_MatchedBankTransaction");
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .HasIndex(x => x.MatchedArReceiptId).IsUnique()
-                .HasFilter("\"MatchedArReceiptId\" IS NOT NULL")
-                .HasDatabaseName("UX_ExternalCashbookTransaction_MatchedArReceipt");
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .HasIndex(x => x.MatchedApPaymentId).IsUnique()
-                .HasFilter("\"MatchedApPaymentId\" IS NOT NULL")
-                .HasDatabaseName("UX_ExternalCashbookTransaction_MatchedApPayment");
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review",
-                    "(\"Status\" = 0 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR ((( \"Status\" = 1 AND \"MatchedBankTransactionId\" IS NOT NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL) OR (\"Status\" = 3 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NOT NULL AND \"MatchedApPaymentId\" IS NULL) OR (\"Status\" = 4 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NOT NULL)) AND \"MatchedBy\" IS NOT NULL AND \"MatchedAt\" IS NOT NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 2 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND length(trim(\"ExclusionReason\")) > 0 AND \"ExcludedBy\" IS NOT NULL AND \"ExcludedAt\" IS NOT NULL)"));
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.Status })
-                .HasDatabaseName("IX_ExternalCashbookTransaction_BatchStatus");
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookTransaction_Amounts", "(\"Debit\" > 0 AND \"Credit\" = 0) OR (\"Credit\" > 0 AND \"Debit\" = 0)"))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookTransaction_SourceLine", "\"SourceLineNumber\" > 1"))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookTransaction_Identity", "length(trim(\"ExternalTransactionId\")) > 0 AND length(\"Currency\") = 3 AND length(\"TransactionFingerprint\") = 64"));
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .HasOne<ExternalCashbookImportBatch>().WithMany().HasForeignKey(x => x.ImportBatchId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransaction_Batch");
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .HasOne<BankTransaction>().WithMany().HasForeignKey(x => x.MatchedBankTransactionId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransaction_MatchedBankTransaction");
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .HasOne<ArReceipt>().WithMany().HasForeignKey(x => x.MatchedArReceiptId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransaction_MatchedArReceipt");
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .HasOne<ApPayment>().WithMany().HasForeignKey(x => x.MatchedApPaymentId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransaction_MatchedApPayment");
-
-            modelBuilder.Entity<ExternalCashbookTransferPair>().Property(x => x.TransferReference).HasMaxLength(160);
-            modelBuilder.Entity<ExternalCashbookTransferPair>().Property(x => x.Currency).HasMaxLength(3);
-            modelBuilder.Entity<ExternalCashbookTransferPair>().Property(x => x.EvidenceReference).HasMaxLength(1000);
-            modelBuilder.Entity<ExternalCashbookTransferPair>()
-                .HasIndex(x => new { x.CompanyId, x.FromTransactionId }).IsUnique()
-                .HasFilter(@"""Status"" <> 2").HasDatabaseName("UX_ExternalCashbookTransferPair_From_Active");
-            modelBuilder.Entity<ExternalCashbookTransferPair>()
-                .HasIndex(x => new { x.CompanyId, x.ToTransactionId }).IsUnique()
-                .HasFilter(@"""Status"" <> 2").HasDatabaseName("UX_ExternalCashbookTransferPair_To_Active");
-            modelBuilder.Entity<ExternalCashbookTransferPair>()
-                .HasIndex(x => new { x.CompanyId, x.TransferReference }).IsUnique()
-                .HasFilter(@"""Status"" <> 2").HasDatabaseName("UX_ExternalCashbookTransferPair_TransferReference");
-            modelBuilder.Entity<ExternalCashbookTransferPair>()
-                .HasIndex(x => new { x.CompanyId, x.WorkflowRequestId }).IsUnique()
-                .HasDatabaseName("UX_ExternalCashbookTransferPair_Workflow");
-            modelBuilder.Entity<ExternalCashbookTransferPair>()
-                .HasIndex(x => x.WorkflowRequestId)
-                .HasDatabaseName("IX_ExternalCashbookTransferPair_WorkflowRequestId");
-            modelBuilder.Entity<ExternalCashbookTransferPair>()
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookTransferPair_DistinctRows", @"""FromTransactionId"" <> ""ToTransactionId"""))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookTransferPair_Amount", @"""Amount"" > 0"))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookTransferPair_Identity", @"length(trim(""TransferReference"")) > 0 AND length(""Currency"") = 3 AND length(trim(""EvidenceReference"")) > 0"))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookTransferPair_Decision", @"(""Status"" = 0 AND ""ApprovedBy"" IS NULL AND ""ApprovedAt"" IS NULL AND ""RejectedBy"" IS NULL AND ""RejectedAt"" IS NULL) OR (""Status"" = 1 AND ""ApprovedBy"" IS NOT NULL AND ""ApprovedAt"" IS NOT NULL AND ""RejectedBy"" IS NULL AND ""RejectedAt"" IS NULL) OR (""Status"" = 2 AND ""ApprovedBy"" IS NULL AND ""ApprovedAt"" IS NULL AND ""RejectedBy"" IS NOT NULL AND ""RejectedAt"" IS NOT NULL)"));
-            modelBuilder.Entity<ExternalCashbookTransferPair>()
-                .HasOne<ExternalCashbookImportedTransaction>().WithMany().HasForeignKey(x => x.FromTransactionId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransferPair_FromTransaction");
-            modelBuilder.Entity<ExternalCashbookTransferPair>()
-                .HasOne<ExternalCashbookImportedTransaction>().WithMany().HasForeignKey(x => x.ToTransactionId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransferPair_ToTransaction");
-            modelBuilder.Entity<ExternalCashbookTransferPair>()
-                .HasOne<WorkflowRequest>().WithMany().HasForeignKey(x => x.WorkflowRequestId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransferPair_Workflow");
-
-            modelBuilder.Entity<ZimbabweDswtWithholdingRecord>().HasIndex(x => new { x.CompanyId, x.PaymentReference }).IsUnique();
-            modelBuilder.Entity<ZimbabweDswtWithholdingRecord>().HasIndex(x => new { x.CompanyId, x.ApPaymentId })
-                .IsUnique().HasFilter("\"ApPaymentId\" IS NOT NULL");
-            modelBuilder.Entity<ZimbabweDswtWithholdingRecord>().HasIndex(x => new { x.CompanyId, x.BankStatementTransactionId })
-                .IsUnique().HasFilter("\"BankStatementTransactionId\" IS NOT NULL");
-            modelBuilder.Entity<ZimbabweDswtWithholdingRecord>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_ZimbabweDswtWithholdingRecords_Amounts",
-                    "\"GrossPaymentAmount\" > 0 AND \"WithholdingRate\" > 0 AND \"WithheldAmount\" > 0 AND \"SupplierRemittanceAmount\" >= 0 AND \"GrossPaymentAmount\" = \"WithheldAmount\" + \"SupplierRemittanceAmount\"");
-                t.HasCheckConstraint("CK_ZimbabweDswtWithholdingRecords_TaxPeriod",
-                    "\"TaxPeriodYear\" BETWEEN 2026 AND 9999 AND \"TaxPeriodMonth\" BETWEEN 1 AND 12");
-            });
-            modelBuilder.Entity<ZimbabweDswtWithholdingRecord>().HasIndex(x => new { x.CompanyId, x.TaxPeriodYear, x.TaxPeriodMonth, x.Status });
-            modelBuilder.Entity<ZimbabweDswtFiling>().HasIndex(x => new { x.CompanyId, x.TaxYear, x.TaxPeriod, x.ReturnVersion }).IsUnique();
-            modelBuilder.Entity<ZimbabweDswtFiling>().HasIndex(x => new { x.CompanyId, x.IdempotencyKey }).IsUnique();
-            modelBuilder.Entity<ZimbabweDswtFiling>().HasIndex(x => new { x.CompanyId, x.SubmissionReference })
-                .IsUnique().HasFilter("\"SubmissionReference\" IS NOT NULL");
-            modelBuilder.Entity<ZimbabweDswtFiling>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_ZimbabweDswtFilings_Period",
-                    "\"TaxYear\" >= 2026 AND \"TaxPeriod\" BETWEEN 1 AND 12 AND \"ReturnVersion\" >= 1");
-                t.HasCheckConstraint("CK_ZimbabweDswtFilings_Amounts",
-                    "\"TaxableIncome\" >= 0 AND \"TaxAmount\" >= 0 AND \"PaymentCount\" >= 0");
-                t.HasCheckConstraint("CK_ZimbabweDswtFilings_Hash",
-                    "char_length(\"PayloadSha256\") = 64 AND char_length(\"IdempotencyKey\") = 64");
-            });
-            modelBuilder.Entity<ZimbabweElectronicCommerceOperator>().HasIndex(x =>
-                new { x.CompanyId, x.OperatorLegalName, x.DomicileCountryCode }).IsUnique()
-                .HasDatabaseName("UX_EcotOperator_CompanyNameCountry");
-            modelBuilder.Entity<ZimbabweElectronicCommerceOperator>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_ZimbabweEcotOperators_Identity",
-                    "length(trim(\"OperatorLegalName\")) > 0 AND length(\"DomicileCountryCode\") = 2 AND \"DomicileCountryCode\" <> 'ZW' AND length(trim(\"OperatorIdentityEvidenceReference\")) > 0 AND \"OperatorKind\" IN (0, 1)");
-                t.HasCheckConstraint("CK_ZimbabweEcotOperators_Representative",
-                    "\"RepresentativeCountryCode\" IS NULL OR length(\"RepresentativeCountryCode\") = 2");
-            });
-            modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>().HasIndex(x =>
-                new { x.CompanyId, x.OperatorId, x.SourceReference }).IsUnique()
-                .HasDatabaseName("UX_EcotRevenue_OperatorSource");
-            modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>().HasIndex(x =>
-                new { x.CompanyId, x.OperatorId, x.TaxYear, x.TaxQuarter, x.Status })
-                .HasDatabaseName("IX_EcotRevenue_OperatorPeriodStatus");
-            modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_ZimbabweEcotRevenue_Amounts",
-                    "\"GrossRevenue\" > 0 AND \"TaxableGrossRevenue\" >= 0 AND \"TaxableGrossRevenue\" <= \"GrossRevenue\" AND \"TaxRate\" IN (0, 0.05) AND \"TaxLiability\" >= 0");
-                t.HasCheckConstraint("CK_ZimbabweEcotRevenue_Period",
-                    "\"TaxYear\" >= 2026 AND \"TaxQuarter\" BETWEEN 1 AND 4 AND \"Currency\" = 'USD'");
-                t.HasCheckConstraint("CK_ZimbabweEcotRevenue_Legacy",
-                    "NOT \"RequiresLegacyThresholdReview\" OR (\"TaxableGrossRevenue\" = 0 AND \"TaxRate\" = 0 AND \"TaxLiability\" = 0)");
-                t.HasCheckConstraint("CK_ZimbabweEcotRevenue_Reversal",
-                    "\"ReversalOfId\" IS NULL OR (\"Status\" = 1 AND length(trim(\"ReversalReason\")) > 0 AND \"ReversalOfId\" <> \"Id\")");
-            });
-            modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>()
-                .HasOne<ZimbabweElectronicCommerceOperator>().WithMany()
-                .HasForeignKey(x => x.OperatorId).OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_ZimbabweEcotRevenue_Operator");
-            modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>().HasIndex(x => x.OperatorId)
-                .HasDatabaseName("IX_EcotRevenue_Operator");
-            modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>().HasIndex(x => x.ReversalOfId)
-                .IsUnique().HasFilter("\"ReversalOfId\" IS NOT NULL")
-                .HasDatabaseName("UX_EcotRevenue_Reversal");
-            modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>()
-                .HasOne<ZimbabweElectronicCommerceRevenueRecord>().WithMany()
-                .HasForeignKey(x => x.ReversalOfId).OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_ZimbabweEcotRevenue_Reversal");
-            modelBuilder.Entity<ZimbabweElectronicCommerceFiling>().HasIndex(x =>
-                new { x.CompanyId, x.OperatorId, x.TaxYear, x.TaxQuarter, x.ReturnVersion }).IsUnique()
-                .HasDatabaseName("UX_EcotFiling_OperatorPeriodVersion");
-            modelBuilder.Entity<ZimbabweElectronicCommerceFiling>().HasIndex(x =>
-                new { x.CompanyId, x.IdempotencyKey }).IsUnique()
-                .HasDatabaseName("UX_EcotFiling_Idempotency");
-            modelBuilder.Entity<ZimbabweElectronicCommerceFiling>().HasIndex(x =>
-                new { x.CompanyId, x.SubmissionReference }).IsUnique()
-                .HasFilter("\"SubmissionReference\" IS NOT NULL")
-                .HasDatabaseName("UX_EcotFiling_SubmissionReference");
-            modelBuilder.Entity<ZimbabweElectronicCommerceFiling>().HasIndex(x => x.OperatorId)
-                .HasDatabaseName("IX_EcotFiling_Operator");
-            modelBuilder.Entity<ZimbabweElectronicCommerceFiling>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_ZimbabweEcotFilings_Period",
-                    "\"TaxYear\" >= 2026 AND \"TaxQuarter\" BETWEEN 1 AND 4 AND \"ReturnVersion\" >= 1 AND \"Currency\" = 'USD'");
-                t.HasCheckConstraint("CK_ZimbabweEcotFilings_Amounts",
-                    "\"GrossRevenue\" >= 0 AND \"TaxableGrossRevenue\" >= 0 AND \"ExcludedRevenue\" >= 0 AND \"LegacyRevenuePendingReview\" >= 0 AND \"TaxAmount\" >= 0 AND \"RevenueCount\" >= 0 AND \"TaxableRecordCount\" >= 0 AND \"ExcludedRecordCount\" >= 0 AND \"LegacyReviewCount\" >= 0");
-                t.HasCheckConstraint("CK_ZimbabweEcotFilings_Hash",
-                    "char_length(\"PayloadSha256\") = 64 AND char_length(\"IdempotencyKey\") = 64");
-            });
-            modelBuilder.Entity<ZimbabweElectronicCommerceFiling>()
-                .HasOne<ZimbabweElectronicCommerceOperator>().WithMany()
-                .HasForeignKey(x => x.OperatorId).OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_ZimbabweEcotFiling_Operator");
-            modelBuilder.Entity<User>().HasIndex(u => new { u.CompanyId, u.Email }).IsUnique();
-            modelBuilder.Entity<GlAccount>().HasIndex(a => new { a.CompanyId, a.Code }).IsUnique();
-            modelBuilder.Entity<Customer>().HasIndex(c => new { c.CompanyId, c.Code }).IsUnique();
-            modelBuilder.Entity<Supplier>().HasIndex(s => new { s.CompanyId, s.Code }).IsUnique();
-            modelBuilder.Entity<InventoryItem>().HasIndex(i => new { i.CompanyId, i.Sku }).IsUnique();
-            modelBuilder.Entity<Employee>().HasIndex(e => new { e.CompanyId, e.EmployeeNo }).IsUnique();
-            modelBuilder.Entity<ArInvoice>().HasIndex(i => new { i.CompanyId, i.InvoiceNo }).IsUnique();
-            modelBuilder.Entity<ApInvoice>().HasIndex(i => new { i.CompanyId, i.InvoiceNo }).IsUnique();
-            modelBuilder.Entity<ApInvoice>().HasIndex(i => i.ReversalJournalEntryId).IsUnique();
-            modelBuilder.Entity<JournalEntry>().HasIndex(j => new { j.CompanyId, j.EntryNo }).IsUnique();
-
-            // ---- Integrity safeguards (repository audit findings 4, 5, 8; design doc "essential database safeguards") ----
-            // A journal can be reversed at most once: no two entries may reverse the same original
-            // (PostgreSQL permits many NULLs in a unique index, so ordinary entries are unaffected).
-            modelBuilder.Entity<JournalEntry>().HasIndex(j => j.ReversalOfId).IsUnique();
-            modelBuilder.Entity<PublicSectorCashSourceReconciliationLine>()
-                .HasIndex(x => x.CashSourceSubmissionId)
-                .HasDatabaseName("IX_CashSourceReconciliationLines_Submission");
-            modelBuilder.Entity<PublicSectorCashSourceReconciliationLine>()
-                .HasIndex(x => new { x.CompanyId, x.CashSourceSubmissionId, x.SourceRecordId })
-                .IsUnique().HasFilter("\"IsExcluded\" = TRUE")
-                .HasDatabaseName("UX_CashSourceReconciliationLine_Exclusion");
-            modelBuilder.Entity<PublicSectorExpectedCashSourceRegisterAttestation>()
-                .HasIndex(x => x.BudgetVersionId)
-                .HasDatabaseName("IX_ExpectedCashSourceRegisterAttestation_BudgetVersionId");
-            modelBuilder.Entity<PublicSectorExpectedCashSourceRegisterAttestation>()
-                .HasIndex(x => new { x.CompanyId, x.BudgetVersionId })
-                .HasDatabaseName("IX_ExpectedCashSourceRegisterAttestation_BudgetVersion");
-            modelBuilder.Entity<TaxAccountMapping>().HasIndex(x => new { x.CompanyId, x.Purpose, x.TaxCodeId, x.VersionNumber }).IsUnique().AreNullsDistinct(false);
-            modelBuilder.Entity<TaxAccountMapping>().HasIndex(x => new { x.CompanyId, x.Purpose, x.TaxCodeId, x.EffectiveFrom, x.EffectiveTo }).HasDatabaseName("IX_TaxAccountMappings_Effective");
-            modelBuilder.Entity<InvoiceTaxComponent>().HasIndex(x => new { x.CompanyId, x.InvoiceKind, x.InvoiceId, x.JournalLineId, x.InvoiceLineId }).IsUnique();
-            modelBuilder.Entity<InvoiceTaxComponent>().HasIndex(x => new { x.CompanyId, x.TaxAccountMappingId, x.InvoiceId });
-            modelBuilder.Entity<InvoiceTaxComponent>().Property(x => x.InvoiceKind).HasMaxLength(2);
-            modelBuilder.Entity<InvoiceTaxComponent>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_InvoiceTaxComponents_Amounts", "\"TaxableBase\" >= 0 AND \"Rate\" >= 0 AND \"Amount\" > 0");
-                t.HasCheckConstraint("CK_InvoiceTaxComponents_Kind", "\"InvoiceKind\" IN ('AR','AP')");
-                t.HasCheckConstraint("CK_InvoiceTaxComponents_TaxCode",
-                    "((\"TaxType\" = 0 AND \"TaxCodeId\" IS NOT NULL) OR (\"TaxType\" = 1 AND \"TaxCodeId\" IS NULL))");
-                t.HasCheckConstraint("CK_InvoiceTaxComponents_LineKind", "((\"TaxType\" = 0 AND \"InvoiceLineId\" IS NOT NULL) OR (\"TaxType\" = 1 AND \"InvoiceLineId\" IS NULL))");
-            });
-            modelBuilder.Entity<SettlementComponentAllocation>().Property(x => x.SettlementKind).HasMaxLength(2);
-            modelBuilder.Entity<PublicSectorTaxBudgetPolicy>().HasIndex(x => new { x.CompanyId, x.TaxType, x.TaxCodeId, x.VersionNumber }).IsUnique().AreNullsDistinct(false);
-            modelBuilder.Entity<PublicSectorTaxBudgetPolicy>().HasIndex(x => new { x.CompanyId, x.TaxType, x.TaxCodeId, x.EffectiveFrom, x.EffectiveTo }).HasDatabaseName("IX_PublicSectorTaxBudgetPolicies_Effective");
-            modelBuilder.Entity<SettlementComponentAllocation>().HasIndex(x => new { x.CompanyId, x.SettlementKind, x.SettlementAllocationId, x.InvoiceLineId, x.TaxComponentId }).IsUnique().HasDatabaseName("IX_SettlementComponentAllocations_Allocation");
-            modelBuilder.Entity<SettlementComponentAllocation>().HasIndex(x => x.TaxComponentId).HasDatabaseName("IX_SettlementComponentAllocations_TaxComponentId");
-            modelBuilder.Entity<SettlementComponentAllocation>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_SettlementComponentAllocations_Component",
-                    "((\"ComponentKind\" = 0 AND \"InvoiceLineId\" IS NOT NULL AND \"TaxComponentId\" IS NULL) OR (\"ComponentKind\" = 1 AND \"InvoiceLineId\" IS NULL AND \"TaxComponentId\" IS NOT NULL))");
-                t.HasCheckConstraint("CK_SettlementComponentAllocations_Amount", "\"AmountApplied\" > 0");
-                t.HasCheckConstraint("CK_SettlementComponentAllocations_TaxRemittance",
-                    "\"SettlementKind\" <> 'TX' OR \"ComponentKind\" = 1");
-            });
-            modelBuilder.Entity<TaxAccountMapping>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_TaxAccountMappings_Version", "\"VersionNumber\" > 0");
-                t.HasCheckConstraint("CK_TaxAccountMappings_Period", "\"EffectiveTo\" IS NULL OR \"EffectiveTo\" > \"EffectiveFrom\"");
-                t.HasCheckConstraint("CK_TaxAccountMappings_Purpose",
-                    "((\"Purpose\" IN ('AR-VAT-OUTPUT','AP-VAT-INPUT') AND \"TaxType\" = 0 AND \"TaxCodeId\" IS NOT NULL) OR (\"Purpose\" = 'AP-WHT-PAYABLE' AND \"TaxType\" = 1 AND \"TaxCodeId\" IS NULL))");
-            });
-            modelBuilder.Entity<PublicSectorTaxBudgetPolicy>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_PublicSectorTaxBudgetPolicies_Version", "\"VersionNumber\" > 0");
-                t.HasCheckConstraint("CK_PublicSectorTaxBudgetPolicies_Period", "\"EffectiveTo\" IS NULL OR \"EffectiveTo\" > \"EffectiveFrom\"");
-                t.HasCheckConstraint("CK_PublicSectorTaxBudgetPolicies_Separate", "\"Treatment\" <> 2 OR (\"BudgetGlAccountId\" IS NOT NULL AND \"FundCentreId\" IS NOT NULL)");
-                t.HasCheckConstraint("CK_PublicSectorTaxBudgetPolicies_TaxCode",
-                    "((\"TaxType\" = 0 AND \"TaxCodeId\" IS NOT NULL) OR (\"TaxType\" = 1 AND \"TaxCodeId\" IS NULL))");
-            });
-            modelBuilder.Entity<SettlementComponentAllocation>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_SettlementComponentAllocations_Kind", "\"SettlementKind\" IN ('AR','AP','TX')");
-            });
-            modelBuilder.Entity<PublicSectorBudgetVarianceExplanation>()
-                 .HasIndex(x => new { x.CompanyId, x.BudgetVersionLineId })
-                .HasDatabaseName("IX_PublicSectorBudgetVarianceExplanation_Line");
-            modelBuilder.Entity<PublicSectorCashSourceReconciliationLine>()
-                .HasIndex(x => new { x.CompanyId, x.CashSourceSubmissionId, x.SourceRecordId, x.BudgetExecutionActualId })
-                .IsUnique().HasDatabaseName("UX_CashSourceReconciliationLine_Allocation");
-            modelBuilder.Entity<PublicSectorCashSourceReconciliationLine>()
-                .HasIndex(x => x.BudgetExecutionActualId)
-                .HasDatabaseName("IX_PublicSectorCashSourceReconciliationLines_BudgetExecutionActualId");
-            modelBuilder.Entity<PublicSectorCashSourceReconciliationLine>()
-                .HasIndex(x => new { x.CompanyId, x.CashSourceSubmissionId, x.BudgetExecutionActualId }).IsUnique()
-                .HasFilter("\"BudgetExecutionActualId\" IS NOT NULL")
-                .HasDatabaseName("UX_CashSourceReconciliationLine_Actual");
-            // One accounting period per company per month (guards concurrent first-posting races).
-            modelBuilder.Entity<AccountingPeriod>().HasIndex(p => new { p.CompanyId, p.Year, p.PeriodNo }).IsUnique();
-            // An AR invoice is mirrored into the counterparty's books at most once.
-            modelBuilder.Entity<IntercompanyTransaction>().HasIndex(t => t.SourceArInvoiceId).IsUnique();
-            modelBuilder.Entity<ExceptionItem>().HasIndex(e => new { e.CompanyId, e.Status, e.Category });
-            // Ledger lines: non-negative amounts, one side only, strictly positive FX rate.
-            modelBuilder.Entity<Commitment>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_Commitments_RealisedAmount", "\"RealisedAmount\" >= 0 AND \"RealisedAmount\" <= \"Amount\"");
-            });
-            modelBuilder.Entity<CommitmentLedgerEntry>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_CommitmentLedgerEntry_Amounts", "\"OutstandingAmount\" >= 0");
-            });
-            modelBuilder.Entity<CommitmentLedgerEntry>()
-                .HasIndex(x => new { x.CompanyId, x.CommitmentId, x.Sequence }).IsUnique()
-                .HasDatabaseName("UX_CommitmentLedgerEntry_Sequence");
-            modelBuilder.Entity<CommitmentLedgerEntry>()
-                .HasOne<Commitment>().WithMany().HasForeignKey(x => x.CommitmentId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_CommitmentLedgerEntry_Commitment");
-            modelBuilder.Entity<JournalLine>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_JournalLines_Amounts",
-                    "\"Debit\" >= 0 AND \"Credit\" >= 0 AND NOT (\"Debit\" > 0 AND \"Credit\" > 0)");
-                t.HasCheckConstraint("CK_JournalLines_ExchangeRate", "\"ExchangeRate\" > 0");
-            });
-            modelBuilder.Entity<JournalLine>().HasIndex(x => x.ProjectId)
-                .HasDatabaseName("IX_JournalLines_ProjectId");
-            modelBuilder.Entity<JournalLine>().HasOne<Project>().WithMany()
-                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_JournalLines_Projects_ProjectId");
-
-            // ---- Relationships (delete behaviour Restrict to protect financial history) ----
-            modelBuilder.Entity<PublicSectorCashSourceReconciliationLine>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_CashSourceReconciliationLine_Amounts",
-                    "(\"IsExcluded\" = TRUE AND \"BudgetExecutionActualId\" IS NULL AND \"AllocatedAmount\" = 0 AND length(trim(\"ExclusionReason\")) > 0) OR (\"IsExcluded\" = FALSE AND \"BudgetExecutionActualId\" IS NOT NULL AND \"AllocatedAmount\" > 0 AND \"ExclusionReason\" IS NULL)");
-                t.HasCheckConstraint("CK_CashSourceReconciliationLine_SourceAmount", "\"SourceAmount\" > 0");
-            });
-            modelBuilder.Entity<PublicSectorCashSourceReconciliationLine>()
-                .HasOne<PublicSectorCashSourceSubmission>().WithMany()
-                .HasForeignKey(x => x.CashSourceSubmissionId).OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_CashSourceReconciliationLine_Submission");
-            modelBuilder.Entity<PublicSectorCashSourceReconciliationLine>()
-                .HasOne<PublicSectorBudgetExecutionActual>().WithMany()
-                .HasForeignKey(x => x.BudgetExecutionActualId).OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_CashSourceReconciliationLine_Actual");
-
-            modelBuilder.Entity<PublicSectorExpectedCashSourceRegisterAttestation>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_ExpectedCashSourceRegisterAttestation_Count", "\"ExpectedSourceCount\" > 0");
-            });
-            modelBuilder.Entity<PublicSectorExpectedCashSourceRegisterAttestation>()
-                .HasOne<PublicSectorBudgetVersion>().WithMany()
-                .HasForeignKey(x => x.BudgetVersionId).OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_ExpectedCashSourceRegisterAttestation_BudgetVersion");
-
-            modelBuilder.Entity<PublicSectorBudgetVarianceExplanation>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_PublicSectorBudgetVarianceExplanation_Amount", "\"VarianceAmount\" <> 0");
-            });
-            modelBuilder.Entity<PublicSectorBudgetVarianceExplanation>()
-                .HasOne<PublicSectorBudgetVersion>().WithMany()
-                .HasForeignKey(x => x.BudgetVersionId).OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_PublicSectorBudgetVarianceExplanation_BudgetVersion");
-            modelBuilder.Entity<PublicSectorBudgetVarianceExplanation>()
-                .HasOne<PublicSectorBudgetVersionLine>().WithMany()
-                .HasForeignKey(x => x.BudgetVersionLineId).OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_PublicSectorBudgetVarianceExplanation_BudgetLine");
-
-            modelBuilder.Entity<JournalEntry>()
-                .HasMany(j => j.Lines)
-                .WithOne(l => l.JournalEntry!)
-                .HasForeignKey(l => l.JournalEntryId)
-                .OnDelete(DeleteBehavior.Cascade);
-
-            modelBuilder.Entity<ArInvoice>()
-                .HasMany(i => i.Lines)
-                .WithOne()
-                .HasForeignKey(l => l.ArInvoiceId)
-                .OnDelete(DeleteBehavior.Cascade);
-
-            modelBuilder.Entity<ApInvoice>()
-                .HasMany(i => i.Lines)
-                .WithOne()
-                .HasForeignKey(l => l.ApInvoiceId)
-                .OnDelete(DeleteBehavior.Cascade);
-            modelBuilder.Entity<ApInvoice>().HasOne<Project>().WithMany()
-                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_ApInvoices_Projects_ProjectId");
-
-            modelBuilder.Entity<BomHeader>()
-                .HasMany(b => b.Lines)
-                .WithOne()
-                .HasForeignKey(l => l.BomHeaderId)
-                .OnDelete(DeleteBehavior.Cascade);
-
-            modelBuilder.Entity<PurchaseOrder>()
-                .Property(p => p.Currency).HasMaxLength(3);
-            modelBuilder.Entity<PurchaseOrder>()
-                .HasMany(p => p.Lines)
-                .WithOne()
-                .HasForeignKey(l => l.PurchaseOrderId)
-                .OnDelete(DeleteBehavior.Cascade);
-            modelBuilder.Entity<PurchaseOrder>().HasOne<Project>().WithMany()
-                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_PurchaseOrders_Projects_ProjectId");
-
-            modelBuilder.Entity<SalesOrder>()
-                .HasMany(o => o.Lines)
-                .WithOne()
-                .HasForeignKey(l => l.SalesOrderId)
-                .OnDelete(DeleteBehavior.Cascade);
-
-            modelBuilder.Entity<Vendor>().Property(v => v.IsBlacklisted).HasDefaultValue(false);
-            modelBuilder.Entity<PayrollRun>().Property(p => p.Currency).HasDefaultValue("USD");
-            modelBuilder.Entity<PayrollRun>()
-                .HasMany(p => p.Lines)
-                .WithOne()
-                .HasForeignKey(l => l.PayrollRunId)
-                .OnDelete(DeleteBehavior.Cascade);
-            modelBuilder.Entity<PayrollLine>().HasIndex(x => x.CostCentreId);
-            modelBuilder.Entity<PayrollLine>().HasIndex(x => x.FundCentreId);
-            modelBuilder.Entity<PayrollLine>().HasIndex(x => x.GrantId);
-            modelBuilder.Entity<PayrollLine>().HasOne<CostCentre>().WithMany()
-                .HasForeignKey(x => x.CostCentreId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<PayrollLine>().HasOne<FundCentre>().WithMany()
-                .HasForeignKey(x => x.FundCentreId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<PayrollLine>().HasOne<Grant>().WithMany()
-                .HasForeignKey(x => x.GrantId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<PayrollLine>().HasIndex(x => x.ProjectId);
-            modelBuilder.Entity<PayrollLine>().HasOne<Project>().WithMany()
-                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<Department>().HasIndex(x => x.ProjectId);
-            modelBuilder.Entity<Department>().HasOne<Project>().WithMany()
-                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
-
-            modelBuilder.Entity<Project>()
-                .HasMany(p => p.Tasks)
-                .WithOne()
-                .HasForeignKey(t => t.ProjectId)
-                .OnDelete(DeleteBehavior.Cascade);
-            modelBuilder.Entity<WorkOrder>().HasOne<Project>().WithMany()
-                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_WorkOrders_Projects_ProjectId");
-
-            // ---- Global tenant-isolation query filters (mirrors PostgreSQL RLS) ----
-            ApplyTenantFilter<OrganisationalBranch>(modelBuilder);
-            ApplyTenantFilter<CompanyMembership>(modelBuilder);
-            ApplyTenantFilter<Role>(modelBuilder);
-            modelBuilder.Entity<User>().HasQueryFilter(u => CurrentCompanyId != null &&
-                (u.CompanyId == CurrentCompanyId || (CurrentUserId != null && CompanyMemberships.Any(m =>
-                    m.UserId == u.Id && m.CompanyId == CurrentCompanyId && m.IsActive &&
-                    (!m.ValidFrom.HasValue || m.ValidFrom <= DateTime.UtcNow) &&
-                    (!m.ValidTo.HasValue || m.ValidTo > DateTime.UtcNow)))));
-            ApplyTenantFilter<AuditLogEntry>(modelBuilder);
-            ApplyTenantFilter<WorkflowRequest>(modelBuilder);
-            ApplyTenantFilter<WorkflowApproval>(modelBuilder);
-            ApplyTenantFilter<GlAccount>(modelBuilder);
-            ApplyTenantFilter<AccountingPeriod>(modelBuilder);
-            ApplyTenantFilter<CostCentre>(modelBuilder);
-            ApplyTenantFilter<StatisticalAccount>(modelBuilder);
-            ApplyTenantFilter<JournalEntry>(modelBuilder);
-            // JournalLine has no direct company key; enforce its required parent scope.
-            // This also protects direct DbSet queries, not only Include() navigation paths.
-            modelBuilder.Entity<JournalLine>().HasQueryFilter(line =>
-                CurrentCompanyId != null &&
-                line.JournalEntry != null &&
-                line.JournalEntry.CompanyId == CurrentCompanyId);
-            ApplyTenantFilter<ExchangeRate>(modelBuilder);
-            ApplyTenantFilter<TaxCode>(modelBuilder);
-            ApplyTenantFilter<TaxAccountMapping>(modelBuilder);
-            ApplyTenantFilter<InvoiceTaxComponent>(modelBuilder);
-            ApplyTenantFilter<PayeTaxBand>(modelBuilder);
-            ApplyTenantFilter<Customer>(modelBuilder);
-            ApplyTenantFilter<ArInvoice>(modelBuilder);
-            ApplyTenantFilter<ArReceipt>(modelBuilder);
-            ApplyTenantFilter<Supplier>(modelBuilder);
-            ApplyTenantFilter<ApInvoice>(modelBuilder);
-            ApplyTenantFilter<ApPayment>(modelBuilder);
-            ApplyTenantFilter<ZimbabweDswtWithholdingRecord>(modelBuilder);
-            ApplyTenantFilter<BankAccount>(modelBuilder);
-            ApplyTenantFilter<BankTransaction>(modelBuilder);
-            ApplyTenantFilter<Warehouse>(modelBuilder);
-            ApplyTenantFilter<InventoryItem>(modelBuilder);
-            ApplyTenantFilter<InventoryCostLayer>(modelBuilder);
-            ApplyTenantFilter<InventoryMovement>(modelBuilder);
-            ApplyTenantFilter<AssetCategory>(modelBuilder);
-            ApplyTenantFilter<FixedAsset>(modelBuilder);
-            ApplyTenantFilter<DepreciationEntry>(modelBuilder);
-            ApplyTenantFilter<Department>(modelBuilder);
-            ApplyTenantFilter<Employee>(modelBuilder);
-            ApplyTenantFilter<PayrollRun>(modelBuilder);
-            ApplyTenantFilter<LeaveRequest>(modelBuilder);
-            ApplyTenantFilter<Vendor>(modelBuilder);
-            ApplyTenantFilter<PurchaseOrder>(modelBuilder);
-            ApplyTenantFilter<GoodsReceipt>(modelBuilder);
-            ApplyTenantFilter<CrmLead>(modelBuilder);
-            ApplyTenantFilter<SalesOrder>(modelBuilder);
-            ApplyTenantFilter<BomHeader>(modelBuilder);
-            ApplyTenantFilter<WorkOrder>(modelBuilder);
-            ApplyTenantFilter<Project>(modelBuilder);
-            ApplyTenantFilter<ProjectTask>(modelBuilder);
-            ApplyTenantFilter<Timesheet>(modelBuilder);
-            ApplyTenantFilter<Segment>(modelBuilder);
-            ApplyTenantFilter<DividendDeclaration>(modelBuilder);
-            ApplyTenantFilter<FinancialStatementNote>(modelBuilder);
-            ApplyTenantFilter<ApprovalChain>(modelBuilder);
-            ApplyTenantFilter<FdmsSubmission>(modelBuilder);
-            ApplyTenantFilter<InterCompanyRule>(modelBuilder);
-            ApplyTenantFilter<IntercompanyTransaction>(modelBuilder);
-            ApplyTenantFilter<NettingBatch>(modelBuilder);
-            ApplyTenantFilter<FundCentre>(modelBuilder);
-            ApplyTenantFilter<PublicSectorBudgetAllocation>(modelBuilder);
-            ApplyTenantFilter<PublicSectorBudgetVersion>(modelBuilder);
-            ApplyTenantFilter<PublicSectorBudgetVersionLine>(modelBuilder);
-            ApplyTenantFilter<PublicSectorBudgetReconciliation>(modelBuilder);
-            ApplyTenantFilter<PublicSectorBudgetExecutionActual>(modelBuilder);
-            ApplyTenantFilter<PublicSectorCashPeriodAttestation>(modelBuilder);
-            ApplyTenantFilter<PublicSectorExpectedCashSource>(modelBuilder);
-            ApplyTenantFilter<PublicSectorCashSourceSubmission>(modelBuilder);
-            ApplyTenantFilter<PublicSectorCashSourceReconciliationLine>(modelBuilder);
-            ApplyTenantFilter<PublicSectorExpectedCashSourceRegisterAttestation>(modelBuilder);
-            ApplyTenantFilter<PublicSectorBudgetVarianceExplanation>(modelBuilder);
-            ApplyTenantFilter<PublicSectorTaxBudgetPolicy>(modelBuilder);
-            ApplyTenantFilter<SettlementComponentAllocation>(modelBuilder);
-            ApplyTenantFilter<Commitment>(modelBuilder);
-            ApplyTenantFilter<CommitmentLedgerEntry>(modelBuilder);
-            ApplyTenantFilter<ModifiedCashRecognitionPolicy>(modelBuilder);
-            ApplyTenantFilter<ModifiedCashRecognitionMapping>(modelBuilder);
-            ApplyTenantFilter<ModifiedCashRecognitionLedgerEvent>(modelBuilder);
-            ApplyTenantFilter<BankStatementImportBatch>(modelBuilder);
-            ApplyTenantFilter<BankStatementImportedTransaction>(modelBuilder);
-            ApplyTenantFilter<ExternalCashbookImportBatch>(modelBuilder);
-            ApplyTenantFilter<ExternalCashbookImportedTransaction>(modelBuilder);
-            ApplyTenantFilter<ExternalCashbookTransferPair>(modelBuilder);
-            ApplyTenantFilter<TenderNotice>(modelBuilder);
-            ApplyTenantFilter<ProcurementLifecycleEvent>(modelBuilder);
-            ApplyTenantFilter<AssetVerificationBatch>(modelBuilder);
-            ApplyTenantFilter<AssetRevaluation>(modelBuilder);
-            ApplyTenantFilter<Grant>(modelBuilder);
-            ApplyTenantFilter<SubAward>(modelBuilder);
-            ApplyTenantFilter<Beneficiary>(modelBuilder);
-            ApplyTenantFilter<Distribution>(modelBuilder);
-            ApplyTenantFilter<GrantCloseoutChecklist>(modelBuilder);
-            ApplyTenantFilter<TenderBid>(modelBuilder);
-            ApplyTenantFilter<ExceptionItem>(modelBuilder);
-            ApplyTenantFilter<IdempotencyRecord>(modelBuilder);
-            ApplyTenantFilter<RefreshToken>(modelBuilder);
-            ApplyTenantFilter<MfaRecoveryCode>(modelBuilder);
-            ApplyTenantFilter<CompanySetting>(modelBuilder);
-            ApplyTenantFilter<SoDConflictRule>(modelBuilder);
-            ApplyTenantFilter<ApprovalDelegation>(modelBuilder);
-            ApplyTenantFilter<ApprovalMatrixTier>(modelBuilder);
-            ApplyTenantFilter<MaterialityConfiguration>(modelBuilder);
-            ApplyTenantFilter<ControlException>(modelBuilder);
-            ApplyTenantFilter<AccountingPolicyVersion>(modelBuilder);
-            ApplyTenantFilter<AccrualSchedule>(modelBuilder);
-            ApplyTenantFilter<PrepaymentSchedule>(modelBuilder);
-            ApplyTenantFilter<RevenueContract>(modelBuilder);
-            ApplyTenantFilter<ImpairmentAssessment>(modelBuilder);
-            ApplyTenantFilter<InventoryNrvAssessment>(modelBuilder);
-            ApplyTenantFilter<EclLossRate>(modelBuilder);
-            ApplyTenantFilter<EclProvisionRun>(modelBuilder);
-            ApplyTenantFilter<CreditLimitOverride>(modelBuilder);
-            ApplyTenantFilter<ArCreditNote>(modelBuilder);
-            ApplyTenantFilter<ApPaymentRun>(modelBuilder);
-            ApplyTenantFilter<SupplierBankChange>(modelBuilder);
-            ApplyTenantFilter<BankReconciliation>(modelBuilder);
-            ApplyTenantFilter<PettyCashFund>(modelBuilder);
-            ApplyTenantFilter<PettyCashVoucher>(modelBuilder);
-            ApplyTenantFilter<ReconciliationRun>(modelBuilder);
-            ApplyTenantFilter<PeriodCloseTask>(modelBuilder);
-            ApplyTenantFilter<AuditEvidenceReference>(modelBuilder);
-            ApplyTenantFilter<ControlTestResult>(modelBuilder);
-            ApplyTenantFilter<JobExecution>(modelBuilder);
-            ApplyTenantFilter<StatutoryRate>(modelBuilder);
-            ApplyTenantFilter<IntegrationEndpoint>(modelBuilder);
-            ApplyTenantFilter<IntegrationMessage>(modelBuilder);
-
-            // ---- Controls & automation: relationships and integrity indexes ----
-            // Existing rows must keep working after the migration: accounts stay postable, existing invoices need no match.
-            // (EF Core 8 sends an explicit false even when the column default is true.)
-            modelBuilder.Entity<GlAccount>().Property(a => a.IsMonetary).HasDefaultValue(false);
-            modelBuilder.Entity<GlAccount>().Property(a => a.IsPostable).HasDefaultValue(true);
-            modelBuilder.Entity<ApInvoice>().Property(i => i.MatchStatus).HasDefaultValue("NotRequired");
-            modelBuilder.Entity<IdempotencyRecord>().HasIndex(r => new { r.CompanyId, r.Scope, r.Key }).IsUnique();
-            modelBuilder.Entity<RefreshToken>().HasIndex(r => r.TokenHash).IsUnique();
-            modelBuilder.Entity<RefreshToken>().HasIndex(r => new { r.UserId, r.FamilyId });
-            modelBuilder.Entity<MfaRecoveryCode>().HasIndex(r => new { r.UserId, r.CodeHash });
-            modelBuilder.Entity<CompanySetting>().HasIndex(r => new { r.CompanyId, r.Key }).IsUnique();
-            modelBuilder.Entity<ControlException>().HasIndex(r => new { r.CompanyId, r.Fingerprint }).IsUnique();
-            modelBuilder.Entity<ControlException>().HasIndex(r => new { r.CompanyId, r.Status, r.Severity });
-            modelBuilder.Entity<MaterialityConfiguration>().HasIndex(r => new { r.CompanyId, r.Version }).IsUnique();
-            modelBuilder.Entity<AccountingPolicyVersion>().HasIndex(r => new { r.CompanyId, r.Area, r.Version }).IsUnique();
-            modelBuilder.Entity<ApprovalMatrixTier>().HasIndex(r => new { r.CompanyId, r.EntityType, r.UpToAmount });
-            modelBuilder.Entity<ApprovalDelegation>().HasIndex(r => new { r.CompanyId, r.DelegateUserId, r.ValidTo });
-            modelBuilder.Entity<JobExecution>().HasIndex(r => new { r.CompanyId, r.JobCode, r.RunKey }).IsUnique();
-            modelBuilder.Entity<IntegrationMessage>().HasIndex(r => new { r.CompanyId, r.Provider, r.ExternalRef }).IsUnique();
-            modelBuilder.Entity<IntegrationMessage>().HasIndex(r => new { r.Status, r.NextAttemptAt });
-            modelBuilder.Entity<RevenueContract>().HasIndex(r => new { r.CompanyId, r.ContractNo }).IsUnique();
-            modelBuilder.Entity<ArCreditNote>().HasIndex(r => new { r.CompanyId, r.CreditNoteNo }).IsUnique();
-            modelBuilder.Entity<ApPaymentRun>().HasIndex(r => new { r.CompanyId, r.RunNo }).IsUnique();
-            modelBuilder.Entity<ReconciliationRun>().HasIndex(r => new { r.CompanyId, r.Area, r.AsOfDate });
-            modelBuilder.Entity<PeriodCloseTask>().HasIndex(r => new { r.CompanyId, r.PeriodId, r.Code }).IsUnique();
-            modelBuilder.Entity<AuditEvidenceReference>().HasIndex(r => new { r.CompanyId, r.EntityType, r.EntityId });
-            modelBuilder.Entity<StatutoryRate>().HasIndex(r => new { r.CompanyId, r.Code, r.EffectiveFrom });
-            modelBuilder.Entity<EclLossRate>().HasIndex(r => new { r.CompanyId, r.FromDays });
-            // Duplicate supplier invoices are refused by the database too (cancelled invoices free the number).
-            modelBuilder.Entity<ApInvoice>().HasIndex(i => new { i.CompanyId, i.SupplierId, i.SupplierInvoiceNo })
-                .IsUnique().HasFilter("\"SupplierInvoiceNo\" IS NOT NULL AND \"Status\" <> 4");
-
-            modelBuilder.Entity<PrepaymentSchedule>().HasMany(p => p.Lines).WithOne().HasForeignKey(l => l.PrepaymentScheduleId).OnDelete(DeleteBehavior.Cascade);
-            modelBuilder.Entity<RevenueContract>().HasMany(c => c.Obligations).WithOne().HasForeignKey(o => o.RevenueContractId).OnDelete(DeleteBehavior.Cascade);
-            modelBuilder.Entity<PerformanceObligation>().HasMany(o => o.Schedule).WithOne().HasForeignKey(l => l.PerformanceObligationId).OnDelete(DeleteBehavior.Cascade);
-            modelBuilder.Entity<ApPaymentRun>().HasMany(r => r.Items).WithOne().HasForeignKey(i => i.ApPaymentRunId).OnDelete(DeleteBehavior.Cascade);
-
-            // ---- Additional relationships for the expanded modules ----
-            modelBuilder.Entity<WorkflowRequest>()
-                .HasMany(w => w.Approvals)
-                .WithOne()
-                .HasForeignKey(a => a.WorkflowRequestId)
-                .OnDelete(DeleteBehavior.Cascade);
-
-            modelBuilder.Entity<ApprovalChain>()
-                .HasMany(c => c.Tiers)
-                .WithOne()
-                .HasForeignKey(t => t.ApprovalChainId)
-                .OnDelete(DeleteBehavior.Cascade);
-
-            modelBuilder.Entity<TenderNotice>()
-                .HasMany(t => t.Bids)
-                .WithOne()
-                .HasForeignKey(b => b.TenderNoticeId)
-                .OnDelete(DeleteBehavior.Cascade);
-
-            modelBuilder.Entity<AssetVerificationBatch>()
-                .HasMany(b => b.Scans)
-                .WithOne()
-                .HasForeignKey(s => s.AssetVerificationBatchId)
-                .OnDelete(DeleteBehavior.Cascade);
-
-            modelBuilder.Entity<Grant>()
-                .HasMany(g => g.BudgetLines)
-                .WithOne()
-                .HasForeignKey(l => l.GrantId)
-                .OnDelete(DeleteBehavior.Cascade);
-
-            // Unique business keys for the new modules
-            modelBuilder.Entity<FundCentre>().HasIndex(f => new { f.CompanyId, f.Code, f.FinancialYear }).IsUnique();
-            modelBuilder.Entity<GrantBudgetLine>()
-                .HasOne<CostCentre>()
-                .WithMany()
-                .HasForeignKey(x => x.CostCentreId)
-                .OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_GrantBudgetLines_CostCentres_CostCentreId");
-            modelBuilder.Entity<GrantBudgetLine>()
-                .HasIndex(x => new { x.GrantId, x.GlAccountId, x.CostCentreId, x.PeriodYear, x.PeriodMonth })
-                .IsUnique().AreNullsDistinct(false)
-                .HasDatabaseName("UX_GrantBudgetLines_DimensionPeriod");
-
-            modelBuilder.Entity<PublicSectorBudgetAllocation>()
-                .HasIndex(a => new { a.CompanyId, a.FundCentreId, a.GlAccountId, a.CostCentreId, a.FinancialYear })
-                .IsUnique().HasFilter("\"CostCentreId\" IS NOT NULL")
-                .HasDatabaseName("UX_PublicSectorBudgetAllocation_Dimension");
-            modelBuilder.Entity<PublicSectorBudgetAllocation>()
-                .HasIndex(a => new { a.CompanyId, a.FundCentreId, a.GlAccountId, a.FinancialYear })
-                .IsUnique().HasFilter("\"CostCentreId\" IS NULL")
-                .HasDatabaseName("UX_PublicSectorBudgetAllocation_Unassigned");
-            modelBuilder.Entity<PublicSectorBudgetAllocation>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetAllocations_Amount", "\"Amount\" > 0"));
-            modelBuilder.Entity<PublicSectorBudgetVersion>()
-                .HasIndex(x => new { x.CompanyId, x.FinancialYear, x.Kind, x.VersionNumber }).IsUnique()
-                .HasDatabaseName("UX_PublicSectorBudgetVersion_Sequence");
-            modelBuilder.Entity<PublicSectorBudgetVersion>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetVersion_Period", "\"PeriodEnd\" > \"PeriodStart\""));
-            modelBuilder.Entity<PublicSectorBudgetVersion>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetVersion_Sequence", "\"VersionNumber\" > 0"));
-            modelBuilder.Entity<PublicSectorBudgetVersion>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetVersion_AmendmentNature",
-                    "\"AmendmentNature\" IS NULL OR \"AmendmentNature\" IN (0, 1, 2)"));
-            modelBuilder.Entity<PublicSectorBudgetVersionLine>()
-                .HasIndex(x => new { x.CompanyId, x.BudgetVersionId, x.LineNumber }).IsUnique()
-                .HasDatabaseName("UX_PublicSectorBudgetVersionLine_Number");
-            modelBuilder.Entity<PublicSectorBudgetVersionLine>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetVersionLine_Amount", "\"Amount\" >= 0"));
-            modelBuilder.Entity<PublicSectorBudgetVersionLine>()
-                .HasOne<PublicSectorBudgetVersion>().WithMany(x => x.Lines).HasForeignKey(x => x.BudgetVersionId).OnDelete(DeleteBehavior.Cascade);
-            modelBuilder.Entity<PublicSectorBudgetVersionLine>()
-                .HasOne<FundCentre>().WithMany().HasForeignKey(x => x.FundCentreId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<PublicSectorBudgetVersionLine>()
-                .HasOne<GlAccount>().WithMany().HasForeignKey(x => x.GlAccountId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<PublicSectorBudgetVersionLine>()
-                .HasOne<CostCentre>().WithMany().HasForeignKey(x => x.CostCentreId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<ArInvoiceLine>()
-                .HasOne<CostCentre>().WithMany().HasForeignKey(x => x.CostCentreId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<ApInvoiceLine>()
-                .HasOne<CostCentre>().WithMany().HasForeignKey(x => x.CostCentreId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<ApInvoiceLine>()
-                .HasOne<PurchaseOrderLine>().WithMany().HasForeignKey(x => x.PurchaseOrderLineId)
-                .OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<PublicSectorBudgetReconciliation>()
-                .HasIndex(x => new { x.CompanyId, x.BudgetVersionId, x.StatementPeriodStart, x.StatementPeriodEnd, x.StatementEntityScope, x.Type, x.StatementSection, x.SourceFingerprint }).IsUnique()
-                .HasDatabaseName("UX_PublicSectorBudgetRecon_SourceScope");
-            modelBuilder.Entity<PublicSectorBudgetReconciliation>().Property(x => x.SourceFingerprint).HasMaxLength(128);
-            modelBuilder.Entity<PublicSectorBudgetReconciliation>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetRecon_StatementPeriod",
-                    "\"StatementPeriodStart\" IS NULL OR \"StatementPeriodEnd\" IS NULL OR \"StatementPeriodEnd\" > \"StatementPeriodStart\""));
-            modelBuilder.Entity<PublicSectorBudgetReconciliation>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetRecon_NonZero",
-                    "(\"IsNoDifferenceAttestation\" = TRUE AND \"RevenueAmount\" = 0 AND \"ExpenseAmount\" = 0 AND \"OperatingAmount\" = 0 AND \"InvestingAmount\" = 0 AND \"FinancingAmount\" = 0) OR (\"IsNoDifferenceAttestation\" = FALSE AND (\"RevenueAmount\" <> 0 OR \"ExpenseAmount\" <> 0 OR \"OperatingAmount\" <> 0 OR \"InvestingAmount\" <> 0 OR \"FinancingAmount\" <> 0))"));
-            modelBuilder.Entity<ModifiedCashRecognitionPolicy>().Property(x => x.PolicyReference).HasMaxLength(160);
-            modelBuilder.Entity<ModifiedCashRecognitionMapping>().Property(x => x.SourceEventKind).HasMaxLength(80);
-            modelBuilder.Entity<ModifiedCashRecognitionLedgerEvent>().Property(x => x.SourceEventKind).HasMaxLength(80);
-            modelBuilder.Entity<ModifiedCashRecognitionLedgerEvent>().Property(x => x.EvidenceReference).HasMaxLength(1000);
-            modelBuilder.Entity<ModifiedCashRecognitionPolicy>()
-                .HasIndex(x => new { x.CompanyId, x.BudgetVersionId, x.VersionNumber }).IsUnique()
-                .HasDatabaseName("UX_ModifiedCashPolicy_Version");
-            modelBuilder.Entity<ModifiedCashRecognitionPolicy>()
-                .ToTable(t => t.HasCheckConstraint("CK_ModifiedCashPolicy_Period",
-                    "\"EffectiveTo\" IS NULL OR \"EffectiveTo\" > \"EffectiveFrom\""))
-                .ToTable(t => t.HasCheckConstraint("CK_ModifiedCashPolicy_ReportingPeriod",
-                    "\"ReportingPeriodEnd\" > \"ReportingPeriodStart\""))
-                .ToTable(t => t.HasCheckConstraint("CK_ModifiedCashPolicy_Window", "\"PostPeriodRecognitionWindowDays\" >= 0"))
-                .ToTable(t => t.HasCheckConstraint("CK_ModifiedCashPolicy_Version", "\"VersionNumber\" > 0"));
-            modelBuilder.Entity<ModifiedCashRecognitionPolicy>()
-                .HasOne<PublicSectorBudgetVersion>().WithMany().HasForeignKey(x => x.BudgetVersionId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ModifiedCashPolicy_BudgetVersion");
-            modelBuilder.Entity<ModifiedCashRecognitionMapping>()
-                .HasIndex(x => new { x.CompanyId, x.PolicyId, x.SourceEventKind }).IsUnique()
-                .HasDatabaseName("UX_ModifiedCashMapping_EventKind");
-            modelBuilder.Entity<ModifiedCashRecognitionMapping>()
-                .HasOne<ModifiedCashRecognitionPolicy>().WithMany().HasForeignKey(x => x.PolicyId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ModifiedCashMapping_Policy");
-            modelBuilder.Entity<ModifiedCashRecognitionMapping>()
-                .HasOne<PublicSectorBudgetVersionLine>().WithMany().HasForeignKey(x => x.BudgetVersionLineId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ModifiedCashMapping_BudgetLine");
-            modelBuilder.Entity<ModifiedCashRecognitionLedgerEvent>()
-                .HasIndex(x => new { x.CompanyId, x.SourceEventId, x.EventKind }).IsUnique()
-                .HasDatabaseName("UX_ModifiedCashLedger_SourceEvent");
-            modelBuilder.Entity<ModifiedCashRecognitionLedgerEvent>()
-                .HasIndex(x => x.OriginalEventId).IsUnique().HasFilter("\"OriginalEventId\" IS NOT NULL AND \"EventKind\" = 2")
-                .HasDatabaseName("UX_ModifiedCashLedger_OneReversal");
-            modelBuilder.Entity<ModifiedCashRecognitionLedgerEvent>()
-                .HasIndex(x => new { x.CompanyId, x.CommitmentId, x.Status, x.EventDate })
-                .HasDatabaseName("IX_ModifiedCashLedger_CommitmentStatusDate");
-            modelBuilder.Entity<ModifiedCashRecognitionLedgerEvent>()
-                .ToTable(t => t.HasCheckConstraint("CK_ModifiedCashLedger_Amount", "\"Amount\" > 0"));
-            modelBuilder.Entity<ModifiedCashRecognitionLedgerEvent>()
-                .HasOne<ModifiedCashRecognitionPolicy>().WithMany().HasForeignKey(x => x.PolicyId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ModifiedCashLedger_Policy");
-            modelBuilder.Entity<ModifiedCashRecognitionLedgerEvent>()
-                .HasOne<Commitment>().WithMany().HasForeignKey(x => x.CommitmentId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ModifiedCashLedger_Commitment");
-            modelBuilder.Entity<PublicSectorGoodsReceiptAcceptance>()
-                .HasIndex(x => new { x.CompanyId, x.GoodsReceiptLineId }).IsUnique()
-                .HasDatabaseName("UX_PublicSectorGoodsReceiptAcceptance_Line");
-            modelBuilder.Entity<PublicSectorGoodsReceiptAcceptance>().ToTable(t =>
-                t.HasCheckConstraint("CK_PublicSectorGoodsReceiptAcceptance_Evidence",
-                    "\"AcceptedQuantity\" >= 0 AND \"RejectedQuantity\" >= 0 AND \"AcceptedQuantity\" + \"RejectedQuantity\" > 0 AND length(trim(\"EvidenceReference\")) > 0 AND \"AcceptedBy\" <> '00000000-0000-0000-0000-000000000000'"));
-            modelBuilder.Entity<PublicSectorGoodsReceiptAcceptance>()
-                .HasOne<GoodsReceiptLine>().WithMany()
-                .HasForeignKey(x => x.GoodsReceiptLineId).OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_PublicSectorGoodsReceiptAcceptance_GoodsReceiptLine");
-            modelBuilder.Entity<ModifiedCashRecognitionLedgerEvent>()
-                .HasOne<ModifiedCashRecognitionLedgerEvent>().WithMany().HasForeignKey(x => x.OriginalEventId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ModifiedCashLedger_OriginalEvent");
-
-            modelBuilder.Entity<BankStatementImportBatch>()
-                .Property(x => x.SourceInstitution).HasMaxLength(160);
-            modelBuilder.Entity<BankStatementImportBatch>()
-                .Property(x => x.SourceAccountReference).HasMaxLength(160);
-            modelBuilder.Entity<BankStatementImportBatch>()
-                .Property(x => x.StatementReference).HasMaxLength(160);
-            modelBuilder.Entity<BankStatementImportBatch>()
-                .Property(x => x.OriginalFileName).HasMaxLength(255);
-            modelBuilder.Entity<BankStatementImportBatch>()
-                .Property(x => x.MediaType).HasMaxLength(128);
-            modelBuilder.Entity<BankStatementImportBatch>()
-                .Property(x => x.ParserVersion).HasMaxLength(64);
-            modelBuilder.Entity<BankStatementImportBatch>()
-                .Property(x => x.Sha256).HasMaxLength(64);
-            modelBuilder.Entity<BankStatementImportBatch>()
-                .Property(x => x.AuthenticationEvidenceReference).HasMaxLength(1000);
-            modelBuilder.Entity<BankStatementImportBatch>()
-                .Property(x => x.AuthenticationProviderCode).HasMaxLength(80);
-            modelBuilder.Entity<BankStatementImportBatch>()
-                .Property(x => x.ProviderVerifiedSha256).HasMaxLength(64);
-            modelBuilder.Entity<BankStatementImportBatch>()
-                .HasIndex(x => new { x.CompanyId, x.BankAccountId, x.StatementReference }).IsUnique()
-                .HasDatabaseName("UX_BankStatementBatch_StatementIdentity");
-            modelBuilder.Entity<BankStatementImportBatch>()
-                .HasIndex(x => new { x.CompanyId, x.BankAccountId, x.PeriodStart, x.PeriodEnd })
-                .HasDatabaseName("IX_BankStatementBatch_AccountPeriod");
-            modelBuilder.Entity<BankStatementImportBatch>()
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementBatch_Period", "\"PeriodEnd\" > \"PeriodStart\""))
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementBatch_ByteLength", "\"ByteLength\" > 0 AND octet_length(\"OriginalBytes\") = \"ByteLength\""))
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementBatch_Totals",
-                    "\"TotalDebits\" >= 0 AND \"TotalCredits\" >= 0 AND \"TransactionCount\" >= 0"))
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementBatch_Balance",
-                    "\"OpeningBalance\" + \"TotalCredits\" - \"TotalDebits\" = \"ClosingBalance\""))
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementBatch_Authentication",
-                    "(\"Status\" = 0 AND \"AuthenticationMethod\" = 0 AND \"AuthenticatedBy\" IS NULL AND \"AuthenticatedAt\" IS NULL AND \"AuthenticationEvidenceReference\" IS NULL AND \"AuthenticationProviderCode\" IS NULL AND \"ProviderVerifiedSha256\" IS NULL) OR (\"Status\" IN (1,2) AND \"AuthenticationMethod\" = 1 AND \"AuthenticatedBy\" IS NOT NULL AND \"AuthenticatedAt\" IS NOT NULL AND \"AuthenticationEvidenceReference\" IS NOT NULL AND \"AuthenticationProviderCode\" IS NULL AND \"ProviderVerifiedSha256\" IS NULL) OR (\"Status\" IN (1,2) AND \"AuthenticationMethod\" IN (2,3) AND \"AuthenticatedBy\" IS NOT NULL AND \"AuthenticatedAt\" IS NOT NULL AND \"AuthenticationEvidenceReference\" IS NOT NULL AND length(trim(\"AuthenticationProviderCode\")) > 0 AND \"ProviderVerifiedSha256\" = \"Sha256\") OR \"Status\" = 3"))
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementBatch_Completeness",
-                    "(\"Status\" = 2 AND \"CompletenessCertifiedBy\" IS NOT NULL AND \"CompletenessCertifiedAt\" IS NOT NULL) OR (\"Status\" <> 2 AND \"CompletenessCertifiedBy\" IS NULL AND \"CompletenessCertifiedAt\" IS NULL)"));
-            modelBuilder.Entity<BankStatementImportBatch>()
-                .HasOne<BankAccount>().WithMany().HasForeignKey(x => x.BankAccountId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankStatementBatch_BankAccount");
-
-            modelBuilder.Entity<BankStatementImportedTransaction>()
-                .Property(x => x.ExternalTransactionId).HasMaxLength(160);
-            modelBuilder.Entity<BankStatementImportedTransaction>()
-                .Property(x => x.Description).HasMaxLength(500);
-            modelBuilder.Entity<BankStatementImportedTransaction>()
-                .Property(x => x.Reference).HasMaxLength(160);
-            modelBuilder.Entity<BankStatementImportedTransaction>()
-                .Property(x => x.Currency).HasMaxLength(3);
-            modelBuilder.Entity<BankStatementImportedTransaction>()
-                .Property(x => x.TransactionFingerprint).HasMaxLength(64);
-            modelBuilder.Entity<BankStatementImportedTransaction>()
-                .Property(x => x.ExclusionReason).HasMaxLength(1000);
-            modelBuilder.Entity<BankStatementImportedTransaction>()
-                .HasIndex(x => new { x.CompanyId, x.BankAccountId, x.ExternalTransactionId }).IsUnique()
-                .HasDatabaseName("UX_BankStatementTransaction_ExternalIdentity");
-            modelBuilder.Entity<BankStatementImportedTransaction>()
-                .HasIndex(x => new { x.CompanyId, x.BankAccountId, x.TransactionFingerprint }).IsUnique()
-                .HasDatabaseName("UX_BankStatementTransaction_Fingerprint");
-            modelBuilder.Entity<BankStatementImportedTransaction>()
-                .HasIndex(x => x.MatchedBankTransactionId).IsUnique()
-                .HasFilter("\"MatchedBankTransactionId\" IS NOT NULL")
-                .HasDatabaseName("UX_BankStatementTransaction_MatchedBankTransaction");
-            modelBuilder.Entity<BankStatementImportedTransaction>()
-                .HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.Status })
-                .HasDatabaseName("IX_BankStatementTransaction_BatchStatus");
-            modelBuilder.Entity<BankStatementImportedTransaction>()
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementTransaction_Amounts",
-                    "(\"Debit\" > 0 AND \"Credit\" = 0) OR (\"Credit\" > 0 AND \"Debit\" = 0)"))
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementTransaction_SourceLine", "\"SourceLineNumber\" > 1"))
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementTransaction_Identity",
-                    "length(trim(\"ExternalTransactionId\")) > 0 AND length(\"Currency\") = 3 AND length(\"TransactionFingerprint\") = 64"))
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementTransaction_Review",
-                    "(\"Status\" = 0 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 1 AND \"MatchedBankTransactionId\" IS NOT NULL AND \"MatchedBy\" IS NOT NULL AND \"MatchedAt\" IS NOT NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 2 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND length(trim(\"ExclusionReason\")) > 0 AND \"ExcludedBy\" IS NOT NULL AND \"ExcludedAt\" IS NOT NULL)"));
-            modelBuilder.Entity<BankStatementImportedTransaction>()
-                .HasOne<BankStatementImportBatch>().WithMany().HasForeignKey(x => x.ImportBatchId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankStatementTransaction_Batch");
-            modelBuilder.Entity<BankStatementImportedTransaction>()
-                .HasOne<BankAccount>().WithMany().HasForeignKey(x => x.BankAccountId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankStatementTransaction_BankAccount");
-            modelBuilder.Entity<BankStatementImportedTransaction>()
-                .HasOne<BankTransaction>().WithMany().HasForeignKey(x => x.MatchedBankTransactionId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankStatementTransaction_MatchedBankTransaction");
-
-            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .HasIndex(x => new { x.CompanyId, x.SourceKind, x.SourceRecordId, x.BudgetVersionLineId })
-                .IsUnique().HasFilter("\"ReversalOfId\" IS NULL AND \"Status\" <> 4")
-                .HasDatabaseName("UX_PublicSectorBudgetExecutionActual_SourceAllocation");
-            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .HasIndex(x => x.ReversalOfId).IsUnique()
-                .HasFilter("\"ReversalOfId\" IS NOT NULL")
-                .HasDatabaseName("UX_PublicSectorBudgetExecutionActual_OneReversal");
-            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .HasIndex(x => x.ReversalSourceRecordId).IsUnique()
-                .HasFilter("\"ReversalSourceRecordId\" IS NOT NULL")
-                .HasDatabaseName("UX_PublicSectorBudgetExecutionActual_ReversalSource");
-            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .HasOne<ExternalCashbookImportedTransaction>().WithMany()
-                .HasForeignKey(x => x.ReversalSourceRecordId)
-                .OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_PublicSectorBudgetExecutionActual_ReversalCashbookSource");
-            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .HasIndex(x => new { x.BudgetVersionId, x.EffectiveDate });
-            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetExecutionActual_Amount", "\"Amount\" > 0"));
-            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetExecutionActual_SourceAmount", "\"SourceAmount\" > 0"));
-            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetExecutionActual_ExchangeRate", "\"ExchangeRateToBudgetCurrency\" > 0"));
-            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .Property(x => x.SourceAmount).HasColumnType("numeric(20,6)");
-            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .Property(x => x.ExchangeRateToBudgetCurrency).HasColumnType("numeric(20,10)");
-            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .Property(x => x.ExchangeRateSource).HasMaxLength(100);
-            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .Property(x => x.ExchangeRateSourceReference).HasMaxLength(500);
-            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .Property(x => x.ReversalReason).HasMaxLength(2000);
-            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .HasOne<PublicSectorBudgetVersion>().WithMany().HasForeignKey(x => x.BudgetVersionId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BudgetActual_BudgetVersion");
-            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .HasOne<PublicSectorBudgetVersionLine>().WithMany().HasForeignKey(x => x.BudgetVersionLineId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BudgetActual_BudgetLine");
-            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .HasOne<FundCentre>().WithMany().HasForeignKey(x => x.FundCentreId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BudgetActual_FundCentre");
-            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .HasOne<GlAccount>().WithMany().HasForeignKey(x => x.GlAccountId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BudgetActual_GlAccount");
-            modelBuilder.Entity<PublicSectorCashSourceSubmission>()
-                .HasIndex(x => x.ExpectedCashSourceId)
-                .HasDatabaseName("IX_PublicSectorCashSourceSubmissions_ExpectedCashSourceId");
-            modelBuilder.Entity<PublicSectorCashSourceSubmission>()
-                .HasIndex(x => new { x.CompanyId, x.ExpectedCashSourceId, x.SubmissionRevision }).IsUnique()
-                .HasDatabaseName("UX_PublicSectorCashSourceSubmission_Revision");
-            modelBuilder.Entity<PublicSectorCashSourceSubmission>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorCashSourceSubmission_Revision", "\"SubmissionRevision\" >= 1"));
-            modelBuilder.Entity<PublicSectorCashSourceSubmission>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorCashSourceSubmission_Period", "\"PeriodEnd\" > \"PeriodStart\""));
-            modelBuilder.Entity<PublicSectorCashSourceSubmission>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorCashSourceSubmission_RecordCount", "\"RecordCount\" >= 0"));
-            modelBuilder.Entity<PublicSectorCashSourceSubmission>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorCashSourceSubmission_Currency", "char_length(\"Currency\") = 3"));
-            modelBuilder.Entity<PublicSectorCashSourceSubmission>()
-                .HasOne<PublicSectorExpectedCashSource>().WithMany().HasForeignKey(x => x.ExpectedCashSourceId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_CashSourceSubmission_ExpectedSource");
-            modelBuilder.Entity<PublicSectorCashSourceSubmission>()
-                .HasOne<PublicSectorBudgetVersion>().WithMany().HasForeignKey(x => x.BudgetVersionId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_CashSourceSubmission_BudgetVersion");
-            modelBuilder.Entity<PublicSectorExpectedCashSource>()
-                .HasIndex(x => new { x.CompanyId, x.BudgetVersionId, x.SourceKind, x.SourceCode })
-                .IsUnique().HasDatabaseName("UX_PublicSectorExpectedCashSource_Key");
-            modelBuilder.Entity<PublicSectorExpectedCashSource>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorExpectedCashSource_Period", "\"EffectiveTo\" > \"EffectiveFrom\""));
-            modelBuilder.Entity<PublicSectorExpectedCashSource>()
-                .HasOne<PublicSectorBudgetVersion>().WithMany().HasForeignKey(x => x.BudgetVersionId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExpectedCashSource_BudgetVersion");
-            modelBuilder.Entity<PublicSectorCashPeriodAttestation>()
-                .HasIndex(x => new { x.CompanyId, x.BudgetVersionId, x.PeriodStart, x.PeriodEnd })
-                .IsUnique().HasDatabaseName("UX_PublicSectorCashPeriodAttestation_Period");
-            modelBuilder.Entity<PublicSectorCashPeriodAttestation>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorCashPeriodAttestation_Period", "\"PeriodEnd\" > \"PeriodStart\""));
-            modelBuilder.Entity<PublicSectorCashPeriodAttestation>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorCashPeriodAttestation_Counts",
-                    "\"ObservedBankTransactionCount\" >= 0 AND \"ObservedArReceiptCount\" >= 0 AND \"ObservedApPaymentCount\" >= 0"));
-            modelBuilder.Entity<PublicSectorCashPeriodAttestation>()
-                .HasOne<PublicSectorBudgetVersion>().WithMany().HasForeignKey(x => x.BudgetVersionId)
-                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_CashPeriodAttestation_BudgetVersion");
-            modelBuilder.Entity<ArInvoice>()
-                .HasOne<FundCentre>().WithMany().HasForeignKey(a => a.FundCentreId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<PublicSectorBudgetAllocation>()
-                .HasOne<FundCentre>().WithMany().HasForeignKey(a => a.FundCentreId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<PublicSectorBudgetAllocation>()
-                .HasOne<GlAccount>().WithMany().HasForeignKey(a => a.GlAccountId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<PublicSectorBudgetAllocation>()
-                .HasOne<CostCentre>().WithMany().HasForeignKey(a => a.CostCentreId).OnDelete(DeleteBehavior.Restrict);
-            modelBuilder.Entity<Grant>().HasIndex(g => new { g.CompanyId, g.GrantNo }).IsUnique();
-            modelBuilder.Entity<TenderNotice>().HasIndex(t => new { t.CompanyId, t.TenderNo }).IsUnique();
-            modelBuilder.Entity<ProcurementLifecycleEvent>()
-                .HasIndex(x => new { x.CompanyId, x.TenderNoticeId, x.Sequence }).IsUnique()
-                .HasDatabaseName("UX_ProcurementLifecycleEvent_TenderSequence");
-            modelBuilder.Entity<ProcurementLifecycleEvent>()
-                .HasIndex(x => new { x.CompanyId, x.TenderNoticeId, x.IdempotencyKey }).IsUnique()
-                .HasDatabaseName("UX_ProcurementLifecycleEvent_Idempotency");
-            modelBuilder.Entity<ProcurementLifecycleEvent>()
-                .HasOne<TenderNotice>().WithMany()
-                .HasForeignKey(x => x.TenderNoticeId)
-                .OnDelete(DeleteBehavior.Restrict)
-                .HasConstraintName("FK_ProcurementLifecycleEvents_TenderNotices");
-            modelBuilder.Entity<ProcurementLifecycleEvent>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_ProcurementLifecycleEvent_Sequence", "\"Sequence\" > 0");
-                t.HasCheckConstraint("CK_ProcurementLifecycleEvent_Identity",
-                    "length(trim(\"EventType\")) > 0 AND length(trim(\"IdempotencyKey\")) > 0 AND length(\"EventHash\") = 64 AND (length(\"PreviousEventHash\") = 0 OR length(\"PreviousEventHash\") = 64)");
-            });
-            modelBuilder.Entity<Segment>().HasIndex(s => new { s.CompanyId, s.Code }).IsUnique();
+            _db = db;
+            _inventory = inventory;
         }
 
-        /// <summary>Fail-closed: no tenant context => no rows. See the class remarks.</summary>
-        private void ApplyTenantFilter<T>(ModelBuilder modelBuilder) where T : class, ITenantEntity
+        public async Task<PurchaseOrder> CreatePurchaseOrderAsync(Guid companyId, Guid vendorId, DateTime issueDate,
+            DateTime? expectedDelivery, IEnumerable<PoLineRequest> lines, Guid? fundCentreId = null, Guid? grantId = null, CancellationToken ct = default, Guid? projectId = null)
         {
-            modelBuilder.Entity<T>().HasQueryFilter(e => CurrentCompanyId != null && e.CompanyId == CurrentCompanyId);
+            if (lines == null) throw new ArgumentNullException(nameof(lines));
+            var requestedLines = lines.ToList();
+            if (requestedLines.Count == 0)
+                throw new InvalidOperationException("A purchase order must contain at least one line.");
+            if (requestedLines.Any(line => line.InventoryItemId == Guid.Empty || line.Quantity <= 0m || line.UnitCost < 0m))
+                throw new InvalidOperationException("Purchase-order lines require an inventory item, positive quantity and non-negative unit cost.");
+            if (issueDate == default)
+                throw new InvalidOperationException("A valid purchase-order issue date is required.");
+            if (expectedDelivery.HasValue && expectedDelivery.Value.Date < issueDate.Date)
+                throw new InvalidOperationException("Expected delivery cannot be earlier than the purchase-order issue date.");
+
+            var vendor = await _db.Vendors.FirstOrDefaultAsync(v => v.Id == vendorId && v.CompanyId == companyId, ct)
+                ?? throw new InvalidOperationException("Vendor not found.");
+            var today = DateTime.UtcNow.Date;
+            if (!vendor.IsApproved || vendor.IsBlacklisted)
+                throw new InvalidOperationException("Purchase orders may only be raised against approved, non-blacklisted vendors.");
+            if (!vendor.TaxClearanceValidTo.HasValue || vendor.TaxClearanceValidTo.Value.Date < today ||
+                !vendor.RegistrationValidTo.HasValue || vendor.RegistrationValidTo.Value.Date < today)
+                throw new InvalidOperationException("The vendor's tax-clearance and company-registration documents must both be current.");
+
+            var itemIds = requestedLines.Select(l => l.InventoryItemId).Distinct().ToList();
+            var eligibleItemCount = await _db.InventoryItems.CountAsync(i =>
+                i.CompanyId == companyId && i.IsActive && itemIds.Contains(i.Id), ct);
+            if (eligibleItemCount != itemIds.Count)
+                throw new InvalidOperationException("Every purchase-order item must be active and belong to this company.");
+            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct)
+                ?? throw new InvalidOperationException("Company not found.");
+            Project? project = null;
+            if (projectId.HasValue)
+            {
+                project = await _db.Projects.FirstOrDefaultAsync(p => p.Id == projectId.Value && p.CompanyId == companyId, ct)
+                    ?? throw new InvalidOperationException("The selected project does not belong to this company.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                    throw new InvalidOperationException("A procurement commitment cannot be created for a completed or cancelled project.");
+                if (grantId.HasValue && project.GrantId != grantId)
+                    throw new InvalidOperationException("A project-linked purchase order cannot use a grant different from the project's configured grant.");
+                grantId ??= project.GrantId;
+            }
+            var poCurrency = (vendor.Currency ?? string.Empty).Trim().ToUpperInvariant();
+            if (poCurrency.Length != 3 || poCurrency.Any(ch => ch < 'A' || ch > 'Z'))
+                throw new InvalidOperationException("The vendor must have a valid three-letter ISO currency before a purchase order can be created.");
+            if (fundCentreId.HasValue && company.IsPublicSectorEntity &&
+                !string.Equals(poCurrency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("A public-sector purchase order linked to a fund centre must be denominated in the company's functional currency. Foreign-currency procurement requires an approved FX commitment workflow.");
+
+            var lineEntities = requestedLines.Select(l => new PurchaseOrderLine
+            {
+                InventoryItemId = l.InventoryItemId,
+                QuantityOrdered = l.Quantity,
+                QuantityReceived = 0,
+                UnitCost = l.UnitCost,
+                LineTotal = Math.Round(l.Quantity * l.UnitCost, 6)
+            }).ToList();
+
+            var poNo = await GeneratePoNoAsync(companyId, ct);
+            var po = new PurchaseOrder
+            {
+                CompanyId = companyId,
+                PoNo = poNo,
+                VendorId = vendorId,
+                IssueDate = issueDate,
+                ExpectedDelivery = expectedDelivery,
+                Status = PurchaseOrderStatus.Draft,
+                Total = lineEntities.Sum(l => l.LineTotal),
+                Currency = poCurrency,
+                FundCentreId = fundCentreId,
+                GrantId = grantId,
+                ProjectId = projectId,
+                Lines = lineEntities
+            };
+            _db.PurchaseOrders.Add(po);
+            await _db.SaveChangesAsync(ct);
+            return po;
         }
 
-        // ---------------------------------------------------------------------------------------------
-        // UTC normalisation
-        // ---------------------------------------------------------------------------------------------
-        private static readonly ValueConverter<DateTime, DateTime> UtcConverter =
-            new(v => ToUtc(v), v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
-
-        private static readonly ValueConverter<DateTime?, DateTime?> NullableUtcConverter =
-            new(v => v.HasValue ? ToUtc(v.Value) : v, v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : v);
-
-        /// <summary>Unspecified is taken as UTC (calendar date preserved); Local is converted.</summary>
-        private static DateTime ToUtc(DateTime value)
+        public Task<PurchaseOrder> ApproveAsync(Guid companyId, Guid poId, Guid approvedBy, CancellationToken ct = default)
         {
-            if (value.Kind == DateTimeKind.Utc) return value;
-            if (value.Kind == DateTimeKind.Local) return value.ToUniversalTime();
-            return DateTime.SpecifyKind(value, DateTimeKind.Utc);
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"purchase-order:{companyId:N}:{poId:N}", token);
+                var po = await _db.PurchaseOrders.FirstOrDefaultAsync(p => p.Id == poId && p.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Purchase order not found.");
+                if (po.Status != PurchaseOrderStatus.Submitted && po.Status != PurchaseOrderStatus.Draft)
+                    throw new InvalidOperationException("Purchase order cannot be approved in its current status.");
+                if (po.CreatedBy.HasValue && po.CreatedBy.Value == approvedBy)
+                    throw new InvalidOperationException("The purchase-order preparer cannot approve their own purchase order.");
+                var vendor = await _db.Vendors.FirstOrDefaultAsync(v => v.Id == po.VendorId && v.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The purchase-order vendor no longer exists in this company.");
+                var today = DateTime.UtcNow.Date;
+                if (!vendor.IsApproved || vendor.IsBlacklisted ||
+                    !vendor.TaxClearanceValidTo.HasValue || vendor.TaxClearanceValidTo.Value.Date < today ||
+                    !vendor.RegistrationValidTo.HasValue || vendor.RegistrationValidTo.Value.Date < today)
+                    throw new InvalidOperationException("The vendor must remain approved, unblacklisted and document-compliant at purchase-order approval.");
+                if (string.IsNullOrWhiteSpace(po.Currency))
+                    throw new InvalidOperationException("This legacy purchase order has no verified currency. Reconcile its contractual denomination before approval.");
+                if (po.ProjectId.HasValue)
+                {
+                    var project = await _db.Projects.FirstOrDefaultAsync(p =>
+                        p.Id == po.ProjectId.Value && p.CompanyId == companyId, token)
+                        ?? throw new InvalidOperationException("The linked project no longer belongs to this company.");
+                    if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                        throw new InvalidOperationException("A purchase order cannot be approved against a closed project.");
+                    if (project.GrantId != po.GrantId)
+                        throw new InvalidOperationException("The purchase-order grant attribution no longer matches the linked project.");
+                }
+                if (po.GrantId.HasValue && !await _db.Grants.AnyAsync(g =>
+                    g.Id == po.GrantId.Value && g.CompanyId == companyId && g.Status == GrantStatus.Active, token))
+                    throw new InvalidOperationException("The purchase-order grant must remain active in this company at approval.");
+                if (po.FundCentreId.HasValue)
+                {
+                    var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, token)
+                        ?? throw new InvalidOperationException("Company not found.");
+                    if (company.IsPublicSectorEntity &&
+                        !string.Equals(po.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("A public-sector budget commitment must be denominated in the company's functional currency.");
+                }
+                po.Status = PurchaseOrderStatus.Approved;
+                po.ApprovedBy = approvedBy;
+                await _db.SaveChangesAsync(token);
+                return po;
+            }, ct);
         }
 
-        // ---------------------------------------------------------------------------------------------
-        // SaveChanges: audit stamping + ledger immutability
-        // ---------------------------------------------------------------------------------------------
-        public override int SaveChanges()
+        /// <summary>Records a goods receipt against an approved PO, increasing inventory quantity/value
+        /// and updating PO fulfilment status (partial/fulfilled).</summary>
+        public Task<GoodsReceipt> ReceiveGoodsAsync(Guid companyId, Guid poId, DateTime receiptDate,
+            Guid? warehouseId, IEnumerable<GrnLineRequest> lines, CancellationToken ct = default)
         {
-            StampAudit();
-            EnforceLedgerImmutability();
-            return base.SaveChanges();
-        }
+            var receiptLines = lines?.ToList() ?? throw new ArgumentNullException(nameof(lines));
+            if (receiptLines.Count == 0)
+                throw new InvalidOperationException("A goods receipt must contain at least one PO line.");
 
-        public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
-        {
-            StampAudit();
-            EnforceLedgerImmutability();   // a violation surfaces through the returned Task, like any other save failure
-            return await base.SaveChangesAsync(cancellationToken);
-        }
-
-        private void StampAudit()
-        {
-            var now = DateTime.UtcNow;
-            foreach (var entry in ChangeTracker.Entries<BaseEntity>())
+            return _db.InTransactionAsync(async token =>
             {
-                if (entry.State == EntityState.Added && entry.Entity.CreatedBy == null && CurrentUserId != null)
+                // Serialize receipts against the same PO so concurrent GRNs cannot over-receive it.
+                await _db.AcquireTransactionLockAsync($"purchase-order:{companyId:N}:{poId:N}", token);
+                var po = await _db.PurchaseOrders.Include(p => p.Lines)
+                    .FirstOrDefaultAsync(p => p.Id == poId && p.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Purchase order not found.");
+                if (po.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial))
+                    throw new InvalidOperationException("Only approved purchase orders can receive goods.");
+                var vendor = await _db.Vendors.FirstOrDefaultAsync(v =>
+                    v.Id == po.VendorId && v.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The purchase-order vendor no longer belongs to this company.");
+                if (!vendor.IsApproved || vendor.IsBlacklisted)
+                    throw new InvalidOperationException("Goods cannot be received from a vendor that is no longer approved or has been blacklisted.");
+                if (!vendor.TaxClearanceValidTo.HasValue || vendor.TaxClearanceValidTo.Value.Date < receiptDate.Date ||
+                    !vendor.RegistrationValidTo.HasValue || vendor.RegistrationValidTo.Value.Date < receiptDate.Date)
+                    throw new InvalidOperationException("Vendor tax-clearance and registration evidence must be valid on the goods-receipt date.");
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the purchase order company.");
+                var company = await _db.Companies.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == companyId, token)
+                    ?? throw new InvalidOperationException("Company not found.");
+                if (string.IsNullOrWhiteSpace(po.Currency) ||
+                    !string.Equals(po.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Inventory goods receipts currently require the PO currency to equal the company functional currency; foreign-currency GRN valuation is not yet enabled.");
+                if (receiptDate.Date < po.IssueDate.Date)
+                    throw new InvalidOperationException("A goods receipt date cannot precede the purchase-order issue date.");
+                if (warehouseId.HasValue && !await _db.Warehouses.AnyAsync(w =>
+                    w.Id == warehouseId.Value && w.CompanyId == companyId && w.IsActive, token))
+                    throw new InvalidOperationException("The selected warehouse is not active in this company.");
+
+                var grnNo = await GenerateGrnNoAsync(companyId, token);
+                var grn = new GoodsReceipt
                 {
-                    entry.Entity.CreatedBy = CurrentUserId;
-                }
-                else if (entry.State == EntityState.Modified)
-                {
-                    entry.Entity.UpdatedAt = now;
-                    if (CurrentUserId != null) entry.Entity.UpdatedBy = CurrentUserId;
-                }
-            }
-        }
-
-        private static readonly HashSet<string> PostedJournalMutableProperties =
-            new() { nameof(JournalEntry.Status), nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy) };
-
-        /// <summary>
-        /// Posted history is append-only: journal lines never change once written, a posted journal may only
-        /// move Posted -> Reversed (nothing else on it may be edited or deleted), and audit-log rows are never
-        /// modified or removed. Errors in posted entries are corrected by reversal, not by editing
-        /// (design document: "no silent edits to posted records").
-        /// </summary>
-        private void EnforceLedgerImmutability()
-        {
-            foreach (var entry in ChangeTracker.Entries<InvoiceTaxComponent>())
-            {
-                if (entry.State is EntityState.Modified or EntityState.Deleted)
-                    throw new InvalidOperationException("Posted invoice tax-component provenance is immutable.");
-            }
-            foreach (var entry in ChangeTracker.Entries<SettlementComponentAllocation>())
-            {
-                if (entry.State is EntityState.Modified or EntityState.Deleted)
-                    throw new InvalidOperationException("Cash settlement component allocations are immutable; correct them through reversal and replacement.");
-            }
-            foreach (var entry in ChangeTracker.Entries<TaxAccountMapping>())
-            {
-                if ((entry.State is EntityState.Modified or EntityState.Deleted) &&
-                    entry.Property(x => x.Status).OriginalValue == TaxConfigurationStatus.Approved)
-                    throw new InvalidOperationException("Approved tax-account mappings are immutable. Create a new effective-dated version.");
-            }
-            foreach (var entry in ChangeTracker.Entries<PublicSectorTaxBudgetPolicy>())
-            {
-                if (entry.State is EntityState.Modified or EntityState.Deleted &&
-                    entry.Property(x => x.Status).OriginalValue == TaxConfigurationStatus.Approved)
-                    throw new InvalidOperationException("Approved tax budget policies are immutable. Create a new effective-dated version.");
-            }
-            foreach (var entry in ChangeTracker.Entries<PublicSectorBudgetReconciliation>())
-            {
-                if ((entry.State is EntityState.Modified or EntityState.Deleted) &&
-                    entry.Property(x => x.Status).OriginalValue == PublicSectorBudgetReconciliationStatus.Approved)
-                    throw new InvalidOperationException("Approved IPSAS 24 reconciliations are immutable. Reject and replace them using current source evidence.");
-            }
-            foreach (var entry in ChangeTracker.Entries<ModifiedCashRecognitionPolicy>())
-            {
-                if ((entry.State is EntityState.Modified or EntityState.Deleted) &&
-                    entry.Property(x => x.Status).OriginalValue == ModifiedCashRecognitionPolicyStatus.Approved)
-                    throw new InvalidOperationException("Approved modified-cash recognition policies are immutable. Create a new effective-dated version.");
-            }
-            foreach (var entry in ChangeTracker.Entries<ModifiedCashRecognitionMapping>())
-            {
-                if (entry.State is EntityState.Modified or EntityState.Deleted)
-                    throw new InvalidOperationException("Modified-cash recognition mappings are immutable; create a new policy version.");
-            }
-            foreach (var entry in ChangeTracker.Entries<ModifiedCashRecognitionLedgerEvent>())
-            {
-                if (entry.State is EntityState.Modified or EntityState.Deleted &&
-                    entry.Property(x => x.Status).OriginalValue == ModifiedCashLedgerEventStatus.Certified)
-                    throw new InvalidOperationException("Certified modified-cash ledger events are immutable; correct them through a separately certified reversal.");
-            }
-            foreach (var entry in ChangeTracker.Entries<PublicSectorGoodsReceiptAcceptance>())
-            {
-                if (entry.State is EntityState.Modified or EntityState.Deleted)
-                    throw new InvalidOperationException("Independent goods-receipt acceptance evidence is immutable and cannot be amended or deleted.");
-            }
-
-            foreach (var entry in ChangeTracker.Entries<BankStatementImportBatch>())
-            {
-                if (entry.State == EntityState.Deleted)
-                    throw new InvalidOperationException("Original bank statement files and import batches are retained and cannot be deleted.");
-                if (entry.State == EntityState.Modified)
-                {
-                    var allowed = new HashSet<string>
-                    {
-                        nameof(BankStatementImportBatch.AuthenticationMethod),
-                        nameof(BankStatementImportBatch.AuthenticationEvidenceReference),
-                        nameof(BankStatementImportBatch.AuthenticationProviderCode),
-                        nameof(BankStatementImportBatch.ProviderVerifiedSha256),
-                        nameof(BankStatementImportBatch.AuthenticationWorkflowId),
-                        nameof(BankStatementImportBatch.AuthenticatedBy),
-                        nameof(BankStatementImportBatch.AuthenticatedAt),
-                        nameof(BankStatementImportBatch.Status),
-                        nameof(BankStatementImportBatch.CompletenessCertifiedBy),
-                        nameof(BankStatementImportBatch.CompletenessCertifiedAt),
-                        nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy)
-                    };
-                    if (entry.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name)))
-                        throw new InvalidOperationException("Original bank statement bytes, digest and source metadata are immutable.");
-                }
-            }
-            foreach (var entry in ChangeTracker.Entries<BankStatementImportedTransaction>())
-            {
-                if (entry.State == EntityState.Deleted)
-                    throw new InvalidOperationException("Imported bank statement transactions cannot be deleted.");
-                if (entry.State == EntityState.Modified)
-                {
-                    var allowed = new HashSet<string>
-                    {
-                        nameof(BankStatementImportedTransaction.Status),
-                        nameof(BankStatementImportedTransaction.MatchedBankTransactionId),
-                        nameof(BankStatementImportedTransaction.MatchedBy),
-                        nameof(BankStatementImportedTransaction.MatchedAt),
-                        nameof(BankStatementImportedTransaction.ExclusionReason),
-                        nameof(BankStatementImportedTransaction.ExcludedBy),
-                        nameof(BankStatementImportedTransaction.ExcludedAt),
-                        nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy)
-                    };
-                    if (entry.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name)))
-                        throw new InvalidOperationException("Imported bank statement transaction source data is immutable.");
-                }
-            }
-
-            foreach (var entry in ChangeTracker.Entries<PublicSectorExpectedCashSource>())
-            {
-                if (entry.State == EntityState.Deleted)
-                    throw new InvalidOperationException("Expected cash-source registrations are retained as audit evidence and cannot be deleted.");
-                if (entry.State == EntityState.Modified &&
-                    entry.Property(x => x.Status).OriginalValue == "Approved" &&
-                    entry.Properties.Any(p => p.IsModified && p.Metadata.Name is not (nameof(BaseEntity.UpdatedAt) or nameof(BaseEntity.UpdatedBy))))
-                    throw new InvalidOperationException("Approved expected cash-source registrations are immutable. Create a new effective-dated registration revision.");
-            }
-
-            foreach (var entry in ChangeTracker.Entries<ExternalCashbookImportBatch>())
-            {
-                if (entry.State == EntityState.Deleted)
-                    throw new InvalidOperationException("Original external cashbook files and import batches are retained and cannot be deleted.");
-                if (entry.State == EntityState.Modified)
-                {
-                    var allowed = new HashSet<string>
-                    {
-                        nameof(ExternalCashbookImportBatch.ReviewWorkflowId),
-                        nameof(ExternalCashbookImportBatch.IndependentEvidenceReference),
-                        nameof(ExternalCashbookImportBatch.IndependentlyReviewedBy),
-                        nameof(ExternalCashbookImportBatch.IndependentlyReviewedAt),
-                        nameof(ExternalCashbookImportBatch.Status),
-                        nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy)
-                    };
-                    if (entry.Property(x => x.Status).OriginalValue != ExternalCashbookImportStatus.PendingIndependentReview &&
-                        entry.Properties.Any(p => p.IsModified && p.Metadata.Name is not (nameof(BaseEntity.UpdatedAt) or nameof(BaseEntity.UpdatedBy))))
-                        throw new InvalidOperationException("An authenticated or rejected external cashbook batch is terminal and cannot be changed.");
-                    if (entry.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name)))
-                        throw new InvalidOperationException("Original external cashbook bytes, digest, source identity, period and control totals are immutable.");
-                }
-            }
-            foreach (var entry in ChangeTracker.Entries<ExternalCashbookImportedTransaction>())
-            {
-                if (entry.State == EntityState.Deleted)
-                    throw new InvalidOperationException("Imported external cashbook transaction rows cannot be deleted.");
-                if (entry.State == EntityState.Modified)
-                {
-                    var allowed = new HashSet<string>
-                    {
-                        nameof(ExternalCashbookImportedTransaction.Status),
-                        nameof(ExternalCashbookImportedTransaction.MatchedBankTransactionId),
-                        nameof(ExternalCashbookImportedTransaction.MatchedArReceiptId),
-                        nameof(ExternalCashbookImportedTransaction.MatchedApPaymentId),
-                        nameof(ExternalCashbookImportedTransaction.MatchedBy),
-                        nameof(ExternalCashbookImportedTransaction.MatchedAt),
-                        nameof(ExternalCashbookImportedTransaction.ExclusionReason),
-                        nameof(ExternalCashbookImportedTransaction.ExcludedBy),
-                        nameof(ExternalCashbookImportedTransaction.ExcludedAt),
-                        nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy)
-                    };
-                    if (entry.Property(x => x.Status).OriginalValue != ExternalCashbookTransactionStatus.Imported &&
-                        entry.Properties.Any(p => p.IsModified && p.Metadata.Name is not (nameof(BaseEntity.UpdatedAt) or nameof(BaseEntity.UpdatedBy))))
-                        throw new InvalidOperationException("A matched or excluded external cashbook transaction is terminal and cannot be changed.");
-                    if (entry.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name)))
-                        throw new InvalidOperationException("Imported external cashbook transaction source data is immutable.");
-                }
-            }
-
-            foreach (var entry in ChangeTracker.Entries<ExternalCashbookTransferPair>())
-            {
-                if (entry.State == EntityState.Deleted)
-                    throw new InvalidOperationException("Cashbook transfer-pair decisions are retained as audit evidence and cannot be deleted.");
-                if (entry.State == EntityState.Modified)
-                {
-                    var allowed = new HashSet<string>
-                    {
-                        nameof(ExternalCashbookTransferPair.Status),
-                        nameof(ExternalCashbookTransferPair.ApprovedBy),
-                        nameof(ExternalCashbookTransferPair.ApprovedAt),
-                        nameof(ExternalCashbookTransferPair.RejectedBy),
-                        nameof(ExternalCashbookTransferPair.RejectedAt),
-                        nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy)
-                    };
-                    if (entry.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name)))
-                        throw new InvalidOperationException("Cashbook transfer-pair source links, transfer identity and proposal evidence are immutable.");
-                    var original = entry.Property(x => x.Status).OriginalValue;
-                    var current = entry.Property(x => x.Status).CurrentValue;
-                    if (original != ExternalCashbookTransferPairStatus.PendingApproval ||
-                        current is not (ExternalCashbookTransferPairStatus.Approved or ExternalCashbookTransferPairStatus.Rejected))
-                        throw new InvalidOperationException("A cashbook transfer pair permits only one terminal decision from PendingApproval.");
-                }
-            }
-
-            foreach (var entry in ChangeTracker.Entries<JournalLine>())
-            {
-                if (entry.State is EntityState.Modified or EntityState.Deleted)
-                    throw new InvalidOperationException("Journal lines are immutable. Correct a posted entry by reversing it.");
-            }
-
-            foreach (var entry in ChangeTracker.Entries<AuditLogEntry>())
-            {
-                if (entry.State is EntityState.Modified or EntityState.Deleted)
-                    throw new InvalidOperationException("The audit log is append-only and cannot be changed or deleted.");
-            }
-
-            foreach (var entry in ChangeTracker.Entries<ZimbabweDswtFiling>())
-            {
-                if (entry.State == EntityState.Deleted)
-                    throw new InvalidOperationException("DSWT filing snapshots and their evidence cannot be deleted.");
-                if (entry.State != EntityState.Modified) continue;
-
-                var allowed = new HashSet<string>
-                {
-                    nameof(ZimbabweDswtFiling.Status),
-                    nameof(ZimbabweDswtFiling.SubmittedAt), nameof(ZimbabweDswtFiling.SubmittedBy),
-                    nameof(ZimbabweDswtFiling.SubmissionReference), nameof(ZimbabweDswtFiling.SubmissionEvidenceReference),
-                    nameof(ZimbabweDswtFiling.AcknowledgedAt), nameof(ZimbabweDswtFiling.AcknowledgementReference),
-                    nameof(ZimbabweDswtFiling.AcknowledgementEvidenceReference),
-                    nameof(ZimbabweDswtFiling.PaymentConfirmedAt), nameof(ZimbabweDswtFiling.PaymentReference),
-                    nameof(ZimbabweDswtFiling.PaymentAmount), nameof(ZimbabweDswtFiling.PaymentCurrency),
-                    nameof(ZimbabweDswtFiling.PaymentEvidenceReference),
-                    nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy)
+                    CompanyId = companyId, GrnNo = grnNo, PurchaseOrderId = poId,
+                    ReceiptDate = receiptDate, WarehouseId = warehouseId
                 };
-                if (entry.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name)))
-                    throw new InvalidOperationException("The DSWT return payload, hash and identity are immutable after preparation.");
 
-                var original = entry.Property(x => x.Status).OriginalValue;
-                var current = entry.Property(x => x.Status).CurrentValue;
-                var expectedChanges = new HashSet<string> { nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy) };
-                var validTransition =
-                    (original == ZimbabweDswtFilingStatus.Prepared && current == ZimbabweDswtFilingStatus.Submitted) ||
-                    (original == ZimbabweDswtFilingStatus.Submitted &&
-                        current is ZimbabweDswtFilingStatus.Acknowledged or ZimbabweDswtFilingStatus.Rejected) ||
-                    (original == ZimbabweDswtFilingStatus.Acknowledged && current == ZimbabweDswtFilingStatus.PaymentConfirmed);
-                if (original == ZimbabweDswtFilingStatus.Prepared && current == ZimbabweDswtFilingStatus.Submitted)
-                    expectedChanges.UnionWith(new[] { nameof(ZimbabweDswtFiling.SubmittedAt), nameof(ZimbabweDswtFiling.SubmittedBy),
-                        nameof(ZimbabweDswtFiling.SubmissionReference), nameof(ZimbabweDswtFiling.SubmissionEvidenceReference), nameof(ZimbabweDswtFiling.Status) });
-                else if (original == ZimbabweDswtFilingStatus.Submitted &&
-                    current is ZimbabweDswtFilingStatus.Acknowledged or ZimbabweDswtFilingStatus.Rejected)
-                    expectedChanges.UnionWith(new[] { nameof(ZimbabweDswtFiling.AcknowledgedAt), nameof(ZimbabweDswtFiling.AcknowledgementReference),
-                        nameof(ZimbabweDswtFiling.AcknowledgementEvidenceReference), nameof(ZimbabweDswtFiling.Status) });
-                else if (original == ZimbabweDswtFilingStatus.Acknowledged && current == ZimbabweDswtFilingStatus.PaymentConfirmed)
-                    expectedChanges.UnionWith(new[] { nameof(ZimbabweDswtFiling.PaymentConfirmedAt), nameof(ZimbabweDswtFiling.PaymentReference),
-                        nameof(ZimbabweDswtFiling.PaymentAmount), nameof(ZimbabweDswtFiling.PaymentCurrency),
-                        nameof(ZimbabweDswtFiling.PaymentEvidenceReference), nameof(ZimbabweDswtFiling.Status) });
+                foreach (var lr in receiptLines)
+                {
+                    if (lr.QuantityReceived <= 0m)
+                        throw new InvalidOperationException("Goods receipt quantities must be greater than zero.");
+                    if (lr.UnitCost < 0m)
+                        throw new InvalidOperationException("Goods receipt unit cost cannot be negative.");
 
-                var changed = entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name);
-                if (!validTransition || changed.Any(name => !expectedChanges.Contains(name)))
-                    throw new InvalidOperationException(
-                        $"A DSWT filing cannot move from {original} to {current} or alter evidence outside its permitted transition.");
+                    var poLine = po.Lines.FirstOrDefault(l => l.Id == lr.PurchaseOrderLineId)
+                        ?? throw new InvalidOperationException("PO line not found.");
+                    if (poLine.InventoryItemId != lr.InventoryItemId)
+                        throw new InvalidOperationException("The received inventory item does not match the purchase order line.");
+                    if (Math.Round(lr.UnitCost, 6) != Math.Round(poLine.UnitCost, 6))
+                        throw new InvalidOperationException("Goods receipt unit cost must match the approved purchase-order price. Record price variances through an approved change or invoice-discrepancy process.");
+                    if (!await _db.InventoryItems.AnyAsync(i =>
+                        i.Id == lr.InventoryItemId && i.CompanyId == companyId && i.IsActive, token))
+                        throw new InvalidOperationException("The received inventory item is no longer active in this company.");
+
+                    var remainingQty = poLine.QuantityOrdered - poLine.QuantityReceived;
+                    if (lr.QuantityReceived > remainingQty)
+                        throw new InvalidOperationException($"Receiving {lr.QuantityReceived} exceeds remaining ordered quantity {remainingQty}.");
+
+                    poLine.QuantityReceived += lr.QuantityReceived;
+                    var receiptLine = new GoodsReceiptLine
+                    {
+                        PurchaseOrderLineId = poLine.Id,
+                        InventoryItemId = lr.InventoryItemId,
+                        QuantityReceived = lr.QuantityReceived,
+                        UnitCost = lr.UnitCost,
+                        LotNumber = string.IsNullOrWhiteSpace(lr.LotNumber) ? null : lr.LotNumber.Trim(),
+                        SerialNumber = string.IsNullOrWhiteSpace(lr.SerialNumber) ? null : lr.SerialNumber.Trim(),
+                        ExpiryDate = lr.ExpiryDate?.Date
+                    };
+                    grn.Lines.Add(receiptLine);
+
+                    Guid? projectCostCentreId = null;
+                    if (po.ProjectId.HasValue)
+                    {
+                        var project = await _db.Projects.FirstOrDefaultAsync(
+                            p => p.Id == po.ProjectId.Value && p.CompanyId == companyId, token)
+                            ?? throw new InvalidOperationException("The purchase-order project no longer belongs to this company.");
+                        if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                            throw new InvalidOperationException("Goods cannot be received against a closed project; resolve the outstanding commitment before closeout.");
+                        if (project.GrantId != po.GrantId)
+                            throw new InvalidOperationException("The purchase-order grant no longer matches the linked project.");
+                        if (po.GrantId.HasValue && !await _db.Grants.AnyAsync(g =>
+                            g.Id == po.GrantId.Value && g.CompanyId == companyId &&
+                            g.Status == GrantStatus.Active, token))
+                            throw new InvalidOperationException("The linked project grant must remain active at goods receipt.");
+                        projectCostCentreId = project.CostCentreId;
+                    }
+                    var movement = await _inventory.ReceiveAsync(companyId, lr.InventoryItemId, warehouseId, lr.QuantityReceived,
+                        lr.UnitCost, receiptDate, MovementType.GRN, grnNo, projectCostCentreId, token,
+                        po.ProjectId, po.FundCentreId, po.GrantId,
+                        lotNumber: lr.LotNumber, serialNumber: lr.SerialNumber, expiryDate: lr.ExpiryDate);
+                    receiptLine.InventoryMovementId = movement.Id;
+                }
+
+                po.Status = po.Lines.All(l => l.QuantityReceived >= l.QuantityOrdered)
+                    ? PurchaseOrderStatus.Fulfilled
+                    : PurchaseOrderStatus.Partial;
+
+                _db.GoodsReceipts.Add(grn);
+                await _db.SaveChangesAsync(token);
+                return grn;
+            }, ct);
+        }
+
+        public Task<SupplierReturn> CreateSupplierReturnAsync(Guid companyId, Guid goodsReceiptId,
+            DateTime returnDate, string reason, IEnumerable<SupplierReturnLineRequest>? requestedLines,
+            Guid preparedBy, bool isFullGrnReversal = false, CancellationToken ct = default)
+        {
+            if (returnDate == default || preparedBy == Guid.Empty || string.IsNullOrWhiteSpace(reason))
+                throw new InvalidOperationException("A return date, reason and preparer are required.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                var receipt = await _db.GoodsReceipts.Include(x => x.Lines)
+                    .FirstOrDefaultAsync(x => x.Id == goodsReceiptId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Goods receipt not found in this company.");
+                await _db.AcquireTransactionLockAsync("purchase-order:" + companyId.ToString("N") + ":" + receipt.PurchaseOrderId.ToString("N"), token);
+                await _db.AcquireTransactionLockAsync("supplier-return-number:" + companyId.ToString("N") + ":" + returnDate.ToString("yyyyMMdd"), token);
+                var po = await _db.PurchaseOrders.Include(x => x.Lines)
+                    .FirstOrDefaultAsync(x => x.Id == receipt.PurchaseOrderId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The goods receipt purchase order was not found in this company.");
+                if (returnDate.Date < receipt.ReceiptDate.Date)
+                    throw new InvalidOperationException("A supplier return cannot be backdated before its source goods receipt.");
+
+                var receiptIds = await _db.GoodsReceipts.Where(x =>
+                    x.CompanyId == companyId && x.PurchaseOrderId == po.Id).Select(x => x.Id).ToListAsync(token);
+                var allReceiptLines = await _db.GoodsReceiptLines.Where(x => receiptIds.Contains(x.GoodsReceiptId)).ToListAsync(token);
+                var returnHeaders = await _db.SupplierReturns.Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == po.Id &&
+                        (x.Status == "Draft" || x.Status == "Posted")).ToListAsync(token);
+                var invoices = await _db.ApInvoices.Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == po.Id &&
+                        x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled).ToListAsync(token);
+
+                var lineRequests = requestedLines?.ToList() ?? new List<SupplierReturnLineRequest>();
+                if (isFullGrnReversal)
+                {
+                    lineRequests = new List<SupplierReturnLineRequest>();
+                    foreach (var receiptLine in receipt.Lines)
+                    {
+                        var poLine = po.Lines.First(x => x.Id == receiptLine.PurchaseOrderLineId);
+                        var invoiced = GetInvoicedQuantityForPurchaseOrderLine(invoices, po.Lines, poLine);
+                        if (invoiced > 0m)
+                            throw new InvalidOperationException("A full GRN reversal is blocked while any quantity on the purchase order has been invoiced; reverse or credit the AP invoice through its controlled workflow first.");
+                        var alreadyReturned = returnHeaders.SelectMany(x => x.Lines)
+                            .Where(x => x.GoodsReceiptLineId == receiptLine.Id).Sum(x => x.Quantity);
+                        var remaining = receiptLine.QuantityReceived - alreadyReturned;
+                        if (remaining > 0m) lineRequests.Add(new SupplierReturnLineRequest(receiptLine.Id, remaining));
+                    }
+                }
+                if (lineRequests.Count == 0 || lineRequests.Any(x => x.GoodsReceiptLineId == Guid.Empty || x.Quantity <= 0m) ||
+                    lineRequests.Select(x => x.GoodsReceiptLineId).Distinct().Count() != lineRequests.Count)
+                    throw new InvalidOperationException("A supplier return must contain unique goods-receipt lines with positive quantities.");
+
+                var header = new SupplierReturn
+                {
+                    CompanyId = companyId,
+                    ReturnNumber = "SR-" + returnDate.ToString("yyyyMMdd") + "-" +
+                        ((await _db.SupplierReturns.CountAsync(x => x.CompanyId == companyId &&
+                            x.ReturnNumber.StartsWith("SR-" + returnDate.ToString("yyyyMMdd") + "-"), token)) + 1).ToString("D4"),
+                    GoodsReceiptId = receipt.Id,
+                    PurchaseOrderId = po.Id,
+                    ReturnDate = returnDate,
+                    Reason = reason.Trim(),
+                    Status = "Draft",
+                    IsFullGrnReversal = isFullGrnReversal,
+                    PreparedBy = preparedBy
+                };
+
+                var pendingReturnByPoLine = new Dictionary<Guid, decimal>();
+                foreach (var request in lineRequests)
+                {
+                    var receiptLine = receipt.Lines.FirstOrDefault(x => x.Id == request.GoodsReceiptLineId)
+                        ?? throw new InvalidOperationException("A return line must belong to the selected goods receipt.");
+                    var poLine = po.Lines.FirstOrDefault(x => x.Id == receiptLine.PurchaseOrderLineId)
+                        ?? throw new InvalidOperationException("The source purchase-order line no longer exists.");
+                    var priorReceiptReturns = returnHeaders.SelectMany(x => x.Lines)
+                        .Where(x => x.GoodsReceiptLineId == receiptLine.Id).Sum(x => x.Quantity);
+                    if (request.Quantity > receiptLine.QuantityReceived - priorReceiptReturns)
+                        throw new InvalidOperationException("The return quantity exceeds the unreturned quantity on its goods-receipt line.");
+                    var invoiced = GetInvoicedQuantityForPurchaseOrderLine(invoices, po.Lines, poLine);
+                    var draftReturnsForPoLine = returnHeaders.Where(x => x.Status == "Draft")
+                        .SelectMany(x => x.Lines)
+                        .Where(x => allReceiptLines.Any(r => r.Id == x.GoodsReceiptLineId &&
+                            r.PurchaseOrderLineId == poLine.Id)).Sum(x => x.Quantity);
+                    var availableUnbilled = poLine.QuantityReceived - invoiced - draftReturnsForPoLine - pendingReturnByPoLine.GetValueOrDefault(poLine.Id);
+                    if (request.Quantity > availableUnbilled)
+                        throw new InvalidOperationException("The return quantity exceeds the unbilled, net-received quantity remaining on the purchase-order line.");
+                    pendingReturnByPoLine[poLine.Id] = pendingReturnByPoLine.GetValueOrDefault(poLine.Id) + request.Quantity;
+                    header.Lines.Add(new SupplierReturnLine
+                    {
+                        CompanyId = companyId, GoodsReceiptLineId = receiptLine.Id,
+                        InventoryItemId = receiptLine.InventoryItemId, Quantity = request.Quantity,
+                        UnitCost = receiptLine.UnitCost
+                    });
+                }
+
+                _db.SupplierReturns.Add(header);
+                await _db.SaveChangesAsync(token);
+                return header;
+            }, ct);
+        }
+
+        public Task<SupplierReturn> PostSupplierReturnAsync(Guid companyId, Guid supplierReturnId,
+            Guid postedBy, CancellationToken ct = default)
+        {
+            if (postedBy == Guid.Empty)
+                throw new InvalidOperationException("A posting user is required.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                var header = await _db.SupplierReturns.Include(x => x.Lines)
+                    .FirstOrDefaultAsync(x => x.Id == supplierReturnId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Supplier return not found.");
+                await _db.AcquireTransactionLockAsync("purchase-order:" + companyId.ToString("N") + ":" + header.PurchaseOrderId.ToString("N"), token);
+                // The header was loaded before waiting for the PO lock; refresh it after acquiring the lock.
+                await _db.Entry(header).ReloadAsync(token);
+                if (header.Status != "Draft")
+                    throw new InvalidOperationException("Only a draft supplier return can be posted.");
+                if (header.PreparedBy == postedBy)
+                    throw new InvalidOperationException("The supplier-return preparer cannot post their own return.");
+
+                var receipt = await _db.GoodsReceipts.Include(x => x.Lines)
+                    .FirstOrDefaultAsync(x => x.Id == header.GoodsReceiptId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The source goods receipt no longer exists.");
+                var po = await _db.PurchaseOrders.Include(x => x.Lines)
+                    .FirstOrDefaultAsync(x => x.Id == header.PurchaseOrderId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The source purchase order no longer exists.");
+                var receiptIds = await _db.GoodsReceipts.Where(x =>
+                    x.CompanyId == companyId && x.PurchaseOrderId == po.Id).Select(x => x.Id).ToListAsync(token);
+                var allReceiptLines = await _db.GoodsReceiptLines.Where(x => receiptIds.Contains(x.GoodsReceiptId)).ToListAsync(token);
+                var otherReturns = await _db.SupplierReturns.Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == po.Id &&
+                        x.Id != header.Id && (x.Status == "Draft" || x.Status == "Posted")).ToListAsync(token);
+                var invoices = await _db.ApInvoices.Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == po.Id &&
+                        x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled).ToListAsync(token);
+
+                // A receipt may contain several lines for the same PO line. Validate the
+                // entire return as a group before issuing stock, not each line in isolation.
+                foreach (var group in header.Lines.GroupBy(line =>
+                    receipt.Lines.FirstOrDefault(r => r.Id == line.GoodsReceiptLineId)?.PurchaseOrderLineId
+                    ?? throw new InvalidOperationException("A supplier-return line no longer belongs to its source receipt.")))
+                {
+                    var poLine = po.Lines.FirstOrDefault(x => x.Id == group.Key)
+                        ?? throw new InvalidOperationException("The source purchase-order line no longer exists.");
+                    var invoiced = GetInvoicedQuantityForPurchaseOrderLine(invoices, po.Lines, poLine);
+                    var otherDraftQuantity = otherReturns.Where(x => x.Status == "Draft")
+                        .SelectMany(x => x.Lines)
+                        .Where(x => allReceiptLines.Any(r => r.Id == x.GoodsReceiptLineId &&
+                            r.PurchaseOrderLineId == poLine.Id)).Sum(x => x.Quantity);
+                    if (group.Sum(x => x.Quantity) > poLine.QuantityReceived - invoiced - otherDraftQuantity)
+                        throw new InvalidOperationException("The combined return quantity exceeds the remaining unbilled quantity on the purchase-order line.");
+                }
+
+                foreach (var line in header.Lines)
+                {
+                    var receiptLine = receipt.Lines.FirstOrDefault(x => x.Id == line.GoodsReceiptLineId)
+                        ?? throw new InvalidOperationException("A supplier-return line no longer belongs to its source receipt.");
+                    if (line.Quantity <= 0m || line.InventoryItemId != receiptLine.InventoryItemId ||
+                        Math.Abs(line.UnitCost - receiptLine.UnitCost) > 0.000001m)
+                        throw new InvalidOperationException("Supplier-return item, quantity and original unit price must remain identical to the source GRN line.");
+                    var poLine = po.Lines.FirstOrDefault(x => x.Id == receiptLine.PurchaseOrderLineId)
+                        ?? throw new InvalidOperationException("The source purchase-order line no longer exists.");
+                    var priorReceiptReturns = otherReturns.SelectMany(x => x.Lines)
+                        .Where(x => x.GoodsReceiptLineId == receiptLine.Id).Sum(x => x.Quantity);
+                    if (line.Quantity > receiptLine.QuantityReceived - priorReceiptReturns)
+                        throw new InvalidOperationException("The supplier return exceeds the remaining quantity on its goods-receipt line.");
+                    var invoiced = GetInvoicedQuantityForPurchaseOrderLine(invoices, po.Lines, poLine);
+                    var otherDraftReturnsForPoLine = otherReturns.Where(x => x.Status == "Draft")
+                        .SelectMany(x => x.Lines)
+                        .Where(x => allReceiptLines.Any(r => r.Id == x.GoodsReceiptLineId &&
+                            r.PurchaseOrderLineId == poLine.Id)).Sum(x => x.Quantity);
+                    if (line.Quantity > poLine.QuantityReceived - invoiced - otherDraftReturnsForPoLine)
+                        throw new InvalidOperationException("The return quantity is no longer available after AP invoice and concurrent return matching.");
+
+                    var item = await _db.InventoryItems.FirstOrDefaultAsync(x =>
+                        x.Id == line.InventoryItemId && x.CompanyId == companyId && x.IsActive, token)
+                        ?? throw new InvalidOperationException("The returned inventory item is no longer active in this company.");
+                    if (!receiptLine.InventoryMovementId.HasValue)
+                        throw new InvalidOperationException("The source GRN line has no linked inventory movement; this legacy receipt must be reconciled before it can be returned.");
+                    var sourceGrnMovement = await _db.InventoryMovements.FirstOrDefaultAsync(x =>
+                        x.Id == receiptLine.InventoryMovementId.Value && x.CompanyId == companyId &&
+                        x.InventoryItemId == receiptLine.InventoryItemId &&
+                        x.MovementType == MovementType.GRN && x.Reference == receipt.GrnNo, token)
+                        ?? throw new InvalidOperationException("The source GRN movement is missing or does not match the receipt line.");
+                    if (Math.Abs(sourceGrnMovement.Quantity - receiptLine.QuantityReceived) > 0.000001m ||
+                        sourceGrnMovement.WarehouseId != receipt.WarehouseId ||
+                        Math.Abs(sourceGrnMovement.UnitCost - receiptLine.UnitCost) > 0.000001m)
+                        throw new InvalidOperationException("The source GRN movement quantity, warehouse or original unit cost does not reconcile to the receipt line.");
+                    var movement = await _inventory.IssueAsync(companyId, line.InventoryItemId,
+                        receipt.WarehouseId, line.Quantity, header.ReturnDate, MovementType.SupplierReturn,
+                        "SR-" + header.ReturnNumber + "-" + line.Id.ToString("N"), ct: token,
+                        costCentreId: sourceGrnMovement.CostCentreId,
+                        projectId: sourceGrnMovement.ProjectId,
+                        fundCentreId: sourceGrnMovement.FundCentreId,
+                        grantId: sourceGrnMovement.GrantId,
+                        lotNumber: receiptLine.LotNumber, serialNumber: receiptLine.SerialNumber,
+                        sourceMovementId: receiptLine.InventoryMovementId);
+                    line.InventoryMovementId = movement.Id;
+                    line.JournalEntryId = movement.JournalEntryId;
+                    if (item.ValuationMethod == ValuationMethod.AVCO)
+                    {
+                        line.PriceVarianceJournalEntryId = await _inventory.PostSupplierReturnPriceVarianceAsync(
+                            companyId, line.Quantity, line.UnitCost, movement.UnitCost,
+                            header.ReturnDate, "SRPPV-" + line.Id.ToString("N"), postedBy,
+                            costCentreId: sourceGrnMovement.CostCentreId,
+                            projectId: sourceGrnMovement.ProjectId,
+                            fundCentreId: sourceGrnMovement.FundCentreId,
+                            grantId: sourceGrnMovement.GrantId,
+                            ct: token);
+                    }
+                    poLine.QuantityReceived -= line.Quantity;
+                }
+
+                po.Status = po.Lines.All(x => x.QuantityReceived >= x.QuantityOrdered)
+                    ? PurchaseOrderStatus.Fulfilled
+                    : po.Lines.Any(x => x.QuantityReceived > 0m)
+                        ? PurchaseOrderStatus.Partial : PurchaseOrderStatus.Approved;
+                header.Status = "Posted";
+                header.PostedBy = postedBy;
+                header.PostedAt = DateTime.UtcNow;
+                await _db.SaveChangesAsync(token);
+                return header;
+            }, ct);
+        }
+
+        public Task<SupplierReturn> CancelSupplierReturnAsync(Guid companyId, Guid supplierReturnId,
+            string reason, Guid cancelledBy, CancellationToken ct = default)
+        {
+            if (cancelledBy == Guid.Empty || string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 5)
+                throw new InvalidOperationException("A cancelling user and documented reason of at least five characters are required.");
+            return _db.InTransactionAsync(async token =>
+            {
+                var header = await _db.SupplierReturns.FirstOrDefaultAsync(x =>
+                    x.Id == supplierReturnId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Supplier return not found in this company.");
+                await _db.AcquireTransactionLockAsync("purchase-order:" +
+                    companyId.ToString("N") + ":" + header.PurchaseOrderId.ToString("N"), token);
+                await _db.Entry(header).ReloadAsync(token);
+                if (header.Status != "Draft")
+                    throw new InvalidOperationException("Only a draft supplier return may be cancelled; posted returns require a controlled accounting reversal.");
+                if (header.PreparedBy == cancelledBy)
+                    throw new InvalidOperationException("The supplier-return preparer cannot independently cancel their own draft.");
+                header.Status = "Cancelled";
+                header.CancelledBy = cancelledBy;
+                header.CancelledAt = DateTime.UtcNow;
+                header.CancellationReason = reason.Trim();
+                await _db.SaveChangesAsync(token);
+                return header;
+            }, ct);
+        }
+
+        public async Task<ProcurementLifecycleReconciliation> GetProcurementLifecycleReconciliationAsync(
+            Guid companyId, Guid purchaseOrderId, CancellationToken ct = default)
+        {
+            const decimal tolerance = 0.01m;
+            const decimal quantityTolerance = 0.000001m;
+            var exceptions = new HashSet<string>(StringComparer.Ordinal);
+            var po = await _db.PurchaseOrders.Include(x => x.Lines)
+                .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == purchaseOrderId, ct)
+                ?? throw new InvalidOperationException("Purchase order not found in this company.");
+
+            var receipts = await _db.GoodsReceipts.Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == purchaseOrderId)
+                .OrderBy(x => x.ReceiptDate).ThenBy(x => x.GrnNo).ToListAsync(ct);
+            var receiptReferences = receipts.Select(x => x.GrnNo).ToList();
+            var receiptLineById = receipts.SelectMany(x => x.Lines).ToDictionary(x => x.Id);
+            var supplierReturns = await _db.SupplierReturns.Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == purchaseOrderId && x.Status == "Posted")
+                .OrderBy(x => x.ReturnDate).ThenBy(x => x.ReturnNumber).ToListAsync(ct);
+            var returnMovementIds = supplierReturns.SelectMany(x => x.Lines)
+                .Where(x => x.InventoryMovementId.HasValue).Select(x => x.InventoryMovementId!.Value).ToList();
+            var movements = await _db.InventoryMovements.Where(x => x.CompanyId == companyId &&
+                ((x.MovementType == MovementType.GRN && x.Reference != null && receiptReferences.Contains(x.Reference)) ||
+                 (x.MovementType == MovementType.SupplierReturn && returnMovementIds.Contains(x.Id))))
+                .ToListAsync(ct);
+
+            var invoices = await _db.ApInvoices.Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == purchaseOrderId)
+                .OrderBy(x => x.InvoiceDate).ThenBy(x => x.InvoiceNo).ToListAsync(ct);
+            var invoiceIds = invoices.Select(x => x.Id).ToList();
+            var commitments = await _db.Commitments
+                .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == purchaseOrderId)
+                .ToListAsync(ct);
+            var commitmentIds = commitments.Select(x => x.Id).ToList();
+            var commitmentEvents = commitmentIds.Count == 0
+                ? new List<CommitmentLedgerEntry>()
+                : await _db.CommitmentLedgerEntries.Where(x => x.CompanyId == companyId &&
+                    commitmentIds.Contains(x.CommitmentId))
+                    .OrderBy(x => x.CommitmentId).ThenBy(x => x.Sequence).ToListAsync(ct);
+            var accruals = invoiceIds.Count == 0
+                ? new List<AccrualSchedule>()
+                : await _db.AccrualSchedules.Where(x => x.CompanyId == companyId &&
+                    x.MatchedApInvoiceId.HasValue && invoiceIds.Contains(x.MatchedApInvoiceId.Value))
+                    .OrderBy(x => x.AccrualDate).ToListAsync(ct);
+            var payments = invoiceIds.Count == 0
+                ? new List<ApPayment>()
+                : await _db.ApPayments.Include(x => x.Allocations)
+                    .Where(x => x.CompanyId == companyId &&
+                        x.Allocations.Any(a => invoiceIds.Contains(a.ApInvoiceId)))
+                    .OrderBy(x => x.PaymentDate).ThenBy(x => x.PaymentNo).ToListAsync(ct);
+
+            var journalIds = movements.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value)
+                .Concat(supplierReturns.SelectMany(x => x.Lines)
+                    .Where(x => x.PriceVarianceJournalEntryId.HasValue)
+                    .Select(x => x.PriceVarianceJournalEntryId!.Value))
+                .Concat(invoices.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Concat(payments.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Concat(accruals.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Concat(accruals.Where(x => x.ReversalJournalEntryId.HasValue).Select(x => x.ReversalJournalEntryId!.Value))
+                .Distinct().ToList();
+            var journals = journalIds.Count == 0
+                ? new List<JournalEntry>()
+                : await _db.JournalEntries.Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId &&
+                        (journalIds.Contains(x.Id) ||
+                         (x.ReversalOfId.HasValue && journalIds.Contains(x.ReversalOfId.Value))))
+                    .ToListAsync(ct);
+            var journalById = journals.ToDictionary(x => x.Id);
+            var reversalsByOriginal = journals.Where(x => x.ReversalOfId.HasValue)
+                .GroupBy(x => x.ReversalOfId!.Value)
+                .ToDictionary(x => x.Key, x => x.OrderByDescending(j => j.CreatedAt).ToList());
+            string? JournalStatus(Guid? id) =>
+                id.HasValue && journalById.TryGetValue(id.Value, out var journal)
+                    ? journal.Status.ToString() : null;
+            bool HasPostedReversal(Guid? originalId) =>
+                originalId.HasValue && reversalsByOriginal.TryGetValue(originalId.Value, out var reversals) &&
+                reversals.Any(x => x.Status.ToString() == "Posted");
+
+            var purchaseOrderLineAmount = po.Lines.Sum(x => x.LineTotal);
+            if (Math.Abs(po.Total - purchaseOrderLineAmount) > tolerance)
+                exceptions.Add("Purchase-order header total does not equal its line total.");
+            foreach (var line in po.Lines)
+            {
+                if (line.QuantityOrdered <= 0m || line.UnitCost < 0m ||
+                    Math.Abs(line.LineTotal - line.QuantityOrdered * line.UnitCost) > tolerance)
+                    exceptions.Add($"Purchase-order line {line.Id} has invalid quantity, unit cost or extended line value.");
+                if (line.QuantityReceived < 0m || line.QuantityReceived - line.QuantityOrdered > quantityTolerance)
+                    exceptions.Add($"Purchase-order line {line.Id} has a received quantity outside its ordered quantity.");
+                var grossReceiptQuantity = receipts.SelectMany(x => x.Lines)
+                    .Where(x => x.PurchaseOrderLineId == line.Id).Sum(x => x.QuantityReceived);
+                var returnedQuantity = supplierReturns.SelectMany(x => x.Lines)
+                    .Where(x => receipts.SelectMany(r => r.Lines).Any(r =>
+                        r.Id == x.GoodsReceiptLineId && r.PurchaseOrderLineId == line.Id))
+                    .Sum(x => x.Quantity);
+                var receiptQuantity = grossReceiptQuantity - returnedQuantity;
+                if (Math.Abs(receiptQuantity - line.QuantityReceived) > quantityTolerance)
+                    exceptions.Add("Purchase-order line " + line.Id + " net received quantity does not reconcile to goods receipts less posted supplier returns.");
+            }
+            var expectedPoStatus = po.Lines.All(x => x.QuantityReceived >= x.QuantityOrdered)
+                ? PurchaseOrderStatus.Fulfilled
+                : po.Lines.Any(x => x.QuantityReceived > 0m)
+                    ? PurchaseOrderStatus.Partial
+                    : po.Status is PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial
+                        ? PurchaseOrderStatus.Approved : po.Status;
+            if ((po.Status is PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial or PurchaseOrderStatus.Fulfilled) &&
+                po.Status != expectedPoStatus)
+                exceptions.Add("Purchase-order lifecycle status does not reconcile to cumulative goods-receipt quantities.");
+
+            var grossGoodsReceivedAmount = receipts.SelectMany(x => x.Lines)
+                .Sum(x => x.QuantityReceived * x.UnitCost);
+            var postedSupplierReturnAmount = supplierReturns.SelectMany(x => x.Lines)
+                .Sum(x => x.Quantity * x.UnitCost);
+            var goodsReceivedAmount = grossGoodsReceivedAmount - postedSupplierReturnAmount;
+            decimal inventoryReceiptJournalAmount = 0m;
+            foreach (var receipt in receipts)
+            {
+                var receiptMovements = movements.Where(x => x.Reference == receipt.GrnNo).ToList();
+                var receiptValue = receipt.Lines.Sum(x => x.QuantityReceived * x.UnitCost);
+                var expectedReceiptByItem = receipt.Lines.GroupBy(x => x.InventoryItemId)
+                    .ToDictionary(x => x.Key, x => x.Sum(line => line.QuantityReceived));
+                var actualReceiptByItem = receiptMovements.GroupBy(x => x.InventoryItemId)
+                    .ToDictionary(x => x.Key, x => x.Sum(movement => movement.Quantity));
+                foreach (var expected in expectedReceiptByItem)
+                {
+                    var actual = actualReceiptByItem.GetValueOrDefault(expected.Key);
+                    if (Math.Abs(expected.Value - actual) > quantityTolerance)
+                        exceptions.Add($"GRN {receipt.GrnNo} item {expected.Key} quantity does not reconcile to its inventory movements.");
+                }
+                foreach (var unexpected in actualReceiptByItem.Keys.Except(expectedReceiptByItem.Keys))
+                    exceptions.Add($"GRN {receipt.GrnNo} has an inventory movement for item {unexpected} that is absent from its receipt lines.");
+                var postedMovementValue = 0m;
+                foreach (var movement in receiptMovements)
+                {
+                    var status = JournalStatus(movement.JournalEntryId);
+                    if (status == "Posted")
+                        postedMovementValue += movement.Quantity * movement.UnitCost;
+                    else if (status == "Reversed")
+                        exceptions.Add($"GRN {receipt.GrnNo} has a reversed inventory journal without a compensating inventory movement in the procurement receipt register.");
+                    else
+                        exceptions.Add($"GRN {receipt.GrnNo} inventory movement {movement.Id} has no posted journal.");
+                }
+                inventoryReceiptJournalAmount += postedMovementValue;
+                if (Math.Abs(receiptValue - postedMovementValue) > tolerance)
+                    exceptions.Add($"GRN {receipt.GrnNo} receipt value does not reconcile to its posted inventory journal movements.");
             }
 
-            foreach (var entry in ChangeTracker.Entries<ZimbabweElectronicCommerceOperator>())
+            foreach (var supplierReturn in supplierReturns)
             {
-                if (entry.State == EntityState.Deleted)
-                    throw new InvalidOperationException("Foreign ECOT operator profiles are retained as statutory evidence and cannot be deleted.");
-                if (entry.State == EntityState.Modified)
+                foreach (var returnLine in supplierReturn.Lines)
                 {
-                    var allowed = new HashSet<string>
+                    var movement = returnLine.InventoryMovementId.HasValue
+                        ? movements.FirstOrDefault(x => x.Id == returnLine.InventoryMovementId.Value)
+                        : null;
+                    if (movement == null || movement.MovementType != MovementType.SupplierReturn ||
+                        Math.Abs(movement.Quantity + returnLine.Quantity) > quantityTolerance)
                     {
-                        nameof(ZimbabweElectronicCommerceOperator.OperatorTin),
-                        nameof(ZimbabweElectronicCommerceOperator.ResidentRepresentativeName),
-                        nameof(ZimbabweElectronicCommerceOperator.ResidentRepresentativeTin),
-                        nameof(ZimbabweElectronicCommerceOperator.RepresentativeCountryCode),
-                        nameof(ZimbabweElectronicCommerceOperator.RepresentativeAppointedAt),
-                        nameof(ZimbabweElectronicCommerceOperator.AppointmentReference),
-                        nameof(ZimbabweElectronicCommerceOperator.AppointmentEvidenceReference),
-                        nameof(ZimbabweElectronicCommerceOperator.ZimraNotifiedAt),
-                        nameof(ZimbabweElectronicCommerceOperator.ZimraNotificationReference),
-                        nameof(ZimbabweElectronicCommerceOperator.ZimraNotificationEvidenceReference),
-                        nameof(ZimbabweElectronicCommerceOperator.FirstQualifyingRevenueDate),
-                        nameof(ZimbabweElectronicCommerceOperator.Status),
-                        nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy)
-                    };
-                    if (entry.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name)))
-                        throw new InvalidOperationException("The foreign operator's legal identity and domicile are immutable; representative and registration evidence must be updated through their governed workflow.");
+                        exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " line " + returnLine.Id + " has no matching negative inventory movement.");
+                        continue;
+                    }
+                    var status = JournalStatus(movement.JournalEntryId);
+                    if (status == "Posted" && returnLine.JournalEntryId == movement.JournalEntryId)
+                        inventoryReceiptJournalAmount += movement.Quantity * movement.UnitCost;
+                    else
+                        exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " movement " + movement.Id + " has no matching posted GRNI reversal journal link.");
+                    var sourceReceiptLine = receiptLineById.GetValueOrDefault(returnLine.GoodsReceiptLineId);
+                    InventoryMovement? originalGrnMovement = null;
+                    if (sourceReceiptLine != null && sourceReceiptLine.InventoryMovementId.HasValue)
+                        originalGrnMovement = movements.FirstOrDefault(x =>
+                            x.Id == sourceReceiptLine.InventoryMovementId.Value &&
+                            x.MovementType == MovementType.GRN);
+                    if (originalGrnMovement == null ||
+                        movement.CostCentreId != originalGrnMovement.CostCentreId ||
+                        movement.ProjectId != originalGrnMovement.ProjectId ||
+                        movement.FundCentreId != originalGrnMovement.FundCentreId ||
+                        movement.GrantId != originalGrnMovement.GrantId)
+                        exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " movement " + movement.Id + " does not preserve the source GRN financial dimensions.");
+
+                    var ppvAmount = Math.Round(returnLine.Quantity * (returnLine.UnitCost - movement.UnitCost), 6,
+                        MidpointRounding.AwayFromZero);
+                    if (Math.Abs(ppvAmount) > quantityTolerance)
+                    {
+                        var ppvStatus = JournalStatus(returnLine.PriceVarianceJournalEntryId);
+                        if (ppvStatus != "Posted" || !returnLine.PriceVarianceJournalEntryId.HasValue ||
+                            !journalById.TryGetValue(returnLine.PriceVarianceJournalEntryId.Value, out var ppvJournal) ||
+                            ppvJournal.Source != JournalSource.Procurement ||
+                            Math.Abs(ppvJournal.Lines.Sum(x => x.Debit) - Math.Abs(ppvAmount)) > tolerance ||
+                            Math.Abs(ppvJournal.Lines.Sum(x => x.Credit) - Math.Abs(ppvAmount)) > tolerance ||
+                            ppvJournal.Lines.Any(x => x.CostCentreId != originalGrnMovement?.CostCentreId ||
+                                x.ProjectId != originalGrnMovement?.ProjectId ||
+                                x.FundCentreId != originalGrnMovement?.FundCentreId ||
+                                x.GrantId != originalGrnMovement?.GrantId))
+                            exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " line " + returnLine.Id + " has an unposted, incorrect or dimensionally inconsistent AVCO purchase-price-variance journal.");
+                        inventoryReceiptJournalAmount -= ppvAmount;
+                    }
+                    else if (returnLine.PriceVarianceJournalEntryId.HasValue)
+                    {
+                        if (JournalStatus(returnLine.PriceVarianceJournalEntryId) != "Posted")
+                            exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " line " + returnLine.Id + " has an invalid unnecessary PPV journal.");
+                    }
+
+                    var postedReturnValue = -movement.Quantity * movement.UnitCost + ppvAmount;
+                    var expectedReturnValue = returnLine.Quantity * returnLine.UnitCost;
+                    if (Math.Abs(expectedReturnValue - postedReturnValue) > tolerance)
+                        exceptions.Add("Supplier return " + supplierReturn.ReturnNumber + " line " + returnLine.Id + " original receipt value does not reconcile to the AVCO movement and PPV journal.");
                 }
             }
 
-            foreach (var entry in ChangeTracker.Entries<ZimbabweElectronicCommerceRevenueRecord>())
+            var postedInvoices = new List<ApInvoice>();
+            var reversedInvoices = new List<ApInvoice>();
+            foreach (var invoice in invoices)
             {
-                if (entry.State is EntityState.Modified or EntityState.Deleted)
-                    throw new InvalidOperationException("ECOT revenue evidence is append-only. Correct an erroneous record through a separately evidenced reversal and replacement.");
-            }
-
-            foreach (var entry in ChangeTracker.Entries<ZimbabweElectronicCommerceFiling>())
-            {
-                if (entry.State == EntityState.Deleted)
-                    throw new InvalidOperationException("ECOT filing snapshots and their evidence cannot be deleted.");
-                if (entry.State != EntityState.Modified) continue;
-
-                var allowed = new HashSet<string>
+                var status = invoice.Status.ToString();
+                var journalStatus = JournalStatus(invoice.JournalEntryId);
+                if (status is "Posted" or "PartiallyPaid" or "Paid" or "Overdue")
                 {
-                    nameof(ZimbabweElectronicCommerceFiling.Status),
-                    nameof(ZimbabweElectronicCommerceFiling.SubmittedAt), nameof(ZimbabweElectronicCommerceFiling.SubmittedBy),
-                    nameof(ZimbabweElectronicCommerceFiling.SubmissionReference), nameof(ZimbabweElectronicCommerceFiling.SubmissionEvidenceReference),
-                    nameof(ZimbabweElectronicCommerceFiling.AcknowledgedAt), nameof(ZimbabweElectronicCommerceFiling.AcknowledgementReference),
-                    nameof(ZimbabweElectronicCommerceFiling.AcknowledgementEvidenceReference),
-                    nameof(ZimbabweElectronicCommerceFiling.PaymentConfirmedAt), nameof(ZimbabweElectronicCommerceFiling.PaymentReference),
-                    nameof(ZimbabweElectronicCommerceFiling.PaymentAmount), nameof(ZimbabweElectronicCommerceFiling.PaymentCurrency),
-                    nameof(ZimbabweElectronicCommerceFiling.PaymentEvidenceReference),
-                    nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy)
-                };
-                if (entry.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name)))
-                    throw new InvalidOperationException("The ECOT return payload, hash and identity are immutable after preparation.");
-
-                var original = entry.Property(x => x.Status).OriginalValue;
-                var current = entry.Property(x => x.Status).CurrentValue;
-                var paymentOnly = original == current && original != ZimbabweEcotFilingStatus.Rejected &&
-                    !entry.Property(x => x.PaymentConfirmedAt).OriginalValue.HasValue &&
-                    entry.Property(x => x.PaymentConfirmedAt).CurrentValue.HasValue;
-                var expectedChanges = new HashSet<string> { nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy) };
-                var validTransition = paymentOnly ||
-                    (original == ZimbabweEcotFilingStatus.Prepared && current == ZimbabweEcotFilingStatus.Submitted) ||
-                    (original == ZimbabweEcotFilingStatus.Submitted &&
-                        current is ZimbabweEcotFilingStatus.Acknowledged or ZimbabweEcotFilingStatus.Rejected);
-                if (original == ZimbabweEcotFilingStatus.Prepared && current == ZimbabweEcotFilingStatus.Submitted)
-                    expectedChanges.UnionWith(new[] { nameof(ZimbabweElectronicCommerceFiling.SubmittedAt),
-                        nameof(ZimbabweElectronicCommerceFiling.SubmittedBy), nameof(ZimbabweElectronicCommerceFiling.SubmissionReference),
-                        nameof(ZimbabweElectronicCommerceFiling.SubmissionEvidenceReference), nameof(ZimbabweElectronicCommerceFiling.Status) });
-                else if (original == ZimbabweEcotFilingStatus.Submitted &&
-                    current is ZimbabweEcotFilingStatus.Acknowledged or ZimbabweEcotFilingStatus.Rejected)
-                    expectedChanges.UnionWith(new[] { nameof(ZimbabweElectronicCommerceFiling.AcknowledgedAt),
-                        nameof(ZimbabweElectronicCommerceFiling.AcknowledgementReference),
-                        nameof(ZimbabweElectronicCommerceFiling.AcknowledgementEvidenceReference),
-                        nameof(ZimbabweElectronicCommerceFiling.Status) });
-                if (paymentOnly)
-                    expectedChanges.UnionWith(new[] { nameof(ZimbabweElectronicCommerceFiling.PaymentConfirmedAt),
-                        nameof(ZimbabweElectronicCommerceFiling.PaymentReference), nameof(ZimbabweElectronicCommerceFiling.PaymentAmount),
-                        nameof(ZimbabweElectronicCommerceFiling.PaymentCurrency), nameof(ZimbabweElectronicCommerceFiling.PaymentEvidenceReference) });
-
-                var changed = entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name);
-                if (!validTransition || changed.Any(name => !expectedChanges.Contains(name)))
-                    throw new InvalidOperationException($"An ECOT filing cannot move from {original} to {current} or alter evidence outside its permitted transition.");
+                    if (journalStatus != "Posted")
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is in a posted state without a posted source journal.");
+                    else
+                        postedInvoices.Add(invoice);
+                }
+                else if (status == "Reversed" || journalStatus == "Reversed")
+                {
+                    if (journalStatus != "Reversed" || !HasPostedReversal(invoice.JournalEntryId))
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is marked reversed without a posted compensating journal.");
+                    reversedInvoices.Add(invoice);
+                }
+                else if (journalStatus == "Posted")
+                    exceptions.Add($"AP invoice {invoice.InvoiceNo} has a posted journal but remains in {status} status.");
             }
 
-            foreach (var entry in ChangeTracker.Entries<JournalEntry>())
+            var postedInvoiceBaseAmount = postedInvoices.Sum(x => x.Subtotal * x.ExchangeRate);
+            var reversedInvoiceBaseAmount = reversedInvoices.Sum(x => x.Subtotal * x.ExchangeRate);
+            var postedInventoryInvoiceAmount = postedInvoices.Sum(x =>
+                x.Lines.Where(line => line.InventoryItemId.HasValue)
+                    .Sum(line => line.LineSubtotal * x.ExchangeRate));
+            var receivedQuantityByPoLine = receipts.SelectMany(x => x.Lines)
+                .GroupBy(x => x.PurchaseOrderLineId)
+                .ToDictionary(x => x.Key, x => x.Sum(line => line.QuantityReceived));
+            var invoicedQuantityByPoLine = new Dictionary<Guid, decimal>();
+            foreach (var invoiceLine in postedInvoices.SelectMany(x => x.Lines)
+                .Where(line => line.InventoryItemId.HasValue))
             {
-                if (entry.State is not (EntityState.Modified or EntityState.Deleted)) continue;
-
-                var original = entry.Property(j => j.Status).OriginalValue;
-                if (original is not (JournalStatus.Posted or JournalStatus.Reversed)) continue;
-
-                if (entry.State == EntityState.Deleted)
-                    throw new InvalidOperationException("A posted journal entry cannot be deleted. Reverse it instead.");
-
-                var changed = entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name).ToList();
-                if (changed.Any(name => !PostedJournalMutableProperties.Contains(name)))
-                    throw new InvalidOperationException("A posted journal entry cannot be edited. Reverse it and post a corrected entry.");
-
-                var current = entry.Property(j => j.Status).CurrentValue;
-                var statusChanged = current != original;
-                var allowed = !statusChanged || (original == JournalStatus.Posted && current == JournalStatus.Reversed);
-                if (!allowed)
-                    throw new InvalidOperationException($"A journal entry cannot move from {original} to {current}.");
+                Guid poLineId;
+                if (invoiceLine.PurchaseOrderLineId.HasValue)
+                {
+                    var attributedLine = po.Lines.FirstOrDefault(x =>
+                        x.Id == invoiceLine.PurchaseOrderLineId.Value &&
+                        x.InventoryItemId == invoiceLine.InventoryItemId!.Value);
+                    if (attributedLine == null)
+                    {
+                        exceptions.Add("AP invoice line " + invoiceLine.Id +
+                            " references a purchase-order line outside this order or for a different inventory item.");
+                        continue;
+                    }
+                    poLineId = attributedLine.Id;
+                }
+                else
+                {
+                    var candidates = po.Lines.Where(x => x.InventoryItemId == invoiceLine.InventoryItemId!.Value).ToList();
+                    if (candidates.Count != 1)
+                    {
+                        exceptions.Add("Legacy AP invoice line " + invoiceLine.Id +
+                            " cannot be attributed safely because this purchase order repeats the inventory item across multiple lines.");
+                        continue;
+                    }
+                    poLineId = candidates[0].Id;
+                }
+                invoicedQuantityByPoLine[poLineId] =
+                    invoicedQuantityByPoLine.GetValueOrDefault(poLineId) + invoiceLine.Quantity;
             }
+            foreach (var invoiced in invoicedQuantityByPoLine)
+            {
+                var received = receivedQuantityByPoLine.GetValueOrDefault(invoiced.Key);
+                if (invoiced.Value - received > quantityTolerance)
+                    exceptions.Add($"Posted AP invoice quantity for purchase-order line {invoiced.Key} exceeds its cumulative goods-received quantity.");
+            }
+            if (goodsReceivedAmount > tolerance &&
+                postedInventoryInvoiceAmount > goodsReceivedAmount + tolerance)
+                exceptions.Add("Posted inventory AP invoice value exceeds the goods-received value for this purchase order.");
+
+            var netPaymentAppliedAmount = 0m;
+            var reversedPaymentAppliedAmount = 0m;
+            var invoicePaidAmount = postedInvoices.Sum(x => Math.Max(0m, x.Total - x.Outstanding));
+            var activeAllocationsByInvoice = new Dictionary<Guid, decimal>();
+            foreach (var payment in payments)
+            {
+                var paymentJournalStatus = JournalStatus(payment.JournalEntryId);
+                var allocationTotal = payment.Allocations.Sum(x => x.AmountApplied);
+                if (Math.Abs(allocationTotal - payment.Amount) > tolerance)
+                    exceptions.Add($"AP payment {payment.PaymentNo} allocations do not equal the payment amount.");
+                if (paymentJournalStatus == "Posted")
+                {
+                    foreach (var allocation in payment.Allocations.Where(x => invoiceIds.Contains(x.ApInvoiceId)))
+                    {
+                        netPaymentAppliedAmount += allocation.AmountApplied;
+                        activeAllocationsByInvoice[allocation.ApInvoiceId] =
+                            activeAllocationsByInvoice.GetValueOrDefault(allocation.ApInvoiceId) + allocation.AmountApplied;
+                    }
+                }
+                else if (paymentJournalStatus == "Reversed")
+                {
+                    if (!HasPostedReversal(payment.JournalEntryId))
+                        exceptions.Add($"AP payment {payment.PaymentNo} is reversed without a posted compensating journal.");
+                    reversedPaymentAppliedAmount += payment.Allocations
+                        .Where(x => invoiceIds.Contains(x.ApInvoiceId)).Sum(x => x.AmountApplied);
+                }
+                else
+                    exceptions.Add($"AP payment {payment.PaymentNo} has no posted or reversed source journal.");
+            }
+            foreach (var invoice in postedInvoices)
+            {
+                var applied = activeAllocationsByInvoice.GetValueOrDefault(invoice.Id);
+                var paidFromInvoice = Math.Max(0m, invoice.Total - invoice.Outstanding);
+                if (Math.Abs(applied - paidFromInvoice) > tolerance)
+                    exceptions.Add($"AP invoice {invoice.InvoiceNo} paid amount does not reconcile to posted payment allocations.");
+            }
+            foreach (var invoice in reversedInvoices)
+            {
+                if (activeAllocationsByInvoice.GetValueOrDefault(invoice.Id) > tolerance)
+                    exceptions.Add($"AP invoice {invoice.InvoiceNo} remains allocated to an active payment after invoice reversal.");
+            }
+            var paymentAllocationVariance = netPaymentAppliedAmount - invoicePaidAmount;
+
+            var openAccrualAmount = 0m;
+            var reversedAccrualAmount = 0m;
+            var accrualDoubleCountAmount = 0m;
+            foreach (var accrual in accruals)
+            {
+                var accrualStatus = accrual.Status.Trim();
+                var originalStatus = JournalStatus(accrual.JournalEntryId);
+                var reversalStatus = JournalStatus(accrual.ReversalJournalEntryId);
+                if (accrualStatus == "Posted")
+                {
+                    if (originalStatus != "Posted")
+                        exceptions.Add($"Accrual {accrual.Id} is marked posted without a posted accrual journal.");
+                    openAccrualAmount += accrual.Amount;
+                    if (postedInvoices.Any(x => x.Id == accrual.MatchedApInvoiceId))
+                    {
+                        accrualDoubleCountAmount += accrual.Amount;
+                        exceptions.Add($"Accrual {accrual.Id} remains unreversed after its matched AP invoice posted; this risks duplicate expense/liability recognition.");
+                    }
+                }
+                else if (accrualStatus is "Matched" or "Reversed")
+                {
+                    if (reversalStatus != "Posted")
+                        exceptions.Add($"Accrual {accrual.Id} is marked {accrualStatus} without a posted reversal journal.");
+                    else
+                        reversedAccrualAmount += accrual.Amount;
+                }
+            }
+
+            var commitmentAmount = commitments.Sum(x => x.Amount);
+            var commitmentRealisedAmount = commitments.Sum(x => x.RealisedAmount);
+            var commitmentLedgerAmount = 0m;
+            var commitmentLedgerRealisedAmount = 0m;
+            var commitmentLedgerOutstandingAmount = 0m;
+            var commitmentOutstandingAmount = commitments.Sum(x =>
+                x.Status == CommitmentStatus.Active ? Math.Max(0m, x.Amount - x.RealisedAmount) : 0m);
+            var releasedCommitmentCount = commitments.Count(x => x.Status == CommitmentStatus.Released);
+            foreach (var commitment in commitments)
+            {
+                var events = commitmentEvents.Where(x => x.CommitmentId == commitment.Id)
+                    .OrderBy(x => x.Sequence).ToList();
+                if (events.Count == 0)
+                {
+                    exceptions.Add($"Commitment {commitment.Id} has no append-only lifecycle ledger entries.");
+                    continue;
+                }
+                commitmentLedgerAmount += events.Sum(x => x.AmountDelta);
+                commitmentLedgerRealisedAmount += events.Sum(x => x.RealisedAmountDelta);
+                var outstanding = events[^1].OutstandingAmount;
+                commitmentLedgerOutstandingAmount += outstanding;
+                if (Math.Abs(events.Sum(x => x.AmountDelta) - commitment.Amount) > tolerance)
+                    exceptions.Add($"Commitment {commitment.Id} amount does not reconcile to its immutable ledger movements.");
+                if (Math.Abs(events.Sum(x => x.RealisedAmountDelta) - commitment.RealisedAmount) > tolerance)
+                    exceptions.Add($"Commitment {commitment.Id} realised amount does not reconcile to its ledger movements.");
+                var expectedOutstanding = commitment.Status == CommitmentStatus.Active
+                    ? Math.Max(0m, commitment.Amount - commitment.RealisedAmount) : 0m;
+                if (Math.Abs(outstanding - expectedOutstanding) > tolerance)
+                    exceptions.Add($"Commitment {commitment.Id} outstanding amount does not reconcile to its latest ledger event.");
+                if (commitment.Status == CommitmentStatus.Released &&
+                    (!commitment.ReleasedDate.HasValue || outstanding > tolerance))
+                    exceptions.Add($"Commitment {commitment.Id} is released without a zero outstanding balance and release timestamp.");
+                if (commitment.Status == CommitmentStatus.Active && expectedOutstanding <= tolerance)
+                    exceptions.Add($"Commitment {commitment.Id} is fully realised but remains active instead of released.");
+            }
+            if (po.FundCentreId.HasValue && commitments.Count == 0 &&
+                po.Status is PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial or PurchaseOrderStatus.Fulfilled)
+                exceptions.Add("A public-sector purchase order has no linked commitment.");
+            if (!po.FundCentreId.HasValue && commitments.Count > 0)
+                exceptions.Add("A commitment exists for a purchase order without a fund-centre dimension.");
+
+            var commitmentAmountVariance = po.FundCentreId.HasValue ? commitmentAmount - po.Total : 0m;
+            if (Math.Abs(commitmentAmountVariance) > tolerance)
+                exceptions.Add("Purchase-order value does not reconcile to its linked budget commitment amount.");
+            var commitmentRealisationVariance = commitmentLedgerRealisedAmount -
+                (postedInvoiceBaseAmount);
+            if (Math.Abs(commitmentRealisationVariance) > tolerance)
+                exceptions.Add("Commitment ledger realisations do not reconcile to net posted AP invoice base-currency amounts.");
+            var receiptVariance = goodsReceivedAmount - inventoryReceiptJournalAmount;
+            var invoiceReceiptVariance = postedInventoryInvoiceAmount - goodsReceivedAmount;
+            if (invoiceReceiptVariance > tolerance)
+                exceptions.Add("Posted inventory invoice value exceeds cumulative goods receipts.");
+
+            return new ProcurementLifecycleReconciliation(
+                po.Id, po.PoNo, po.Status.ToString(), po.Total, purchaseOrderLineAmount,
+                goodsReceivedAmount, inventoryReceiptJournalAmount,
+                postedInvoiceBaseAmount, reversedInvoiceBaseAmount, postedInventoryInvoiceAmount,
+                netPaymentAppliedAmount, reversedPaymentAppliedAmount, invoicePaidAmount,
+                openAccrualAmount, reversedAccrualAmount, accrualDoubleCountAmount,
+                commitmentAmount, commitmentRealisedAmount, commitmentLedgerAmount,
+                commitmentLedgerRealisedAmount, commitmentOutstandingAmount,
+                commitmentLedgerOutstandingAmount, releasedCommitmentCount,
+                receiptVariance, invoiceReceiptVariance, commitmentAmountVariance,
+                commitmentRealisationVariance, paymentAllocationVariance,
+                exceptions.Count == 0, exceptions.OrderBy(x => x, StringComparer.Ordinal).ToArray());
+        }
+
+        private async Task<string> GeneratePoNoAsync(Guid companyId, CancellationToken ct)
+        {
+            var prefix = $"PO-{DateTime.UtcNow:yyyy}-";
+            // Serialise concurrent number generation (the lock lasts until the request's transaction ends).
+            await _db.TryAcquireTransactionLockAsync($"docno:{companyId:N}:{prefix}", ct);
+            var count = await _db.PurchaseOrders.IgnoreQueryFilters().CountAsync(p => p.CompanyId == companyId && p.PoNo.StartsWith(prefix), ct);
+            return $"{prefix}{(count + 1):D5}";
+        }
+
+        private async Task<string> GenerateGrnNoAsync(Guid companyId, CancellationToken ct)
+        {
+            var prefix = $"GRN-{DateTime.UtcNow:yyyy}-";
+            // Serialise concurrent number generation (the lock lasts until the request's transaction ends).
+            await _db.TryAcquireTransactionLockAsync($"docno:{companyId:N}:{prefix}", ct);
+            var count = await _db.GoodsReceipts.IgnoreQueryFilters().CountAsync(g => g.CompanyId == companyId && g.GrnNo.StartsWith(prefix), ct);
+            return $"{prefix}{(count + 1):D5}";
+        }
+
+        private static decimal GetInvoicedQuantityForPurchaseOrderLine(
+            IEnumerable<ApInvoice> invoices, IEnumerable<PurchaseOrderLine> purchaseOrderLines,
+            PurchaseOrderLine purchaseOrderLine)
+        {
+            var sameItemLines = invoices.SelectMany(x => x.Lines)
+                .Where(x => x.InventoryItemId == purchaseOrderLine.InventoryItemId).ToList();
+            var legacyUnattributed = sameItemLines.Where(x => !x.PurchaseOrderLineId.HasValue)
+                .Sum(x => x.Quantity);
+            if (legacyUnattributed > 0m && purchaseOrderLines.Count(x =>
+                x.InventoryItemId == purchaseOrderLine.InventoryItemId) > 1)
+                throw new InvalidOperationException(
+                    "Legacy AP invoice quantities for this repeated inventory item cannot be attributed safely to an individual purchase-order line; reconcile the invoice line attribution before preparing or posting a supplier return.");
+            return sameItemLines.Where(x => x.PurchaseOrderLineId == purchaseOrderLine.Id)
+                .Sum(x => x.Quantity) + legacyUnattributed;
         }
     }
 }
