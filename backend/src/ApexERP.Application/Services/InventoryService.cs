@@ -312,8 +312,10 @@ namespace ApexERP.Application.Services
                                 orderLine.Id == x.SalesOrderLineId && orderLine.InventoryItemId == itemId))
                             ?? throw new InvalidOperationException("The delivery-note line must reference an exact line on this sales order.");
                         var expectedReference = $"DN-{note.Id:N}-{noteLine.Id:N}";
-                        if (!string.Equals(reference, expectedReference, StringComparison.Ordinal))
-                            throw new InvalidOperationException("The sale movement reference must identify the exact delivery-note line.");
+                        var expectedTraceReference = traceBalanceId.HasValue
+                            ? $"{expectedReference}|TRACE:{traceBalanceId.Value:N}" : expectedReference;
+                        if (!string.Equals(reference, expectedTraceReference, StringComparison.Ordinal))
+                            throw new InvalidOperationException("The sale movement reference must identify the exact delivery-note line and, when selected, its exact trace balance.");
                         var previouslyIssued = await _db.InventoryMovements.Where(x =>
                             x.CompanyId == companyId && x.MovementType == MovementType.Sale &&
                             x.DeliveryNoteLineId == noteLine.Id)
