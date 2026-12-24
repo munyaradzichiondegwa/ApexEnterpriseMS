@@ -250,6 +250,68 @@ $fn$;
 CREATE TRIGGER "TR_CustomerReturnLines_ImmutableAfterInspection" BEFORE INSERT OR UPDATE OR DELETE
 ON "CustomerReturnLines" FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_line_edit();
 
+CREATE OR REPLACE FUNCTION fn_guard_customer_return_inventory_movement() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+DECLARE v_company uuid; v_return uuid; v_item uuid; v_accepted numeric; v_cost numeric; v_disposition text; v_status text; v_trace uuid; v_used numeric;
+BEGIN
+    IF NEW."MovementType"=7 THEN
+        PERFORM pg_advisory_xact_lock(hashtextextended(NEW."CustomerReturnLineId"::text, 2));
+        SELECT l."CompanyId",l."CustomerReturnId",l."InventoryItemId",l."QuantityAccepted",l."UnitCost",l."Disposition",r."Status",l."InventoryLotBalanceId"
+          INTO v_company,v_return,v_item,v_accepted,v_cost,v_disposition,v_status,v_trace
+          FROM "CustomerReturnLines" l JOIN "CustomerReturns" r ON r."Id"=l."CustomerReturnId"
+         WHERE l."Id"=NEW."CustomerReturnLineId";
+        IF v_company IS DISTINCT FROM NEW."CompanyId" OR v_return IS DISTINCT FROM NEW."CustomerReturnId"
+           OR v_item IS DISTINCT FROM NEW."InventoryItemId" OR v_status IS DISTINCT FROM 'Inspected'
+           OR v_accepted<=0 OR v_disposition NOT IN ('Restock','Quarantine','Rework')
+           OR NEW."Quantity"<=0 OR NEW."UnitCost"<>v_cost
+           OR NEW."Reference" IS DISTINCT FROM ('CR-'||NEW."CustomerReturnId"::text||'-'||NEW."CustomerReturnLineId"::text) THEN
+            RAISE EXCEPTION 'Customer-return inventory movement must match the inspected return line, cost, quantity and source.';
+        END IF;
+        IF v_trace IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM "InventoryLotBalances" b WHERE b."Id"=v_trace AND b."CompanyId"=NEW."CompanyId"
+              AND b."InventoryItemId"=NEW."InventoryItemId" AND b."WarehouseId" IS NOT DISTINCT FROM NEW."WarehouseId"
+        ) THEN RAISE EXCEPTION 'Customer-return inventory movement must restore the exact original traceability balance and warehouse.'; END IF;
+        SELECT COALESCE(SUM("Quantity"),0) INTO v_used FROM "InventoryMovements"
+         WHERE "CustomerReturnLineId"=NEW."CustomerReturnLineId" AND "CompanyId"=NEW."CompanyId" AND "Id"<>NEW."Id";
+        IF v_used+NEW."Quantity">v_accepted THEN RAISE EXCEPTION 'Customer-return stock receipts exceed the inspected accepted quantity.'; END IF;
+    ELSIF NEW."CustomerReturnId" IS NOT NULL OR NEW."CustomerReturnLineId" IS NOT NULL THEN
+        RAISE EXCEPTION 'Customer-return movement links require the CustomerReturn movement type.';
+    END IF;
+    RETURN NEW;
+END;
+$fn$;
+CREATE TRIGGER "TR_InventoryMovements_CustomerReturnSource"
+BEFORE INSERT OR UPDATE OF "CompanyId","InventoryItemId","MovementType","Quantity","UnitCost","Reference","WarehouseId","CustomerReturnId","CustomerReturnLineId"
+ON "InventoryMovements" FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_inventory_movement();
+
+CREATE OR REPLACE FUNCTION fn_guard_customer_return_posted_inventory() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+DECLARE v_line record; v_received numeric;
+BEGIN
+    IF OLD."Status"='Inspected' AND NEW."Status"='Posted' THEN
+        FOR v_line IN SELECT * FROM "CustomerReturnLines"
+            WHERE "CustomerReturnId"=NEW."Id" AND "CompanyId"=NEW."CompanyId"
+        LOOP
+            IF v_line."QuantityAccepted">0 AND v_line."Disposition" IN ('Restock','Quarantine','Rework') THEN
+                SELECT COALESCE(SUM("Quantity"),0) INTO v_received FROM "InventoryMovements"
+                 WHERE "CompanyId"=NEW."CompanyId" AND "CustomerReturnLineId"=v_line."Id"
+                   AND "CustomerReturnId"=NEW."Id" AND "MovementType"=7;
+                IF v_received<>v_line."QuantityAccepted" OR
+                   v_line."CostOfSalesReversal"<>ROUND(v_line."QuantityAccepted"*v_line."UnitCost",6) THEN
+                    RAISE EXCEPTION 'Return cannot be posted until every accepted stock quantity and its original-cost reversal are reconciled.';
+                END IF;
+            ELSIF EXISTS (SELECT 1 FROM "InventoryMovements" WHERE "CustomerReturnLineId"=v_line."Id") THEN
+                RAISE EXCEPTION 'Scrapped or rejected return quantities cannot be received into available inventory.';
+            END IF;
+        END LOOP;
+    END IF;
+    RETURN NEW;
+END;
+$fn$;
+CREATE TRIGGER "TR_CustomerReturns_PostedInventoryReconciled"
+BEFORE UPDATE OF "Status" ON "CustomerReturns"
+FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_posted_inventory();
+
 CREATE OR REPLACE FUNCTION fn_guard_return_credit_note_posting() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
 DECLARE v_lines numeric; v_amount numeric;
@@ -278,6 +340,8 @@ FOR EACH ROW EXECUTE FUNCTION fn_guard_return_credit_note_posting();
     protected override void Down(MigrationBuilder m)
     {
         m.Sql("""
+DROP TRIGGER IF EXISTS "TR_CustomerReturns_PostedInventoryReconciled" ON "CustomerReturns";
+DROP TRIGGER IF EXISTS "TR_InventoryMovements_CustomerReturnSource" ON "InventoryMovements";
 DROP TRIGGER IF EXISTS "TR_ArCreditNotes_ReturnPosting" ON "ArCreditNotes";
 DROP TRIGGER IF EXISTS "TR_CustomerReturnLines_ImmutableAfterInspection" ON "CustomerReturnLines";
 DROP TRIGGER IF EXISTS "TR_CustomerReturns_Immutable" ON "CustomerReturns";
@@ -285,6 +349,8 @@ DROP TRIGGER IF EXISTS "TR_ArCreditNoteLines_SourceQuantity" ON "ArCreditNoteLin
 DROP TRIGGER IF EXISTS "TR_CustomerReturnLines_Company" ON "CustomerReturnLines";
 DROP TRIGGER IF EXISTS "TR_CustomerReturnLines_SourceQuantity" ON "CustomerReturnLines";
 DROP TRIGGER IF EXISTS "TR_CustomerReturns_Source" ON "CustomerReturns";
+DROP FUNCTION IF EXISTS fn_guard_customer_return_posted_inventory();
+DROP FUNCTION IF EXISTS fn_guard_customer_return_inventory_movement();
 DROP FUNCTION IF EXISTS fn_guard_return_credit_note_posting();
 DROP FUNCTION IF EXISTS fn_guard_customer_return_line_edit();
 DROP FUNCTION IF EXISTS fn_guard_posted_customer_return();
