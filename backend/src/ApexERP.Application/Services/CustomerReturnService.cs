@@ -91,6 +91,17 @@ public sealed class CustomerReturnService
                 if (salesOrderLine.InventoryItemId != deliveryLine.InventoryItemId ||
                     deliveryLine.Quantity > salesOrderLine.Quantity)
                     throw new InvalidOperationException("The posted delivery line does not match the original sales-order line item or quantity.");
+                var requestedForOrderLine = lines.Where(x => note.Lines.Any(dl =>
+                    dl.Id == x.DeliveryNoteLineId && dl.SalesOrderLineId == salesOrderLine.Id)).Sum(x => x.QuantityReturned);
+                var previouslyReturnedForOrderLine = await (from returnLine in _db.CustomerReturnLines
+                    join delivery in _db.DeliveryNoteLines on returnLine.DeliveryNoteLineId equals delivery.Id
+                    join header in _db.CustomerReturns on returnLine.CustomerReturnId equals header.Id
+                    where returnLine.CompanyId == companyId && delivery.CompanyId == companyId &&
+                        delivery.SalesOrderLineId == salesOrderLine.Id && header.CompanyId == companyId &&
+                        header.Status != "Cancelled"
+                    select (decimal?)returnLine.QuantityReturned).SumAsync(token) ?? 0m;
+                if (previouslyReturnedForOrderLine + requestedForOrderLine > salesOrderLine.Quantity)
+                    throw new InvalidOperationException("Cumulative returns across all delivery notes cannot exceed the original sales-order line quantity.");
                 var issued = await _db.InventoryMovements.Where(x =>
                     x.CompanyId == companyId && x.MovementType == MovementType.Sale &&
                     x.DeliveryNoteLineId == deliveryLine.Id && x.Quantity < 0m)
