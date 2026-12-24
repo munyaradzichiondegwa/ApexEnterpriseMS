@@ -358,6 +358,34 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
         Assert.Null(lead.AssignedTo);
         Assert.Single(await context.AuditLogs.Where(x =>
             x.CompanyId == companyId && x.EntityId == lead.Id && x.Action == "CRM.LeadCreated").ToListAsync());
+
+        // The lead pipeline rejects skipped stages, audits accepted transitions,
+        // permits an explicit Lost -> Contacted re-opening, and keeps Won terminal.
+        var skippedStage = Assert.IsType<ConflictObjectResult>(
+            await controller.UpdateLeadStatus(lead.Id, LeadStatus.Qualified, CancellationToken.None));
+        Assert.Contains("cannot move from New to Qualified",
+            skippedStage.Value!.GetType().GetProperty("error")!.GetValue(skippedStage.Value)!.ToString());
+
+        var contacted = Assert.IsType<OkObjectResult>(
+            await controller.UpdateLeadStatus(lead.Id, LeadStatus.Contacted, CancellationToken.None));
+        Assert.Equal(LeadStatus.Contacted, Assert.IsType<CrmLead>(contacted.Value).Status);
+
+        var qualified = Assert.IsType<OkObjectResult>(
+            await controller.UpdateLeadStatus(lead.Id, LeadStatus.Qualified, CancellationToken.None));
+        Assert.Equal(LeadStatus.Qualified, Assert.IsType<CrmLead>(qualified.Value).Status);
+
+        var won = Assert.IsType<OkObjectResult>(
+            await controller.UpdateLeadStatus(lead.Id, LeadStatus.Won, CancellationToken.None));
+        Assert.Equal(LeadStatus.Won, Assert.IsType<CrmLead>(won.Value).Status);
+
+        var terminal = Assert.IsType<ConflictObjectResult>(
+            await controller.UpdateLeadStatus(lead.Id, LeadStatus.Lost, CancellationToken.None));
+        Assert.Contains("cannot move from Won to Lost",
+            terminal.Value!.GetType().GetProperty("error")!.GetValue(terminal.Value)!.ToString());
+
+        Assert.Equal(3, await context.AuditLogs.CountAsync(x =>
+            x.CompanyId == companyId && x.EntityId == lead.Id && x.Action == "CRM.LeadStatusChanged"));
+        Assert.Equal(LeadStatus.Won, (await context.CrmLeads.SingleAsync(x => x.Id == lead.Id)).Status);
     }
 
     [PostgresFact]
