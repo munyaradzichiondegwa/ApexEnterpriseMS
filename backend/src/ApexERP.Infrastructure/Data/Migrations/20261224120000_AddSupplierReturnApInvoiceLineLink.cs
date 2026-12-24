@@ -33,7 +33,7 @@ public sealed class AddSupplierReturnApInvoiceLineLink : Migration
 
         migrationBuilder.Sql("""
             CREATE OR REPLACE FUNCTION fn_guard_supplier_return_ap_invoice_line_company()
-            RETURNS trigger LANGUAGE plpgsql AS $
+            RETURNS trigger LANGUAGE plpgsql AS $function$
             DECLARE
                 v_invoice_company uuid;
             BEGIN
@@ -52,7 +52,7 @@ public sealed class AddSupplierReturnApInvoiceLineLink : Migration
 
                 RETURN NEW;
             END;
-            $;
+            $function$;
 
             CREATE TRIGGER TR_SupplierReturnLines_ApInvoiceLineCompany
             BEFORE INSERT OR UPDATE OF "CompanyId", "ApInvoiceLineId"
