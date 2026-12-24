@@ -196,8 +196,7 @@ namespace ApexERP.Application.Services
                 {
                     CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
                     MovementDate = date, MovementType = type, Quantity = quantity, UnitCost = unitCost, Reference = reference,
-                    CostCentreId = costCentreId, ProjectId = projectId, FundCentreId = fundCentreId, GrantId = grantId,
-                    SalesOrderId = salesOrderId, DeliveryNoteId = deliveryNoteId, DeliveryNoteLineId = deliveryNoteLineId
+                    CostCentreId = costCentreId, ProjectId = projectId, FundCentreId = fundCentreId, GrantId = grantId
                 };
                 _db.InventoryMovements.Add(movement);
 
@@ -511,7 +510,8 @@ namespace ApexERP.Application.Services
                     CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
                     MovementDate = date, MovementType = type, Quantity = -quantity,
                     UnitCost = Math.Round(costOfIssue / quantity, 6), Reference = reference,
-                    CostCentreId = costCentreId, ProjectId = projectId, FundCentreId = fundCentreId, GrantId = grantId
+                    CostCentreId = costCentreId, ProjectId = projectId, FundCentreId = fundCentreId, GrantId = grantId,
+                    SalesOrderId = salesOrderId, DeliveryNoteId = deliveryNoteId, DeliveryNoteLineId = deliveryNoteLineId
                 };
                 _db.InventoryMovements.Add(movement);
 
