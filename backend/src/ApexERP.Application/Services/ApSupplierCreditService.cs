@@ -40,11 +40,11 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("A returned AP invoice line must belong to an invoice in this company.");
                 var invoiceById = invoices.ToDictionary(x => x.Id);
                 var lineById = sourceLines.ToDictionary(x => x.Id);
-                var priorNotes = await _db.ApSupplierCreditNotes.Include(x => x.Lines)
-                    .Where(x => x.CompanyId == companyId && invoiceIds.Contains(x.ApInvoiceId) &&
-                        x.Status != ApSupplierCreditNoteStatus.Reversed).ToListAsync(token);
-                if (priorNotes.Any(x => x.SupplierReturnId == supplierReturnId))
-                    throw new InvalidOperationException("A supplier credit note already exists for this return.");
+                var allPriorNotes = await _db.ApSupplierCreditNotes.Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && invoiceIds.Contains(x.ApInvoiceId)).ToListAsync(token);
+                if (allPriorNotes.Any(x => x.SupplierReturnId == supplierReturnId))
+                    throw new InvalidOperationException("A supplier credit note already exists for this return; a reversed note must be corrected through a new return and credit-note audit trail.");
+                var priorNotes = allPriorNotes.Where(x => x.Status != ApSupplierCreditNoteStatus.Reversed).ToList();
                 var taxComponents = await _db.InvoiceTaxComponents.Where(x => x.CompanyId == companyId &&
                     x.InvoiceKind == "AP" && invoiceIds.Contains(x.InvoiceId)).ToListAsync(token);
                 var journalIds = invoices.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value).ToArray();
