@@ -13,12 +13,12 @@ public sealed class HardenSalesQuoteLifecycle : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.AddCheckConstraint("CK_SalesQuotes_Status", "SalesQuotes", "\\"Status\\" IN ('Draft', 'PendingApproval', 'Approved', 'Rejected', 'Converted')");
-        migrationBuilder.AddCheckConstraint("CK_SalesQuotes_Conversion", "SalesQuotes", "(\\"Status\\" = 'Converted') = (\\"ConvertedSalesOrderId\\" IS NOT NULL)");
-        migrationBuilder.AddCheckConstraint("CK_SalesQuotes_Approval", "SalesQuotes", "(\\"Status\\" IN ('Approved', 'Converted') AND \\"ApprovedBy\\" IS NOT NULL AND \\"ApprovedAt\\" IS NOT NULL) OR (\\"Status\\" NOT IN ('Approved', 'Converted') AND \\"ApprovedBy\\" IS NULL AND \\"ApprovedAt\\" IS NULL)");
-        migrationBuilder.AddCheckConstraint("CK_SalesQuotes_Submission", "SalesQuotes", "(\\"Status\\" = 'Draft' AND \\"SubmittedAt\\" IS NULL) OR (\\"Status\\" <> 'Draft' AND \\"SubmittedAt\\" IS NOT NULL)");
-        migrationBuilder.AddCheckConstraint("CK_SalesQuotes_IndependentApproval", "SalesQuotes", "\\"ApprovedBy\\" IS NULL OR \\"CreatedBy\\" IS NULL OR \\"ApprovedBy\\" <> \\"CreatedBy\\"");
-        migrationBuilder.AddCheckConstraint("CK_SalesQuotes_RejectionReason", "SalesQuotes", "\\"Status\\" <> 'Rejected' OR length(trim(coalesce(\\"DecisionReason\\", ''))) > 0");
+        migrationBuilder.AddCheckConstraint("CK_SalesQuotes_Status", "SalesQuotes", "\"Status\" IN ('Draft', 'PendingApproval', 'Approved', 'Rejected', 'Converted')");
+        migrationBuilder.AddCheckConstraint("CK_SalesQuotes_Conversion", "SalesQuotes", "(\"Status\" = 'Converted') = (\"ConvertedSalesOrderId\" IS NOT NULL)");
+        migrationBuilder.AddCheckConstraint("CK_SalesQuotes_Approval", "SalesQuotes", "(\"Status\" IN ('Approved', 'Converted') AND \"ApprovedBy\" IS NOT NULL AND \"ApprovedAt\" IS NOT NULL) OR (\"Status\" NOT IN ('Approved', 'Converted') AND \"ApprovedBy\" IS NULL AND \"ApprovedAt\" IS NULL)");
+        migrationBuilder.AddCheckConstraint("CK_SalesQuotes_Submission", "SalesQuotes", "(\"Status\" = 'Draft' AND \"SubmittedAt\" IS NULL) OR (\"Status\" <> 'Draft' AND \"SubmittedAt\" IS NOT NULL)");
+        migrationBuilder.AddCheckConstraint("CK_SalesQuotes_IndependentApproval", "SalesQuotes", "\"ApprovedBy\" IS NULL OR \"CreatedBy\" IS NULL OR \"ApprovedBy\" <> \"CreatedBy\"");
+        migrationBuilder.AddCheckConstraint("CK_SalesQuotes_RejectionReason", "SalesQuotes", "\"Status\" <> 'Rejected' OR length(trim(coalesce(\"DecisionReason\", ''))) > 0");
 
         migrationBuilder.Sql("""
             CREATE OR REPLACE FUNCTION fn_guard_sales_quote_versions()
