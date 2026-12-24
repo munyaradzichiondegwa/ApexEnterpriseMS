@@ -104,6 +104,7 @@ public sealed class SupplyChainIntegrationTests
     public async Task Project_tagged_purchase_order_and_goods_receipt_preserve_project_on_inventory_journals()
     {
         await using var db = await TestDb.CreateAsync();
+        static DateTime UtcDate(int day) => new(2026, 12, day, 0, 0, 0, DateTimeKind.Utc);
         var companyId = Guid.NewGuid();
         var seeded = await SeedCompanyAsync(db, companyId);
         var roleId = Guid.NewGuid();
@@ -1497,9 +1498,9 @@ public sealed class SupplyChainIntegrationTests
         var supplierId = seeded.VendorId;
         var invoiceNo = "AP-CREDIT-SOURCE-001";
         var targetInvoiceNo = "AP-CREDIT-TARGET-001";
-        var invoiceDate = new DateTime(2026, 12, 2);
-        var returnDate = new DateTime(2026, 12, 3);
-        var creditDate = new DateTime(2026, 12, 4);
+        var invoiceDate = UtcDate(2);
+        var returnDate = UtcDate(3);
+        var creditDate = UtcDate(4);
         var apControlId = Guid.NewGuid();
         var vatInputId = Guid.NewGuid();
         var whtPayableId = Guid.NewGuid();
@@ -1518,7 +1519,7 @@ public sealed class SupplyChainIntegrationTests
             ctx.AccountingPeriods.Add(new AccountingPeriod
             {
                 CompanyId = companyId, Year = 2026, PeriodNo = 12,
-                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                StartDate = UtcDate(1), EndDate = UtcDate(31),
                 Status = PeriodStatus.Open
             });
             var supplier = await ctx.Suppliers.SingleAsync(x => x.Id == supplierId);
@@ -1533,15 +1534,16 @@ public sealed class SupplyChainIntegrationTests
             {
                 Id = taxCodeId, CompanyId = companyId, Code = "VAT-10-CREDIT",
                 Name = "VAT 10 percent", Rate = 0.10m, Type = TaxType.VAT,
-                EffectiveFrom = new DateTime(2026, 1, 1), IsActive = true
+                EffectiveFrom = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), IsActive = true
             });
             ctx.TaxAccountMappings.AddRange(
                 new TaxAccountMapping
                 {
                     Id = vatMappingId, CompanyId = companyId, TaxType = TaxType.VAT,
                     Purpose = "AP-VAT-INPUT", TaxCodeId = taxCodeId, GlAccountId = vatInputId,
-                    VersionNumber = 1, EffectiveFrom = new DateTime(2026, 1, 1),
-                    Status = TaxConfigurationStatus.Approved
+                    VersionNumber = 1, EffectiveFrom = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                    Status = TaxConfigurationStatus.Approved, SubmittedBy = Guid.NewGuid(),
+                    SubmittedAt = invoiceDate.AddDays(-1), ApprovedBy = Guid.NewGuid(), ApprovedAt = invoiceDate.AddDays(-1)
                 },
                 new TaxAccountMapping
                 {
@@ -1576,7 +1578,7 @@ public sealed class SupplyChainIntegrationTests
             var sourceInvoice = new ApInvoice
             {
                 CompanyId = companyId, SupplierId = supplierId, InvoiceNo = invoiceNo,
-                InvoiceDate = invoiceDate, DueDate = new DateTime(2026, 12, 31),
+                InvoiceDate = invoiceDate, DueDate = UtcDate(31),
                 Currency = "USD", ExchangeRate = 1m, Subtotal = 50m, VatAmount = 5m,
                 WhtAmount = 5m, Total = 55m, Outstanding = 50m, Status = InvoiceStatus.Posted,
                 JournalEntryId = sourceJournal.Id, PurchaseOrderId = po.Id,
@@ -1625,7 +1627,7 @@ public sealed class SupplyChainIntegrationTests
             var targetInvoice = new ApInvoice
             {
                 CompanyId = companyId, SupplierId = supplierId, InvoiceNo = targetInvoiceNo,
-                InvoiceDate = invoiceDate, DueDate = new DateTime(2026, 12, 31),
+                InvoiceDate = invoiceDate, DueDate = UtcDate(31),
                 Currency = "USD", ExchangeRate = 1m, Subtotal = 20m, VatAmount = 0m,
                 WhtAmount = 0m, Total = 20m, Outstanding = 20m, Status = InvoiceStatus.Posted,
                 JournalEntryId = targetJournal.Id
@@ -1661,7 +1663,7 @@ public sealed class SupplyChainIntegrationTests
             Assert.Equal(1m, creditJournal.Lines.Where(x => x.GlAccountId == vatInputId).Sum(x => x.Credit));
 
             var application = await ap.ApplySupplierCreditAsync(companyId, creditNoteId,
-                targetInvoiceId, 10m, new DateTime(2026, 12, 5), Guid.NewGuid());
+                targetInvoiceId, 10m, UtcDate(5), Guid.NewGuid());
             Assert.Equal(10m, application.AppliedAmount);
             Assert.Equal(10m, (await ctx.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
             Assert.Equal(0m, (await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == creditNoteId)).CreditBalance);
@@ -1670,21 +1672,21 @@ public sealed class SupplyChainIntegrationTests
             Assert.Equal(60m, Assert.Single(ageingAfterApplication).Total);
 
             await ap.ReverseSupplierCreditApplicationAsync(companyId, application.Id,
-                new DateTime(2026, 12, 6), Guid.NewGuid(), "Correct the credit allocation");
+                UtcDate(6), Guid.NewGuid(), "Correct the credit allocation");
             Assert.Equal(20m, (await ctx.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
             Assert.Equal(10m, (await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == creditNoteId)).CreditBalance);
             var ageingAfterApplicationReversal = await ap.GetAgeingAsync(companyId, new DateTime(2026, 12, 31));
             Assert.Equal(60m, Assert.Single(ageingAfterApplicationReversal).Total);
 
             await ap.ReverseSupplierCreditNoteAsync(companyId, creditNoteId,
-                new DateTime(2026, 12, 7), Guid.NewGuid(), "Correct the original credit note");
+                UtcDate(7), Guid.NewGuid(), "Correct the original credit note");
             Assert.Equal(ApSupplierCreditNoteStatus.Reversed,
                 (await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == creditNoteId)).Status);
             var ageingAfterNoteReversal = await ap.GetAgeingAsync(companyId, new DateTime(2026, 12, 31));
             Assert.Equal(70m, Assert.Single(ageingAfterNoteReversal).Total);
 
             var replacement = Assert.Single(await ap.CreateSupplierCreditNotesFromReturnAsync(
-                companyId, returnId, new DateTime(2026, 12, 8)));
+                companyId, returnId, UtcDate(8)));
             Assert.NotEqual(creditNoteId, replacement.Id);
             await ap.PostSupplierCreditNoteAsync(companyId, replacement.Id, Guid.NewGuid());
             var finalAgeing = await ap.GetAgeingAsync(companyId, new DateTime(2026, 12, 31));
@@ -1701,7 +1703,7 @@ public sealed class SupplyChainIntegrationTests
                 try
                 {
                     return await concurrentAp.ApplySupplierCreditAsync(companyId, replacement.Id,
-                        targetInvoiceId, 6m, new DateTime(2026, 12, 9), Guid.NewGuid());
+                        targetInvoiceId, 6m, UtcDate(9), Guid.NewGuid());
                 }
                 catch (InvalidOperationException) { return null; }
             }
@@ -1715,7 +1717,7 @@ public sealed class SupplyChainIntegrationTests
                 var concurrencyAp = new ApService(concurrencyCheck,
                     new GlPostingService(concurrencyCheck, new AuditService(concurrencyCheck), new JournalControlOptions()));
                 await concurrencyAp.ReverseSupplierCreditApplicationAsync(companyId, winningApplication.Id,
-                    new DateTime(2026, 12, 10), Guid.NewGuid(), "Reverse concurrency acceptance allocation");
+                    UtcDate(10), Guid.NewGuid(), "Reverse concurrency acceptance allocation");
                 Assert.Equal(10m, (await concurrencyCheck.ApSupplierCreditNotes.SingleAsync(x => x.Id == replacement.Id)).CreditBalance);
                 Assert.Equal(20m, (await concurrencyCheck.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
             }
