@@ -741,11 +741,11 @@ namespace ApexERP.API.Controllers
                             from deliveryLine in _db.DeliveryNoteLines
                             join movement in _db.InventoryMovements
                                 on (Guid?)deliveryLine.Id equals movement.DeliveryNoteLineId
-                            join note in _db.DeliveryNotes
-                                on deliveryLine.DeliveryNoteId equals note.Id
+                            join deliveryHeader in _db.DeliveryNotes
+                                on deliveryLine.DeliveryNoteId equals deliveryHeader.Id
                             where deliveryLine.CompanyId == CompanyId &&
                                 deliveryLine.SalesOrderLineId == orderLine.Id &&
-                                note.CompanyId == CompanyId && note.Status == "Posted" &&
+                                deliveryHeader.CompanyId == CompanyId && deliveryHeader.Status == "Posted" &&
                                 movement.CompanyId == CompanyId && movement.MovementType == MovementType.Sale
                             select (decimal?)(-movement.Quantity)).SumAsync(token) ?? 0m;
                         var remaining = orderLine.Quantity - dispatched;
