@@ -375,7 +375,7 @@ namespace ApexERP.Application.Services
                 var reversal = await _gl.ReverseAsync(companyId, note.JournalEntryId.Value, reversalDate,
                     "AP supplier credit note " + note.CreditNoteNo + " reversal: " + reason.Trim(), token, reversedBy);
                 note.ReversalJournalEntryId = reversal.Id;
-                note.ReversedAtUtc = DateTime.UtcNow;
+                note.ReversedAtUtc = reversalDate;
                 note.ReversedBy = reversedBy;
                 note.ReversalReason = reason.Trim();
                 note.Status = ApSupplierCreditNoteStatus.Reversed;
