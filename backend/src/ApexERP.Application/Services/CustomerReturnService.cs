@@ -8,6 +8,16 @@ namespace ApexERP.Application.Services;
 public sealed record CustomerReturnLineInput(Guid DeliveryNoteLineId, decimal QuantityReturned, Guid? ArInvoiceLineId = null, Guid? InventoryLotBalanceId = null, Guid? SourceInventoryMovementId = null);
 public sealed record CustomerReturnInspectionInput(Guid LineId, decimal QuantityAccepted, decimal QuantityRejected, string Disposition, string? Notes = null);
 
+public sealed record CustomerReturnSourceMovementCandidate(Guid Id, decimal QuantityIssued, decimal QuantityPreviouslyReturned,
+    decimal QuantityRemaining, decimal UnitCost, Guid? WarehouseId, Guid? InventoryLotBalanceId, string? LotNumber,
+    string? SerialNumber, DateTime? ExpiryDate, bool IsQuarantined, bool TraceabilityEvidenceMissing);
+public sealed record CustomerReturnDeliveryLineCandidate(Guid DeliveryNoteLineId, Guid SalesOrderLineId, Guid InventoryItemId,
+    string Sku, string ItemName, decimal QuantityDispatched, decimal QuantityPreviouslyReturned, decimal QuantityRemaining,
+    Guid? ArInvoiceLineId, bool FinancialCreditAvailable, bool RequiresTraceability,
+    IReadOnlyList<CustomerReturnSourceMovementCandidate> SourceMovements);
+public sealed record CustomerReturnCandidates(Guid DeliveryNoteId, Guid SalesOrderId, string DeliveryStatus,
+    IReadOnlyList<CustomerReturnDeliveryLineCandidate> Lines);
+
 /// <summary>
 /// Controls the physical-return intake and inspection stages. Financial credit and stock posting
 /// deliberately remain separate so uninspected goods cannot affect inventory or receivables.
@@ -23,6 +33,78 @@ public sealed class CustomerReturnService
         _db = db;
         _inventory = inventory;
         _audit = audit;
+    }
+
+    public async Task<CustomerReturnCandidates> GetReturnCandidatesAsync(Guid companyId, Guid deliveryNoteId, CancellationToken ct = default)
+    {
+        var note = await _db.DeliveryNotes.Include(x => x.Lines)
+            .FirstOrDefaultAsync(x => x.Id == deliveryNoteId && x.CompanyId == companyId, ct)
+            ?? throw new InvalidOperationException("Delivery note not found.");
+        if (note.Status != "Posted")
+            throw new InvalidOperationException("Only a posted delivery note can be returned.");
+        var order = await _db.SalesOrders.FirstOrDefaultAsync(x =>
+            x.Id == note.SalesOrderId && x.CompanyId == companyId, ct)
+            ?? throw new InvalidOperationException("The delivery note's sales order was not found.");
+        var lineIds = note.Lines.Select(x => x.Id).ToArray();
+        var itemIds = note.Lines.Select(x => x.InventoryItemId).Distinct().ToArray();
+        var items = await _db.InventoryItems.Where(x => x.CompanyId == companyId && itemIds.Contains(x.Id))
+            .ToDictionaryAsync(x => x.Id, ct);
+        var prior = await (from line in _db.CustomerReturnLines
+            join header in _db.CustomerReturns on line.CustomerReturnId equals header.Id
+            where line.CompanyId == companyId && lineIds.Contains(line.DeliveryNoteLineId) &&
+                header.CompanyId == companyId && header.Status != "Cancelled"
+            select new { line.DeliveryNoteLineId, line.SourceInventoryMovementId, line.QuantityReturned }).ToListAsync(ct);
+        var movements = await _db.InventoryMovements.Where(x => x.CompanyId == companyId &&
+            x.DeliveryNoteId == deliveryNoteId && x.DeliveryNoteLineId.HasValue &&
+            lineIds.Contains(x.DeliveryNoteLineId.Value) && x.MovementType == MovementType.Sale && x.Quantity < 0m)
+            .OrderBy(x => x.MovementDate).ThenBy(x => x.Id).ToListAsync(ct);
+        var traceIds = movements.Select(x =>
+        {
+            const string marker = "|TRACE:";
+            var index = x.Reference?.LastIndexOf(marker, StringComparison.Ordinal) ?? -1;
+            return index >= 0 && Guid.TryParseExact(x.Reference![(index + marker.Length)..], "N", out var id)
+                ? (Guid?)id : null;
+        }).Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToArray();
+        var traces = traceIds.Length == 0
+            ? new Dictionary<Guid, InventoryLotBalance>()
+            : await _db.InventoryLotBalances.Where(x => x.CompanyId == companyId && traceIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+        var invoiceLines = order.ArInvoiceId.HasValue
+            ? await _db.ArInvoiceLines.Where(x => x.ArInvoiceId == order.ArInvoiceId.Value &&
+                x.SalesOrderLineId.HasValue).ToListAsync(ct)
+            : new List<ArInvoiceLine>();
+
+        var candidates = note.Lines.OrderBy(x => x.Id).Select(line =>
+        {
+            var item = items[line.InventoryItemId];
+            var linePrior = prior.Where(x => x.DeliveryNoteLineId == line.Id).Sum(x => x.QuantityReturned);
+            var sourceCandidates = movements.Where(x => x.DeliveryNoteLineId == line.Id).Select(movement =>
+            {
+                var previouslyReturned = prior.Where(x => x.SourceInventoryMovementId == movement.Id)
+                    .Sum(x => x.QuantityReturned);
+                var marker = "|TRACE:";
+                var markerIndex = movement.Reference?.LastIndexOf(marker, StringComparison.Ordinal) ?? -1;
+                Guid? traceId = markerIndex >= 0 &&
+                    Guid.TryParseExact(movement.Reference![(markerIndex + marker.Length)..], "N", out var parsedTrace)
+                    ? parsedTrace : null;
+                traces.TryGetValue(traceId ?? Guid.Empty, out var trace);
+                var requiresTraceability = item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking;
+                return new CustomerReturnSourceMovementCandidate(
+                    movement.Id, -movement.Quantity, previouslyReturned,
+                    Math.Max(0m, -movement.Quantity - previouslyReturned), movement.UnitCost,
+                    movement.WarehouseId, trace?.Id, trace?.LotNumber, trace?.SerialNumber, trace?.ExpiryDate,
+                    trace?.IsQuarantined ?? false, requiresTraceability && trace == null);
+            }).ToList();
+            var invoiceLine = invoiceLines.SingleOrDefault(x => x.SalesOrderLineId == line.SalesOrderLineId &&
+                x.InventoryItemId == line.InventoryItemId);
+            return new CustomerReturnDeliveryLineCandidate(
+                line.Id, line.SalesOrderLineId, line.InventoryItemId, item.Sku, item.Name,
+                line.Quantity, linePrior, Math.Max(0m, line.Quantity - linePrior),
+                invoiceLine?.Id, !order.ArInvoiceId.HasValue || invoiceLine != null,
+                item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking,
+                sourceCandidates);
+        }).ToList();
+        return new CustomerReturnCandidates(note.Id, order.Id, note.Status, candidates);
     }
 
     public Task<CustomerReturn> CreateAsync(Guid companyId, Guid deliveryNoteId, DateTime returnDate,
