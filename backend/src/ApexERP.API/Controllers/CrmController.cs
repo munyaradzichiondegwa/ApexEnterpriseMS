@@ -666,10 +666,19 @@ namespace ApexERP.API.Controllers
                         var selectedTraceId = traceByLine.GetValueOrDefault(line.Id);
                         if (requiresTrace && selectedTraceId == Guid.Empty)
                             throw new InvalidOperationException($"Select an exact non-quarantined lot/serial balance for tracked item {item.Sku} before posting this delivery line.");
+                        var selectedTrace = selectedTraceId == Guid.Empty ? null :
+                            await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
+                                x.Id == selectedTraceId && x.CompanyId == CompanyId &&
+                                x.InventoryItemId == line.InventoryItemId && x.WarehouseId == current.WarehouseId &&
+                                x.QuantityOnHand >= line.Quantity && !x.IsQuarantined &&
+                                (!x.ExpiryDate.HasValue || x.ExpiryDate.Value.Date >= current.DispatchDate.Date), token);
+                        if (selectedTraceId != Guid.Empty && selectedTrace == null)
+                            throw new InvalidOperationException($"The selected lot/serial balance for {item.Sku} is unavailable, quarantined, expired, or insufficient.");
                         var traceReference = selectedTraceId == Guid.Empty ? "" : $"|TRACE:{selectedTraceId:N}";
                         var movement = await _inventory.IssueAsync(CompanyId, line.InventoryItemId,
                             current.WarehouseId, line.Quantity, current.DispatchDate, MovementType.Sale,
                             $"DN-{current.Id:N}-{line.Id:N}{traceReference}", null, token, salesOrderId: order.Id,
+                            lotNumber: selectedTrace?.LotNumber, serialNumber: selectedTrace?.SerialNumber,
                             traceBalanceId: selectedTraceId == Guid.Empty ? null : selectedTraceId,
                             deliveryNoteId: current.Id, deliveryNoteLineId: line.Id);
                         line.InventoryMovementId = movement.Id;
