@@ -63,6 +63,9 @@ namespace ApexERP.Domain.Entities
         public Guid? ProjectId { get; set; }
         public Guid? FundCentreId { get; set; }
         public Guid? GrantId { get; set; }
+        public Guid? SalesOrderId { get; set; }
+        public Guid? DeliveryNoteId { get; set; }
+        public Guid? DeliveryNoteLineId { get; set; }
     }
 
     public class AssetCategory : TenantEntity
