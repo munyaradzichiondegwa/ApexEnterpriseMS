@@ -175,7 +175,6 @@ public sealed class AddApSupplierCreditLifecycle : Migration
             "ApSupplierCreditApplications", new[] { "CompanyId", "ApSupplierCreditNoteId", "ApInvoiceId", "ApplicationDate" });
         migrationBuilder.CreateIndex("IX_ApSupplierCreditApplications_ApInvoiceId", "ApSupplierCreditApplications", "ApInvoiceId");
         migrationBuilder.CreateIndex("IX_ApSupplierCreditApplications_ApSupplierCreditNoteId", "ApSupplierCreditApplications", "ApSupplierCreditNoteId");
-    }
 
         migrationBuilder.Sql("""
             CREATE OR REPLACE FUNCTION fn_guard_ap_supplier_credit_note_company()
@@ -377,6 +376,7 @@ public sealed class AddApSupplierCreditLifecycle : Migration
             ON "ApSupplierCreditApplications"
             FOR EACH ROW EXECUTE FUNCTION fn_guard_ap_supplier_credit_application_company();
             """);
+    }
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
