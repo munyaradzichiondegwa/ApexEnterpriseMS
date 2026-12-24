@@ -525,7 +525,7 @@ namespace ApexERP.API.Controllers
                     var note = new DeliveryNote
                     {
                         CompanyId = CompanyId, SalesOrderId = order.Id,
-                        NoteNumber = $"DN-{order.OrderNo}-{DateTime.UtcNow:yyyyMMdd}-{Guid.NewGuid():N}"[..Math.Min(40, $"DN-{order.OrderNo}-{DateTime.UtcNow:yyyyMMdd}-{Guid.NewGuid():N}".Length)],
+                        NoteNumber = $"DN-{Guid.NewGuid():N}",
                         DispatchDate = req.DispatchDate.Date, WarehouseId = req.WarehouseId,
                         Carrier = string.IsNullOrWhiteSpace(req.Carrier) ? null : req.Carrier.Trim(),
                         VehicleReference = string.IsNullOrWhiteSpace(req.VehicleReference) ? null : req.VehicleReference.Trim(),
@@ -671,7 +671,8 @@ namespace ApexERP.API.Controllers
                         var reference = $"SO-FULFILL-{current.Id:N}-{group.Key:N}";
                         var alreadyIssued = await _db.InventoryMovements.Where(x =>
                             x.CompanyId == CompanyId && x.InventoryItemId == group.Key &&
-                            x.MovementType == MovementType.Sale && x.Reference == reference)
+                            x.MovementType == MovementType.Sale &&
+                            (x.SalesOrderId == current.Id || x.Reference == reference))
                             .SumAsync(x => (decimal?)(-x.Quantity), token) ?? 0m;
                         var remaining = group.Sum(x => x.Quantity) - alreadyIssued;
                         if (remaining < 0m)
@@ -723,7 +724,7 @@ namespace ApexERP.API.Controllers
                         $"SO-FULFILL-{current.Id:N}-{line.InventoryItemId:N}").Distinct().ToList();
                     var hasSaleIssue = await _db.InventoryMovements.AnyAsync(x =>
                         x.CompanyId == CompanyId && x.MovementType == MovementType.Sale &&
-                        references.Contains(x.Reference!), token);
+                        (x.SalesOrderId == current.Id || references.Contains(x.Reference!)), token);
                     if (hasSaleIssue)
                         throw new InvalidOperationException(
                             "A sales order with posted stock issues cannot be cancelled; process a controlled customer return instead.");
