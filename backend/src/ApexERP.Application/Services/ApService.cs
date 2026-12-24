@@ -891,19 +891,16 @@ namespace ApexERP.Application.Services
                      (note.ReversedAtUtc.HasValue && note.ReversedAtUtc.Value >= endExclusive));
                 if (!wasPostedAtDate || (note.ReversedAtUtc.HasValue && note.ReversedAtUtc.Value < endExclusive))
                     continue;
-                var appliedAtDate = creditApplicationRows.Where(x =>
-                    creditNotes.Any(n => n.Id == note.Id) &&
-                    x.ApplicationDate < endExclusive &&
-                    (!x.ReversedAtUtc.HasValue || x.ReversedAtUtc.Value >= endExclusive) &&
-                    (!x.NoteReversedAt.HasValue || x.NoteReversedAt.Value >= endExclusive) &&
-                    x.NoteStatus != ApSupplierCreditNoteStatus.Draft)
-                    .Where(x => x.ApInvoiceId != Guid.Empty)
-                    .Sum(x => x.AppliedAmount);
-                // Application rows are keyed to the target invoice, so scope them to this credit note directly.
+                // Applications are keyed to the credit note as well as the target invoice.
                 var noteApplications = await _db.ApSupplierCreditApplications.IgnoreQueryFilters()
                     .Where(x => x.CompanyId == companyId && x.ApSupplierCreditNoteId == note.Id)
                     .ToListAsync(ct);
-                appliedAtDate = noteApplications.Where(x => x.ApplicationDate < endExclusive &&
+                var activeAppliedNow = noteApplications.Where(x => !x.ReversedAtUtc.HasValue).Sum(x => x.AppliedAmount);
+                if (note.Status == ApSupplierCreditNoteStatus.Posted &&
+                    Math.Abs(note.CreditBalance - (note.SupplierCreditAmount - activeAppliedNow)) > 0.01m)
+                    throw new InvalidOperationException("Supplier credit note " + note.CreditNoteNo +
+                        " does not reconcile to its application history.");
+                var appliedAtDate = noteApplications.Where(x => x.ApplicationDate < endExclusive &&
                     (!x.ReversedAtUtc.HasValue || x.ReversedAtUtc.Value >= endExclusive)).Sum(x => x.AppliedAmount);
                 var unappliedAtDate = Math.Max(0m, note.SupplierCreditAmount - appliedAtDate);
                 if (unappliedAtDate <= 0m) continue;
