@@ -94,6 +94,19 @@ BEGIN
     IF OLD."Status" = 'Posted' THEN
         RAISE EXCEPTION 'Posted delivery notes are immutable.' USING ERRCODE = 'P0001';
     END IF;
+    IF TG_OP = 'UPDATE' AND NEW."Status" = 'Posted' AND OLD."Status" <> 'Posted' THEN
+        IF NOT EXISTS (SELECT 1 FROM "DeliveryNoteLines" l WHERE l."DeliveryNoteId" = NEW."Id") OR
+           EXISTS (
+               SELECT 1 FROM "DeliveryNoteLines" l
+               LEFT JOIN "InventoryMovements" m ON m."Id" = l."InventoryMovementId"
+               WHERE l."DeliveryNoteId" = NEW."Id"
+                 AND (m."Id" IS NULL OR m."DeliveryNoteId" <> NEW."Id"
+                      OR m."DeliveryNoteLineId" <> l."Id" OR m."SalesOrderId" <> NEW."SalesOrderId"
+                      OR m."Quantity" <> -l."Quantity" OR m."MovementType" <> 1)
+           ) THEN
+            RAISE EXCEPTION 'A delivery note cannot be posted without its exact inventory issue for every line.' USING ERRCODE = 'P0001';
+        END IF;
+    END IF;
     IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
     RETURN NEW;
 END;
@@ -104,13 +117,19 @@ FOR EACH ROW EXECUTE FUNCTION fn_guard_posted_delivery_note();
 
 CREATE OR REPLACE FUNCTION fn_guard_posted_delivery_note_line() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
-DECLARE note_id uuid; note_status text;
+DECLARE note_status text;
 BEGIN
-    IF TG_OP = 'DELETE' THEN note_id := OLD."DeliveryNoteId";
-    ELSE note_id := NEW."DeliveryNoteId"; END IF;
-    SELECT "Status" INTO note_status FROM "DeliveryNotes" WHERE "Id" = note_id;
-    IF note_status = 'Posted' THEN
-        RAISE EXCEPTION 'Lines on posted delivery notes are immutable.' USING ERRCODE = 'P0001';
+    IF TG_OP IN ('UPDATE', 'DELETE') THEN
+        SELECT "Status" INTO note_status FROM "DeliveryNotes" WHERE "Id" = OLD."DeliveryNoteId";
+        IF note_status = 'Posted' THEN
+            RAISE EXCEPTION 'Lines on posted delivery notes are immutable.' USING ERRCODE = 'P0001';
+        END IF;
+    END IF;
+    IF TG_OP IN ('INSERT', 'UPDATE') THEN
+        SELECT "Status" INTO note_status FROM "DeliveryNotes" WHERE "Id" = NEW."DeliveryNoteId";
+        IF note_status = 'Posted' THEN
+            RAISE EXCEPTION 'Lines on posted delivery notes are immutable.' USING ERRCODE = 'P0001';
+        END IF;
     END IF;
     IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
     RETURN NEW;
