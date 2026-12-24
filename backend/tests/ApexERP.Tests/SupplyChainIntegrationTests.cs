@@ -1707,7 +1707,9 @@ public sealed class SupplyChainIntegrationTests
             Assert.Equal(20m, (await ctx.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
             Assert.Equal(10m, (await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == creditNoteId)).CreditBalance);
             var ageingAfterApplicationReversal = await ap.GetAgeingAsync(companyId, new DateTime(2026, 12, 31));
-            Assert.Equal(20m, Assert.Single(ageingAfterApplicationReversal).Total);
+            // The reversed application restores the invoice balance and the unapplied
+            // supplier credit offsets it in historical supplier-level ageing.
+            Assert.Equal(10m, Assert.Single(ageingAfterApplicationReversal).Total);
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 ap.ReverseSupplierCreditNoteAsync(companyId, creditNoteId,
