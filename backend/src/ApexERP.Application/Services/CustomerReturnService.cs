@@ -303,6 +303,7 @@ public sealed class CustomerReturnService
             if (result.Status != "Inspected")
                 throw new InvalidOperationException("Only an inspected customer return can be posted to inventory.");
 
+            var inventoryReceiptDate = result.ReceivedAt ?? result.InspectedAt ?? DateTime.UtcNow;
             foreach (var line in result.Lines.OrderBy(x => x.Id))
             {
                 if (line.QuantityAccepted <= 0m || line.Disposition is not ("Restock" or "Quarantine" or "Rework"))
@@ -337,7 +338,7 @@ public sealed class CustomerReturnService
                     select (Guid?)journalLine.GlAccountId).SingleOrDefaultAsync(token)
                     ?? throw new InvalidOperationException("The original sale issue journal does not identify a single inventory asset credit account.");
                 var movement = await _inventory.ReceiveAsync(companyId, line.InventoryItemId, line.WarehouseId,
-                    line.QuantityAccepted, line.UnitCost, result.ReturnDate, MovementType.CustomerReturn,
+                    line.QuantityAccepted, line.UnitCost, inventoryReceiptDate, MovementType.CustomerReturn,
                     $"CR-{result.Id:N}-{line.Id:N}", sourceMovement.CostCentreId, token,
                     projectId: sourceMovement.ProjectId, fundCentreId: sourceMovement.FundCentreId, grantId: sourceMovement.GrantId,
                     lotNumber: trace?.LotNumber, serialNumber: trace?.SerialNumber, expiryDate: trace?.ExpiryDate,
