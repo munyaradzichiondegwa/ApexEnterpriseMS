@@ -810,6 +810,14 @@ namespace ApexERP.Application.Services
             var creditNotes = await _db.ApSupplierCreditNotes.IgnoreQueryFilters()
                 .Where(x => x.CompanyId == companyId && x.CreditNoteDate < endExclusive && x.JournalEntryId.HasValue)
                 .ToListAsync(ct);
+            var creditNoteIds = creditNotes.Select(x => x.Id).ToArray();
+            var allCreditNoteApplications = creditNoteIds.Length == 0
+                ? new List<ApSupplierCreditApplication>()
+                : await _db.ApSupplierCreditApplications.IgnoreQueryFilters()
+                    .Where(x => x.CompanyId == companyId && creditNoteIds.Contains(x.ApSupplierCreditNoteId))
+                    .ToListAsync(ct);
+            var creditApplicationsByNote = allCreditNoteApplications.GroupBy(x => x.ApSupplierCreditNoteId)
+                .ToDictionary(x => x.Key, x => x.ToList());
             var creditJournalIds = creditNotes.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
             var creditJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.CompanyId == companyId && creditJournalIds.Contains(x.Id) && x.EntryDate < endExclusive)
@@ -891,10 +899,7 @@ namespace ApexERP.Application.Services
                      (note.ReversedAtUtc.HasValue && note.ReversedAtUtc.Value >= endExclusive));
                 if (!wasPostedAtDate || (note.ReversedAtUtc.HasValue && note.ReversedAtUtc.Value < endExclusive))
                     continue;
-                // Applications are keyed to the credit note as well as the target invoice.
-                var noteApplications = await _db.ApSupplierCreditApplications.IgnoreQueryFilters()
-                    .Where(x => x.CompanyId == companyId && x.ApSupplierCreditNoteId == note.Id)
-                    .ToListAsync(ct);
+                var noteApplications = creditApplicationsByNote.GetValueOrDefault(note.Id) ?? new List<ApSupplierCreditApplication>();
                 var activeAppliedNow = noteApplications.Where(x => !x.ReversedAtUtc.HasValue).Sum(x => x.AppliedAmount);
                 if (note.Status == ApSupplierCreditNoteStatus.Posted &&
                     Math.Abs(note.CreditBalance - (note.SupplierCreditAmount - activeAppliedNow)) > 0.01m)
