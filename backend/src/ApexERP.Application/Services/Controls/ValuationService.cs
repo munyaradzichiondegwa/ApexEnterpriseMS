@@ -584,6 +584,10 @@ namespace ApexERP.Application.Services
                 var cn = await Db.ArCreditNotes.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId && x.ArInvoiceId == invoiceId, token)
                     ?? throw new InvalidOperationException("Credit note not found.");
                 if (cn.Status != "Draft") throw new InvalidOperationException("Only draft credit notes can be approved.");
+                if (cn.CustomerReturnId.HasValue && await Db.ArCreditNotes.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ArInvoiceId == invoiceId && x.CustomerReturnId == null &&
+                    x.Status != "Cancelled" && x.Status != "Rejected", token))
+                    throw new InvalidOperationException("An aggregate credit note exists for this invoice; reconcile it before approving a return-linked credit.");
                 await RequireApprovalAsync(companyId, approver, "ArCreditNote", cn.Amount, cn.PreparedBy, token);
                 cn.Status = "Approved"; cn.ApprovedBy = approver;
                 Audit.Record(companyId, approver, "CreditNote.Approved", "AR", nameof(ArCreditNote), cn.Id, null, new { cn.Amount });
@@ -605,6 +609,10 @@ namespace ApexERP.Application.Services
                 var cn = await Db.ArCreditNotes.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId && x.ArInvoiceId == invoiceId, token)
                     ?? throw new InvalidOperationException("Credit note not found.");
                 if (cn.Status != "Approved") throw new InvalidOperationException("Only approved credit notes can be posted.");
+                if (cn.CustomerReturnId.HasValue && await Db.ArCreditNotes.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ArInvoiceId == invoiceId && x.CustomerReturnId == null &&
+                    x.Status != "Cancelled" && x.Status != "Rejected", token))
+                    throw new InvalidOperationException("An aggregate credit note exists for this invoice; reconcile it before posting a return-linked credit.");
                 var inv = await Db.ArInvoices.FirstAsync(i => i.Id == cn.ArInvoiceId && i.CompanyId == companyId, token);
                 if (inv.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial))
                     throw new InvalidOperationException("Only an open posted invoice can be credited.");
