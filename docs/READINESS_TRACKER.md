@@ -55,7 +55,10 @@
 - **Manufacturing:** work centres/routings, capacity and production scheduling, WIP accounting, approved labour/overhead absorption, scrap/rework, quality inspection and production variance analysis.
 - **Supply Chain/procurement operations:** supplier performance and qualification evidence; sourcing/tender-to-PO linkage; full contract lifecycle and exception handling; GRN register/reversal; supplier returns; AP discrepancy resolution; complete three-way-match exception handling.
 - **Fixed Assets:** revaluation reversal where prior revaluation surplus is exhausted, component accounting, impairment integration, physical verification and full acquisition-to-disposal subledger reconciliation.
-- **Projects:** resource planning, milestone billing, project-cost journals, task dependencies, project closeout and complete grant/cost-centre integration.
+- **Projects:** resource planning, milestone billing, project-cost journals, task dependencies, 
+
+Project closeout also excludes a linked GL cost journal when a posted reversal references it, even if a legacy/inconsistent original journal row still carries `Posted` status. PostgreSQL regression coverage asserts the reversed source is omitted from actual cost and remains a closeout blocker until reconciled.
+project closeout and complete grant/cost-centre integration.
 - **CRM & Sales:** customer pipeline/lead progression, quotations, order fulfilment, delivery, returns and end-to-end conversion/financial acceptance.
 - **Payroll & HR extensions (core PR #127 scope is merged and verified):** policy-driven leave accrual, working-day/holiday calendars and leave-type balances; employee-level exception workbench and variance thresholds; off-cycle adjustments; controlled posted-payroll reversal/correction; certified current ZIMRA/NSSA filing layouts and direct authority transmission where supported. Existing schedules are management aids, not certified agency exports.
 - **AP/AR extensions (PR #129 accepted and merged):** extend beyond accepted multi-invoice settlement into any remaining payment-run tax-component evidence, complex discrepancy resolution and provider-specific outbound/inbound payment certification; do not bypass existing fail-closed payment-run rules.
@@ -2102,3 +2105,79 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Exact-head backend/PostgreSQL and policy-governance acceptance remain pending.
 
 - Policy-difference closure now acquires the same per-company advisory locks used by policy transitions, in deterministic company order, before re-reading group consistency. It rejects closure if the compared entity population changed while the case was being resolved.
+
+
+### Integrated operations module hardening — 21 December 2026
+- Project creation validates same-company cost-centre attribution and active grant linkage. Project task mutations are blocked after close/cancellation, and goods receipt revalidates the linked project's state and grant attribution.
+- Manufacturing planning validates linked project state, project schedule boundaries, active grant status and BOM effective date. Work-order release independently enforces the BOM effective date within its transaction.
+- Fixed-asset registration validates active, postable, correctly typed category ledger accounts. Disposal validates the proceeds and gain/loss accounts. Depreciation rejects unsupported methods and invalid carrying-value inputs, and excludes assets not yet acquired at the run date.
+- PostgreSQL regression coverage was added for closed-project task mutation, disposal account rejection, future-dated asset exclusion and BOM effective-date release rejection.
+- **Verification status: pending.** The prior workflow run was cancelled when later commits superseded its head. GitHub returned no workflow runs for the latest commit at the time of this update. No backend, PostgreSQL, frontend, migration, browser or production pass is claimed. Run the full required suite on the exact final commit before merge.
+
+- Project task dates are constrained to the approved project schedule; PO approval rechecks project and grant eligibility after order creation. PostgreSQL regression coverage has been added; outcomes remain unverified pending exact-head CI.
+
+- Goods receipt now revalidates exact project/PO grant identity and active grant status, including removal/change cases.
+
+- Project task timesheets now reserve budgeted hours and revalidate them at approval; fixed-asset event chronology and cost-centre posting, inventory movement chronology, and manufacturing schedule enforcement have been hardened. New PostgreSQL acceptance tests are pending exact-head CI.
+
+- Fixed-asset components are now registerable through the API/workspace, and parent disposal is blocked while active components remain. IAS 36 impairment posting now revalidates carrying amount and chronology, uses functional currency, reverses revaluation surplus through OCI first, and enforces independent preparation/approval/posting. PostgreSQL acceptance is pending exact-head CI.
+
+- Inventory reservations now take effect atomically at sales-order confirmation; confirmed/invoiced order quantities are deducted from available stock, with item-level transaction locks and PostgreSQL overcommitment acceptance.
+
+- Goods receipt revalidates current supplier approval/blacklist state and statutory evidence validity on the receipt date; PostgreSQL rollback acceptance added.
+
+- Depreciation journals now retain each asset's cost-centre attribution and revalidate cost-centre ownership before posting; PostgreSQL coverage added.
+
+- Posted impairment is included in fixed-asset event chronology; depreciation, revaluation and disposal reject backdating before impairment. PostgreSQL acceptance added.
+
+- Confirmed sales stock is protected from unrelated adjustment/production issues. Sales-order fulfilment now posts controlled item issues atomically, releases reservations and remains compatible with subsequent AR invoicing; CRM workspace exposes the fulfilment action and warehouse selection. PostgreSQL acceptance added.
+
+- Sales fulfilment now atomically issues reserved quantities, posts COGS, decrements inventory and releases reservations; fulfilled orders remain eligible for AR invoicing. CRM workspace includes warehouse selection and fulfilment action.
+
+### Manufacturing schedule and output closeout hardening — 21 December 2026
+- Work-order release and completion are now constrained to the approved schedule window. Schedule overruns require an explicit schedule revision before production can proceed.
+- Work-order completion now requires produced quantity to equal released quantity. Partial closeout is blocked because scrap, rework, rejected output and residual WIP are not yet represented as independently controlled production records; silently transferring all WIP to a smaller finished quantity would misstate the production cost roll-forward.
+- PostgreSQL acceptance was added for partial-output rollback and schedule-overrun rejection. Exact-head CI is pending; this is a control boundary, not completion of routing, finite capacity, inspection, scrap/rework or production variance functionality.
+
+### Inventory and project closeout control additions — 21 December 2026
+- Warehouse-balance diagnostics now report movement-ledger versus item-master quantities, per-location negative balances, FIFO layer quantities by location and in total, and sales reservation coverage. This improves exception discovery but does not represent a completed physical count, lot/serial register or expiry workflow.
+- Project task completion now fails closed while submitted timesheets remain unapproved. The PostgreSQL task dependency acceptance test exercises the pending-timesheet block and independent approval before closeout.
+- Manufacturing overhead WIP and absorption journal lines both carry the project grant dimension; exact-head acceptance remains pending.
+
+
+### Inventory, procurement, manufacturing, fixed assets and project delivery — 21 December 2026
+
+- **Inventory counts and traceability:** controlled warehouse count headers/lines, independent physical-count capture, atomic variance posting, lot/serial receipt identity and source-movement linkage are implemented with PostgreSQL acceptance. Expired tracked stock is now rejected for sales and production issues while supplier returns and controlled adjustments remain available for disposition; a PostgreSQL regression covers expired-lot production rejection. Remaining acceptance includes positive count variances against an already-known lot, FEFO selection policy, expiry alerts/quarantine and complete multi-warehouse/company reconciliation.
+- **Supplier returns and GRN reversals:** return headers/lines, exact source-GRN movement references, unreturned/unbilled quantity guards, AP invoice conflict checks, FIFO source-layer reversal, AVCO variance fail-closed behaviour, full-GRN reversal and PO net-receipt updates are implemented. PostgreSQL acceptance covers partial supplier return, full GRN reversal and transactional rollback. Broader acceptance still needs same-item multi-line PO cases, concurrent return posting, AP credit-note integration and tenant/permission denial.
+- **Manufacturing:** the current lifecycle still has BOM/work-order release, warehouse-routed material issue, labour/overhead absorption, finished-goods receipt and WIP reconciliation. It still lacks persisted routing/work-centre operations, finite capacity reservation/scheduling, operation-level execution, independent quality inspection, scrap/rework dispositions and standard-versus-actual variance accounting. Partial output remains blocked rather than miscosted. This is the principal unclosed engineering workstream.
+- **Fixed assets:** parent/component registration and protected disposal are implemented. Component cost allocation now proportionally transfers gross acquisition cost, accumulated depreciation and the asset-specific cumulative revaluation surplus to active child components, with separate equity-account validation, GL posting and subledger updates. A migration and PostgreSQL regression cover the OCI/equity transfer. Remaining acceptance includes impairment allocation/reconciliation across components, depreciation schedule continuity after transfer, disposal/revaluation history reconciliation and cross-company negative paths.
+- **Project delivery:** project resource plans, approval/completion, milestone billing through AR with project-tagged revenue, source-linked cost journals and segregated closeout are implemented. Closeout evidence now also blocks approved timesheets, project inventory movements and project-linked AP invoices that have not reached a corresponding posted project-cost journal. Resource-plan actuals now reconcile employee hours/cost to approved timesheets, inventory consumption to project-tagged stock issues, and vendor actuals to project-linked GRNs net of posted supplier returns. The added inventory/vendor source-evidence PostgreSQL regressions remain pending exact-head CI. Remaining acceptance includes partial milestone billing/credit notes, cost-journal reversal linkage and concurrency/tenant/permission coverage.
+- **Verification:** the current branch has been updated repeatedly and previous workflow runs were cancelled when superseded. The latest commit after the component-surplus migration/snapshot update requires a fresh exact-head backend/PostgreSQL, frontend/browser, migration drift/clean-install/rollback and RLS/hardening run. No merge or production deployment is claimed.
+
+
+### Follow-up acceptance additions — 23 December 2026
+
+- Added positive physical-count variance coverage for an already-existing tracked lot, including lot-level quantity and inventory-ledger/journal reconciliation.
+- Employee resource-plan actual hours and cost now reconcile to approved project timesheet evidence and the approved plan rate; unsupported actuals fail closed.
+- Fixed-asset component allocation acceptance now continues through the following monthly depreciation run for the parent and all allocated components.
+- These additions are pending exact-head backend/PostgreSQL and migration workflow results. They are not yet recorded as passed; merge remains blocked until all required checks complete successfully.
+
+- Project closeout actual-cost totals now sum only source records backed by a verified posted, unreversed GL journal. Orphaned or otherwise unreconciled `ProjectCostJournal` rows remain blockers but no longer inflate reported actual cost. Added a PostgreSQL regression asserting the blocked closeout excludes an orphaned journal amount. Exact-head CI is still required.
+
+
+Additional acceptance hardening (23 Dec 2026): project closeout excludes a cost journal when a posted GL reversal references it, including legacy rows whose original status remains `Posted`; a PostgreSQL regression verifies exclusion from actual cost and a reconciliation blocker. Fixed-asset component allocation posting now refreshes every allocation row after acquiring the parent-asset transaction lock. Its PostgreSQL acceptance test races eight independent posting contexts and requires exactly one successful batch post, protecting asset balances and GL from duplicate concurrent posting.
+
+
+Inventory traceability acceptance (23 Dec 2026): warehouse transfers now reconcile tracked source balances to the source movement ledger, move lot quantities deterministically while preserving expiry and lot identity, and relocate unique serial records rather than duplicating serials. A PostgreSQL regression verifies partial lot transfers across expiry dates and a serial transfer; mismatched or incomplete source traceability fails closed.
+
+Inventory FEFO gap closure (23 Dec 2026): expiry-tracked, non-serial issues can omit a lot identifier and consume unexpired trace balances in earliest-expiry order. Serial issues, supplier returns, explicit expiry write-offs and non-expiry lot-controlled issues retain exact-identity requirements. Added PostgreSQL acceptance to prove expired stock is not selected and physical FEFO selection does not replace FIFO cost-layer ordering. Pending exact-head CI; not yet marked passed.
+
+## AP three-way-match hardening — 2026-12-23
+
+Implementation added to PR #144; verification pending exact-head CI:
+- Persist matching discrepancies as Draft invoice review state; posting returns HTTP 409 and creates no journal.
+- Add nullable ApInvoiceLine.PurchaseOrderLineId, FK/index and migration; explicit PO-line attribution for duplicate-item PO lines, with safe legacy fallback only when unambiguous.
+- Compare invoice prices per PO line/per invoice line; quantities aggregate only within the same PO line.
+- Serialize matching, posting and override using transaction-scoped invoice/PO locks; reload state after lock acquisition and reject competing/stale approvals.
+- Re-evaluate the discrepancy at posting; invalidate overrides when the reviewed evidence changes.
+- Added PostgreSQL tests for averaging concealment, discrepancy persistence/no journal, competing reviewers and stale override invalidation. This is not closed until exact-head backend/PostgreSQL, migration and frontend CI pass.

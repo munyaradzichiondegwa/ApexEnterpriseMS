@@ -11,8 +11,10 @@ export default function ApPage() {
   const [payments, setPayments] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
   const [taxCodes, setTaxCodes] = useState<any[]>([]);
+  const [purchaseOrders, setPurchaseOrders] = useState<any[]>([]);
+  const [inventoryItems, setInventoryItems] = useState<any[]>([]);
   const [tab, setTab] = useState<"invoices" | "suppliers" | "payments" | "controls">("invoices");
-  const [invoiceForm,setInvoiceForm]=useState({supplierId:"",invoiceDate:new Date().toISOString().slice(0,10),currency:"USD",exchangeRate:1,supplierInvoiceNo:"",lines:[{description:"",quantity:1,unitCost:0,glAccountId:"",taxCodeId:""}]});
+  const [invoiceForm,setInvoiceForm]=useState({supplierId:"",purchaseOrderId:"",invoiceDate:new Date().toISOString().slice(0,10),currency:"USD",exchangeRate:1,supplierInvoiceNo:"",lines:[{description:"",quantity:1,unitCost:0,glAccountId:"",taxCodeId:"",inventoryItemId:"",purchaseOrderLineId:""}]});
   const [postAccounts,setPostAccounts]=useState({apControlAccountId:"",vatInputAccountId:"",whtPayableAccountId:""});
   const [paymentForm,setPaymentForm]=useState({supplierId:"",paymentDate:new Date().toISOString().slice(0,10),currency:"USD",allocations:{} as Record<string,number>,bankGlAccountId:"",apControlAccountId:"",bankReference:""});
   const [paymentComponents,setPaymentComponents]=useState<Record<string,any>>({});
@@ -26,6 +28,8 @@ export default function ApPage() {
     api.get("/ap/payments").then((r) => setPayments(r.data)).catch(() => {});
     api.get("/gl/accounts").then((r) => setAccounts(r.data.filter((x:any)=>x.isActive))).catch(() => {});
     api.get("/tax/codes").then((r) => setTaxCodes(r.data.filter((x:any)=>x.isActive))).catch(() => {});
+    api.get("/supply-chain/purchase-orders").then((r) => setPurchaseOrders(r.data || [])).catch(() => {});
+    api.get("/inventory/items").then((r) => setInventoryItems(r.data || [])).catch(() => {});
   }
   useEffect(load, []);
 
@@ -41,15 +45,19 @@ export default function ApPage() {
   async function createInvoice(e:React.FormEvent) {
     e.preventDefault();
     try {
+      if(invoiceForm.purchaseOrderId && invoiceForm.lines.some(line=>!line.purchaseOrderLineId)){
+        setError("Attribute every purchase-order invoice line to its exact PO line before saving.");return;
+      }
       await api.post("/ap/invoices",{
         supplierId:invoiceForm.supplierId,invoiceDate:invoiceForm.invoiceDate,currency:invoiceForm.currency,
         exchangeRate:invoiceForm.exchangeRate,
         lines:invoiceForm.lines.map(line=>({description:line.description,quantity:line.quantity,unitCost:line.unitCost,
-          taxCodeId:line.taxCodeId||null,glAccountId:line.glAccountId})),
+          taxCodeId:line.taxCodeId||null,glAccountId:line.glAccountId,inventoryItemId:line.inventoryItemId||null,
+          purchaseOrderLineId:line.purchaseOrderLineId||null})),
         fundCentreId:null,grantId:null,commitmentId:null,
-        supplierInvoiceNo:invoiceForm.supplierInvoiceNo||null,purchaseOrderId:null
+        supplierInvoiceNo:invoiceForm.supplierInvoiceNo||null,purchaseOrderId:invoiceForm.purchaseOrderId||null
       });
-      setError(null);setInvoiceForm({...invoiceForm,supplierInvoiceNo:"",lines:[{description:"",quantity:1,unitCost:0,glAccountId:"",taxCodeId:""}]});
+      setError(null);setInvoiceForm({...invoiceForm,supplierInvoiceNo:"",purchaseOrderId:"",lines:[{description:"",quantity:1,unitCost:0,glAccountId:"",taxCodeId:"",inventoryItemId:"",purchaseOrderLineId:""}]});
       load();
     } catch(err) {setError(extractErrorMessage(err));}
   }
@@ -102,6 +110,7 @@ export default function ApPage() {
 
   const paymentAllocationTotal=Object.values(paymentForm.allocations).reduce((sum,value)=>sum+Number(value||0),0);
   const openPaymentInvoices=invoices.filter(i=>i.supplierId===paymentForm.supplierId&&i.outstanding>0&&i.status!=="Draft"&&i.status!=="Cancelled"&&i.currency===paymentForm.currency);
+  const selectedPurchaseOrder = purchaseOrders.find(x=>x.id===invoiceForm.purchaseOrderId);
 
   return (
     <AppShell>
@@ -131,12 +140,14 @@ export default function ApPage() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div><label className="label">Supplier</label><select className="input" required value={invoiceForm.supplierId} onChange={e=>{const s=suppliers.find(x=>x.id===e.target.value);setInvoiceForm({...invoiceForm,supplierId:e.target.value,currency:s?.currency||"USD"})}}><option value="">Select supplier</option>{suppliers.filter(s=>s.isActive).map(s=><option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}</select></div>
                 <div><label className="label">Supplier invoice reference</label><input className="input" value={invoiceForm.supplierInvoiceNo} onChange={e=>setInvoiceForm({...invoiceForm,supplierInvoiceNo:e.target.value})}/></div>
+                <div><label className="label">Purchase order (optional)</label><select className="input" value={invoiceForm.purchaseOrderId} onChange={e=>{const po=purchaseOrders.find(x=>x.id===e.target.value);setInvoiceForm({...invoiceForm,purchaseOrderId:e.target.value,currency:po?.currency||invoiceForm.currency,lines:invoiceForm.lines.map(line=>({...line,inventoryItemId:"",purchaseOrderLineId:""}))})}}><option value="">Direct / non-PO invoice</option>{purchaseOrders.filter(po=>po.status!=="Draft"&&po.status!=="Cancelled").map(po=><option key={po.id} value={po.id}>{po.poNo} — {po.currency} — {po.status}</option>)}</select></div>
                 <div><label className="label">Invoice date</label><input className="input" type="date" required value={invoiceForm.invoiceDate} onChange={e=>setInvoiceForm({...invoiceForm,invoiceDate:e.target.value})}/></div>
                 <div><label className="label">Currency</label><input className="input" value={invoiceForm.currency} onChange={e=>setInvoiceForm({...invoiceForm,currency:e.target.value.toUpperCase()})}/></div>
                 <div><label className="label">Exchange rate to functional currency</label><input className="input" type="number" min="0.0000001" step="0.0000001" value={invoiceForm.exchangeRate} onChange={e=>setInvoiceForm({...invoiceForm,exchangeRate:Number(e.target.value)})}/></div>
-                <div className="md:col-span-2 space-y-3"><div className="flex items-center justify-between"><h3 className="font-medium">Invoice lines</h3><button type="button" className="btn-secondary text-xs" onClick={()=>setInvoiceForm({...invoiceForm,lines:[...invoiceForm.lines,{description:"",quantity:1,unitCost:0,glAccountId:"",taxCodeId:""}]})}>Add line</button></div>
+                <div className="md:col-span-2 space-y-3"><div className="flex items-center justify-between"><h3 className="font-medium">Invoice lines</h3><button type="button" className="btn-secondary text-xs" onClick={()=>setInvoiceForm({...invoiceForm,lines:[...invoiceForm.lines,{description:"",quantity:1,unitCost:0,glAccountId:"",taxCodeId:"",inventoryItemId:"",purchaseOrderLineId:""}]})}>Add line</button></div>
                   {invoiceForm.lines.map((line,index)=><div key={index} className="rounded-lg border p-3 grid grid-cols-1 md:grid-cols-2 gap-2"><div className="md:col-span-2 flex items-center justify-between"><span className="text-sm font-medium">Line {index+1}</span>{invoiceForm.lines.length>1&&<button type="button" className="text-xs text-red-600" onClick={()=>setInvoiceForm({...invoiceForm,lines:invoiceForm.lines.filter((_,i)=>i!==index)})}>Remove</button>}</div>
                     <div><label className="label">Description</label><input className="input" required value={line.description} onChange={e=>setInvoiceForm({...invoiceForm,lines:invoiceForm.lines.map((x,i)=>i===index?{...x,description:e.target.value}:x)})}/></div>
+                    {selectedPurchaseOrder&&<div className="md:col-span-2"><label className="label">Exact purchase-order line</label><select className="input" required value={line.purchaseOrderLineId} onChange={e=>{const poLine=(selectedPurchaseOrder.lines||[]).find((x:any)=>x.id===e.target.value);const item=inventoryItems.find((x:any)=>x.id===poLine?.inventoryItemId);setInvoiceForm({...invoiceForm,lines:invoiceForm.lines.map((x,i)=>i===index?{...x,purchaseOrderLineId:e.target.value,inventoryItemId:poLine?.inventoryItemId||"",description:x.description||(item?.sku||"Item")+" — "+(item?.name||"PO line"),quantity:Number(poLine?.quantityReceived||0),unitCost:Number(poLine?.unitCost||0)}:x)})}}><option value="">Select exact PO line</option>{(selectedPurchaseOrder.lines||[]).map((poLine:any)=><option key={poLine.id} value={poLine.id}>{inventoryItems.find((x:any)=>x.id===poLine.inventoryItemId)?.sku||poLine.inventoryItemId} · received {poLine.quantityReceived} · unit cost {poLine.unitCost}</option>)}</select></div>}
                     <div><label className="label">Expense GL account</label><select className="input" required value={line.glAccountId} onChange={e=>setInvoiceForm({...invoiceForm,lines:invoiceForm.lines.map((x,i)=>i===index?{...x,glAccountId:e.target.value}:x)})}><option value="">Select expense account</option>{accounts.filter(a=>a.type==="Expense").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
                     <div><label className="label">Quantity</label><input className="input" type="number" min="0.000001" step="0.000001" value={line.quantity} onChange={e=>setInvoiceForm({...invoiceForm,lines:invoiceForm.lines.map((x,i)=>i===index?{...x,quantity:Number(e.target.value)}:x)})}/></div>
                     <div><label className="label">Unit cost</label><input className="input" type="number" min="0" step="0.01" value={line.unitCost} onChange={e=>setInvoiceForm({...invoiceForm,lines:invoiceForm.lines.map((x,i)=>i===index?{...x,unitCost:Number(e.target.value)}:x)})}/></div>

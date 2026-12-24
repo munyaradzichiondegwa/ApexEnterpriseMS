@@ -1,7 +1,13 @@
+using System.Text.Json;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Http;
+using ApexERP.API.Controllers;
 using ApexERP.Application.Services;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace ApexERP.Tests;
@@ -111,4 +117,192 @@ public sealed class InventoryReconciliationIntegrationTests
         Assert.Equal("Unreconciled", result.Status);
         Assert.Contains("valuation exceptions", result.Explanation, StringComparison.OrdinalIgnoreCase);
     }
+
+    [PostgresFact]
+    public async Task Inventory_reconciliation_detects_warehouse_lot_balance_divergence_even_when_total_value_matches_GL()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var offsetAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var warehouseOneId = Guid.NewGuid();
+        var warehouseTwoId = Guid.NewGuid();
+        var movementOneId = Guid.NewGuid();
+        var movementTwoId = Guid.NewGuid();
+        var today = DateTime.UtcNow.Date;
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Inventory location reconciliation tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Inventory location reconciliation company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId,
+                Year = today.Year, PeriodNo = today.Month,
+                StartDate = new DateTime(today.Year, today.Month, 1),
+                EndDate = new DateTime(today.Year, today.Month, DateTime.DaysInMonth(today.Year, today.Month))
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = offsetAccountId, CompanyId = companyId, Code = "3000", Name = "Opening equity", Type = GlAccountType.Equity, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "5100", Name = "COGS", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.Warehouses.AddRange(
+                new Warehouse { Id = warehouseOneId, CompanyId = companyId, Code = "LOC-A", Name = "Location A", IsActive = true },
+                new Warehouse { Id = warehouseTwoId, CompanyId = companyId, Code = "LOC-B", Name = "Location B", IsActive = true });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "LOT-RECON-01",
+                Name = "Lot-controlled inventory", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId,
+                ValuationMethod = ValuationMethod.AVCO, QuantityOnHand = 5m, AverageCost = 2m,
+                RequiresLotTracking = true, RequiresExpiryTracking = true, IsActive = true
+            });
+            seed.InventoryMovements.AddRange(
+                new InventoryMovement { Id = movementOneId, CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseOneId, MovementDate = today, MovementType = MovementType.GRN, Quantity = 3m, UnitCost = 2m, Reference = "LOC-A-RECEIPT" },
+                new InventoryMovement { Id = movementTwoId, CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseTwoId, MovementDate = today, MovementType = MovementType.GRN, Quantity = 2m, UnitCost = 2m, Reference = "LOC-B-RECEIPT" });
+            seed.InventoryLotBalances.AddRange(
+                new InventoryLotBalance { CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseOneId, LotNumber = "LOT-A", ExpiryDate = today.AddDays(30), QuantityOnHand = 3m, UnitCost = 2m, SourceMovementId = movementOneId },
+                new InventoryLotBalance { CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseTwoId, LotNumber = "LOT-B", ExpiryDate = today.AddDays(30), QuantityOnHand = 1m, UnitCost = 2m, SourceMovementId = movementTwoId });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = Guid.NewGuid(), CompanyId = companyId, EntryNo = "INV-LOC-RECON",
+                EntryDate = today, PeriodId = periodId, Source = JournalSource.Manual,
+                Reference = "LOT-RECON-01", Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new() { Id = Guid.NewGuid(), GlAccountId = assetAccountId, Debit = 10m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 10m },
+                    new() { Id = Guid.NewGuid(), GlAccountId = offsetAccountId, Credit = 10m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 10m }
+                }
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var audit = new AuditService(ctx);
+        var settings = new SettingsService(ctx);
+        var governance = new GovernanceService(ctx, audit, settings);
+        var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+        var service = new ReconciliationService(ctx, gl, governance, settings, audit);
+
+        var result = await service.RunAsync(companyId, "Inventory", today, Guid.NewGuid());
+        Assert.Equal(10m, result.SubledgerTotal);
+        Assert.Equal(10m, result.GlTotal);
+        Assert.Equal(0m, result.Difference);
+        Assert.Equal("Unreconciled", result.Status);
+        Assert.Contains("warehouse/lot balance exceptions: 1", result.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+    [PostgresFact]
+    public async Task AVCO_issue_uses_the_selected_warehouses_moving_average_not_the_company_average()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var warehouseAId = Guid.NewGuid();
+        var warehouseBId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var adjustmentLossAccountId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "Warehouse AVCO test tenant"
+            });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Warehouse AVCO test company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount
+                {
+                    Id = assetAccountId, CompanyId = companyId, Code = "1300",
+                    Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD",
+                    IsActive = true, IsPostable = true
+                },
+                new GlAccount
+                {
+                    Id = adjustmentLossAccountId, CompanyId = companyId, Code = "5190",
+                    Name = "Inventory adjustment loss", Type = GlAccountType.Expense, Currency = "USD",
+                    IsActive = true, IsPostable = true
+                });
+            seed.Warehouses.AddRange(
+                new Warehouse { Id = warehouseAId, CompanyId = companyId, Code = "WH-A", Name = "Warehouse A", IsActive = true },
+                new Warehouse { Id = warehouseBId, CompanyId = companyId, Code = "WH-B", Name = "Warehouse B", IsActive = true });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "AVCO-WH-001", Name = "Warehouse AVCO stock",
+                AssetAccountId = assetAccountId, CogsAccountId = adjustmentLossAccountId,
+                ValuationMethod = ValuationMethod.AVCO, QuantityOnHand = 10m, AverageCost = 6.2m, IsActive = true
+            });
+            seed.InventoryMovements.AddRange(
+                new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseAId,
+                    MovementDate = new DateTime(2026, 12, 1), MovementType = MovementType.GRN,
+                    Quantity = 3m, UnitCost = 2m, Reference = "AVCO-WH-A-RECEIPT"
+                },
+                new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseBId,
+                    MovementDate = new DateTime(2026, 12, 1), MovementType = MovementType.GRN,
+                    Quantity = 7m, UnitCost = 8m, Reference = "AVCO-WH-B-RECEIPT"
+                });
+            seed.CompanySettings.Add(new CompanySetting
+            {
+                CompanyId = companyId, Key = "inventory.accounting.adjustmentLossAccountId",
+                Value = adjustmentLossAccountId.ToString()
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        var inventory = new InventoryService(ctx, gl);
+        var issue = await inventory.IssueAsync(companyId, itemId, warehouseAId, 1m,
+            new DateTime(2026, 12, 16), MovementType.Adjustment, "AVCO-WH-A-ISSUE");
+
+        Assert.Equal(2m, issue.UnitCost);
+        Assert.Equal(9m, (await ctx.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+
+        var controller = new InventoryController(ctx, inventory)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(
+                        new[] { new Claim("company_id", companyId.ToString()) }, "acceptance"))
+                }
+            }
+        };
+        var balancesResult = Assert.IsType<OkObjectResult>(
+            await controller.GetWarehouseBalances(itemId, CancellationToken.None));
+        using var balancesJson = JsonDocument.Parse(JsonSerializer.Serialize(
+            balancesResult.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        var warehouseValues = balancesJson.RootElement.GetProperty("warehouseBalances")
+            .EnumerateArray().ToDictionary(
+                row => row.GetProperty("id").GetGuid(),
+                row => row.GetProperty("inventoryValue").GetDecimal());
+        Assert.Equal(4m, warehouseValues[warehouseAId]);
+        Assert.Equal(56m, warehouseValues[warehouseBId]);
+
+        var journal = await ctx.JournalEntries.Include(x => x.Lines).SingleAsync();
+        Assert.Equal(2m, journal.Lines.Sum(x => x.Debit));
+        Assert.Equal(2m, journal.Lines.Sum(x => x.Credit));
+    }
+
 }

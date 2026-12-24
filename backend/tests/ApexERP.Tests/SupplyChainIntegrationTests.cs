@@ -47,7 +47,9 @@ public sealed class SupplyChainIntegrationTests
             });
             seed.Vendors.Add(new Vendor
             {
-                Id = vendorId, CompanyId = companyId, Code = "GRN-V1", Name = "GRN Test Vendor"
+                Id = vendorId, CompanyId = companyId, Code = "GRN-V1", Name = "GRN Test Vendor",
+                IsApproved = true, TaxClearanceValidTo = new DateTime(2027, 12, 31),
+                RegistrationValidTo = new DateTime(2027, 12, 31)
             });
             seed.GlAccounts.AddRange(
                 new GlAccount
@@ -217,8 +219,332 @@ public sealed class SupplyChainIntegrationTests
         Assert.Empty(await ctx.PurchaseOrders.ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task Supplier_return_posts_exact_GRN_FIFO_reversal_and_reduces_net_PO_receipt()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 10m);
+        GoodsReceipt receipt;
+        SupplierReturn supplierReturn;
+        var receiptDate = new DateTime(2026, 11, 28);
+
+        Guid quarantinedLotId;
+        var quarantineActor = Guid.NewGuid();
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var item = await ctx.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId);
+            item.RequiresLotTracking = true;
+            await ctx.SaveChangesAsync();
+            var service = CreateSupplyChainService(ctx);
+            receipt = await service.ReceiveGoodsAsync(companyId, po.Id, receiptDate, null,
+                new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 10m, 5m, "LOT-DAMAGED") });
+            Assert.NotNull(receipt.Lines.Single().InventoryMovementId);
+            var lot = await ctx.InventoryLotBalances.SingleAsync(x =>
+                x.CompanyId == companyId && x.InventoryItemId == seeded.ItemId && x.LotNumber == "LOT-DAMAGED");
+            quarantinedLotId = lot.Id;
+            var inventory = new InventoryService(ctx,
+                new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            await inventory.SetLotQuarantineAsync(companyId, lot.Id, true,
+                "Damaged packaging confirmed at receiving inspection", quarantineActor);
+            var abandonedPreparer = Guid.NewGuid();
+            var abandoned = await service.CreateSupplierReturnAsync(companyId, receipt.Id,
+                new DateTime(2026, 11, 29), "Initial return selection", new[]
+                {
+                    new SupplierReturnLineRequest(receipt.Lines.Single().Id, 2m)
+                }, abandonedPreparer);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CancelSupplierReturnAsync(companyId, abandoned.Id,
+                    "Withdraw initial draft", abandonedPreparer));
+            var cancelled = await service.CancelSupplierReturnAsync(companyId, abandoned.Id,
+                "Inspection scope changed; release reservation", Guid.NewGuid());
+            Assert.Equal("Cancelled", cancelled.Status);
+            Assert.NotNull(cancelled.CancelledAt);
+            Assert.Equal("Inspection scope changed; release reservation", cancelled.CancellationReason);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PostSupplierReturnAsync(companyId, abandoned.Id, Guid.NewGuid()));
+            // The cancelled 2-unit draft must no longer reserve any of the 10 received units.
+            var releasedQuantityProof = await service.CreateSupplierReturnAsync(companyId, receipt.Id,
+                new DateTime(2026, 11, 29), "Verify released return reservation", new[]
+                {
+                    new SupplierReturnLineRequest(receipt.Lines.Single().Id, 9m)
+                }, Guid.NewGuid());
+            await service.CancelSupplierReturnAsync(companyId, releasedQuantityProof.Id,
+                "Verification draft no longer required", Guid.NewGuid());
+
+            supplierReturn = await service.CreateSupplierReturnAsync(companyId, receipt.Id,
+                new DateTime(2026, 11, 29), "Damaged packaging", new[]
+                {
+                    new SupplierReturnLineRequest(receipt.Lines.Single().Id, 3m)
+                }, Guid.NewGuid());
+            Assert.Equal("Draft", supplierReturn.Status);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PostSupplierReturnAsync(companyId, supplierReturn.Id, supplierReturn.PreparedBy));
+            supplierReturn = await service.PostSupplierReturnAsync(companyId, supplierReturn.Id, Guid.NewGuid());
+            Assert.Equal("Posted", supplierReturn.Status);
+            var reconciliation = await service.GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
+            Assert.True(reconciliation.Reconciled, string.Join(" | ", reconciliation.Exceptions));
+            Assert.Equal(35m, reconciliation.GoodsReceivedAmount);
+            Assert.Equal(35m, reconciliation.InventoryReceiptJournalAmount);
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var persistedPo = await verify.PurchaseOrders.Include(x => x.Lines).SingleAsync(x => x.Id == po.Id);
+        Assert.Equal(7m, persistedPo.Lines.Single().QuantityReceived);
+        Assert.Equal(PurchaseOrderStatus.Partial, persistedPo.Status);
+        Assert.Equal(7m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
+        var returnLine = await verify.SupplierReturnLines.SingleAsync(x => x.SupplierReturnId == supplierReturn.Id);
+        var quarantinedLot = await verify.InventoryLotBalances.SingleAsync(x => x.Id == quarantinedLotId);
+        Assert.True(quarantinedLot.IsQuarantined);
+        Assert.Equal(7m, quarantinedLot.QuantityOnHand);
+        Assert.Equal(new[] { "Quarantined" }, (await verify.InventoryLotQuarantineEvents
+            .Where(x => x.CompanyId == companyId && x.InventoryLotBalanceId == quarantinedLotId)
+            .Select(x => x.Action).ToListAsync()).ToArray());
+        var movement = await verify.InventoryMovements.SingleAsync(x => x.Id == returnLine.InventoryMovementId);
+        Assert.Equal(MovementType.SupplierReturn, movement.MovementType);
+        Assert.Equal(-3m, movement.Quantity);
+        Assert.Equal(5m, movement.UnitCost);
+        var journal = await verify.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == returnLine.JournalEntryId);
+        Assert.Equal(JournalStatus.Posted, journal.Status);
+        Assert.Equal(15m, journal.Lines.Sum(x => x.Debit));
+        Assert.Equal(15m, journal.Lines.Sum(x => x.Credit));
+        Assert.Equal(2, await verify.InventoryMovements.CountAsync(x => x.CompanyId == companyId));
+    }
+
+
+    [PostgresFact]
+    public async Task AVCO_supplier_return_posts_GRNI_price_variance_and_reconciles_to_original_GRN_value()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId, ValuationMethod.AVCO);
+        var firstPo = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 10m);
+        GoodsReceipt firstReceipt;
+        SupplierReturn supplierReturn;
+
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var service = CreateSupplyChainService(ctx);
+            firstReceipt = await service.ReceiveGoodsAsync(companyId, firstPo.Id,
+                new DateTime(2026, 11, 28), null,
+                new[] { new GrnLineRequest(firstPo.Lines.Single().Id, seeded.ItemId, 10m, 5m) });
+
+            var secondPo = await service.CreatePurchaseOrderAsync(companyId, seeded.VendorId,
+                new DateTime(2026, 11, 27), null,
+                new[] { new PoLineRequest(seeded.ItemId, 10m, 7m) });
+            secondPo = await service.ApproveAsync(companyId, secondPo.Id, Guid.NewGuid());
+            await service.ReceiveGoodsAsync(companyId, secondPo.Id, new DateTime(2026, 11, 29), null,
+                new[] { new GrnLineRequest(secondPo.Lines.Single().Id, seeded.ItemId, 10m, 7m) });
+
+            var item = await ctx.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId);
+            Assert.Equal(20m, item.QuantityOnHand);
+            Assert.Equal(6m, item.AverageCost);
+
+            supplierReturn = await service.CreateSupplierReturnAsync(companyId, firstReceipt.Id,
+                new DateTime(2026, 11, 30), "Return at original receipt price", new[]
+                {
+                    new SupplierReturnLineRequest(firstReceipt.Lines.Single().Id, 3m)
+                }, Guid.NewGuid());
+            supplierReturn = await service.PostSupplierReturnAsync(companyId, supplierReturn.Id, Guid.NewGuid());
+
+            var reconciliation = await service.GetProcurementLifecycleReconciliationAsync(companyId, firstPo.Id);
+            Assert.True(reconciliation.Reconciled, string.Join(" | ", reconciliation.Exceptions));
+            Assert.Equal(35m, reconciliation.GoodsReceivedAmount);
+            Assert.Equal(35m, reconciliation.InventoryReceiptJournalAmount);
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var persistedItem = await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId);
+        Assert.Equal(17m, persistedItem.QuantityOnHand);
+        Assert.Equal(6m, persistedItem.AverageCost);
+        var returnLine = await verify.SupplierReturnLines.SingleAsync(x => x.SupplierReturnId == supplierReturn.Id);
+        Assert.True(returnLine.PriceVarianceJournalEntryId.HasValue);
+        var movement = await verify.InventoryMovements.SingleAsync(x => x.Id == returnLine.InventoryMovementId);
+        Assert.Equal(-3m, movement.Quantity);
+        Assert.Equal(6m, movement.UnitCost);
+        var varianceJournal = await verify.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == returnLine.PriceVarianceJournalEntryId.Value);
+        Assert.Equal(JournalStatus.Posted, varianceJournal.Status);
+        Assert.Equal(3m, varianceJournal.Lines.Sum(x => x.Debit));
+        Assert.Equal(3m, varianceJournal.Lines.Sum(x => x.Credit));
+        Assert.Contains(varianceJournal.Lines, x => x.Narrative.Contains("Unfavourable AVCO supplier-return"));
+    }
+
+    [PostgresFact]
+    public async Task Full_GRN_reversal_returns_all_unbilled_lines_and_reopens_the_PO_for_receipt()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 4m);
+        SupplierReturn supplierReturn;
+
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var service = CreateSupplyChainService(ctx);
+            var receipt = await service.ReceiveGoodsAsync(companyId, po.Id,
+                new DateTime(2026, 11, 28), null,
+                new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 4m, 5m) });
+            supplierReturn = await service.CreateSupplierReturnAsync(companyId, receipt.Id,
+                new DateTime(2026, 11, 29), "Full receipt reversal", null,
+                Guid.NewGuid(), isFullGrnReversal: true);
+            Assert.True(supplierReturn.IsFullGrnReversal);
+            Assert.Equal(4m, supplierReturn.Lines.Sum(x => x.Quantity));
+            supplierReturn = await service.PostSupplierReturnAsync(companyId, supplierReturn.Id, Guid.NewGuid());
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var persistedPo = await verify.PurchaseOrders.Include(x => x.Lines).SingleAsync(x => x.Id == po.Id);
+        Assert.Equal(0m, persistedPo.Lines.Single().QuantityReceived);
+        Assert.Equal(PurchaseOrderStatus.Approved, persistedPo.Status);
+        Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
+        Assert.Equal("Posted", (await verify.SupplierReturns.SingleAsync(x => x.Id == supplierReturn.Id)).Status);
+    }
+
+    [PostgresFact]
+    public async Task Supplier_return_reconciles_multiple_GRN_lines_for_the_same_inventory_item()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 10m);
+        Guid returnId;
+        Guid receiptId;
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var service = CreateSupplyChainService(ctx);
+            var receipt = await service.ReceiveGoodsAsync(companyId, po.Id,
+                new DateTime(2026, 11, 28), null,
+                new[]
+                {
+                    new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 4m, 5m),
+                    new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 6m, 5m)
+                });
+            var receiptLines = receipt.Lines.ToList();
+            Assert.Equal(2, receiptLines.Count);
+            Assert.All(receiptLines, x => Assert.NotNull(x.InventoryMovementId));
+            receiptId = receipt.Id;
+
+            var supplierReturn = await service.CreateSupplierReturnAsync(companyId, receipt.Id,
+                new DateTime(2026, 11, 29), "Return quantities from both receipt lines",
+                new[]
+                {
+                    new SupplierReturnLineRequest(receiptLines[0].Id, 2m),
+                    new SupplierReturnLineRequest(receiptLines[1].Id, 3m)
+                }, Guid.NewGuid());
+            Assert.Equal(2, supplierReturn.Lines.Count);
+            supplierReturn = await service.PostSupplierReturnAsync(
+                companyId, supplierReturn.Id, Guid.NewGuid());
+            Assert.Equal("Posted", supplierReturn.Status);
+            returnId = supplierReturn.Id;
+
+            var reconciliation = await service.GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
+            Assert.True(reconciliation.Reconciled, string.Join(" | ", reconciliation.Exceptions));
+            Assert.Equal(25m, reconciliation.GoodsReceivedAmount);
+            Assert.Equal(25m, reconciliation.InventoryReceiptJournalAmount);
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var returnedLines = await verify.SupplierReturnLines
+            .Where(x => x.SupplierReturnId == returnId).OrderBy(x => x.Quantity).ToListAsync();
+        Assert.Equal(new[] { 2m, 3m }, returnedLines.Select(x => x.Quantity).ToArray());
+        Assert.All(returnedLines, x =>
+        {
+            Assert.NotNull(x.InventoryMovementId);
+            Assert.NotNull(x.JournalEntryId);
+        });
+        var returnMovements = await verify.InventoryMovements.Where(x =>
+            x.CompanyId == companyId && x.MovementType == MovementType.SupplierReturn).ToListAsync();
+        Assert.Equal(2, returnMovements.Count);
+        Assert.Equal(-5m, returnMovements.Sum(x => x.Quantity));
+        Assert.Equal(5m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
+        Assert.Equal(5m, (await verify.PurchaseOrderLines.SingleAsync(x => x.Id == po.Lines.Single().Id)).QuantityReceived);
+        Assert.Equal(2, await verify.SupplierReturnLines.CountAsync(x =>
+            x.SupplierReturnId == returnId && x.InventoryMovementId.HasValue));
+        Assert.Equal(1, await verify.SupplierReturns.CountAsync(x =>
+            x.GoodsReceiptId == receiptId && x.Status == "Posted"));
+    }
+
+    [PostgresFact]
+    public async Task Concurrent_supplier_returns_cannot_overreturn_receipt_and_post_distinct_drafts_once()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 10m);
+        Guid receiptId;
+        Guid lineId;
+        Guid firstReturnId;
+        Guid secondReturnId;
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var service = CreateSupplyChainService(ctx);
+            var receipt = await service.ReceiveGoodsAsync(companyId, po.Id,
+                new DateTime(2026, 11, 28), null,
+                new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 10m, 5m) });
+            receiptId = receipt.Id;
+            lineId = receipt.Lines.Single().Id;
+            var first = await service.CreateSupplierReturnAsync(companyId, receiptId,
+                new DateTime(2026, 11, 29), "First concurrent return",
+                new[] { new SupplierReturnLineRequest(lineId, 6m) }, Guid.NewGuid());
+            var second = await service.CreateSupplierReturnAsync(companyId, receiptId,
+                new DateTime(2026, 11, 29), "Second concurrent return",
+                new[] { new SupplierReturnLineRequest(lineId, 4m) }, Guid.NewGuid());
+            firstReturnId = first.Id;
+            secondReturnId = second.Id;
+
+            var overReturn = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateSupplierReturnAsync(companyId, receiptId,
+                    new DateTime(2026, 11, 29), "Excess return",
+                    new[] { new SupplierReturnLineRequest(lineId, 1m) }, Guid.NewGuid()));
+            Assert.Contains("unreturned quantity", overReturn.Message);
+        }
+
+        async Task<(Guid Id, bool Success, string? Error)> PostAsync(Guid id)
+        {
+            await using var ctx = db.NewContext(companyId, tenantId: seeded.TenantId);
+            try
+            {
+                await CreateSupplyChainService(ctx).PostSupplierReturnAsync(companyId, id, Guid.NewGuid());
+                return (id, true, null);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return (id, false, ex.Message);
+            }
+        }
+
+        // Distinct drafts race on the same PO/GRN line. Both are valid in aggregate (6 + 4),
+        // and both must post exactly once without losing the serialized available-quantity check.
+        var outcomes = await Task.WhenAll(PostAsync(firstReturnId), PostAsync(secondReturnId));
+        Assert.All(outcomes, x => Assert.True(x.Success, x.Error));
+        await using (var duplicateContext = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateSupplyChainService(duplicateContext).PostSupplierReturnAsync(
+                    companyId, firstReturnId, Guid.NewGuid()));
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
+        Assert.Equal(0m, (await verify.PurchaseOrderLines.SingleAsync(x => x.Id == po.Lines.Single().Id)).QuantityReceived);
+        Assert.Equal(2, await verify.SupplierReturns.CountAsync(x => x.Status == "Posted"));
+        Assert.Equal(0, await verify.SupplierReturns.CountAsync(x => x.Status == "Draft"));
+        Assert.Equal(10m, await verify.SupplierReturnLines.Where(x =>
+            x.SupplierReturnId == firstReturnId || x.SupplierReturnId == secondReturnId)
+            .SumAsync(x => x.Quantity));
+        Assert.Equal(3, await verify.InventoryMovements.CountAsync(x => x.CompanyId == companyId));
+    }
+
     private static async Task<(Guid TenantId, Guid VendorId, Guid ItemId, Guid OtherItemId)> SeedCompanyAsync(
-        TestDb db, Guid companyId)
+        TestDb db, Guid companyId, ValuationMethod valuationMethod = ValuationMethod.FIFO)
     {
         var tenantId = Guid.NewGuid();
         var vendorId = Guid.NewGuid();
@@ -227,6 +553,7 @@ public sealed class SupplyChainIntegrationTests
         var assetAccountId = Guid.NewGuid();
         var cogsAccountId = Guid.NewGuid();
         var grniAccountId = Guid.NewGuid();
+        var ppvAccountId = Guid.NewGuid();
 
         await using var seed = db.NewContext(companyId, tenantId: tenantId);
         seed.CustomerOrganisations.Add(new CustomerOrganisation
@@ -244,6 +571,11 @@ public sealed class SupplyChainIntegrationTests
             Code = "V-GRN", Name = "GRN Supplier", IsApproved = true, Currency = "USD",
             TaxClearanceValidTo = new DateTime(2027, 12, 31), RegistrationValidTo = new DateTime(2027, 12, 31)
         });
+        seed.Suppliers.Add(new Supplier
+        {
+            Id = vendorId, CompanyId = companyId,
+            Code = "S-GRN", Name = "GRN Supplier", Currency = "USD", IsActive = true
+        });
         seed.GlAccounts.AddRange(
             new GlAccount
             {
@@ -259,18 +591,22 @@ public sealed class SupplyChainIntegrationTests
             {
                 Id = grniAccountId, CompanyId = companyId,
                 Code = "2190", Name = "Goods Received Not Invoiced", Type = GlAccountType.Liability, Currency = "USD"
+            },
+            new GlAccount
+            {
+                Id = ppvAccountId, CompanyId = companyId,
+                Code = "5105", Name = "Purchase price variance", Type = GlAccountType.Expense, Currency = "USD"
             });
-        seed.CompanySettings.Add(new CompanySetting
-        {
-            CompanyId = companyId, Key = "inventory.accounting.grniAccountId", Value = grniAccountId.ToString()
-        });
+        seed.CompanySettings.AddRange(
+            new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.grniAccountId", Value = grniAccountId.ToString() },
+            new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.purchasePriceVarianceAccountId", Value = ppvAccountId.ToString() });
         seed.InventoryItems.AddRange(
             new InventoryItem
             {
                 Id = itemId, CompanyId = companyId,
                 Sku = "GRN-001", Name = "Primary item", UnitOfMeasure = "EA",
                 AssetAccountId = assetAccountId, CogsAccountId = cogsAccountId,
-                ValuationMethod = ValuationMethod.FIFO, QuantityOnHand = 0m
+                ValuationMethod = valuationMethod, QuantityOnHand = 0m
             },
             new InventoryItem
             {
@@ -425,7 +761,9 @@ public sealed class SupplyChainIntegrationTests
             seed.Vendors.Add(new Vendor
             {
                 Id = vendorId, CompanyId = companyId, Code = "VEN-AP-01",
-                Name = "AP commitment vendor"
+                Name = "AP commitment vendor", IsApproved = true,
+                TaxClearanceValidTo = new DateTime(2027, 12, 31),
+                RegistrationValidTo = new DateTime(2027, 12, 31)
             });
             seed.GlAccounts.AddRange(
                 new GlAccount
@@ -520,7 +858,7 @@ public sealed class SupplyChainIntegrationTests
         var publicSector = new PublicSectorService(ctx, audit);
         var ap = new ApService(ctx, gl, publicSector: publicSector);
         var supplyChain = new SupplyChainService(ctx, new InventoryService(ctx, gl));
-        await supplyChain.ReceiveGoodsAsync(companyId, poId, new DateTime(2026, 3, 5), null,
+        var receivedGoods = await supplyChain.ReceiveGoodsAsync(companyId, poId, new DateTime(2026, 3, 5), null,
             new[] { new GrnLineRequest(poLineId, inventoryItemId, 1m, 100m) });
         var commitmentBeforeInvoice = await ctx.Commitments.SingleAsync(x => x.Id == commitmentId);
         Assert.Equal(0m, commitmentBeforeInvoice.RealisedAmount);
@@ -535,6 +873,7 @@ public sealed class SupplyChainIntegrationTests
         Assert.Equal(commitmentId, invoice.CommitmentId);
         Assert.Equal(projectId, invoice.ProjectId);
         Assert.Equal(poId, invoice.PurchaseOrderId);
+        Assert.Equal(poLineId, Assert.Single(invoice.Lines).PurchaseOrderLineId);
 
         await ap.PostInvoiceAsync(companyId, invoice.Id, apControlAccountId,
             vatInputAccountId, whtPayableAccountId);
@@ -642,6 +981,21 @@ public sealed class SupplyChainIntegrationTests
         Assert.Equal(25m, reversalEvent.OutstandingAmount);
         await Assert.ThrowsAsync<InvalidOperationException>(() => ap.ReverseInvoiceAsync(companyId,
             finalInvoice.Id, new DateTime(2026, 3, 12), "Duplicate reversal attempt.", managerId));
+
+        // The cancelled invoice's quantity is released from the PO-line match. The remaining
+        // unbilled receipt quantity can now be returned, and the procurement bridge reconciles
+        // to the still-posted invoice plus the exact source GRN return.
+        var releasedQuantityReturn = await supplyChain.CreateSupplierReturnAsync(companyId,
+            receivedGoods.Id, new DateTime(2026, 3, 13), "Return the quantity released by AP invoice reversal",
+            new[] { new SupplierReturnLineRequest(receivedGoods.Lines.Single().Id, 0.25m) }, managerId);
+        var postedReleasedReturn = await supplyChain.PostSupplierReturnAsync(companyId,
+            releasedQuantityReturn.Id, Guid.NewGuid());
+        Assert.Equal("Posted", postedReleasedReturn.Status);
+        var afterReturn = await supplyChain.GetProcurementLifecycleReconciliationAsync(companyId, poId);
+        Assert.True(afterReturn.Reconciled, string.Join("; ", afterReturn.Exceptions));
+        Assert.Equal(75m, afterReturn.GoodsReceivedAmount);
+        Assert.Equal(75m, afterReturn.InventoryReceiptJournalAmount);
+        Assert.Equal(75m, afterReturn.PostedApInvoiceBaseAmount);
 
         // Existing supplier-payment allocations block reversal without changing the posted invoice.
         var paymentId = Guid.NewGuid();
@@ -768,6 +1122,81 @@ public sealed class SupplyChainIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Goods_receipt_rejects_a_supplier_blacklisted_after_purchase_order_approval()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 10m);
+        Guid poLineId;
+        await using (var read = db.NewContext(companyId, tenantId: seeded.TenantId))
+            poLineId = await read.PurchaseOrderLines.Where(x => x.PurchaseOrderId == po.Id)
+                .Select(x => x.Id).SingleAsync();
+
+        await using (var update = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var vendor = await update.Vendors.SingleAsync(x => x.Id == seeded.VendorId);
+            vendor.IsBlacklisted = true;
+            vendor.BlacklistedReason = "New adverse supplier finding";
+            await update.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateSupplyChainService(ctx).ReceiveGoodsAsync(companyId, po.Id,
+                    new DateTime(2026, 11, 28), null,
+                    new[] { new GrnLineRequest(poLineId, seeded.ItemId, 2m, 5m) }));
+            Assert.Contains("blacklisted", error.Message);
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
+        Assert.Equal(PurchaseOrderStatus.Approved, (await verify.PurchaseOrders.SingleAsync(x => x.Id == po.Id)).Status);
+        Assert.Empty(await verify.GoodsReceipts.ToListAsync());
+        Assert.Empty(await verify.InventoryMovements.ToListAsync());
+        Assert.Empty(await verify.JournalEntries.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Goods_receipt_rejects_supplier_clearance_expired_before_receipt_date()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 10m);
+        Guid poLineId;
+        await using (var read = db.NewContext(companyId, tenantId: seeded.TenantId))
+            poLineId = await read.PurchaseOrderLines.Where(x => x.PurchaseOrderId == po.Id)
+                .Select(x => x.Id).SingleAsync();
+
+        await using (var update = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var vendor = await update.Vendors.SingleAsync(x => x.Id == seeded.VendorId);
+            vendor.TaxClearanceValidTo = new DateTime(2026, 11, 27);
+            await update.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateSupplyChainService(ctx).ReceiveGoodsAsync(companyId, po.Id,
+                    new DateTime(2026, 11, 28), null,
+                    new[] { new GrnLineRequest(poLineId, seeded.ItemId, 2m, 5m) }));
+            Assert.Contains("valid on the goods-receipt date", error.Message);
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
+        Assert.Equal(PurchaseOrderStatus.Approved, (await verify.PurchaseOrders.SingleAsync(x => x.Id == po.Id)).Status);
+        Assert.Empty(await verify.GoodsReceipts.ToListAsync());
+        Assert.Empty(await verify.InventoryMovements.ToListAsync());
+        Assert.Empty(await verify.JournalEntries.ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task Goods_receipt_rejects_a_warehouse_outside_the_company()
     {
         await using var db = await TestDb.CreateAsync();
@@ -787,5 +1216,575 @@ public sealed class SupplyChainIntegrationTests
         Assert.Empty(await ctx.GoodsReceipts.ToListAsync());
         Assert.Empty(await ctx.InventoryMovements.ToListAsync());
     }
+
+
+    [PostgresFact]
+    public async Task Supplier_return_invoice_matching_uses_exact_PO_line_when_same_item_is_repeated()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        Guid poId;
+        Guid firstPoLineId;
+        Guid secondPoLineId;
+        Guid secondReceiptLineId;
+        Guid returnId;
+
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var service = CreateSupplyChainService(ctx);
+            var po = await service.CreatePurchaseOrderAsync(companyId, seeded.VendorId,
+                new DateTime(2026, 11, 27), null,
+                new[]
+                {
+                    new PoLineRequest(seeded.ItemId, 4m, 5m),
+                    new PoLineRequest(seeded.ItemId, 4m, 8m)
+                });
+            po = await service.ApproveAsync(companyId, po.Id, Guid.NewGuid());
+            poId = po.Id;
+            firstPoLineId = po.Lines.OrderBy(x => x.UnitCost).First().Id;
+            secondPoLineId = po.Lines.OrderBy(x => x.UnitCost).Last().Id;
+            var receipt = await service.ReceiveGoodsAsync(companyId, po.Id,
+                new DateTime(2026, 11, 28), null,
+                new[]
+                {
+                    new GrnLineRequest(firstPoLineId, seeded.ItemId, 4m, 5m),
+                    new GrnLineRequest(secondPoLineId, seeded.ItemId, 4m, 8m)
+                });
+            secondReceiptLineId = receipt.Lines.Single(x => x.PurchaseOrderLineId == secondPoLineId).Id;
+
+            var item = await ctx.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId);
+            var invoice = new ApInvoice
+            {
+                CompanyId = companyId, SupplierId = seeded.VendorId,
+                InvoiceNo = "AP-REPEATED-ITEM-001", InvoiceDate = new DateTime(2026, 11, 29),
+                DueDate = new DateTime(2026, 12, 29), Currency = "USD", ExchangeRate = 1m,
+                Subtotal = 20m, Total = 20m, Outstanding = 20m,
+                Status = InvoiceStatus.Posted, PurchaseOrderId = po.Id, MatchStatus = "Matched"
+            };
+            invoice.Lines.Add(new ApInvoiceLine
+            {
+                ApInvoiceId = invoice.Id, InventoryItemId = seeded.ItemId,
+                PurchaseOrderLineId = firstPoLineId, Description = "First priced line",
+                Quantity = 4m, UnitCost = 5m, LineSubtotal = 20m, LineTotal = 20m,
+                GlAccountId = item.CogsAccountId
+            });
+            ctx.ApInvoices.Add(invoice);
+            await ctx.SaveChangesAsync();
+
+            var supplierReturn = await service.CreateSupplierReturnAsync(companyId, receipt.Id,
+                new DateTime(2026, 11, 30), "Return second same-item PO line", new[]
+                {
+                    new SupplierReturnLineRequest(secondReceiptLineId, 4m)
+                }, Guid.NewGuid());
+            Assert.Equal(4m, supplierReturn.Lines.Single().Quantity);
+            Assert.Equal("Draft", supplierReturn.Status);
+            returnId = supplierReturn.Id;
+        }
+
+        async Task<(bool Success, string? Error)> TryPostSupplierReturnAsync(Guid postingUser)
+        {
+            await using var postingContext = db.NewContext(companyId, tenantId: seeded.TenantId);
+            var postingService = CreateSupplyChainService(postingContext);
+            try
+            {
+                var posted = await postingService.PostSupplierReturnAsync(companyId, returnId, postingUser);
+                return (posted.Status == "Posted", null);
+            }
+            catch (InvalidOperationException ex) { return (false, ex.Message); }
+        }
+        var concurrentPosts = await Task.WhenAll(
+            TryPostSupplierReturnAsync(Guid.NewGuid()),
+            TryPostSupplierReturnAsync(Guid.NewGuid()));
+        Assert.Single(concurrentPosts.Where(x => x.Success));
+        Assert.Single(concurrentPosts.Where(x => !x.Success));
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var lines = await verify.PurchaseOrderLines.Where(x => x.PurchaseOrderId == poId)
+            .OrderBy(x => x.UnitCost).ToListAsync();
+        Assert.Equal(4m, lines.Single(x => x.Id == firstPoLineId).QuantityReceived);
+        Assert.Equal(0m, lines.Single(x => x.Id == secondPoLineId).QuantityReceived);
+        Assert.Equal("Posted", (await verify.SupplierReturns.SingleAsync(x => x.Id == returnId)).Status);
+        Assert.Equal(-4m, await verify.InventoryMovements.Where(x =>
+            x.CompanyId == companyId && x.MovementType == MovementType.SupplierReturn)
+            .SumAsync(x => x.Quantity));
+    }
+
+    [PostgresFact]
+    public async Task Full_GRN_reversal_after_AP_invoice_reversal_clears_inventory_GRNI_and_supplier_liability()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 2m);
+        var receiptId = Guid.Empty;
+        var invoiceId = Guid.Empty;
+        var returnId = Guid.Empty;
+        var grniAccountId = Guid.Empty;
+        var apControlAccountId = Guid.NewGuid();
+        var vatInputAccountId = Guid.NewGuid();
+        var whtPayableAccountId = Guid.NewGuid();
+
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var supply = CreateSupplyChainService(ctx);
+            var receipt = await supply.ReceiveGoodsAsync(companyId, po.Id,
+                new DateTime(2026, 11, 28), null,
+                new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 2m, 5m) });
+            receiptId = receipt.Id;
+
+            ctx.GlAccounts.AddRange(
+                new GlAccount { Id = apControlAccountId, CompanyId = companyId, Code = "2100", Name = "Accounts payable control", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = vatInputAccountId, CompanyId = companyId, Code = "1410", Name = "VAT input", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = whtPayableAccountId, CompanyId = companyId, Code = "2150", Name = "Withholding tax payable", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
+            await ctx.SaveChangesAsync();
+
+            var grniSetting = await ctx.CompanySettings.SingleAsync(x =>
+                x.CompanyId == companyId && x.Key == "inventory.accounting.grniAccountId");
+            grniAccountId = Guid.Parse(grniSetting.Value);
+            var audit = new AuditService(ctx);
+            var settings = new SettingsService(ctx);
+            var governance = new GovernanceService(ctx, audit, settings);
+            var match = new ApMatchService(ctx, settings, audit, governance);
+            var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+            var ap = new ApService(ctx, gl, match);
+            var item = await ctx.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId);
+            var invoice = await ap.CreateInvoiceAsync(companyId, seeded.VendorId,
+                new DateTime(2026, 11, 29), "USD", 1m,
+                new[] { new ApInvoiceLineRequest("Received inventory", 2m, 5m, null,
+                    item.CogsAccountId, seeded.ItemId, PurchaseOrderLineId: po.Lines.Single().Id) },
+                purchaseOrderId: po.Id);
+            var postedInvoice = await ap.PostInvoiceAsync(companyId, invoice.Id,
+                apControlAccountId, vatInputAccountId, whtPayableAccountId);
+            Assert.Equal(InvoiceStatus.Posted, postedInvoice.Status);
+            invoiceId = postedInvoice.Id;
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                supply.CreateSupplierReturnAsync(companyId, receiptId,
+                    new DateTime(2026, 11, 30), "Attempt full return before AP reversal",
+                    null, Guid.NewGuid(), isFullGrnReversal: true));
+
+            var reversedInvoice = await ap.ReverseInvoiceAsync(companyId, invoiceId,
+                new DateTime(2026, 12, 1), "Supplier returned the complete receipt", Guid.NewGuid());
+            Assert.Equal(InvoiceStatus.Cancelled, reversedInvoice.Status);
+            Assert.NotNull(reversedInvoice.ReversalJournalEntryId);
+
+            var supplierReturn = await supply.CreateSupplierReturnAsync(companyId, receiptId,
+                new DateTime(2026, 12, 2), "Full GRN reversal after AP invoice reversal",
+                null, Guid.NewGuid(), isFullGrnReversal: true);
+            var postedReturn = await supply.PostSupplierReturnAsync(companyId, supplierReturn.Id, Guid.NewGuid());
+            returnId = postedReturn.Id;
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var persistedInvoice = await verify.ApInvoices.SingleAsync(x => x.Id == invoiceId);
+        Assert.Equal(InvoiceStatus.Cancelled, persistedInvoice.Status);
+        Assert.NotNull(persistedInvoice.ReversalJournalEntryId);
+        Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
+        Assert.Equal(0m, (await verify.PurchaseOrderLines.SingleAsync(x => x.Id == po.Lines.Single().Id)).QuantityReceived);
+        Assert.Equal("Posted", (await verify.SupplierReturns.SingleAsync(x => x.Id == returnId)).Status);
+
+        var grniBalance = await verify.JournalEntries
+            .Where(x => x.CompanyId == companyId &&
+                (x.Status == JournalStatus.Posted || x.Status == JournalStatus.Reversed))
+            .SelectMany(x => x.Lines).Where(x => x.GlAccountId == grniAccountId)
+            .SumAsync(x => x.BaseDebit - x.BaseCredit);
+        var apBalance = await verify.JournalEntries
+            .Where(x => x.CompanyId == companyId &&
+                (x.Status == JournalStatus.Posted || x.Status == JournalStatus.Reversed))
+            .SelectMany(x => x.Lines).Where(x => x.GlAccountId == apControlAccountId)
+            .SumAsync(x => x.BaseDebit - x.BaseCredit);
+        Assert.Equal(0m, grniBalance);
+        Assert.Equal(0m, apBalance);
+    }
+
+
+    [PostgresFact]
+    public async Task Invoiced_supplier_return_requires_and_preserves_exact_AP_invoice_line_attribution()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 10m);
+        Guid receiptId;
+        Guid receiptLineId;
+        Guid invoiceLineId;
+        var supplierId = Guid.NewGuid();
+        var preparer = Guid.NewGuid();
+
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var receipt = await CreateSupplyChainService(ctx).ReceiveGoodsAsync(companyId, po.Id,
+                new DateTime(2026, 12, 1), null,
+                new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 10m, 5m) });
+            receiptId = receipt.Id;
+            receiptLineId = receipt.Lines.Single().Id;
+
+            var invoice = new ApInvoice
+            {
+                CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-SR-LINK-001",
+                InvoiceDate = new DateTime(2026, 12, 2), DueDate = new DateTime(2027, 1, 1),
+                Currency = "USD", ExchangeRate = 1m, Subtotal = 50m, VatAmount = 0m,
+                WhtAmount = 0m, Total = 50m, Outstanding = 50m, Status = InvoiceStatus.Posted,
+                PurchaseOrderId = po.Id,
+                Lines = new List<ApInvoiceLine>
+                {
+                    new()
+                    {
+                        Description = "Exact PO receipt invoice line", InventoryItemId = seeded.ItemId,
+                        PurchaseOrderLineId = po.Lines.Single().Id, Quantity = 10m, UnitCost = 5m,
+                        LineSubtotal = 50m, LineVat = 0m, LineTotal = 50m,
+                        GlAccountId = (await ctx.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).AssetAccountId
+                    }
+                }
+            };
+            ctx.Suppliers.Add(new Supplier
+            {
+                Id = supplierId, CompanyId = companyId, Code = "SUP-SR-LINK",
+                Name = "Supplier return attribution test", Currency = "USD"
+            });
+            ctx.ApInvoices.Add(invoice);
+            await ctx.SaveChangesAsync();
+            invoiceLineId = invoice.Lines.Single().Id;
+
+            var missingAttribution = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateSupplyChainService(ctx).CreateSupplierReturnAsync(companyId, receiptId,
+                    new DateTime(2026, 12, 3), "Invoiced goods without source line",
+                    new[] { new SupplierReturnLineRequest(receiptLineId, 2m) }, preparer));
+            Assert.Contains("exact posted AP invoice line", missingAttribution.Message);
+
+            var draft = await CreateSupplyChainService(ctx).CreateSupplierReturnAsync(companyId, receiptId,
+                new DateTime(2026, 12, 3), "Return two invoiced units",
+                new[] { new SupplierReturnLineRequest(receiptLineId, 2m, invoiceLineId) }, preparer);
+            Assert.Equal(invoiceLineId, draft.Lines.Single().ApInvoiceLineId);
+            var posted = await CreateSupplyChainService(ctx).PostSupplierReturnAsync(companyId, draft.Id, Guid.NewGuid());
+            Assert.Equal("Posted", posted.Status);
+
+            // A settled or partly settled invoice remains a valid posted source for a supplier return.
+            // Procurement reconciliation must not mistake payment status for an invoice reversal.
+            invoice.Status = InvoiceStatus.Paid;
+            await ctx.SaveChangesAsync();
+            var paidSourceReconciliation = await CreateSupplyChainService(ctx)
+                .GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
+            Assert.DoesNotContain(paidSourceReconciliation.Exceptions,
+                x => x.Contains("invalid or non-posted AP invoice-line source link"));
+
+            invoice.Status = InvoiceStatus.Partial;
+            await ctx.SaveChangesAsync();
+            var partialSourceReconciliation = await CreateSupplyChainService(ctx)
+                .GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
+            Assert.DoesNotContain(partialSourceReconciliation.Exceptions,
+                x => x.Contains("invalid or non-posted AP invoice-line source link"));
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var persistedLine = await verify.SupplierReturnLines.SingleAsync(x => x.ApInvoiceLineId == invoiceLineId);
+        Assert.Equal(2m, persistedLine.Quantity);
+        Assert.Equal(8m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
+    }
+
+
+    [PostgresFact]
+    public async Task Supplier_return_creates_tax_source_linked_credit_applies_reverses_and_reissues_with_historical_ageing()
+    {
+        static DateTime UtcDate(int day) => new(2026, 12, day, 0, 0, 0, DateTimeKind.Utc);
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 10m);
+        var supplierId = seeded.VendorId;
+        var invoiceNo = "AP-CREDIT-SOURCE-001";
+        var targetInvoiceNo = "AP-CREDIT-TARGET-001";
+        var invoiceDate = UtcDate(2);
+        var returnDate = UtcDate(3);
+        var creditDate = UtcDate(4);
+        var apControlId = Guid.NewGuid();
+        var vatInputId = Guid.NewGuid();
+        var whtPayableId = Guid.NewGuid();
+        var expenseId = Guid.NewGuid();
+        var bankAccountId = Guid.NewGuid();
+        var bankSubledgerId = Guid.NewGuid();
+        var taxCodeId = Guid.NewGuid();
+        var vatMappingId = Guid.NewGuid();
+        var whtMappingId = Guid.NewGuid();
+        Guid sourceInvoiceId;
+        Guid sourceInvoiceLineId;
+        Guid targetInvoiceId;
+        Guid returnId;
+        Guid creditNoteId;
+
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            ctx.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = UtcDate(1), EndDate = UtcDate(31),
+                Status = PeriodStatus.Open
+            });
+            var supplier = await ctx.Suppliers.SingleAsync(x => x.Id == supplierId);
+            supplier.WhtApplicable = true;
+            supplier.WhtRate = 0.10m;
+            ctx.GlAccounts.AddRange(
+                new GlAccount { Id = apControlId, CompanyId = companyId, Code = "2100", Name = "AP control", Type = GlAccountType.Liability, Currency = "USD" },
+                new GlAccount { Id = vatInputId, CompanyId = companyId, Code = "1415", Name = "VAT input", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = whtPayableId, CompanyId = companyId, Code = "2215", Name = "WHT payable", Type = GlAccountType.Liability, Currency = "USD" },
+                new GlAccount { Id = expenseId, CompanyId = companyId, Code = "5200", Name = "Operating expense", Type = GlAccountType.Expense, Currency = "USD" },
+                new GlAccount { Id = bankAccountId, CompanyId = companyId, Code = "1010", Name = "Operating bank", Type = GlAccountType.Asset, Currency = "USD" });
+            ctx.BankAccounts.Add(new BankAccount
+            {
+                Id = bankSubledgerId, CompanyId = companyId, Name = "Operating bank",
+                AccountNo = "CREDIT-TEST-001", BankName = "Test bank", Currency = "USD",
+                GlAccountId = bankAccountId
+            });
+            ctx.TaxCodes.Add(new TaxCode
+            {
+                Id = taxCodeId, CompanyId = companyId, Code = "VAT-10-CREDIT",
+                Name = "VAT 10 percent", Rate = 0.10m, Type = TaxType.VAT,
+                EffectiveFrom = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), IsActive = true
+            });
+            ctx.TaxAccountMappings.AddRange(
+                new TaxAccountMapping
+                {
+                    Id = vatMappingId, CompanyId = companyId, TaxType = TaxType.VAT,
+                    Purpose = "AP-VAT-INPUT", TaxCodeId = taxCodeId, GlAccountId = vatInputId,
+                    VersionNumber = 1, EffectiveFrom = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                    Status = TaxConfigurationStatus.Approved, SubmittedBy = Guid.NewGuid(),
+                    SubmittedAt = invoiceDate.AddDays(-1), ApprovedBy = Guid.NewGuid(), ApprovedAt = invoiceDate.AddDays(-1)
+                },
+                new TaxAccountMapping
+                {
+                    Id = whtMappingId, CompanyId = companyId, TaxType = TaxType.WHT,
+                    Purpose = "AP-WHT-PAYABLE", TaxCodeId = null, GlAccountId = whtPayableId,
+                    VersionNumber = 1, EffectiveFrom = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                    Status = TaxConfigurationStatus.Approved, SubmittedBy = Guid.NewGuid(),
+                    SubmittedAt = invoiceDate.AddDays(-1), ApprovedBy = Guid.NewGuid(), ApprovedAt = invoiceDate.AddDays(-1)
+                });
+            await ctx.SaveChangesAsync();
+
+            var audit = new AuditService(ctx);
+            var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+            var ap = new ApService(ctx, gl);
+            var supply = CreateSupplyChainService(ctx);
+            var receipt = await supply.ReceiveGoodsAsync(companyId, po.Id, invoiceDate, null,
+                new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 10m, 5m) });
+
+            var grniAccountText = (await ctx.CompanySettings.SingleAsync(x =>
+                x.CompanyId == companyId && x.Key == "inventory.accounting.grniAccountId")).Value;
+            var grniAccountId = Guid.Parse(grniAccountText);
+            var sourceJournal = await gl.PostAsync(companyId, invoiceDate, JournalSource.AP,
+                "AP source invoice", invoiceNo,
+                new[]
+                {
+                    new GlLineRequest(grniAccountId,
+                        50m, 0m, "USD", 1m, null, "GRNI clearing for purchase-order line " + po.Lines.Single().Id.ToString("N")),
+                    new GlLineRequest(vatInputId, 5m, 0m, "USD", 1m, null, "VAT input", null, null, taxCodeId),
+                    new GlLineRequest(whtPayableId, 0m, 5m, "USD", 1m, null, "WHT withheld, payable to ZIMRA"),
+                    new GlLineRequest(apControlId, 0m, 50m, "USD", 1m, null, "AP: " + invoiceNo)
+                });
+
+            var sourceInvoice = new ApInvoice
+            {
+                CompanyId = companyId, SupplierId = supplierId, InvoiceNo = invoiceNo,
+                InvoiceDate = invoiceDate, DueDate = UtcDate(31),
+                Currency = "USD", ExchangeRate = 1m, Subtotal = 50m, VatAmount = 5m,
+                WhtAmount = 5m, Total = 55m, Outstanding = 0m, Status = InvoiceStatus.Posted,
+                JournalEntryId = sourceJournal.Id, PurchaseOrderId = po.Id,
+                Lines = new List<ApInvoiceLine>
+                {
+                    new()
+                    {
+                        Description = "Ten units returned in part", InventoryItemId = seeded.ItemId,
+                        PurchaseOrderLineId = po.Lines.Single().Id, Quantity = 10m, UnitCost = 5m,
+                        TaxCodeId = taxCodeId, LineSubtotal = 50m, LineVat = 5m, LineTotal = 55m,
+                        GlAccountId = (await ctx.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).AssetAccountId
+                    }
+                }
+            };
+            ctx.ApInvoices.Add(sourceInvoice);
+            await ctx.SaveChangesAsync();
+            sourceInvoiceId = sourceInvoice.Id;
+            sourceInvoiceLineId = sourceInvoice.Lines.Single().Id;
+            var paymentJournal = await gl.PostAsync(companyId, UtcDate(3), JournalSource.AP,
+                "Settlement of source AP invoice", "PAY-CREDIT-SOURCE-001",
+                new[]
+                {
+                    new GlLineRequest(apControlId, 50m, 0m, "USD", 1m, null, "AP payment allocation"),
+                    new GlLineRequest(bankAccountId, 0m, 50m, "USD", 1m, null, "Bank settlement")
+                });
+            ctx.ApPayments.Add(new ApPayment
+            {
+                CompanyId = companyId, SupplierId = supplierId, PaymentNo = "PAY-CREDIT-SOURCE-001",
+                PaymentDate = UtcDate(3), Currency = "USD", Amount = 50m,
+                PaymentMethod = PaymentMethod.BankTransfer, BankAccountId = bankSubledgerId,
+                PreparedBy = Guid.NewGuid(), AuthorisedBy = Guid.NewGuid(), AuthorisedAt = UtcDate(3),
+                JournalEntryId = paymentJournal.Id,
+                Allocations = { new ApPaymentAllocation { Id = Guid.NewGuid(), ApInvoiceId = sourceInvoiceId, AmountApplied = 50m } }
+            });
+            await ctx.SaveChangesAsync();
+            var vatJournalLine = sourceJournal.Lines.Single(x => x.GlAccountId == vatInputId);
+            var whtJournalLine = sourceJournal.Lines.Single(x => x.GlAccountId == whtPayableId);
+            ctx.InvoiceTaxComponents.AddRange(
+                new InvoiceTaxComponent
+                {
+                    CompanyId = companyId, InvoiceKind = "AP", InvoiceId = sourceInvoiceId,
+                    InvoiceLineId = sourceInvoiceLineId, TaxCodeId = taxCodeId, TaxType = TaxType.VAT,
+                    TaxableBase = 50m, Rate = 0.10m, Amount = 5m, GlAccountId = vatInputId,
+                    TaxAccountMappingId = vatMappingId, MappingVersionNumber = 1,
+                    JournalEntryId = sourceJournal.Id, JournalLineId = vatJournalLine.Id
+                },
+                new InvoiceTaxComponent
+                {
+                    CompanyId = companyId, InvoiceKind = "AP", InvoiceId = sourceInvoiceId,
+                    TaxType = TaxType.WHT, TaxableBase = 50m, Rate = 0.10m, Amount = 5m,
+                    GlAccountId = whtPayableId, TaxAccountMappingId = whtMappingId,
+                    MappingVersionNumber = 1, JournalEntryId = sourceJournal.Id, JournalLineId = whtJournalLine.Id
+                });
+            await ctx.SaveChangesAsync();
+            // Tax evidence is created only after the invoice reaches Posted; settlement may
+            // then transition the invoice to Paid without invalidating its immutable evidence.
+            sourceInvoice.Status = InvoiceStatus.Paid;
+            await ctx.SaveChangesAsync();
+
+            var targetJournal = await gl.PostAsync(companyId, invoiceDate, JournalSource.AP,
+                "AP target invoice", targetInvoiceNo,
+                new[]
+                {
+                    new GlLineRequest(expenseId, 20m, 0m, "USD", 1m, null, "Operating expense"),
+                    new GlLineRequest(apControlId, 0m, 20m, "USD", 1m, null, "AP: " + targetInvoiceNo)
+                });
+            var targetInvoice = new ApInvoice
+            {
+                CompanyId = companyId, SupplierId = supplierId, InvoiceNo = targetInvoiceNo,
+                InvoiceDate = invoiceDate, DueDate = UtcDate(31),
+                Currency = "USD", ExchangeRate = 1m, Subtotal = 20m, VatAmount = 0m,
+                WhtAmount = 0m, Total = 20m, Outstanding = 20m, Status = InvoiceStatus.Posted,
+                JournalEntryId = targetJournal.Id
+            };
+            ctx.ApInvoices.Add(targetInvoice);
+            await ctx.SaveChangesAsync();
+            targetInvoiceId = targetInvoice.Id;
+
+            var draftReturn = await supply.CreateSupplierReturnAsync(companyId, receipt.Id,
+                returnDate, "Return two invoiced units",
+                new[] { new SupplierReturnLineRequest(receipt.Lines.Single().Id, 2m, sourceInvoiceLineId) },
+                Guid.NewGuid());
+            var postedReturn = await supply.PostSupplierReturnAsync(companyId, draftReturn.Id, Guid.NewGuid());
+            Assert.Equal("Posted", postedReturn.Status);
+            returnId = postedReturn.Id;
+
+            var notes = await ap.CreateSupplierCreditNotesFromReturnAsync(companyId, returnId, creditDate);
+            var note = Assert.Single(notes);
+            creditNoteId = note.Id;
+            Assert.Equal(10m, note.Subtotal);
+            Assert.Equal(1m, note.VatAmount);
+            Assert.Equal(1m, note.WhtAmount);
+            Assert.Equal(10m, note.SupplierCreditAmount);
+            Assert.Equal(1m, Assert.Single(note.Lines).VatAmount);
+
+            var postedNote = await ap.PostSupplierCreditNoteAsync(companyId, creditNoteId, Guid.NewGuid());
+            Assert.Equal(ApSupplierCreditNoteStatus.Posted, postedNote.Status);
+            var creditJournal = await ctx.JournalEntries.Include(x => x.Lines)
+                .SingleAsync(x => x.Id == postedNote.JournalEntryId);
+            Assert.Equal(creditJournal.Lines.Sum(x => x.Debit), creditJournal.Lines.Sum(x => x.Credit));
+            Assert.Equal(10m, creditJournal.Lines.Where(x => x.GlAccountId == apControlId).Sum(x => x.Debit));
+            Assert.Equal(1m, creditJournal.Lines.Where(x => x.GlAccountId == whtPayableId).Sum(x => x.Debit));
+            Assert.Equal(1m, creditJournal.Lines.Where(x => x.GlAccountId == vatInputId).Sum(x => x.Credit));
+
+            var application = await ap.ApplySupplierCreditAsync(companyId, creditNoteId,
+                targetInvoiceId, 10m, UtcDate(5), Guid.NewGuid());
+            Assert.Equal(10m, application.AppliedAmount);
+            Assert.Equal(10m, (await ctx.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
+            Assert.Equal(0m, (await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == creditNoteId)).CreditBalance);
+
+            var ageingAfterApplication = await ap.GetAgeingAsync(companyId, new DateTime(2026, 12, 31));
+            Assert.Equal(10m, Assert.Single(ageingAfterApplication).Total);
+
+            await ap.ReverseSupplierCreditApplicationAsync(companyId, application.Id,
+                UtcDate(6), Guid.NewGuid(), "Correct the credit allocation");
+            Assert.Equal(20m, (await ctx.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
+            Assert.Equal(10m, (await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == creditNoteId)).CreditBalance);
+            var ageingAfterApplicationReversal = await ap.GetAgeingAsync(companyId, new DateTime(2026, 12, 31));
+            // The reversed application restores the invoice balance and the unapplied
+            // supplier credit offsets it in historical supplier-level ageing.
+            Assert.Equal(10m, Assert.Single(ageingAfterApplicationReversal).Total);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.ReverseSupplierCreditNoteAsync(companyId, creditNoteId,
+                    UtcDate(3), Guid.NewGuid(), "Reject backdated reversal"));
+            Assert.Equal(ApSupplierCreditNoteStatus.Posted,
+                (await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == creditNoteId)).Status);
+
+            await ap.ReverseSupplierCreditNoteAsync(companyId, creditNoteId,
+                UtcDate(7), Guid.NewGuid(), "Correct the original credit note");
+            Assert.Equal(ApSupplierCreditNoteStatus.Reversed,
+                (await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == creditNoteId)).Status);
+            var ageingAfterNoteReversal = await ap.GetAgeingAsync(companyId, new DateTime(2026, 12, 31));
+            Assert.Equal(20m, Assert.Single(ageingAfterNoteReversal).Total);
+
+            var replacement = Assert.Single(await ap.CreateSupplierCreditNotesFromReturnAsync(
+                companyId, returnId, UtcDate(8)));
+            Assert.NotEqual(creditNoteId, replacement.Id);
+            await ap.PostSupplierCreditNoteAsync(companyId, replacement.Id, Guid.NewGuid());
+            var finalAgeing = await ap.GetAgeingAsync(companyId, new DateTime(2026, 12, 31));
+            Assert.Equal(10m, Assert.Single(finalAgeing).Total);
+
+            var reconciliation = await supply.GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
+            Assert.DoesNotContain(reconciliation.Exceptions, x => x.Contains("supplier credit note", StringComparison.OrdinalIgnoreCase));
+
+            async Task<ApSupplierCreditApplication?> TryApplySixAsync()
+            {
+                await using var concurrentContext = db.NewContext(companyId, tenantId: seeded.TenantId);
+                var concurrentAp = new ApService(concurrentContext,
+                    new GlPostingService(concurrentContext, new AuditService(concurrentContext), new JournalControlOptions()));
+                try
+                {
+                    return await concurrentAp.ApplySupplierCreditAsync(companyId, replacement.Id,
+                        targetInvoiceId, 6m, UtcDate(9), Guid.NewGuid());
+                }
+                catch (InvalidOperationException) { return null; }
+            }
+
+            var concurrentApplications = await Task.WhenAll(TryApplySixAsync(), TryApplySixAsync());
+            var winningApplication = Assert.Single(concurrentApplications.Where(x => x != null))!;
+            await using (var concurrencyCheck = db.NewContext(companyId, tenantId: seeded.TenantId))
+            {
+                Assert.Equal(4m, (await concurrencyCheck.ApSupplierCreditNotes.SingleAsync(x => x.Id == replacement.Id)).CreditBalance);
+                Assert.Equal(14m, (await concurrencyCheck.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
+            }
+
+            async Task<bool> TryReverseApplicationAsync()
+            {
+                await using var reverseContext = db.NewContext(companyId, tenantId: seeded.TenantId);
+                var reverseAp = new ApService(reverseContext,
+                    new GlPostingService(reverseContext, new AuditService(reverseContext), new JournalControlOptions()));
+                try
+                {
+                    await reverseAp.ReverseSupplierCreditApplicationAsync(companyId, winningApplication.Id,
+                        UtcDate(10), Guid.NewGuid(), "Reverse concurrency acceptance allocation");
+                    return true;
+                }
+                catch (InvalidOperationException) { return false; }
+            }
+
+            var reversalResults = await Task.WhenAll(TryReverseApplicationAsync(), TryReverseApplicationAsync());
+            Assert.Single(reversalResults.Where(x => x));
+            await using (var reversalCheck = db.NewContext(companyId, tenantId: seeded.TenantId))
+            {
+                Assert.Equal(10m, (await reversalCheck.ApSupplierCreditNotes.SingleAsync(x => x.Id == replacement.Id)).CreditBalance);
+                Assert.Equal(20m, (await reversalCheck.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
+                Assert.NotNull((await reversalCheck.ApSupplierCreditApplications.SingleAsync(x => x.Id == winningApplication.Id)).ReversedAtUtc);
+            }
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        Assert.Equal(2m, (await verify.SupplierReturnLines.SingleAsync(x => x.ApInvoiceLineId == sourceInvoiceLineId)).Quantity);
+        Assert.Equal(10m, (await verify.ApSupplierCreditNotes.SingleAsync(x => x.Id != creditNoteId)).CreditBalance);
+        Assert.Equal(20m, (await verify.ApInvoices.SingleAsync(x => x.Id == sourceInvoiceId)).Outstanding +
+            (await verify.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
+    }
+
 
 }

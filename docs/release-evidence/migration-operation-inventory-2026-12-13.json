@@ -1,8 +1,8 @@
 {
-  "generatedFrom": "reporting-bi-framework-completion-audit-2026-12-19",
-  "branch": "feature/reporting-bi-full-pack-snapshots-20261218",
-  "sourceFileCount": 75,
-  "migrationIdCount": 76,
+  "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
+  "branch": "engineering/pr131-gap-closure-20261220",
+  "sourceFileCount": 102,
+  "migrationIdCount": 102,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1733,6 +1733,564 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261219100000"
+    },
+    {
+      "migrationId": "20261220070000_AddProjectTaskDependencies",
+      "className": "AddProjectTaskDependencies",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261220070000_AddProjectTaskDependencies.cs",
+      "sourceSha": "83412fdce5072fc4e0ac527da9b81636e7a93ad2",
+      "operations": {
+        "AddColumn": 1,
+        "AddUniqueConstraint": 1,
+        "CreateIndex": 1,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "ProjectTasks",
+        "PredecessorTaskId",
+        "CompanyId",
+        "ProjectId",
+        "AK_ProjectTasks_Id_CompanyId_ProjectId",
+        "IX_ProjectTasks_PredecessorTaskId_CompanyId_ProjectId",
+        "FK_ProjectTasks_ProjectTasks_PredecessorTaskId_CompanyId_ProjectId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261220070000"
+    },
+    {
+      "migrationId": "20261220080000_AddWorkOrderWarehouse",
+      "className": "AddWorkOrderWarehouse",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261220080000_AddWorkOrderWarehouse.cs",
+      "sourceSha": "a8f19836beb28010bb60849b99c30fdde64c8f77",
+      "operations": {
+        "AddColumn": 1,
+        "CreateIndex": 1,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "WorkOrders",
+        "WarehouseId",
+        "Warehouses",
+        "IX_WorkOrders_WarehouseId",
+        "FK_WorkOrders_Warehouses_WarehouseId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261220080000"
+    },
+    {
+      "migrationId": "20261221100000_AddInventoryCountAndTraceability",
+      "className": "AddInventoryCountAndTraceability",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221100000_AddInventoryCountAndTraceability.cs",
+      "sourceSha": "da380aa114e0bcb372dfacb670c75b2717416b8f",
+      "operations": {
+        "AddColumn": 2,
+        "CreateTable": 3,
+        "CreateIndex": 5
+      },
+      "referencedIdentifiers": [
+        "InventoryItems",
+        "RequiresLotTracking",
+        "RequiresSerialTracking",
+        "InventoryLotBalances",
+        "InventoryCounts",
+        "InventoryCountLines",
+        "IX_InventoryLotBalances_CompanyId_InventoryItemId_WarehouseId_LotNumber",
+        "IX_InventoryLotBalances_CompanyId_InventoryItemId_SerialNumber",
+        "IX_InventoryLotBalances_CompanyId_InventoryItemId_ExpiryDate",
+        "IX_InventoryCounts_CompanyId_CountNumber",
+        "IX_InventoryCountLines_CompanyId_InventoryCountId_InventoryItemId_InventoryLotBalanceId"
+      ]
+    },
+    {
+      "migrationId": "20261221110000_AddSupplierReturnsAndGrnReversals",
+      "className": "AddSupplierReturnsAndGrnReversals",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221110000_AddSupplierReturnsAndGrnReversals.cs",
+      "sourceSha": "29043ed4cb3f7b19437485899ec9f1fbfc8476e3",
+      "operations": {
+        "AddColumn": 4,
+        "CreateTable": 2,
+        "CreateIndex": 3,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "SupplierReturns",
+        "SupplierReturnLines",
+        "IX_SupplierReturns_CompanyId_ReturnNumber",
+        "IX_SupplierReturnLines_CompanyId_SupplierReturnId_GoodsReceiptLineId",
+        "GoodsReceiptLines",
+        "InventoryMovementId",
+        "LotNumber",
+        "SerialNumber",
+        "ExpiryDate",
+        "FK_SupplierReturnLines_SupplierReturns_SupplierReturnId",
+        "IX_SupplierReturnLines_SupplierReturnId"
+      ]
+    },
+    {
+      "migrationId": "20261221120000_AddFixedAssetComponentAllocations",
+      "className": "AddFixedAssetComponentAllocations",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221120000_AddFixedAssetComponentAllocations.cs",
+      "sourceSha": "72326e88ae44710ce4d2fe0e67339516675618eb",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 2
+      },
+      "referencedIdentifiers": [
+        "FixedAssetComponentAllocations",
+        "IX_FixedAssetComponentAllocations_CompanyId_BatchId_ComponentAssetId",
+        "IX_FixedAssetComponentAllocations_CompanyId_ParentAssetId_Status"
+      ]
+    },
+    {
+      "migrationId": "20261221130000_AddProjectDeliveryLifecycle",
+      "className": "AddProjectDeliveryLifecycle",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221130000_AddProjectDeliveryLifecycle.cs",
+      "sourceSha": "d5ef87ee476c41e50885068c507a3359f644f5ec",
+      "operations": {
+        "AddColumn": 1,
+        "CreateTable": 4,
+        "CreateIndex": 6
+      },
+      "referencedIdentifiers": [
+        "ProjectResourcePlans",
+        "ProjectMilestones",
+        "ProjectCostJournals",
+        "ProjectCloseouts",
+        "IX_ProjectResourcePlans_CompanyId_ProjectId_Status",
+        "IX_ProjectMilestones_CompanyId_ProjectId_MilestoneNumber",
+        "IX_ProjectCostJournals_CompanyId_JournalEntryId",
+        "IX_ProjectCostJournals_CompanyId_ProjectId_CostDate",
+        "IX_ProjectCloseouts_CompanyId_ProjectId_Status",
+        "DebitAccountId",
+        "CreditAccountId",
+        "IX_ProjectCostJournals_CompanyId_SourceType_SourceId",
+        "CompletedBy",
+        "CompletedAt",
+        "ArInvoiceLines",
+        "ProjectId"
+      ]
+    },
+    {
+      "migrationId": "20261221140000_AddManufacturingExecutionAndQuality",
+      "className": "AddManufacturingExecutionAndQuality",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221140000_AddManufacturingExecutionAndQuality.cs",
+      "sourceSha": "94a303f647ad6f7a03c9731e74571486c8aab104",
+      "operations": {
+        "AddColumn": 7,
+        "CreateTable": 6,
+        "CreateIndex": 6
+      },
+      "referencedIdentifiers": [
+        "WorkOrders",
+        "RequiresRouting",
+        "TotalReworkCost",
+        "TotalScrapCost",
+        "TotalScrapQuantity",
+        "StandardProductionCost",
+        "ProductionVariance",
+        "ManufacturingWorkCentres",
+        "WorkOrderRoutingOperations",
+        "ManufacturingInspections",
+        "ManufacturingScrapRecords",
+        "ManufacturingReworkRecords",
+        "ManufacturingVariances",
+        "IX_ManufacturingWorkCentres_CompanyId_Code",
+        "IX_WorkOrderRoutingOperations_CompanyId_WorkOrderId_Sequence",
+        "IX_ManufacturingInspections_CompanyId_WorkOrderId_InspectionType_InspectionDate",
+        "IX_ManufacturingScrapRecords_CompanyId_WorkOrderId_Status",
+        "IX_ManufacturingReworkRecords_CompanyId_WorkOrderId_Status",
+        "IX_ManufacturingVariances_CompanyId_WorkOrderId",
+        "PostedBy"
+      ]
+    },
+    {
+      "migrationId": "20261221150000_AddComponentRevaluationSurplusAllocation",
+      "className": "AddComponentRevaluationSurplusAllocation",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221150000_AddComponentRevaluationSurplusAllocation.cs",
+      "sourceSha": "bc110644c68a28f0a45b702449441aacfa248283",
+      "operations": {
+        "AddColumn": 1
+      },
+      "referencedIdentifiers": [
+        "FixedAssetComponentAllocations"
+      ]
+    },
+    {
+      "migrationId": "20261221160000_AddSupplierReturnPriceVarianceJournal",
+      "className": "AddSupplierReturnPriceVarianceJournal",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221160000_AddSupplierReturnPriceVarianceJournal.cs",
+      "sourceSha": "9ef4b5895f79d4bbf5f07305953e82657cebc675",
+      "operations": {
+        "AddColumn": 1
+      },
+      "referencedIdentifiers": [
+        "SupplierReturnLines"
+      ]
+    },
+    {
+      "migrationId": "20261221170000_AddInventoryMovementFinancialDimensions",
+      "className": "AddInventoryMovementFinancialDimensions",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261221170000_AddInventoryMovementFinancialDimensions.cs",
+      "sourceSha": "fa34118da993fcba9488e4b22a5e1e619fe29ada",
+      "operations": {
+        "AddColumn": 4
+      },
+      "referencedIdentifiers": [
+        "InventoryMovements"
+      ]
+    },
+    {
+      "migrationId": "20261223100000_AddApInvoicePurchaseOrderLineAttribution",
+      "className": "AddApInvoicePurchaseOrderLineAttribution",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223100000_AddApInvoicePurchaseOrderLineAttribution.cs",
+      "sourceSha": "f1f0074b03eb55cae016c87333c1a70c8de3e208",
+      "operations": {
+        "AddColumn": 1,
+        "CreateIndex": 1,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "PurchaseOrderLineId",
+        "ApInvoiceLines",
+        "PurchaseOrderLines",
+        "IX_ApInvoiceLines_PurchaseOrderLineId",
+        "FK_ApInvoiceLines_PurchaseOrderLines_PurchaseOrderLineId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223100000"
+    },
+    {
+      "migrationId": "20261223210000_AddManufacturingStandardCostSnapshots",
+      "className": "AddManufacturingStandardCostSnapshots",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223210000_AddManufacturingStandardCostSnapshots.cs",
+      "sourceSha": "b7f22911732eae0f34e9e85d64fd21d2934fd1e6",
+      "operations": {
+        "AddColumn": 3,
+        "Sql": 2
+      },
+      "referencedIdentifiers": [
+        "BomLines",
+        "StandardUnitCost",
+        "WorkOrderRoutingOperations",
+        "StandardLabourRatePerHour",
+        "StandardOverheadRatePerHour",
+        "InventoryItems",
+        "AverageCost",
+        "ManufacturingWorkCentres",
+        "LabourRatePerHour",
+        "OverheadRatePerHour"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223210000"
+    },
+    {
+      "migrationId": "20261223220000_AddInventoryLotQuarantineControls",
+      "className": "AddInventoryLotQuarantineControls",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223220000_AddInventoryLotQuarantineControls.cs",
+      "sourceSha": "836f88365c7b3470a3fd157b82a6aaaf6411342d",
+      "operations": {
+        "AddColumn": 4,
+        "CreateTable": 1,
+        "CreateIndex": 1,
+        "Sql": 2
+      },
+      "referencedIdentifiers": [
+        "InventoryLotBalances",
+        "IsQuarantined",
+        "QuarantineReason",
+        "QuarantinedAt",
+        "QuarantinedBy",
+        "InventoryLotQuarantineEvents",
+        "InventoryLotBalanceId",
+        "apex_block_audit_changes",
+        "apex_rls_allowed",
+        "trg_inventory_quarantine_events_append_only",
+        "trg_inventory_quarantine_events_no_truncate"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223220000"
+    },
+    {
+      "migrationId": "20261223230000_AddProjectCostJournalReversalEvidence",
+      "className": "AddProjectCostJournalReversalEvidence",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223230000_AddProjectCostJournalReversalEvidence.cs",
+      "sourceSha": "9ce2686e96f9cef923e73ba4bb2d8f5044b2c220",
+      "operations": {
+        "AddColumn": 1,
+        "DropIndex": 1,
+        "CreateIndex": 2
+      },
+      "referencedIdentifiers": [
+        "ProjectCostJournals",
+        "ReversalJournalEntryId",
+        "IX_ProjectCostJournals_CompanyId_SourceType_SourceId",
+        "IX_ProjectCostJournals_CompanyId_ReversalJournalEntryId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223230000"
+    },
+    {
+      "migrationId": "20261223240000_AddProjectMilestonePartialBilling",
+      "className": "AddProjectMilestonePartialBilling",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223240000_AddProjectMilestonePartialBilling.cs",
+      "sourceSha": "77796ebbaa12a3864be27b9222573969415566e3",
+      "operations": {
+        "AddColumn": 1,
+        "CreateTable": 1,
+        "CreateIndex": 2,
+        "Sql": 2
+      },
+      "referencedIdentifiers": [
+        "ProjectMilestones",
+        "BilledAmount",
+        "ProjectMilestoneBillings",
+        "ProjectMilestoneId",
+        "InvoiceId",
+        "apex_block_audit_changes",
+        "apex_rls_allowed",
+        "trg_project_milestone_billings_append_only",
+        "trg_project_milestone_billings_no_truncate"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223240000"
+    },
+    {
+      "migrationId": "20261223250000_AddProjectMilestoneCreditNoteLinkage",
+      "className": "AddProjectMilestoneCreditNoteLinkage",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223250000_AddProjectMilestoneCreditNoteLinkage.cs",
+      "sourceSha": "420eebc4e02b64436b831dbddeb41510dfab4ae2",
+      "operations": {
+        "AddColumn": 1,
+        "CreateTable": 1,
+        "CreateIndex": 3,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "ProjectMilestones",
+        "CreditedAmount",
+        "ProjectMilestoneCredits",
+        "ProjectMilestoneBillingId",
+        "CreditNoteId",
+        "InvoiceId",
+        "apex_block_audit_changes",
+        "apex_rls_allowed",
+        "trg_project_milestone_credits_append_only",
+        "trg_project_milestone_credits_no_truncate"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223250000"
+    },
+    {
+      "migrationId": "20261223260000_AddFixedAssetDisposalJournalEvidence",
+      "className": "AddFixedAssetDisposalJournalEvidence",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223260000_AddFixedAssetDisposalJournalEvidence.cs",
+      "sourceSha": "0add13e27f2aa2287950525592d74bdf293d4ff5",
+      "operations": {
+        "AddColumn": 1,
+        "CreateIndex": 1
+      },
+      "referencedIdentifiers": [
+        "FixedAssets",
+        "DisposalJournalEntryId",
+        "IX_FixedAssets_CompanyId_DisposalJournalEntryId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223260000"
+    },
+    {
+      "migrationId": "20261223270000_ConstrainInventoryQuarantineEventBalance",
+      "className": "ConstrainInventoryQuarantineEventBalance",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223270000_ConstrainInventoryQuarantineEventBalance.cs",
+      "sourceSha": "d8c5b4cbd1fe31aac773d6ca0b4b461b4b706b9f",
+      "operations": {
+        "CreateIndex": 1,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "InventoryLotQuarantineEvents",
+        "InventoryLotBalanceId",
+        "InventoryLotBalances",
+        "FK_InventoryLotQuarantineEvents_InventoryLotBalances_InventoryLotBalanceId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223270000"
+    },
+    {
+      "migrationId": "20261223280000_AddSupplierReturnCancellation",
+      "className": "AddSupplierReturnCancellation",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223280000_AddSupplierReturnCancellation.cs",
+      "sourceSha": "d74fd400a080f45bffc82892cc56bd17da36d40f",
+      "operations": {
+        "AddColumn": 3
+      },
+      "referencedIdentifiers": [
+        "SupplierReturns",
+        "CancelledBy",
+        "CancelledAt",
+        "CancellationReason"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223280000"
+    },
+    {
+      "migrationId": "20261223290000_AddRoutingOperationOutputQuantity",
+      "className": "AddRoutingOperationOutputQuantity",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261223290000_AddRoutingOperationOutputQuantity.cs",
+      "sourceSha": "c037da88e39b6ccbf71a084594357fa7f659f1c1",
+      "operations": {
+        "AddColumn": 1,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "WorkOrderRoutingOperations",
+        "ActualOutputQuantity",
+        "WorkOrders",
+        "QtyToProduce"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261223290000"
+    },
+    {
+      "migrationId": "20261224010000_EnforceQuarantineEventCompanyScope",
+      "className": "EnforceQuarantineEventCompanyScope",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224010000_EnforceQuarantineEventCompanyScope.cs",
+      "sourceSha": "cbdce028be69e5194f0d21888a1960221ccd459f",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "InventoryLotQuarantineEvents",
+        "InventoryLotBalanceId",
+        "InventoryLotBalances",
+        "CompanyId",
+        "TR_InventoryLotQuarantineEvents_ValidateCompany",
+        "apex_validate_inventory_lot_quarantine_event_company"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261224010000"
+    },
+    {
+      "migrationId": "20261224020000_GuardInventoryQuarantineStateTransitions",
+      "className": "GuardInventoryQuarantineStateTransitions",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224020000_GuardInventoryQuarantineStateTransitions.cs",
+      "sourceSha": "198107118c1c1d92a1c7cf6ef9049b166be3bf90",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "InventoryLotBalances",
+        "InventoryLotQuarantineEvents",
+        "IsQuarantined",
+        "QuarantinedBy",
+        "QuarantinedAt",
+        "apex_guard_inventory_lot_quarantine_state_transition",
+        "CT_InventoryLotBalances_QuarantineEvidence"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261224020000"
+    },
+    {
+      "migrationId": "20261224090000_AddAssetAcquisitionSource",
+      "className": "AddAssetAcquisitionSource",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224090000_AddAssetAcquisitionSource.cs",
+      "sourceSha": "d967dc3e7eb023e211725f367551d2459ad02c24",
+      "operations": {
+        "AddColumn": 1,
+        "CreateIndex": 1
+      },
+      "referencedIdentifiers": [
+        "AcquisitionJournalLineId",
+        "FixedAssets",
+        "IX_FixedAssets_CompanyId_AcquisitionJournalLineId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261224090000"
+    },
+    {
+      "migrationId": "20261224120000_AddSupplierReturnApInvoiceLineLink",
+      "className": "AddSupplierReturnApInvoiceLineLink",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224120000_AddSupplierReturnApInvoiceLineLink.cs",
+      "sourceSha": "1d580c124cd2065059a53277c0433692dcf93f54",
+      "operations": {
+        "AddColumn": 1,
+        "CreateIndex": 1,
+        "AddForeignKey": 1,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "ApInvoiceLineId",
+        "SupplierReturnLines",
+        "IX_SupplierReturnLines_CompanyId_ApInvoiceLineId",
+        "FK_SupplierReturnLines_ApInvoiceLines_ApInvoiceLineId",
+        "ApInvoiceLines",
+        "ApInvoices",
+        "TR_SupplierReturnLines_ApInvoiceLineCompany",
+        "fn_guard_supplier_return_ap_invoice_line_company"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261224120000"
+    },
+    {
+      "migrationId": "20261224130000_AddSupplierReturnApInvoiceLineFkIndex",
+      "className": "AddSupplierReturnApInvoiceLineFkIndex",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224130000_AddSupplierReturnApInvoiceLineFkIndex.cs",
+      "sourceSha": "ea41fd02965dbb2fc11a6e08390bc113e443dec2",
+      "operations": {
+        "CreateIndex": 1
+      },
+      "referencedIdentifiers": [
+        "IX_SupplierReturnLines_ApInvoiceLineId",
+        "SupplierReturnLines",
+        "ApInvoiceLineId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261224130000"
+    },
+    {
+      "migrationId": "20261224140000_AddApSupplierCreditLifecycle",
+      "className": "AddApSupplierCreditLifecycle",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224140000_AddApSupplierCreditLifecycle.cs",
+      "sourceSha": "127c4edd16a9c92a496b27f3fa1b1394318a5e00",
+      "operations": {
+        "CreateTable": 3,
+        "CreateIndex": 29,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "ApSupplierCreditNotes",
+        "ApSupplierCreditNoteLines",
+        "ApSupplierCreditApplications",
+        "SupplierReturns",
+        "SupplierReturnLines",
+        "ApInvoices",
+        "ApInvoiceLines",
+        "InvoiceTaxComponents",
+        "TaxAccountMappings",
+        "TaxCodes",
+        "GlAccounts",
+        "JournalEntries",
+        "Suppliers",
+        "FundCentres",
+        "Grants",
+        "Projects",
+        "CostCentres",
+        "IX_ApSupplierCreditNotes_CompanyId_CreditNoteNo",
+        "IX_ApSupplierCreditNotes_CompanyId_SupplierReturnId_ApInvoiceId",
+        "IX_ApSupplierCreditNotes_JournalEntryId",
+        "IX_ApSupplierCreditNotes_ReversalJournalEntryId",
+        "IX_ApSupplierCreditNoteLines_CompanyId_SupplierReturnLineId",
+        "IX_ApSupplierCreditNoteLines_CompanyId_ApSupplierCreditNoteId_ApInvoiceLineId",
+        "IX_ApSupplierCreditApplications_CompanyId_ApSupplierCreditNoteId_ApplicationDate",
+        "IX_ApSupplierCreditApplications_CompanyId_ApInvoiceId",
+        "fn_guard_ap_supplier_credit_note_company",
+        "TR_ApSupplierCreditNotes_Company",
+        "fn_guard_ap_supplier_credit_note_line_source",
+        "TR_ApSupplierCreditNoteLines_Source",
+        "fn_guard_ap_supplier_credit_application_company",
+        "TR_ApSupplierCreditApplications_Company"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261224140000"
     }
   ],
   "verificationBaseline": {

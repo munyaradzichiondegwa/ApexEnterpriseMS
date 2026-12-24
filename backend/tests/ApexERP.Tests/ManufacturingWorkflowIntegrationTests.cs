@@ -20,7 +20,7 @@ public sealed class ManufacturingWorkflowIntegrationTests
             var service = CreateService(ctx);
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 16)));
-            Assert.Contains("Insufficient stock", error.Message);
+            Assert.Contains("Insufficient", error.Message);
         }
 
         await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
@@ -31,6 +31,56 @@ public sealed class ManufacturingWorkflowIntegrationTests
         var workOrder = await verify.WorkOrders.SingleAsync(w => w.Id == scenario.WorkOrderId);
         Assert.Equal(WorkOrderStatus.Draft, workOrder.Status);
         Assert.Equal(0m, workOrder.TotalMaterialCost);
+    }
+
+    [PostgresFact]
+    public async Task Work_order_release_rejects_a_start_before_its_scheduled_production_date()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+        await using (var setup = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var workOrder = await setup.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+            workOrder.ScheduledStart = new DateTime(2026, 12, 17);
+            workOrder.ScheduledEnd = new DateTime(2026, 12, 20);
+            await setup.SaveChangesAsync();
+        }
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateService(ctx).ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 16)));
+            Assert.Contains("scheduled production start date", error.Message);
+        }
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        Assert.Empty(await verify.InventoryMovements.ToListAsync());
+        Assert.Empty(await verify.JournalEntries.ToListAsync());
+        Assert.Equal(WorkOrderStatus.Draft, (await verify.WorkOrders.SingleAsync()).Status);
+        Assert.Equal(10m, (await verify.InventoryItems.SingleAsync(x => x.Id == scenario.FirstComponentId)).QuantityOnHand);
+        Assert.Equal(10m, (await verify.InventoryItems.SingleAsync(x => x.Id == scenario.SecondComponentId)).QuantityOnHand);
+    }
+
+    [PostgresFact]
+    public async Task Work_order_release_rejects_a_bom_before_its_effective_date_without_mutation()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+        await using (var setup = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var bom = await setup.BomHeaders.SingleAsync(x => x.CompanyId == scenario.CompanyId);
+            bom.EffectiveDate = new DateTime(2026, 12, 17);
+            await setup.SaveChangesAsync();
+        }
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateService(ctx).ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 16)));
+            Assert.Contains("BOM effective date", error.Message);
+        }
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        Assert.Empty(await verify.InventoryMovements.ToListAsync());
+        Assert.Empty(await verify.JournalEntries.ToListAsync());
+        Assert.Equal(WorkOrderStatus.Draft, (await verify.WorkOrders.SingleAsync()).Status);
+        Assert.Equal(10m, (await verify.InventoryItems.SingleAsync(x => x.Id == scenario.FirstComponentId)).QuantityOnHand);
     }
 
     [PostgresFact]
@@ -183,11 +233,302 @@ public sealed class ManufacturingWorkflowIntegrationTests
         Assert.Contains("Recorded WIP/configuration exceptions", result.Explanation, StringComparison.Ordinal);
     }
 
+    [PostgresFact]
+    public async Task Work_order_completion_rejects_partial_output_until_scrap_rework_and_residual_wip_are_supported()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.InProgress);
+
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateService(ctx).CompleteAsync(scenario.CompanyId, scenario.WorkOrderId,
+                    0.5m, 5m, 3m, new DateTime(2026, 12, 16)));
+            Assert.Contains("Legacy work orders without controlled routing must complete the full released quantity", error.Message);
+            Assert.Empty(await ctx.InventoryMovements.ToListAsync());
+            Assert.Empty(await ctx.JournalEntries.ToListAsync());
+        }
+
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var order = await verify.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+        Assert.Equal(WorkOrderStatus.InProgress, order.Status);
+        Assert.Equal(0m, order.QtyProduced);
+        Assert.Equal(0m, order.TotalLabourCost);
+        Assert.Equal(0m, order.TotalOverheadCost);
+        Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(x => x.Id == scenario.FinishedItemId)).QuantityOnHand);
+    }
+
+    [PostgresFact]
+    public async Task Work_order_release_and_completion_reject_dates_outside_the_approved_schedule()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+        await using (var setup = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var order = await setup.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+            order.ScheduledStart = new DateTime(2026, 12, 15);
+            order.ScheduledEnd = new DateTime(2026, 12, 16);
+            await setup.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateService(ctx).ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 17)));
+            Assert.Contains("scheduled production end date", error.Message);
+            Assert.Empty(await ctx.InventoryMovements.ToListAsync());
+            Assert.Empty(await ctx.JournalEntries.ToListAsync());
+        }
+
+        await using (var setup = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var order = await setup.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+            order.Status = WorkOrderStatus.InProgress;
+            order.ActualStart = new DateTime(2026, 12, 15);
+            await setup.SaveChangesAsync();
+        }
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateService(ctx).CompleteAsync(scenario.CompanyId, scenario.WorkOrderId,
+                    1m, 0m, 0m, new DateTime(2026, 12, 17)));
+            Assert.Contains("approved scheduled end date", error.Message);
+            Assert.Empty(await ctx.InventoryMovements.ToListAsync());
+            Assert.Empty(await ctx.JournalEntries.ToListAsync());
+        }
+
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        Assert.Equal(WorkOrderStatus.InProgress, (await verify.WorkOrders.SingleAsync()).Status);
+    }
+
+    [PostgresFact]
+    public async Task Wip_reconciliation_flags_project_dimension_drift_in_manufacturing_source_journals()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+        var projectId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+
+        await using (var setup = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            setup.Roles.Add(new Role { Id = roleId, CompanyId = scenario.CompanyId, Name = "Manufacturing project manager" });
+            setup.Users.Add(new User
+            {
+                Id = managerId, CompanyId = scenario.CompanyId, RoleId = roleId,
+                Email = $"manufacturing-project-{managerId:N}@example.test", PasswordHash = "test-hash",
+                FirstName = "Manufacturing", LastName = "Manager", IsActive = true
+            });
+            setup.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = scenario.CompanyId, ProjectNo = $"MFG-PRJ-{projectId:N}",
+                Name = "Manufacturing dimension acceptance", ManagerId = managerId,
+                StartDate = new DateTime(2026, 12, 1), Budget = 1000m, Status = ProjectStatus.Active
+            });
+            var order = await setup.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+            order.ProjectId = projectId;
+            await setup.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var service = CreateService(ctx);
+            await service.ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 15));
+            await service.CompleteAsync(scenario.CompanyId, scenario.WorkOrderId,
+                1m, 5m, 3m, new DateTime(2026, 12, 16));
+        }
+
+        // Posted journal lines are intentionally immutable. Simulate source-to-ledger
+        // dimensional drift by changing the operational work-order attribution instead;
+        // reconciliation must detect that the immutable posted journals no longer agree.
+        await using (var drift = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var order = await drift.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+            order.ProjectId = null;
+            await drift.SaveChangesAsync();
+        }
+
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var reconciliation = await CreateService(verify).GetWipReconciliationAsync(
+            scenario.CompanyId, scenario.WorkOrderId);
+        Assert.False(reconciliation.Reconciled);
+        Assert.Contains(reconciliation.Exceptions, issue =>
+            issue.Contains("project and grant dimensions", StringComparison.Ordinal));
+    }
+
     private static ManufacturingService CreateService(ApexErpDbContext db)
     {
         var audit = new AuditService(db);
         var gl = new GlPostingService(db, audit, new JournalControlOptions());
         return new ManufacturingService(db, new InventoryService(db, gl), gl);
+    }
+
+    [PostgresFact]
+    public async Task Work_order_issues_components_from_its_selected_warehouse()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, 10m, WorkOrderStatus.Draft);
+        var warehouseId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            seed.Warehouses.Add(new Warehouse
+            {
+                Id = warehouseId, CompanyId = scenario.CompanyId,
+                Code = "MFG-WH", Name = "Production warehouse", IsActive = true
+            });
+            var order = await seed.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+            order.WarehouseId = warehouseId;
+            seed.InventoryMovements.AddRange(
+                new InventoryMovement
+                {
+                    CompanyId = scenario.CompanyId, InventoryItemId = scenario.FirstComponentId,
+                    WarehouseId = warehouseId, MovementDate = new DateTime(2026, 12, 1),
+                    MovementType = MovementType.GRN, Quantity = 10m, UnitCost = 2m,
+                    Reference = "MFG-OPENING-1"
+                },
+                new InventoryMovement
+                {
+                    CompanyId = scenario.CompanyId, InventoryItemId = scenario.SecondComponentId,
+                    WarehouseId = warehouseId, MovementDate = new DateTime(2026, 12, 1),
+                    MovementType = MovementType.GRN, Quantity = 10m, UnitCost = 3m,
+                    Reference = "MFG-OPENING-2"
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var audit = new AuditService(ctx);
+            var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+            var service = new ManufacturingService(ctx, new InventoryService(ctx, gl), gl);
+            var released = await service.ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId,
+                new DateTime(2026, 12, 20));
+            Assert.Equal(WorkOrderStatus.InProgress, released.Status);
+            Assert.Equal(warehouseId, released.WarehouseId);
+        }
+
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var issues = await verify.InventoryMovements.Where(x =>
+            x.CompanyId == scenario.CompanyId &&
+            (x.InventoryItemId == scenario.FirstComponentId || x.InventoryItemId == scenario.SecondComponentId) &&
+            x.MovementType == MovementType.ProductionIssue).ToListAsync();
+        Assert.Equal(2, issues.Count);
+        Assert.All(issues, movement => Assert.Equal(warehouseId, movement.WarehouseId));
+        Assert.Equal(-1m, issues.Single(x => x.InventoryItemId == scenario.FirstComponentId).Quantity);
+        Assert.Equal(-1m, issues.Single(x => x.InventoryItemId == scenario.SecondComponentId).Quantity);
+    }
+
+    [PostgresFact]
+    public async Task Routed_work_order_reconciles_capacity_inspection_rework_scrap_and_standard_cost_variance()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+        var operatorId = Guid.NewGuid();
+        var inspectorId = Guid.NewGuid();
+        var reworkPreparer = Guid.NewGuid();
+        var reworkApprover = Guid.NewGuid();
+        var reworkPoster = Guid.NewGuid();
+        var scrapPreparer = Guid.NewGuid();
+        var scrapApprover = Guid.NewGuid();
+        var scrapPoster = Guid.NewGuid();
+        var completionUserId = Guid.NewGuid();
+        Guid operationId;
+
+        await using (var setup = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var wo = await setup.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+            wo.RequiresRouting = true;
+            var labourAccountId = Guid.NewGuid();
+            var overheadAccountId = Guid.NewGuid();
+            setup.GlAccounts.AddRange(
+                new GlAccount { Id = labourAccountId, CompanyId = scenario.CompanyId, Code = "5110", Name = "Labour absorption", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = overheadAccountId, CompanyId = scenario.CompanyId, Code = "5120", Name = "Overhead absorption", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            var labourSetting = await setup.CompanySettings.SingleAsync(x => x.CompanyId == scenario.CompanyId && x.Key == "manufacturing.accounting.labourAbsorptionAccountId");
+            var overheadSetting = await setup.CompanySettings.SingleAsync(x => x.CompanyId == scenario.CompanyId && x.Key == "manufacturing.accounting.overheadAbsorptionAccountId");
+            labourSetting.Value = labourAccountId.ToString();
+            overheadSetting.Value = overheadAccountId.ToString();
+            setup.CompanySettings.AddRange(
+                new CompanySetting { CompanyId = scenario.CompanyId, Key = "manufacturing.accounting.scrapExpenseAccountId", Value = scenario.ExpenseAccountId.ToString() },
+                new CompanySetting { CompanyId = scenario.CompanyId, Key = "manufacturing.accounting.reworkAbsorptionAccountId", Value = scenario.ExpenseAccountId.ToString() },
+                new CompanySetting { CompanyId = scenario.CompanyId, Key = "manufacturing.accounting.productionVarianceAccountId", Value = scenario.ExpenseAccountId.ToString() });
+            await setup.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var service = CreateService(ctx);
+            var centre = await service.CreateWorkCentreAsync(scenario.CompanyId, "WC-01",
+                "Assembly cell", 8m, 10m, 5m, null);
+            var operation = await service.ScheduleOperationAsync(scenario.CompanyId, scenario.WorkOrderId,
+                1, centre.Id, "Assembly", 1m, 2m,
+                new DateTime(2026, 12, 15), new DateTime(2026, 12, 15));
+            operationId = operation.Id;
+            var competingWorkOrderId = Guid.NewGuid();
+            ctx.WorkOrders.Add(new WorkOrder
+            {
+                Id = competingWorkOrderId, CompanyId = scenario.CompanyId,
+                WoNo = "WO-CAPACITY-OVERFLOW", BomHeaderId = (await ctx.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId)).BomHeaderId,
+                QtyToProduce = 1m, Status = WorkOrderStatus.Draft
+            });
+            await ctx.SaveChangesAsync();
+            var capacityError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ScheduleOperationAsync(scenario.CompanyId, competingWorkOrderId, 1,
+                    centre.Id, "Overflow operation", 0m, 7m,
+                    new DateTime(2026, 12, 15), new DateTime(2026, 12, 15)));
+            Assert.Contains("over capacity", capacityError.Message);
+            await service.ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 15));
+            await service.StartOperationAsync(scenario.CompanyId, operationId, operatorId,
+                new DateTime(2026, 12, 15));
+            await service.CompleteOperationAsync(scenario.CompanyId, operationId, 3m, 1m,
+                new DateTime(2026, 12, 15, 15, 0, 0), Guid.NewGuid());
+
+            var inProcess = await service.RecordInspectionAsync(scenario.CompanyId, scenario.WorkOrderId,
+                operationId, "InProcess", 1m, 0m, 0m, 1m,
+                new DateTime(2026, 12, 15, 15, 1, 0), inspectorId, "inspection://in-process/01");
+            Assert.Equal("ReworkRequired", inProcess.Result);
+            var rework = await service.PrepareReworkAsync(scenario.CompanyId, scenario.WorkOrderId,
+                operationId, 1m, 5m, "Correct assembly alignment", reworkPreparer);
+            await service.ApproveReworkAsync(scenario.CompanyId, rework.Id, reworkApprover);
+            await service.PostReworkAsync(scenario.CompanyId, rework.Id, reworkPoster, new DateTime(2026, 12, 15));
+
+            var earlyFinalInspection = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordInspectionAsync(scenario.CompanyId, scenario.WorkOrderId,
+                    null, "Final", 1m, 0.5m, 0.5m, 0m,
+                    new DateTime(2026, 12, 15, 14, 59, 0), Guid.NewGuid(), "inspection://final/early"));
+            Assert.Contains("before the last routing operation", earlyFinalInspection.Message);
+            var finalInspection = await service.RecordInspectionAsync(scenario.CompanyId, scenario.WorkOrderId,
+                null, "Final", 1m, 0.5m, 0.5m, 0m,
+                new DateTime(2026, 12, 15, 15, 1, 0), Guid.NewGuid(), "inspection://final/01");
+            Assert.Equal("Rejected", finalInspection.Result);
+            var scrap = await service.PrepareScrapAsync(scenario.CompanyId, scenario.WorkOrderId,
+                0.5m, "FINAL-QUALITY-REJECT", scrapPreparer);
+            await service.ApproveScrapAsync(scenario.CompanyId, scrap.Id, scrapApprover);
+            await service.PostScrapAsync(scenario.CompanyId, scrap.Id, scrapPoster, new DateTime(2026, 12, 15));
+
+            await service.CompleteAsync(scenario.CompanyId, scenario.WorkOrderId, 0.5m, 30m, 15m,
+                new DateTime(2026, 12, 15), CancellationToken.None, completionUserId);
+            var reconciliation = await service.GetWipReconciliationAsync(scenario.CompanyId, scenario.WorkOrderId);
+            Assert.True(reconciliation.Reconciled, string.Join(" | ", reconciliation.Exceptions));
+            Assert.Equal(0m, reconciliation.ExpectedWip);
+            Assert.Equal(0m, reconciliation.LedgerWip);
+        }
+
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var completed = await verify.WorkOrders.SingleAsync(x => x.Id == scenario.WorkOrderId);
+        Assert.Equal(WorkOrderStatus.Completed, completed.Status);
+        Assert.Equal(0.5m, completed.QtyProduced);
+        Assert.Equal(0.5m, completed.TotalScrapQuantity);
+        Assert.Equal(5m, completed.TotalReworkCost);
+        Assert.Equal(27.5m, completed.TotalScrapCost);
+        Assert.Equal(2.5m, completed.ProductionVariance);
+        var variance = await verify.ManufacturingVariances.SingleAsync(x => x.WorkOrderId == scenario.WorkOrderId);
+        Assert.Equal(2.5m, variance.TotalVariance);
+        Assert.Equal(completionUserId, variance.PostedBy);
+        Assert.NotNull(variance.JournalEntryId);
+        Assert.Equal("Posted", (await verify.ManufacturingScrapRecords.SingleAsync()).Status);
+        Assert.Equal("Posted", (await verify.ManufacturingReworkRecords.SingleAsync()).Status);
+        Assert.Equal(0.5m, (await verify.InventoryItems.SingleAsync(x => x.Id == scenario.FinishedItemId)).QuantityOnHand);
     }
 
     private static async Task<Scenario> SeedScenarioAsync(TestDb db, decimal secondComponentQuantity, WorkOrderStatus workOrderStatus)
@@ -236,8 +577,8 @@ public sealed class ManufacturingWorkflowIntegrationTests
             EffectiveDate = new DateTime(2026, 12, 1), StandardBatchQty = 1m, Status = BomStatus.Active,
             Lines = new List<BomLine>
             {
-                new() { ComponentItemId = firstComponentId, QtyPerUnit = 1m, UnitOfMeasure = "EA", ScrapFactor = 0m },
-                new() { ComponentItemId = secondComponentId, QtyPerUnit = 1m, UnitOfMeasure = "EA", ScrapFactor = 0m }
+                new() { ComponentItemId = firstComponentId, QtyPerUnit = 1m, UnitOfMeasure = "EA", ScrapFactor = 0m, StandardUnitCost = 2m },
+                new() { ComponentItemId = secondComponentId, QtyPerUnit = 1m, UnitOfMeasure = "EA", ScrapFactor = 0m, StandardUnitCost = 3m }
             }
         });
         seed.WorkOrders.Add(new WorkOrder
@@ -254,4 +595,28 @@ public sealed class ManufacturingWorkflowIntegrationTests
 
     private sealed record Scenario(Guid CompanyId, Guid TenantId, Guid FirstComponentId,
         Guid SecondComponentId, Guid FinishedItemId, Guid WorkOrderId, Guid WipAccountId, Guid ExpenseAccountId);
+
+    [PostgresFact]
+    public async Task Standard_material_cost_uses_frozen_bom_cost_not_live_inventory_average()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
+        await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var service = CreateService(ctx);
+        var bomId = await ctx.WorkOrders.Where(x => x.Id == scenario.WorkOrderId)
+            .Select(x => x.BomHeaderId).SingleAsync();
+
+        var originalStandard = await service.CalculateStandardUnitCostAsync(scenario.CompanyId, bomId);
+        Assert.Equal(5m, originalStandard);
+
+        var first = await ctx.InventoryItems.SingleAsync(x => x.Id == scenario.FirstComponentId);
+        var second = await ctx.InventoryItems.SingleAsync(x => x.Id == scenario.SecondComponentId);
+        first.AverageCost = 25m;
+        second.AverageCost = 35m;
+        await ctx.SaveChangesAsync();
+
+        var recalculatedStandard = await service.CalculateStandardUnitCostAsync(scenario.CompanyId, bomId);
+        Assert.Equal(5m, recalculatedStandard);
+    }
+
 }

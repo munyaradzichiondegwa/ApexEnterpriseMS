@@ -5,6 +5,19 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.Application.Services
 {
+    public record AssetComponentAllocationRequest(Guid ComponentAssetId, decimal AllocatedCost);
+    public record FixedAssetLifecycleReconciliationRow(Guid AssetId, string AssetNo, AssetStatus Status,
+        decimal AcquisitionCost, decimal AccumulatedDepreciation, decimal CurrentNbv,
+        int DepreciationCount, int RevaluationCount, int ImpairmentCount, int ComponentAllocationCount,
+        bool JournalEvidenceComplete, bool DisposalEvidenceComplete, bool ChronologyValid,
+        IReadOnlyList<string> Exceptions);
+    public record FixedAssetControlAccountReconciliation(Guid AccountId, string AccountCode, string AccountName,
+        string AccountRole, decimal SubledgerBalance, decimal LedgerBalance, decimal Difference,
+        bool Reconciled, string? Exception);
+    public record FixedAssetLifecycleReconciliation(Guid CompanyId, int AssetCount, int ExceptionCount,
+        bool Reconciled, IReadOnlyList<FixedAssetLifecycleReconciliationRow> Rows,
+        IReadOnlyList<FixedAssetControlAccountReconciliation> ControlAccounts);
+
     /// <summary>PRD Module 7 (Fixed Assets): asset register, straight-line and reducing-balance
     /// depreciation, monthly batch depreciation run, and disposal accounting.</summary>
     public class FixedAssetService
@@ -18,9 +31,300 @@ namespace ApexERP.Application.Services
             _gl = gl;
         }
 
+        public Task<Guid> PrepareComponentCostAllocationAsync(Guid companyId, Guid parentAssetId,
+            DateTime allocationDate, string reason, IEnumerable<AssetComponentAllocationRequest> requestedAllocations,
+            Guid preparedBy, CancellationToken ct = default)
+        {
+            var requests = requestedAllocations?.ToList()
+                ?? throw new ArgumentNullException(nameof(requestedAllocations));
+            if (allocationDate == default || string.IsNullOrWhiteSpace(reason) || preparedBy == Guid.Empty ||
+                requests.Count == 0 || requests.Any(x => x.ComponentAssetId == Guid.Empty || x.AllocatedCost <= 0m) ||
+                requests.Select(x => x.ComponentAssetId).Distinct().Count() != requests.Count)
+                throw new InvalidOperationException("A valid date, reason, preparer and unique positive component allocations are required.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync("fixed-asset-component-allocation:" +
+                    companyId.ToString("N") + ":" + parentAssetId.ToString("N"), token);
+                // Share the asset lifecycle locks with depreciation, revaluation, impairment
+                // and disposal. Stable ordering avoids deadlocks for multi-component batches.
+                foreach (var assetId in requests.Select(x => x.ComponentAssetId).Append(parentAssetId)
+                    .Distinct().OrderBy(x => x))
+                    await _db.AcquireTransactionLockAsync(
+                        $"fixed-assets:asset:{companyId:N}:{assetId:N}", token);
+                if (await _db.FixedAssetComponentAllocations.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ParentAssetId == parentAssetId && x.Status == "Draft", token))
+                    throw new InvalidOperationException("This parent asset already has an open component allocation batch.");
+
+                var parent = await _db.FixedAssets.Include(x => x.Category).FirstOrDefaultAsync(x =>
+                    x.Id == parentAssetId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The parent asset does not belong to this company.");
+                if (parent.Status != AssetStatus.Active || parent.ParentAssetId.HasValue)
+                    throw new InvalidOperationException("Only an active top-level asset can transfer acquisition cost to its components.");
+                if (allocationDate.Date < parent.AcquisitionDate.Date)
+                    throw new InvalidOperationException("A component cost allocation cannot precede the parent asset acquisition date.");
+                var totalCost = requests.Sum(x => x.AllocatedCost);
+                if (parent.AcquisitionCost <= 0m || parent.CurrentNbv < 0m || parent.ResidualValue < 0m ||
+                    totalCost <= 0m || parent.AcquisitionCost - totalCost < parent.ResidualValue)
+                    throw new InvalidOperationException("The requested component cost exceeds the parent's remaining depreciable cost or carrying amount.");
+
+                var componentIds = requests.Select(x => x.ComponentAssetId).ToList();
+                var components = await _db.FixedAssets.Include(x => x.Category)
+                    .Where(x => x.CompanyId == companyId && componentIds.Contains(x.Id)).ToListAsync(token);
+                if (components.Count != requests.Count || components.Any(x =>
+                    x.Status != AssetStatus.Active || x.ParentAssetId != parentAssetId))
+                    throw new InvalidOperationException("Every allocation target must be an active component of the selected parent asset.");
+                foreach (var asset in components.Append(parent))
+                {
+                    var latestEventDate = await GetLatestAssetEventDateAsync(
+                        companyId, asset.Id, asset.AcquisitionDate, token);
+                    if (allocationDate.Date < latestEventDate.Date)
+                        throw new InvalidOperationException("Component allocation cannot precede an existing depreciation, revaluation, impairment or component-transfer event for asset " + asset.AssetNo + ".");
+                }
+
+                var totalAccumulatedDepreciation = Math.Round(
+                    parent.AccumulatedDepreciation * totalCost / parent.AcquisitionCost, 2,
+                    MidpointRounding.AwayFromZero);
+                if (totalAccumulatedDepreciation < 0m || totalAccumulatedDepreciation > parent.AccumulatedDepreciation)
+                    throw new InvalidOperationException("The component allocation produces an invalid accumulated-depreciation transfer.");
+                if (parent.CumulativeRevaluationSurplus < 0m)
+                    throw new InvalidOperationException("The parent asset has an invalid negative cumulative revaluation surplus.");
+                var totalRevaluationSurplus = Math.Round(
+                    parent.CumulativeRevaluationSurplus * totalCost / parent.AcquisitionCost, 2,
+                    MidpointRounding.AwayFromZero);
+                var carryingValueToTransfer = totalCost - totalAccumulatedDepreciation + totalRevaluationSurplus;
+                if (parent.CurrentNbv + 0.01m < carryingValueToTransfer ||
+                    parent.CurrentNbv - carryingValueToTransfer < parent.ResidualValue - 0.01m)
+                    throw new InvalidOperationException("The parent's current carrying amount cannot support the requested transfer while preserving its residual value.");
+
+                var batchId = Guid.NewGuid();
+                var remainingAccumulatedDepreciation = totalAccumulatedDepreciation;
+                var remainingRevaluationSurplus = totalRevaluationSurplus;
+                var orderedRequests = requests.OrderBy(x => x.ComponentAssetId).ToList();
+                for (var index = 0; index < orderedRequests.Count; index++)
+                {
+                    var request = orderedRequests[index];
+                    var component = components.Single(x => x.Id == request.ComponentAssetId);
+                    var allocatedAccumulatedDepreciation = index == orderedRequests.Count - 1
+                        ? remainingAccumulatedDepreciation
+                        : Math.Round(totalAccumulatedDepreciation * request.AllocatedCost / totalCost, 2,
+                            MidpointRounding.AwayFromZero);
+                    var allocatedRevaluationSurplus = index == orderedRequests.Count - 1
+                        ? remainingRevaluationSurplus
+                        : Math.Round(totalRevaluationSurplus * request.AllocatedCost / totalCost, 2,
+                            MidpointRounding.AwayFromZero);
+                    remainingAccumulatedDepreciation -= allocatedAccumulatedDepreciation;
+                    remainingRevaluationSurplus -= allocatedRevaluationSurplus;
+                    if (component.AccumulatedDepreciation + allocatedAccumulatedDepreciation >
+                        component.AcquisitionCost + request.AllocatedCost - component.ResidualValue ||
+                        component.CurrentNbv + request.AllocatedCost - allocatedAccumulatedDepreciation +
+                        allocatedRevaluationSurplus < component.ResidualValue)
+                        throw new InvalidOperationException("A component's allocated depreciation or revaluation-adjusted carrying value would breach its residual value.");
+                    _db.FixedAssetComponentAllocations.Add(new FixedAssetComponentAllocation
+                    {
+                        CompanyId = companyId, BatchId = batchId, ParentAssetId = parentAssetId,
+                        ComponentAssetId = component.Id, AllocatedCost = request.AllocatedCost,
+                        AllocatedAccumulatedDepreciation = allocatedAccumulatedDepreciation,
+                        AllocatedRevaluationSurplus = allocatedRevaluationSurplus,
+                        AllocationDate = allocationDate, Reason = reason.Trim(), Status = "Draft",
+                        PreparedBy = preparedBy, PreparedAt = DateTime.UtcNow
+                    });
+                }
+
+                await _db.SaveChangesAsync(token);
+                return batchId;
+            }, ct);
+        }
+
+        public Task<IReadOnlyList<FixedAssetComponentAllocation>> PostComponentCostAllocationAsync(
+            Guid companyId, Guid batchId, Guid postedBy, CancellationToken ct = default)
+        {
+            if (postedBy == Guid.Empty)
+                throw new InvalidOperationException("An independent posting user is required.");
+            return _db.InTransactionAsync<IReadOnlyList<FixedAssetComponentAllocation>>(async token =>
+            {
+                var allocations = await _db.FixedAssetComponentAllocations.Where(x =>
+                    x.CompanyId == companyId && x.BatchId == batchId).OrderBy(x => x.ComponentAssetId).ToListAsync(token);
+                if (allocations.Count == 0 || allocations.Any(x => x.Status != "Draft"))
+                    throw new InvalidOperationException("Only a complete, unposted component allocation batch can be posted.");
+                var preparedBy = allocations[0].PreparedBy;
+                if (allocations.Any(x => x.PreparedBy != preparedBy) || preparedBy == postedBy)
+                    throw new InvalidOperationException("The component allocation preparer cannot post the batch.");
+                var parentAssetId = allocations[0].ParentAssetId;
+                if (allocations.Any(x => x.ParentAssetId != parentAssetId))
+                    throw new InvalidOperationException("A component allocation batch cannot span multiple parent assets.");
+
+                await _db.AcquireTransactionLockAsync("fixed-asset-component-allocation:" +
+                    companyId.ToString("N") + ":" + parentAssetId.ToString("N"), token);
+                foreach (var assetId in allocations.Select(x => x.ComponentAssetId).Append(parentAssetId)
+                    .Distinct().OrderBy(x => x))
+                    await _db.AcquireTransactionLockAsync(
+                        $"fixed-assets:asset:{companyId:N}:{assetId:N}", token);
+
+                // A competing poster may have loaded the same draft batch before waiting on
+                // the parent lock. Refresh every row after acquiring the lifecycle locks so a waiter cannot
+                // post stale Draft entities a second time.
+                foreach (var allocation in allocations)
+                    await _db.Entry(allocation).ReloadAsync(token);
+                if (allocations.Any(x => _db.Entry(x).State == EntityState.Detached ||
+                    x.CompanyId != companyId || x.BatchId != batchId || x.Status != "Draft"))
+                    throw new InvalidOperationException("The component allocation batch was changed by another posting operation; reload it before retrying.");
+
+                var parent = await _db.FixedAssets.Include(x => x.Category).FirstOrDefaultAsync(x =>
+                    x.Id == parentAssetId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The parent asset no longer exists in this company.");
+                if (parent.Status != AssetStatus.Active || parent.ParentAssetId.HasValue)
+                    throw new InvalidOperationException("The parent asset is no longer eligible for component allocation.");
+                var totalCost = allocations.Sum(x => x.AllocatedCost);
+                var totalAccumulatedDepreciation = allocations.Sum(x => x.AllocatedAccumulatedDepreciation);
+                var totalRevaluationSurplus = allocations.Sum(x => x.AllocatedRevaluationSurplus);
+                if (parent.AcquisitionCost <= 0m)
+                    throw new InvalidOperationException("The parent asset has no remaining gross acquisition cost to allocate.");
+                var expectedAccumulatedDepreciation = Math.Round(
+                    parent.AccumulatedDepreciation * totalCost / parent.AcquisitionCost, 2,
+                    MidpointRounding.AwayFromZero);
+                var expectedRevaluationSurplus = Math.Round(
+                    parent.CumulativeRevaluationSurplus * totalCost / parent.AcquisitionCost, 2,
+                    MidpointRounding.AwayFromZero);
+                if (Math.Abs(expectedAccumulatedDepreciation - totalAccumulatedDepreciation) > 0.01m ||
+                    Math.Abs(expectedRevaluationSurplus - allocations.Sum(x => x.AllocatedRevaluationSurplus)) > 0.01m ||
+                    parent.AcquisitionCost - totalCost < parent.ResidualValue ||
+                    parent.CurrentNbv + 0.01m < totalCost - totalAccumulatedDepreciation + totalRevaluationSurplus ||
+                    parent.CurrentNbv - (totalCost - totalAccumulatedDepreciation + totalRevaluationSurplus) <
+                        parent.ResidualValue - 0.01m ||
+                    parent.CumulativeRevaluationSurplus < totalRevaluationSurplus)
+                    throw new InvalidOperationException("The parent asset's cost, depreciation or revaluation surplus changed after preparation; prepare a new allocation batch.");
+
+                var componentIds = allocations.Select(x => x.ComponentAssetId).ToList();
+                var components = await _db.FixedAssets.Include(x => x.Category)
+                    .Where(x => x.CompanyId == companyId && componentIds.Contains(x.Id)).ToListAsync(token);
+                if (components.Count != allocations.Count || components.Any(x =>
+                    x.Status != AssetStatus.Active || x.ParentAssetId != parentAssetId))
+                    throw new InvalidOperationException("Every allocation target must remain an active component of the parent asset.");
+                var remainingDepreciation = totalAccumulatedDepreciation;
+                var remainingSurplus = allocations.Sum(x => x.AllocatedRevaluationSurplus);
+                foreach (var allocation in allocations)
+                {
+                    var expectedDepreciation = allocation == allocations[^1]
+                        ? remainingDepreciation
+                        : Math.Round(totalAccumulatedDepreciation * allocation.AllocatedCost / totalCost, 2,
+                            MidpointRounding.AwayFromZero);
+                    var expectedSurplus = allocation == allocations[^1]
+                        ? remainingSurplus
+                        : Math.Round(allocations.Sum(x => x.AllocatedRevaluationSurplus) *
+                            allocation.AllocatedCost / totalCost, 2, MidpointRounding.AwayFromZero);
+                    if (Math.Abs(expectedDepreciation - allocation.AllocatedAccumulatedDepreciation) > 0.01m ||
+                        Math.Abs(expectedSurplus - allocation.AllocatedRevaluationSurplus) > 0.01m)
+                        throw new InvalidOperationException("Component depreciation and revaluation-surplus allocations must follow the approved proportional allocation schedule.");
+                    remainingDepreciation -= expectedDepreciation;
+                    remainingSurplus -= expectedSurplus;
+                    var component = components.Single(x => x.Id == allocation.ComponentAssetId);
+                    if (component.CurrentNbv + allocation.AllocatedCost - allocation.AllocatedAccumulatedDepreciation +
+                        allocation.AllocatedRevaluationSurplus < component.ResidualValue ||
+                        component.AccumulatedDepreciation + allocation.AllocatedAccumulatedDepreciation >
+                        component.AcquisitionCost + allocation.AllocatedCost - component.ResidualValue)
+                        throw new InvalidOperationException("The component allocation would reduce carrying value below its residual value.");
+                }
+
+                var allocationDate = allocations[0].AllocationDate;
+                if (allocations.Any(x => x.AllocationDate != allocationDate))
+                    throw new InvalidOperationException("All component allocations in a batch must use one accounting date.");
+                foreach (var asset in components.Append(parent))
+                {
+                    var latestAssetEvent = await GetLatestAssetEventDateAsync(
+                        companyId, asset.Id, asset.AcquisitionDate, token);
+                    if (allocationDate.Date < latestAssetEvent.Date)
+                        throw new InvalidOperationException("Component allocation cannot be backdated before depreciation, revaluation or impairment for asset " + asset.AssetNo + ".");
+                }
+
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the component allocation company.");
+                // Preserve the tenant boundary while allowing legacy tenantless companies to resolve.
+                var company = await _db.Companies.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.Id == companyId && x.TenantId == _db.CurrentTenantId, token)
+                    ?? throw new InvalidOperationException("Company not found in the active tenant.");
+                var glLines = new List<GlLineRequest>();
+                foreach (var allocation in allocations)
+                {
+                    var component = components.Single(x => x.Id == allocation.ComponentAssetId);
+                    glLines.Add(new GlLineRequest(component.Category!.AssetAccountId,
+                        allocation.AllocatedCost + allocation.AllocatedRevaluationSurplus, 0m,
+                        company.FunctionalCurrency, 1m, component.CostCentreId ?? parent.CostCentreId,
+                        "Transfer acquisition cost and revaluation uplift to component " + component.AssetNo));
+                }
+                glLines.Add(new GlLineRequest(parent.Category!.AssetAccountId, 0m,
+                    totalCost + totalRevaluationSurplus,
+                    company.FunctionalCurrency, 1m, parent.CostCentreId,
+                    "Transfer acquisition cost and revaluation uplift from parent " + parent.AssetNo));
+                if (totalAccumulatedDepreciation > 0m)
+                {
+                    glLines.Add(new GlLineRequest(parent.Category.AccumulatedDepreciationAccountId,
+                        totalAccumulatedDepreciation, 0m, company.FunctionalCurrency, 1m,
+                        parent.CostCentreId, "Transfer parent accumulated depreciation"));
+                    foreach (var allocation in allocations.Where(x => x.AllocatedAccumulatedDepreciation > 0m))
+                    {
+                        var component = components.Single(x => x.Id == allocation.ComponentAssetId);
+                        glLines.Add(new GlLineRequest(component.Category!.AccumulatedDepreciationAccountId, 0m,
+                            allocation.AllocatedAccumulatedDepreciation, company.FunctionalCurrency, 1m,
+                            component.CostCentreId ?? parent.CostCentreId,
+                            "Transfer accumulated depreciation to component " + component.AssetNo));
+                    }
+                }
+                if (totalRevaluationSurplus > 0m)
+                {
+                    var parentEquityAccountId = parent.Category!.RevaluationSurplusEquityAccountId;
+                    if (!parentEquityAccountId.HasValue || !await _db.GlAccounts.AnyAsync(x =>
+                        x.CompanyId == companyId && x.Id == parentEquityAccountId.Value &&
+                        x.IsActive && x.IsPostable && x.Type == GlAccountType.Equity, token))
+                        throw new InvalidOperationException("The parent asset requires an active, postable revaluation-surplus Equity account before component allocation.");
+                    glLines.Add(new GlLineRequest(parentEquityAccountId.Value, totalRevaluationSurplus, 0m,
+                        company.FunctionalCurrency, 1m, parent.CostCentreId,
+                        "Transfer parent revaluation surplus to component assets"));
+                    foreach (var allocation in allocations.Where(x => x.AllocatedRevaluationSurplus > 0m))
+                    {
+                        var component = components.Single(x => x.Id == allocation.ComponentAssetId);
+                        var componentEquityAccountId = component.Category!.RevaluationSurplusEquityAccountId;
+                        if (!componentEquityAccountId.HasValue || !await _db.GlAccounts.AnyAsync(x =>
+                            x.CompanyId == companyId && x.Id == componentEquityAccountId.Value &&
+                            x.IsActive && x.IsPostable && x.Type == GlAccountType.Equity, token))
+                            throw new InvalidOperationException("Every component category requires an active, postable revaluation-surplus Equity account.");
+                        glLines.Add(new GlLineRequest(componentEquityAccountId.Value, 0m,
+                            allocation.AllocatedRevaluationSurplus, company.FunctionalCurrency, 1m,
+                            component.CostCentreId ?? parent.CostCentreId,
+                            "Transfer revaluation surplus to component " + component.AssetNo));
+                    }
+                }
+
+                var journal = await _gl.PostAsync(companyId, allocationDate, JournalSource.Assets,
+                    "Fixed-asset component cost allocation " + batchId.ToString("N"),
+                    "ASSET-COMPONENT-ALLOC-" + batchId.ToString("N"), glLines, token);
+
+                parent.AcquisitionCost -= totalCost;
+                parent.AccumulatedDepreciation -= totalAccumulatedDepreciation;
+                parent.CurrentNbv -= totalCost - totalAccumulatedDepreciation + totalRevaluationSurplus;
+                parent.CumulativeRevaluationSurplus -= totalRevaluationSurplus;
+                foreach (var allocation in allocations)
+                {
+                    var component = components.Single(x => x.Id == allocation.ComponentAssetId);
+                    component.AcquisitionCost += allocation.AllocatedCost;
+                    component.AccumulatedDepreciation += allocation.AllocatedAccumulatedDepreciation;
+                    component.CurrentNbv += allocation.AllocatedCost -
+                        allocation.AllocatedAccumulatedDepreciation + allocation.AllocatedRevaluationSurplus;
+                    component.CumulativeRevaluationSurplus += allocation.AllocatedRevaluationSurplus;
+                    allocation.Status = "Posted";
+                    allocation.PostedBy = postedBy;
+                    allocation.PostedAt = DateTime.UtcNow;
+                    allocation.JournalEntryId = journal.Id;
+                }
+                await _db.SaveChangesAsync(token);
+                return allocations;
+            }, ct);
+        }
+
         public Task<FixedAsset> RegisterAssetAsync(Guid companyId, string assetNo, string name, Guid categoryId,
             DateTime acquisitionDate, decimal acquisitionCost, DepreciationMethod method, int usefulLifeMonths,
-            decimal residualValue, Guid? costCentreId, CancellationToken ct = default)
+            decimal residualValue, Guid? costCentreId, CancellationToken ct = default,
+            Guid? parentAssetId = null, Guid? acquisitionJournalLineId = null)
         {
             if (string.IsNullOrWhiteSpace(assetNo) || string.IsNullOrWhiteSpace(name))
                 throw new InvalidOperationException("An asset number and name are required.");
@@ -32,13 +336,51 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
-                if (!await _db.AssetCategories.AnyAsync(c => c.Id == categoryId && c.CompanyId == companyId, token))
-                    throw new InvalidOperationException("The asset category does not belong to this company.");
+                var category = await _db.AssetCategories.FirstOrDefaultAsync(c =>
+                    c.Id == categoryId && c.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The asset category does not belong to this company.");
+                if (parentAssetId == Guid.Empty)
+                    throw new InvalidOperationException("A component parent asset must be a valid identifier.");
+                if (parentAssetId.HasValue && !await _db.FixedAssets.AnyAsync(a =>
+                    a.Id == parentAssetId.Value && a.CompanyId == companyId && a.Status == AssetStatus.Active, token))
+                    throw new InvalidOperationException("A component must reference an active parent asset in this company.");
+                var requiredAccounts = await _db.GlAccounts.Where(a =>
+                    a.CompanyId == companyId && a.IsActive && a.IsPostable &&
+                    new[] { category.AssetAccountId, category.DepreciationExpenseAccountId,
+                        category.AccumulatedDepreciationAccountId }.Contains(a.Id)).ToListAsync(token);
+                if (requiredAccounts.Count != 3 ||
+                    !requiredAccounts.Any(a => a.Id == category.AssetAccountId && a.Type == GlAccountType.Asset) ||
+                    !requiredAccounts.Any(a => a.Id == category.DepreciationExpenseAccountId && a.Type == GlAccountType.Expense) ||
+                    !requiredAccounts.Any(a => a.Id == category.AccumulatedDepreciationAccountId && a.Type == GlAccountType.Asset))
+                    throw new InvalidOperationException("The asset category must have active, postable same-company Asset, Expense and accumulated-depreciation Asset accounts.");
                 if (costCentreId.HasValue && !await _db.CostCentres.AnyAsync(c =>
                     c.Id == costCentreId.Value && c.CompanyId == companyId, token))
                     throw new InvalidOperationException("The cost centre does not belong to this company.");
                 if (await _db.FixedAssets.AnyAsync(a => a.CompanyId == companyId && a.AssetNo == assetNo.Trim(), token))
                     throw new InvalidOperationException("The asset number already exists in this company.");
+
+                if (acquisitionJournalLineId.HasValue)
+                {
+                    var sourceId = acquisitionJournalLineId.Value;
+                    await _db.AcquireTransactionLockAsync($"fixed-assets:acquisition:{companyId:N}:{sourceId:N}", token);
+                    var source = await (from line in _db.JournalLines
+                        join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                        where line.Id == sourceId && journal.CompanyId == companyId
+                        select new { line.GlAccountId, line.BaseDebit, line.BaseCredit, journal.Status,
+                            journal.ReversalOfId, journal.EntryDate, JournalId = journal.Id }).SingleOrDefaultAsync(token);
+                    if (source == null || source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
+                        source.GlAccountId != category.AssetAccountId || source.BaseCredit != 0m ||
+                        source.BaseDebit != acquisitionCost || source.EntryDate.Date > acquisitionDate.Date)
+                        throw new InvalidOperationException("Acquisition source must be a posted asset-cost debit in this company matching the functional-currency cost and date.");
+                    await _db.AcquireTransactionLockAsync($"journal:{source.JournalId:N}", token);
+                    if (!await _db.JournalEntries.AnyAsync(j => j.Id == source.JournalId && j.CompanyId == companyId && j.Status == JournalStatus.Posted, token) ||
+                        await _db.JournalEntries.AnyAsync(j => j.CompanyId == companyId &&
+                        j.ReversalOfId == source.JournalId, token))
+                        throw new InvalidOperationException("The acquisition source journal has been reversed.");
+                    if (await _db.FixedAssets.AnyAsync(a => a.CompanyId == companyId &&
+                        a.AcquisitionJournalLineId == sourceId, token))
+                        throw new InvalidOperationException("The acquisition source line is already linked to an asset.");
+                }
 
                 var asset = new FixedAsset
                 {
@@ -54,7 +396,9 @@ namespace ApexERP.Application.Services
                     AccumulatedDepreciation = 0m,
                     CurrentNbv = acquisitionCost,
                     Status = AssetStatus.Active,
-                    CostCentreId = costCentreId
+                    CostCentreId = costCentreId,
+                    ParentAssetId = parentAssetId,
+                    AcquisitionJournalLineId = acquisitionJournalLineId
                 };
                 _db.FixedAssets.Add(asset);
                 await _db.SaveChangesAsync(token);
@@ -69,6 +413,11 @@ namespace ApexERP.Application.Services
         {
             if (asset.UsefulLifeMonths <= 0)
                 throw new InvalidOperationException($"Asset {asset.AssetNo} has an invalid useful life.");
+            if (!Enum.IsDefined(typeof(DepreciationMethod), asset.DepreciationMethod))
+                throw new InvalidOperationException($"Asset {asset.AssetNo} has an unsupported depreciation method.");
+            if (asset.AcquisitionDate == default || asset.ResidualValue < 0m ||
+                asset.CurrentNbv < 0m || asset.CurrentNbv < asset.ResidualValue)
+                throw new InvalidOperationException($"Asset {asset.AssetNo} has invalid carrying-value or acquisition data.");
             if (asset.Status != AssetStatus.Active || asset.CurrentNbv <= asset.ResidualValue) return 0m;
 
             decimal charge = asset.DepreciationMethod switch
@@ -103,8 +452,14 @@ namespace ApexERP.Application.Services
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("Company functional currency is not configured.");
                 var assets = await _db.FixedAssets.Include(a => a.Category)
-                    .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active)
+                    .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active &&
+                        a.AcquisitionDate.Date <= periodDate.Date)
                     .OrderBy(a => a.CategoryId).ThenBy(a => a.AssetNo).ToListAsync(token);
+                var costCentreIds = assets.Where(a => a.CostCentreId.HasValue)
+                    .Select(a => a.CostCentreId!.Value).Distinct().ToList();
+                if (costCentreIds.Count > 0 && await _db.CostCentres.CountAsync(c =>
+                    c.CompanyId == companyId && costCentreIds.Contains(c.Id), token) != costCentreIds.Count)
+                    throw new InvalidOperationException("Every depreciated asset cost centre must remain valid in this company.");
                 var entries = new List<DepreciationEntry>();
 
                 foreach (var group in assets.GroupBy(a => a.CategoryId))
@@ -119,6 +474,10 @@ namespace ApexERP.Application.Services
                     foreach (var asset in group)
                     {
                         await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{asset.Id:N}", token);
+                        var latestAssetEventDate = await GetLatestAssetEventDateAsync(
+                            companyId, asset.Id, asset.AcquisitionDate, token);
+                        if (periodDate.Date < latestAssetEventDate.Date)
+                            throw new InvalidOperationException($"Depreciation for asset {asset.AssetNo} cannot be backdated before its latest depreciation, revaluation, impairment, component-allocation or component-disposal event.");
                         var amount = CalculateMonthlyDepreciation(asset);
                         if (amount <= 0m) continue;
                         asset.AccumulatedDepreciation += amount;
@@ -128,14 +487,22 @@ namespace ApexERP.Application.Services
                     }
 
                     if (categoryTotal <= 0m) continue;
+                    var depreciationLines = lineEntries.GroupBy(x => x.Asset.CostCentreId)
+                        .SelectMany(costCentreGroup =>
+                        {
+                            var costCentreTotal = costCentreGroup.Sum(x => x.Amount);
+                            return new[]
+                            {
+                                new GlLineRequest(category.DepreciationExpenseAccountId, costCentreTotal, 0,
+                                    functionalCurrency, 1m, costCentreGroup.Key, "Depreciation expense"),
+                                new GlLineRequest(category.AccumulatedDepreciationAccountId, 0, costCentreTotal,
+                                    functionalCurrency, 1m, costCentreGroup.Key, "Accumulated depreciation")
+                            };
+                        }).ToList();
                     var journal = await _gl.PostAsync(companyId, periodDate, JournalSource.Assets,
                         $"Depreciation - {category.Name} - {periodDate:yyyy-MM}",
                         $"DEPR-{periodDate:yyyyMM}-{category.Id.ToString()[..8]}",
-                        new[]
-                        {
-                            new GlLineRequest(category.DepreciationExpenseAccountId, categoryTotal, 0, functionalCurrency, 1m, null, "Depreciation expense"),
-                            new GlLineRequest(category.AccumulatedDepreciationAccountId, 0, categoryTotal, functionalCurrency, 1m, null, "Accumulated depreciation")
-                        }, token);
+                        depreciationLines, token);
 
                     foreach (var (asset, amount) in lineEntries)
                     {
@@ -172,8 +539,15 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Asset not found.");
                 if (asset.Status != AssetStatus.Active)
                     throw new InvalidOperationException("Asset is already disposed.");
+                if (await _db.FixedAssets.AnyAsync(child => child.CompanyId == companyId &&
+                    child.ParentAssetId == assetId && child.Status == AssetStatus.Active, token))
+                    throw new InvalidOperationException("An asset with active components cannot be disposed; dispose or transfer every component through its controlled lifecycle first.");
                 if (disposalDate.Date < asset.AcquisitionDate.Date)
                     throw new InvalidOperationException("The disposal date cannot precede the acquisition date.");
+                var latestAssetEventDate = await GetLatestAssetEventDateAsync(
+                    companyId, assetId, asset.AcquisitionDate, token);
+                if (disposalDate.Date < latestAssetEventDate.Date)
+                    throw new InvalidOperationException("The disposal date cannot precede the asset's latest depreciation, revaluation, impairment, component-allocation or component-disposal event.");
 
                 var category = asset.Category
                     ?? throw new InvalidOperationException("The asset category is missing.");
@@ -186,23 +560,35 @@ namespace ApexERP.Application.Services
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("Company functional currency is not configured.");
                 var gainLoss = proceeds - asset.CurrentNbv;
+                if (proceeds > 0m && !await _db.GlAccounts.AnyAsync(a =>
+                    a.Id == bankOrReceivableAccountId && a.CompanyId == companyId &&
+                    a.IsActive && a.IsPostable && a.Type == GlAccountType.Asset, token))
+                    throw new InvalidOperationException("Disposal proceeds require an active, postable same-company asset account.");
+                if (gainLoss != 0m)
+                {
+                    var expectedType = gainLoss > 0m ? GlAccountType.Income : GlAccountType.Expense;
+                    if (!await _db.GlAccounts.AnyAsync(a => a.Id == gainLossOnDisposalAccountId &&
+                        a.CompanyId == companyId && a.IsActive && a.IsPostable && a.Type == expectedType, token))
+                        throw new InvalidOperationException("The disposal gain or loss account must be active, postable and of the appropriate type in this company.");
+                }
 
                 var glLines = new List<GlLineRequest>
                 {
-                    new(category.AccumulatedDepreciationAccountId, asset.AccumulatedDepreciation, 0, functionalCurrency, 1m, null, "Clear accumulated depreciation"),
-                    new(bankOrReceivableAccountId, proceeds, 0, functionalCurrency, 1m, null, "Disposal proceeds"),
-                    new(category.AssetAccountId, 0, asset.AcquisitionCost, functionalCurrency, 1m, null, "Remove asset at cost")
+                    new(category.AccumulatedDepreciationAccountId, asset.AccumulatedDepreciation, 0, functionalCurrency, 1m, asset.CostCentreId, "Clear accumulated depreciation"),
+                    new(bankOrReceivableAccountId, proceeds, 0, functionalCurrency, 1m, asset.CostCentreId, "Disposal proceeds"),
+                    new(category.AssetAccountId, 0, asset.CurrentNbv + asset.AccumulatedDepreciation, functionalCurrency, 1m, asset.CostCentreId, "Remove gross carrying amount")
                 };
 
                 if (gainLoss > 0m)
-                    glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, 0, gainLoss, functionalCurrency, 1m, null, "Gain on disposal"));
+                    glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, 0, gainLoss, functionalCurrency, 1m, asset.CostCentreId, "Gain on disposal"));
                 else if (gainLoss < 0m)
-                    glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, -gainLoss, 0, functionalCurrency, 1m, null, "Loss on disposal"));
+                    glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, -gainLoss, 0, functionalCurrency, 1m, asset.CostCentreId, "Loss on disposal"));
 
-                await _gl.PostAsync(companyId, disposalDate, JournalSource.Assets,
+                var disposalJournal = await _gl.PostAsync(companyId, disposalDate, JournalSource.Assets,
                     $"Disposal of {asset.AssetNo}", asset.AssetNo, glLines, token);
 
                 asset.Status = AssetStatus.Disposed;
+                asset.DisposalJournalEntryId = disposalJournal.Id;
                 asset.DisposalDate = disposalDate;
                 asset.DisposalProceeds = proceeds;
                 asset.CurrentNbv = 0m;
@@ -212,11 +598,8 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
-        /// <summary>IAS 16 revaluation model: restates an asset to fair value. An increase is
-        /// recognised in Other Comprehensive Income (Revaluation Surplus equity account); this
-        /// implementation does not yet handle the reversal-through-P&amp;L case for a decrease below
-        /// a prior surplus (a refinement for a future pass -- flagged here rather than silently
-        /// mishandled) and simply posts the OCI side for any surplus amount, positive or negative.</summary>
+        /// <summary>Revalue to fair value, reversing available asset-specific OCI surplus
+        /// before recognising any excess decrease in profit or loss.</summary>
         public Task<AssetRevaluation> RevalueAsync(Guid companyId, Guid assetId, DateTime revaluationDate,
             decimal fairValue, string? valuerName, CancellationToken ct = default)
         {
@@ -231,6 +614,14 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Asset not found.");
                 if (asset.Status != AssetStatus.Active)
                     throw new InvalidOperationException("Cannot revalue a disposed asset.");
+                if (revaluationDate.Date < asset.AcquisitionDate.Date)
+                    throw new InvalidOperationException("The revaluation date cannot precede acquisition.");
+                var latestAssetEventDate = await GetLatestAssetEventDateAsync(
+                    companyId, assetId, asset.AcquisitionDate, token);
+                if (revaluationDate.Date < latestAssetEventDate.Date)
+                    throw new InvalidOperationException("The revaluation date cannot precede the asset's latest depreciation, revaluation, impairment, component-allocation or component-disposal event.");
+                if (asset.CumulativeRevaluationSurplus < 0m)
+                    throw new InvalidOperationException("The asset has an invalid negative cumulative revaluation surplus; reconcile its valuation history before revaluation.");
                 var category = asset.Category
                     ?? throw new InvalidOperationException("The asset category is missing.");
                 if (category.CompanyId != companyId)
@@ -247,25 +638,45 @@ namespace ApexERP.Application.Services
                 var nbvBefore = asset.CurrentNbv;
                 var surplus = fairValue - nbvBefore;
                 JournalEntry? journal = null;
-                if (surplus != 0m)
+                if (surplus > 0m)
                 {
                     journal = await _gl.PostAsync(companyId, revaluationDate, JournalSource.Assets,
                         $"Revaluation of {asset.AssetNo}", asset.AssetNo,
-                        surplus > 0m
-                            ? new[]
-                            {
-                                new GlLineRequest(category.AssetAccountId, surplus, 0, functionalCurrency, 1m, null, "Revaluation increase"),
-                                new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, 0, surplus, functionalCurrency, 1m, null, "Revaluation surplus (OCI)")
-                            }
-                            : new[]
-                            {
-                                new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, -surplus, 0, functionalCurrency, 1m, null, "Revaluation decrease (OCI)"),
-                                new GlLineRequest(category.AssetAccountId, 0, -surplus, functionalCurrency, 1m, null, "Revaluation decrease")
-                            }, token);
+                        new[]
+                        {
+                            new GlLineRequest(category.AssetAccountId, surplus, 0m, functionalCurrency, 1m, asset.CostCentreId, "Revaluation increase"),
+                            new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, 0m, surplus, functionalCurrency, 1m, asset.CostCentreId, "Revaluation surplus (OCI)")
+                        }, token);
+                    asset.CumulativeRevaluationSurplus += surplus;
+                }
+                else if (surplus < 0m)
+                {
+                    var decrease = -surplus;
+                    var ociReversal = Math.Min(decrease, Math.Max(0m, asset.CumulativeRevaluationSurplus));
+                    var profitOrLoss = decrease - ociReversal;
+                    var lines = new List<GlLineRequest>();
+                    if (ociReversal > 0m)
+                        lines.Add(new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value,
+                            ociReversal, 0m, functionalCurrency, 1m, asset.CostCentreId, "Reverse prior revaluation surplus (OCI)"));
+                    if (profitOrLoss > 0m)
+                    {
+                        var lossSetting = await _db.CompanySettings.FirstOrDefaultAsync(x =>
+                            x.CompanyId == companyId && x.Key == "fixed-assets.revaluationLossAccountId", token);
+                        if (lossSetting == null || !Guid.TryParse(lossSetting.Value, out var lossAccountId) ||
+                            !await _db.GlAccounts.AnyAsync(x => x.Id == lossAccountId && x.CompanyId == companyId &&
+                                x.IsActive && x.IsPostable && x.Type == GlAccountType.Expense, token))
+                            throw new InvalidOperationException("Configure an active, postable same-company Expense account at fixed-assets.revaluationLossAccountId before recognising a revaluation decrease beyond the asset's remaining revaluation surplus.");
+                        lines.Add(new GlLineRequest(lossAccountId, profitOrLoss, 0m, functionalCurrency,
+                            1m, asset.CostCentreId, "Revaluation decrease recognised in profit or loss"));
+                    }
+                    lines.Add(new GlLineRequest(category.AssetAccountId, 0m, decrease,
+                        functionalCurrency, 1m, asset.CostCentreId, "Revaluation decrease"));
+                    journal = await _gl.PostAsync(companyId, revaluationDate, JournalSource.Assets,
+                        $"Revaluation of {asset.AssetNo}", asset.AssetNo, lines, token);
+                    asset.CumulativeRevaluationSurplus = Math.Max(0m, asset.CumulativeRevaluationSurplus - ociReversal);
                 }
 
                 asset.CurrentNbv = fairValue;
-                asset.CumulativeRevaluationSurplus += surplus;
                 var revaluation = new AssetRevaluation
                 {
                     CompanyId = companyId,
@@ -281,6 +692,251 @@ namespace ApexERP.Application.Services
                 await _db.SaveChangesAsync(token);
                 return revaluation;
             }, ct);
+        }
+
+        public async Task<FixedAssetLifecycleReconciliation> GetLifecycleReconciliationAsync(
+            Guid companyId, CancellationToken ct = default)
+        {
+            var assets = await _db.FixedAssets.Where(x => x.CompanyId == companyId)
+                .OrderBy(x => x.AssetNo).ToListAsync(ct);
+            var assetIds = assets.Select(x => x.Id).ToArray();
+            var depreciation = await _db.DepreciationEntries.Where(x =>
+                x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
+                .Select(x => new { x.FixedAssetId, x.PeriodDate, x.JournalEntryId }).ToListAsync(ct);
+            var revaluations = await _db.AssetRevaluations.Where(x =>
+                x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
+                .Select(x => new { x.FixedAssetId, x.RevaluationDate, x.JournalEntryId }).ToListAsync(ct);
+            var impairments = await _db.ImpairmentAssessments.Where(x =>
+                x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
+                .Select(x => new { x.FixedAssetId, x.AssessmentDate, x.JournalEntryId, x.Status }).ToListAsync(ct);
+            var allocations = await _db.FixedAssetComponentAllocations.Where(x =>
+                x.CompanyId == companyId && (assetIds.Contains(x.ParentAssetId) ||
+                    assetIds.Contains(x.ComponentAssetId)))
+                .Select(x => new { x.Id, x.ParentAssetId, x.ComponentAssetId, x.AllocationDate,
+                    x.AllocatedCost, x.AllocatedAccumulatedDepreciation, x.AllocatedRevaluationSurplus,
+                    x.JournalEntryId, x.Status }).ToListAsync(ct);
+            var journalIds = depreciation.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value)
+                .Concat(revaluations.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Concat(impairments.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Concat(allocations.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Concat(assets.Where(x => x.DisposalJournalEntryId.HasValue).Select(x => x.DisposalJournalEntryId!.Value))
+                .Distinct().ToArray();
+            var journals = await _db.JournalEntries.Where(x =>
+                x.CompanyId == companyId && journalIds.Contains(x.Id))
+                .Select(x => new { x.Id, x.Status, x.Source, x.Reference, x.ReversalOfId })
+                .ToListAsync(ct);
+            var journalById = journals.ToDictionary(x => x.Id);
+            var assetById = assets.ToDictionary(x => x.Id);
+            var acquisitionLineIds = assets.Where(x => x.AcquisitionJournalLineId.HasValue)
+                .Select(x => x.AcquisitionJournalLineId!.Value).ToArray();
+            var acquisitionSources = await (from line in _db.JournalLines
+                join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                where acquisitionLineIds.Contains(line.Id) && journal.CompanyId == companyId
+                select new { line.Id, line.GlAccountId, line.BaseDebit, line.BaseCredit,
+                    journal.Status, journal.ReversalOfId, journal.EntryDate, JournalId = journal.Id })
+                .ToDictionaryAsync(x => x.Id, ct);
+            var acquisitionJournalIds = acquisitionSources.Values.Select(x => x.JournalId).ToArray();
+            var reversedAcquisitions = await _db.JournalEntries.Where(x => x.CompanyId == companyId &&
+                x.ReversalOfId.HasValue && acquisitionJournalIds.Contains(x.ReversalOfId.Value))
+                .Select(x => x.ReversalOfId!.Value).ToListAsync(ct);
+            var rows = new List<FixedAssetLifecycleReconciliationRow>();
+
+            foreach (var asset in assets)
+            {
+                var exceptions = new List<string>();
+                var assetDepreciation = depreciation.Where(x => x.FixedAssetId == asset.Id).ToList();
+                var assetRevaluations = revaluations.Where(x => x.FixedAssetId == asset.Id).ToList();
+                var assetImpairments = impairments.Where(x => x.FixedAssetId == asset.Id).ToList();
+                var assetAllocations = allocations.Where(x =>
+                    x.ParentAssetId == asset.Id || x.ComponentAssetId == asset.Id).ToList();
+                bool JournalIsPosted(Guid? id) => id.HasValue &&
+                    journalById.TryGetValue(id.Value, out var journal) &&
+                    journal.Status == JournalStatus.Posted && journal.ReversalOfId == null;
+
+                var journalEvidenceComplete = true;
+                if (asset.AcquisitionJournalLineId.HasValue)
+                {
+                    var category = await _db.AssetCategories.FirstOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Id == asset.CategoryId, ct);
+                    if (!acquisitionSources.TryGetValue(asset.AcquisitionJournalLineId.Value, out var source) ||
+                        category == null || source.GlAccountId != category.AssetAccountId ||
+                        source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
+                        source.BaseCredit != 0m || source.BaseDebit <= 0m ||
+                        source.EntryDate.Date > asset.AcquisitionDate.Date ||
+                        reversedAcquisitions.Contains(source.JournalId))
+                    {
+                        journalEvidenceComplete = false;
+                        exceptions.Add("Acquisition source is missing, reversed or inconsistent with the asset category and acquisition date.");
+                    }
+                }
+                foreach (var entry in assetDepreciation)
+                    if (!JournalIsPosted(entry.JournalEntryId))
+                    { journalEvidenceComplete = false; exceptions.Add("Depreciation entry is missing a posted, unreversed journal."); }
+                foreach (var entry in assetRevaluations)
+                    if (!JournalIsPosted(entry.JournalEntryId))
+                    { journalEvidenceComplete = false; exceptions.Add("Posted revaluation is missing a posted, unreversed journal."); }
+                foreach (var entry in assetImpairments.Where(x => x.Status == "Posted"))
+                    if (!JournalIsPosted(entry.JournalEntryId))
+                    { journalEvidenceComplete = false; exceptions.Add("Posted impairment is missing a posted, unreversed journal."); }
+                foreach (var entry in assetAllocations.Where(x => x.Status == "Posted"))
+                    if (!JournalIsPosted(entry.JournalEntryId))
+                    { journalEvidenceComplete = false; exceptions.Add("Posted component allocation is missing a posted, unreversed journal."); }
+                if (assetImpairments.Any(x => x.Status is "Draft" or "Approved") ||
+                    assetAllocations.Any(x => x.Status is "Draft" or "Approved"))
+                    exceptions.Add("Asset has an unposted valuation, impairment or component-allocation workflow.");
+
+                foreach (var allocation in assetAllocations)
+                {
+                    if (!assetById.ContainsKey(allocation.ParentAssetId) ||
+                        !assetById.ContainsKey(allocation.ComponentAssetId))
+                        exceptions.Add("Component allocation references an asset outside the company register.");
+                    if (allocation.AllocatedCost <= 0m ||
+                        allocation.AllocatedAccumulatedDepreciation < 0m ||
+                        allocation.AllocatedAccumulatedDepreciation > allocation.AllocatedCost ||
+                        allocation.AllocatedRevaluationSurplus < 0m)
+                        exceptions.Add("Component allocation contains invalid transferred cost, depreciation or surplus.");
+                }
+
+                var eventDates = assetDepreciation.Select(x => x.PeriodDate)
+                    .Concat(assetRevaluations.Select(x => x.RevaluationDate))
+                    .Concat(assetImpairments.Where(x => x.Status == "Posted").Select(x => x.AssessmentDate))
+                    .Concat(assetAllocations.Where(x => x.Status == "Posted").Select(x => x.AllocationDate))
+                    .Concat(assets.Where(x => x.ParentAssetId == asset.Id && x.DisposalDate.HasValue)
+                        .Select(x => x.DisposalDate!.Value))
+                    .ToList();
+                var chronologyValid = eventDates.All(x => x.Date >= asset.AcquisitionDate.Date) &&
+                    (!asset.DisposalDate.HasValue || eventDates.All(x => x.Date <= asset.DisposalDate.Value.Date));
+                if (!chronologyValid)
+                    exceptions.Add("A posted asset event falls outside the acquisition-to-disposal date window.");
+
+                var disposalEvidenceComplete = asset.Status == AssetStatus.Disposed
+                    ? asset.DisposalDate.HasValue && asset.DisposalProceeds.HasValue &&
+                      JournalIsPosted(asset.DisposalJournalEntryId) &&
+                      journalById.TryGetValue(asset.DisposalJournalEntryId ?? Guid.Empty, out var disposalJournal) &&
+                      disposalJournal.Source == JournalSource.Assets && disposalJournal.Reference == asset.AssetNo
+                    : !asset.DisposalDate.HasValue && !asset.DisposalProceeds.HasValue &&
+                      !asset.DisposalJournalEntryId.HasValue;
+                if (!disposalEvidenceComplete)
+                    exceptions.Add("Disposal status, date, proceeds and posted disposal journal do not reconcile.");
+                if (asset.AcquisitionCost < 0m || asset.AccumulatedDepreciation < 0m ||
+                    asset.CurrentNbv < 0m || asset.CumulativeRevaluationSurplus < 0m)
+                    exceptions.Add("Asset carrying-value fields contain a negative balance.");
+
+                rows.Add(new FixedAssetLifecycleReconciliationRow(asset.Id, asset.AssetNo, asset.Status,
+                    asset.AcquisitionCost, asset.AccumulatedDepreciation, asset.CurrentNbv,
+                    assetDepreciation.Count, assetRevaluations.Count, assetImpairments.Count,
+                    assetAllocations.Count, journalEvidenceComplete, disposalEvidenceComplete,
+                    chronologyValid, exceptions));
+            }
+
+            var categories = await _db.AssetCategories.Where(x => x.CompanyId == companyId)
+                .OrderBy(x => x.Name).ToListAsync(ct);
+            var accountRoles = new List<(Guid AccountId, string Role, Guid CategoryId, GlAccountType ExpectedType)>();
+            foreach (var category in categories)
+            {
+                accountRoles.Add((category.AssetAccountId, "Asset cost", category.Id, GlAccountType.Asset));
+                accountRoles.Add((category.AccumulatedDepreciationAccountId, "Accumulated depreciation", category.Id, GlAccountType.Asset));
+                if (category.RevaluationSurplusEquityAccountId.HasValue)
+                    accountRoles.Add((category.RevaluationSurplusEquityAccountId.Value, "Revaluation surplus", category.Id, GlAccountType.Equity));
+            }
+
+            var accountIds = accountRoles.Select(x => x.AccountId).Distinct().ToArray();
+            var accountById = accountIds.Length == 0
+                ? new Dictionary<Guid, GlAccount>()
+                : await _db.GlAccounts.Where(x => x.CompanyId == companyId && accountIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
+            var ledgerRows = accountIds.Length == 0
+                ? new List<(Guid AccountId, decimal Debit, decimal Credit)>()
+                : (await (from line in _db.JournalLines
+                          join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                          where journal.CompanyId == companyId && accountIds.Contains(line.GlAccountId) &&
+                              (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                          group line by line.GlAccountId into grouped
+                          select new { AccountId = grouped.Key, Debit = grouped.Sum(x => x.BaseDebit), Credit = grouped.Sum(x => x.BaseCredit) })
+                    .ToListAsync(ct)).Select(x => (x.AccountId, x.Debit, x.Credit)).ToList();
+            var ledgerByAccount = ledgerRows.ToDictionary(x => x.AccountId,
+                x => (Debit: x.Debit, Credit: x.Credit));
+            var controlAccounts = new List<FixedAssetControlAccountReconciliation>();
+            foreach (var group in accountRoles.GroupBy(x => x.AccountId).OrderBy(x => accountById.GetValueOrDefault(x.Key)?.Code ?? x.Key.ToString("N")))
+            {
+                var roleNames = group.Select(x => x.Role).Distinct().ToArray();
+                var ledger = ledgerByAccount.GetValueOrDefault(group.Key, (Debit: 0m, Credit: 0m));
+                var account = accountById.GetValueOrDefault(group.Key);
+                if (roleNames.Length != 1)
+                {
+                    var actual = ledger.Debit - ledger.Credit;
+                    controlAccounts.Add(new FixedAssetControlAccountReconciliation(group.Key,
+                        account?.Code ?? group.Key.ToString("N"), account?.Name ?? "Missing GL account",
+                        "Conflicting roles: " + string.Join(", ", roleNames), 0m, actual, actual, false,
+                        "A GL account is mapped to more than one fixed-asset control-account role."));
+                    continue;
+                }
+
+                var role = roleNames[0];
+                var categoryIds = group.Select(x => x.CategoryId).ToHashSet();
+                var roleAssets = assets.Where(x => categoryIds.Contains(x.CategoryId)).ToList();
+                var expected = role switch
+                {
+                    "Asset cost" => roleAssets.Sum(x => x.CurrentNbv + x.AccumulatedDepreciation),
+                    "Accumulated depreciation" => roleAssets.Sum(x => x.AccumulatedDepreciation),
+                    _ => roleAssets.Sum(x => x.CumulativeRevaluationSurplus)
+                };
+                var actualBalance = role == "Asset cost"
+                    ? ledger.Debit - ledger.Credit
+                    : ledger.Credit - ledger.Debit;
+                var difference = actualBalance - expected;
+                var expectedType = group.First().ExpectedType;
+                string? exception = null;
+                if (account == null)
+                    exception = "The mapped fixed-asset control account does not exist in this company.";
+                else if (account.Type != expectedType)
+                    exception = $"The {role} control account must be classified as {expectedType}.";
+                else if (Math.Abs(difference) > 0.01m)
+                    exception = $"Ledger balance {actualBalance:N2} differs from subledger balance {expected:N2} by {difference:N2}.";
+                controlAccounts.Add(new FixedAssetControlAccountReconciliation(group.Key,
+                    account?.Code ?? group.Key.ToString("N"), account?.Name ?? "Missing GL account",
+                    role, expected, actualBalance, difference, exception == null, exception));
+            }
+
+            var unmappedSurplus = assets.Where(x => x.CumulativeRevaluationSurplus > 0m &&
+                categories.Any(c => c.Id == x.CategoryId && !c.RevaluationSurplusEquityAccountId.HasValue)).ToList();
+            if (unmappedSurplus.Count > 0)
+            {
+                var expected = unmappedSurplus.Sum(x => x.CumulativeRevaluationSurplus);
+                controlAccounts.Add(new FixedAssetControlAccountReconciliation(Guid.Empty, "UNMAPPED",
+                    "Unmapped revaluation surplus", "Revaluation surplus", expected, 0m, -expected, false,
+                    "One or more assets carry a revaluation surplus but their category has no mapped equity control account."));
+            }
+
+            var exceptionCount = rows.Sum(x => x.Exceptions.Count) + controlAccounts.Count(x => !x.Reconciled);
+            return new FixedAssetLifecycleReconciliation(companyId, rows.Count, exceptionCount,
+                exceptionCount == 0, rows, controlAccounts.OrderBy(x => x.AccountCode).ToList());
+        }
+
+        private async Task<DateTime> GetLatestAssetEventDateAsync(
+            Guid companyId, Guid assetId, DateTime acquisitionDate, CancellationToken ct)
+        {
+            var latestDepreciationDate = await _db.DepreciationEntries.Where(x =>
+                x.CompanyId == companyId && x.FixedAssetId == assetId)
+                .Select(x => (DateTime?)x.PeriodDate).MaxAsync(ct);
+            var latestRevaluationDate = await _db.AssetRevaluations.Where(x =>
+                x.CompanyId == companyId && x.FixedAssetId == assetId)
+                .Select(x => (DateTime?)x.RevaluationDate).MaxAsync(ct);
+            var latestImpairmentDate = await _db.ImpairmentAssessments.Where(x =>
+                x.CompanyId == companyId && x.FixedAssetId == assetId && x.Status == "Posted")
+                .Select(x => (DateTime?)x.AssessmentDate).MaxAsync(ct);
+            var latestComponentAllocationDate = await _db.FixedAssetComponentAllocations.Where(x =>
+                x.CompanyId == companyId && x.Status == "Posted" &&
+                (x.ParentAssetId == assetId || x.ComponentAssetId == assetId))
+                .Select(x => (DateTime?)x.AllocationDate).MaxAsync(ct);
+            var latestComponentDisposalDate = await _db.FixedAssets.Where(x =>
+                x.CompanyId == companyId && x.ParentAssetId == assetId &&
+                x.Status == AssetStatus.Disposed && x.DisposalDate.HasValue)
+                .Select(x => x.DisposalDate).MaxAsync(ct);
+            return new[] { latestDepreciationDate, latestRevaluationDate, latestImpairmentDate,
+                    latestComponentAllocationDate, latestComponentDisposalDate }
+                .Where(x => x.HasValue).Select(x => x!.Value)
+                .DefaultIfEmpty(acquisitionDate).Max();
         }
 
     }

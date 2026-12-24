@@ -7,7 +7,7 @@ namespace ApexERP.Application.Services
 {
     public record SettlementComponentInput(Guid InvoiceId, Guid? InvoiceLineId, Guid? TaxComponentId, decimal AmountApplied);
 
-    public record ArInvoiceLineRequest(string Description, decimal Quantity, decimal UnitPrice, Guid? TaxCodeId, Guid GlAccountId, Guid? CostCentreId = null);
+    public record ArInvoiceLineRequest(string Description, decimal Quantity, decimal UnitPrice, Guid? TaxCodeId, Guid GlAccountId, Guid? CostCentreId = null, Guid? ProjectId = null);
 
     /// <summary>PRD Module 3 (Accounts Receivable): invoicing, VAT calculation on standard/zero/exempt
     /// codes, receipting with multi-invoice allocation, ageing, and GL auto-posting.</summary>
@@ -49,7 +49,7 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Invoice line cost centre is not active in this company.");
                 var lineSubtotal = Math.Round(lr.Quantity * lr.UnitPrice, 6);
                 var rate = lr.TaxCodeId.HasValue && taxCodes.TryGetValue(lr.TaxCodeId.Value, out var tc) ? tc.Rate : 0m;
-                var lineVat = Math.Round(lineSubtotal * rate, 6);
+                var lineVat = decimal.Round(lineSubtotal * rate, 2, MidpointRounding.AwayFromZero);
                 subtotal += lineSubtotal;
                 vatTotal += lineVat;
 
@@ -63,7 +63,8 @@ namespace ApexERP.Application.Services
                     LineVat = lineVat,
                     LineTotal = lineSubtotal + lineVat,
                     GlAccountId = lr.GlAccountId,
-                    CostCentreId = lr.CostCentreId
+                    CostCentreId = lr.CostCentreId,
+                    ProjectId = lr.ProjectId
                 });
             }
 
@@ -150,17 +151,18 @@ namespace ApexERP.Application.Services
             {
                 new(arControlAccountId, invoice.Total, 0, invoice.Currency, invoice.ExchangeRate, null, $"AR: {invoice.InvoiceNo}")
             };
-            foreach (var group in invoice.Lines.GroupBy(l => new { l.GlAccountId, l.CostCentreId }))
+            foreach (var group in invoice.Lines.GroupBy(l => new { l.GlAccountId, l.CostCentreId, l.ProjectId }))
                 glLines.Add(new GlLineRequest(group.Key.GlAccountId, 0, group.Sum(l => l.LineSubtotal), invoice.Currency,
-                    invoice.ExchangeRate, group.Key.CostCentreId, "Sales income", invoice.FundCentreId, invoice.GrantId));
+                    invoice.ExchangeRate, group.Key.CostCentreId, "Sales income", invoice.FundCentreId, invoice.GrantId,
+                    null, group.Key.ProjectId));
             if (invoice.VatAmount > 0)
             {
-                var taxCodes = invoice.Lines.Where(x => x.LineVat > 0m).Select(x => x.TaxCodeId!.Value).Distinct().ToArray();
-                foreach (var taxCodeId in taxCodes)
+                var taxCodes = invoice.Lines.Where(x => x.LineVat > 0m).Select(x => new { TaxCodeId = x.TaxCodeId!.Value, x.ProjectId }).Distinct().ToArray();
+                foreach (var taxGroup in taxCodes)
                 {
-                    var taxAmount = invoice.Lines.Where(x => x.TaxCodeId == taxCodeId).Sum(x => x.LineVat);
+                    var taxAmount = invoice.Lines.Where(x => x.TaxCodeId == taxGroup.TaxCodeId && x.ProjectId == taxGroup.ProjectId).Sum(x => x.LineVat);
                     glLines.Add(new GlLineRequest(vatOutputAccountId, 0, taxAmount, invoice.Currency,
-                        invoice.ExchangeRate, null, "VAT output", invoice.FundCentreId, invoice.GrantId, taxCodeId));
+                        invoice.ExchangeRate, null, "VAT output", invoice.FundCentreId, invoice.GrantId, taxGroup.TaxCodeId, taxGroup.ProjectId));
                 }
             }
 

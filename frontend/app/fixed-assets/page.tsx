@@ -6,10 +6,13 @@ import RelatedWorkflowLink from "@/components/RelatedWorkflowLink";
 import { api, extractErrorMessage } from "@/lib/api";
 
 type Category = { id: string; name: string; defaultMethod: string; defaultUsefulLifeMonths: number; assetAccountId: string; depreciationExpenseAccountId: string; accumulatedDepreciationAccountId: string; revaluationSurplusEquityAccountId?: string | null };
-type Asset = { id: string; assetNo: string; name: string; categoryId: string; acquisitionDate: string; acquisitionCost: number; depreciationMethod: string; usefulLifeMonths: number; residualValue: number; accumulatedDepreciation: number; currentNbv: number; status: string; disposalDate?: string | null; costCentreId?: string | null };
+type Asset = { id: string; assetNo: string; name: string; categoryId: string; acquisitionDate: string; acquisitionCost: number; depreciationMethod: string; usefulLifeMonths: number; residualValue: number; accumulatedDepreciation: number; currentNbv: number; status: string; disposalDate?: string | null; costCentreId?: string | null; parentAssetId?: string | null };
 type Account = { id: string; code: string; name: string; type: string; isActive: boolean };
 type CostCentre = { id: string; code: string; name: string };
 type Depreciation = { id: string; periodDate: string; amount: number; nbvAfter: number; journalEntryId?: string | null };
+type ComponentAllocation = { id: string; batchId: string; parentAssetId: string; componentAssetId: string; allocatedCost: number; allocatedAccumulatedDepreciation: number; allocatedRevaluationSurplus: number; allocationDate: string; status: string; journalEntryId?: string | null };
+type AssetLifecycleControlAccount = { accountId: string; accountCode: string; accountName: string; accountRole: string; subledgerBalance: number; ledgerBalance: number; difference: number; reconciled: boolean; exception?: string | null };
+type AssetLifecycleReconciliation = { assetCount: number; exceptionCount: number; reconciled: boolean; rows: Array<{assetId:string;assetNo:string;status:string;acquisitionCost:number;accumulatedDepreciation:number;currentNbv:number;depreciationCount:number;revaluationCount:number;impairmentCount:number;componentAllocationCount:number;journalEvidenceComplete:boolean;disposalEvidenceComplete:boolean;chronologyValid:boolean;exceptions:string[]}>; controlAccounts: AssetLifecycleControlAccount[] };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -20,15 +23,23 @@ export default function FixedAssetsPage() {
   const [costCentres,setCostCentres]=useState<CostCentre[]>([]);
   const [selectedAssetId,setSelectedAssetId]=useState("");
   const [schedule,setSchedule]=useState<Depreciation[]>([]);
-  const [tab,setTab]=useState<"assets"|"categories"|"depreciation"|"disposal"|"revaluation">("assets");
+  const [tab,setTab]=useState<"assets"|"categories"|"depreciation"|"disposal"|"revaluation"|"component-allocation"|"reconciliation">("assets");
   const [error,setError]=useState<string|null>(null);
   const [message,setMessage]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
-  const [assetForm,setAssetForm]=useState({assetNo:"",name:"",categoryId:"",acquisitionDate:today(),acquisitionCost:0,method:"StraightLine",usefulLifeMonths:60,residualValue:0,costCentreId:""});
+  const [assetForm,setAssetForm]=useState({assetNo:"",name:"",categoryId:"",acquisitionDate:today(),acquisitionCost:0,method:"StraightLine",usefulLifeMonths:60,residualValue:0,costCentreId:"",parentAssetId:"",acquisitionJournalLineId:""});
   const [categoryForm,setCategoryForm]=useState({name:"",defaultMethod:"StraightLine",defaultUsefulLifeMonths:60,assetAccountId:"",depreciationExpenseAccountId:"",accumulatedDepreciationAccountId:"",revaluationSurplusEquityAccountId:""});
   const [depreciationMonth,setDepreciationMonth]=useState(today().slice(0,7));
   const [disposal,setDisposal]=useState({assetId:"",date:today(),proceeds:0,bankAccountId:"",gainLossAccountId:""});
   const [revaluation,setRevaluation]=useState({assetId:"",date:today(),fairValue:0,valuerName:""});
+  const [revaluationLossAccountId,setRevaluationLossAccountId]=useState("");
+  const [allocationParentId,setAllocationParentId]=useState("");
+  const [allocationDate,setAllocationDate]=useState(today());
+  const [allocationReason,setAllocationReason]=useState("");
+  const [allocationAmounts,setAllocationAmounts]=useState<Record<string,number>>({});
+  const [allocationBatchId,setAllocationBatchId]=useState("");
+  const [allocationRecords,setAllocationRecords]=useState<ComponentAllocation[]>([]);
+  const [lifecycleReconciliation,setLifecycleReconciliation]=useState<AssetLifecycleReconciliation|null>(null);
 
   async function load(){
     setError(null);
@@ -41,8 +52,38 @@ export default function FixedAssetsPage() {
       setRevaluation(v=>({...v,assetId:v.assetId||a.data.find((x:Asset)=>x.status==="Active")?.id||""}));
     }catch(e){setError(extractErrorMessage(e));}
     try{const response=await api.get("/gl/accounts");setAccounts(response.data.filter((x:Account)=>x.isActive));}catch{setAccounts([]);}
+    try{const response=await api.get("/fixed-assets/accounting-settings/revaluation-loss");setRevaluationLossAccountId(response.data.accountId||"");}catch{setRevaluationLossAccountId("");}
     try{const response=await api.get("/gl/cost-centres");setCostCentres(response.data);}catch{setCostCentres([]);}
+    try{setLifecycleReconciliation((await api.get("/fixed-assets/reconciliation/lifecycle")).data);}
+    catch{setLifecycleReconciliation(null);}
   }
+  async function loadAllocation(batchId:string){
+    if(!batchId){setAllocationRecords([]);return;}
+    try{setAllocationRecords((await api.get("/fixed-assets/component-allocations/"+batchId)).data);}
+    catch(e){setError(extractErrorMessage(e));}
+  }
+  async function prepareComponentAllocation(e:React.FormEvent){
+    e.preventDefault();
+    const components=assets.filter(a=>a.parentAssetId===allocationParentId&&a.status==="Active");
+    const allocations=components.map(a=>({componentAssetId:a.id,allocatedCost:Number(allocationAmounts[a.id]||0)}))
+      .filter(x=>x.allocatedCost>0);
+    if(!allocations.length){setError("Enter a positive cost allocation for at least one active component.");return;}
+    await run(async()=>{
+      const response=await api.post("/fixed-assets/component-allocations",{
+        parentAssetId:allocationParentId,allocationDate,reason:allocationReason,allocations
+      });
+      setAllocationBatchId(response.data.batchId);
+      await loadAllocation(response.data.batchId);
+    },"Component allocation batch prepared. Independent posting approval is required.");
+  }
+  async function postComponentAllocation(){
+    if(!allocationBatchId)return;
+    await run(async()=>{
+      await api.post("/fixed-assets/component-allocations/"+allocationBatchId+"/post");
+      await loadAllocation(allocationBatchId);
+    },"Component acquisition cost, accumulated depreciation and revaluation surplus allocated and posted.");
+  }
+
   async function loadSchedule(id:string){
     if(!id){setSchedule([]);return;}
     try{setSchedule((await api.get("/fixed-assets/assets/"+id+"/depreciation-schedule")).data);}catch(e){setError(extractErrorMessage(e));}
@@ -62,7 +103,7 @@ export default function FixedAssetsPage() {
   }
   async function createAsset(e:React.FormEvent){
     e.preventDefault();
-    await run(async()=>{await api.post("/fixed-assets/assets",{...assetForm,costCentreId:assetForm.costCentreId||null,acquisitionCost:Number(assetForm.acquisitionCost),usefulLifeMonths:Number(assetForm.usefulLifeMonths),residualValue:Number(assetForm.residualValue)});setAssetForm(v=>({...v,assetNo:"",name:"",acquisitionDate:today(),acquisitionCost:0,residualValue:0}));},"Asset registered.");
+    await run(async()=>{await api.post("/fixed-assets/assets",{...assetForm,costCentreId:assetForm.costCentreId||null,parentAssetId:assetForm.parentAssetId||null,acquisitionJournalLineId:assetForm.acquisitionJournalLineId.trim()||null,acquisitionCost:Number(assetForm.acquisitionCost),usefulLifeMonths:Number(assetForm.usefulLifeMonths),residualValue:Number(assetForm.residualValue)});setAssetForm(v=>({...v,assetNo:"",name:"",acquisitionDate:today(),acquisitionCost:0,residualValue:0}));},"Asset registered.");
   }
   async function runDepreciation(e:React.FormEvent){
     e.preventDefault();
@@ -71,6 +112,10 @@ export default function FixedAssetsPage() {
   async function disposeAsset(e:React.FormEvent){
     e.preventDefault();
     await run(async()=>{await api.post("/fixed-assets/assets/"+disposal.assetId+"/dispose",{disposalDate:disposal.date,proceeds:Number(disposal.proceeds),bankOrReceivableAccountId:disposal.bankAccountId,gainLossAccountId:disposal.gainLossAccountId});setDisposal(v=>({...v,proceeds:0}));},"Asset disposal and gain/loss journal posted.");
+  }
+  async function saveRevaluationLossAccount(e:React.FormEvent){
+    e.preventDefault();
+    await run(async()=>{await api.put("/fixed-assets/accounting-settings/revaluation-loss",{accountId:revaluationLossAccountId});},"Revaluation loss account mapping saved.");
   }
   async function revalueAsset(e:React.FormEvent){
     e.preventDefault();
@@ -92,20 +137,39 @@ export default function FixedAssetsPage() {
       <div className="card"><div className="text-xs text-slate-500">Gross acquisition cost</div><div className="text-2xl font-semibold">{fmt(assets.reduce((s,a)=>s+a.acquisitionCost,0))}</div></div>
       <div className="card"><div className="text-xs text-slate-500">Net book value</div><div className="text-2xl font-semibold">{fmt(activeAssets.reduce((s,a)=>s+a.currentNbv,0))}</div></div>
     </div>
-    <div className="flex flex-wrap gap-2 mb-5">{([["assets","Asset register"],["categories","Categories & accounts"],["depreciation","Depreciation"],["disposal","Disposals"],["revaluation","Revaluation"]] as const).map(([k,l])=><button key={k} className={tab===k?"btn-primary":"btn-secondary"} onClick={()=>setTab(k)}>{l}</button>)}</div>
+    <div className="flex flex-wrap gap-2 mb-5">{([["assets","Asset register"],["categories","Categories & accounts"],["depreciation","Depreciation"],["component-allocation","Component allocation"],["disposal","Disposals"],["revaluation","Revaluation"],["reconciliation","Lifecycle reconciliation"]] as const).map(([k,l])=><button key={k} className={tab===k?"btn-primary":"btn-secondary"} onClick={()=>setTab(k)}>{l}</button>)}</div>
+
+    {tab==="reconciliation"&&<section className="card overflow-x-auto space-y-3">
+      <div className="flex flex-wrap justify-between gap-3"><div><h2 className="font-semibold">Fixed-asset lifecycle evidence reconciliation</h2><p className="text-xs text-slate-500">Checks posted journals, component transfers, event chronology, carrying values and disposal evidence for every asset in this company.</p></div>
+        <div className="text-sm">Assets {lifecycleReconciliation?.assetCount??0} · exceptions {lifecycleReconciliation?.exceptionCount??0} · {lifecycleReconciliation?.reconciled?"Reconciled":"Exceptions"}</div></div>
+      <table className="table-base"><thead><tr><th>Asset</th><th>Status</th><th>Cost</th><th>Accumulated</th><th>NBV</th><th>Depreciation</th><th>Revaluations</th><th>Impairments</th><th>Component transfers</th><th>Evidence</th></tr></thead><tbody>
+        {lifecycleReconciliation?.rows.map(x=><tr key={x.assetId}><td className="font-mono text-xs">{x.assetNo}</td><td>{x.status}</td><td className="text-right">{fmt(x.acquisitionCost)}</td><td className="text-right">{fmt(x.accumulatedDepreciation)}</td><td className="text-right">{fmt(x.currentNbv)}</td><td className="text-right">{x.depreciationCount}</td><td className="text-right">{x.revaluationCount}</td><td className="text-right">{x.impairmentCount}</td><td className="text-right">{x.componentAllocationCount}</td><td>{x.journalEvidenceComplete&&x.disposalEvidenceComplete&&x.chronologyValid?<span className="text-emerald-700">Passed</span>:<span className="text-red-700">Exception</span>}{x.exceptions.length>0&&<details className="text-xs text-red-700"><summary>Details ({x.exceptions.length})</summary>{x.exceptions.map((e,i)=><div key={i}>{e}</div>)}</details>}</td></tr>)}
+      </tbody></table>
+      <h3 className="font-medium mt-4 mb-2">Control-account reconciliation</h3>
+      <div className="overflow-x-auto"><table className="table-base"><thead><tr><th>Account</th><th>Role</th><th>Subledger</th><th>General ledger</th><th>Difference</th><th>Status</th></tr></thead><tbody>
+        {(lifecycleReconciliation?.controlAccounts || []).map((x) => <tr key={x.accountId + x.accountRole}>
+          <td><div className="font-mono text-xs">{x.accountCode}</div><div>{x.accountName}</div></td><td>{x.accountRole}</td>
+          <td className="text-right">{fmt(x.subledgerBalance)}</td><td className="text-right">{fmt(x.ledgerBalance)}</td>
+          <td className="text-right">{fmt(x.difference)}</td><td>{x.reconciled ? "Reconciled" : x.exception || "Exception"}</td>
+        </tr>)}
+      </tbody></table></div>
+      <button className="btn-secondary text-xs" disabled={busy} onClick={()=>void load()}>Refresh lifecycle reconciliation</button>
+    </section>}
 
     {tab==="assets"&&<div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Asset register</h2><table className="table-base"><thead><tr><th>Asset</th><th>Category</th><th>Acquisition cost</th><th>Accumulated depreciation</th><th>NBV</th><th>Status</th><th>Schedule</th></tr></thead><tbody>
-        {assets.map(a=><tr key={a.id}><td><div className="font-mono text-xs">{a.assetNo}</div><div className="font-medium">{a.name}</div></td><td>{categories.find(c=>c.id===a.categoryId)?.name||"—"}</td><td className="text-right">{fmt(a.acquisitionCost)}</td><td className="text-right">{fmt(a.accumulatedDepreciation)}</td><td className="text-right">{fmt(a.currentNbv)}</td><td>{a.status}</td><td><button className="btn-secondary text-xs" onClick={()=>{setSelectedAssetId(a.id);setTab("depreciation");}}>View</button></td></tr>)}
+        {assets.map(a=><tr key={a.id}><td><div className="font-mono text-xs">{a.assetNo}</div><div className="font-medium">{a.name}</div>{a.parentAssetId&&<div className="text-xs text-slate-500">Component of {assets.find(parent=>parent.id===a.parentAssetId)?.assetNo||a.parentAssetId.slice(0,8)}</div>}</td><td>{categories.find(c=>c.id===a.categoryId)?.name||"—"}</td><td className="text-right">{fmt(a.acquisitionCost)}</td><td className="text-right">{fmt(a.accumulatedDepreciation)}</td><td className="text-right">{fmt(a.currentNbv)}</td><td>{a.status}</td><td><button className="btn-secondary text-xs" onClick={()=>{setSelectedAssetId(a.id);setTab("depreciation");}}>View</button></td></tr>)}
       </tbody></table></section>
       <form onSubmit={createAsset} className="card space-y-3 h-fit"><h2 className="font-semibold">Register asset</h2>
         <div><label className="label">Asset number</label><input className="input" required value={assetForm.assetNo} onChange={e=>setAssetForm({...assetForm,assetNo:e.target.value})}/></div>
         <div><label className="label">Asset name</label><input className="input" required value={assetForm.name} onChange={e=>setAssetForm({...assetForm,name:e.target.value})}/></div>
         <div><label className="label">Category</label><select className="input" required value={assetForm.categoryId} onChange={e=>setAssetForm({...assetForm,categoryId:e.target.value})}><option value="">Select category</option>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+        <div><label className="label">Posted acquisition journal line ID</label><input className="input" value={assetForm.acquisitionJournalLineId} onChange={e=>setAssetForm({...assetForm,acquisitionJournalLineId:e.target.value})} placeholder="Journal line UUID"/><p className="text-xs text-slate-500 mt-1">Link the posted asset-cost debit in functional currency. Leave blank only for legacy or separately controlled component registration.</p></div>
         <div><label className="label">Acquisition date</label><input className="input" type="date" required value={assetForm.acquisitionDate} onChange={e=>setAssetForm({...assetForm,acquisitionDate:e.target.value})}/></div>
         <div className="grid grid-cols-2 gap-2"><div><label className="label">Acquisition cost</label><input className="input" type="number" min="0.01" step="0.01" required value={assetForm.acquisitionCost} onChange={e=>setAssetForm({...assetForm,acquisitionCost:Number(e.target.value)})}/></div><div><label className="label">Residual value</label><input className="input" type="number" min="0" step="0.01" value={assetForm.residualValue} onChange={e=>setAssetForm({...assetForm,residualValue:Number(e.target.value)})}/></div></div>
         <div className="grid grid-cols-2 gap-2"><div><label className="label">Depreciation method</label><select className="input" value={assetForm.method} onChange={e=>setAssetForm({...assetForm,method:e.target.value})}><option value="StraightLine">Straight line</option><option value="ReducingBalance">Reducing balance</option></select></div><div><label className="label">Useful life (months)</label><input className="input" type="number" min="1" required value={assetForm.usefulLifeMonths} onChange={e=>setAssetForm({...assetForm,usefulLifeMonths:Number(e.target.value)})}/></div></div>
         <div><label className="label">Cost centre</label><select className="input" value={assetForm.costCentreId} onChange={e=>setAssetForm({...assetForm,costCentreId:e.target.value})}><option value="">None</option>{costCentres.map(c=><option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}</select></div>
+        <div><label className="label">Parent asset (optional component)</label><select className="input" value={assetForm.parentAssetId} onChange={e=>setAssetForm({...assetForm,parentAssetId:e.target.value})}><option value="">Standalone asset</option>{activeAssets.map(a=><option key={a.id} value={a.id}>{a.assetNo} — {a.name}</option>)}</select><p className="text-xs text-slate-500 mt-1">Register a separately depreciated component under an active parent asset.</p></div>
         <button className="btn-primary w-full" disabled={busy||!categories.length}>Register asset</button>
         {!categories.length&&<p className="text-xs text-amber-700">Create an asset category and configure its GL accounts first.</p>}
       </form>
@@ -131,9 +195,35 @@ export default function FixedAssetsPage() {
     </div>}
 
 
-    {tab==="revaluation"&&<div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+    {tab==="component-allocation"&&<div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+      <form onSubmit={prepareComponentAllocation} className="card space-y-3 h-fit">
+        <h2 className="font-semibold">Prepare component cost allocation</h2>
+        <p className="text-sm text-slate-500">Allocate parent asset cost to separately depreciated child components. Accumulated depreciation and cumulative revaluation surplus are transferred proportionally by the accounting service.</p>
+        <div><label className="label">Parent asset</label><select className="input" required disabled={!!allocationBatchId} value={allocationParentId} onChange={e=>{setAllocationParentId(e.target.value);setAllocationAmounts({});setAllocationBatchId("");setAllocationRecords([]);}}><option value="">Select parent asset</option>{activeAssets.filter(a=>!a.parentAssetId).map(a=><option key={a.id} value={a.id}>{a.assetNo} — {a.name}</option>)}</select></div>
+        <div><label className="label">Allocation date</label><input className="input" type="date" required disabled={!!allocationBatchId} value={allocationDate} onChange={e=>setAllocationDate(e.target.value)}/></div>
+        <div><label className="label">Reason / supporting reference</label><input className="input" required disabled={!!allocationBatchId} value={allocationReason} onChange={e=>setAllocationReason(e.target.value)}/></div>
+        <div className="border-t pt-3 space-y-3">
+          {assets.filter(a=>a.parentAssetId===allocationParentId&&a.status==="Active").map(a=><div key={a.id} className="space-y-1"><div className="text-sm font-medium">{a.assetNo} — {a.name}</div><div className="text-xs text-slate-500">Existing cost {fmt(a.acquisitionCost)} · accumulated {fmt(a.accumulatedDepreciation)} · NBV {fmt(a.currentNbv)}</div><input className="input" type="number" min="0" step="0.01" placeholder="Cost allocated to this component" disabled={!!allocationBatchId} value={allocationAmounts[a.id]??0} onChange={e=>setAllocationAmounts(v=>({...v,[a.id]:Number(e.target.value)}))}/></div>)}
+          {!assets.some(a=>a.parentAssetId===allocationParentId&&a.status==="Active")&&<p className="text-sm text-amber-700">No active child components are registered under this parent asset.</p>}
+        </div>
+        <div className="text-sm flex justify-between border-t pt-3"><span>Total allocated gross cost</span><strong>{fmt(assets.filter(a=>a.parentAssetId===allocationParentId&&a.status==="Active").reduce((sum,a)=>sum+(allocationAmounts[a.id]||0),0))}</strong></div>
+        <button className="btn-primary w-full" disabled={busy||!!allocationBatchId||!allocationParentId||!assets.some(a=>a.parentAssetId===allocationParentId&&a.status==="Active")}>Prepare allocation batch</button>
+        {allocationBatchId&&<p className="text-xs text-slate-500">Batch {allocationBatchId.slice(0,8)} is prepared. Posting requires a different user.</p>}
+      </form>
+      <section className="xl:col-span-2 card overflow-x-auto">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3"><h2 className="font-semibold">Prepared component allocation</h2><div className="flex gap-2">{allocationRecords.some(x=>x.status==="Draft")&&<button className="btn-primary" disabled={busy} onClick={()=>void postComponentAllocation()}>Post allocation batch</button>}{allocationBatchId&&<button className="btn-secondary" disabled={busy} onClick={()=>{setAllocationBatchId("");setAllocationRecords([]);setAllocationAmounts({});setAllocationReason("");}}>New batch</button>}</div></div>
+        <table className="table-base"><thead><tr><th>Component</th><th>Gross cost</th><th>Accumulated depreciation</th><th>Revaluation surplus</th><th>Status</th><th>Journal</th></tr></thead><tbody>
+          {allocationRecords.map(x=><tr key={x.id}><td>{assets.find(a=>a.id===x.componentAssetId)?.assetNo||x.componentAssetId.slice(0,8)}</td><td className="text-right">{fmt(x.allocatedCost)}</td><td className="text-right">{fmt(x.allocatedAccumulatedDepreciation)}</td><td className="text-right">{fmt(x.allocatedRevaluationSurplus)}</td><td>{x.status}</td><td className="font-mono text-xs">{x.journalEntryId?.slice(0,8)||"—"}</td></tr>)}
+        </tbody></table>
+        {!allocationRecords.length&&<p className="text-sm text-slate-500 py-4">Prepare a batch to review its gross cost, depreciation and revaluation-surplus allocation before posting.</p>}
+        <p className="text-xs text-slate-500 mt-3">Posting revalidates asset lifecycle dates and requires configured, active Equity accounts when revaluation surplus is transferred. Do not backdate before depreciation, revaluation or impairment.</p>
+      </section>
+    </div>}
+
+    {tab==="revaluation"&&<div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="card overflow-x-auto"><h2 className="font-semibold mb-3">Assets eligible for revaluation</h2><table className="table-base"><thead><tr><th>Asset</th><th>Category</th><th>Current NBV</th><th>Revaluation reserve</th></tr></thead><tbody>{revaluableAssets.map(a=>{const category=categories.find(c=>c.id===a.categoryId);return <tr key={a.id} className={revaluation.assetId===a.id?"bg-brand-50":""}><td><button className="text-left" onClick={()=>setRevaluation(v=>({...v,assetId:a.id}))}><div className="font-mono text-xs">{a.assetNo}</div><div>{a.name}</div></button></td><td>{category?.name||"—"}</td><td className="text-right">{fmt(a.currentNbv)}</td><td>{category?.revaluationSurplusEquityAccountId?"Configured":"Not configured"}</td></tr>})}</tbody></table></section>
-      <form onSubmit={revalueAsset} className="card space-y-3 h-fit"><h2 className="font-semibold">Record IAS 16 revaluation</h2><div><label className="label">Asset</label><select className="input" required value={revaluation.assetId} onChange={e=>setRevaluation({...revaluation,assetId:e.target.value})}><option value="">Select active asset</option>{revaluableAssets.map(a=><option key={a.id} value={a.id}>{a.assetNo} — {a.name} (NBV {fmt(a.currentNbv)})</option>)}</select></div><div><label className="label">Revaluation date</label><input className="input" type="date" required value={revaluation.date} onChange={e=>setRevaluation({...revaluation,date:e.target.value})}/></div><div><label className="label">Fair value</label><input className="input" type="number" min="0" step="0.01" required value={revaluation.fairValue} onChange={e=>setRevaluation({...revaluation,fairValue:Number(e.target.value)})}/></div><div><label className="label">Independent valuer / evidence reference</label><input className="input" value={revaluation.valuerName} onChange={e=>setRevaluation({...revaluation,valuerName:e.target.value})}/></div><button className="btn-primary w-full" disabled={busy||!revaluation.assetId||!revaluableAssets.some(a=>a.id===revaluation.assetId)}>Post revaluation</button>{!revaluableAssets.length&&<p className="text-xs text-amber-700">No active assets have a category with a configured revaluation-surplus equity account.</p>}<p className="text-xs text-amber-700">The configured revaluation-surplus equity account is required. Downward revaluation reversal through profit or loss where prior surplus is exhausted remains an accounting-policy acceptance gate.</p></form>
+      <form onSubmit={revalueAsset} className="card space-y-3 h-fit"><h2 className="font-semibold">Record IAS 16 revaluation</h2><div><label className="label">Asset</label><select className="input" required value={revaluation.assetId} onChange={e=>setRevaluation({...revaluation,assetId:e.target.value})}><option value="">Select active asset</option>{revaluableAssets.map(a=><option key={a.id} value={a.id}>{a.assetNo} — {a.name} (NBV {fmt(a.currentNbv)})</option>)}</select></div><div><label className="label">Revaluation date</label><input className="input" type="date" required value={revaluation.date} onChange={e=>setRevaluation({...revaluation,date:e.target.value})}/></div><div><label className="label">Fair value</label><input className="input" type="number" min="0" step="0.01" required value={revaluation.fairValue} onChange={e=>setRevaluation({...revaluation,fairValue:Number(e.target.value)})}/></div><div><label className="label">Independent valuer / evidence reference</label><input className="input" value={revaluation.valuerName} onChange={e=>setRevaluation({...revaluation,valuerName:e.target.value})}/></div><button className="btn-primary w-full" disabled={busy||!revaluation.assetId||!revaluableAssets.some(a=>a.id===revaluation.assetId)}>Post revaluation</button>{!revaluableAssets.length&&<p className="text-xs text-amber-700">No active assets have a category with a configured revaluation-surplus equity account.</p>}<p className="text-xs text-slate-500">A decrease reverses the asset's remaining revaluation reserve through OCI first. Any excess is recognised in profit or loss using the configured Expense account.</p></form>
+      <form onSubmit={saveRevaluationLossAccount} className="card space-y-3 h-fit"><h2 className="font-semibold">Revaluation loss account</h2><p className="text-sm text-slate-500">Required only when a downward revaluation exceeds the asset's remaining cumulative revaluation surplus.</p><div><label className="label">Profit or loss account (Expense)</label><select className="input" required value={revaluationLossAccountId} onChange={e=>setRevaluationLossAccountId(e.target.value)}><option value="">Select Expense account</option>{activeAccounts.filter(a=>a.type==="Expense").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div><button className="btn-primary w-full" disabled={busy||!revaluationLossAccountId}>Save revaluation loss mapping</button></form>
     </div>}
 
     {tab==="disposal"&&<div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

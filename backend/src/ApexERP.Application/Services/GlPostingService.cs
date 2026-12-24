@@ -166,6 +166,11 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException($"Journal entry {original.EntryNo} has already been reversed.");
                 if (original.Status != JournalStatus.Posted)
                     throw new InvalidOperationException("Only posted journal entries can be reversed.");
+                if (await (from asset in _db.FixedAssets
+                    join line in _db.JournalLines on asset.AcquisitionJournalLineId equals (Guid?)line.Id
+                    where asset.CompanyId == companyId && line.JournalEntryId == original.Id
+                    select asset.Id).AnyAsync(token))
+                    throw new InvalidOperationException("A journal supporting a fixed-asset acquisition cannot be reversed through the standard workflow.");
                 if (original.Source == JournalSource.YearEnd)
                     throw new InvalidOperationException("A fiscal-year closing journal cannot be reversed through the standard journal workflow. A controlled fiscal-year reopening process is required.");
 

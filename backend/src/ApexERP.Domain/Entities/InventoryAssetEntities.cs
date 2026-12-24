@@ -31,6 +31,10 @@ namespace ApexERP.Domain.Entities
         public decimal StandardSalesPrice { get; set; }
         public bool IsActive { get; set; } = true;
         public bool IsManufactured { get; set; } // true if this item is a BOM finished good
+        public bool RequiresLotTracking { get; set; }
+        public bool RequiresSerialTracking { get; set; }
+        /// <summary>Expiry-dated inventory must carry an expiry date on receipt, count and issue.</summary>
+        public bool RequiresExpiryTracking { get; set; }
     }
 
     /// <summary>Individual FIFO cost layer. One row per receipt while quantity remains > 0.</summary>
@@ -55,6 +59,10 @@ namespace ApexERP.Domain.Entities
         public decimal UnitCost { get; set; }
         public string? Reference { get; set; }
         public Guid? JournalEntryId { get; set; }
+        public Guid? CostCentreId { get; set; }
+        public Guid? ProjectId { get; set; }
+        public Guid? FundCentreId { get; set; }
+        public Guid? GrantId { get; set; }
     }
 
     public class AssetCategory : TenantEntity
@@ -86,6 +94,9 @@ namespace ApexERP.Domain.Entities
         public AssetStatus Status { get; set; } = AssetStatus.Active;
         public DateTime? DisposalDate { get; set; }
         public decimal? DisposalProceeds { get; set; }
+        public Guid? DisposalJournalEntryId { get; set; }
+        /// <summary>Posted asset-cost debit supporting the original acquisition; one source line per asset.</summary>
+        public Guid? AcquisitionJournalLineId { get; set; }
         public Guid? CostCentreId { get; set; }
 
         /// <summary>Public Sector (Module 16): barcode or RFID tag value for physical verification audits.</summary>
@@ -96,6 +107,26 @@ namespace ApexERP.Domain.Entities
         /// <summary>IAS 16 revaluation model: cumulative revaluation surplus recognised in OCI/equity
         /// for this asset (as opposed to the cost model's accumulated depreciation).</summary>
         public decimal CumulativeRevaluationSurplus { get; set; }
+    }
+
+    /// <summary>Append-only evidence for a controlled parent-to-component asset cost transfer.</summary>
+    public class FixedAssetComponentAllocation : TenantEntity
+    {
+        public Guid BatchId { get; set; }
+        public Guid ParentAssetId { get; set; }
+        public Guid ComponentAssetId { get; set; }
+        public decimal AllocatedCost { get; set; }
+        public decimal AllocatedAccumulatedDepreciation { get; set; }
+        /// <summary>Asset-specific revaluation surplus transferred with the component's carrying value.</summary>
+        public decimal AllocatedRevaluationSurplus { get; set; }
+        public DateTime AllocationDate { get; set; }
+        public string Reason { get; set; } = string.Empty;
+        public string Status { get; set; } = "Draft";
+        public Guid PreparedBy { get; set; }
+        public DateTime PreparedAt { get; set; }
+        public Guid? PostedBy { get; set; }
+        public DateTime? PostedAt { get; set; }
+        public Guid? JournalEntryId { get; set; }
     }
 
     /// <summary>An IAS 16 revaluation event: restates an asset to fair value, recognising the
@@ -119,5 +150,62 @@ namespace ApexERP.Domain.Entities
         public decimal Amount { get; set; }
         public decimal NbvAfter { get; set; }
         public Guid? JournalEntryId { get; set; }
+    }
+    
+    /// <summary>Traceable quantity and cost for a receipt lot or individually serialized unit.</summary>
+    public class InventoryLotBalance : TenantEntity
+    {
+        public Guid InventoryItemId { get; set; }
+        public Guid? WarehouseId { get; set; }
+        public string LotNumber { get; set; } = string.Empty;
+        public string? SerialNumber { get; set; }
+        public DateTime? ExpiryDate { get; set; }
+        public decimal QuantityOnHand { get; set; }
+        public decimal UnitCost { get; set; }
+        public Guid SourceMovementId { get; set; }
+        public bool IsQuarantined { get; set; }
+        public string? QuarantineReason { get; set; }
+        public DateTime? QuarantinedAt { get; set; }
+        public Guid? QuarantinedBy { get; set; }
+    }
+
+    /// <summary>Append-only evidence for lot/serial quarantine and release decisions.</summary>
+    public class InventoryLotQuarantineEvent : TenantEntity
+    {
+        public Guid InventoryLotBalanceId { get; set; }
+        public string Action { get; set; } = string.Empty;
+        public string Reason { get; set; } = string.Empty;
+        public string? Notes { get; set; }
+        public Guid ActorId { get; set; }
+        public DateTime OccurredAt { get; set; }
+    }
+
+    /// <summary>Controlled physical inventory count. Posted counts are immutable.</summary>
+    public class InventoryCount : TenantEntity
+    {
+        public string CountNumber { get; set; } = string.Empty;
+        public Guid? WarehouseId { get; set; }
+        public DateTime CountDate { get; set; }
+        public string Status { get; set; } = "Draft";
+        public Guid PreparedBy { get; set; }
+        public Guid? PostedBy { get; set; }
+        public DateTime? PostedAt { get; set; }
+    }
+
+    public class InventoryCountLine : TenantEntity
+    {
+        public Guid InventoryCountId { get; set; }
+        public Guid InventoryItemId { get; set; }
+        public Guid? InventoryLotBalanceId { get; set; }
+        public decimal ExpectedQuantity { get; set; }
+        public decimal CountedQuantity { get; set; }
+        public bool IsCounted { get; set; }
+        public Guid? CountedBy { get; set; }
+        public DateTime? CountedAt { get; set; }
+        public decimal UnitCost { get; set; }
+        public string? CountedLotNumber { get; set; }
+        public string? CountedSerialNumber { get; set; }
+        public DateTime? CountedExpiryDate { get; set; }
+        public Guid? AdjustmentMovementId { get; set; }
     }
 }

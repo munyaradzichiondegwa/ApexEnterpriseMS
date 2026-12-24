@@ -1,0 +1,113 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class FixedAssetLifecycleReconciliationIntegrationTests
+{
+    [PostgresFact]
+    public async Task Lifecycle_reconciliation_compares_asset_control_accounts_to_functional_currency_ledger_balances()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var accumulatedAccountId = Guid.NewGuid();
+        var surplusAccountId = Guid.NewGuid();
+        var bankAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var today = DateTime.UtcNow.Date;
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Fixed asset reconciliation tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Fixed asset reconciliation company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId,
+                Year = today.Year, PeriodNo = today.Month,
+                StartDate = new DateTime(today.Year, today.Month, 1),
+                EndDate = new DateTime(today.Year, today.Month, DateTime.DaysInMonth(today.Year, today.Month)),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "Asset cost control", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = accumulatedAccountId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation control", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = surplusAccountId, CompanyId = companyId, Code = "3200", Name = "Revaluation surplus control", Type = GlAccountType.Equity, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = bankAccountId, CompanyId = companyId, Code = "1000", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Reconciliation assets",
+                DefaultMethod = DepreciationMethod.StraightLine, DefaultUsefulLifeMonths = 60,
+                AssetAccountId = assetAccountId, DepreciationExpenseAccountId = expenseAccountId,
+                AccumulatedDepreciationAccountId = accumulatedAccountId,
+                RevaluationSurplusEquityAccountId = surplusAccountId
+            });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = assetId, CompanyId = companyId, AssetNo = "FA-RECON-001",
+                Name = "Reconciliation asset", CategoryId = categoryId,
+                AcquisitionDate = today.AddDays(-10), AcquisitionCost = 100m,
+                DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 60,
+                ResidualValue = 0m, AccumulatedDepreciation = 0m, CurrentNbv = 100m,
+                CumulativeRevaluationSurplus = 0m, Status = AssetStatus.Active
+            });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = Guid.NewGuid(), CompanyId = companyId, EntryNo = "FA-RECON-OPEN",
+                EntryDate = today, PeriodId = periodId, Source = JournalSource.Assets,
+                Reference = "FA-RECON-001", Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new() { Id = Guid.NewGuid(), GlAccountId = assetAccountId, Debit = 100m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 100m, BaseCredit = 0m, Narrative = "Asset acquisition" },
+                    new() { Id = Guid.NewGuid(), GlAccountId = bankAccountId, Debit = 0m, Credit = 100m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = 100m, Narrative = "Bank settlement" }
+                }
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var audit = new AuditService(ctx);
+        var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+        var service = new FixedAssetService(ctx, gl);
+
+        var reconciled = await service.GetLifecycleReconciliationAsync(companyId);
+        Assert.True(reconciled.Reconciled, string.Join("; ", reconciled.ControlAccounts.Where(x => !x.Reconciled).Select(x => x.Exception)));
+        Assert.Equal(3, reconciled.ControlAccounts.Count);
+        Assert.Equal(100m, reconciled.ControlAccounts.Single(x => x.AccountRole == "Asset cost").SubledgerBalance);
+        Assert.Equal(100m, reconciled.ControlAccounts.Single(x => x.AccountRole == "Asset cost").LedgerBalance);
+
+        ctx.JournalEntries.Add(new JournalEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = companyId, EntryNo = "FA-RECON-UNMATCHED",
+            EntryDate = today, PeriodId = periodId, Source = JournalSource.Manual,
+            Reference = "UNSUPPORTED-ASSET-ADJUSTMENT", Status = JournalStatus.Posted,
+            Lines = new List<JournalLine>
+            {
+                new() { Id = Guid.NewGuid(), GlAccountId = assetAccountId, Debit = 5m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 5m, BaseCredit = 0m },
+                new() { Id = Guid.NewGuid(), GlAccountId = bankAccountId, Debit = 0m, Credit = 5m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = 5m }
+            }
+        });
+        await ctx.SaveChangesAsync();
+
+        var unreconciled = await service.GetLifecycleReconciliationAsync(companyId);
+        Assert.False(unreconciled.Reconciled);
+        var assetControl = unreconciled.ControlAccounts.Single(x => x.AccountRole == "Asset cost");
+        Assert.Equal(105m, assetControl.LedgerBalance);
+        Assert.Equal(100m, assetControl.SubledgerBalance);
+        Assert.Equal(5m, assetControl.Difference);
+        Assert.False(assetControl.Reconciled);
+    }
+}

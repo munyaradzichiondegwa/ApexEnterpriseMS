@@ -19,62 +19,249 @@ namespace ApexERP.Application.Services
 
         public async Task<MatchResult> EvaluateAsync(Guid companyId, ApInvoice invoice, CancellationToken ct = default)
         {
-            if (invoice.PurchaseOrderId == null) return new MatchResult(MatchOutcome.Matched, Array.Empty<MatchIssue>());
-            var po = await _db.PurchaseOrders.FirstOrDefaultAsync(p => p.Id == invoice.PurchaseOrderId && p.CompanyId == companyId, ct)
+            if (invoice.PurchaseOrderId == null)
+                return new MatchResult(MatchOutcome.Matched, Array.Empty<MatchIssue>());
+
+            var po = await _db.PurchaseOrders.FirstOrDefaultAsync(p =>
+                p.Id == invoice.PurchaseOrderId && p.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Purchase order not found.");
             var poLines = await _db.PurchaseOrderLines.Where(l => l.PurchaseOrderId == po.Id).ToListAsync(ct);
-            var lines = invoice.Lines ?? new List<ApInvoiceLine>();
-
-            // quantities already invoiced against this PO by other live invoices
-            var others = await _db.ApInvoices.Include(i => i.Lines)
-                .Where(i => i.CompanyId == companyId && i.PurchaseOrderId == po.Id && i.Id != invoice.Id && i.Status != InvoiceStatus.Cancelled).ToListAsync(ct);
+            var invoiceLines = invoice.Lines ?? new List<ApInvoiceLine>();
+            var otherInvoices = await _db.ApInvoices.Include(i => i.Lines)
+                .Where(i => i.CompanyId == companyId && i.PurchaseOrderId == po.Id &&
+                    i.Id != invoice.Id && i.Status != InvoiceStatus.Cancelled &&
+                    i.Status != InvoiceStatus.Draft)
+                .ToListAsync(ct);
 
             var issues = new List<MatchIssue>();
-            var matchLines = new List<MatchLine>();
-            foreach (var g in lines.GroupBy(l => l.InventoryItemId))
+            var allInvoiceLines = new List<(ApInvoiceLine Line, string InvoiceNo, bool Current)>();
+            allInvoiceLines.AddRange(invoiceLines.Select(x => (x, invoice.InvoiceNo, true)));
+            allInvoiceLines.AddRange(otherInvoices.SelectMany(i =>
+                (i.Lines ?? new List<ApInvoiceLine>()).Select(x => (x, i.InvoiceNo, false))));
+
+            var assigned = new Dictionary<Guid, List<(ApInvoiceLine Line, string InvoiceNo, bool Current)>>();
+            foreach (var entry in allInvoiceLines)
             {
-                if (g.Key == null) { issues.Add(new MatchIssue("(no item)", "A line has no inventory item, so it cannot be matched to the purchase order.")); continue; }
-                var po4Item = poLines.Where(l => l.InventoryItemId == g.Key).ToList();
-                if (po4Item.Count == 0) { issues.Add(new MatchIssue(g.Key.ToString()!, "This item is not on the purchase order.")); continue; }
-                var ordered = po4Item.Sum(l => l.QuantityOrdered);
-                var received = po4Item.Sum(l => l.QuantityReceived);
-                var priorInvoiced = others.SelectMany(i => i.Lines).Where(l => l.InventoryItemId == g.Key).Sum(l => l.Quantity);
-                var qty = g.Sum(l => l.Quantity);
-                var avgInvoicedPrice = qty == 0 ? 0m : g.Sum(l => l.Quantity * l.UnitCost) / qty;
-                var orderPrice = po4Item.Sum(l => l.QuantityOrdered * l.UnitCost) / Math.Max(1m, ordered);
-                matchLines.Add(new MatchLine(g.Key.ToString()!, ordered, received, qty + priorInvoiced, Math.Round(orderPrice, 6), Math.Round(avgInvoicedPrice, 6)));
+                var line = entry.Line;
+                if (!line.InventoryItemId.HasValue)
+                {
+                    issues.Add(new MatchIssue(line.Id.ToString(), $"Invoice {entry.InvoiceNo} contains a line without an inventory item; it cannot be matched to a purchase-order line."));
+                    continue;
+                }
+
+                PurchaseOrderLine? poLine = null;
+                if (line.PurchaseOrderLineId.HasValue)
+                {
+                    poLine = poLines.SingleOrDefault(x => x.Id == line.PurchaseOrderLineId.Value);
+                    if (poLine == null)
+                        issues.Add(new MatchIssue(line.PurchaseOrderLineId.Value.ToString(),
+                            $"Invoice {entry.InvoiceNo} references a purchase-order line that does not belong to the linked purchase order."));
+                }
+                else
+                {
+                    var candidates = poLines.Where(x => x.InventoryItemId == line.InventoryItemId.Value).ToList();
+                    if (candidates.Count == 1)
+                        poLine = candidates[0]; // unambiguous legacy invoice line
+                    else if (entry.Current)
+                        issues.Add(new MatchIssue(line.InventoryItemId.Value.ToString(),
+                            candidates.Count == 0
+                                ? $"Invoice {entry.InvoiceNo} item is not on the purchase order."
+                                : $"Invoice {entry.InvoiceNo} must identify the exact purchase-order line because this item appears on multiple PO lines."));
+                    else
+                        issues.Add(new MatchIssue(line.InventoryItemId.Value.ToString(),
+                            $"Prior invoice {entry.InvoiceNo} has no recoverable PO-line attribution for an item appearing on multiple PO lines."));
+                }
+
+                if (poLine == null) continue;
+                if (poLine.InventoryItemId != line.InventoryItemId.Value)
+                {
+                    issues.Add(new MatchIssue(poLine.Id.ToString(),
+                        $"Invoice {entry.InvoiceNo} line item does not match its referenced purchase-order line."));
+                    continue;
+                }
+                if (!assigned.TryGetValue(poLine.Id, out var bucket))
+                    assigned[poLine.Id] = bucket = new List<(ApInvoiceLine, string, bool)>();
+                bucket.Add(entry);
             }
 
-            var qtyTol = await _settings.GetDecimalAsync(companyId, SettingsService.ThreeWayQtyTolerancePct, 0m, ct);
-            var priceTol = await _settings.GetDecimalAsync(companyId, SettingsService.ThreeWayPriceTolerancePct, 0m, ct);
-            var result = ThreeWayMatch.Evaluate(matchLines, qtyTol, priceTol);
-            if (issues.Count == 0) return result;
-            return new MatchResult(MatchOutcome.Discrepancy, issues.Concat(result.Issues).ToList());
+            var qtyTolerance = await _settings.GetDecimalAsync(companyId,
+                SettingsService.ThreeWayQtyTolerancePct, 0m, ct);
+            var priceTolerance = await _settings.GetDecimalAsync(companyId,
+                SettingsService.ThreeWayPriceTolerancePct, 0m, ct);
+            var quantityLines = new List<MatchLine>();
+
+            foreach (var (poLineId, entries) in assigned)
+            {
+                var poLine = poLines.Single(x => x.Id == poLineId);
+                var invoicedQuantity = entries.Sum(x => x.Line.Quantity);
+                // Quantity is accumulated per PO line, but every supplier invoice line is
+                // price-tested independently so different PO prices cannot average each other out.
+                quantityLines.Add(new MatchLine(poLine.Id.ToString(), poLine.QuantityOrdered,
+                    poLine.QuantityReceived, invoicedQuantity, poLine.UnitCost, poLine.UnitCost));
+
+                foreach (var entry in entries.Where(x => x.Current))
+                {
+                    var priceResult = ThreeWayMatch.Evaluate(new[]
+                    {
+                        new MatchLine(poLine.Id.ToString(), 0m, 0m, 0m,
+                            poLine.UnitCost, entry.Line.UnitCost)
+                    }, 0m, priceTolerance);
+                    foreach (var issue in priceResult.Issues)
+                        issues.Add(new MatchIssue(poLine.Id.ToString(),
+                            $"Invoice {entry.InvoiceNo}: {issue.Message}"));
+                }
+            }
+
+            var quantityResult = ThreeWayMatch.Evaluate(quantityLines, qtyTolerance, 0m);
+            issues.AddRange(quantityResult.Issues);
+            if (issues.Count > 0)
+                return new MatchResult(MatchOutcome.Discrepancy, issues);
+
+            var outcome = quantityResult.Outcome;
+            // Price checks are independent per invoice line. Tolerance-only differences are
+            // represented by an outcome even when no blocking issue was produced.
+            var anyPriceWithinTolerance = assigned.Any(pair =>
+            {
+                var poLine = poLines.Single(x => x.Id == pair.Key);
+                return pair.Value.Any(entry => entry.Current && entry.Line.UnitCost != poLine.UnitCost);
+            });
+            if (anyPriceWithinTolerance && outcome == MatchOutcome.Matched)
+                outcome = MatchOutcome.WithinTolerance;
+            return new MatchResult(outcome, Array.Empty<MatchIssue>());
         }
 
         /// <summary>Runs the match and stores the outcome on the invoice. Called when an invoice is posted and on demand.</summary>
         public async Task<MatchResult> EvaluateAndStoreAsync(Guid companyId, ApInvoice invoice, CancellationToken ct = default)
         {
-            var r = await EvaluateAsync(companyId, invoice, ct);
-            if (invoice.PurchaseOrderId != null && invoice.MatchStatus != "Overridden")
+            var result = await EvaluateAsync(companyId, invoice, ct);
+            if (invoice.PurchaseOrderId == null) return result;
+
+            var currentNotes = result.Issues.Count == 0
+                ? null
+                : string.Join(" | ", result.Issues.Select(i => i.Message));
+            if (invoice.MatchStatus == "Overridden")
             {
-                invoice.MatchStatus = r.Outcome == MatchOutcome.Matched ? "Matched" : r.Outcome == MatchOutcome.WithinTolerance ? "WithinTolerance" : "Discrepancy";
-                invoice.MatchNotes = r.Issues.Count == 0 ? null : string.Join(" | ", r.Issues.Select(i => i.Message));
+                // An override applies only to the exact discrepancy reviewed. If the PO,
+                // receipts or invoice changed after approval, invalidate it and block posting.
+                var marker = " | Override: ";
+                var markerAt = invoice.MatchNotes?.IndexOf(marker, StringComparison.Ordinal) ?? -1;
+                var approvedNotes = markerAt >= 0 ? invoice.MatchNotes![..markerAt] : null;
+                if (result.Outcome == MatchOutcome.Discrepancy &&
+                    string.Equals(approvedNotes, currentNotes, StringComparison.Ordinal))
+                    return result;
+
+                invoice.MatchStatus = result.Outcome == MatchOutcome.Discrepancy
+                    ? "Discrepancy"
+                    : result.Outcome == MatchOutcome.WithinTolerance ? "WithinTolerance" : "Matched";
+                invoice.MatchOverriddenBy = null;
+                invoice.MatchNotes = currentNotes;
+                return result;
             }
-            return r;
+
+            invoice.MatchStatus = result.Outcome == MatchOutcome.Matched
+                ? "Matched"
+                : result.Outcome == MatchOutcome.WithinTolerance ? "WithinTolerance" : "Discrepancy";
+            invoice.MatchNotes = currentNotes;
+            return result;
         }
 
         /// <summary>A person with authority may release a discrepancy for payment. The reason and the person are recorded.</summary>
-        public async Task<ApInvoice> OverrideAsync(Guid companyId, Guid invoiceId, Guid approver, string reason, CancellationToken ct = default)
+        public Task<ApInvoice> OverrideAsync(Guid companyId, Guid invoiceId, Guid approver,
+            string reason, CancellationToken ct = default)
         {
-            if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("A reason is required to override a matching discrepancy.");
-            var inv = await _db.ApInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Invoice not found.");
-            if (inv.MatchStatus != "Discrepancy") throw new InvalidOperationException("Only invoices with a discrepancy can be overridden.");
-            var d = await _gov.CheckApprovalAuthorityAsync(companyId, approver, "MatchOverride", inv.Total, inv.CreatedBy, ct);
-            if (!d.Allowed) throw new InvalidOperationException(d.Reason ?? "Not authorised.");
-            inv.MatchStatus = "Overridden"; inv.MatchOverriddenBy = approver; inv.MatchNotes = (inv.MatchNotes ?? "") + " | Override: " + reason;
-            _audit.Record(companyId, approver, "ApInvoice.MatchOverridden", "AP", nameof(ApInvoice), inv.Id, null, new { reason });
-            await _db.SaveChangesAsync(ct); return inv;
+            if (string.IsNullOrWhiteSpace(reason))
+                throw new InvalidOperationException("A reason is required to override a matching discrepancy.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                var target = await _db.ApInvoices.AsNoTracking()
+                    .Where(i => i.Id == invoiceId && i.CompanyId == companyId)
+                    .Select(i => new { i.PurchaseOrderId })
+                    .FirstOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("Invoice not found.");
+
+                await _db.AcquireTransactionLockAsync($"ap-match:invoice:{companyId:N}:{invoiceId:N}", token);
+                if (target.PurchaseOrderId.HasValue)
+                    await _db.AcquireTransactionLockAsync(
+                        $"purchase-order:{companyId:N}:{target.PurchaseOrderId.Value:N}", token);
+
+                // Keep a database row lock as the final serialization guard. This protects
+                // the state transition even if a caller enters with an ambient transaction
+                // whose advisory-lock lifecycle is managed outside this service.
+                var lockedInvoiceIds = await _db.Database.SqlQuery<Guid>($"""
+                    SELECT "Id" AS "Value"
+                    FROM public."ApInvoices"
+                    WHERE "Id" = {invoiceId} AND "CompanyId" = {companyId}
+                    FOR UPDATE
+                    """).ToListAsync(token);
+                if (lockedInvoiceIds.Count != 1)
+                    throw new InvalidOperationException("Invoice not found.");
+
+                // Claim the discrepancy with a conditional write before loading review state.
+                // PostgreSQL serializes competing UPDATEs on the invoice row; after the first
+                // transaction commits, every later reviewer affects zero rows and must fail.
+                var initialClaim = await _db.ApInvoices
+                    .Where(i => i.Id == invoiceId && i.CompanyId == companyId &&
+                                i.Status == InvoiceStatus.Draft && i.MatchStatus == "Discrepancy")
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(i => i.MatchStatus, "OverridePending"), token);
+                if (initialClaim != 1)
+                    throw new InvalidOperationException("The matching discrepancy has already been overridden or is no longer eligible.");
+
+                var inv = await _db.ApInvoices.Include(i => i.Lines).FirstOrDefaultAsync(i =>
+                    i.Id == invoiceId && i.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Invoice not found.");
+                await _db.Entry(inv).ReloadAsync(token);
+                _db.Entry(inv).Collection(x => x.Lines).IsLoaded = false;
+                await _db.Entry(inv).Collection(x => x.Lines).LoadAsync(token);
+                if (inv.Status != InvoiceStatus.Draft || inv.MatchStatus != "OverridePending")
+                    throw new InvalidOperationException("The invoice is no longer eligible for discrepancy override.");
+
+                var currentMatch = await EvaluateAsync(companyId, inv, token);
+                var currentNotes = currentMatch.Issues.Count == 0
+                    ? null
+                    : string.Join(" | ", currentMatch.Issues.Select(x => x.Message));
+                if (currentMatch.Outcome != MatchOutcome.Discrepancy ||
+                    !string.Equals(inv.MatchNotes, currentNotes, StringComparison.Ordinal))
+                {
+                    inv.MatchStatus = currentMatch.Outcome == MatchOutcome.Discrepancy
+                        ? "Discrepancy"
+                        : currentMatch.Outcome == MatchOutcome.WithinTolerance ? "WithinTolerance" : "Matched";
+                    inv.MatchNotes = currentNotes;
+                    inv.MatchOverriddenBy = null;
+                    await _db.SaveChangesAsync(token);
+                    return inv; // the evidence changed; require a fresh review before override
+                }
+
+                var decision = await _gov.CheckApprovalAuthorityAsync(
+                    companyId, approver, "MatchOverride", inv.Total, inv.CreatedBy, token);
+                if (!decision.Allowed)
+                    throw new InvalidOperationException(decision.Reason ?? "Not authorised.");
+
+                var overrideNotes = (inv.MatchNotes ?? string.Empty) + " | Override: " + reason.Trim();
+
+                // The conditional database update is the authoritative single-winner gate.
+                // Advisory/row locks serialize normal callers; this predicate also protects
+                // against alternate entry points and stale tracked entities.
+                var claimed = await _db.ApInvoices
+                    .Where(i => i.Id == invoiceId && i.CompanyId == companyId &&
+                                i.Status == InvoiceStatus.Draft && i.MatchStatus == "OverridePending")
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(i => i.MatchStatus, "Overridden")
+                        .SetProperty(i => i.MatchOverriddenBy, (Guid?)approver)
+                        .SetProperty(i => i.MatchNotes, overrideNotes), token);
+                if (claimed != 1)
+                    throw new InvalidOperationException(
+                        "The matching discrepancy has already been overridden or is no longer eligible.");
+
+                inv.MatchStatus = "Overridden";
+                inv.MatchOverriddenBy = approver;
+                inv.MatchNotes = overrideNotes;
+                _audit.Record(companyId, approver, "ApInvoice.MatchOverridden", "AP",
+                    nameof(ApInvoice), inv.Id, null, new { reason = reason.Trim() });
+                await _db.SaveChangesAsync(token);
+                return inv;
+            }, ct);
         }
     }
 
@@ -105,7 +292,8 @@ namespace ApexERP.Application.Services
                 var inv = invoices.FirstOrDefault(i => i.Id == id) ?? throw new InvalidOperationException("Invoice not found.");
                 if (inv.SupplierId != supplierId) throw new InvalidOperationException($"Invoice {inv.InvoiceNo} belongs to a different supplier.");
                 if (inv.Status is InvoiceStatus.Draft or InvoiceStatus.Cancelled) throw new InvalidOperationException($"Invoice {inv.InvoiceNo} is not payable.");
-                if (inv.MatchStatus == "Discrepancy") throw new InvalidOperationException($"Invoice {inv.InvoiceNo} has an unresolved matching discrepancy: {inv.MatchNotes}");
+                if (inv.PurchaseOrderId.HasValue && inv.MatchStatus is not ("Matched" or "WithinTolerance" or "Overridden"))
+                    throw new InvalidOperationException($"Invoice {inv.InvoiceNo} has an unresolved or in-progress matching decision: {inv.MatchStatus}. {inv.MatchNotes}");
                 if (inv.PurchaseOrderId.HasValue)
                     await ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
                         _db, companyId, inv.PurchaseOrderId.Value, inv.Id, inv.Total, ct);

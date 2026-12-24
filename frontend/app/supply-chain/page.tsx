@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
+import SupplierReturnsWorkspace from "./SupplierReturnsWorkspace";
 
 type Vendor = { id: string; code: string; name: string; email?: string | null; currency: string; category?: string | null; isApproved: boolean; isBlacklisted: boolean; taxClearanceValidTo?: string | null; registrationValidTo?: string | null };
 type Item = { id: string; sku: string; name: string; unitOfMeasure: string; isActive: boolean };
@@ -10,6 +11,7 @@ type Warehouse = { id: string; code: string; name: string; isActive: boolean };
 type PoLine = { id: string; inventoryItemId: string; quantityOrdered: number; quantityReceived: number; unitCost: number; lineTotal: number };
 type PurchaseOrder = { id: string; poNo: string; vendorId: string; issueDate: string; expectedDelivery?: string | null; status: string; currency?: string | null; total: number; lines: PoLine[] };
 type LineDraft = { inventoryItemId: string; quantity: number; unitCost: number };
+type VendorPerformance = { id: string; code: string; name: string; qualification: { eligibleForNewOrders: boolean; taxClearanceCurrent: boolean; registrationCurrent: boolean }; purchaseOrderCount: number; purchaseOrderValueByCurrency: { currency: string; amount: number }[]; orderedQuantity: number; receivedQuantity: number; outstandingQuantity: number; fulfilmentRatePct: number | null; goodsReceiptCount: number; onTimeEligibleReceiptCount: number; onTimeReceiptCount: number; onTimeReceiptRatePct: number | null; qualityInspectionEvidenceComplete: boolean; qualityPerformanceStatus: string };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -18,7 +20,8 @@ export default function SupplyChainPage() {
   const [items, setItems] = useState<Item[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
-  const [tab, setTab] = useState<"orders" | "vendors">("orders");
+  const [performance, setPerformance] = useState<VendorPerformance[]>([]);
+  const [tab, setTab] = useState<"orders" | "vendors" | "performance" | "returns">("orders");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -33,8 +36,8 @@ export default function SupplyChainPage() {
   async function load() {
     setError(null);
     try {
-      const [v, i, p, w] = await Promise.all([api.get("/supply-chain/vendors"), api.get("/inventory/items"), api.get("/supply-chain/purchase-orders"), api.get("/inventory/warehouses")]);
-      setVendors(v.data); setItems(i.data.filter((x: Item) => x.isActive)); setOrders(p.data); setWarehouses(w.data);
+      const [v, i, p, w, perf] = await Promise.all([api.get("/supply-chain/vendors"), api.get("/inventory/items"), api.get("/supply-chain/purchase-orders"), api.get("/inventory/warehouses"), api.get("/supply-chain/vendors/performance")]);
+      setVendors(v.data); setItems(i.data.filter((x: Item) => x.isActive)); setOrders(p.data); setWarehouses(w.data); setPerformance(perf.data.suppliers || []);
       setPoForm(current => ({ ...current, vendorId: current.vendorId || v.data.find((x: Vendor) => x.isApproved && !x.isBlacklisted)?.id || "", lines: current.lines.map(line => ({ ...line, inventoryItemId: line.inventoryItemId || i.data[0]?.id || "" })) }));
       setSelectedPoId(current => current || (p.data as PurchaseOrder[]).find(x => x.status === "Approved" || x.status === "Partial")?.id || "");
     } catch (e) { setError(extractErrorMessage(e)); }
@@ -120,7 +123,18 @@ export default function SupplyChainPage() {
       <div className="card"><div className="text-xs text-slate-500">Open purchase orders</div><div className="text-2xl font-semibold">{openOrders.length}</div></div>
       <div className="card"><div className="text-xs text-slate-500">Outstanding order value</div><div className="text-2xl font-semibold">{fmt(openOrders.reduce((s,p)=>s+p.total,0))}</div></div>
     </div>
-    <div className="flex gap-2 mb-5"><button className={tab==="orders"?"btn-primary":"btn-secondary"} onClick={()=>setTab("orders")}>Purchase orders & receipts</button><button className={tab==="vendors"?"btn-primary":"btn-secondary"} onClick={()=>setTab("vendors")}>Vendor register & eligibility</button></div>
+    <div className="flex gap-2 mb-5"><button className={tab==="orders"?"btn-primary":"btn-secondary"} onClick={()=>setTab("orders")}>Purchase orders & receipts</button><button className={tab==="vendors"?"btn-primary":"btn-secondary"} onClick={()=>setTab("vendors")}>Vendor register & eligibility</button><button className={tab==="returns"?"btn-primary":"btn-secondary"} onClick={()=>setTab("returns")}>Supplier returns / GRN reversals</button></div>\n    <button className={tab==="performance"?"btn-primary mb-5":"btn-secondary mb-5"} onClick={()=>setTab("performance")}>Supplier performance</button>
+
+    {tab === "returns" && <SupplierReturnsWorkspace />}
+
+    {tab === "performance" && <section className="card overflow-x-auto">
+      <h2 className="font-semibold mb-2">Supplier delivery and qualification measures</h2>
+      <p className="text-sm text-slate-500 mb-3">Measures are calculated from purchase orders and goods receipts. Delivery timeliness uses receipts with an expected delivery date. Quality is explicitly unmeasured until accepted/rejected inspection evidence is integrated.</p>
+      <table className="table-base"><thead><tr><th>Supplier</th><th>Qualification</th><th>POs</th><th>Ordered</th><th>Received</th><th>Fulfilment</th><th>On-time receipts</th><th>Quality</th></tr></thead><tbody>
+        {performance.map(v=><tr key={v.id}><td><div className="font-mono text-xs">{v.code}</div><div className="font-medium">{v.name}</div></td><td>{v.qualification.eligibleForNewOrders?"Eligible":"Not eligible"}</td><td className="text-right">{v.purchaseOrderCount}</td><td className="text-right">{fmt(v.orderedQuantity)}</td><td className="text-right">{fmt(v.receivedQuantity)}</td><td className="text-right">{v.fulfilmentRatePct===null?"—":fmt(v.fulfilmentRatePct)+"%"}</td><td className="text-right">{v.onTimeEligibleReceiptCount===0?"—":v.onTimeReceiptCount+"/"+v.onTimeEligibleReceiptCount+" ("+fmt(v.onTimeReceiptRatePct||0)+"%)"}</td><td className="text-xs text-slate-500">{v.qualityPerformanceStatus}</td></tr>)}
+      </tbody></table>
+      {!performance.length&&<p className="text-sm text-slate-500 py-4">No supplier performance records are available.</p>}
+    </section>}
 
     {tab === "vendors" && <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Vendor register</h2><table className="table-base"><thead><tr><th>Code / Vendor</th><th>Currency</th><th>Category</th><th>Eligibility</th><th>Tax clearance</th><th>Registration</th><th>Action</th></tr></thead><tbody>

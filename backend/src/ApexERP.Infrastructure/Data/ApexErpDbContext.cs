@@ -78,6 +78,9 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<ArReceiptAllocation> ArReceiptAllocations => Set<ArReceiptAllocation>();
         public DbSet<Supplier> Suppliers => Set<Supplier>();
         public DbSet<ApInvoice> ApInvoices => Set<ApInvoice>();
+        public DbSet<ApSupplierCreditNote> ApSupplierCreditNotes => Set<ApSupplierCreditNote>();
+        public DbSet<ApSupplierCreditNoteLine> ApSupplierCreditNoteLines => Set<ApSupplierCreditNoteLine>();
+        public DbSet<ApSupplierCreditApplication> ApSupplierCreditApplications => Set<ApSupplierCreditApplication>();
         public DbSet<ApInvoiceLine> ApInvoiceLines => Set<ApInvoiceLine>();
         public DbSet<ApPayment> ApPayments => Set<ApPayment>();
         public DbSet<ZimbabweDswtWithholdingRecord> ZimbabweDswtWithholdingRecords => Set<ZimbabweDswtWithholdingRecord>();
@@ -94,8 +97,13 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<InventoryItem> InventoryItems => Set<InventoryItem>();
         public DbSet<InventoryCostLayer> InventoryCostLayers => Set<InventoryCostLayer>();
         public DbSet<InventoryMovement> InventoryMovements => Set<InventoryMovement>();
+        public DbSet<InventoryLotBalance> InventoryLotBalances => Set<InventoryLotBalance>();
+        public DbSet<InventoryLotQuarantineEvent> InventoryLotQuarantineEvents => Set<InventoryLotQuarantineEvent>();
+        public DbSet<InventoryCount> InventoryCounts => Set<InventoryCount>();
+        public DbSet<InventoryCountLine> InventoryCountLines => Set<InventoryCountLine>();
         public DbSet<AssetCategory> AssetCategories => Set<AssetCategory>();
         public DbSet<FixedAsset> FixedAssets => Set<FixedAsset>();
+        public DbSet<FixedAssetComponentAllocation> FixedAssetComponentAllocations => Set<FixedAssetComponentAllocation>();
         public DbSet<DepreciationEntry> DepreciationEntries => Set<DepreciationEntry>();
 
         // HR / Payroll
@@ -111,6 +119,8 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<PurchaseOrderLine> PurchaseOrderLines => Set<PurchaseOrderLine>();
         public DbSet<GoodsReceipt> GoodsReceipts => Set<GoodsReceipt>();
         public DbSet<GoodsReceiptLine> GoodsReceiptLines => Set<GoodsReceiptLine>();
+        public DbSet<SupplierReturn> SupplierReturns => Set<SupplierReturn>();
+        public DbSet<SupplierReturnLine> SupplierReturnLines => Set<SupplierReturnLine>();
 
         // CRM & Sales
         public DbSet<CrmLead> CrmLeads => Set<CrmLead>();
@@ -121,10 +131,22 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<BomHeader> BomHeaders => Set<BomHeader>();
         public DbSet<BomLine> BomLines => Set<BomLine>();
         public DbSet<WorkOrder> WorkOrders => Set<WorkOrder>();
+        public DbSet<ManufacturingWorkCentre> ManufacturingWorkCentres => Set<ManufacturingWorkCentre>();
+        public DbSet<WorkOrderRoutingOperation> WorkOrderRoutingOperations => Set<WorkOrderRoutingOperation>();
+        public DbSet<ManufacturingInspection> ManufacturingInspections => Set<ManufacturingInspection>();
+        public DbSet<ManufacturingScrapRecord> ManufacturingScrapRecords => Set<ManufacturingScrapRecord>();
+        public DbSet<ManufacturingReworkRecord> ManufacturingReworkRecords => Set<ManufacturingReworkRecord>();
+        public DbSet<ManufacturingVariance> ManufacturingVariances => Set<ManufacturingVariance>();
 
         // Projects
         public DbSet<Project> Projects => Set<Project>();
         public DbSet<ProjectTask> ProjectTasks => Set<ProjectTask>();
+        public DbSet<ProjectResourcePlan> ProjectResourcePlans => Set<ProjectResourcePlan>();
+        public DbSet<ProjectMilestone> ProjectMilestones => Set<ProjectMilestone>();
+        public DbSet<ProjectMilestoneBilling> ProjectMilestoneBillings => Set<ProjectMilestoneBilling>();
+        public DbSet<ProjectMilestoneCredit> ProjectMilestoneCredits => Set<ProjectMilestoneCredit>();
+        public DbSet<ProjectCostJournal> ProjectCostJournals => Set<ProjectCostJournal>();
+        public DbSet<ProjectCloseout> ProjectCloseouts => Set<ProjectCloseout>();
         public DbSet<Timesheet> Timesheets => Set<Timesheet>();
 
         // FDMS fiscalisation
@@ -239,6 +261,134 @@ namespace ApexERP.Infrastructure.Data
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+
+            modelBuilder.Entity<ProjectTask>()
+                .HasAlternateKey(x => new { x.Id, x.CompanyId, x.ProjectId });
+            modelBuilder.Entity<ProjectTask>()
+                .HasOne(x => x.PredecessorTask)
+                .WithMany(x => x.DependentTasks)
+                .HasForeignKey(x => new { x.PredecessorTaskId, x.CompanyId, x.ProjectId })
+                .HasPrincipalKey(x => new { x.Id, x.CompanyId, x.ProjectId })
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<ManufacturingWorkCentre>().HasIndex(x => new { x.CompanyId, x.Code }).IsUnique();
+            modelBuilder.Entity<WorkOrderRoutingOperation>().HasIndex(x => new { x.CompanyId, x.WorkOrderId, x.Sequence }).IsUnique();
+            modelBuilder.Entity<ManufacturingInspection>().HasIndex(x => new { x.CompanyId, x.WorkOrderId, x.InspectionType, x.InspectionDate });
+            modelBuilder.Entity<ManufacturingScrapRecord>().HasIndex(x => new { x.CompanyId, x.WorkOrderId, x.Status });
+            modelBuilder.Entity<ManufacturingReworkRecord>().HasIndex(x => new { x.CompanyId, x.WorkOrderId, x.Status });
+            modelBuilder.Entity<ManufacturingVariance>().HasIndex(x => new { x.CompanyId, x.WorkOrderId }).IsUnique();
+            modelBuilder.Entity<ProjectResourcePlan>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.Status });
+            modelBuilder.Entity<ProjectMilestone>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.MilestoneNumber }).IsUnique();
+            modelBuilder.Entity<ProjectMilestoneBilling>().HasIndex(x => new { x.CompanyId, x.InvoiceId }).IsUnique();
+            modelBuilder.Entity<ProjectMilestoneBilling>().HasIndex(x => new { x.CompanyId, x.ProjectMilestoneId, x.BilledAt });
+            modelBuilder.Entity<ProjectMilestoneCredit>().HasIndex(x => new { x.CompanyId, x.CreditNoteId }).IsUnique();
+            modelBuilder.Entity<ProjectMilestoneCredit>().HasIndex(x => new { x.CompanyId, x.ProjectMilestoneBillingId });
+            modelBuilder.Entity<ProjectMilestoneCredit>().HasIndex(x => new { x.CompanyId, x.ProjectMilestoneId, x.LinkedAt });
+            modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.JournalEntryId }).IsUnique();
+            modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.ReversalJournalEntryId })
+                .IsUnique().HasFilter("\"ReversalJournalEntryId\" IS NOT NULL");
+            modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.SourceType, x.SourceId })
+                .IsUnique().HasFilter("\"Status\" <> 'Reversed'");
+            modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.CostDate });
+            modelBuilder.Entity<ProjectCloseout>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.Status });
+            modelBuilder.Entity<FixedAsset>().HasIndex(x => new { x.CompanyId, x.AcquisitionJournalLineId })
+                .IsUnique().HasFilter("\"AcquisitionJournalLineId\" IS NOT NULL");
+            modelBuilder.Entity<FixedAsset>().HasIndex(x => new { x.CompanyId, x.DisposalJournalEntryId })
+                .IsUnique().HasFilter("\"DisposalJournalEntryId\" IS NOT NULL");
+            modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.BatchId, x.ComponentAssetId }).IsUnique();
+            modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.ParentAssetId, x.Status });
+
+            modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.CreditNoteNo }).IsUnique();
+            modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.SupplierReturnId, x.ApInvoiceId });
+            modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.SupplierId, x.Status, x.CreditNoteDate });
+            modelBuilder.Entity<ApSupplierCreditNote>().Property(x => x.Currency).HasMaxLength(3);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<Supplier>().WithMany()
+                .HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<SupplierReturn>().WithMany()
+                .HasForeignKey(x => x.SupplierReturnId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<ApInvoice>().WithMany()
+                .HasForeignKey(x => x.ApInvoiceId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<GlAccount>().WithMany()
+                .HasForeignKey(x => x.ApControlAccountId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<GlAccount>().WithMany()
+                .HasForeignKey(x => x.WhtPayableAccountId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<InvoiceTaxComponent>().WithMany()
+                .HasForeignKey(x => x.SourceWhtTaxComponentId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<JournalEntry>().WithMany()
+                .HasForeignKey(x => x.JournalEntryId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<JournalEntry>().WithMany()
+                .HasForeignKey(x => x.ReversalJournalEntryId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<FundCentre>().WithMany()
+                .HasForeignKey(x => x.FundCentreId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<Grant>().WithMany()
+                .HasForeignKey(x => x.GrantId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<Project>().WithMany()
+                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_ApSupplierCreditNotes_Amounts",
+                    "\"Subtotal\" >= 0 AND \"VatAmount\" >= 0 AND \"WhtAmount\" >= 0 AND \"Total\" = \"Subtotal\" + \"VatAmount\" AND \"SupplierCreditAmount\" = \"Total\" - \"WhtAmount\" AND \"CreditBalance\" >= 0 AND \"CreditBalance\" <= \"SupplierCreditAmount\"");
+                t.HasCheckConstraint("CK_ApSupplierCreditNotes_Wht", "\"WhtAmount\" <= \"Total\"");
+            });
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasIndex(x => new { x.CompanyId, x.SupplierReturnLineId });
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasIndex(x => new { x.CompanyId, x.ApSupplierCreditNoteId, x.ApInvoiceLineId });
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<ApSupplierCreditNote>().WithMany(x => x.Lines)
+                .HasForeignKey(x => x.ApSupplierCreditNoteId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<SupplierReturnLine>().WithMany()
+                .HasForeignKey(x => x.SupplierReturnLineId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<ApInvoiceLine>().WithMany()
+                .HasForeignKey(x => x.ApInvoiceLineId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<InvoiceTaxComponent>().WithMany()
+                .HasForeignKey(x => x.SourceVatTaxComponentId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<CostCentre>().WithMany()
+                .HasForeignKey(x => x.CostCentreId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<GlAccount>().WithMany()
+                .HasForeignKey(x => x.ExpenseOrAssetAccountId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<GlAccount>().WithMany()
+                .HasForeignKey(x => x.GrniAccountId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<GlAccount>().WithMany()
+                .HasForeignKey(x => x.PriceVarianceAccountId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<GlAccount>().WithMany()
+                .HasForeignKey(x => x.VatInputAccountId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<TaxCode>().WithMany()
+                .HasForeignKey(x => x.TaxCodeId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_ApSupplierCreditNoteLines_Amounts",
+                    "\"Quantity\" > 0 AND \"Subtotal\" >= 0 AND \"VatAmount\" >= 0 AND \"WhtAmount\" >= 0 AND \"GrniAmount\" >= 0");
+            });
+            modelBuilder.Entity<ApSupplierCreditApplication>().HasIndex(x => new { x.CompanyId, x.ApSupplierCreditNoteId, x.ApInvoiceId, x.ApplicationDate });
+            modelBuilder.Entity<ApSupplierCreditApplication>().HasOne<ApSupplierCreditNote>().WithMany()
+                .HasForeignKey(x => x.ApSupplierCreditNoteId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditApplication>().HasOne<ApInvoice>().WithMany()
+                .HasForeignKey(x => x.ApInvoiceId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditApplication>().ToTable(t =>
+                t.HasCheckConstraint("CK_ApSupplierCreditApplications_Amount", "\"AppliedAmount\" > 0"));
+            modelBuilder.Entity<SupplierReturn>().HasIndex(x => new { x.CompanyId, x.ReturnNumber }).IsUnique();
+            modelBuilder.Entity<SupplierReturnLine>().HasIndex(x => new { x.CompanyId, x.SupplierReturnId, x.GoodsReceiptLineId }).IsUnique();
+            modelBuilder.Entity<SupplierReturnLine>().HasIndex(x => new { x.CompanyId, x.ApInvoiceLineId });
+            modelBuilder.Entity<SupplierReturnLine>().HasOne<ApInvoiceLine>().WithMany()
+                .HasForeignKey(x => x.ApInvoiceLineId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_SupplierReturnLines_ApInvoiceLines_ApInvoiceLineId");
+            modelBuilder.Entity<SupplierReturn>().HasMany(x => x.Lines).WithOne()
+                .HasForeignKey(x => x.SupplierReturnId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.WarehouseId, x.LotNumber });
+            modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.SerialNumber }).IsUnique().HasFilter("\"SerialNumber\" IS NOT NULL");
+            modelBuilder.Entity<InventoryLotBalance>().HasIndex(x => new { x.CompanyId, x.InventoryItemId, x.ExpiryDate });
+            modelBuilder.Entity<InventoryLotQuarantineEvent>().HasIndex(x =>
+                new { x.CompanyId, x.InventoryLotBalanceId, x.OccurredAt });
+            modelBuilder.Entity<InventoryLotQuarantineEvent>().HasOne<InventoryLotBalance>()
+                .WithMany().HasForeignKey(x => x.InventoryLotBalanceId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_InventoryLotQuarantineEvents_InventoryLotBalances_InventoryLotBalanceId");
+            modelBuilder.Entity<InventoryCount>().HasIndex(x => new { x.CompanyId, x.CountNumber }).IsUnique();
+            modelBuilder.Entity<InventoryCountLine>().HasIndex(x => new { x.CompanyId, x.InventoryCountId, x.InventoryItemId, x.InventoryLotBalanceId });
+
+            modelBuilder.Entity<WorkOrder>()
+                .HasOne<Warehouse>()
+                .WithMany()
+                .HasForeignKey(x => x.WarehouseId)
+                .OnDelete(DeleteBehavior.Restrict);
 
             // Customer organisation (tenant) owns one or more legal entities (companies).
             // Restrict delete so tenant removal cannot cascade into accounting records.
@@ -1121,6 +1271,9 @@ namespace ApexERP.Infrastructure.Data
                 .HasOne<CostCentre>().WithMany().HasForeignKey(x => x.CostCentreId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<ApInvoiceLine>()
                 .HasOne<CostCentre>().WithMany().HasForeignKey(x => x.CostCentreId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApInvoiceLine>()
+                .HasOne<PurchaseOrderLine>().WithMany().HasForeignKey(x => x.PurchaseOrderLineId)
+                .OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<PublicSectorBudgetReconciliation>()
                 .HasIndex(x => new { x.CompanyId, x.BudgetVersionId, x.StatementPeriodStart, x.StatementPeriodEnd, x.StatementEntityScope, x.Type, x.StatementSection, x.SourceFingerprint }).IsUnique()
                 .HasDatabaseName("UX_PublicSectorBudgetRecon_SourceScope");
