@@ -307,15 +307,21 @@ ON "CustomerReturnLines" FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_
 
 CREATE OR REPLACE FUNCTION fn_guard_ar_credit_note_return_line() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
-DECLARE v_cn_company uuid; v_cn_return uuid; v_cn_invoice uuid; v_cn_status text; v_line_company uuid; v_line_return uuid; v_return_invoice_line uuid; v_accepted numeric; v_already numeric; v_return_status text; v_invoice_qty numeric; v_already_invoice numeric;
+DECLARE v_cn_company uuid; v_cn_return uuid; v_cn_invoice uuid; v_cn_customer uuid; v_cn_status text; v_return_customer uuid; v_invoice_customer uuid; v_line_company uuid; v_line_return uuid; v_return_invoice_line uuid; v_accepted numeric; v_already numeric; v_return_status text; v_invoice_qty numeric; v_already_invoice numeric;
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(NEW."CustomerReturnLineId"::text, 1));
     PERFORM pg_advisory_xact_lock(hashtextextended(NEW."ArInvoiceLineId"::text, 4));
-    SELECT "CompanyId","CustomerReturnId","ArInvoiceId","Status" INTO v_cn_company,v_cn_return,v_cn_invoice,v_cn_status FROM "ArCreditNotes" WHERE "Id"=NEW."ArCreditNoteId";
+    SELECT "CompanyId","CustomerReturnId","ArInvoiceId","CustomerId","Status"
+      INTO v_cn_company,v_cn_return,v_cn_invoice,v_cn_customer,v_cn_status
+      FROM "ArCreditNotes" WHERE "Id"=NEW."ArCreditNoteId";
     IF v_cn_status IS DISTINCT FROM 'Draft' THEN RAISE EXCEPTION 'Credit note lines may only be prepared while the credit note is Draft.'; END IF;
     SELECT "CompanyId","CustomerReturnId","ArInvoiceLineId","QuantityAccepted" INTO v_line_company,v_line_return,v_return_invoice_line,v_accepted FROM "CustomerReturnLines" WHERE "Id"=NEW."CustomerReturnLineId";
-    SELECT "Status" INTO v_return_status FROM "CustomerReturns" WHERE "Id"=v_line_return AND "CompanyId"=NEW."CompanyId";
+    SELECT "Status","CustomerId" INTO v_return_status,v_return_customer FROM "CustomerReturns" WHERE "Id"=v_line_return AND "CompanyId"=NEW."CompanyId";
+    SELECT "CustomerId" INTO v_invoice_customer FROM "ArInvoices" WHERE "Id"=v_cn_invoice AND "CompanyId"=NEW."CompanyId";
     IF v_return_status NOT IN ('Inspected','Posted') THEN RAISE EXCEPTION 'A customer return must be inspected before it can be credited.'; END IF;
+    IF v_cn_customer IS DISTINCT FROM v_return_customer OR v_cn_customer IS DISTINCT FROM v_invoice_customer THEN
+        RAISE EXCEPTION 'Credit note customer must match the original invoice and customer return.';
+    END IF;
     IF v_cn_company IS DISTINCT FROM NEW."CompanyId" OR v_line_company IS DISTINCT FROM NEW."CompanyId"
        OR v_cn_return IS DISTINCT FROM v_line_return OR v_return_invoice_line IS DISTINCT FROM NEW."ArInvoiceLineId"
        OR NOT EXISTS (SELECT 1 FROM "ArInvoiceLines" l WHERE l."Id"=NEW."ArInvoiceLineId" AND l."ArInvoiceId"=v_cn_invoice) THEN
