@@ -275,6 +275,13 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
                 x.DeliveryNoteId == note.Id && x.MovementType == MovementType.Sale)
                 .SumAsync(x => (decimal?)(-x.Quantity)) ?? 0m);
 
+            await using (var tamperContext = db.NewContext(companyId, userId, tenantId))
+            {
+                var posted = await tamperContext.DeliveryNotes.SingleAsync(x => x.Id == note.Id);
+                posted.RecipientName = "Unauthorised alteration";
+                await Assert.ThrowsAsync<DbUpdateException>(() => tamperContext.SaveChangesAsync());
+            }
+
             // The legacy all-at-once endpoint must dispatch only the remaining quantity,
             // not duplicate the portion already posted through the delivery-note workflow.
             var fulfilled = await fulfilmentController.FulfillSalesOrder(firstOrderId,
