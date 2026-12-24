@@ -20,6 +20,10 @@ public sealed class ApAgeingWithholdingTaxIntegrationTests
         var partialInvoiceId = Guid.NewGuid();
         var paymentId = Guid.NewGuid();
         var paymentJournalId = Guid.NewGuid();
+        var paidInvoiceId = Guid.NewGuid();
+        var paidPaymentId = Guid.NewGuid();
+        var paidPaymentJournalId = Guid.NewGuid();
+        var nextPeriodId = Guid.NewGuid();
         var invoiceDate = new DateTime(2026, 12, 1);
         var asOfDate = new DateTime(2026, 12, 31);
 
@@ -38,6 +42,11 @@ public sealed class ApAgeingWithholdingTaxIntegrationTests
             {
                 Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
                 StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = nextPeriodId, CompanyId = companyId, Year = 2027, PeriodNo = 1,
+                StartDate = new DateTime(2027, 1, 1), EndDate = new DateTime(2027, 1, 31)
             });
             seed.Suppliers.Add(new Supplier
             {
@@ -89,6 +98,35 @@ public sealed class ApAgeingWithholdingTaxIntegrationTests
                     }
                 }
             });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = paidPaymentJournalId, CompanyId = companyId, PeriodId = nextPeriodId,
+                EntryNo = "AP-WHT-AGE-PAY-2", EntryDate = new DateTime(2027, 1, 15),
+                Source = JournalSource.AP, Status = JournalStatus.Posted,
+                Reference = "Payment after ageing date"
+            });
+            seed.ApInvoices.Add(new ApInvoice
+            {
+                Id = paidInvoiceId, CompanyId = companyId, SupplierId = supplierId,
+                InvoiceNo = "PINV-WHT-AGE-3", InvoiceDate = invoiceDate,
+                DueDate = asOfDate, Currency = "USD", ExchangeRate = 1m,
+                Subtotal = 100m, VatAmount = 0m, WhtAmount = 10m,
+                Total = 100m, Outstanding = 0m, Status = InvoiceStatus.Paid,
+                JournalEntryId = journalId
+            });
+            seed.ApPayments.Add(new ApPayment
+            {
+                Id = paidPaymentId, CompanyId = companyId, SupplierId = supplierId,
+                PaymentNo = "PAY-WHT-AGE-2", PaymentDate = new DateTime(2027, 1, 15),
+                Currency = "USD", Amount = 90m, JournalEntryId = paidPaymentJournalId,
+                Allocations =
+                {
+                    new ApPaymentAllocation
+                    {
+                        Id = Guid.NewGuid(), ApInvoiceId = paidInvoiceId, AmountApplied = 90m
+                    }
+                }
+            });
             await seed.SaveChangesAsync();
         }
 
@@ -101,10 +139,10 @@ public sealed class ApAgeingWithholdingTaxIntegrationTests
 
         var supplier = Assert.Single(ageing);
         Assert.Equal(supplierId, supplier.SupplierId);
-        Assert.Equal(160m, supplier.Current);
+        Assert.Equal(250m, supplier.Current);
         Assert.Equal(0m, supplier.Days30);
         Assert.Equal(0m, supplier.Days60);
         Assert.Equal(0m, supplier.Days90Plus);
-        Assert.Equal(160m, supplier.Total);
+        Assert.Equal(250m, supplier.Total);
     }
 }
