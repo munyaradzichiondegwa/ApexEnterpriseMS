@@ -713,7 +713,13 @@ export default function CrmPage() {
                   <div className="flex flex-wrap gap-2">
                     {record.status === "Draft" && <><button type="button" className="btn-secondary text-xs" onClick={() => receiveCustomerReturn(record.id)}>Receive goods</button><button type="button" className="btn-secondary text-xs" onClick={() => cancelCustomerReturn(record.id)}>Cancel</button></>}
                     {record.status === "Received" && <button type="button" className="btn-primary text-xs" onClick={() => openReturnInspection(record)}>Inspect</button>}
-                    {(record.status === "Inspected" || record.status === "Posted") && record.lines?.some((line: any) => line.arInvoiceLineId && Number(line.quantityAccepted) > 0) &&
+                    {(record.status === "Inspected" || record.status === "Posted") &&
+                      record.lines?.some((line: any) => line.arInvoiceLineId && Number(line.quantityAccepted) > 0) &&
+                      (() => {
+                        const recordOrder = orders.find((order: any) => order.id === record.salesOrderId);
+                        const recordInvoice = invoices.find((invoice: any) => invoice.id === recordOrder?.arInvoiceId);
+                        return recordInvoice && ["Posted", "Partial"].includes(recordInvoice.status) && Number(recordInvoice.outstanding) > 0;
+                      })() &&
                       <button type="button" className="btn-secondary text-xs" onClick={() => openReturnCreditNote(record)}>Prepare AR credit</button>}
                     {record.status === "Inspected" && <button type="button" className="btn-primary text-xs" onClick={() => postCustomerReturnInventory(record.id)}>Post accepted stock</button>}
                   </div>
