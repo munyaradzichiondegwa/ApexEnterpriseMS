@@ -62,8 +62,8 @@ namespace ApexERP.Application.Services
         {
             if (sequence <= 0 || string.IsNullOrWhiteSpace(operationName) ||
                 plannedSetupHours < 0m || plannedRunHours < 0m ||
-                plannedSetupHours + plannedRunHours <= 0m || scheduledStart == default ||
-                scheduledEnd.Date < scheduledStart.Date)
+                plannedSetupHours + plannedRunHours <= 0m || scheduledStart == default || scheduledEnd == default ||
+                scheduledEnd < scheduledStart)
                 throw new InvalidOperationException("A routing operation requires a sequence, name, positive planned hours and valid schedule dates.");
             return await _db.InTransactionAsync(async token =>
             {
@@ -142,7 +142,7 @@ namespace ApexERP.Application.Services
             DateTime scheduledStart, DateTime scheduledEnd, CancellationToken ct = default,
             decimal? plannedSetupHours = null, decimal? plannedRunHours = null)
         {
-            if (scheduledStart == default || scheduledEnd == default || scheduledEnd.Date < scheduledStart.Date)
+            if (scheduledStart == default || scheduledEnd == default || scheduledEnd < scheduledStart)
                 throw new InvalidOperationException("A revised operation schedule requires valid start and end dates.");
 
             return await _db.InTransactionAsync(async token =>
