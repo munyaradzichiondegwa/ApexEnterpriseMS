@@ -844,7 +844,7 @@ namespace ApexERP.Application.Services
             {
                 var status = invoice.Status.ToString();
                 var journalStatus = JournalStatus(invoice.JournalEntryId);
-                if (status is "Posted" or "PartiallyPaid" or "Paid" or "Overdue")
+                if (status is "Posted" or "Partial" or "Paid")
                 {
                     if (journalStatus != "Posted")
                         exceptions.Add($"AP invoice {invoice.InvoiceNo} is in a posted state without a posted source journal.");
@@ -1000,7 +1000,7 @@ namespace ApexERP.Application.Services
 
             var netPaymentAppliedAmount = 0m;
             var reversedPaymentAppliedAmount = 0m;
-            var invoicePaidAmount = postedInvoices.Sum(x => Math.Max(0m, x.Total - x.Outstanding));
+            var invoicePaidAmount = postedInvoices.Sum(x => Math.Max(0m, x.Total - x.WhtAmount - x.Outstanding));
             var activeAllocationsByInvoice = new Dictionary<Guid, decimal>();
             var activeCreditApplications = creditApplications.Where(x => !x.ReversedAtUtc.HasValue).ToList();
             var activeCreditAppliedAmount = activeCreditApplications.Where(x => invoiceIds.Contains(x.ApInvoiceId)).Sum(x => x.AppliedAmount);
