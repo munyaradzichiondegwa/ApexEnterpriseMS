@@ -1,0 +1,270 @@
+using System;
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+
+#nullable disable
+
+namespace ApexERP.Infrastructure.Data.Migrations;
+
+[DbContext(typeof(ApexErpDbContext))]
+[Migration("20261224190000_AddCustomerReturnLifecycle")]
+public sealed class AddCustomerReturnLifecycle : Migration
+{
+    protected override void Up(MigrationBuilder m)
+    {
+        m.AddColumn<Guid>(name: "CustomerReturnId", table: "ArCreditNotes", type: "uuid", nullable: true);
+        m.AddColumn<Guid>(name: "CustomerReturnId", table: "InventoryMovements", type: "uuid", nullable: true);
+        m.AddColumn<Guid>(name: "CustomerReturnLineId", table: "InventoryMovements", type: "uuid", nullable: true);
+
+        m.CreateTable(name: "CustomerReturns", columns: t => new
+        {
+            Id = t.Column<Guid>(type: "uuid", nullable: false),
+            ReturnNumber = t.Column<string>(type: "character varying(40)", maxLength: 40, nullable: false),
+            SalesOrderId = t.Column<Guid>(type: "uuid", nullable: false),
+            DeliveryNoteId = t.Column<Guid>(type: "uuid", nullable: false),
+            CustomerId = t.Column<Guid>(type: "uuid", nullable: false),
+            ReturnDate = t.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+            Reason = t.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: false),
+            Status = t.Column<string>(type: "character varying(16)", maxLength: 16, nullable: false),
+            PreparedBy = t.Column<Guid>(type: "uuid", nullable: false),
+            ReceivedBy = t.Column<Guid>(type: "uuid", nullable: true),
+            ReceivedAt = t.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+            InspectedBy = t.Column<Guid>(type: "uuid", nullable: true),
+            InspectedAt = t.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+            PostedBy = t.Column<Guid>(type: "uuid", nullable: true),
+            PostedAt = t.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+            CompanyId = t.Column<Guid>(type: "uuid", nullable: false),
+            CreatedAt = t.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+            UpdatedAt = t.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+            CreatedBy = t.Column<Guid>(type: "uuid", nullable: true),
+            UpdatedBy = t.Column<Guid>(type: "uuid", nullable: true)
+        }, constraints: t =>
+        {
+            t.PrimaryKey("PK_CustomerReturns", x => x.Id);
+            t.ForeignKey("FK_CustomerReturns_SalesOrders_SalesOrderId", x => x.SalesOrderId, "SalesOrders", "Id", onDelete: ReferentialAction.Restrict);
+            t.ForeignKey("FK_CustomerReturns_DeliveryNotes_DeliveryNoteId", x => x.DeliveryNoteId, "DeliveryNotes", "Id", onDelete: ReferentialAction.Restrict);
+            t.ForeignKey("FK_CustomerReturns_Customers_CustomerId", x => x.CustomerId, "Customers", "Id", onDelete: ReferentialAction.Restrict);
+            t.CheckConstraint("CK_CustomerReturns_Status", "\"Status\" IN ('Draft','Received','Inspected','Posted','Cancelled')");
+            t.CheckConstraint("CK_CustomerReturns_ReceivedEvidence", "\"Status\" NOT IN ('Received','Inspected','Posted') OR (\"ReceivedBy\" IS NOT NULL AND \"ReceivedAt\" IS NOT NULL)");
+            t.CheckConstraint("CK_CustomerReturns_InspectionEvidence", "\"Status\" NOT IN ('Inspected','Posted') OR (\"InspectedBy\" IS NOT NULL AND \"InspectedAt\" IS NOT NULL)");
+            t.CheckConstraint("CK_CustomerReturns_PostedEvidence", "\"Status\" <> 'Posted' OR (\"PostedBy\" IS NOT NULL AND \"PostedAt\" IS NOT NULL)");
+        });
+
+        m.CreateTable(name: "CustomerReturnLines", columns: t => new
+        {
+            Id = t.Column<Guid>(type: "uuid", nullable: false),
+            CustomerReturnId = t.Column<Guid>(type: "uuid", nullable: false),
+            DeliveryNoteLineId = t.Column<Guid>(type: "uuid", nullable: false),
+            InventoryItemId = t.Column<Guid>(type: "uuid", nullable: false),
+            QuantityReturned = t.Column<decimal>(type: "numeric(20,6)", nullable: false),
+            QuantityAccepted = t.Column<decimal>(type: "numeric(20,6)", nullable: false),
+            QuantityRejected = t.Column<decimal>(type: "numeric(20,6)", nullable: false),
+            InspectionStatus = t.Column<string>(type: "text", nullable: false),
+            Disposition = t.Column<string>(type: "text", nullable: false),
+            InspectionNotes = t.Column<string>(type: "text", nullable: true),
+            InventoryLotBalanceId = t.Column<Guid>(type: "uuid", nullable: true),
+            InventoryMovementId = t.Column<Guid>(type: "uuid", nullable: true),
+            UnitCost = t.Column<decimal>(type: "numeric(20,6)", nullable: false),
+            CostOfSalesReversal = t.Column<decimal>(type: "numeric(20,6)", nullable: false),
+            ArInvoiceLineId = t.Column<Guid>(type: "uuid", nullable: true),
+            CompanyId = t.Column<Guid>(type: "uuid", nullable: false),
+            CreatedAt = t.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+            UpdatedAt = t.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+            CreatedBy = t.Column<Guid>(type: "uuid", nullable: true),
+            UpdatedBy = t.Column<Guid>(type: "uuid", nullable: true)
+        }, constraints: t =>
+        {
+            t.PrimaryKey("PK_CustomerReturnLines", x => x.Id);
+            t.ForeignKey("FK_CustomerReturnLines_CustomerReturns_CustomerReturnId", x => x.CustomerReturnId, "CustomerReturns", "Id", onDelete: ReferentialAction.Cascade);
+            t.ForeignKey("FK_CustomerReturnLines_DeliveryNoteLines_DeliveryNoteLineId", x => x.DeliveryNoteLineId, "DeliveryNoteLines", "Id", onDelete: ReferentialAction.Restrict);
+            t.ForeignKey("FK_CustomerReturnLines_InventoryItems_InventoryItemId", x => x.InventoryItemId, "InventoryItems", "Id", onDelete: ReferentialAction.Restrict);
+            t.ForeignKey("FK_CustomerReturnLines_InventoryLotBalances_InventoryLotBalanceId", x => x.InventoryLotBalanceId, "InventoryLotBalances", "Id", onDelete: ReferentialAction.Restrict);
+            t.ForeignKey("FK_CustomerReturnLines_ArInvoiceLines_ArInvoiceLineId", x => x.ArInvoiceLineId, "ArInvoiceLines", "Id", onDelete: ReferentialAction.Restrict);
+            t.CheckConstraint("CK_CustomerReturnLines_Quantity", "\"QuantityReturned\" > 0 AND \"QuantityAccepted\" >= 0 AND \"QuantityRejected\" >= 0 AND \"QuantityAccepted\" + \"QuantityRejected\" <= \"QuantityReturned\"");
+            t.CheckConstraint("CK_CustomerReturnLines_Cost", "\"UnitCost\" >= 0 AND \"CostOfSalesReversal\" >= 0");
+            t.CheckConstraint("CK_CustomerReturnLines_InspectionStatus", "\"InspectionStatus\" IN ('Pending','Accepted','Partial','Rejected')");
+            t.CheckConstraint("CK_CustomerReturnLines_Disposition", "\"Disposition\" IN ('Quarantine','Restock','Rework','Scrap','ReturnToCustomer')");
+        });
+
+        m.CreateTable(name: "ArCreditNoteLines", columns: t => new
+        {
+            Id = t.Column<Guid>(type: "uuid", nullable: false),
+            ArCreditNoteId = t.Column<Guid>(type: "uuid", nullable: false),
+            CustomerReturnLineId = t.Column<Guid>(type: "uuid", nullable: false),
+            ArInvoiceLineId = t.Column<Guid>(type: "uuid", nullable: false),
+            Quantity = t.Column<decimal>(type: "numeric(20,6)", nullable: false),
+            NetAmount = t.Column<decimal>(type: "numeric(20,6)", nullable: false),
+            VatAmount = t.Column<decimal>(type: "numeric(20,6)", nullable: false),
+            TotalAmount = t.Column<decimal>(type: "numeric(20,6)", nullable: false),
+            CompanyId = t.Column<Guid>(type: "uuid", nullable: false),
+            CreatedAt = t.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+            UpdatedAt = t.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+            CreatedBy = t.Column<Guid>(type: "uuid", nullable: true),
+            UpdatedBy = t.Column<Guid>(type: "uuid", nullable: true)
+        }, constraints: t =>
+        {
+            t.PrimaryKey("PK_ArCreditNoteLines", x => x.Id);
+            t.ForeignKey("FK_ArCreditNoteLines_ArCreditNotes_ArCreditNoteId", x => x.ArCreditNoteId, "ArCreditNotes", "Id", onDelete: ReferentialAction.Cascade);
+            t.ForeignKey("FK_ArCreditNoteLines_CustomerReturnLines_CustomerReturnLineId", x => x.CustomerReturnLineId, "CustomerReturnLines", "Id", onDelete: ReferentialAction.Restrict);
+            t.ForeignKey("FK_ArCreditNoteLines_ArInvoiceLines_ArInvoiceLineId", x => x.ArInvoiceLineId, "ArInvoiceLines", "Id", onDelete: ReferentialAction.Restrict);
+            t.CheckConstraint("CK_ArCreditNoteLines_Amounts", "\"Quantity\" > 0 AND \"NetAmount\" >= 0 AND \"VatAmount\" >= 0 AND \"TotalAmount\" = \"NetAmount\" + \"VatAmount\"");
+        });
+
+        m.CreateIndex("IX_CustomerReturns_CompanyId_ReturnNumber", "CustomerReturns", new[] { "CompanyId", "ReturnNumber" }, unique: true);
+        m.CreateIndex("IX_CustomerReturns_CompanyId_DeliveryNoteId_Status", "CustomerReturns", new[] { "CompanyId", "DeliveryNoteId", "Status" });
+        m.CreateIndex("IX_CustomerReturns_SalesOrderId", "CustomerReturns", "SalesOrderId");
+        m.CreateIndex("IX_CustomerReturns_DeliveryNoteId", "CustomerReturns", "DeliveryNoteId");
+        m.CreateIndex("IX_CustomerReturns_CustomerId", "CustomerReturns", "CustomerId");
+        m.CreateIndex("IX_CustomerReturnLines_CompanyId_DeliveryNoteLineId", "CustomerReturnLines", new[] { "CompanyId", "DeliveryNoteLineId" });
+        m.CreateIndex("IX_CustomerReturnLines_CustomerReturnId", "CustomerReturnLines", "CustomerReturnId");
+        m.CreateIndex("IX_CustomerReturnLines_DeliveryNoteLineId", "CustomerReturnLines", "DeliveryNoteLineId");
+        m.CreateIndex("IX_CustomerReturnLines_InventoryItemId", "CustomerReturnLines", "InventoryItemId");
+        m.CreateIndex("IX_CustomerReturnLines_InventoryLotBalanceId", "CustomerReturnLines", "InventoryLotBalanceId");
+        m.CreateIndex("IX_CustomerReturnLines_ArInvoiceLineId", "CustomerReturnLines", "ArInvoiceLineId");
+        m.CreateIndex("IX_ArCreditNoteLines_CompanyId_CustomerReturnLineId", "ArCreditNoteLines", new[] { "CompanyId", "CustomerReturnLineId" });
+        m.CreateIndex("IX_ArCreditNoteLines_ArCreditNoteId", "ArCreditNoteLines", "ArCreditNoteId");
+        m.CreateIndex("IX_ArCreditNoteLines_ArInvoiceLineId", "ArCreditNoteLines", "ArInvoiceLineId");
+        m.CreateIndex("IX_ArCreditNotes_CustomerReturnId", "ArCreditNotes", "CustomerReturnId");
+        m.CreateIndex("IX_InventoryMovements_CustomerReturnId", "InventoryMovements", "CustomerReturnId");
+        m.CreateIndex("IX_InventoryMovements_CustomerReturnLineId", "InventoryMovements", "CustomerReturnLineId");
+
+        m.AddForeignKey("FK_ArCreditNotes_CustomerReturns_CustomerReturnId", "ArCreditNotes", "CustomerReturnId", "CustomerReturns", principalColumn: "Id", onDelete: ReferentialAction.Restrict);
+        m.AddForeignKey("FK_InventoryMovements_CustomerReturns_CustomerReturnId", "InventoryMovements", "CustomerReturnId", "CustomerReturns", principalColumn: "Id", onDelete: ReferentialAction.Restrict);
+        m.AddForeignKey("FK_InventoryMovements_CustomerReturnLines_CustomerReturnLineId", "InventoryMovements", "CustomerReturnLineId", "CustomerReturnLines", principalColumn: "Id", onDelete: ReferentialAction.Restrict);
+
+        m.Sql("""
+CREATE OR REPLACE FUNCTION fn_guard_customer_return_header() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+DECLARE v_order_customer uuid; v_note_order uuid; v_note_customer uuid; v_note_status text;
+BEGIN
+    SELECT "CustomerId" INTO v_order_customer FROM "SalesOrders" WHERE "Id" = NEW."SalesOrderId" AND "CompanyId" = NEW."CompanyId";
+    SELECT "SalesOrderId","Status" INTO v_note_order,v_note_status FROM "DeliveryNotes" WHERE "Id" = NEW."DeliveryNoteId" AND "CompanyId" = NEW."CompanyId";
+    SELECT "CustomerId" INTO v_note_customer FROM "SalesOrders" WHERE "Id" = v_note_order AND "CompanyId" = NEW."CompanyId";
+    IF v_order_customer IS NULL OR v_note_order IS DISTINCT FROM NEW."SalesOrderId" OR v_note_customer IS DISTINCT FROM NEW."CustomerId"
+       OR v_order_customer IS DISTINCT FROM NEW."CustomerId" OR v_note_status IS DISTINCT FROM 'Posted' THEN
+        RAISE EXCEPTION 'Customer return must reference the posted delivery note, order and customer in the same company.';
+    END IF;
+    RETURN NEW;
+END;
+$fn$;
+CREATE TRIGGER "TR_CustomerReturns_Source" BEFORE INSERT OR UPDATE OF "CompanyId","SalesOrderId","DeliveryNoteId","CustomerId"
+ON "CustomerReturns" FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_header();
+
+CREATE OR REPLACE FUNCTION fn_guard_customer_return_line_source() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+DECLARE v_note_id uuid; v_item_id uuid; v_delivery_qty numeric; v_returned numeric; v_parent_note uuid;
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended(NEW."DeliveryNoteLineId"::text, 0));
+    SELECT l."DeliveryNoteId",l."InventoryItemId",l."Quantity" INTO v_note_id,v_item_id,v_delivery_qty
+      FROM "DeliveryNoteLines" l JOIN "DeliveryNotes" n ON n."Id"=l."DeliveryNoteId"
+     WHERE l."Id"=NEW."DeliveryNoteLineId" AND l."CompanyId"=NEW."CompanyId" AND n."CompanyId"=NEW."CompanyId" AND n."Status"='Posted';
+    SELECT "DeliveryNoteId" INTO v_parent_note FROM "CustomerReturns" WHERE "Id"=NEW."CustomerReturnId" AND "CompanyId"=NEW."CompanyId";
+    IF NOT FOUND OR v_note_id IS DISTINCT FROM v_parent_note OR v_item_id IS DISTINCT FROM NEW."InventoryItemId" THEN
+        RAISE EXCEPTION 'Return line must reference the exact item and line from its posted delivery note.';
+    END IF;
+    SELECT COALESCE(SUM(x."QuantityReturned"),0) INTO v_returned
+      FROM "CustomerReturnLines" x JOIN "CustomerReturns" r ON r."Id"=x."CustomerReturnId"
+     WHERE x."DeliveryNoteLineId"=NEW."DeliveryNoteLineId" AND x."CompanyId"=NEW."CompanyId"
+       AND r."Status"<>'Cancelled' AND x."Id"<>NEW."Id";
+    IF v_returned+NEW."QuantityReturned">v_delivery_qty THEN
+        RAISE EXCEPTION 'Cumulative customer returns cannot exceed the original dispatched quantity.';
+    END IF;
+    RETURN NEW;
+END;
+$fn$;
+CREATE TRIGGER "TR_CustomerReturnLines_SourceQuantity"
+BEFORE INSERT OR UPDATE OF "CustomerReturnId","DeliveryNoteLineId","InventoryItemId","QuantityReturned"
+ON "CustomerReturnLines" FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_line_source();
+
+CREATE OR REPLACE FUNCTION fn_guard_customer_return_line_company() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+DECLARE v_company uuid;
+BEGIN
+    SELECT "CompanyId" INTO v_company FROM "CustomerReturns" WHERE "Id"=NEW."CustomerReturnId";
+    IF v_company IS DISTINCT FROM NEW."CompanyId" THEN RAISE EXCEPTION 'Customer return line and header company mismatch.'; END IF;
+    RETURN NEW;
+END;
+$fn$;
+CREATE TRIGGER "TR_CustomerReturnLines_Company" BEFORE INSERT OR UPDATE OF "CompanyId","CustomerReturnId"
+ON "CustomerReturnLines" FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_line_company();
+
+CREATE OR REPLACE FUNCTION fn_guard_ar_credit_note_return_line() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+DECLARE v_cn_company uuid; v_cn_return uuid; v_cn_invoice uuid; v_line_company uuid; v_line_return uuid; v_return_invoice_line uuid; v_accepted numeric; v_already numeric;
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended(NEW."CustomerReturnLineId"::text, 1));
+    SELECT "CompanyId","CustomerReturnId","ArInvoiceId" INTO v_cn_company,v_cn_return,v_cn_invoice FROM "ArCreditNotes" WHERE "Id"=NEW."ArCreditNoteId";
+    SELECT "CompanyId","CustomerReturnId","ArInvoiceLineId","QuantityAccepted" INTO v_line_company,v_line_return,v_return_invoice_line,v_accepted FROM "CustomerReturnLines" WHERE "Id"=NEW."CustomerReturnLineId";
+    IF v_cn_company IS DISTINCT FROM NEW."CompanyId" OR v_line_company IS DISTINCT FROM NEW."CompanyId"
+       OR v_cn_return IS DISTINCT FROM v_line_return OR v_return_invoice_line IS DISTINCT FROM NEW."ArInvoiceLineId"
+       OR NOT EXISTS (SELECT 1 FROM "ArInvoiceLines" l WHERE l."Id"=NEW."ArInvoiceLineId" AND l."ArInvoiceId"=v_cn_invoice) THEN
+        RAISE EXCEPTION 'Credit note line must match the same-company return and original AR invoice line.';
+    END IF;
+    SELECT COALESCE(SUM("Quantity"),0) INTO v_already FROM "ArCreditNoteLines"
+      WHERE "CustomerReturnLineId"=NEW."CustomerReturnLineId" AND "Id"<>NEW."Id";
+    IF v_already+NEW."Quantity">v_accepted THEN RAISE EXCEPTION 'Cumulative credited quantity exceeds accepted returned quantity.'; END IF;
+    RETURN NEW;
+END;
+$fn$;
+CREATE TRIGGER "TR_ArCreditNoteLines_SourceQuantity" BEFORE INSERT OR UPDATE
+ON "ArCreditNoteLines" FOR EACH ROW EXECUTE FUNCTION fn_guard_ar_credit_note_return_line();
+
+CREATE OR REPLACE FUNCTION fn_guard_posted_customer_return() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+BEGIN
+    IF OLD."Status"='Posted' THEN RAISE EXCEPTION 'Posted customer returns are immutable.'; END IF;
+    IF TG_OP='DELETE' AND OLD."Status"<>'Draft' THEN RAISE EXCEPTION 'Only draft customer returns may be deleted.'; END IF;
+    IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+END;
+$fn$;
+CREATE TRIGGER "TR_CustomerReturns_Immutable" BEFORE UPDATE OR DELETE
+ON "CustomerReturns" FOR EACH ROW EXECUTE FUNCTION fn_guard_posted_customer_return();
+
+CREATE OR REPLACE FUNCTION fn_guard_customer_return_line_edit() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+DECLARE v_status text; v_return_id uuid;
+BEGIN
+    v_return_id := CASE WHEN TG_OP='DELETE' THEN OLD."CustomerReturnId" ELSE NEW."CustomerReturnId" END;
+    SELECT "Status" INTO v_status FROM "CustomerReturns" WHERE "Id"=v_return_id;
+    IF v_status IN ('Inspected','Posted','Cancelled') THEN RAISE EXCEPTION 'Inspected, posted or cancelled return lines are immutable.'; END IF;
+    IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+END;
+$fn$;
+CREATE TRIGGER "TR_CustomerReturnLines_ImmutableAfterInspection" BEFORE INSERT OR UPDATE OR DELETE
+ON "CustomerReturnLines" FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_line_edit();
+""");
+    }
+
+    protected override void Down(MigrationBuilder m)
+    {
+        m.Sql("""
+DROP TRIGGER IF EXISTS "TR_CustomerReturnLines_ImmutableAfterInspection" ON "CustomerReturnLines";
+DROP TRIGGER IF EXISTS "TR_CustomerReturns_Immutable" ON "CustomerReturns";
+DROP TRIGGER IF EXISTS "TR_ArCreditNoteLines_SourceQuantity" ON "ArCreditNoteLines";
+DROP TRIGGER IF EXISTS "TR_CustomerReturnLines_Company" ON "CustomerReturnLines";
+DROP TRIGGER IF EXISTS "TR_CustomerReturnLines_SourceQuantity" ON "CustomerReturnLines";
+DROP TRIGGER IF EXISTS "TR_CustomerReturns_Source" ON "CustomerReturns";
+DROP FUNCTION IF EXISTS fn_guard_customer_return_line_edit();
+DROP FUNCTION IF EXISTS fn_guard_posted_customer_return();
+DROP FUNCTION IF EXISTS fn_guard_ar_credit_note_return_line();
+DROP FUNCTION IF EXISTS fn_guard_customer_return_line_company();
+DROP FUNCTION IF EXISTS fn_guard_customer_return_line_source();
+DROP FUNCTION IF EXISTS fn_guard_customer_return_header();
+""");
+        m.DropForeignKey("FK_InventoryMovements_CustomerReturnLines_CustomerReturnLineId", "InventoryMovements");
+        m.DropForeignKey("FK_InventoryMovements_CustomerReturns_CustomerReturnId", "InventoryMovements");
+        m.DropForeignKey("FK_ArCreditNotes_CustomerReturns_CustomerReturnId", "ArCreditNotes");
+        m.DropTable("ArCreditNoteLines");
+        m.DropTable("CustomerReturnLines");
+        m.DropTable("CustomerReturns");
+        m.DropIndex("IX_InventoryMovements_CustomerReturnLineId", "InventoryMovements");
+        m.DropIndex("IX_InventoryMovements_CustomerReturnId", "InventoryMovements");
+        m.DropIndex("IX_ArCreditNotes_CustomerReturnId", "ArCreditNotes");
+        m.DropColumn("CustomerReturnLineId", "InventoryMovements");
+        m.DropColumn("CustomerReturnId", "InventoryMovements");
+        m.DropColumn("CustomerReturnId", "ArCreditNotes");
+    }
+}
