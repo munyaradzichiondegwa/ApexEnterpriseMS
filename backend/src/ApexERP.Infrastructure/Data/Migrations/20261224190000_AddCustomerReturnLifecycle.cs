@@ -156,7 +156,7 @@ ON "CustomerReturns" FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_head
 
 CREATE OR REPLACE FUNCTION fn_guard_customer_return_line_source() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
-DECLARE v_note_id uuid; v_item_id uuid; v_delivery_qty numeric; v_returned numeric; v_parent_note uuid; v_order_invoice uuid;
+DECLARE v_note_id uuid; v_item_id uuid; v_delivery_qty numeric; v_returned numeric; v_parent_note uuid; v_order_invoice uuid; v_requires_trace boolean;
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(NEW."DeliveryNoteLineId"::text, 0));
     SELECT l."DeliveryNoteId",l."InventoryItemId",l."Quantity" INTO v_note_id,v_item_id,v_delivery_qty
@@ -166,6 +166,24 @@ BEGIN
     IF NOT FOUND OR v_note_id IS DISTINCT FROM v_parent_note OR v_item_id IS DISTINCT FROM NEW."InventoryItemId" THEN
         RAISE EXCEPTION 'Return line must reference the exact item and line from its posted delivery note.';
     END IF;
+    SELECT ("RequiresLotTracking" OR "RequiresSerialTracking" OR "RequiresExpiryTracking") INTO v_requires_trace
+      FROM "InventoryItems" WHERE "Id"=NEW."InventoryItemId" AND "CompanyId"=NEW."CompanyId";
+    IF v_requires_trace AND NEW."InventoryLotBalanceId" IS NULL THEN
+        RAISE EXCEPTION 'Lot-, serial- and expiry-controlled returns must retain the original traceability balance.';
+    END IF;
+    IF NEW."InventoryLotBalanceId" IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM "InventoryLotBalances" b
+        JOIN "InventoryMovements" m ON m."DeliveryNoteLineId"=NEW."DeliveryNoteLineId"
+          AND m."CompanyId"=NEW."CompanyId" AND m."MovementType"=1 AND m."Quantity"<0
+        WHERE b."Id"=NEW."InventoryLotBalanceId" AND b."CompanyId"=NEW."CompanyId"
+          AND b."InventoryItemId"=NEW."InventoryItemId" AND b."WarehouseId" IS NOT DISTINCT FROM NEW."WarehouseId"
+          AND right(m."Reference", length('|TRACE:'||replace(b."Id"::text,'-',''))) = '|TRACE:'||replace(b."Id"::text,'-','')
+    ) THEN
+        RAISE EXCEPTION 'The selected lot or serial must be evidenced on the original delivery-line inventory issue.';
+    END IF;
+    IF NEW."WarehouseId" IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM "Warehouses" w WHERE w."Id"=NEW."WarehouseId" AND w."CompanyId"=NEW."CompanyId"
+    ) THEN RAISE EXCEPTION 'Customer return warehouse must belong to the same company.'; END IF;
     IF NEW."ArInvoiceLineId" IS NOT NULL THEN
         SELECT o."ArInvoiceId" INTO v_order_invoice
           FROM "CustomerReturns" r JOIN "SalesOrders" o ON o."Id"=r."SalesOrderId" AND o."CompanyId"=r."CompanyId"
@@ -206,10 +224,11 @@ ON "CustomerReturnLines" FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_
 
 CREATE OR REPLACE FUNCTION fn_guard_ar_credit_note_return_line() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
-DECLARE v_cn_company uuid; v_cn_return uuid; v_cn_invoice uuid; v_line_company uuid; v_line_return uuid; v_return_invoice_line uuid; v_accepted numeric; v_already numeric; v_return_status text;
+DECLARE v_cn_company uuid; v_cn_return uuid; v_cn_invoice uuid; v_cn_status text; v_line_company uuid; v_line_return uuid; v_return_invoice_line uuid; v_accepted numeric; v_already numeric; v_return_status text;
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(NEW."CustomerReturnLineId"::text, 1));
-    SELECT "CompanyId","CustomerReturnId","ArInvoiceId" INTO v_cn_company,v_cn_return,v_cn_invoice FROM "ArCreditNotes" WHERE "Id"=NEW."ArCreditNoteId";
+    SELECT "CompanyId","CustomerReturnId","ArInvoiceId","Status" INTO v_cn_company,v_cn_return,v_cn_invoice,v_cn_status FROM "ArCreditNotes" WHERE "Id"=NEW."ArCreditNoteId";
+    IF v_cn_status IS DISTINCT FROM 'Draft' THEN RAISE EXCEPTION 'Credit note lines may only be prepared while the credit note is Draft.'; END IF;
     SELECT "CompanyId","CustomerReturnId","ArInvoiceLineId","QuantityAccepted" INTO v_line_company,v_line_return,v_return_invoice_line,v_accepted FROM "CustomerReturnLines" WHERE "Id"=NEW."CustomerReturnLineId";
     SELECT "Status" INTO v_return_status FROM "CustomerReturns" WHERE "Id"=v_line_return AND "CompanyId"=NEW."CompanyId";
     IF v_return_status NOT IN ('Inspected','Posted') THEN RAISE EXCEPTION 'A customer return must be inspected before it can be credited.'; END IF;
@@ -233,6 +252,24 @@ BEGIN
     IF OLD."Status"='Posted' THEN RAISE EXCEPTION 'Posted customer returns are immutable.'; END IF;
     IF TG_OP='DELETE' AND OLD."Status"<>'Draft' THEN RAISE EXCEPTION 'Only draft customer returns may be deleted.'; END IF;
     IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+    IF NEW."Status"<>OLD."Status" THEN
+        IF OLD."Status"='Draft' AND NEW."Status" NOT IN ('Received','Cancelled') THEN
+            RAISE EXCEPTION 'Draft customer returns may only be received or cancelled.';
+        ELSIF OLD."Status"='Received' AND NEW."Status"<>'Inspected' THEN
+            RAISE EXCEPTION 'Received customer returns must pass inspection before posting.';
+        ELSIF OLD."Status"='Inspected' AND NEW."Status"<>'Posted' THEN
+            RAISE EXCEPTION 'Inspected customer returns may only be posted.';
+        ELSIF OLD."Status" IN ('Cancelled','Posted') THEN
+            RAISE EXCEPTION 'Cancelled or posted customer returns cannot transition.';
+        END IF;
+    END IF;
+    IF NEW."Status"='Received' AND NOT EXISTS (
+        SELECT 1 FROM "CustomerReturnLines" l WHERE l."CustomerReturnId"=NEW."Id" AND l."CompanyId"=NEW."CompanyId"
+    ) THEN RAISE EXCEPTION 'A customer return cannot be received without lines.'; END IF;
+    IF NEW."Status" IN ('Inspected','Posted') AND EXISTS (
+        SELECT 1 FROM "CustomerReturnLines" l WHERE l."CustomerReturnId"=NEW."Id" AND l."CompanyId"=NEW."CompanyId"
+          AND (l."InspectionStatus"='Pending' OR l."QuantityAccepted"+l."QuantityRejected"<>l."QuantityReturned")
+    ) THEN RAISE EXCEPTION 'Every customer return line must have a complete, reconciled inspection before posting.'; END IF;
     RETURN NEW;
 END;
 $fn$;
