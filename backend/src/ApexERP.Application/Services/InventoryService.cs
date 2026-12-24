@@ -126,8 +126,17 @@ namespace ApexERP.Application.Services
                 if (grantId.HasValue && !await _db.Grants.AnyAsync(
                     x => x.Id == grantId.Value && x.CompanyId == companyId, token))
                     throw new InvalidOperationException("The selected grant does not belong to this company.");
-                if (item.QuantityOnHand < quantity)
-                    throw new InvalidOperationException($"Insufficient stock for {item.Sku}: on hand {item.QuantityOnHand}, requested {quantity}.");
+                var availableQuantity = item.QuantityOnHand;
+                (decimal Quantity, decimal Value) warehouseBalance = (0m, 0m);
+                if (warehouseId.HasValue)
+                {
+                    warehouseBalance = await GetWarehouseBalanceAsync(companyId, itemId, warehouseId.Value, token);
+                    availableQuantity = warehouseBalance.Quantity;
+                    if (item.QuantityOnHand < quantity || availableQuantity < quantity)
+                        throw new InvalidOperationException($"Insufficient stock for {item.Sku} in warehouse {warehouseId}: warehouse on hand {availableQuantity}, company on hand {item.QuantityOnHand}, requested {quantity}.");
+                }
+                else if (availableQuantity < quantity)
+                    throw new InvalidOperationException($"Insufficient stock for {item.Sku}: on hand {availableQuantity}, requested {quantity}.");
                 if (_db.CurrentCompanyId != companyId)
                     throw new InvalidOperationException("The active company context does not match the inventory movement company.");
                 var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
@@ -135,9 +144,18 @@ namespace ApexERP.Application.Services
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("Company functional currency is not configured.");
 
-                var costOfIssue = item.ValuationMethod == ValuationMethod.FIFO
-                    ? await ConsumeFifoLayersAsync(companyId, itemId, quantity, token)
-                    : Math.Round(quantity * item.AverageCost, 6);
+                decimal costOfIssue;
+                if (item.ValuationMethod == ValuationMethod.FIFO)
+                {
+                    costOfIssue = await ConsumeFifoLayersAsync(companyId, itemId, quantity, token, warehouseId);
+                }
+                else
+                {
+                    var unitCost = warehouseId.HasValue && warehouseBalance.Quantity > 0m
+                        ? Math.Round(warehouseBalance.Value / warehouseBalance.Quantity, 6)
+                        : item.AverageCost;
+                    costOfIssue = Math.Round(quantity * unitCost, 6);
+                }
                 item.QuantityOnHand -= quantity;
 
                 var movement = new InventoryMovement
@@ -163,13 +181,112 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
-        /// <summary>Consumes the oldest remaining FIFO cost layers first and returns the total cost of the issue.</summary>
-        private async Task<decimal> ConsumeFifoLayersAsync(Guid companyId, Guid itemId, decimal quantity, CancellationToken ct)
+        /// <summary>Moves stock between two warehouses without changing company-wide quantity or inventory value.</summary>
+        public Task<(InventoryMovement Outbound, InventoryMovement Inbound)> TransferAsync(
+            Guid companyId, Guid itemId, Guid sourceWarehouseId, Guid destinationWarehouseId,
+            decimal quantity, DateTime date, string? reference, CancellationToken ct = default)
         {
-            var layers = await _db.InventoryCostLayers
-                .Where(l => l.CompanyId == companyId && l.InventoryItemId == itemId && l.RemainingQuantity > 0)
-                .OrderBy(l => l.ReceiptDate)
-                .ToListAsync(ct);
+            if (sourceWarehouseId == destinationWarehouseId || quantity <= 0m || date == default)
+                throw new InvalidOperationException("A transfer requires distinct warehouses, a positive quantity and a valid date.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", token);
+                var item = await _db.InventoryItems.FirstOrDefaultAsync(
+                    i => i.Id == itemId && i.CompanyId == companyId && i.IsActive, token)
+                    ?? throw new InvalidOperationException("Active inventory item not found in this company.");
+                var warehouseIds = await _db.Warehouses.CountAsync(w => w.CompanyId == companyId &&
+                    w.IsActive && (w.Id == sourceWarehouseId || w.Id == destinationWarehouseId), token);
+                if (warehouseIds != 2)
+                    throw new InvalidOperationException("Both transfer warehouses must be active and belong to this company.");
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the inventory transfer company.");
+                var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
+                    .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("Company functional currency is not configured.");
+
+                var sourceBalance = await GetWarehouseBalanceAsync(companyId, itemId, sourceWarehouseId, token);
+                if (sourceBalance.Quantity < quantity || item.QuantityOnHand < quantity)
+                    throw new InvalidOperationException($"Insufficient stock for {item.Sku} in source warehouse: available {sourceBalance.Quantity}, requested {quantity}.");
+
+                var outbound = new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = sourceWarehouseId,
+                    MovementDate = date, MovementType = MovementType.Transfer, Quantity = -quantity,
+                    Reference = reference, UnitCost = 0m
+                };
+                var inbound = new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = destinationWarehouseId,
+                    MovementDate = date, MovementType = MovementType.Transfer, Quantity = quantity,
+                    Reference = reference, UnitCost = 0m
+                };
+
+                decimal transferValue;
+                if (item.ValuationMethod == ValuationMethod.FIFO)
+                {
+                    var layers = await _db.InventoryCostLayers.Where(l => l.CompanyId == companyId &&
+                        l.InventoryItemId == itemId && l.WarehouseId == sourceWarehouseId && l.RemainingQuantity > 0m)
+                        .OrderBy(l => l.ReceiptDate).ThenBy(l => l.CreatedAt).ToListAsync(token);
+                    var remaining = quantity;
+                    transferValue = 0m;
+                    foreach (var layer in layers)
+                    {
+                        if (remaining <= 0m) break;
+                        var moved = Math.Min(layer.RemainingQuantity, remaining);
+                        layer.RemainingQuantity -= moved;
+                        transferValue += moved * layer.UnitCost;
+                        _db.InventoryCostLayers.Add(new InventoryCostLayer
+                        {
+                            CompanyId = companyId, InventoryItemId = itemId, WarehouseId = destinationWarehouseId,
+                            ReceiptDate = date, OriginalQuantity = moved, RemainingQuantity = moved,
+                            UnitCost = layer.UnitCost, SourceMovementId = inbound.Id
+                        });
+                        remaining -= moved;
+                    }
+                    if (remaining > 0m)
+                        throw new InvalidOperationException("Source warehouse FIFO layers do not support the requested transfer quantity.");
+                }
+                else
+                {
+                    var unitCost = sourceBalance.Quantity > 0m
+                        ? Math.Round(sourceBalance.Value / sourceBalance.Quantity, 6) : 0m;
+                    transferValue = Math.Round(quantity * unitCost, 6);
+                }
+
+                var transferUnitCost = Math.Round(transferValue / quantity, 6);
+                outbound.UnitCost = transferUnitCost;
+                inbound.UnitCost = transferUnitCost;
+                _db.InventoryMovements.AddRange(outbound, inbound);
+
+                if (transferValue > 0m)
+                {
+                    var journal = await _gl.PostAsync(companyId, date, JournalSource.Inventory,
+                        $"Warehouse transfer: {item.Sku} x{quantity}", reference,
+                        new[]
+                        {
+                            new GlLineRequest(item.AssetAccountId, transferValue, 0m, functionalCurrency, 1m, null, "Inventory value transferred between warehouses"),
+                            new GlLineRequest(item.AssetAccountId, 0m, transferValue, functionalCurrency, 1m, null, "Inventory value transferred between warehouses")
+                        }, token);
+                    outbound.JournalEntryId = journal.Id;
+                    inbound.JournalEntryId = journal.Id;
+                }
+
+                await _db.SaveChangesAsync(token);
+                return (outbound, inbound);
+            }, ct);
+        }
+
+        /// <summary>Consumes the oldest remaining FIFO cost layers first and returns the total cost of the issue.</summary>
+        private async Task<decimal> ConsumeFifoLayersAsync(Guid companyId, Guid itemId, decimal quantity,
+            CancellationToken ct, Guid? warehouseId = null)
+        {
+            var layersQuery = _db.InventoryCostLayers
+                .Where(l => l.CompanyId == companyId && l.InventoryItemId == itemId && l.RemainingQuantity > 0);
+            if (warehouseId.HasValue)
+                layersQuery = layersQuery.Where(l => l.WarehouseId == warehouseId.Value);
+            var layers = await layersQuery.OrderBy(l => l.ReceiptDate).ThenBy(l => l.CreatedAt).ToListAsync(ct);
 
             decimal remainingToConsume = quantity;
             decimal totalCost = 0m;
@@ -186,6 +303,18 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("FIFO cost layers insufficient to cost the full issue quantity (data integrity issue).");
 
             return Math.Round(totalCost, 6);
+        }
+
+        private async Task<(decimal Quantity, decimal Value)> GetWarehouseBalanceAsync(
+            Guid companyId, Guid itemId, Guid warehouseId, CancellationToken ct)
+        {
+            var movements = await _db.InventoryMovements
+                .Where(m => m.CompanyId == companyId && m.InventoryItemId == itemId && m.WarehouseId == warehouseId)
+                .Select(m => new { m.Quantity, m.UnitCost })
+                .ToListAsync(ct);
+            var quantity = movements.Sum(m => m.Quantity);
+            var value = movements.Sum(m => m.Quantity * m.UnitCost);
+            return (quantity, value);
         }
 
         private Task<decimal> WeightedAverageAfterReceiptAsync(InventoryItem item, decimal qty, decimal unitCost, CancellationToken ct)

@@ -94,6 +94,13 @@ namespace ApexERP.API.Controllers
             return Ok(task);
         }
 
+        [HttpGet("{id}/resource-plan")]
+        public async Task<IActionResult> GetResourcePlan(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _projects.GetResourcePlanAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
         [HttpGet("{id}/budget-vs-actual")]
         public async Task<IActionResult> GetBudgetVsActual(Guid id)
         {

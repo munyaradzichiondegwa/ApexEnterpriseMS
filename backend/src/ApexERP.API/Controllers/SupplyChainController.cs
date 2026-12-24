@@ -29,6 +29,18 @@ namespace ApexERP.API.Controllers
             _audit = audit;
         }
 
+        [HttpGet("vendors/{id}/performance")]
+        public async Task<IActionResult> GetVendorPerformance(Guid id, [FromQuery] DateTime? asOfDate, CancellationToken ct)
+        {
+            try
+            {
+                var result = await _sc.GetVendorPerformanceAsync(CompanyId, id,
+                    (asOfDate ?? DateTime.UtcNow).Date, ct);
+                return result == null ? NotFound() : Ok(result);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
         [HttpGet("vendors")]
         public async Task<IActionResult> GetVendors() => Ok(await _db.Vendors.Where(v => v.CompanyId == CompanyId).ToListAsync());
 

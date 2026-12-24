@@ -10,6 +10,7 @@ type Warehouse = { id: string; code: string; name: string; location?: string | n
 type Account = { id: string; code: string; name: string; type: string; isActive: boolean };
 type Movement = { id: string; movementDate: string; movementType: string; quantity: number; unitCost: number; reference?: string | null; journalEntryId?: string | null };
 type AccountingSettings = { grniAccountId: string; wipAccountId: string; adjustmentGainAccountId: string; adjustmentLossAccountId: string; purchasePriceVarianceAccountId: string };
+type WarehouseBalance = { id: string; sku: string; name: string; unitOfMeasure: string; valuationMethod: string; quantityOnHand: number; inventoryValue: number; averageUnitCost: number; hasNegativeBalance: boolean };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
 
@@ -21,13 +22,16 @@ export default function InventoryPage() {
   const [lowStock, setLowStock] = useState<Item[]>([]);
   const [selected, setSelected] = useState("");
   const [movements, setMovements] = useState<Movement[]>([]);
-  const [tab, setTab] = useState<"items" | "movements" | "warehouses" | "reorder" | "accounting">("items");
+  const [selectedWarehouseId, setSelectedWarehouseId] = useState("");
+  const [warehouseBalances, setWarehouseBalances] = useState<WarehouseBalance[]>([]);
+  const [tab, setTab] = useState<"items" | "movements" | "warehouses" | "warehouse-balances" | "reorder" | "accounting">("items");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [itemForm, setItemForm] = useState({ sku: "", name: "", description: "", unitOfMeasure: "EA", reorderLevel: 0, reorderQuantity: 0, valuationMethod: "AVCO", assetAccountId: "", cogsAccountId: "", isManufactured: false });
   const [warehouseForm, setWarehouseForm] = useState({ code: "", name: "", location: "" });
   const [moveForm, setMoveForm] = useState({ itemId: "", warehouseId: "", quantity: 1, unitCost: 0, date: today(), reference: "" });
+  const [transferForm, setTransferForm] = useState({ itemId: "", sourceWarehouseId: "", destinationWarehouseId: "", quantity: 1, date: today(), reference: "" });
 
   async function load() {
     setError(null);
@@ -47,7 +51,15 @@ export default function InventoryPage() {
         setAccounting({grniAccountId:"",wipAccountId:"",adjustmentGainAccountId:"",adjustmentLossAccountId:"",purchasePriceVarianceAccountId:""});
       }
       setSelected(v => v || i.data[0]?.id || "");
+      setSelectedWarehouseId(v => v || w.data.find((x: Warehouse) => x.isActive)?.id || "");
       setMoveForm(v => ({ ...v, itemId: v.itemId || i.data[0]?.id || "" }));
+      setTransferForm(v => {
+        const active = (w.data as Warehouse[]).filter(x => x.isActive);
+        const source = active.some(x => x.id === v.sourceWarehouseId) ? v.sourceWarehouseId : active[0]?.id || "";
+        const destination = active.some(x => x.id === v.destinationWarehouseId && x.id !== source)
+          ? v.destinationWarehouseId : active.find(x => x.id !== source)?.id || "";
+        return { ...v, itemId: v.itemId || i.data[0]?.id || "", sourceWarehouseId: source, destinationWarehouseId: destination };
+      });
     } catch (e) { setError(extractErrorMessage(e)); }
   }
   async function loadMovements(id: string) {
@@ -55,8 +67,31 @@ export default function InventoryPage() {
     try { setMovements((await api.get("/inventory/items/" + id + "/movements")).data); }
     catch (e) { setError(extractErrorMessage(e)); }
   }
+  async function loadWarehouseBalances(id: string) {
+    if (!id) { setWarehouseBalances([]); return; }
+    try { setWarehouseBalances((await api.get("/inventory/warehouses/" + id + "/balances")).data); }
+    catch (e) { setError(extractErrorMessage(e)); }
+  }
+  async function transferStock(e: React.FormEvent) {
+    e.preventDefault();
+    if (!transferForm.sourceWarehouseId || !transferForm.destinationWarehouseId ||
+        transferForm.sourceWarehouseId === transferForm.destinationWarehouseId) {
+      setError("Select two different active warehouses for the transfer."); return;
+    }
+    await submit(async () => {
+      await api.post("/inventory/movements/transfer", {
+        itemId: transferForm.itemId, sourceWarehouseId: transferForm.sourceWarehouseId,
+        destinationWarehouseId: transferForm.destinationWarehouseId, quantity: Number(transferForm.quantity),
+        date: transferForm.date, reference: transferForm.reference || null
+      });
+      setSelectedWarehouseId(transferForm.sourceWarehouseId);
+      await loadWarehouseBalances(transferForm.sourceWarehouseId);
+      setTransferForm(v => ({ ...v, quantity: 1, reference: "" }));
+    }, "Warehouse transfer posted. Source and destination stock layers were moved without changing company-wide quantity or value.");
+  }
   useEffect(() => { void load(); }, []);
   useEffect(() => { void loadMovements(selected); }, [selected]);
+  useEffect(() => { void loadWarehouseBalances(selectedWarehouseId); }, [selectedWarehouseId]);
 
   async function submit(action: () => Promise<unknown>, success: string) {
     setBusy(true); setError(null); setMessage(null);
@@ -102,7 +137,7 @@ export default function InventoryPage() {
       <div className="card"><div className="text-xs text-slate-500">Reorder alerts</div><div className="text-2xl font-semibold">{lowStock.length}</div></div>
       <div className="card"><div className="text-xs text-slate-500">Indicative book value</div><div className="text-2xl font-semibold">{fmt(bookValue)}</div></div>
     </div>
-    <div className="flex flex-wrap gap-2 mb-5">{([["items","Items & balances"],["movements","Stock movements"],["warehouses","Warehouses"],["reorder","Reorder alerts"],["accounting","Accounting setup"]] as const).map(([k,l]) => <button key={k} className={tab === k ? "btn-primary" : "btn-secondary"} onClick={() => setTab(k)}>{l}</button>)}</div>
+    <div className="flex flex-wrap gap-2 mb-5">{([["items","Items & balances"],["movements","Stock movements"],["warehouses","Warehouses"],["warehouse-balances","Warehouse balances & transfers"],["reorder","Reorder alerts"],["accounting","Accounting setup"]] as const).map(([k,l]) => <button key={k} className={tab === k ? "btn-primary" : "btn-secondary"} onClick={() => setTab(k)}>{l}</button>)}</div>
 
     {tab === "items" && <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Item register and stock position</h2><table className="table-base"><thead><tr><th>SKU / Item</th><th>On hand</th><th>Average cost</th><th>Method</th><th>Reorder at</th><th>Class</th></tr></thead><tbody>
@@ -143,6 +178,10 @@ export default function InventoryPage() {
       </div>
     </div>}
 
+    {tab === "warehouse-balances" && <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+      <section className="xl:col-span-2 card overflow-x-auto"><div className="flex flex-wrap justify-between items-center gap-3 mb-3"><h2 className="font-semibold">Warehouse stock balances</h2><select className="input max-w-sm" value={selectedWarehouseId} onChange={e=>setSelectedWarehouseId(e.target.value)}><option value="">Select warehouse</option>{warehouses.filter(w=>w.isActive).map(w=><option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select></div><table className="table-base"><thead><tr><th>SKU / Item</th><th>Valuation</th><th>Quantity</th><th>Average cost</th><th>Inventory value</th><th>Control</th></tr></thead><tbody>{warehouseBalances.map(x=><tr key={x.id}><td><div className="font-mono text-xs">{x.sku}</div><div>{x.name}</div></td><td>{x.valuationMethod}</td><td className="text-right">{fmt(x.quantityOnHand)} {x.unitOfMeasure}</td><td className="text-right">{fmt(x.averageUnitCost)}</td><td className="text-right">{fmt(x.inventoryValue)}</td><td>{x.hasNegativeBalance?<span className="text-red-700">Negative balance</span>:"OK"}</td></tr>)}</tbody></table>{!warehouseBalances.length&&<p className="text-sm text-slate-500 py-4">No warehouse-attributed stock movements are recorded for this warehouse.</p>}</section>
+      <form onSubmit={transferStock} className="card space-y-3 h-fit"><h2 className="font-semibold">Transfer stock</h2><div><label className="label">Inventory item</label><select className="input" required value={transferForm.itemId} onChange={e=>setTransferForm({...transferForm,itemId:e.target.value})}><option value="">Select item</option>{items.filter(i=>i.isActive).map(i=><option key={i.id} value={i.id}>{i.sku} — {i.name}</option>)}</select></div><div><label className="label">From warehouse</label><select className="input" required value={transferForm.sourceWarehouseId} onChange={e=>setTransferForm({...transferForm,sourceWarehouseId:e.target.value,destinationWarehouseId:e.target.value===transferForm.destinationWarehouseId?"":transferForm.destinationWarehouseId})}><option value="">Select source</option>{warehouses.filter(w=>w.isActive).map(w=><option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select></div><div><label className="label">To warehouse</label><select className="input" required value={transferForm.destinationWarehouseId} onChange={e=>setTransferForm({...transferForm,destinationWarehouseId:e.target.value})}><option value="">Select destination</option>{warehouses.filter(w=>w.isActive&&w.id!==transferForm.sourceWarehouseId).map(w=><option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select></div><div><label className="label">Quantity</label><input className="input" type="number" min="0.000001" step="0.000001" required value={transferForm.quantity} onChange={e=>setTransferForm({...transferForm,quantity:Number(e.target.value)})}/></div><div><label className="label">Transfer date</label><input className="input" type="date" required value={transferForm.date} onChange={e=>setTransferForm({...transferForm,date:e.target.value})}/></div><div><label className="label">Reference</label><input className="input" value={transferForm.reference} onChange={e=>setTransferForm({...transferForm,reference:e.target.value})}/></div><button className="btn-primary w-full" disabled={busy||!items.length||warehouses.filter(w=>w.isActive).length<2}>Post warehouse transfer</button><p className="text-xs text-slate-500">Transfers preserve total company stock and valuation. FIFO cost layers retain their original costs.</p></form>
+    </div>}
     {tab === "warehouses" && <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
       <section className="lg:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Warehouse register</h2><table className="table-base"><thead><tr><th>Code</th><th>Name</th><th>Location</th><th>Status</th></tr></thead><tbody>{warehouses.map(w=><tr key={w.id}><td className="font-mono">{w.code}</td><td>{w.name}</td><td>{w.location||"—"}</td><td>{w.isActive?"Active":"Inactive"}</td></tr>)}</tbody></table></section>
       <form onSubmit={createWarehouse} className="card space-y-3 h-fit"><h2 className="font-semibold">Create warehouse</h2><div><label className="label">Code</label><input className="input" required value={warehouseForm.code} onChange={e=>setWarehouseForm({...warehouseForm,code:e.target.value})}/></div><div><label className="label">Name</label><input className="input" required value={warehouseForm.name} onChange={e=>setWarehouseForm({...warehouseForm,name:e.target.value})}/></div><div><label className="label">Location</label><input className="input" value={warehouseForm.location} onChange={e=>setWarehouseForm({...warehouseForm,location:e.target.value})}/></div><button className="btn-primary w-full" disabled={busy}>Create warehouse</button></form>

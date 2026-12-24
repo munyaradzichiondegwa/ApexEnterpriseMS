@@ -152,6 +152,10 @@ namespace ApexERP.Application.Services
 
     /// <summary>PRD Module 13 (Project Management): project cost tracking via approved timesheets
     /// rolled up against budget, feeding cost-centre reporting.</summary>
+    public sealed record ProjectResourcePlanLine(
+        Guid? TaskId, string TaskName, Guid? AssignedToUserId, decimal BudgetedHours,
+        decimal ApprovedHours, decimal PendingHours, decimal RemainingHours, decimal UtilizationPct);
+
     public class ProjectService
     {
         private readonly ApexErpDbContext _db;
@@ -394,6 +398,41 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>Budget vs actual: sums approved timesheet hours multiplied by bill rate against the project budget.</summary>
+        public async Task<IReadOnlyList<ProjectResourcePlanLine>> GetResourcePlanAsync(
+            Guid companyId, Guid projectId, CancellationToken ct = default)
+        {
+            if (!await _db.Projects.AnyAsync(p => p.Id == projectId && p.CompanyId == companyId, ct))
+                throw new InvalidOperationException("Project not found.");
+
+            var tasks = await _db.ProjectTasks.AsNoTracking()
+                .Where(t => t.CompanyId == companyId && t.ProjectId == projectId)
+                .OrderBy(t => t.DueDate).ThenBy(t => t.Name).ToListAsync(ct);
+            var timesheets = await _db.Timesheets.AsNoTracking()
+                .Where(t => t.CompanyId == companyId && t.ProjectId == projectId)
+                .ToListAsync(ct);
+
+            var plan = tasks.Select(task =>
+            {
+                var entries = timesheets.Where(t => t.TaskId == task.Id).ToList();
+                var approved = entries.Where(t => t.IsApproved).Sum(t => t.Hours);
+                var pending = entries.Where(t => !t.IsApproved).Sum(t => t.Hours);
+                var remaining = task.BudgetedHours - approved;
+                return new ProjectResourcePlanLine(task.Id, task.Name, task.AssignedTo,
+                    task.BudgetedHours, approved, pending, remaining,
+                    task.BudgetedHours <= 0m ? 0m : Math.Round(approved * 100m / task.BudgetedHours, 2));
+            }).ToList();
+
+            var unassigned = timesheets.Where(t => !t.TaskId.HasValue).ToList();
+            if (unassigned.Count > 0)
+            {
+                var approved = unassigned.Where(t => t.IsApproved).Sum(t => t.Hours);
+                var pending = unassigned.Where(t => !t.IsApproved).Sum(t => t.Hours);
+                plan.Add(new ProjectResourcePlanLine(null, "Project-level time not allocated to a task",
+                    null, 0m, approved, pending, 0m, 0m));
+            }
+            return plan;
+        }
+
         public async Task<(decimal BudgetedCost, decimal ActualCost, decimal VariancePct)> GetBudgetVsActualAsync(
             Guid companyId, Guid projectId, CancellationToken ct = default)
         {

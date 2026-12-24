@@ -10,6 +10,80 @@ namespace ApexERP.Tests;
 public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
 {
     [PostgresFact]
+    public async Task Project_resource_plan_reconciles_task_budget_to_approved_and_pending_timesheets()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var taskId = Guid.NewGuid();
+        var secondTaskId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Resource plan tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Resource plan company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, RoleId = roleId,
+                Email = "resource-plan-manager@example.test", PasswordHash = "test-hash",
+                FirstName = "Resource", LastName = "Manager", IsActive = true
+            });
+            seed.Employees.Add(new Employee
+            {
+                Id = employeeId, CompanyId = companyId, EmployeeNo = "RP-EMP-01",
+                FirstName = "Resource", LastName = "Planner", StartDate = new DateTime(2026, 1, 1),
+                BasicSalary = 100m, IsActive = true
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "RP-001", Name = "Resource plan",
+                ManagerId = managerId, StartDate = new DateTime(2026, 1, 1), Budget = 1000m,
+                Status = ProjectStatus.Active
+            });
+            seed.ProjectTasks.AddRange(
+                new ProjectTask { Id = taskId, CompanyId = companyId, ProjectId = projectId,
+                    Name = "Design", AssignedTo = managerId, BudgetedHours = 20m },
+                new ProjectTask { Id = secondTaskId, CompanyId = companyId, ProjectId = projectId,
+                    Name = "Build", AssignedTo = managerId, BudgetedHours = 10m });
+            seed.Timesheets.AddRange(
+                new Timesheet { CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId,
+                    TaskId = taskId, Date = new DateTime(2026, 12, 1), Hours = 8m, IsApproved = true },
+                new Timesheet { CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId,
+                    TaskId = taskId, Date = new DateTime(2026, 12, 2), Hours = 2m, IsApproved = false },
+                new Timesheet { CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId,
+                    TaskId = secondTaskId, Date = new DateTime(2026, 12, 3), Hours = 3m, IsApproved = true },
+                new Timesheet { CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId,
+                    TaskId = null, Date = new DateTime(2026, 12, 4), Hours = 1m, IsApproved = false });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var service = new ProjectService(ctx);
+        var plan = await service.GetResourcePlanAsync(companyId, projectId);
+
+        Assert.Equal(3, plan.Count);
+        var design = plan.Single(x => x.TaskId == taskId);
+        Assert.Equal(20m, design.BudgetedHours);
+        Assert.Equal(8m, design.ApprovedHours);
+        Assert.Equal(2m, design.PendingHours);
+        Assert.Equal(12m, design.RemainingHours);
+        Assert.Equal(40m, design.UtilizationPct);
+        var unallocated = plan.Single(x => x.TaskId == null);
+        Assert.Equal(1m, unallocated.PendingHours);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetResourcePlanAsync(Guid.NewGuid(), projectId));
+    }
+
+    [PostgresFact]
     public async Task Timesheet_requires_employee_and_task_to_belong_to_the_same_company_and_project()
     {
         await using var db = await TestDb.CreateAsync();
@@ -241,6 +315,198 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         Assert.Equal(originalAttribution.Count, reversal.Lines.Count);
         Assert.All(reversal.Lines, line =>
             Assert.Equal(originalAttribution[line.GlAccountId], line.ProjectId));
+    }
+
+    [PostgresFact]
+    public async Task Fixed_asset_component_registration_requires_same_company_parent_and_unique_physical_tag()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var accumulatedAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var parentAssetId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Component asset tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Component asset company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "Asset cost", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = accumulatedAccountId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "USD" });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Plant and equipment",
+                DefaultMethod = DepreciationMethod.StraightLine, DefaultUsefulLifeMonths = 60,
+                AssetAccountId = assetAccountId, DepreciationExpenseAccountId = expenseAccountId,
+                AccumulatedDepreciationAccountId = accumulatedAccountId
+            });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = parentAssetId, CompanyId = companyId, AssetNo = "FA-PARENT", Name = "Production line",
+                CategoryId = categoryId, AcquisitionDate = new DateTime(2026, 1, 1),
+                AcquisitionCost = 100000m, DepreciationMethod = DepreciationMethod.StraightLine,
+                UsefulLifeMonths = 120, ResidualValue = 0m, CurrentNbv = 100000m, Status = AssetStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var audit = new AuditService(ctx);
+        var service = new FixedAssetService(ctx, new GlPostingService(ctx, audit, new JournalControlOptions()));
+        var component = await service.RegisterAssetAsync(companyId, "FA-COMP-01", "Drive motor",
+            categoryId, new DateTime(2026, 2, 1), 5000m, DepreciationMethod.StraightLine,
+            36, 0m, null, default, parentAssetId, "RFID-PLANT-0001");
+
+        Assert.Equal(parentAssetId, component.ParentAssetId);
+        Assert.Equal("RFID-PLANT-0001", component.AssetTagValue);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RegisterAssetAsync(companyId, "FA-COMP-02", "Duplicate tag component",
+                categoryId, new DateTime(2026, 2, 1), 1000m, DepreciationMethod.StraightLine,
+                36, 0m, null, default, parentAssetId, "rfid-plant-0001"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RegisterAssetAsync(companyId, "FA-COMP-03", "Foreign parent component",
+                categoryId, new DateTime(2026, 2, 1), 1000m, DepreciationMethod.StraightLine,
+                36, 0m, null, default, Guid.NewGuid(), "RFID-PLANT-0003"));
+        Assert.Single(await ctx.FixedAssets.Where(x => x.ParentAssetId == parentAssetId).ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Revaluation_decrease_uses_available_oci_reserve_then_pnl_and_later_increase_reverses_prior_pnl_loss()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var unmappedAssetId = Guid.NewGuid();
+        var legacyAssetId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var reserveAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Revaluation tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Revaluation company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "Fixed asset cost", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = reserveAccountId, CompanyId = companyId, Code = "3200", Name = "Revaluation surplus", Type = GlAccountType.Equity, Currency = "USD" },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6900", Name = "Revaluation losses", Type = GlAccountType.Expense, Currency = "USD" });
+            seed.CompanySettings.Add(new CompanySetting
+            {
+                CompanyId = companyId, Key = "fixed-assets.revaluationLossExpenseAccountId",
+                Value = expenseAccountId.ToString()
+            });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Revaluable equipment",
+                DefaultMethod = DepreciationMethod.StraightLine, DefaultUsefulLifeMonths = 120,
+                AssetAccountId = assetAccountId, DepreciationExpenseAccountId = expenseAccountId,
+                AccumulatedDepreciationAccountId = assetAccountId,
+                RevaluationSurplusEquityAccountId = reserveAccountId
+            });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = assetId, CompanyId = companyId, AssetNo = "FA-REVAL-01", Name = "Revalued plant",
+                CategoryId = categoryId, AcquisitionDate = new DateTime(2025, 1, 1),
+                AcquisitionCost = 200m, DepreciationMethod = DepreciationMethod.StraightLine,
+                UsefulLifeMonths = 120, ResidualValue = 0m, CurrentNbv = 200m,
+                CumulativeRevaluationSurplus = 100m, Status = AssetStatus.Active
+            });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = unmappedAssetId, CompanyId = companyId, AssetNo = "FA-REVAL-02", Name = "Unmapped plant",
+                CategoryId = categoryId, AcquisitionDate = new DateTime(2025, 1, 1),
+                AcquisitionCost = 100m, DepreciationMethod = DepreciationMethod.StraightLine,
+                UsefulLifeMonths = 120, ResidualValue = 0m, CurrentNbv = 100m, Status = AssetStatus.Active
+            });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = legacyAssetId, CompanyId = companyId, AssetNo = "FA-REVAL-03", Name = "Legacy reserve deficit plant",
+                CategoryId = categoryId, AcquisitionDate = new DateTime(2025, 1, 1),
+                AcquisitionCost = 200m, DepreciationMethod = DepreciationMethod.StraightLine,
+                UsefulLifeMonths = 120, ResidualValue = 0m, CurrentNbv = 50m,
+                CumulativeRevaluationSurplus = -50m, Status = AssetStatus.Active
+            });
+            seed.AssetRevaluations.AddRange(
+                new AssetRevaluation
+                {
+                    CompanyId = companyId, FixedAssetId = assetId,
+                    RevaluationDate = new DateTime(2026, 1, 1), NbvBeforeRevaluation = 100m,
+                    FairValue = 200m, SurplusAmount = 100m, ValuerName = "Prior independent valuer"
+                },
+                new AssetRevaluation
+                {
+                    CompanyId = companyId, FixedAssetId = legacyAssetId,
+                    RevaluationDate = new DateTime(2026, 1, 1), NbvBeforeRevaluation = 100m,
+                    FairValue = 200m, SurplusAmount = 100m, ValuerName = "Prior independent valuer"
+                },
+                new AssetRevaluation
+                {
+                    CompanyId = companyId, FixedAssetId = legacyAssetId,
+                    RevaluationDate = new DateTime(2026, 6, 1), NbvBeforeRevaluation = 200m,
+                    FairValue = 50m, SurplusAmount = -150m, ValuerName = "Prior independent valuer"
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var audit = new AuditService(ctx);
+        var service = new FixedAssetService(ctx, new GlPostingService(ctx, audit, new JournalControlOptions()));
+
+        var decrease = await service.RevalueAsync(companyId, assetId, new DateTime(2026, 12, 10), 50m, "Independent valuer");
+        Assert.Equal(-150m, decrease.SurplusAmount);
+        Assert.Equal(0m, (await ctx.FixedAssets.SingleAsync(x => x.Id == assetId)).CumulativeRevaluationSurplus);
+        var firstJournal = await ctx.JournalEntries.Include(x => x.Lines).OrderBy(x => x.EntryDate).SingleAsync();
+        Assert.Equal(100m, firstJournal.Lines.Where(x => x.GlAccountId == reserveAccountId).Sum(x => x.BaseDebit));
+        Assert.Equal(50m, firstJournal.Lines.Where(x => x.GlAccountId == expenseAccountId).Sum(x => x.BaseDebit));
+        Assert.Equal(150m, firstJournal.Lines.Sum(x => x.BaseCredit));
+
+        await service.RevalueAsync(companyId, assetId, new DateTime(2026, 12, 11), 80m, "Independent valuer");
+        var secondJournal = await ctx.JournalEntries.Include(x => x.Lines).OrderBy(x => x.EntryDate).Skip(1).SingleAsync();
+        Assert.Equal(30m, secondJournal.Lines.Where(x => x.GlAccountId == expenseAccountId).Sum(x => x.BaseCredit));
+        Assert.Equal(0m, secondJournal.Lines.Where(x => x.GlAccountId == reserveAccountId).Sum(x => x.BaseCredit));
+
+        await service.RevalueAsync(companyId, assetId, new DateTime(2026, 12, 12), 200m, "Independent valuer");
+        var thirdJournal = await ctx.JournalEntries.Include(x => x.Lines).OrderBy(x => x.EntryDate).Skip(2).SingleAsync();
+        Assert.Equal(20m, thirdJournal.Lines.Where(x => x.GlAccountId == expenseAccountId).Sum(x => x.BaseCredit));
+        Assert.Equal(100m, thirdJournal.Lines.Where(x => x.GlAccountId == reserveAccountId).Sum(x => x.BaseCredit));
+        Assert.Equal(100m, (await ctx.FixedAssets.SingleAsync(x => x.Id == assetId)).CumulativeRevaluationSurplus);
+        Assert.All(await ctx.JournalEntries.Include(x => x.Lines).ToListAsync(), journal =>
+            Assert.Equal(journal.Lines.Sum(x => x.BaseDebit), journal.Lines.Sum(x => x.BaseCredit)));
+
+        await service.RevalueAsync(companyId, legacyAssetId, new DateTime(2026, 12, 13), 80m, "Independent valuer");
+        var legacyCorrection = await ctx.JournalEntries.Include(x => x.Lines).OrderBy(x => x.EntryDate).LastAsync();
+        Assert.Equal(50m, legacyCorrection.Lines.Where(x => x.GlAccountId == reserveAccountId).Sum(x => x.BaseCredit));
+        Assert.Equal(20m, legacyCorrection.Lines.Where(x => x.GlAccountId == expenseAccountId).Sum(x => x.BaseDebit));
+        Assert.Equal(0m, (await ctx.FixedAssets.SingleAsync(x => x.Id == legacyAssetId)).CumulativeRevaluationSurplus);
+
+        var mapping = await ctx.CompanySettings.SingleAsync(x => x.CompanyId == companyId &&
+            x.Key == "fixed-assets.revaluationLossExpenseAccountId");
+        ctx.CompanySettings.Remove(mapping);
+        await ctx.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RevalueAsync(companyId, unmappedAssetId, new DateTime(2026, 12, 14), 50m, "Independent valuer"));
+        Assert.Equal(100m, (await ctx.FixedAssets.SingleAsync(x => x.Id == unmappedAssetId)).CurrentNbv);
+        Assert.Empty(await ctx.AssetRevaluations.Where(x => x.FixedAssetId == unmappedAssetId).ToListAsync());
+        Assert.Equal(4, await ctx.JournalEntries.CountAsync());
     }
 
     [PostgresFact]

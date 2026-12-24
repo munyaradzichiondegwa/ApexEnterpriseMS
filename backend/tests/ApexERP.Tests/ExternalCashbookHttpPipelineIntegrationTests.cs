@@ -231,7 +231,8 @@ public sealed class ExternalCashbookHttpPipelineIntegrationTests
         }
         using (var organisationRecovery = await GetWithTokenAsync(client, "/api/v1/organisation/companies",
             CreateToken(userAId, companyAId, tenantId, roleAId, "Cashbook reader A", permissionJson)))
-            Assert.Equal(HttpStatusCode.OK, organisationRecovery.StatusCode);
+            Assert.True(organisationRecovery.StatusCode == HttpStatusCode.OK,
+                $"Organisation recovery endpoint returned {(int)organisationRecovery.StatusCode}: {await organisationRecovery.Content.ReadAsStringAsync()}");
         using (var subscriptionRecovery = await GetWithTokenAsync(client, "/api/v1/organisation/subscription",
             CreateToken(userAId, companyAId, tenantId, roleAId, "Cashbook reader A", permissionJson)))
             Assert.Equal(HttpStatusCode.OK, subscriptionRecovery.StatusCode);

@@ -9,6 +9,7 @@ namespace ApexERP.API.Controllers
 {
     public record ReceiveStockRequest(Guid ItemId, Guid? WarehouseId, decimal Quantity, decimal UnitCost, DateTime Date, string? Reference, Guid? CostCentreId);
     public record IssueStockRequest(Guid ItemId, Guid? WarehouseId, decimal Quantity, DateTime Date, string? Reference, Guid? CostCentreId);
+    public record TransferStockRequest(Guid ItemId, Guid SourceWarehouseId, Guid DestinationWarehouseId, decimal Quantity, DateTime Date, string? Reference);
     public record InventoryAccountingSettingsRequest(Guid GrniAccountId, Guid WipAccountId, Guid AdjustmentGainAccountId, Guid AdjustmentLossAccountId, Guid PurchasePriceVarianceAccountId);
 
     [Route("api/v1/inventory")]
@@ -91,6 +92,45 @@ namespace ApexERP.API.Controllers
         [HttpGet("warehouses")]
         public async Task<IActionResult> GetWarehouses() => Ok(await _db.Warehouses.Where(w => w.CompanyId == CompanyId).ToListAsync());
 
+        [HttpGet("warehouses/{warehouseId}/balances")]
+        public async Task<IActionResult> GetWarehouseBalances(Guid warehouseId, CancellationToken ct)
+        {
+            if (!await _db.Warehouses.AnyAsync(w =>
+                w.Id == warehouseId && w.CompanyId == CompanyId && w.IsActive, ct))
+                return NotFound();
+
+            var items = await _db.InventoryItems
+                .Where(i => i.CompanyId == CompanyId && i.IsActive)
+                .Select(i => new { i.Id, i.Sku, i.Name, i.UnitOfMeasure, i.ValuationMethod })
+                .ToListAsync(ct);
+            var movements = await _db.InventoryMovements
+                .Where(m => m.CompanyId == CompanyId && m.WarehouseId == warehouseId)
+                .Select(m => new { m.InventoryItemId, m.Quantity, m.UnitCost })
+                .ToListAsync(ct);
+            var byItem = movements.GroupBy(m => m.InventoryItemId).ToDictionary(
+                g => g.Key,
+                g => new
+                {
+                    Quantity = g.Sum(m => m.Quantity),
+                    Value = g.Sum(m => m.Quantity * m.UnitCost)
+                });
+
+            return Ok(items.Select(item =>
+            {
+                var balance = byItem.GetValueOrDefault(item.Id);
+                var quantity = balance?.Quantity ?? 0m;
+                var value = balance?.Value ?? 0m;
+                return new
+                {
+                    item.Id, item.Sku, item.Name, item.UnitOfMeasure, item.ValuationMethod,
+                    QuantityOnHand = quantity,
+                    InventoryValue = Math.Round(value, 6),
+                    AverageUnitCost = quantity > 0m ? Math.Round(value / quantity, 6) : 0m,
+                    HasNegativeBalance = quantity < 0m || value < 0m
+                };
+            }).OrderBy(x => x.Sku).ToList());
+        }
+
         [HttpPost("warehouses")]
         public async Task<IActionResult> CreateWarehouse([FromBody] Warehouse w, CancellationToken ct)
         {
@@ -163,6 +203,18 @@ namespace ApexERP.API.Controllers
                 var movement = await _inventory.ReceiveAsync(CompanyId, req.ItemId, req.WarehouseId, req.Quantity,
                     req.UnitCost, req.Date, MovementType.Adjustment, req.Reference, req.CostCentreId);
                 return Ok(movement);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("movements/transfer")]
+        public async Task<IActionResult> Transfer([FromBody] TransferStockRequest req, CancellationToken ct)
+        {
+            try
+            {
+                var result = await _inventory.TransferAsync(CompanyId, req.ItemId, req.SourceWarehouseId,
+                    req.DestinationWarehouseId, req.Quantity, req.Date, req.Reference, ct);
+                return Ok(new { outbound = result.Outbound, inbound = result.Inbound });
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }

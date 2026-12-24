@@ -10,6 +10,104 @@ namespace ApexERP.Tests;
 public sealed class SupplyChainIntegrationTests
 {
     [PostgresFact]
+    public async Task Supplier_performance_uses_approved_po_and_actual_goods_receipt_evidence()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var onTimePoId = Guid.NewGuid();
+        var overduePoId = Guid.NewGuid();
+        var futureReceiptPoId = Guid.NewGuid();
+        var onTimeLineId = Guid.NewGuid();
+        var overdueLineId = Guid.NewGuid();
+        var futureReceiptLineId = Guid.NewGuid();
+        var receiptId = Guid.NewGuid();
+        var futureReceiptId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            seed.PurchaseOrders.AddRange(
+                new PurchaseOrder
+                {
+                    Id = onTimePoId, CompanyId = companyId, VendorId = seeded.VendorId,
+                    PoNo = "PO-PERF-ONTIME", IssueDate = new DateTime(2026, 12, 1),
+                    ExpectedDelivery = new DateTime(2026, 12, 10), Status = PurchaseOrderStatus.Fulfilled,
+                    Total = 50m, Currency = "USD",
+                    Lines = new List<PurchaseOrderLine>
+                    {
+                        new() { Id = onTimeLineId, InventoryItemId = seeded.ItemId,
+                            QuantityOrdered = 10m, QuantityReceived = 10m, UnitCost = 5m, LineTotal = 50m }
+                    }
+                },
+                new PurchaseOrder
+                {
+                    Id = overduePoId, CompanyId = companyId, VendorId = seeded.VendorId,
+                    PoNo = "PO-PERF-OVERDUE", IssueDate = new DateTime(2026, 12, 2),
+                    ExpectedDelivery = new DateTime(2026, 12, 12), Status = PurchaseOrderStatus.Approved,
+                    Total = 25m, Currency = "USD",
+                    Lines = new List<PurchaseOrderLine>
+                    {
+                        new() { Id = overdueLineId, InventoryItemId = seeded.OtherItemId,
+                            QuantityOrdered = 5m, QuantityReceived = 0m, UnitCost = 5m, LineTotal = 25m }
+                    }
+                },
+                new PurchaseOrder
+                {
+                    Id = futureReceiptPoId, CompanyId = companyId, VendorId = seeded.VendorId,
+                    PoNo = "PO-PERF-FUTURE", IssueDate = new DateTime(2026, 12, 3),
+                    ExpectedDelivery = new DateTime(2026, 12, 15), Status = PurchaseOrderStatus.Fulfilled,
+                    Total = 20m, Currency = "USD",
+                    Lines = new List<PurchaseOrderLine>
+                    {
+                        new() { Id = futureReceiptLineId, InventoryItemId = seeded.OtherItemId,
+                            QuantityOrdered = 4m, QuantityReceived = 4m, UnitCost = 5m, LineTotal = 20m }
+                    }
+                });
+            seed.GoodsReceipts.AddRange(
+                new GoodsReceipt
+                {
+                    Id = receiptId, CompanyId = companyId, PurchaseOrderId = onTimePoId,
+                    GrnNo = "GRN-PERF-ONTIME", ReceiptDate = new DateTime(2026, 12, 9),
+                    Lines = new List<GoodsReceiptLine>
+                    {
+                        new() { GoodsReceiptId = receiptId, PurchaseOrderLineId = onTimeLineId,
+                            InventoryItemId = seeded.ItemId, QuantityReceived = 10m, UnitCost = 5m }
+                    }
+                },
+                new GoodsReceipt
+                {
+                    Id = futureReceiptId, CompanyId = companyId, PurchaseOrderId = futureReceiptPoId,
+                    GrnNo = "GRN-PERF-FUTURE", ReceiptDate = new DateTime(2026, 12, 21),
+                    Lines = new List<GoodsReceiptLine>
+                    {
+                        new() { GoodsReceiptId = futureReceiptId, PurchaseOrderLineId = futureReceiptLineId,
+                            InventoryItemId = seeded.OtherItemId, QuantityReceived = 4m, UnitCost = 5m }
+                    }
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var audit = new AuditService(ctx);
+        var service = CreateSupplyChainService(ctx);
+        var result = await service.GetVendorPerformanceAsync(companyId, seeded.VendorId,
+            new DateTime(2026, 12, 20));
+
+        Assert.NotNull(result);
+        Assert.Equal(3, result!.PurchaseOrderCount);
+        Assert.Equal(1, result.CompletedPurchaseOrderCount);
+        Assert.Equal(2, result.OverduePurchaseOrderCount);
+        Assert.Equal(1, result.OnTimeCompletedPurchaseOrderCount);
+        Assert.Equal(33.33m, result.OnTimeDeliveryRatePct);
+        Assert.Equal(19m, result.OrderedQuantity);
+        Assert.Equal(10m, result.ReceivedQuantity);
+        Assert.Equal(52.63m, result.FillRatePct);
+        Assert.Equal("Approved", result.QualificationStatus);
+        Assert.Null(await service.GetVendorPerformanceAsync(companyId, Guid.NewGuid(),
+            new DateTime(2026, 12, 20)));
+    }
+
+    [PostgresFact]
     public async Task Goods_receipt_rejects_an_empty_receipt_before_mutating_the_database()
     {
         await using var db = await TestDb.CreateAsync();
