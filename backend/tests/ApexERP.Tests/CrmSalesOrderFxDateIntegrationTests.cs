@@ -274,6 +274,26 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
             Assert.Equal(2m, await fulfilmentContext.InventoryMovements.Where(x =>
                 x.DeliveryNoteId == note.Id && x.MovementType == MovementType.Sale)
                 .SumAsync(x => (decimal?)(-x.Quantity)) ?? 0m);
+
+            var postedCancellation = Assert.IsType<ConflictObjectResult>(
+                await fulfilmentController.CancelDeliveryNote(note.Id,
+                    new CancelDeliveryNoteRequest("Attempt to cancel posted dispatch"), CancellationToken.None));
+            Assert.Contains("only draft delivery notes", postedCancellation.Value!.GetType()
+                .GetProperty("error")!.GetValue(postedCancellation.Value)!.ToString(),
+                StringComparison.OrdinalIgnoreCase);
+
+            var cancellableDraftResult = await fulfilmentController.CreateDeliveryNote(firstOrderId,
+                new CreateDeliveryNoteRequest(new DateTime(2026, 12, 21), null, null, null,
+                    "Receiving officer", "Receiving officer", DateTime.UtcNow, "acceptance://signed-proof/unused",
+                    new List<DeliveryNoteLineRequest> { new(orderLine.Id, 1m) }), CancellationToken.None);
+            var cancellableDraft = Assert.IsType<DeliveryNote>(
+                Assert.IsType<OkObjectResult>(cancellableDraftResult).Value);
+            var cancelledDraft = await fulfilmentController.CancelDeliveryNote(cancellableDraft.Id,
+                new CancelDeliveryNoteRequest("Dispatch was not released by the warehouse"), CancellationToken.None);
+            Assert.Equal("Cancelled", Assert.IsType<DeliveryNote>(
+                Assert.IsType<OkObjectResult>(cancelledDraft).Value).Status);
+            Assert.False(await fulfilmentContext.InventoryMovements.AnyAsync(x =>
+                x.DeliveryNoteId == cancellableDraft.Id));
             // A partial dispatch releases only the dispatched portion of the order's stock reservation.
             await fulfilmentInventory.IssueAsync(companyId, itemId, null, 1m,
                 new DateTime(2026, 12, 21), MovementType.Adjustment, "POST-PARTIAL-DISPATCH-AVAILABLE-STOCK");
