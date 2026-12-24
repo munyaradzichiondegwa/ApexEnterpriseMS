@@ -250,6 +250,8 @@ public sealed class CustomerReturnService
                 if (disposition == "Restock" && trace?.ExpiryDate.HasValue == true &&
                     trace.ExpiryDate.Value.Date < DateTime.UtcNow.Date)
                     throw new InvalidOperationException("Expired returned stock cannot be restocked; quarantine, scrap or return it to the customer.");
+                if (disposition == "Restock" && trace?.IsQuarantined == true)
+                    throw new InvalidOperationException("Stock already under quarantine cannot be released through a return inspection; keep it quarantined and use the controlled quarantine-release workflow.");
                 if (item.RequiresExpiryTracking && trace?.ExpiryDate == null)
                     throw new InvalidOperationException("Expiry-controlled returned stock must retain its original expiry evidence.");
 
