@@ -771,12 +771,10 @@ namespace ApexERP.Application.Services
             var invoiceJournalById = invoiceJournals.ToDictionary(x => x.Id);
             var invoiceReversalIds = invoiceCandidates.Where(x => x.Status == InvoiceStatus.Cancelled &&
                 x.ReversalJournalEntryId.HasValue).Select(x => x.ReversalJournalEntryId!.Value).Distinct().ToArray();
-            var invoiceReversalJournals = invoiceReversalIds.Length == 0
-                ? new List<(Guid Id, JournalStatus Status, DateTime EntryDate)>()
-                : await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
-                    .Where(x => x.CompanyId == companyId && invoiceReversalIds.Contains(x.Id))
-                    .Select(x => new ValueTuple<Guid, JournalStatus, DateTime>(x.Id, x.Status, x.EntryDate))
-                    .ToListAsync(ct);
+            var invoiceReversalJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && invoiceReversalIds.Contains(x.Id))
+                .Select(x => new { x.Id, x.Status, x.EntryDate })
+                .ToListAsync(ct);
             var invoiceReversalById = invoiceReversalJournals.ToDictionary(x => x.Id);
             var invoices = new List<ApInvoice>();
             foreach (var invoice in invoiceCandidates)
@@ -821,13 +819,11 @@ namespace ApexERP.Application.Services
             if (allocationCounts.Any(x => rawAllocationRows.Count(row => row.ApInvoiceId == x.InvoiceId) != x.Count))
                 throw new InvalidOperationException("AP ageing is blocked by payment allocations without valid same-company payment journals.");
             var paymentJournalIds = rawAllocationRows.Select(x => x.Id).Distinct().ToArray();
-            var paymentReversals = paymentJournalIds.Length == 0
-                ? new List<(Guid OriginalId, JournalStatus Status, DateTime EntryDate)>()
-                : await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
-                    .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
-                        paymentJournalIds.Contains(x.ReversalOfId.Value))
-                    .Select(x => new ValueTuple<Guid, JournalStatus, DateTime>(x.ReversalOfId!.Value, x.Status, x.EntryDate))
-                    .ToListAsync(ct);
+            var paymentReversals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                    paymentJournalIds.Contains(x.ReversalOfId.Value))
+                .Select(x => new { OriginalId = x.ReversalOfId!.Value, x.Status, x.EntryDate })
+                .ToListAsync(ct);
             var paymentReversalsByOriginal = paymentReversals.GroupBy(x => x.OriginalId)
                 .ToDictionary(x => x.Key, x => x.ToList());
             if (paymentReversalsByOriginal.Any(x => x.Value.Count != 1) ||
