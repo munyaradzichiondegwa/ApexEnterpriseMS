@@ -288,6 +288,8 @@ namespace ApexERP.Infrastructure.Data
                 .IsUnique().HasFilter("\"Status\" <> 'Reversed'");
             modelBuilder.Entity<ProjectCostJournal>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.CostDate });
             modelBuilder.Entity<ProjectCloseout>().HasIndex(x => new { x.CompanyId, x.ProjectId, x.Status });
+            modelBuilder.Entity<FixedAsset>().HasIndex(x => new { x.CompanyId, x.AcquisitionJournalLineId })
+                .IsUnique().HasFilter("\"AcquisitionJournalLineId\" IS NOT NULL");
             modelBuilder.Entity<FixedAsset>().HasIndex(x => new { x.CompanyId, x.DisposalJournalEntryId })
                 .IsUnique().HasFilter("\"DisposalJournalEntryId\" IS NOT NULL");
             modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.BatchId, x.ComponentAssetId }).IsUnique();
