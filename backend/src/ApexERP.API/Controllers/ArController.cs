@@ -169,7 +169,7 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpGet("credit-notes/{id:guid}/lines")]
-        [HasPermission(Permissions.ReportsFinancialRead)]
+        [HasPermission(Permissions.ArRead)]
         public async Task<IActionResult> GetCreditNoteLines(Guid id, CancellationToken ct)
         {
             if (!await _db.ArCreditNotes.AnyAsync(x => x.Id == id && x.CompanyId == CompanyId, ct))
@@ -179,7 +179,6 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPost("credit-notes/from-customer-return")]
-        [HasPermission(Permissions.ArInvoicesPost)]
         public async Task<IActionResult> CreateReturnCreditNote(CreateReturnCreditNoteRequest req, CancellationToken ct)
         {
             try
@@ -194,7 +193,7 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPost("credit-notes/{id:guid}/approve")]
-        [HasPermission(Permissions.ArInvoicesPost)]
+        [HasPermission(Permissions.ControlsApprove)]
         public async Task<IActionResult> ApproveCreditNote(Guid id, CancellationToken ct)
         {
             try
