@@ -315,13 +315,20 @@ public sealed class CustomerReturnService
                         journalLine.Debit > 0m
                     select (Guid?)journalLine.GlAccountId).SingleOrDefaultAsync(token)
                     ?? throw new InvalidOperationException("The original sale issue journal does not identify a single COGS debit account.");
+                var originalAssetAccountId = await (from journalLine in _db.JournalLines
+                    join journal in _db.JournalEntries on journalLine.JournalEntryId equals journal.Id
+                    where journal.CompanyId == companyId && journal.Id == sourceMovement.JournalEntryId &&
+                        journalLine.Credit > 0m
+                    select (Guid?)journalLine.GlAccountId).SingleOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("The original sale issue journal does not identify a single inventory asset credit account.");
                 var movement = await _inventory.ReceiveAsync(companyId, line.InventoryItemId, line.WarehouseId,
                     line.QuantityAccepted, line.UnitCost, result.ReturnDate, MovementType.CustomerReturn,
                     $"CR-{result.Id:N}-{line.Id:N}", sourceMovement.CostCentreId, token,
                     projectId: sourceMovement.ProjectId, fundCentreId: sourceMovement.FundCentreId, grantId: sourceMovement.GrantId,
                     lotNumber: trace?.LotNumber, serialNumber: trace?.SerialNumber, expiryDate: trace?.ExpiryDate,
                     traceBalanceId: trace?.Id, customerReturnId: result.Id, customerReturnLineId: line.Id,
-                    customerReturnCogsAccountId: originalCogsAccountId);
+                    customerReturnCogsAccountId: originalCogsAccountId,
+                    customerReturnAssetAccountId: originalAssetAccountId);
 
                 if (line.Disposition is "Quarantine" or "Rework")
                 {
