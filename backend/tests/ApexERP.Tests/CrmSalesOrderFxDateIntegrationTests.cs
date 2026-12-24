@@ -374,6 +374,22 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
             await controller.UpdateLeadStatus(lead.Id, LeadStatus.Qualified, CancellationToken.None));
         Assert.Equal(LeadStatus.Qualified, Assert.IsType<CrmLead>(qualified.Value).Status);
 
+        var lost = Assert.IsType<OkObjectResult>(
+            await controller.UpdateLeadStatus(lead.Id, LeadStatus.Lost, CancellationToken.None));
+        Assert.Equal(LeadStatus.Lost, Assert.IsType<CrmLead>(lost.Value).Status);
+
+        var reopened = Assert.IsType<OkObjectResult>(
+            await controller.UpdateLeadStatus(lead.Id, LeadStatus.Contacted, CancellationToken.None));
+        Assert.Equal(LeadStatus.Contacted, Assert.IsType<CrmLead>(reopened.Value).Status);
+
+        var sameStatus = Assert.IsType<OkObjectResult>(
+            await controller.UpdateLeadStatus(lead.Id, LeadStatus.Contacted, CancellationToken.None));
+        Assert.Equal(LeadStatus.Contacted, Assert.IsType<CrmLead>(sameStatus.Value).Status);
+
+        var requalified = Assert.IsType<OkObjectResult>(
+            await controller.UpdateLeadStatus(lead.Id, LeadStatus.Qualified, CancellationToken.None));
+        Assert.Equal(LeadStatus.Qualified, Assert.IsType<CrmLead>(requalified.Value).Status);
+
         var won = Assert.IsType<OkObjectResult>(
             await controller.UpdateLeadStatus(lead.Id, LeadStatus.Won, CancellationToken.None));
         Assert.Equal(LeadStatus.Won, Assert.IsType<CrmLead>(won.Value).Status);
@@ -383,7 +399,11 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
         Assert.Contains("cannot move from Won to Lost",
             terminal.Value!.GetType().GetProperty("error")!.GetValue(terminal.Value)!.ToString());
 
-        Assert.Equal(3, await context.AuditLogs.CountAsync(x =>
+        var unknownStatus = Assert.IsType<BadRequestObjectResult>(
+            await controller.UpdateLeadStatus(lead.Id, (LeadStatus)999, CancellationToken.None));
+        Assert.NotNull(unknownStatus.Value);
+
+        Assert.Equal(6, await context.AuditLogs.CountAsync(x =>
             x.CompanyId == companyId && x.EntityId == lead.Id && x.Action == "CRM.LeadStatusChanged"));
         Assert.Equal(LeadStatus.Won, (await context.CrmLeads.SingleAsync(x => x.Id == lead.Id)).Status);
     }
