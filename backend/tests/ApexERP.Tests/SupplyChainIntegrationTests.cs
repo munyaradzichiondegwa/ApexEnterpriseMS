@@ -1553,11 +1553,14 @@ public sealed class SupplyChainIntegrationTests
             var receipt = await supply.ReceiveGoodsAsync(companyId, po.Id, invoiceDate, null,
                 new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 10m, 5m) });
 
+            var grniAccountText = (await ctx.CompanySettings.SingleAsync(x =>
+                x.CompanyId == companyId && x.Key == "inventory.accounting.grniAccountId")).Value;
+            var grniAccountId = Guid.Parse(grniAccountText);
             var sourceJournal = await gl.PostAsync(companyId, invoiceDate, JournalSource.AP,
                 "AP source invoice", invoiceNo,
                 new[]
                 {
-                    new GlLineRequest((await ctx.CompanySettings.SingleAsync(x => x.Key == "inventory.accounting.grniAccountId")).Value is string grniText && Guid.TryParse(grniText, out var grniId) ? grniId : throw new InvalidOperationException("GRNI account missing"),
+                    new GlLineRequest(grniAccountId,
                         50m, 0m, "USD", 1m, null, "GRNI clearing for purchase-order line " + po.Lines.Single().Id.ToString("N")),
                     new GlLineRequest(vatInputId, 5m, 0m, "USD", 1m, null, "VAT input", null, null, taxCodeId),
                     new GlLineRequest(whtPayableId, 0m, 5m, "USD", 1m, null, "WHT withheld, payable to ZIMRA"),
@@ -1640,7 +1643,7 @@ public sealed class SupplyChainIntegrationTests
             Assert.Equal(1m, note.VatAmount);
             Assert.Equal(1m, note.WhtAmount);
             Assert.Equal(10m, note.SupplierCreditAmount);
-            Assert.Equal(1m, Assert.Single(note.Lines).VatAmount / 1m);
+            Assert.Equal(1m, Assert.Single(note.Lines).VatAmount);
 
             var postedNote = await ap.PostSupplierCreditNoteAsync(companyId, creditNoteId, Guid.NewGuid());
             Assert.Equal(ApSupplierCreditNoteStatus.Posted, postedNote.Status);
