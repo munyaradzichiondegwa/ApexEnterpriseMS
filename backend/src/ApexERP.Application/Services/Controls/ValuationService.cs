@@ -438,11 +438,17 @@ namespace ApexERP.Application.Services
         public Task<ArCreditNote> PostCreditNoteAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
-                var cn = await Db.ArCreditNotes.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, token) ?? throw new InvalidOperationException("Credit note not found.");
-                // Serialize all credit-note postings against the same invoice. Without this
-                // invoice-scoped lock, two approved notes can both observe the same outstanding
-                // balance and jointly over-credit the receivable.
-                await Db.AcquireTransactionLockAsync($"ar-credit-note-invoice:{companyId:N}:{cn.ArInvoiceId:N}", token);
+                // Read only the immutable source key before taking the shared settlement lock.
+                // Loading a tracked note before waiting would retain stale status after another post.
+                var invoiceId = await Db.ArCreditNotes.AsNoTracking()
+                    .Where(x => x.Id == id && x.CompanyId == companyId)
+                    .Select(x => (Guid?)x.ArInvoiceId).FirstOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("Credit note not found.");
+                // Receipts use this same lock, so a receipt and a credit cannot both consume
+                // the same outstanding balance. Reload the note only after acquiring it.
+                await Db.AcquireTransactionLockAsync($"ar-settlement:{companyId:N}:{invoiceId:N}", token);
+                var cn = await Db.ArCreditNotes.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId && x.ArInvoiceId == invoiceId, token)
+                    ?? throw new InvalidOperationException("Credit note not found.");
                 if (cn.Status != "Approved") throw new InvalidOperationException("Only approved credit notes can be posted.");
                 var inv = await Db.ArInvoices.FirstAsync(i => i.Id == cn.ArInvoiceId && i.CompanyId == companyId, token);
                 if (cn.Amount > inv.Outstanding) throw new InvalidOperationException("The invoice's outstanding balance is now lower than the credit amount.");
