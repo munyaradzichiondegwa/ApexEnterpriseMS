@@ -404,9 +404,11 @@ public sealed class CustomerReturnService
             return result;
         }, ct);
 
-    public Task<CustomerReturn> CancelAsync(Guid companyId, Guid id, Guid actorId, CancellationToken ct = default) =>
+    public Task<CustomerReturn> CancelAsync(Guid companyId, Guid id, string reason, Guid actorId, CancellationToken ct = default) =>
         _db.InTransactionAsync(async token =>
         {
+            if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 5 || reason.Trim().Length > 1000)
+                throw new InvalidOperationException("A cancellation reason of 5 to 1000 characters is required.");
             await _db.AcquireTransactionLockAsync($"sales-return:{companyId:N}:{id:N}", token);
             var result = await _db.CustomerReturns.FirstOrDefaultAsync(x =>
                 x.Id == id && x.CompanyId == companyId, token)
@@ -415,7 +417,7 @@ public sealed class CustomerReturnService
                 throw new InvalidOperationException("Only a draft customer return can be cancelled; received goods require inspection and disposition.");
             result.Status = "Cancelled";
             _audit.Record(companyId, actorId, "CustomerReturn.Cancelled", "Sales", nameof(CustomerReturn),
-                result.Id, "Draft", new { result.ReturnNumber, result.Status });
+                result.Id, "Draft", new { result.ReturnNumber, result.Status, Reason = reason.Trim() });
             await _db.SaveChangesAsync(token);
             return result;
         }, ct);
