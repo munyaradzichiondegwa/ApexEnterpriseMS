@@ -1741,12 +1741,29 @@ public sealed class SupplyChainIntegrationTests
             {
                 Assert.Equal(4m, (await concurrencyCheck.ApSupplierCreditNotes.SingleAsync(x => x.Id == replacement.Id)).CreditBalance);
                 Assert.Equal(14m, (await concurrencyCheck.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
-                var concurrencyAp = new ApService(concurrencyCheck,
-                    new GlPostingService(concurrencyCheck, new AuditService(concurrencyCheck), new JournalControlOptions()));
-                await concurrencyAp.ReverseSupplierCreditApplicationAsync(companyId, winningApplication.Id,
-                    UtcDate(10), Guid.NewGuid(), "Reverse concurrency acceptance allocation");
-                Assert.Equal(10m, (await concurrencyCheck.ApSupplierCreditNotes.SingleAsync(x => x.Id == replacement.Id)).CreditBalance);
-                Assert.Equal(20m, (await concurrencyCheck.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
+            }
+
+            async Task<bool> TryReverseApplicationAsync()
+            {
+                await using var reverseContext = db.NewContext(companyId, tenantId: seeded.TenantId);
+                var reverseAp = new ApService(reverseContext,
+                    new GlPostingService(reverseContext, new AuditService(reverseContext), new JournalControlOptions()));
+                try
+                {
+                    await reverseAp.ReverseSupplierCreditApplicationAsync(companyId, winningApplication.Id,
+                        UtcDate(10), Guid.NewGuid(), "Reverse concurrency acceptance allocation");
+                    return true;
+                }
+                catch (InvalidOperationException) { return false; }
+            }
+
+            var reversalResults = await Task.WhenAll(TryReverseApplicationAsync(), TryReverseApplicationAsync());
+            Assert.Single(reversalResults.Where(x => x));
+            await using (var reversalCheck = db.NewContext(companyId, tenantId: seeded.TenantId))
+            {
+                Assert.Equal(10m, (await reversalCheck.ApSupplierCreditNotes.SingleAsync(x => x.Id == replacement.Id)).CreditBalance);
+                Assert.Equal(20m, (await reversalCheck.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
+                Assert.NotNull((await reversalCheck.ApSupplierCreditApplications.SingleAsync(x => x.Id == winningApplication.Id)).ReversedAtUtc);
             }
         }
 
