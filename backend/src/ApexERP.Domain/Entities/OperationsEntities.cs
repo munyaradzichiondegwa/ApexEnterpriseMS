@@ -224,6 +224,7 @@ namespace ApexERP.Domain.Entities
         public Guid CustomerReturnId { get; set; }
         public Guid DeliveryNoteLineId { get; set; }
         public Guid InventoryItemId { get; set; }
+        public Guid? WarehouseId { get; set; }
         public decimal QuantityReturned { get; set; }
         public decimal QuantityAccepted { get; set; }
         public decimal QuantityRejected { get; set; }
