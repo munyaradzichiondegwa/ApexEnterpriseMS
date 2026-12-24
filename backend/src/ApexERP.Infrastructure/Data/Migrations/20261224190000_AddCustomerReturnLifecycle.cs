@@ -58,6 +58,7 @@ public sealed class AddCustomerReturnLifecycle : Migration
             CustomerReturnId = t.Column<Guid>(type: "uuid", nullable: false),
             DeliveryNoteLineId = t.Column<Guid>(type: "uuid", nullable: false),
             InventoryItemId = t.Column<Guid>(type: "uuid", nullable: false),
+            SourceInventoryMovementId = t.Column<Guid>(type: "uuid", nullable: false),
             WarehouseId = t.Column<Guid>(type: "uuid", nullable: true),
             QuantityReturned = t.Column<decimal>(type: "numeric(20,6)", nullable: false),
             QuantityAccepted = t.Column<decimal>(type: "numeric(20,6)", nullable: false),
@@ -81,6 +82,7 @@ public sealed class AddCustomerReturnLifecycle : Migration
             t.ForeignKey("FK_CustomerReturnLines_CustomerReturns_CustomerReturnId", x => x.CustomerReturnId, "CustomerReturns", "Id", onDelete: ReferentialAction.Cascade);
             t.ForeignKey("FK_CustomerReturnLines_DeliveryNoteLines_DeliveryNoteLineId", x => x.DeliveryNoteLineId, "DeliveryNoteLines", "Id", onDelete: ReferentialAction.Restrict);
             t.ForeignKey("FK_CustomerReturnLines_InventoryItems_InventoryItemId", x => x.InventoryItemId, "InventoryItems", "Id", onDelete: ReferentialAction.Restrict);
+            t.ForeignKey("FK_CustomerReturnLines_InventoryMovements_SourceInventoryMovementId", x => x.SourceInventoryMovementId, "InventoryMovements", "Id", onDelete: ReferentialAction.Restrict);
             t.ForeignKey("FK_CustomerReturnLines_Warehouses_WarehouseId", x => x.WarehouseId, "Warehouses", "Id", onDelete: ReferentialAction.Restrict);
             t.ForeignKey("FK_CustomerReturnLines_InventoryLotBalances_InventoryLotBalanceId", x => x.InventoryLotBalanceId, "InventoryLotBalances", "Id", onDelete: ReferentialAction.Restrict);
             t.ForeignKey("FK_CustomerReturnLines_ArInvoiceLines_ArInvoiceLineId", x => x.ArInvoiceLineId, "ArInvoiceLines", "Id", onDelete: ReferentialAction.Restrict);
@@ -123,6 +125,7 @@ public sealed class AddCustomerReturnLifecycle : Migration
         m.CreateIndex("IX_CustomerReturnLines_CustomerReturnId", "CustomerReturnLines", "CustomerReturnId");
         m.CreateIndex("IX_CustomerReturnLines_DeliveryNoteLineId", "CustomerReturnLines", "DeliveryNoteLineId");
         m.CreateIndex("IX_CustomerReturnLines_InventoryItemId", "CustomerReturnLines", "InventoryItemId");
+        m.CreateIndex("IX_CustomerReturnLines_SourceInventoryMovementId", "CustomerReturnLines", "SourceInventoryMovementId");
         m.CreateIndex("IX_CustomerReturnLines_WarehouseId", "CustomerReturnLines", "WarehouseId");
         m.CreateIndex("IX_CustomerReturnLines_InventoryLotBalanceId", "CustomerReturnLines", "InventoryLotBalanceId");
         m.CreateIndex("IX_CustomerReturnLines_ArInvoiceLineId", "CustomerReturnLines", "ArInvoiceLineId");
@@ -443,6 +446,7 @@ DROP FUNCTION IF EXISTS fn_guard_customer_return_header();
         m.DropForeignKey("FK_InventoryMovements_CustomerReturnLines_CustomerReturnLineId", "InventoryMovements");
         m.DropForeignKey("FK_ArInvoiceLines_SalesOrderLines_SalesOrderLineId", "ArInvoiceLines");
         m.DropForeignKey("FK_CustomerReturnLines_Warehouses_WarehouseId", "CustomerReturnLines");
+        m.DropForeignKey("FK_CustomerReturnLines_InventoryMovements_SourceInventoryMovementId", "CustomerReturnLines");
         m.DropForeignKey("FK_InventoryMovements_CustomerReturns_CustomerReturnId", "InventoryMovements");
         m.DropForeignKey("FK_ArCreditNotes_CustomerReturns_CustomerReturnId", "ArCreditNotes");
         m.DropTable("ArCreditNoteLines");
