@@ -30,6 +30,7 @@ namespace ApexERP.Application.Security
         public const string FixedAssetsWrite = "fixed-assets.write";
         public const string CashBankRead = "cashbank.read";
         public const string CashBankWrite = "cashbank.write";
+        public const string CrmSalesQuotesApprove = "crm.sales-quotes.approve";
 
         // ---- General ledger -------------------------------------------------------------------
         public const string GlAccountsRead = "gl.accounts.read";
@@ -129,7 +130,7 @@ namespace ApexERP.Application.Security
             GroupStructureManage, GroupConsolidationRead, GroupNettingExecute,
             ExceptionsRead, ExceptionsManage, WorkflowDecide,
             AdminCompanyManage, AdminUsersManage, AdminRolesManage, AdminAuditRead,
-            ApPaymentsAuthorise, ApSuppliersVerifyBank, ControlsApprove, ControlsGovernanceManage, ControlsGovernanceApprove,
+            CrmSalesQuotesApprove, ApPaymentsAuthorise, ApSuppliersVerifyBank, ControlsApprove, ControlsGovernanceManage, ControlsGovernanceApprove,
             ControlsExceptionsReview, ControlsReconciliationSignoff, ControlsBankRecCertify, ControlsPeriodCertify, ControlsEvidenceManage, IntegrationsManage
         };
 
