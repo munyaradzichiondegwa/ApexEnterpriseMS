@@ -1515,6 +1515,12 @@ public sealed class SupplyChainIntegrationTests
 
         await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
         {
+            ctx.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
             var supplier = await ctx.Suppliers.SingleAsync(x => x.Id == supplierId);
             supplier.WhtApplicable = true;
             supplier.WhtRate = 0.10m;
