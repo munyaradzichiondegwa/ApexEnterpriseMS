@@ -1,0 +1,388 @@
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace ApexERP.Application.Services
+{
+    public partial class ApService
+    {
+        public Task<List<ApSupplierCreditNote>> CreateSupplierCreditNotesFromReturnAsync(
+            Guid companyId, Guid supplierReturnId, DateTime creditNoteDate, CancellationToken ct = default)
+        {
+            if (creditNoteDate == default)
+                throw new InvalidOperationException("A supplier credit-note date is required.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                var supplierReturn = await _db.SupplierReturns.Include(x => x.Lines)
+                    .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == supplierReturnId, token)
+                    ?? throw new InvalidOperationException("Supplier return not found.");
+                await _db.AcquireTransactionLockAsync("purchase-order:" + companyId.ToString("N") + ":" +
+                    supplierReturn.PurchaseOrderId.ToString("N"), token);
+                await _db.AcquireTransactionLockAsync("supplier-credit-return:" + companyId.ToString("N") + ":" +
+                    supplierReturnId.ToString("N"), token);
+                await _db.Entry(supplierReturn).ReloadAsync(token);
+                if (supplierReturn.Status != "Posted")
+                    throw new InvalidOperationException("Only a posted supplier return can create an AP supplier credit note.");
+                if (creditNoteDate.Date < supplierReturn.ReturnDate.Date)
+                    throw new InvalidOperationException("A supplier credit note cannot be backdated before its supplier return.");
+
+                var returnedLines = supplierReturn.Lines.Where(x => x.ApInvoiceLineId.HasValue).ToList();
+                if (returnedLines.Count == 0)
+                    throw new InvalidOperationException("This supplier return contains no invoiced goods requiring an AP credit note.");
+                var sourceLineIds = returnedLines.Select(x => x.ApInvoiceLineId!.Value).Distinct().ToArray();
+                var sourceLines = await _db.ApInvoiceLines.Where(x => sourceLineIds.Contains(x.Id)).ToListAsync(token);
+                if (sourceLines.Count != sourceLineIds.Length)
+                    throw new InvalidOperationException("A supplier return references a missing AP invoice line.");
+                var invoiceIds = sourceLines.Select(x => x.ApInvoiceId).Distinct().ToArray();
+                var invoices = await _db.ApInvoices.Where(x => x.CompanyId == companyId && invoiceIds.Contains(x.Id)).ToListAsync(token);
+                if (invoices.Count != invoiceIds.Length)
+                    throw new InvalidOperationException("A returned AP invoice line must belong to an invoice in this company.");
+                var invoiceById = invoices.ToDictionary(x => x.Id);
+                var lineById = sourceLines.ToDictionary(x => x.Id);
+                var priorNotes = await _db.ApSupplierCreditNotes.Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && invoiceIds.Contains(x.ApInvoiceId) &&
+                        x.Status != ApSupplierCreditNoteStatus.Reversed).ToListAsync(token);
+                if (priorNotes.Any(x => x.SupplierReturnId == supplierReturnId))
+                    throw new InvalidOperationException("A supplier credit note already exists for this return.");
+                var taxComponents = await _db.InvoiceTaxComponents.Where(x => x.CompanyId == companyId &&
+                    x.InvoiceKind == "AP" && invoiceIds.Contains(x.InvoiceId)).ToListAsync(token);
+                var journalIds = invoices.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value).ToArray();
+                var journals = await _db.JournalEntries.Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && journalIds.Contains(x.Id)).ToListAsync(token);
+                var journalById = journals.ToDictionary(x => x.Id);
+                var poLines = await _db.PurchaseOrderLines.Where(x => x.PurchaseOrderId == supplierReturn.PurchaseOrderId).ToListAsync(token);
+                var poLineById = poLines.ToDictionary(x => x.Id);
+                var created = new List<ApSupplierCreditNote>();
+
+                foreach (var invoiceGroup in returnedLines.GroupBy(x => lineById[x.ApInvoiceLineId!.Value].ApInvoiceId))
+                {
+                    var invoice = invoiceById[invoiceGroup.Key];
+                    if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid) ||
+                        !invoice.JournalEntryId.HasValue || !journalById.TryGetValue(invoice.JournalEntryId.Value, out var sourceJournal) ||
+                        sourceJournal.Status != JournalStatus.Posted)
+                        throw new InvalidOperationException("A supplier credit requires an unreversed, posted source AP invoice.");
+                    if (creditNoteDate.Date < invoice.InvoiceDate.Date || invoice.Subtotal <= 0m)
+                        throw new InvalidOperationException("The credit-note date must follow the source invoice date and the source invoice subtotal must be positive.");
+                    var apControlLine = sourceJournal.Lines.SingleOrDefault(x =>
+                        x.Description == "AP: " + invoice.InvoiceNo && x.Credit > 0m)
+                        ?? throw new InvalidOperationException("The source AP control journal line cannot be identified.");
+                    var sourceWht = taxComponents.SingleOrDefault(x => x.InvoiceId == invoice.Id && x.TaxType == TaxType.WHT);
+                    if (invoice.WhtAmount > 0m && (sourceWht == null || sourceWht.Amount != invoice.WhtAmount))
+                        throw new InvalidOperationException("The source WHT tax component does not reconcile to the AP invoice.");
+
+                    var previousLines = priorNotes.Where(x => x.ApInvoiceId == invoice.Id)
+                        .SelectMany(x => x.Lines).ToList();
+                    var note = new ApSupplierCreditNote
+                    {
+                        CompanyId = companyId,
+                        CreditNoteNo = await GenerateNoAsync(companyId, "SCN", token),
+                        SupplierId = invoice.SupplierId,
+                        SupplierReturnId = supplierReturnId,
+                        ApInvoiceId = invoice.Id,
+                        CreditNoteDate = creditNoteDate,
+                        Currency = invoice.Currency,
+                        ExchangeRate = invoice.ExchangeRate,
+                        ApControlAccountId = apControlLine.GlAccountId,
+                        WhtPayableAccountId = sourceWht?.GlAccountId,
+                        Status = ApSupplierCreditNoteStatus.Draft
+                    };
+
+                    var calculated = new List<(SupplierReturnLine ReturnLine, ApInvoiceLine SourceLine,
+                        InvoiceTaxComponent? Vat, decimal Subtotal, decimal VatAmount, decimal Grni,
+                        decimal Variance, Guid? GrniAccount, Guid? VarianceAccount)>();
+                    foreach (var sourceLineGroup in invoiceGroup.GroupBy(x => x.ApInvoiceLineId!.Value))
+                    {
+                        var sourceLine = lineById[sourceLineGroup.Key];
+                        if (sourceLine.Quantity <= 0m)
+                            throw new InvalidOperationException("A source AP invoice line has no valid quantity.");
+                        var priorSourceLines = previousLines.Where(x => x.ApInvoiceLineId == sourceLine.Id).ToList();
+                        var priorQuantity = priorSourceLines.Sum(x => x.Quantity);
+                        var currentQuantity = sourceLineGroup.Sum(x => x.Quantity);
+                        if (priorQuantity + currentQuantity > sourceLine.Quantity + 0.000001m)
+                            throw new InvalidOperationException("Supplier credits exceed the exact source AP invoice-line quantity.");
+                        var currentSubtotal = decimal.Round(sourceLine.LineSubtotal *
+                            (priorQuantity + currentQuantity) / sourceLine.Quantity, 2, MidpointRounding.AwayFromZero)
+                            - priorSourceLines.Sum(x => x.Subtotal);
+                        if (currentSubtotal < 0m)
+                            throw new InvalidOperationException("The cumulative supplier credit subtotal is inconsistent.");
+                        var vat = taxComponents.SingleOrDefault(x => x.InvoiceId == invoice.Id &&
+                            x.InvoiceLineId == sourceLine.Id && x.TaxType == TaxType.VAT);
+                        if (sourceLine.LineVat > 0m && vat == null)
+                            throw new InvalidOperationException("A VAT-bearing invoice line has no source VAT component.");
+                        var currentVat = vat == null ? 0m :
+                            decimal.Round(vat.Amount * (priorQuantity + currentQuantity) / sourceLine.Quantity, 2, MidpointRounding.AwayFromZero)
+                            - priorSourceLines.Sum(x => x.VatAmount);
+                        if (currentVat < 0m)
+                            throw new InvalidOperationException("The cumulative source VAT reversal is inconsistent.");
+                        var remainingSubtotal = currentSubtotal;
+                        var remainingVat = currentVat;
+                        var returns = sourceLineGroup.ToList();
+                        for (var i = 0; i < returns.Count; i++)
+                        {
+                            var returned = returns[i];
+                            var last = i == returns.Count - 1;
+                            var lineSubtotal = last ? remainingSubtotal :
+                                decimal.Round(currentSubtotal * returned.Quantity / currentQuantity, 2, MidpointRounding.AwayFromZero);
+                            var lineVat = last ? remainingVat :
+                                decimal.Round(currentVat * returned.Quantity / currentQuantity, 2, MidpointRounding.AwayFromZero);
+                            remainingSubtotal -= lineSubtotal;
+                            remainingVat -= lineVat;
+                            decimal grni = 0m, variance = 0m;
+                            Guid? grniAccount = null, varianceAccount = null;
+                            if (invoice.PurchaseOrderId.HasValue)
+                            {
+                                if (!sourceLine.PurchaseOrderLineId.HasValue ||
+                                    !poLineById.TryGetValue(sourceLine.PurchaseOrderLineId.Value, out var poLine))
+                                    throw new InvalidOperationException("The PO-linked invoice line must retain its exact purchase-order line.");
+                                var grniSource = sourceJournal.Lines.SingleOrDefault(x =>
+                                    x.Description == "GRNI clearing for purchase-order line " + poLine.Id.ToString("N") && x.Debit > 0m)
+                                    ?? throw new InvalidOperationException("The source GRNI account cannot be identified.");
+                                grniAccount = grniSource.GlAccountId;
+                                grni = decimal.Round(returned.Quantity * poLine.UnitCost, 6, MidpointRounding.AwayFromZero);
+                                variance = decimal.Round(lineSubtotal - grni, 6, MidpointRounding.AwayFromZero);
+                                var varianceSource = sourceJournal.Lines.FirstOrDefault(x =>
+                                    x.Description == "Purchase price variance for purchase-order line " + poLine.Id.ToString("N"));
+                                if (Math.Abs(variance) > 0.000001m)
+                                    varianceAccount = varianceSource?.GlAccountId ??
+                                        await ResolveInventoryAccountAsync(companyId, "inventory.accounting.purchasePriceVarianceAccountId",
+                                            GlAccountType.Expense, "purchase price variance expense", token);
+                            }
+                            calculated.Add((returned, sourceLine, vat, lineSubtotal, lineVat, grni, variance, grniAccount, varianceAccount));
+                        }
+                    }
+
+                    var priorWht = previousLines.Sum(x => x.WhtAmount);
+                    var priorSubtotal = previousLines.Sum(x => x.Subtotal);
+                    var currentSubtotalTotal = calculated.Sum(x => x.Subtotal);
+                    var cumulativeWht = sourceWht == null ? 0m : Math.Min(sourceWht.Amount,
+                        decimal.Round(sourceWht.Amount * (priorSubtotal + currentSubtotalTotal) / invoice.Subtotal,
+                            2, MidpointRounding.AwayFromZero));
+                    var currentWht = cumulativeWht - priorWht;
+                    if (currentWht < 0m)
+                        throw new InvalidOperationException("The cumulative WHT reversal is inconsistent with earlier supplier credits.");
+                    var remainingWht = currentWht;
+                    for (var i = 0; i < calculated.Count; i++)
+                    {
+                        var item = calculated[i];
+                        var last = i == calculated.Count - 1;
+                        var lineWht = last ? remainingWht :
+                            currentSubtotalTotal == 0m ? 0m :
+                            decimal.Round(currentWht * item.Subtotal / currentSubtotalTotal, 2, MidpointRounding.AwayFromZero);
+                        remainingWht -= lineWht;
+                        note.Lines.Add(new ApSupplierCreditNoteLine
+                        {
+                            CompanyId = companyId,
+                            SupplierReturnLineId = item.ReturnLine.Id,
+                            ApInvoiceLineId = item.SourceLine.Id,
+                            SourceVatTaxComponentId = item.Vat?.Id,
+                            Quantity = item.ReturnLine.Quantity,
+                            Subtotal = item.Subtotal,
+                            VatAmount = item.VatAmount,
+                            WhtAmount = lineWht,
+                            GrniAmount = item.Grni,
+                            PriceVarianceAmount = item.Variance,
+                            ExpenseOrAssetAccountId = item.SourceLine.GlAccountId,
+                            GrniAccountId = item.GrniAccount,
+                            PriceVarianceAccountId = item.VarianceAccount,
+                            VatInputAccountId = item.Vat?.GlAccountId,
+                            TaxCodeId = item.SourceLine.TaxCodeId
+                        });
+                    }
+
+                    note.Subtotal = note.Lines.Sum(x => x.Subtotal);
+                    note.VatAmount = note.Lines.Sum(x => x.VatAmount);
+                    note.WhtAmount = note.Lines.Sum(x => x.WhtAmount);
+                    note.Total = note.Subtotal + note.VatAmount;
+                    note.SupplierCreditAmount = note.Total - note.WhtAmount;
+                    note.CreditBalance = note.SupplierCreditAmount;
+                    if (note.SupplierCreditAmount <= 0m)
+                        throw new InvalidOperationException("The returned invoice lines do not produce a positive supplier credit.");
+                    _db.ApSupplierCreditNotes.Add(note);
+                    created.Add(note);
+                }
+                await _db.SaveChangesAsync(token);
+                return created;
+            }, ct);
+        }
+
+        public Task<ApSupplierCreditNote> PostSupplierCreditNoteAsync(
+            Guid companyId, Guid creditNoteId, Guid postedBy, CancellationToken ct = default)
+        {
+            if (postedBy == Guid.Empty)
+                throw new InvalidOperationException("An authenticated posting user is required.");
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" + creditNoteId.ToString("N"), token);
+                var note = await _db.ApSupplierCreditNotes.Include(x => x.Lines)
+                    .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == creditNoteId, token)
+                    ?? throw new InvalidOperationException("Supplier credit note not found.");
+                var supplierReturn = await _db.SupplierReturns.Include(x => x.Lines)
+                    .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == note.SupplierReturnId, token)
+                    ?? throw new InvalidOperationException("The source supplier return no longer exists.");
+                await _db.AcquireTransactionLockAsync("purchase-order:" + companyId.ToString("N") + ":" +
+                    supplierReturn.PurchaseOrderId.ToString("N"), token);
+                if (note.Status != ApSupplierCreditNoteStatus.Draft || note.JournalEntryId.HasValue)
+                    throw new InvalidOperationException("Only a draft supplier credit note can be posted.");
+                if (supplierReturn.Status != "Posted" || note.Lines.Count == 0 ||
+                    note.Lines.Any(x => supplierReturn.Lines.All(r => r.Id != x.SupplierReturnLineId ||
+                        r.ApInvoiceLineId != x.ApInvoiceLineId || r.Quantity < x.Quantity)))
+                    throw new InvalidOperationException("The credit-note lines no longer agree with the posted supplier return.");
+                var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == note.ApInvoiceId, token)
+                    ?? throw new InvalidOperationException("The source AP invoice no longer exists.");
+                if (invoice.SupplierId != note.SupplierId || invoice.Status is not
+                    (InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid) || !invoice.JournalEntryId.HasValue)
+                    throw new InvalidOperationException("The source AP invoice is no longer valid for supplier credit.");
+                var sourceJournal = await _db.JournalEntries.Include(x => x.Lines).SingleOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value && x.Status == JournalStatus.Posted, token)
+                    ?? throw new InvalidOperationException("The original AP invoice journal is no longer posted.");
+
+                var glLines = new List<GlLineRequest>
+                {
+                    new(note.ApControlAccountId, note.SupplierCreditAmount, 0m, note.Currency, note.ExchangeRate,
+                        null, "Supplier credit " + note.CreditNoteNo)
+                };
+                if (note.WhtAmount > 0m)
+                {
+                    if (!note.WhtPayableAccountId.HasValue)
+                        throw new InvalidOperationException("The source WHT payable account is required.");
+                    glLines.Add(new GlLineRequest(note.WhtPayableAccountId.Value, note.WhtAmount, 0m,
+                        note.Currency, note.ExchangeRate, null, "WHT reversal for " + note.CreditNoteNo));
+                }
+                foreach (var group in note.Lines.Where(x => x.GrniAccountId.HasValue).GroupBy(x => x.GrniAccountId!.Value))
+                    glLines.Add(new GlLineRequest(group.Key, 0m, group.Sum(x => x.GrniAmount),
+                        note.Currency, note.ExchangeRate, null, "GRNI reversal for supplier return"));
+                foreach (var group in note.Lines.Where(x => !x.GrniAccountId.HasValue).GroupBy(x => x.ExpenseOrAssetAccountId))
+                    glLines.Add(new GlLineRequest(group.Key, 0m, group.Sum(x => x.Subtotal),
+                        note.Currency, note.ExchangeRate, null, "Expense/asset reversal for supplier return"));
+                foreach (var group in note.Lines.Where(x => x.PriceVarianceAmount > 0m && x.PriceVarianceAccountId.HasValue)
+                    .GroupBy(x => x.PriceVarianceAccountId!.Value))
+                    glLines.Add(new GlLineRequest(group.Key, 0m, group.Sum(x => x.PriceVarianceAmount),
+                        note.Currency, note.ExchangeRate, null, "Purchase price variance reversal"));
+                foreach (var group in note.Lines.Where(x => x.PriceVarianceAmount < 0m && x.PriceVarianceAccountId.HasValue)
+                    .GroupBy(x => x.PriceVarianceAccountId!.Value))
+                    glLines.Add(new GlLineRequest(group.Key, group.Sum(x => -x.PriceVarianceAmount), 0m,
+                        note.Currency, note.ExchangeRate, null, "Purchase price variance reversal"));
+                foreach (var group in note.Lines.Where(x => x.VatAmount > 0m && x.VatInputAccountId.HasValue)
+                    .GroupBy(x => new { Account = x.VatInputAccountId!.Value, x.TaxCodeId }))
+                    glLines.Add(new GlLineRequest(group.Key.Account, 0m, group.Sum(x => x.VatAmount),
+                        note.Currency, note.ExchangeRate, null, "VAT input reversal", TaxCodeId: group.Key.TaxCodeId));
+                if (note.Lines.Any(x => x.VatAmount > 0m && !x.VatInputAccountId.HasValue))
+                    throw new InvalidOperationException("Every VAT reversal requires its exact source VAT input account.");
+
+                var journal = await _gl.PostAsync(companyId, note.CreditNoteDate, JournalSource.AP,
+                    "AP supplier credit note " + note.CreditNoteNo, note.CreditNoteNo, glLines, token, postedBy);
+                note.JournalEntryId = journal.Id;
+                note.Status = ApSupplierCreditNoteStatus.Posted;
+                await _db.SaveChangesAsync(token);
+                return note;
+            }, ct);
+        }
+
+        public Task<ApSupplierCreditApplication> ApplySupplierCreditAsync(
+            Guid companyId, Guid creditNoteId, Guid targetInvoiceId, decimal amount, DateTime applicationDate,
+            Guid appliedBy, CancellationToken ct = default)
+        {
+            if (amount <= 0m || applicationDate == default || appliedBy == Guid.Empty)
+                throw new InvalidOperationException("A positive amount, application date and authenticated actor are required.");
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" + creditNoteId.ToString("N"), token);
+                await _db.TryAcquireTransactionLockAsync("ap-settlement:" + companyId.ToString("N") + ":" + targetInvoiceId.ToString("N"), token);
+                var note = await _db.ApSupplierCreditNotes.FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == creditNoteId, token)
+                    ?? throw new InvalidOperationException("Supplier credit note not found.");
+                var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == targetInvoiceId, token)
+                    ?? throw new InvalidOperationException("Target AP invoice not found.");
+                if (note.Status != ApSupplierCreditNoteStatus.Posted || !note.JournalEntryId.HasValue || note.CreditBalance < amount)
+                    throw new InvalidOperationException("The supplier credit must be posted and have sufficient unapplied balance.");
+                if (invoice.SupplierId != note.SupplierId || !string.Equals(invoice.Currency, note.Currency, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Supplier credit can only be applied to an invoice for the same supplier and currency.");
+                if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial) ||
+                    invoice.MatchStatus == "Discrepancy" || invoice.Outstanding < amount)
+                    throw new InvalidOperationException("The target invoice must be payable, have no unresolved match discrepancy and have sufficient outstanding balance.");
+                if (applicationDate.Date < note.CreditNoteDate.Date || applicationDate.Date < invoice.InvoiceDate.Date)
+                    throw new InvalidOperationException("A credit application cannot precede its source credit note or target invoice.");
+                note.CreditBalance -= amount;
+                invoice.Outstanding -= amount;
+                invoice.Status = invoice.Outstanding == 0m ? InvoiceStatus.Paid : InvoiceStatus.Partial;
+                var application = new ApSupplierCreditApplication
+                {
+                    CompanyId = companyId, ApSupplierCreditNoteId = note.Id, ApInvoiceId = invoice.Id,
+                    AppliedAmount = amount, ApplicationDate = applicationDate
+                };
+                _db.ApSupplierCreditApplications.Add(application);
+                await _db.SaveChangesAsync(token);
+                return application;
+            }, ct);
+        }
+
+        public Task<ApSupplierCreditApplication> ReverseSupplierCreditApplicationAsync(
+            Guid companyId, Guid applicationId, DateTime reversalDate, Guid reversedBy, string reason,
+            CancellationToken ct = default)
+        {
+            if (reversalDate == default || reversedBy == Guid.Empty || string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 1000)
+                throw new InvalidOperationException("A reversal date, authenticated actor and reason are required.");
+            return _db.InTransactionAsync(async token =>
+            {
+                var application = await _db.ApSupplierCreditApplications.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == applicationId, token)
+                    ?? throw new InvalidOperationException("Supplier credit application not found.");
+                await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" +
+                    application.ApSupplierCreditNoteId.ToString("N"), token);
+                await _db.TryAcquireTransactionLockAsync("ap-settlement:" + companyId.ToString("N") + ":" +
+                    application.ApInvoiceId.ToString("N"), token);
+                if (application.ReversedAtUtc.HasValue || reversalDate.Date < application.ApplicationDate.Date)
+                    throw new InvalidOperationException("The application is already reversed or the reversal date precedes its application.");
+                var note = await _db.ApSupplierCreditNotes.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == application.ApSupplierCreditNoteId, token)
+                    ?? throw new InvalidOperationException("The source supplier credit note no longer exists.");
+                var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == application.ApInvoiceId, token)
+                    ?? throw new InvalidOperationException("The target AP invoice no longer exists.");
+                if (note.Status != ApSupplierCreditNoteStatus.Posted)
+                    throw new InvalidOperationException("Reverse the application before reversing its supplier credit note.");
+                note.CreditBalance += application.AppliedAmount;
+                invoice.Outstanding += application.AppliedAmount;
+                if (note.CreditBalance > note.SupplierCreditAmount + 0.000001m ||
+                    invoice.Outstanding > invoice.Total - invoice.WhtAmount + 0.000001m)
+                    throw new InvalidOperationException("The application reversal would over-restore an AP balance.");
+                invoice.Status = invoice.Outstanding == 0m ? InvoiceStatus.Paid :
+                    invoice.Outstanding >= invoice.Total - invoice.WhtAmount ? InvoiceStatus.Posted : InvoiceStatus.Partial;
+                application.ReversedAtUtc = reversalDate;
+                application.ReversedBy = reversedBy;
+                application.ReversalReason = reason.Trim();
+                await _db.SaveChangesAsync(token);
+                return application;
+            }, ct);
+        }
+
+        public Task<ApSupplierCreditNote> ReverseSupplierCreditNoteAsync(
+            Guid companyId, Guid creditNoteId, DateTime reversalDate, Guid reversedBy, string reason,
+            CancellationToken ct = default)
+        {
+            if (reversalDate == default || reversedBy == Guid.Empty || string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 1000)
+                throw new InvalidOperationException("A reversal date, authenticated actor and reason are required.");
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" + creditNoteId.ToString("N"), token);
+                var note = await _db.ApSupplierCreditNotes.FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == creditNoteId, token)
+                    ?? throw new InvalidOperationException("Supplier credit note not found.");
+                if (note.Status != ApSupplierCreditNoteStatus.Posted || !note.JournalEntryId.HasValue)
+                    throw new InvalidOperationException("Only a posted supplier credit note can be reversed.");
+                if (note.CreditBalance != note.SupplierCreditAmount)
+                    throw new InvalidOperationException("All credit applications must be reversed before the credit note.");
+                var reversal = await _gl.ReverseAsync(companyId, note.JournalEntryId.Value, reversalDate,
+                    "AP supplier credit note " + note.CreditNoteNo + " reversal: " + reason.Trim(), token, reversedBy);
+                note.ReversalJournalEntryId = reversal.Id;
+                note.ReversedAtUtc = DateTime.UtcNow;
+                note.ReversedBy = reversedBy;
+                note.ReversalReason = reason.Trim();
+                note.Status = ApSupplierCreditNoteStatus.Reversed;
+                note.CreditBalance = 0m;
+                await _db.SaveChangesAsync(token);
+                return note;
+            }, ct);
+        }
+    }
+}
