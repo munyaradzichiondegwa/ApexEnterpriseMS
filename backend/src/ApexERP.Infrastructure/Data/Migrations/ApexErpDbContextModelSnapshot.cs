@@ -7874,6 +7874,34 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.ToTable("Roles");
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.SalesQuote", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid>("CustomerId").HasColumnType("uuid");
+                    b.Property<DateTime>("QuoteDate").HasColumnType("timestamp with time zone");
+                    b.Property<string>("QuoteNo").IsRequired().HasMaxLength(40).HasColumnType("character varying(40)");
+                    b.Property<string>("Status").IsRequired().HasMaxLength(24).HasColumnType("character varying(24)");
+                    b.Property<DateTime>("ValidUntil").HasColumnType("timestamp with time zone");
+                    b.Property<int>("CurrentVersion").HasColumnType("integer");
+                    b.Property<string>("VersionsJson").IsRequired().HasColumnType("jsonb");
+                    b.Property<Guid?>("ConvertedSalesOrderId").HasColumnType("uuid");
+                    b.Property<DateTime?>("SubmittedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("ApprovedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("ApprovedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("DecisionReason").HasColumnType("text");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "QuoteNo").IsUnique();
+                    b.HasIndex("CompanyId", "CustomerId", "Status");
+                    b.HasIndex("ConvertedSalesOrderId");
+                    b.HasIndex("CustomerId");
+                    b.ToTable("SalesQuotes");
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.SalesOrder", b =>
                 {
                     b.Property<Guid>("Id")
