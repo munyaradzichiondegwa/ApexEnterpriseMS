@@ -1549,8 +1549,9 @@ public sealed class SupplyChainIntegrationTests
                 {
                     Id = whtMappingId, CompanyId = companyId, TaxType = TaxType.WHT,
                     Purpose = "AP-WHT-PAYABLE", TaxCodeId = null, GlAccountId = whtPayableId,
-                    VersionNumber = 1, EffectiveFrom = new DateTime(2026, 1, 1),
-                    Status = TaxConfigurationStatus.Approved
+                    VersionNumber = 1, EffectiveFrom = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                    Status = TaxConfigurationStatus.Approved, SubmittedBy = Guid.NewGuid(),
+                    SubmittedAt = invoiceDate.AddDays(-1), ApprovedBy = Guid.NewGuid(), ApprovedAt = invoiceDate.AddDays(-1)
                 });
             await ctx.SaveChangesAsync();
 
