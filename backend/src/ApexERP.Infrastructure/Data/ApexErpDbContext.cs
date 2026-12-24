@@ -78,6 +78,9 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<ArReceiptAllocation> ArReceiptAllocations => Set<ArReceiptAllocation>();
         public DbSet<Supplier> Suppliers => Set<Supplier>();
         public DbSet<ApInvoice> ApInvoices => Set<ApInvoice>();
+        public DbSet<ApSupplierCreditNote> ApSupplierCreditNotes => Set<ApSupplierCreditNote>();
+        public DbSet<ApSupplierCreditNoteLine> ApSupplierCreditNoteLines => Set<ApSupplierCreditNoteLine>();
+        public DbSet<ApSupplierCreditApplication> ApSupplierCreditApplications => Set<ApSupplierCreditApplication>();
         public DbSet<ApInvoiceLine> ApInvoiceLines => Set<ApInvoiceLine>();
         public DbSet<ApPayment> ApPayments => Set<ApPayment>();
         public DbSet<ZimbabweDswtWithholdingRecord> ZimbabweDswtWithholdingRecords => Set<ZimbabweDswtWithholdingRecord>();
@@ -294,6 +297,47 @@ namespace ApexERP.Infrastructure.Data
                 .IsUnique().HasFilter("\"DisposalJournalEntryId\" IS NOT NULL");
             modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.BatchId, x.ComponentAssetId }).IsUnique();
             modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.ParentAssetId, x.Status });
+
+            modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.CreditNoteNo }).IsUnique();
+            modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.SupplierReturnId, x.ApInvoiceId }).IsUnique();
+            modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.SupplierId, x.Status, x.CreditNoteDate });
+            modelBuilder.Entity<ApSupplierCreditNote>().Property(x => x.Currency).HasMaxLength(3);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<Supplier>().WithMany()
+                .HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<SupplierReturn>().WithMany()
+                .HasForeignKey(x => x.SupplierReturnId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<ApInvoice>().WithMany()
+                .HasForeignKey(x => x.ApInvoiceId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<GlAccount>().WithMany()
+                .HasForeignKey(x => x.ApControlAccountId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_ApSupplierCreditNotes_Amounts",
+                    "\"Subtotal\" >= 0 AND \"VatAmount\" >= 0 AND \"WhtAmount\" >= 0 AND \"Total\" = \"Subtotal\" + \"VatAmount\" AND \"SupplierCreditAmount\" = \"Total\" - \"WhtAmount\" AND \"CreditBalance\" >= 0 AND \"CreditBalance\" <= \"SupplierCreditAmount\"");
+                t.HasCheckConstraint("CK_ApSupplierCreditNotes_Wht", "\"WhtAmount\" <= \"Total\"");
+            });
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasIndex(x => new { x.CompanyId, x.SupplierReturnLineId }).IsUnique();
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasIndex(x => new { x.CompanyId, x.ApSupplierCreditNoteId, x.ApInvoiceLineId });
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<ApSupplierCreditNote>().WithMany(x => x.Lines)
+                .HasForeignKey(x => x.ApSupplierCreditNoteId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<SupplierReturnLine>().WithMany()
+                .HasForeignKey(x => x.SupplierReturnLineId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<ApInvoiceLine>().WithMany()
+                .HasForeignKey(x => x.ApInvoiceLineId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<InvoiceTaxComponent>().WithMany()
+                .HasForeignKey(x => x.SourceVatTaxComponentId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_ApSupplierCreditNoteLines_Amounts",
+                    "\"Quantity\" > 0 AND \"Subtotal\" >= 0 AND \"VatAmount\" >= 0 AND \"WhtAmount\" >= 0 AND \"GrniAmount\" >= 0");
+            });
+            modelBuilder.Entity<ApSupplierCreditApplication>().HasIndex(x => new { x.CompanyId, x.ApSupplierCreditNoteId, x.ApInvoiceId, x.ApplicationDate });
+            modelBuilder.Entity<ApSupplierCreditApplication>().HasOne<ApSupplierCreditNote>().WithMany()
+                .HasForeignKey(x => x.ApSupplierCreditNoteId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditApplication>().HasOne<ApInvoice>().WithMany()
+                .HasForeignKey(x => x.ApInvoiceId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditApplication>().ToTable(t =>
+                t.HasCheckConstraint("CK_ApSupplierCreditApplications_Amount", "\"AppliedAmount\" > 0"));
             modelBuilder.Entity<SupplierReturn>().HasIndex(x => new { x.CompanyId, x.ReturnNumber }).IsUnique();
             modelBuilder.Entity<SupplierReturnLine>().HasIndex(x => new { x.CompanyId, x.SupplierReturnId, x.GoodsReceiptLineId }).IsUnique();
             modelBuilder.Entity<SupplierReturnLine>().HasIndex(x => new { x.CompanyId, x.ApInvoiceLineId });
