@@ -255,9 +255,63 @@ namespace ApexERP.Application.Services
                         x.Id == note.SourceWhtTaxComponentId.Value && x.InvoiceKind == "AP" &&
                         x.InvoiceId == invoice.Id && x.TaxType == TaxType.WHT, token)
                     : null;
+                if (note.Currency != invoice.Currency || note.ExchangeRate != invoice.ExchangeRate ||
+                    note.FundCentreId != invoice.FundCentreId || note.GrantId != invoice.GrantId ||
+                    note.ProjectId != invoice.ProjectId ||
+                    note.Subtotal != note.Lines.Sum(x => x.Subtotal) ||
+                    note.VatAmount != note.Lines.Sum(x => x.VatAmount) ||
+                    note.WhtAmount != note.Lines.Sum(x => x.WhtAmount) ||
+                    note.Total != note.Subtotal + note.VatAmount ||
+                    note.SupplierCreditAmount != note.Total - note.WhtAmount ||
+                    note.CreditBalance != note.SupplierCreditAmount)
+                    throw new InvalidOperationException("Supplier credit header totals, dimensions or currency no longer reconcile to its source lines and invoice.");
                 if (note.WhtAmount > 0m && (sourceWht == null || sourceWht.GlAccountId != note.WhtPayableAccountId ||
                     sourceWht.Amount != invoice.WhtAmount))
                     throw new InvalidOperationException("The source WHT component no longer agrees with the credit note.");
+
+                var sourceLineIds = note.Lines.Select(x => x.ApInvoiceLineId).Distinct().ToArray();
+                var sourceLines = await _db.ApInvoiceLines.Where(x => x.CompanyId == companyId &&
+                    sourceLineIds.Contains(x.Id) && x.ApInvoiceId == invoice.Id).ToListAsync(token);
+                if (sourceLines.Count != sourceLineIds.Length)
+                    throw new InvalidOperationException("A supplier credit line no longer resolves to its exact source AP invoice line.");
+                var sourceLineById = sourceLines.ToDictionary(x => x.Id);
+                var vatComponentIds = note.Lines.Where(x => x.SourceVatTaxComponentId.HasValue)
+                    .Select(x => x.SourceVatTaxComponentId!.Value).Distinct().ToArray();
+                var sourceVatComponents = vatComponentIds.Length == 0
+                    ? new List<InvoiceTaxComponent>()
+                    : await _db.InvoiceTaxComponents.Where(x => x.CompanyId == companyId &&
+                        x.InvoiceKind == "AP" && x.InvoiceId == invoice.Id && x.TaxType == TaxType.VAT &&
+                        vatComponentIds.Contains(x.Id)).ToListAsync(token);
+                var sourcePoLines = await _db.PurchaseOrderLines.Where(x =>
+                    x.PurchaseOrderId == supplierReturn.PurchaseOrderId).ToListAsync(token);
+                var sourcePoLineById = sourcePoLines.ToDictionary(x => x.Id);
+                foreach (var creditLine in note.Lines)
+                {
+                    var sourceLine = sourceLineById[creditLine.ApInvoiceLineId];
+                    if (sourceLine.GlAccountId != creditLine.ExpenseOrAssetAccountId ||
+                        sourceLine.CostCentreId != creditLine.CostCentreId ||
+                        sourceLine.TaxCodeId != creditLine.TaxCodeId)
+                        throw new InvalidOperationException("A supplier credit line has changed its source GL, cost-centre or tax-code attribution.");
+                    if (creditLine.VatAmount > 0m)
+                    {
+                        var vat = sourceVatComponents.SingleOrDefault(x => x.Id == creditLine.SourceVatTaxComponentId);
+                        if (vat == null || vat.InvoiceLineId != sourceLine.Id ||
+                            vat.GlAccountId != creditLine.VatInputAccountId || vat.TaxCodeId != creditLine.TaxCodeId ||
+                            vat.Amount < creditLine.VatAmount)
+                            throw new InvalidOperationException("A supplier credit VAT reversal no longer matches its exact source invoice-line tax component.");
+                    }
+                    if (!sourceLine.PurchaseOrderLineId.HasValue ||
+                        !sourcePoLineById.TryGetValue(sourceLine.PurchaseOrderLineId.Value, out var poLine))
+                        throw new InvalidOperationException("A supplier credit line no longer has its exact source purchase-order line.");
+                    var grniSource = sourceJournal.Lines.FirstOrDefault(x =>
+                        x.Narrative == "GRNI clearing for purchase-order line " + poLine.Id.ToString("N") && x.Debit > 0m);
+                    var expectedGrni = decimal.Round(creditLine.Quantity * poLine.UnitCost, 6, MidpointRounding.AwayFromZero);
+                    var expectedVariance = decimal.Round(creditLine.Subtotal - expectedGrni, 6, MidpointRounding.AwayFromZero);
+                    if (grniSource == null || creditLine.GrniAccountId != grniSource.GlAccountId ||
+                        creditLine.GrniAmount != expectedGrni || creditLine.PriceVarianceAmount != expectedVariance ||
+                        (Math.Abs(expectedVariance) > 0.000001m && !creditLine.PriceVarianceAccountId.HasValue))
+                        throw new InvalidOperationException("A supplier credit GRNI or purchase-price-variance attribution no longer reconciles to its source PO line.");
+                }
 
                 var glLines = new List<GlLineRequest>
                 {
