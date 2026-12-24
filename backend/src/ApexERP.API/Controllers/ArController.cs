@@ -226,6 +226,7 @@ namespace ApexERP.API.Controllers
                 return Ok(new { creditNote = note, lines });
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+            catch (DbUpdateException) { return Conflict(new { error = "Credit note posting conflicted with a source or invoice settlement change. Refresh and retry." }); }
         }
 
         [HttpGet("ageing")]
