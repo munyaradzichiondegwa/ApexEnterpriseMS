@@ -1428,7 +1428,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.HasIndex("GrantId");
                     b.HasIndex("ProjectId");
                     b.HasIndex("CompanyId", "CreditNoteNo").IsUnique();
-                    b.HasIndex("CompanyId", "SupplierReturnId", "ApInvoiceId").IsUnique();
+                    b.HasIndex("CompanyId", "SupplierReturnId", "ApInvoiceId");
                     b.HasIndex("CompanyId", "SupplierId", "Status", "CreditNoteDate");
                     b.ToTable("ApSupplierCreditNotes", t =>
                     {
@@ -1467,7 +1467,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.HasIndex("SourceVatTaxComponentId");
                     b.HasIndex("SupplierReturnLineId");
                     b.HasIndex("CostCentreId");
-                    b.HasIndex("CompanyId", "SupplierReturnLineId").IsUnique();
+                    b.HasIndex("CompanyId", "SupplierReturnLineId");
                     b.HasIndex("CompanyId", "ApSupplierCreditNoteId", "ApInvoiceLineId");
                     b.ToTable("ApSupplierCreditNoteLines", t =>
                         t.HasCheckConstraint("CK_ApSupplierCreditNoteLines_Amounts", "\"Quantity\" > 0 AND \"Subtotal\" >= 0 AND \"VatAmount\" >= 0 AND \"WhtAmount\" >= 0 AND \"GrniAmount\" >= 0"));
