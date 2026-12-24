@@ -213,12 +213,14 @@ export default function InventoryPage() {
         <div><div className="font-mono text-xs">{x.sku}</div><div className="font-medium">{x.itemName}</div><div className="text-xs text-slate-500">{x.warehouseCode || "Unassigned"} · {x.lotNumber}{x.serialNumber ? " / " + x.serialNumber : ""}</div></div>
         <div className="text-sm"><div>Quantity: {fmt(x.quantityOnHand)}</div><div>Expiry: {x.expiryDate ? new Date(x.expiryDate).toLocaleDateString() : "Not recorded"}</div></div>
         <div className="text-sm"><div className="font-medium">Hold reason</div><div>{x.quarantineReason}</div><div className="text-xs text-slate-500">{x.quarantinedAt ? new Date(x.quarantinedAt).toLocaleString() : ""}</div></div>
-        <div><label className="label">Release reason</label><input className="input" value={releaseReason} onChange={e=>setReleaseReason(e.target.value)}/><label className="label mt-2">Inspection / disposition evidence</label><input className="input" value={releaseNotes} onChange={e=>setReleaseNotes(e.target.value)} placeholder="Evidence reference and inspection outcome"/></div>
-        <button className="btn-primary" disabled={busy || releaseReason.trim().length < 5 || !releaseNotes.trim()} onClick={()=>void releaseLot(x.id)}>Release (independent review)</button>
+        {x.quantityOnHand > 0 ? <>
+          <div><label className="label">Release reason</label><input className="input" value={releaseReason} onChange={e=>setReleaseReason(e.target.value)}/><label className="label mt-2">Inspection / disposition evidence</label><input className="input" value={releaseNotes} onChange={e=>setReleaseNotes(e.target.value)} placeholder="Evidence reference and inspection outcome"/></div>
+          <button className="btn-primary" disabled={busy || releaseReason.trim().length < 5 || !releaseNotes.trim()} onClick={()=>void releaseLot(x.id)}>Release (independent review)</button>
+        </> : <div className="text-sm text-slate-500">No stock remains. The quarantine hold is retained for audit history; no release action is available.</div>}
          <button className="btn-secondary text-xs" disabled={busy} onClick={()=>void loadQuarantineHistory(x.id)}>View history</button>
          {historyBalanceId === x.id && <div className="lg:col-span-5 border-t pt-2"><div className="font-medium text-sm mb-1">Append-only quarantine decisions</div>{quarantineHistory.map(event=><div key={event.id} className="text-xs py-1 border-b"><span className="font-semibold">{event.action}</span> · {new Date(event.occurredAt).toLocaleString()} · {event.reason}{event.notes ? " · " + event.notes : ""} · actor {event.actorId}</div>)}</div>}
       </div>)}
-      {!quarantinedBalances.length && <p className="text-sm text-slate-500 py-4">No positive balances are currently quarantined.</p>}
+      {!quarantinedBalances.length && <p className="text-sm text-slate-500 py-4">No quarantine holds or retained zero-balance records are available.</p>}
       </div>
     </section>}
 
