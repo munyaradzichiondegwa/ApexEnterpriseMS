@@ -379,13 +379,24 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Supplier credit note not found.");
                 var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == targetInvoiceId, token)
                     ?? throw new InvalidOperationException("Target AP invoice not found.");
-                if (note.Status != ApSupplierCreditNoteStatus.Posted || !note.JournalEntryId.HasValue || note.CreditBalance < amount)
-                    throw new InvalidOperationException("The supplier credit must be posted and have sufficient unapplied balance.");
+                var noteJournalPosted = note.JournalEntryId.HasValue && await _db.JournalEntries.AnyAsync(x =>
+                    x.CompanyId == companyId && x.Id == note.JournalEntryId.Value && x.Status == JournalStatus.Posted, token);
+                var activeNoteApplications = await _db.ApSupplierCreditApplications.Where(x =>
+                    x.CompanyId == companyId && x.ApSupplierCreditNoteId == note.Id && !x.ReversedAtUtc.HasValue)
+                    .SumAsync(x => (decimal?)x.AppliedAmount, token) ?? 0m;
+                if (note.Status != ApSupplierCreditNoteStatus.Posted || !noteJournalPosted ||
+                    Math.Abs(note.CreditBalance - (note.SupplierCreditAmount - activeNoteApplications)) > 0.01m ||
+                    note.CreditBalance < amount)
+                    throw new InvalidOperationException("The supplier credit must have a posted journal and reconciled unapplied balance.");
                 if (invoice.SupplierId != note.SupplierId || !string.Equals(invoice.Currency, note.Currency, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Supplier credit can only be applied to an invoice for the same supplier and currency.");
-                if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial) ||
-                    invoice.MatchStatus == "Discrepancy" || invoice.Outstanding < amount)
-                    throw new InvalidOperationException("The target invoice must be payable, have no unresolved match discrepancy and have sufficient outstanding balance.");
+                var targetJournalPosted = invoice.JournalEntryId.HasValue && await _db.JournalEntries.AnyAsync(x =>
+                    x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value && x.Status == JournalStatus.Posted, token);
+                var supplierPayable = invoice.Total - invoice.WhtAmount;
+                if (!targetJournalPosted || invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial) ||
+                    invoice.MatchStatus == "Discrepancy" || invoice.Outstanding <= 0m ||
+                    invoice.Outstanding > supplierPayable || invoice.Outstanding < amount)
+                    throw new InvalidOperationException("The target invoice must have a posted journal, no unresolved match discrepancy and a reconciled sufficient supplier balance.");
                 if (applicationDate.Date < note.CreditNoteDate.Date || applicationDate.Date < invoice.InvoiceDate.Date)
                     throw new InvalidOperationException("A credit application cannot precede its source credit note or target invoice.");
                 note.CreditBalance -= amount;
@@ -427,8 +438,15 @@ namespace ApexERP.Application.Services
                 var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == application.ApInvoiceId, token)
                     ?? throw new InvalidOperationException("The target AP invoice no longer exists.");
-                if (note.Status != ApSupplierCreditNoteStatus.Posted)
-                    throw new InvalidOperationException("Reverse the application before reversing its supplier credit note.");
+                var noteJournalPosted = note.JournalEntryId.HasValue && await _db.JournalEntries.AnyAsync(x =>
+                    x.CompanyId == companyId && x.Id == note.JournalEntryId.Value && x.Status == JournalStatus.Posted, token);
+                if (note.Status != ApSupplierCreditNoteStatus.Posted || !noteJournalPosted)
+                    throw new InvalidOperationException("A supplier credit application can only be reversed while its source credit note journal remains posted.");
+                var activeAppliedBeforeReversal = await _db.ApSupplierCreditApplications.Where(x =>
+                    x.CompanyId == companyId && x.ApSupplierCreditNoteId == note.Id && !x.ReversedAtUtc.HasValue)
+                    .SumAsync(x => (decimal?)x.AppliedAmount, token) ?? 0m;
+                if (Math.Abs(note.CreditBalance - (note.SupplierCreditAmount - activeAppliedBeforeReversal)) > 0.01m)
+                    throw new InvalidOperationException("The supplier credit balance does not reconcile to active applications.");
                 note.CreditBalance += application.AppliedAmount;
                 invoice.Outstanding += application.AppliedAmount;
                 if (note.CreditBalance > note.SupplierCreditAmount + 0.000001m ||
@@ -458,8 +476,15 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Supplier credit note not found.");
                 if (note.Status != ApSupplierCreditNoteStatus.Posted || !note.JournalEntryId.HasValue)
                     throw new InvalidOperationException("Only a posted supplier credit note can be reversed.");
-                if (note.CreditBalance != note.SupplierCreditAmount)
+                var activeApplications = await _db.ApSupplierCreditApplications.Where(x =>
+                    x.CompanyId == companyId && x.ApSupplierCreditNoteId == note.Id && !x.ReversedAtUtc.HasValue)
+                    .SumAsync(x => (decimal?)x.AppliedAmount, token) ?? 0m;
+                if (note.CreditBalance != note.SupplierCreditAmount || Math.Abs(activeApplications) > 0.01m)
                     throw new InvalidOperationException("All credit applications must be reversed before the credit note.");
+                var originalJournalPosted = await _db.JournalEntries.AnyAsync(x =>
+                    x.CompanyId == companyId && x.Id == note.JournalEntryId.Value && x.Status == JournalStatus.Posted, token);
+                if (!originalJournalPosted)
+                    throw new InvalidOperationException("The original supplier credit journal is not in a reversible posted state.");
                 var reversal = await _gl.ReverseAsync(companyId, note.JournalEntryId.Value, reversalDate,
                     "AP supplier credit note " + note.CreditNoteNo + " reversal: " + reason.Trim(), token, reversedBy);
                 note.ReversalJournalEntryId = reversal.Id;
