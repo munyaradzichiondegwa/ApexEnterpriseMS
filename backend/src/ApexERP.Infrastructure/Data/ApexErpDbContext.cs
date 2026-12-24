@@ -314,6 +314,10 @@ namespace ApexERP.Infrastructure.Data
                 .HasForeignKey(x => x.WhtPayableAccountId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<ApSupplierCreditNote>().HasOne<InvoiceTaxComponent>().WithMany()
                 .HasForeignKey(x => x.SourceWhtTaxComponentId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<JournalEntry>().WithMany()
+                .HasForeignKey(x => x.JournalEntryId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNote>().HasOne<JournalEntry>().WithMany()
+                .HasForeignKey(x => x.ReversalJournalEntryId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<ApSupplierCreditNote>().HasOne<FundCentre>().WithMany()
                 .HasForeignKey(x => x.FundCentreId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<ApSupplierCreditNote>().HasOne<Grant>().WithMany()
@@ -338,6 +342,16 @@ namespace ApexERP.Infrastructure.Data
                 .HasForeignKey(x => x.SourceVatTaxComponentId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<CostCentre>().WithMany()
                 .HasForeignKey(x => x.CostCentreId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<GlAccount>().WithMany()
+                .HasForeignKey(x => x.ExpenseOrAssetAccountId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<GlAccount>().WithMany()
+                .HasForeignKey(x => x.GrniAccountId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<GlAccount>().WithMany()
+                .HasForeignKey(x => x.PriceVarianceAccountId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<GlAccount>().WithMany()
+                .HasForeignKey(x => x.VatInputAccountId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ApSupplierCreditNoteLine>().HasOne<TaxCode>().WithMany()
+                .HasForeignKey(x => x.TaxCodeId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<ApSupplierCreditNoteLine>().ToTable(t =>
             {
                 t.HasCheckConstraint("CK_ApSupplierCreditNoteLines_Amounts",
