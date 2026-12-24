@@ -1435,6 +1435,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         t.HasCheckConstraint("CK_ApSupplierCreditNotes_Amounts", "\"Subtotal\" >= 0 AND \"VatAmount\" >= 0 AND \"WhtAmount\" >= 0 AND \"Total\" = \"Subtotal\" + \"VatAmount\" AND \"SupplierCreditAmount\" = \"Total\" - \"WhtAmount\" AND \"CreditBalance\" >= 0 AND \"CreditBalance\" <= \"SupplierCreditAmount\"");
                         t.HasCheckConstraint("CK_ApSupplierCreditNotes_Wht", "\"WhtAmount\" <= \"Total\"");
                     });
+                    b.Navigation("Lines");
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.ApSupplierCreditNoteLine", b =>
