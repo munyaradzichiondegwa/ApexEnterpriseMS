@@ -304,7 +304,7 @@ namespace ApexERP.API.Controllers
                 join item in _db.InventoryItems on lot.InventoryItemId equals item.Id
                 join warehouse in _db.Warehouses on lot.WarehouseId equals warehouse.Id into warehouseJoin
                 from warehouse in warehouseJoin.DefaultIfEmpty()
-                where lot.CompanyId == CompanyId && lot.IsQuarantined && lot.QuantityOnHand > 0m
+                where lot.CompanyId == CompanyId && lot.IsQuarantined
                 orderby lot.QuarantinedAt
                 select new
                 {
