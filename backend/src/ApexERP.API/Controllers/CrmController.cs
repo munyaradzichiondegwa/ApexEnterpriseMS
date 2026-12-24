@@ -143,11 +143,6 @@ namespace ApexERP.API.Controllers
                     var quoteCurrency = customer.Currency.Trim().ToUpperInvariant();
                     if (quoteCurrency.Length != 3 || quoteCurrency.Any(c => c < 'A' || c > 'Z'))
                         throw new InvalidOperationException("The customer must have a valid three-letter transaction currency.");
-                    var approvedCurrency = JsonSerializer.Deserialize<List<SalesQuoteVersionSnapshot>>(current.VersionsJson)?
-                        .FirstOrDefault(x => x.Version == current.CurrentVersion)?.Currency;
-                    if (string.IsNullOrWhiteSpace(approvedCurrency) ||
-                        !string.Equals(approvedCurrency, quoteCurrency, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("The customer currency changed after this quote version was created; restore the original currency before revising, or create a new quote with the new currency.");
                     var itemIds = request.Lines.Select(x => x.InventoryItemId).Distinct().ToList();
                     var items = await _db.InventoryItems.Where(x => itemIds.Contains(x.Id) &&
                         x.CompanyId == CompanyId && x.IsActive).ToDictionaryAsync(x => x.Id, token);
@@ -214,6 +209,11 @@ namespace ApexERP.API.Controllers
                     var quoteCurrency = customer.Currency.Trim().ToUpperInvariant();
                     if (quoteCurrency.Length != 3 || quoteCurrency.Any(c => c < 'A' || c > 'Z'))
                         throw new InvalidOperationException("The customer must have a valid three-letter transaction currency.");
+                    var approvedCurrency = JsonSerializer.Deserialize<List<SalesQuoteVersionSnapshot>>(current.VersionsJson)?
+                        .FirstOrDefault(x => x.Version == current.CurrentVersion)?.Currency;
+                    if (string.IsNullOrWhiteSpace(approvedCurrency) ||
+                        !string.Equals(approvedCurrency, quoteCurrency, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("The customer currency changed after this quote version was created; restore the original currency before revising, or create a new quote with the new currency.");
                     var itemIds = request.Lines.Select(x => x.InventoryItemId).Distinct().ToList();
                     var items = await _db.InventoryItems.Where(x => itemIds.Contains(x.Id) &&
                         x.CompanyId == CompanyId && x.IsActive).ToDictionaryAsync(x => x.Id, token);
