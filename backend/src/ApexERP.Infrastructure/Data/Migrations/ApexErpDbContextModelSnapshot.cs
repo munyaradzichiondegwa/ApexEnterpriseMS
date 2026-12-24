@@ -2257,6 +2257,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.Property<Guid>("ArInvoiceId")
                         .HasColumnType("uuid");
+                    b.Property<Guid?>("SalesOrderLineId").HasColumnType("uuid");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -2307,6 +2308,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("ArInvoiceId");
+                    b.HasIndex("SalesOrderLineId");
 
                     b.ToTable("ArInvoiceLines");
                 });
@@ -9567,6 +9569,8 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .WithMany()
                         .HasForeignKey("CostCentreId")
                         .OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.SalesOrderLine", null).WithMany()
+                        .HasForeignKey("SalesOrderLineId").OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.ArReceiptAllocation", b =>
