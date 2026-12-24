@@ -1692,6 +1692,33 @@ public sealed class SupplyChainIntegrationTests
 
             var reconciliation = await supply.GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
             Assert.DoesNotContain(reconciliation.Exceptions, x => x.Contains("supplier credit note", StringComparison.OrdinalIgnoreCase));
+
+            async Task<ApSupplierCreditApplication?> TryApplySixAsync()
+            {
+                await using var concurrentContext = db.NewContext(companyId, tenantId: seeded.TenantId);
+                var concurrentAp = new ApService(concurrentContext,
+                    new GlPostingService(concurrentContext, new AuditService(concurrentContext), new JournalControlOptions()));
+                try
+                {
+                    return await concurrentAp.ApplySupplierCreditAsync(companyId, replacement.Id,
+                        targetInvoiceId, 6m, new DateTime(2026, 12, 9), Guid.NewGuid());
+                }
+                catch (InvalidOperationException) { return null; }
+            }
+
+            var concurrentApplications = await Task.WhenAll(TryApplySixAsync(), TryApplySixAsync());
+            var winningApplication = Assert.Single(concurrentApplications.Where(x => x != null))!;
+            await using (var concurrencyCheck = db.NewContext(companyId, tenantId: seeded.TenantId))
+            {
+                Assert.Equal(4m, (await concurrencyCheck.ApSupplierCreditNotes.SingleAsync(x => x.Id == replacement.Id)).CreditBalance);
+                Assert.Equal(14m, (await concurrencyCheck.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
+                var concurrencyAp = new ApService(concurrencyCheck,
+                    new GlPostingService(concurrencyCheck, new AuditService(concurrencyCheck), new JournalControlOptions()));
+                await concurrencyAp.ReverseSupplierCreditApplicationAsync(companyId, winningApplication.Id,
+                    new DateTime(2026, 12, 10), Guid.NewGuid(), "Reverse concurrency acceptance allocation");
+                Assert.Equal(10m, (await concurrencyCheck.ApSupplierCreditNotes.SingleAsync(x => x.Id == replacement.Id)).CreditBalance);
+                Assert.Equal(20m, (await concurrencyCheck.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
+            }
         }
 
         await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
