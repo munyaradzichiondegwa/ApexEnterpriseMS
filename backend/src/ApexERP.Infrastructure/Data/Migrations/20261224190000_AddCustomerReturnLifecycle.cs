@@ -443,6 +443,50 @@ CREATE TRIGGER "TR_CustomerReturns_PostedInventoryReconciled"
 BEFORE UPDATE OF "Status" ON "CustomerReturns"
 FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_posted_inventory();
 
+CREATE OR REPLACE FUNCTION fn_guard_customer_return_journal() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+DECLARE v_source_journal uuid; v_source_company uuid; v_cogs_account uuid; v_cogs_count integer;
+        v_asset_account uuid; v_debit numeric; v_credit numeric; v_amount numeric; v_journal_company uuid; v_journal_status integer;
+BEGIN
+    IF NEW."MovementType"=7 AND NEW."JournalEntryId" IS NOT NULL
+       AND NEW."JournalEntryId" IS DISTINCT FROM OLD."JournalEntryId" THEN
+        SELECT src."JournalEntryId",src."CompanyId",item."AssetAccountId"
+          INTO v_source_journal,v_source_company,v_asset_account
+          FROM "CustomerReturnLines" rl
+          JOIN "InventoryMovements" src ON src."Id"=rl."SourceInventoryMovementId"
+          JOIN "InventoryItems" item ON item."Id"=rl."InventoryItemId"
+         WHERE rl."Id"=NEW."CustomerReturnLineId" AND rl."CompanyId"=NEW."CompanyId";
+        IF v_source_journal IS NULL OR v_source_company IS DISTINCT FROM NEW."CompanyId" THEN
+            RAISE EXCEPTION 'Customer-return journal must retain the original sale issue journal as its source.';
+        END IF;
+        SELECT "CompanyId","Status" INTO v_journal_company,v_journal_status
+          FROM "JournalEntries" WHERE "Id"=NEW."JournalEntryId";
+        IF v_journal_company IS DISTINCT FROM NEW."CompanyId" OR v_journal_status<>1 THEN
+            RAISE EXCEPTION 'Customer-return inventory reversal must reference a posted same-company journal.';
+        END IF;
+        SELECT COUNT(*) INTO v_cogs_count FROM "JournalLines"
+         WHERE "JournalEntryId"=v_source_journal AND "Debit">0;
+        SELECT "GlAccountId" INTO v_cogs_account FROM "JournalLines"
+         WHERE "JournalEntryId"=v_source_journal AND "Debit">0 LIMIT 1;
+        IF v_cogs_count<>1 OR v_cogs_account IS NULL THEN
+            RAISE EXCEPTION 'Original sale issue journal must identify exactly one COGS debit account.';
+        END IF;
+        v_amount := ROUND(NEW."Quantity"*NEW."UnitCost",6);
+        SELECT COALESCE(SUM("Debit"),0) INTO v_debit FROM "JournalLines"
+         WHERE "JournalEntryId"=NEW."JournalEntryId" AND "GlAccountId"=v_asset_account;
+        SELECT COALESCE(SUM("Credit"),0) INTO v_credit FROM "JournalLines"
+         WHERE "JournalEntryId"=NEW."JournalEntryId" AND "GlAccountId"=v_cogs_account;
+        IF v_debit<>v_amount OR v_credit<>v_amount THEN
+            RAISE EXCEPTION 'Customer-return journal must debit inventory and credit the exact original COGS account for the original issue cost.';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$fn$;
+CREATE TRIGGER "TR_InventoryMovements_CustomerReturnJournal"
+BEFORE UPDATE OF "JournalEntryId" ON "InventoryMovements"
+FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_journal();
+
 CREATE OR REPLACE FUNCTION fn_guard_return_credit_note_posting() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
 DECLARE v_lines numeric; v_amount numeric;
@@ -471,6 +515,7 @@ FOR EACH ROW EXECUTE FUNCTION fn_guard_return_credit_note_posting();
     protected override void Down(MigrationBuilder m)
     {
         m.Sql("""
+DROP TRIGGER IF EXISTS "TR_InventoryMovements_CustomerReturnJournal" ON "InventoryMovements";
 DROP TRIGGER IF EXISTS "TR_CustomerReturns_PostedInventoryReconciled" ON "CustomerReturns";
 DROP TRIGGER IF EXISTS "TR_InventoryMovements_CustomerReturnSource" ON "InventoryMovements";
 DROP TRIGGER IF EXISTS "TR_ArCreditNotes_ReturnPosting" ON "ArCreditNotes";
@@ -481,6 +526,7 @@ DROP TRIGGER IF EXISTS "TR_ArCreditNoteLines_SourceQuantity" ON "ArCreditNoteLin
 DROP TRIGGER IF EXISTS "TR_CustomerReturnLines_Company" ON "CustomerReturnLines";
 DROP TRIGGER IF EXISTS "TR_CustomerReturnLines_SourceQuantity" ON "CustomerReturnLines";
 DROP TRIGGER IF EXISTS "TR_CustomerReturns_Source" ON "CustomerReturns";
+DROP FUNCTION IF EXISTS fn_guard_customer_return_journal();
 DROP FUNCTION IF EXISTS fn_guard_customer_return_posted_inventory();
 DROP FUNCTION IF EXISTS fn_guard_customer_return_inventory_movement();
 DROP FUNCTION IF EXISTS fn_guard_return_credit_note_posting();
