@@ -184,6 +184,11 @@ BEGIN
     IF NEW."WarehouseId" IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM "Warehouses" w WHERE w."Id"=NEW."WarehouseId" AND w."CompanyId"=NEW."CompanyId"
     ) THEN RAISE EXCEPTION 'Customer return warehouse must belong to the same company.'; END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM "InventoryMovements" m WHERE m."CompanyId"=NEW."CompanyId"
+          AND m."DeliveryNoteLineId"=NEW."DeliveryNoteLineId" AND m."MovementType"=1
+          AND m."Quantity"<0 AND m."WarehouseId" IS NOT DISTINCT FROM NEW."WarehouseId"
+    ) THEN RAISE EXCEPTION 'Customer return warehouse must match the original delivery-line stock issue.'; END IF;
     IF NEW."ArInvoiceLineId" IS NOT NULL THEN
         SELECT o."ArInvoiceId" INTO v_order_invoice
           FROM "CustomerReturns" r JOIN "SalesOrders" o ON o."Id"=r."SalesOrderId" AND o."CompanyId"=r."CompanyId"
