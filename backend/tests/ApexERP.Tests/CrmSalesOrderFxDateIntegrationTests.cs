@@ -262,6 +262,21 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
                     }
                 }
             };
+            var orderLine = await fulfilmentContext.SalesOrderLines.SingleAsync(x => x.SalesOrderId == firstOrderId);
+            var draftNote = await fulfilmentController.CreateDeliveryNote(firstOrderId,
+                new CreateDeliveryNoteRequest(new DateTime(2026, 12, 21), null, "Test carrier", "TEST-VEHICLE",
+                    "Receiving officer", "Receiving officer", DateTime.UtcNow, "acceptance://signed-proof/partial-1",
+                    new List<DeliveryNoteLineRequest> { new(orderLine.Id, 2m) }), CancellationToken.None);
+            var note = Assert.IsType<DeliveryNote>(Assert.IsType<OkObjectResult>(draftNote).Value);
+            var postedNote = await fulfilmentController.PostDeliveryNote(note.Id, CancellationToken.None);
+            Assert.IsType<OkObjectResult>(postedNote);
+            Assert.Equal("Posted", (await fulfilmentContext.DeliveryNotes.SingleAsync(x => x.Id == note.Id)).Status);
+            Assert.Equal(2m, await fulfilmentContext.InventoryMovements.Where(x =>
+                x.DeliveryNoteId == note.Id && x.MovementType == MovementType.Sale)
+                .SumAsync(x => (decimal?)(-x.Quantity)) ?? 0m);
+
+            // The legacy all-at-once endpoint must dispatch only the remaining quantity,
+            // not duplicate the portion already posted through the delivery-note workflow.
             var fulfilled = await fulfilmentController.FulfillSalesOrder(firstOrderId,
                 new FulfillSalesOrderRequest(null, new DateTime(2026, 12, 21)), CancellationToken.None);
             Assert.IsType<OkObjectResult>(fulfilled);
@@ -289,7 +304,10 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
         Assert.Equal(SalesOrderStatus.Draft,
             (await verify.SalesOrders.SingleAsync(x => x.Id == secondOrderId)).Status);
         Assert.Equal(1m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
-        Assert.Single(await verify.InventoryMovements.Where(x => x.MovementType == MovementType.Sale).ToListAsync());
+        Assert.Equal(2, await verify.InventoryMovements.CountAsync(x => x.MovementType == MovementType.Sale));
+        var deliveryMovement = await verify.InventoryMovements.SingleAsync(x => x.DeliveryNoteId != null);
+        Assert.Equal(firstOrderId, deliveryMovement.SalesOrderId);
+        Assert.NotNull(deliveryMovement.DeliveryNoteLineId);
         Assert.Single(await verify.JournalEntries.ToListAsync());
         Assert.Equal(2, await verify.SalesOrders.CountAsync(x => x.CompanyId == companyId));
 
