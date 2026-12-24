@@ -449,7 +449,7 @@ DECLARE v_source_journal uuid; v_source_company uuid; v_cogs_account uuid; v_cog
         v_asset_account uuid; v_debit numeric; v_credit numeric; v_amount numeric; v_journal_company uuid; v_journal_status integer;
 BEGIN
     IF NEW."MovementType"=7 AND NEW."JournalEntryId" IS NOT NULL
-       AND NEW."JournalEntryId" IS DISTINCT FROM OLD."JournalEntryId" THEN
+       AND (TG_OP='INSERT' OR NEW."JournalEntryId" IS DISTINCT FROM OLD."JournalEntryId") THEN
         SELECT src."JournalEntryId",src."CompanyId",item."AssetAccountId"
           INTO v_source_journal,v_source_company,v_asset_account
           FROM "CustomerReturnLines" rl
@@ -484,7 +484,7 @@ BEGIN
 END;
 $fn$;
 CREATE TRIGGER "TR_InventoryMovements_CustomerReturnJournal"
-BEFORE UPDATE OF "JournalEntryId" ON "InventoryMovements"
+BEFORE INSERT OR UPDATE OF "JournalEntryId" ON "InventoryMovements"
 FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_journal();
 
 CREATE OR REPLACE FUNCTION fn_guard_return_credit_note_posting() RETURNS trigger
