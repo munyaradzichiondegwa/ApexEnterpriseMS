@@ -80,6 +80,21 @@ namespace ApexERP.Tests
         }
     }
 
+    public class ExecutiveDashboardPermissionTests
+    {
+        [Fact]
+        public void Executive_dashboard_uses_the_same_permission_as_financial_report_readers()
+        {
+            var method = typeof(DashboardController).GetMethod("Get");
+            Assert.NotNull(method);
+            var permission = method!.GetCustomAttribute<HasPermissionAttribute>();
+            Assert.NotNull(permission);
+            Assert.Equal(Permissions.ReportsFinancialRead, permission!.Permission);
+            Assert.True(PermissionEvaluator.Has("[\\"reports.financial.read\\"]", permission.Permission));
+            Assert.False(PermissionEvaluator.Has("[\\"reports.export\\"]", permission.Permission));
+        }
+    }
+
     public class Ifrs18PresentationPermissionTests
     {
         [Fact]
