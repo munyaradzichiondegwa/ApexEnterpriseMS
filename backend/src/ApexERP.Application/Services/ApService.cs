@@ -752,25 +752,27 @@ namespace ApexERP.Application.Services
             }
         }
 
-        /// <summary>Historical ageing reconstructed from posted AP invoices and dated, journal-backed payment allocations in functional currency.</summary>
+        /// <summary>Historical AP ageing reconstructed from dated payments and supplier-credit applications, including unapplied supplier credit balances.</summary>
         public async Task<List<(Guid SupplierId, string SupplierName, decimal Current, decimal Days30, decimal Days60, decimal Days90Plus, decimal Total)>>
             GetAgeingAsync(Guid companyId, DateTime asOfDate, CancellationToken ct = default)
         {
             var endExclusive = ReportingDates.EndExclusive(asOfDate);
             var invoices = await _db.ApInvoices.IgnoreQueryFilters().Include(x => x.Supplier)
                 .Where(x => x.CompanyId == companyId && x.InvoiceDate < endExclusive &&
-                    (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial || x.Status == InvoiceStatus.Paid) && x.JournalEntryId.HasValue)
+                    (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial || x.Status == InvoiceStatus.Paid) &&
+                    x.JournalEntryId.HasValue)
                 .ToListAsync(ct);
-            if (invoices.Count == 0)
-                return new List<(Guid, string, decimal, decimal, decimal, decimal, decimal)>();
             var invoiceIds = invoices.Select(x => x.Id).ToArray();
             var journalIds = invoices.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
-            var postedJournalIds = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+            var invoiceJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.CompanyId == companyId && journalIds.Contains(x.Id) &&
-                    x.Status == JournalStatus.Posted && x.EntryDate < endExclusive)
-                .Select(x => x.Id).ToListAsync(ct);
-            if (invoices.Any(x => !postedJournalIds.Contains(x.JournalEntryId!.Value)))
-                throw new InvalidOperationException("AP ageing requires every invoice to have a same-company posted source journal at the reporting date.");
+                    x.EntryDate < endExclusive)
+                .Select(x => new { x.Id, x.Status })
+                .ToListAsync(ct);
+            if (invoices.Any(x => !invoiceJournals.Any(j => j.Id == x.JournalEntryId &&
+                (j.Status == JournalStatus.Posted || x.Status == InvoiceStatus.Cancelled))))
+                throw new InvalidOperationException("AP ageing requires every invoice to have a same-company source journal posted at the reporting date.");
+
             var allocationRows = await (
                 from allocation in _db.ApPaymentAllocations.IgnoreQueryFilters()
                 join payment in _db.ApPayments.IgnoreQueryFilters() on allocation.ApPaymentId equals payment.Id
@@ -785,53 +787,131 @@ namespace ApexERP.Application.Services
                 .Select(group => new { InvoiceId = group.Key, Count = group.Count() }).ToListAsync(ct);
             if (allocationCounts.Any(x => allocationRows.Count(row => row.ApInvoiceId == x.InvoiceId) != x.Count))
                 throw new InvalidOperationException("AP ageing is blocked by payment allocations without valid same-company posted payment journals.");
+
+            var creditApplicationRows = await (
+                from application in _db.ApSupplierCreditApplications.IgnoreQueryFilters()
+                join note in _db.ApSupplierCreditNotes.IgnoreQueryFilters()
+                    on application.ApSupplierCreditNoteId equals note.Id
+                join journal in _db.JournalEntries.IgnoreQueryFilters()
+                    on note.JournalEntryId equals (Guid?)journal.Id
+                where application.CompanyId == companyId && note.CompanyId == companyId &&
+                    journal.CompanyId == companyId && invoiceIds.Contains(application.ApInvoiceId)
+                select new
+                {
+                    application.ApInvoiceId, application.AppliedAmount, application.ApplicationDate,
+                    application.ReversedAtUtc, NoteReversedAt = note.ReversedAtUtc,
+                    NoteStatus = note.Status, JournalStatus = journal.Status, JournalDate = journal.EntryDate
+                }
+            ).ToListAsync(ct);
+            var activeCreditApplications = creditApplicationRows.Where(x =>
+                !x.ReversedAtUtc.HasValue && !x.NoteReversedAt.HasValue &&
+                x.NoteStatus == ApSupplierCreditNoteStatus.Posted && x.JournalStatus == JournalStatus.Posted).ToList();
+
+            var creditNotes = await _db.ApSupplierCreditNotes.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId && x.CreditNoteDate < endExclusive && x.JournalEntryId.HasValue)
+                .ToListAsync(ct);
+            var creditJournalIds = creditNotes.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+            var creditJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && creditJournalIds.Contains(x.Id) && x.EntryDate < endExclusive)
+                .Select(x => new { x.Id, x.Status, x.EntryDate }).ToListAsync(ct);
+            var supplierIds = invoices.Select(x => x.SupplierId).Concat(creditNotes.Select(x => x.SupplierId)).Distinct().ToArray();
+            var suppliers = await _db.Suppliers.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && supplierIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+
             var fxRates = await _db.ExchangeRates.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.CompanyId == companyId && x.RateDate < endExclusive && x.Rate > 0m)
                 .ToListAsync(ct);
             var companyCurrency = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.Id == companyId).Select(x => x.FunctionalCurrency).SingleAsync(ct);
             var supplierTotals = new Dictionary<Guid, (string Name, decimal Current, decimal Days30, decimal Days60, decimal Days90)>();
+
+            decimal ToFunctionalCurrency(string currency, decimal amount, string documentNo)
+            {
+                var from = currency.Trim().ToUpperInvariant();
+                var to = companyCurrency.Trim().ToUpperInvariant();
+                if (from == to) return Math.Round(amount, 2, MidpointRounding.ToEven);
+                var direct = fxRates.Where(x => x.FromCurrency.Equals(from, StringComparison.OrdinalIgnoreCase) &&
+                    x.ToCurrency.Equals(to, StringComparison.OrdinalIgnoreCase));
+                var inverse = fxRates.Where(x => x.FromCurrency.Equals(to, StringComparison.OrdinalIgnoreCase) &&
+                    x.ToCurrency.Equals(from, StringComparison.OrdinalIgnoreCase));
+                var selected = ExchangeRateResolver.SelectEffectiveRate(direct, inverse, asOfDate.Date);
+                if (selected == null)
+                    throw new InvalidOperationException(documentNo + " has no effective " + from + "/" + to + " closing rate for historical AP ageing.");
+                var rate = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
+                return Math.Round(amount * rate, 2, MidpointRounding.ToEven);
+            }
+
+            void AddSupplierBalance(Guid supplierId, string supplierName, decimal amount, int ageDays)
+            {
+                var current = supplierTotals.GetValueOrDefault(supplierId,
+                    (Name: supplierName, Current: 0m, Days30: 0m, Days60: 0m, Days90: 0m));
+                if (ageDays <= 0) current.Current += amount;
+                else if (ageDays <= 30) current.Days30 += amount;
+                else if (ageDays <= 60) current.Days60 += amount;
+                else current.Days90 += amount;
+                supplierTotals[supplierId] = current;
+            }
+
             foreach (var invoice in invoices)
             {
-                var allocations = allocationRows.Where(x => x.ApInvoiceId == invoice.Id).ToArray();
-                var appliedNow = allocations.Sum(x => x.AmountApplied);
-                // Supplier cash payable excludes withholding tax: WHT is a separate
-                // liability to the tax authority, not an amount owed to the supplier.
+                var payments = allocationRows.Where(x => x.ApInvoiceId == invoice.Id).ToArray();
+                var creditApps = activeCreditApplications.Where(x => x.ApInvoiceId == invoice.Id).ToArray();
+                var paidNow = payments.Sum(x => x.AmountApplied);
+                var creditedNow = creditApps.Sum(x => x.AppliedAmount);
                 var supplierPayable = invoice.Total - invoice.WhtAmount;
                 if (invoice.Total < 0m || invoice.WhtAmount < 0m || invoice.WhtAmount > invoice.Total ||
-                    allocations.Any(x => x.AmountApplied < 0m) || appliedNow > supplierPayable ||
-                    Math.Abs(invoice.Outstanding - Math.Max(0m, supplierPayable - appliedNow)) > 0.01m)
-                    throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} does not reconcile to its posted supplier-payment allocation history.");
-                var outstandingAtDate = Math.Max(0m, supplierPayable -
-                    allocations.Where(x => x.PaymentDate < endExclusive && x.EntryDate < endExclusive)
-                        .Sum(x => x.AmountApplied));
+                    payments.Any(x => x.AmountApplied < 0m) || creditApps.Any(x => x.AppliedAmount <= 0m) ||
+                    paidNow + creditedNow > supplierPayable ||
+                    Math.Abs(invoice.Outstanding - Math.Max(0m, supplierPayable - paidNow - creditedNow)) > 0.01m)
+                    throw new InvalidOperationException("AP invoice " + invoice.InvoiceNo +
+                        " does not reconcile to its posted payment and supplier-credit application history.");
+
+                var paidAtDate = payments.Where(x => x.PaymentDate < endExclusive && x.EntryDate < endExclusive)
+                    .Sum(x => x.AmountApplied);
+                var creditedAtDate = creditApplicationRows.Where(x => x.ApInvoiceId == invoice.Id &&
+                    x.ApplicationDate < endExclusive &&
+                    (!x.ReversedAtUtc.HasValue || x.ReversedAtUtc.Value >= endExclusive) &&
+                    (!x.NoteReversedAt.HasValue || x.NoteReversedAt.Value >= endExclusive) &&
+                    x.NoteStatus != ApSupplierCreditNoteStatus.Draft && x.JournalDate < endExclusive)
+                    .Sum(x => x.AppliedAmount);
+                var outstandingAtDate = Math.Max(0m, supplierPayable - paidAtDate - creditedAtDate);
                 if (outstandingAtDate <= 0m) continue;
-                var from = invoice.Currency.Trim().ToUpperInvariant();
-                var to = companyCurrency.Trim().ToUpperInvariant();
-                decimal rate;
-                if (from == to) rate = 1m;
-                else
-                {
-                    var direct = fxRates.Where(x => x.FromCurrency.Equals(from, StringComparison.OrdinalIgnoreCase) &&
-                        x.ToCurrency.Equals(to, StringComparison.OrdinalIgnoreCase));
-                    var inverse = fxRates.Where(x => x.FromCurrency.Equals(to, StringComparison.OrdinalIgnoreCase) &&
-                        x.ToCurrency.Equals(from, StringComparison.OrdinalIgnoreCase));
-                    var selected = ExchangeRateResolver.SelectEffectiveRate(direct, inverse, asOfDate.Date);
-                    if (selected == null)
-                        throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} has no effective {from}/{to} closing rate for historical ageing.");
-                    rate = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
-                }
-                var functionalOutstanding = Math.Round(outstandingAtDate * rate, 2, MidpointRounding.ToEven);
+                var functionalOutstanding = ToFunctionalCurrency(invoice.Currency, outstandingAtDate, invoice.InvoiceNo);
                 var daysOverdue = (asOfDate.Date - invoice.DueDate.Date).Days;
-                var name = invoice.Supplier?.Name ?? "Unknown";
-                var current = supplierTotals.GetValueOrDefault(invoice.SupplierId,
-                    (Name: name, Current: 0m, Days30: 0m, Days60: 0m, Days90: 0m));
-                if (daysOverdue <= 0) current.Current += functionalOutstanding;
-                else if (daysOverdue <= 30) current.Days30 += functionalOutstanding;
-                else if (daysOverdue <= 60) current.Days60 += functionalOutstanding;
-                else current.Days90 += functionalOutstanding;
-                supplierTotals[invoice.SupplierId] = current;
+                AddSupplierBalance(invoice.SupplierId, invoice.Supplier?.Name ?? suppliers.GetValueOrDefault(invoice.SupplierId, "Unknown"),
+                    functionalOutstanding, daysOverdue);
             }
+
+            foreach (var note in creditNotes)
+            {
+                var journal = creditJournals.FirstOrDefault(x => x.Id == note.JournalEntryId);
+                var wasPostedAtDate = journal != null && journal.EntryDate < endExclusive &&
+                    (journal.Status == JournalStatus.Posted ||
+                     (note.ReversedAtUtc.HasValue && note.ReversedAtUtc.Value >= endExclusive));
+                if (!wasPostedAtDate || (note.ReversedAtUtc.HasValue && note.ReversedAtUtc.Value < endExclusive))
+                    continue;
+                var appliedAtDate = creditApplicationRows.Where(x =>
+                    creditNotes.Any(n => n.Id == note.Id) &&
+                    x.ApplicationDate < endExclusive &&
+                    (!x.ReversedAtUtc.HasValue || x.ReversedAtUtc.Value >= endExclusive) &&
+                    (!x.NoteReversedAt.HasValue || x.NoteReversedAt.Value >= endExclusive) &&
+                    x.NoteStatus != ApSupplierCreditNoteStatus.Draft)
+                    .Where(x => x.ApInvoiceId != Guid.Empty)
+                    .Sum(x => x.AppliedAmount);
+                // Application rows are keyed to the target invoice, so scope them to this credit note directly.
+                var noteApplications = await _db.ApSupplierCreditApplications.IgnoreQueryFilters()
+                    .Where(x => x.CompanyId == companyId && x.ApSupplierCreditNoteId == note.Id)
+                    .ToListAsync(ct);
+                appliedAtDate = noteApplications.Where(x => x.ApplicationDate < endExclusive &&
+                    (!x.ReversedAtUtc.HasValue || x.ReversedAtUtc.Value >= endExclusive)).Sum(x => x.AppliedAmount);
+                var unappliedAtDate = Math.Max(0m, note.SupplierCreditAmount - appliedAtDate);
+                if (unappliedAtDate <= 0m) continue;
+                var amount = -ToFunctionalCurrency(note.Currency, unappliedAtDate, note.CreditNoteNo);
+                var ageDays = (asOfDate.Date - note.CreditNoteDate.Date).Days;
+                AddSupplierBalance(note.SupplierId, suppliers.GetValueOrDefault(note.SupplierId, "Unknown"), amount, ageDays);
+            }
+
             return supplierTotals.Select(x =>
                 (x.Key, x.Value.Name, x.Value.Current, x.Value.Days30, x.Value.Days60,
                     x.Value.Days90, x.Value.Current + x.Value.Days30 + x.Value.Days60 + x.Value.Days90)).ToList();
