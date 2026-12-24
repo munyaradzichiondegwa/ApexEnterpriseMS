@@ -271,7 +271,7 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The source WHT component no longer agrees with the credit note.");
 
                 var sourceLineIds = note.Lines.Select(x => x.ApInvoiceLineId).Distinct().ToArray();
-                var sourceLines = await _db.ApInvoiceLines.Where(x => x.CompanyId == companyId &&
+                var sourceLines = await _db.ApInvoiceLines.Where(x =>
                     sourceLineIds.Contains(x.Id) && x.ApInvoiceId == invoice.Id).ToListAsync(token);
                 if (sourceLines.Count != sourceLineIds.Length)
                     throw new InvalidOperationException("A supplier credit line no longer resolves to its exact source AP invoice line.");
@@ -301,8 +301,9 @@ namespace ApexERP.Application.Services
                             vat.Amount < creditLine.VatAmount)
                             throw new InvalidOperationException("A supplier credit VAT reversal no longer matches its exact source invoice-line tax component.");
                     }
-                    if (!sourceLine.PurchaseOrderLineId.HasValue ||
-                        !sourcePoLineById.TryGetValue(sourceLine.PurchaseOrderLineId.Value, out var poLine))
+                    if (!sourceLine.PurchaseOrderLineId.HasValue)
+                        throw new InvalidOperationException("A supplier credit line no longer has its exact source purchase-order line.");
+                    if (!sourcePoLineById.TryGetValue(sourceLine.PurchaseOrderLineId.Value, out var poLine))
                         throw new InvalidOperationException("A supplier credit line no longer has its exact source purchase-order line.");
                     var grniSource = sourceJournal.Lines.FirstOrDefault(x =>
                         x.Narrative == "GRNI clearing for purchase-order line " + poLine.Id.ToString("N") && x.Debit > 0m);
