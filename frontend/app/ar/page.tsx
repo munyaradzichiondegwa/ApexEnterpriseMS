@@ -11,9 +11,12 @@ export default function ArPage() {
   const [invoices, setInvoices] = useState<any[]>([]);
   const [ageing, setAgeing] = useState<any[]>([]);
   const [receipts, setReceipts] = useState<any[]>([]);
+  const [creditNotes, setCreditNotes] = useState<any[]>([]);
+  const [selectedCreditNoteId, setSelectedCreditNoteId] = useState("");
+  const [creditNoteLines, setCreditNoteLines] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
   const [taxCodes, setTaxCodes] = useState<any[]>([]);
-  const [tab, setTab] = useState<"customers" | "invoices" | "receipts" | "ageing" | "controls">("invoices");
+  const [tab, setTab] = useState<"customers" | "invoices" | "receipts" | "credit-notes" | "ageing" | "controls">("invoices");
   const [invoiceForm,setInvoiceForm]=useState({customerId:"",invoiceDate:new Date().toISOString().slice(0,10),currency:"USD",exchangeRate:1,vatControlAccountId:"",lines:[{description:"",quantity:1,unitPrice:0,glAccountId:"",taxCodeId:""}]});
   const [postAccounts,setPostAccounts]=useState({arControlAccountId:"",vatOutputAccountId:"",fiscaliseWithFdms:false});
   const [receiptForm,setReceiptForm]=useState({customerId:"",receiptDate:new Date().toISOString().slice(0,10),currency:"USD",allocations:{} as Record<string,number>,bankGlAccountId:"",arControlAccountId:"",reference:""});
@@ -27,6 +30,7 @@ export default function ArPage() {
     api.get("/ar/invoices").then((r) => setInvoices(r.data)).catch(() => {});
     api.get("/ar/ageing").then((r) => setAgeing(r.data)).catch(() => {});
     api.get("/ar/receipts").then((r) => setReceipts(r.data)).catch(() => {});
+    api.get("/ar/credit-notes").then((r) => setCreditNotes(r.data)).catch(() => {});
     api.get("/gl/accounts").then((r) => setAccounts(r.data.filter((x:any)=>x.isActive))).catch(() => {});
     api.get("/tax/codes").then((r) => setTaxCodes(r.data.filter((x:any)=>x.isActive))).catch(() => {});
   }
@@ -63,6 +67,36 @@ export default function ArPage() {
       else setError(null);
       load();
     } catch(err){setError(extractErrorMessage(err));}
+  }
+
+  async function approveCreditNote(id: string) {
+    try {
+      await api.post(`/ar/credit-notes/${id}/approve`);
+      setError(null);
+      load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function postCreditNote(id: string) {
+    try {
+      await api.post(`/ar/credit-notes/${id}/post`);
+      setError(null);
+      load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function viewCreditNoteLines(id: string) {
+    if (selectedCreditNoteId === id) {
+      setSelectedCreditNoteId("");
+      setCreditNoteLines([]);
+      return;
+    }
+    try {
+      const response = await api.get(`/ar/credit-notes/${id}/lines`);
+      setSelectedCreditNoteId(id);
+      setCreditNoteLines(response.data);
+      setError(null);
+    } catch (err) { setError(extractErrorMessage(err)); }
   }
 
   async function loadReceiptComponents(invoiceId:string) {
@@ -106,7 +140,7 @@ export default function ArPage() {
 
 
       <div className="flex gap-2 mb-6">
-        {(["invoices", "customers", "receipts", "ageing", "controls"] as const).map((t) => (
+        {(["invoices", "customers", "receipts", "credit-notes", "ageing", "controls"] as const).map((t) => (
           <button key={t} className={tab === t ? "btn-primary" : "btn-secondary"} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>
         ))}
       </div>
@@ -188,6 +222,50 @@ export default function ArPage() {
             <p className="text-xs text-slate-500">Select one or more invoices. The receipt amount equals the sum of allocations. The API enforces customer ownership, invoice status, outstanding balances and explicit VAT component allocation.</p>
           </form>
         </div>
+      )}
+      {tab === "credit-notes" && (
+        <section className="card overflow-x-auto space-y-3">
+          <h2 className="font-semibold">AR credit note register</h2>
+          <p className="text-xs text-slate-500">Return-linked credit notes preserve the original invoice line, accepted return quantity, revenue account and VAT amount. Draft notes require independent approval before posting.</p>
+          <table className="table-base">
+            <thead><tr><th>Credit note</th><th>Customer</th><th>Invoice</th><th>Amount</th><th>Status</th><th>Workflow</th></tr></thead>
+            <tbody>{creditNotes.map((note: any) => (
+              <tr key={note.id}>
+                <td className="font-mono">{note.creditNoteNo}</td>
+                <td>{customers.find(x => x.id === note.customerId)?.name ?? note.customerId}</td>
+                <td>{invoices.find(x => x.id === note.arInvoiceId)?.invoiceNo ?? note.arInvoiceId}</td>
+                <td className="text-right">{Number(note.amount).toFixed(2)}</td>
+                <td>{note.status}</td>
+                <td className="space-x-2">
+                  <button type="button" className="btn-secondary text-xs" onClick={() => viewCreditNoteLines(note.id)}>
+                    {selectedCreditNoteId === note.id ? "Hide lines" : "View source lines"}
+                  </button>
+                  {note.status === "Draft" && <button type="button" className="btn-secondary text-xs" onClick={() => approveCreditNote(note.id)}>Approve</button>}
+                  {note.status === "Approved" && <button type="button" className="btn-primary text-xs" onClick={() => postCreditNote(note.id)}>Post to GL</button>}
+                </td>
+              </tr>
+            ))}</tbody>
+          </table>
+          {!creditNotes.length && <p className="text-sm text-slate-500 py-3">No AR credit notes have been created.</p>}
+          {selectedCreditNoteId && (
+            <div className="border rounded-lg p-3 space-y-2">
+              <h3 className="font-medium text-sm">Credit note source and tax breakdown</h3>
+              <table className="table-base">
+                <thead><tr><th>Invoice line</th><th>Return line</th><th>Qty</th><th>Net</th><th>VAT</th><th>Total</th></tr></thead>
+                <tbody>{creditNoteLines.map((line: any) => (
+                  <tr key={line.id}>
+                    <td className="font-mono">{line.arInvoiceLineId?.slice(0, 8)}</td>
+                    <td className="font-mono">{line.customerReturnLineId?.slice(0, 8)}</td>
+                    <td className="text-right">{Number(line.quantity).toFixed(6)}</td>
+                    <td className="text-right">{Number(line.netAmount).toFixed(2)}</td>
+                    <td className="text-right">{Number(line.vatAmount).toFixed(2)}</td>
+                    <td className="text-right">{Number(line.totalAmount).toFixed(2)}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
+        </section>
       )}
       {tab === "ageing" && (
         <div className="card overflow-x-auto">
