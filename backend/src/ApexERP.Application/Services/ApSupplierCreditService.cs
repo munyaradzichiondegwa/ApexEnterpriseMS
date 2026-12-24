@@ -62,8 +62,9 @@ namespace ApexERP.Application.Services
                         !invoice.JournalEntryId.HasValue || !journalById.TryGetValue(invoice.JournalEntryId.Value, out var sourceJournal) ||
                         sourceJournal.Status != JournalStatus.Posted)
                         throw new InvalidOperationException("A supplier credit requires an unreversed, posted source AP invoice.");
-                    if (creditNoteDate.Date < invoice.InvoiceDate.Date || invoice.Subtotal <= 0m)
-                        throw new InvalidOperationException("The credit-note date must follow the source invoice date and the source invoice subtotal must be positive.");
+                    if (creditNoteDate.Date < invoice.InvoiceDate.Date || invoice.Subtotal <= 0m ||
+                        invoice.PurchaseOrderId != supplierReturn.PurchaseOrderId)
+                        throw new InvalidOperationException("The credit-note date, source invoice subtotal and source purchase order must agree with the posted supplier return.");
                     var apControlLine = sourceJournal.Lines.SingleOrDefault(x =>
                         x.Narrative == "AP: " + invoice.InvoiceNo && x.Credit > 0m)
                         ?? throw new InvalidOperationException("The source AP control journal line cannot be identified.");
@@ -114,6 +115,8 @@ namespace ApexERP.Application.Services
                             x.InvoiceLineId == sourceLine.Id && x.TaxType == TaxType.VAT);
                         if (sourceLine.LineVat > 0m && vat == null)
                             throw new InvalidOperationException("A VAT-bearing invoice line has no source VAT component.");
+                        if (vat != null && (vat.Amount != sourceLine.LineVat || vat.TaxCodeId != sourceLine.TaxCodeId))
+                            throw new InvalidOperationException("The source VAT component no longer agrees with its exact AP invoice line.");
                         var currentVat = vat == null ? 0m :
                             decimal.Round(vat.Amount * (priorQuantity + currentQuantity) / sourceLine.Quantity, 2, MidpointRounding.AwayFromZero)
                             - priorSourceLines.Sum(x => x.VatAmount);
@@ -139,7 +142,7 @@ namespace ApexERP.Application.Services
                                 if (!sourceLine.PurchaseOrderLineId.HasValue ||
                                     !poLineById.TryGetValue(sourceLine.PurchaseOrderLineId.Value, out var poLine))
                                     throw new InvalidOperationException("The PO-linked invoice line must retain its exact purchase-order line.");
-                                var grniSource = sourceJournal.Lines.SingleOrDefault(x =>
+                                var grniSource = sourceJournal.Lines.FirstOrDefault(x =>
                                     x.Narrative == "GRNI clearing for purchase-order line " + poLine.Id.ToString("N") && x.Debit > 0m)
                                     ?? throw new InvalidOperationException("The source GRNI account cannot be identified.");
                                 grniAccount = grniSource.GlAccountId;
