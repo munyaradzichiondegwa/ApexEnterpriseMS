@@ -23,6 +23,8 @@ namespace ApexERP.API.Controllers
         string EvidenceReference, List<DeliveryNoteLineRequest> Lines);
     public record CancelSalesOrderRequest(string Reason);
     public record CancelDeliveryNoteRequest(string Reason);
+    public record DeliveryNoteTraceSelection(Guid DeliveryNoteLineId, Guid TraceBalanceId);
+    public record PostDeliveryNoteRequest(List<DeliveryNoteTraceSelection>? TraceSelections = null);
     public record SalesQuoteLineRequest(Guid InventoryItemId, decimal Quantity, decimal UnitPrice);
     public record CreateSalesQuoteRequest(Guid CustomerId, DateTime QuoteDate, DateTime ValidUntil,
         List<SalesQuoteLineRequest> Lines, string? Notes);
@@ -563,8 +565,47 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
+        [HttpGet("delivery-notes/{id}/trace-balances")]
+        public async Task<IActionResult> GetDeliveryNoteTraceBalances(Guid id, CancellationToken ct)
+        {
+            var note = await _db.DeliveryNotes.Include(x => x.Lines)
+                .FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, ct);
+            if (note == null) return NotFound();
+            if (note.Status != "Draft")
+                return Conflict(new { error = "Trace allocations are available only while the delivery note is a draft." });
+
+            var itemIds = note.Lines.Select(x => x.InventoryItemId).Distinct().ToList();
+            var items = await _db.InventoryItems.Where(x => x.CompanyId == CompanyId && itemIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+            var balances = await _db.InventoryLotBalances.AsNoTracking().Where(x =>
+                x.CompanyId == CompanyId && itemIds.Contains(x.InventoryItemId) &&
+                x.WarehouseId == note.WarehouseId && x.QuantityOnHand > 0m && !x.IsQuarantined &&
+                (!x.ExpiryDate.HasValue || x.ExpiryDate.Value.Date >= note.DispatchDate.Date))
+                .OrderBy(x => x.ExpiryDate).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id)
+                .ToListAsync(ct);
+            return Ok(note.Lines.Select(line =>
+            {
+                var item = items[line.InventoryItemId];
+                var required = item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking;
+                return new
+                {
+                    deliveryNoteLineId = line.Id,
+                    itemId = item.Id,
+                    sku = item.Sku,
+                    itemName = item.Name,
+                    required,
+                    quantity = line.Quantity,
+                    balances = balances.Where(x => x.InventoryItemId == item.Id).Select(x => new
+                    {
+                        id = x.Id, x.LotNumber, x.SerialNumber, x.ExpiryDate,
+                        quantityOnHand = x.QuantityOnHand, x.UnitCost
+                    }).ToList()
+                };
+            }));
+        }
+
         [HttpPost("delivery-notes/{id}/post")]
-        public async Task<IActionResult> PostDeliveryNote(Guid id, CancellationToken ct)
+        public async Task<IActionResult> PostDeliveryNote(Guid id, [FromBody] PostDeliveryNoteRequest? request, CancellationToken ct)
         {
             if (_inventory == null)
                 return StatusCode(503, new { error = "Inventory dispatch posting is not configured." });
@@ -599,6 +640,12 @@ namespace ApexERP.API.Controllers
                         throw new InvalidOperationException("The sales-order customer must remain active when the delivery note is posted.");
                     foreach (var itemId in current.Lines.Select(x => x.InventoryItemId).Distinct().OrderBy(x => x))
                         await _db.AcquireTransactionLockAsync($"inventory:item:{CompanyId:N}:{itemId:N}", token);
+                    var traceSelections = request?.TraceSelections ?? new List<DeliveryNoteTraceSelection>();
+                    if (traceSelections.Any(x => x.DeliveryNoteLineId == Guid.Empty || x.TraceBalanceId == Guid.Empty) ||
+                        traceSelections.Select(x => x.DeliveryNoteLineId).Distinct().Count() != traceSelections.Count ||
+                        traceSelections.Any(x => current.Lines.All(line => line.Id != x.DeliveryNoteLineId)))
+                        throw new InvalidOperationException("Trace allocations must identify distinct lines on this delivery note and valid trace balances.");
+                    var traceByLine = traceSelections.ToDictionary(x => x.DeliveryNoteLineId, x => x.TraceBalanceId);
                     foreach (var line in current.Lines.OrderBy(x => x.SalesOrderLineId))
                     {
                         var orderLine = order.Lines.SingleOrDefault(x => x.Id == line.SalesOrderLineId &&
@@ -613,9 +660,17 @@ namespace ApexERP.API.Controllers
                                 .SumAsync(x => (decimal?)(-x.Quantity), token) ?? 0m;
                         if (alreadyDispatched + line.Quantity > orderLine.Quantity)
                             throw new InvalidOperationException($"Delivery quantity exceeds the remaining quantity for sales-order line {orderLine.Id}.");
+                        var item = await _db.InventoryItems.FirstAsync(x =>
+                            x.Id == line.InventoryItemId && x.CompanyId == CompanyId, token);
+                        var requiresTrace = item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking;
+                        var selectedTraceId = traceByLine.GetValueOrDefault(line.Id);
+                        if (requiresTrace && selectedTraceId == Guid.Empty)
+                            throw new InvalidOperationException($"Select an exact non-quarantined lot/serial balance for tracked item {item.Sku} before posting this delivery line.");
+                        var traceReference = selectedTraceId == Guid.Empty ? "" : $"|TRACE:{selectedTraceId:N}";
                         var movement = await _inventory.IssueAsync(CompanyId, line.InventoryItemId,
                             current.WarehouseId, line.Quantity, current.DispatchDate, MovementType.Sale,
-                            $"DN-{current.Id:N}-{line.Id:N}", null, token, salesOrderId: order.Id,
+                            $"DN-{current.Id:N}-{line.Id:N}{traceReference}", null, token, salesOrderId: order.Id,
+                            traceBalanceId: selectedTraceId == Guid.Empty ? null : selectedTraceId,
                             deliveryNoteId: current.Id, deliveryNoteLineId: line.Id);
                         line.InventoryMovementId = movement.Id;
                     }
