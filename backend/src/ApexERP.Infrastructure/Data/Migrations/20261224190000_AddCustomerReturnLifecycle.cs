@@ -376,7 +376,27 @@ DECLARE v_status text; v_return_id uuid;
 BEGIN
     v_return_id := CASE WHEN TG_OP='DELETE' THEN OLD."CustomerReturnId" ELSE NEW."CustomerReturnId" END;
     SELECT "Status" INTO v_status FROM "CustomerReturns" WHERE "Id"=v_return_id;
-    IF v_status IN ('Inspected','Posted','Cancelled') THEN RAISE EXCEPTION 'Inspected, posted or cancelled return lines are immutable.'; END IF;
+    IF v_status IN ('Inspected','Posted','Cancelled') THEN
+        RAISE EXCEPTION 'Inspected, posted or cancelled return lines are immutable.';
+    END IF;
+    IF v_status='Draft' AND TG_OP<>'DELETE' AND
+       (NEW."InspectionStatus"<>'Pending' OR NEW."QuantityAccepted"<>0 OR NEW."QuantityRejected"<>0 OR NEW."CostOfSalesReversal"<>0) THEN
+        RAISE EXCEPTION 'Inspection decisions cannot be recorded before the return is received.';
+    END IF;
+    IF v_status='Received' THEN
+        IF TG_OP<>'UPDATE' THEN RAISE EXCEPTION 'Return lines cannot be added or deleted after physical receipt.'; END IF;
+        IF NEW."CustomerReturnId" IS DISTINCT FROM OLD."CustomerReturnId"
+           OR NEW."DeliveryNoteLineId" IS DISTINCT FROM OLD."DeliveryNoteLineId"
+           OR NEW."InventoryItemId" IS DISTINCT FROM OLD."InventoryItemId"
+           OR NEW."SourceInventoryMovementId" IS DISTINCT FROM OLD."SourceInventoryMovementId"
+           OR NEW."WarehouseId" IS DISTINCT FROM OLD."WarehouseId"
+           OR NEW."QuantityReturned" IS DISTINCT FROM OLD."QuantityReturned"
+           OR NEW."InventoryLotBalanceId" IS DISTINCT FROM OLD."InventoryLotBalanceId"
+           OR NEW."ArInvoiceLineId" IS DISTINCT FROM OLD."ArInvoiceLineId"
+           OR NEW."UnitCost" IS DISTINCT FROM OLD."UnitCost" THEN
+            RAISE EXCEPTION 'Received return source, quantity and valuation evidence cannot be changed during inspection.';
+        END IF;
+    END IF;
     IF TG_OP='DELETE' THEN RETURN OLD; END IF;
     RETURN NEW;
 END;
