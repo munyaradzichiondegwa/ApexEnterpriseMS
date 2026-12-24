@@ -57,6 +57,7 @@ public sealed class AddCustomerReturnLifecycle : Migration
             CustomerReturnId = t.Column<Guid>(type: "uuid", nullable: false),
             DeliveryNoteLineId = t.Column<Guid>(type: "uuid", nullable: false),
             InventoryItemId = t.Column<Guid>(type: "uuid", nullable: false),
+            WarehouseId = t.Column<Guid>(type: "uuid", nullable: true),
             QuantityReturned = t.Column<decimal>(type: "numeric(20,6)", nullable: false),
             QuantityAccepted = t.Column<decimal>(type: "numeric(20,6)", nullable: false),
             QuantityRejected = t.Column<decimal>(type: "numeric(20,6)", nullable: false),
@@ -79,6 +80,7 @@ public sealed class AddCustomerReturnLifecycle : Migration
             t.ForeignKey("FK_CustomerReturnLines_CustomerReturns_CustomerReturnId", x => x.CustomerReturnId, "CustomerReturns", "Id", onDelete: ReferentialAction.Cascade);
             t.ForeignKey("FK_CustomerReturnLines_DeliveryNoteLines_DeliveryNoteLineId", x => x.DeliveryNoteLineId, "DeliveryNoteLines", "Id", onDelete: ReferentialAction.Restrict);
             t.ForeignKey("FK_CustomerReturnLines_InventoryItems_InventoryItemId", x => x.InventoryItemId, "InventoryItems", "Id", onDelete: ReferentialAction.Restrict);
+            t.ForeignKey("FK_CustomerReturnLines_Warehouses_WarehouseId", x => x.WarehouseId, "Warehouses", "Id", onDelete: ReferentialAction.Restrict);
             t.ForeignKey("FK_CustomerReturnLines_InventoryLotBalances_InventoryLotBalanceId", x => x.InventoryLotBalanceId, "InventoryLotBalances", "Id", onDelete: ReferentialAction.Restrict);
             t.ForeignKey("FK_CustomerReturnLines_ArInvoiceLines_ArInvoiceLineId", x => x.ArInvoiceLineId, "ArInvoiceLines", "Id", onDelete: ReferentialAction.Restrict);
             t.CheckConstraint("CK_CustomerReturnLines_Quantity", "\"QuantityReturned\" > 0 AND \"QuantityAccepted\" >= 0 AND \"QuantityRejected\" >= 0 AND \"QuantityAccepted\" + \"QuantityRejected\" <= \"QuantityReturned\"");
@@ -120,6 +122,7 @@ public sealed class AddCustomerReturnLifecycle : Migration
         m.CreateIndex("IX_CustomerReturnLines_CustomerReturnId", "CustomerReturnLines", "CustomerReturnId");
         m.CreateIndex("IX_CustomerReturnLines_DeliveryNoteLineId", "CustomerReturnLines", "DeliveryNoteLineId");
         m.CreateIndex("IX_CustomerReturnLines_InventoryItemId", "CustomerReturnLines", "InventoryItemId");
+        m.CreateIndex("IX_CustomerReturnLines_WarehouseId", "CustomerReturnLines", "WarehouseId");
         m.CreateIndex("IX_CustomerReturnLines_InventoryLotBalanceId", "CustomerReturnLines", "InventoryLotBalanceId");
         m.CreateIndex("IX_CustomerReturnLines_ArInvoiceLineId", "CustomerReturnLines", "ArInvoiceLineId");
         m.CreateIndex("IX_ArCreditNoteLines_CompanyId_CustomerReturnLineId", "ArCreditNoteLines", new[] { "CompanyId", "CustomerReturnLineId" });
@@ -252,19 +255,23 @@ ON "CustomerReturnLines" FOR EACH ROW EXECUTE FUNCTION fn_guard_customer_return_
 
 CREATE OR REPLACE FUNCTION fn_guard_customer_return_inventory_movement() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
-DECLARE v_company uuid; v_return uuid; v_item uuid; v_accepted numeric; v_cost numeric; v_disposition text; v_status text; v_trace uuid; v_used numeric;
+DECLARE v_company uuid; v_return uuid; v_item uuid; v_accepted numeric; v_cost numeric; v_disposition text; v_status text; v_trace uuid; v_used numeric; v_line_warehouse uuid;
 BEGIN
     IF NEW."MovementType"=7 THEN
+        IF NEW."CustomerReturnId" IS NULL OR NEW."CustomerReturnLineId" IS NULL THEN
+            RAISE EXCEPTION 'Customer-return movement type requires both source identifiers.';
+        END IF;
         PERFORM pg_advisory_xact_lock(hashtextextended(NEW."CustomerReturnLineId"::text, 2));
-        SELECT l."CompanyId",l."CustomerReturnId",l."InventoryItemId",l."QuantityAccepted",l."UnitCost",l."Disposition",r."Status",l."InventoryLotBalanceId"
-          INTO v_company,v_return,v_item,v_accepted,v_cost,v_disposition,v_status,v_trace
+        SELECT l."CompanyId",l."CustomerReturnId",l."InventoryItemId",l."QuantityAccepted",l."UnitCost",l."Disposition",r."Status",l."InventoryLotBalanceId",l."WarehouseId"
+          INTO v_company,v_return,v_item,v_accepted,v_cost,v_disposition,v_status,v_trace,v_line_warehouse
           FROM "CustomerReturnLines" l JOIN "CustomerReturns" r ON r."Id"=l."CustomerReturnId"
          WHERE l."Id"=NEW."CustomerReturnLineId";
         IF v_company IS DISTINCT FROM NEW."CompanyId" OR v_return IS DISTINCT FROM NEW."CustomerReturnId"
            OR v_item IS DISTINCT FROM NEW."InventoryItemId" OR v_status IS DISTINCT FROM 'Inspected'
            OR v_accepted<=0 OR v_disposition NOT IN ('Restock','Quarantine','Rework')
            OR NEW."Quantity"<=0 OR NEW."UnitCost"<>v_cost
-           OR NEW."Reference" IS DISTINCT FROM ('CR-'||NEW."CustomerReturnId"::text||'-'||NEW."CustomerReturnLineId"::text) THEN
+           OR NEW."WarehouseId" IS DISTINCT FROM v_line_warehouse
+           OR NEW."Reference" IS DISTINCT FROM ('CR-'||replace(NEW."CustomerReturnId"::text,'-','')||'-'||replace(NEW."CustomerReturnLineId"::text,'-','')) THEN
             RAISE EXCEPTION 'Customer-return inventory movement must match the inspected return line, cost, quantity and source.';
         END IF;
         IF v_trace IS NOT NULL AND NOT EXISTS (
@@ -360,6 +367,7 @@ DROP FUNCTION IF EXISTS fn_guard_customer_return_line_source();
 DROP FUNCTION IF EXISTS fn_guard_customer_return_header();
 """);
         m.DropForeignKey("FK_InventoryMovements_CustomerReturnLines_CustomerReturnLineId", "InventoryMovements");
+        m.DropForeignKey("FK_CustomerReturnLines_Warehouses_WarehouseId", "CustomerReturnLines");
         m.DropForeignKey("FK_InventoryMovements_CustomerReturns_CustomerReturnId", "InventoryMovements");
         m.DropForeignKey("FK_ArCreditNotes_CustomerReturns_CustomerReturnId", "ArCreditNotes");
         m.DropTable("ArCreditNoteLines");
