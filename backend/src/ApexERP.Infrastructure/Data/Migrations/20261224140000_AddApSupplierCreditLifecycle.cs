@@ -133,7 +133,7 @@ public sealed class AddApSupplierCreditLifecycle : Migration
         migrationBuilder.CreateIndex("IX_ApSupplierCreditNotes_CompanyId_CreditNoteNo",
             "ApSupplierCreditNotes", new[] { "CompanyId", "CreditNoteNo" }, unique: true);
         migrationBuilder.CreateIndex("IX_ApSupplierCreditNotes_CompanyId_SupplierReturnId_ApInvoiceId",
-            "ApSupplierCreditNotes", new[] { "CompanyId", "SupplierReturnId", "ApInvoiceId" }, unique: true);
+            "ApSupplierCreditNotes", new[] { "CompanyId", "SupplierReturnId", "ApInvoiceId" });
         migrationBuilder.CreateIndex("IX_ApSupplierCreditNotes_CompanyId_SupplierId_Status_CreditNoteDate",
             "ApSupplierCreditNotes", new[] { "CompanyId", "SupplierId", "Status", "CreditNoteDate" });
         migrationBuilder.CreateIndex("IX_ApSupplierCreditNotes_ApInvoiceId", "ApSupplierCreditNotes", "ApInvoiceId");
@@ -147,7 +147,7 @@ public sealed class AddApSupplierCreditLifecycle : Migration
         migrationBuilder.CreateIndex("IX_ApSupplierCreditNotes_ProjectId", "ApSupplierCreditNotes", "ProjectId");
 
         migrationBuilder.CreateIndex("IX_ApSupplierCreditNoteLines_CompanyId_SupplierReturnLineId",
-            "ApSupplierCreditNoteLines", new[] { "CompanyId", "SupplierReturnLineId" }, unique: true);
+            "ApSupplierCreditNoteLines", new[] { "CompanyId", "SupplierReturnLineId" });
         migrationBuilder.CreateIndex("IX_ApSupplierCreditNoteLines_CompanyId_ApSupplierCreditNoteId_ApInvoiceLineId",
             "ApSupplierCreditNoteLines", new[] { "CompanyId", "ApSupplierCreditNoteId", "ApInvoiceLineId" });
         migrationBuilder.CreateIndex("IX_ApSupplierCreditNoteLines_ApInvoiceLineId", "ApSupplierCreditNoteLines", "ApInvoiceLineId");
