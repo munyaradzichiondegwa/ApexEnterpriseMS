@@ -174,6 +174,7 @@ namespace ApexERP.Application.Services
                         ?? throw new InvalidOperationException("Only an inspected customer return can create an inventory receipt.");
                     if (sourceLine.QuantityAccepted <= 0m || sourceLine.QuantityAccepted != quantity ||
                         sourceLine.Disposition is not ("Restock" or "Quarantine" or "Rework") ||
+                        sourceLine.WarehouseId != warehouseId ||
                         Math.Abs(sourceLine.UnitCost - unitCost) > 0.000001m ||
                         sourceLine.InventoryLotBalanceId != traceBalanceId)
                         throw new InvalidOperationException("The return receipt quantity, cost, disposition and original trace identity must exactly match the inspected return line.");
