@@ -182,6 +182,13 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
                 Name = "Reservable item", QuantityOnHand = 5m, AverageCost = 10m, IsActive = true,
                 AssetAccountId = inventoryAssetId, CogsAccountId = cogsAccountId, ValuationMethod = ValuationMethod.AVCO
             });
+            // The reservation-release assertion below performs a real adjustment issue.
+            // Configure its loss account so the test exercises the complete inventory posting path.
+            seed.CompanySettings.Add(new CompanySetting
+            {
+                CompanyId = companyId, Key = "inventory.accounting.adjustmentLossAccountId",
+                Value = cogsAccountId.ToString()
+            });
             await seed.SaveChangesAsync();
         }
 
