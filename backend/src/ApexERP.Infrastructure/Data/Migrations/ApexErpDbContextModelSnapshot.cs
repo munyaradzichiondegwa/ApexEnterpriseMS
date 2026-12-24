@@ -2309,6 +2309,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.HasIndex("ArInvoiceId");
                     b.HasIndex("SalesOrderLineId");
+                    b.HasIndex("ArInvoiceId", "SalesOrderLineId").IsUnique()
+                        .HasFilter("\"SalesOrderLineId\" IS NOT NULL");
 
                     b.ToTable("ArInvoiceLines");
                 });
