@@ -76,7 +76,7 @@ namespace ApexERP.Application.Services
                     var note = new ApSupplierCreditNote
                     {
                         CompanyId = companyId,
-                        CreditNoteNo = await GenerateNoAsync(companyId, "SCN", token),
+                        CreditNoteNo = (await GenerateNoAsync(companyId, "SCN", token)) + "-" + (created.Count + 1).ToString("D2"),
                         SupplierId = invoice.SupplierId,
                         SupplierReturnId = supplierReturnId,
                         ApInvoiceId = invoice.Id,
