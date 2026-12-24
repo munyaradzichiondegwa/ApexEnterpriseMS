@@ -193,11 +193,6 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
             returnId = header.Id;
             var line = NewLine(seed, seed.FirstDeliveryLineId, seed.FirstIssueMovementId, 5m);
             line.CustomerReturnId = returnId;
-            line.QuantityAccepted = 5m;
-            line.QuantityRejected = 0m;
-            line.InspectionStatus = "Accepted";
-            line.Disposition = "Restock";
-            line.CostOfSalesReversal = 20m;
             line.ArInvoiceLineId = seed.FirstInvoiceLineId;
             prepare.CustomerReturnLines.Add(line);
             await prepare.SaveChangesAsync();
@@ -205,6 +200,12 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
             header.Status = "Received";
             header.ReceivedBy = seed.ActorId;
             header.ReceivedAt = DateTime.UtcNow;
+            await prepare.SaveChangesAsync();
+            line.QuantityAccepted = 5m;
+            line.QuantityRejected = 0m;
+            line.InspectionStatus = "Accepted";
+            line.Disposition = "Restock";
+            line.CostOfSalesReversal = 20m;
             await prepare.SaveChangesAsync();
             header.Status = "Inspected";
             header.InspectedBy = seed.ActorId;
