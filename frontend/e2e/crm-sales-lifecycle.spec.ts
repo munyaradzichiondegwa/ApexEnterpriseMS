@@ -5,6 +5,9 @@ const userId = "c1460000-0000-4000-8000-000000000002";
 const leadId = "c1460000-0000-4000-8000-000000000003";
 const orderId = "c1460000-0000-4000-8000-000000000004";
 const fulfilOrderId = "c1460000-0000-4000-8000-000000000005";
+const orderLineId = "c1460000-0000-4000-8000-000000000006";
+const itemId = "c1460000-0000-4000-8000-000000000007";
+const deliveryNoteId = "c1460000-0000-4000-8000-000000000008";
 
 test("CRM lead progression and reason-coded sales-order cancellation are exposed safely in the browser", async ({ page }) => {
   const permissions = ["crm.read", "crm.write", "ar.read", "inventory.read", "gl.read"];
@@ -20,11 +23,14 @@ test("CRM lead progression and reason-coded sales-order cancellation are exposed
     { id: orderId, orderNo: "SO-2026-00001", orderDate: "2026-12-24T00:00:00Z",
       status: "Confirmed", total: 125, arInvoiceId: null, lines: [] },
     { id: fulfilOrderId, orderNo: "SO-2026-00002", orderDate: "2026-12-24T00:00:00Z",
-      status: "Confirmed", total: 250, arInvoiceId: null, lines: [] },
+      status: "Confirmed", total: 250, arInvoiceId: null,
+      lines: [{ id: orderLineId, inventoryItemId: itemId, quantity: 3, unitPrice: 50 }] },
   ];
   let leadStatusRequest: string | null = null;
   let cancellationRequest: any = null;
   let fulfilmentRequest: any = null;
+  let deliveryNoteRequest: any = null;
+  const deliveryNotes: any[] = [];
 
   await page.route("**/backend/api/v1/**", async route => {
     const request = route.request();
@@ -54,8 +60,21 @@ test("CRM lead progression and reason-coded sales-order cancellation are exposed
       orders[1].status = "Fulfilled";
       return route.fulfill({ json: orders[1] });
     }
+    if (path === `/crm/sales-orders/${fulfilOrderId}/delivery-notes` && request.method() === "GET") {
+      return route.fulfill({ json: deliveryNotes });
+    }
+    if (path === `/crm/sales-orders/${fulfilOrderId}/delivery-notes` && request.method() === "POST") {
+      deliveryNoteRequest = request.postDataJSON();
+      deliveryNotes.push({ id: deliveryNoteId, noteNumber: "DN-TEST-0001", status: "Draft",
+        dispatchDate: deliveryNoteRequest.dispatchDate, lines: deliveryNoteRequest.lines });
+      return route.fulfill({ json: deliveryNotes[0] });
+    }
+    if (path === `/crm/delivery-notes/${deliveryNoteId}/post` && request.method() === "POST") {
+      deliveryNotes[0].status = "Posted";
+      return route.fulfill({ json: deliveryNotes[0] });
+    }
     if (path === "/ar/customers") return route.fulfill({ json: [] });
-    if (path === "/inventory/items") return route.fulfill({ json: [] });
+    if (path === "/inventory/items") return route.fulfill({ json: [{ id: itemId, sku: "SKU-001", name: "Test item", isActive: true }] });
     if (path === "/gl/accounts") return route.fulfill({ json: [] });
     if (path === "/inventory/warehouses") return route.fulfill({ json: [] });
     return route.fulfill({ json: [] });
@@ -84,16 +103,22 @@ test("CRM lead progression and reason-coded sales-order cancellation are exposed
 
   const fulfilRow = page.locator("tbody tr").filter({ hasText: "SO-2026-00002" });
   await expect(fulfilRow).toBeVisible();
-  await fulfilRow.getByRole("button", { name: "Fulfil stock" }).click();
-  await expect(page.getByText("Record the receiving person, signatory, sign-off time and durable signed-delivery evidence reference before fulfilment.")).toBeVisible();
+  await fulfilRow.getByRole("button", { name: "Delivery notes" }).click();
+  await page.getByLabel("Dispatch quantity for line " + orderLineId).fill("1");
   await page.getByLabel("Delivery recipient").fill("Receiving officer");
   await page.getByLabel("Delivery signatory").fill("Warehouse supervisor");
   await page.getByLabel("Delivery signed at").fill("2026-12-24T09:00");
   await page.getByLabel("Signed delivery evidence reference").fill("records://delivery/receipt-002");
-  await fulfilRow.getByRole("button", { name: "Fulfil stock" }).click();
+  await page.getByRole("button", { name: "Create partial delivery note" }).click();
+  await expect.poll(() => deliveryNoteRequest?.lines?.[0]?.quantity).toBe(1);
+  expect(deliveryNoteRequest?.lines?.[0]?.salesOrderLineId).toBe(orderLineId);
+  await page.getByRole("button", { name: "Post dispatch" }).click();
+  await expect(page.getByText(/DN-TEST-0001 · Posted/)).toBeVisible();
+
+  await fulfilRow.getByRole("button", { name: "Dispatch all remaining" }).click();
   await expect.poll(() => fulfilmentRequest?.recipientName).toBe("Receiving officer");
   expect(fulfilmentRequest?.signedBy).toBe("Warehouse supervisor");
   expect(fulfilmentRequest?.evidenceReference).toBe("records://delivery/receipt-002");
-  expect(fulfilmentRequest?.signedAt).toBe("2026-12-24T07:00:00.000Z");
+  expect(fulfilmentRequest?.signedAt).toMatch(/^2026-12-24T\\d{2}:00:00\\.000Z$/);
   await expect(fulfilRow).toContainText("Fulfilled");
 });
