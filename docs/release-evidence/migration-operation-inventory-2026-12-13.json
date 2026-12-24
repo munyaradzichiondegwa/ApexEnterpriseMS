@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr131-gap-closure-audit-2026-12-20",
   "branch": "engineering/pr131-gap-closure-20261220",
-  "sourceFileCount": 98,
-  "migrationIdCount": 98,
+  "sourceFileCount": 101,
+  "migrationIdCount": 101,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2188,6 +2188,63 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261224020000"
+    },
+    {
+      "migrationId": "20261224090000_AddAssetAcquisitionSource",
+      "className": "AddAssetAcquisitionSource",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224090000_AddAssetAcquisitionSource.cs",
+      "sourceSha": "d967dc3e7eb023e211725f367551d2459ad02c24",
+      "operations": {
+        "AddColumn": 1,
+        "CreateIndex": 1
+      },
+      "referencedIdentifiers": [
+        "AcquisitionJournalLineId",
+        "FixedAssets",
+        "IX_FixedAssets_CompanyId_AcquisitionJournalLineId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261224090000"
+    },
+    {
+      "migrationId": "20261224120000_AddSupplierReturnApInvoiceLineLink",
+      "className": "AddSupplierReturnApInvoiceLineLink",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224120000_AddSupplierReturnApInvoiceLineLink.cs",
+      "sourceSha": "1d580c124cd2065059a53277c0433692dcf93f54",
+      "operations": {
+        "AddColumn": 1,
+        "CreateIndex": 1,
+        "AddForeignKey": 1,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "ApInvoiceLineId",
+        "SupplierReturnLines",
+        "IX_SupplierReturnLines_CompanyId_ApInvoiceLineId",
+        "FK_SupplierReturnLines_ApInvoiceLines_ApInvoiceLineId",
+        "ApInvoiceLines",
+        "ApInvoices",
+        "TR_SupplierReturnLines_ApInvoiceLineCompany",
+        "fn_guard_supplier_return_ap_invoice_line_company"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261224120000"
+    },
+    {
+      "migrationId": "20261224130000_AddSupplierReturnApInvoiceLineFkIndex",
+      "className": "AddSupplierReturnApInvoiceLineFkIndex",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224130000_AddSupplierReturnApInvoiceLineFkIndex.cs",
+      "sourceSha": "ea41fd02965dbb2fc11a6e08390bc113e443dec2",
+      "operations": {
+        "CreateIndex": 1
+      },
+      "referencedIdentifiers": [
+        "IX_SupplierReturnLines_ApInvoiceLineId",
+        "SupplierReturnLines",
+        "ApInvoiceLineId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261224130000"
     }
   ],
   "verificationBaseline": {
