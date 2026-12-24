@@ -367,7 +367,7 @@ export default function CrmPage() {
                     </div>
                     {traceDispatch?.noteId === note.id && <div className="basis-full mt-2 border-t pt-3 space-y-3">
                       <p className="text-xs text-slate-600">Select the exact stock lot or serial being dispatched. Quarantined and expired balances are excluded; the selection is revalidated during posting.</p>
-                      {traceDispatch.lines.filter((line: any) => line.required).map((line: any) => <div key={line.deliveryNoteLineId} className="grid grid-cols-1 md:grid-cols-2 gap-2 items-center">
+                      {traceDispatch?.lines.filter((line: any) => line.required).map((line: any) => <div key={line.deliveryNoteLineId} className="grid grid-cols-1 md:grid-cols-2 gap-2 items-center">
                         <div className="text-xs"><strong>{line.sku}</strong> — {line.itemName}; dispatch {Number(line.quantity).toFixed(6)}</div>
                         <select className="input text-xs" value={traceSelections[line.deliveryNoteLineId] ?? ""} onChange={e => setTraceSelections(current => ({ ...current, [line.deliveryNoteLineId]: e.target.value }))}>
                           <option value="">Select lot / serial</option>
