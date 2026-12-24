@@ -9,7 +9,7 @@ namespace ApexERP.Application.Services
 
     /// <summary>PRD Module 4 (Accounts Payable): supplier invoicing with VAT input and Withholding
     /// Tax (WHT) calculation on qualifying non-compliant suppliers, payments, and GL auto-posting.</summary>
-    public class ApService
+    public partial class ApService
     {
         private readonly ApexErpDbContext _db;
         private readonly GlPostingService _gl;
