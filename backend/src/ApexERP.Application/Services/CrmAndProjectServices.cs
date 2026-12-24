@@ -147,7 +147,13 @@ namespace ApexERP.Application.Services
                 var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, token)
                     ?? throw new InvalidOperationException("Company not found.");
                 var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
-                var invoiceCurrency = (order.Currency ?? customer.Currency).Trim().ToUpperInvariant();
+                // Legacy orders pre-dating the immutable currency snapshot must be reconciled
+                // explicitly. Falling back to the customer's current currency can silently
+                // redenominate an already-agreed sale.
+                if (string.IsNullOrWhiteSpace(order.Currency) || order.Currency.Length != 3 ||
+                    order.Currency.Any(c => c < 'A' || c > 'Z'))
+                    throw new InvalidOperationException("The sales order has no valid transaction-currency snapshot. Reconcile its original currency before invoicing.");
+                var invoiceCurrency = order.Currency;
                 var fxRate = 1m;
                 if (!string.Equals(invoiceCurrency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
                 {
