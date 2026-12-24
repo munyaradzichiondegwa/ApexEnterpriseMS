@@ -13,6 +13,9 @@ export default function DashboardPage() {
   const [balanceSheet, setBalanceSheet] = useState<any>(null);
   const [incomeStatement, setIncomeStatement] = useState<any>(null);
   const [lowStock, setLowStock] = useState<any[]>([]);
+  const [balanceSheetAvailable, setBalanceSheetAvailable] = useState(false);
+  const [incomeStatementAvailable, setIncomeStatementAvailable] = useState(false);
+  const [lowStockAvailable, setLowStockAvailable] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [exec, setExec] = useState<any>(null);
   const [execError, setExecError] = useState<string | null>(null);
@@ -30,6 +33,9 @@ export default function DashboardPage() {
     ]).then(([bs, is, ls, ex]) => {
       if (ex.status === "fulfilled") setExec(ex.value.data);
       else setExecError("The control and cash dashboard is not available to your role or could not be loaded.");
+      setBalanceSheetAvailable(bs.status === "fulfilled");
+      setIncomeStatementAvailable(is.status === "fulfilled");
+      setLowStockAvailable(ls.status === "fulfilled");
       if (bs.status === "fulfilled") setBalanceSheet(bs.value.data);
       if (is.status === "fulfilled") setIncomeStatement(is.value.data);
       if (ls.status === "fulfilled") setLowStock(ls.value.data);
@@ -51,19 +57,19 @@ export default function DashboardPage() {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
         <div className="card">
           <div className="text-xs uppercase text-slate-400 font-medium">Total Assets</div>
-          <div className="text-2xl font-bold mt-1">{fmt(balanceSheet?.totalAssets)}</div>
+          <div className="text-2xl font-bold mt-1">{balanceSheetAvailable ? fmt(balanceSheet?.totalAssets) : "Unavailable"}</div>
         </div>
         <div className="card">
           <div className="text-xs uppercase text-slate-400 font-medium">Total Liabilities</div>
-          <div className="text-2xl font-bold mt-1">{fmt(balanceSheet?.totalLiabilities)}</div>
+          <div className="text-2xl font-bold mt-1">{balanceSheetAvailable ? fmt(balanceSheet?.totalLiabilities) : "Unavailable"}</div>
         </div>
         <div className="card">
           <div className="text-xs uppercase text-slate-400 font-medium">YTD Net Profit</div>
-          <div className="text-2xl font-bold mt-1">{fmt(incomeStatement?.netProfit)}</div>
+          <div className="text-2xl font-bold mt-1">{incomeStatementAvailable ? fmt(incomeStatement?.netProfit) : "Unavailable"}</div>
         </div>
         <div className="card">
           <div className="text-xs uppercase text-slate-400 font-medium">Low Stock Items</div>
-          <div className="text-2xl font-bold mt-1">{lowStock.length}</div>
+          <div className="text-2xl font-bold mt-1">{lowStockAvailable ? lowStock.length : "Unavailable"}</div>
         </div>
       </div>
 
@@ -72,13 +78,14 @@ export default function DashboardPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="card">
           <h2 className="font-semibold mb-3">YTD Income vs Expense</h2>
-          <div className="flex justify-between text-sm py-1"><span className="text-slate-500">Income</span><span className="font-medium">{fmt(incomeStatement?.totalIncome)}</span></div>
-          <div className="flex justify-between text-sm py-1"><span className="text-slate-500">Expense</span><span className="font-medium">{fmt(incomeStatement?.totalExpense)}</span></div>
-          <div className="flex justify-between text-sm py-1 border-t border-slate-200 mt-1 pt-2"><span className="font-semibold">Net Profit</span><span className="font-semibold">{fmt(incomeStatement?.netProfit)}</span></div>
+          <div className="flex justify-between text-sm py-1"><span className="text-slate-500">Income</span><span className="font-medium">{incomeStatementAvailable ? fmt(incomeStatement?.totalIncome) : "Unavailable"}</span></div>
+          <div className="flex justify-between text-sm py-1"><span className="text-slate-500">Expense</span><span className="font-medium">{incomeStatementAvailable ? fmt(incomeStatement?.totalExpense) : "Unavailable"}</span></div>
+          <div className="flex justify-between text-sm py-1 border-t border-slate-200 mt-1 pt-2"><span className="font-semibold">Net Profit</span><span className="font-semibold">{incomeStatementAvailable ? fmt(incomeStatement?.netProfit) : "Unavailable"}</span></div>
         </div>
         <div className="card">
           <h2 className="font-semibold mb-3">Items Below Reorder Level</h2>
-          {lowStock.length === 0 && <p className="text-sm text-slate-400">All stock levels healthy.</p>}
+          {!lowStockAvailable && <p className="text-sm text-amber-700">Stock data is unavailable to your role or could not be loaded.</p>}
+          {lowStockAvailable && lowStock.length === 0 && <p className="text-sm text-slate-400">All stock levels healthy.</p>}
           <ul className="text-sm divide-y divide-slate-100">
             {lowStock.slice(0, 6).map((item) => (
               <li key={item.id} className="py-1.5 flex justify-between">
