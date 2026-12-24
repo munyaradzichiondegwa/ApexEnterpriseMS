@@ -29,12 +29,13 @@ public sealed class CustomerReturnService
         string reason, IReadOnlyCollection<CustomerReturnLineInput> lines, Guid actorId, CancellationToken ct = default)
     {
         if (companyId == Guid.Empty || deliveryNoteId == Guid.Empty || actorId == Guid.Empty ||
-            returnDate == default || string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 5 ||
-            lines == null || lines.Count == 0)
+            returnDate == default || string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 5 || reason.Trim().Length > 1000 ||
+            returnDate.Date > DateTime.UtcNow.Date || lines == null || lines.Count == 0)
             throw new InvalidOperationException("A posted delivery, return date, reason and at least one return line are required.");
         if (lines.Any(x => x.DeliveryNoteLineId == Guid.Empty || x.QuantityReturned <= 0m) ||
-            lines.Select(x => x.DeliveryNoteLineId).Distinct().Count() != lines.Count)
-            throw new InvalidOperationException("Return lines must have unique delivery-line references and positive quantities.");
+            lines.GroupBy(x => new { x.DeliveryNoteLineId, x.InventoryLotBalanceId }).Any(g => g.Count() > 1))
+            throw new InvalidOperationException("Return lines must have unique delivery-line and traceability references with positive quantities.");
+        var normalizedReturnDate = DateTime.SpecifyKind(returnDate.Date, DateTimeKind.Utc);
 
         return _db.InTransactionAsync(async token =>
         {
@@ -75,7 +76,7 @@ public sealed class CustomerReturnService
                 SalesOrderId = order.Id,
                 DeliveryNoteId = note.Id,
                 CustomerId = customer.Id,
-                ReturnDate = returnDate,
+                ReturnDate = normalizedReturnDate,
                 Reason = reason.Trim(),
                 Status = "Draft",
                 PreparedBy = actorId,
