@@ -148,7 +148,6 @@ namespace ApexERP.API.Controllers
                     if (string.IsNullOrWhiteSpace(approvedCurrency) ||
                         !string.Equals(approvedCurrency, quoteCurrency, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException("The customer currency changed after this quote version was created; restore the original currency before revising, or create a new quote with the new currency.");
-
                     var itemIds = request.Lines.Select(x => x.InventoryItemId).Distinct().ToList();
                     var items = await _db.InventoryItems.Where(x => itemIds.Contains(x.Id) &&
                         x.CompanyId == CompanyId && x.IsActive).ToDictionaryAsync(x => x.Id, token);
