@@ -607,6 +607,26 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
         Assert.Equal("Rejected", rejected.Status);
         Assert.Equal("Commercial terms need correction.", rejected.DecisionReason);
 
+        await using (var driftedCurrency = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var customer = await driftedCurrency.Customers.SingleAsync(x => x.Id == customerId);
+            customer.Currency = "EUR";
+            await driftedCurrency.SaveChangesAsync();
+        }
+        var revisionCurrencyDrift = Assert.IsType<ConflictObjectResult>(
+            await ActAsync(creatorId, c => c.ReviseSalesQuote(created.Id,
+                new ReviseSalesQuoteRequest(expiry,
+                    new List<SalesQuoteLineRequest> { new(itemId, 3m, 14m) }, "Revised offer"),
+                CancellationToken.None)));
+        Assert.Contains("customer currency changed", revisionCurrencyDrift.Value!.GetType()
+            .GetProperty("error")!.GetValue(revisionCurrencyDrift.Value)!.ToString());
+        await using (var restoredRevisionCurrency = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var customer = await restoredRevisionCurrency.Customers.SingleAsync(x => x.Id == customerId);
+            customer.Currency = "USD";
+            await restoredRevisionCurrency.SaveChangesAsync();
+        }
+
         var revised = Assert.IsType<SalesQuote>(Assert.IsType<OkObjectResult>(
             await ActAsync(creatorId, c => c.ReviseSalesQuote(created.Id,
                 new ReviseSalesQuoteRequest(expiry,
