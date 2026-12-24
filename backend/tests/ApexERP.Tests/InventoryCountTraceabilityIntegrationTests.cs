@@ -157,6 +157,8 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         var itemId = Guid.NewGuid();
         var otherItemId = Guid.NewGuid();
         var otherLotBalanceId = Guid.NewGuid();
+        var expiredLotBalanceId = Guid.NewGuid();
+        var initialQuarantineActorId = Guid.NewGuid();
         var warehouseId = Guid.NewGuid();
         var assetAccountId = Guid.NewGuid();
         var expenseAccountId = Guid.NewGuid();
@@ -191,10 +193,16 @@ public sealed class InventoryCountTraceabilityIntegrationTests
                 Quantity = 1m, UnitCost = 4m, Reference = "EXPIRY-ALERT-SEED-" + index
             }));
             seed.InventoryLotBalances.AddRange(
-                new InventoryLotBalance { CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId, LotNumber = "LOT-EXPIRED", ExpiryDate = today.AddDays(-1), QuantityOnHand = 1m, UnitCost = 4m, SourceMovementId = movementIds[0], IsQuarantined = true, QuarantineReason = "Expired batch held for controlled disposal" },
+                new InventoryLotBalance { Id = expiredLotBalanceId, CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId, LotNumber = "LOT-EXPIRED", ExpiryDate = today.AddDays(-1), QuantityOnHand = 1m, UnitCost = 4m, SourceMovementId = movementIds[0], IsQuarantined = true, QuarantineReason = "Expired batch held for controlled disposal", QuarantinedAt = today.AddDays(-1), QuarantinedBy = initialQuarantineActorId },
                 new InventoryLotBalance { CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId, LotNumber = "LOT-DUE", ExpiryDate = today.AddDays(10), QuantityOnHand = 1m, UnitCost = 4m, SourceMovementId = movementIds[1] },
                 new InventoryLotBalance { CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId, LotNumber = "LOT-NO-DATE", ExpiryDate = null, QuantityOnHand = 1m, UnitCost = 4m, SourceMovementId = movementIds[2] },
                 new InventoryLotBalance { Id = otherLotBalanceId, CompanyId = otherCompanyId, InventoryItemId = otherItemId, LotNumber = "OTHER-LOT", ExpiryDate = today.AddDays(-2), QuantityOnHand = 1m, UnitCost = 8m, SourceMovementId = movementIds[3] });
+            seed.InventoryLotQuarantineEvents.Add(new InventoryLotQuarantineEvent
+            {
+                CompanyId = companyId, InventoryLotBalanceId = expiredLotBalanceId,
+                Action = "Quarantined", Reason = "Expired batch held for controlled disposal",
+                ActorId = initialQuarantineActorId, OccurredAt = today.AddDays(-1)
+            });
             await seed.SaveChangesAsync();
         }
 
@@ -322,6 +330,8 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         var assetAccountId = Guid.NewGuid();
         var lossAccountId = Guid.NewGuid();
         var sourceMovementId = Guid.NewGuid();
+        var lotBalanceId = Guid.NewGuid();
+        var initialQuarantineActorId = Guid.NewGuid();
         var preparerId = Guid.NewGuid();
         var counterId = Guid.NewGuid();
         var posterId = Guid.NewGuid();
@@ -370,10 +380,17 @@ public sealed class InventoryCountTraceabilityIntegrationTests
             });
             seed.InventoryLotBalances.Add(new InventoryLotBalance
             {
-                CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                Id = lotBalanceId, CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
                 LotNumber = "EXPIRED-LOT", ExpiryDate = new DateTime(2026, 12, 22),
                 QuantityOnHand = 1m, UnitCost = 5m, SourceMovementId = sourceMovementId,
-                IsQuarantined = true, QuarantineReason = "Expired stock held for disposal"
+                IsQuarantined = true, QuarantineReason = "Expired stock held for disposal",
+                QuarantinedAt = countDate.AddDays(-1), QuarantinedBy = initialQuarantineActorId
+            });
+            seed.InventoryLotQuarantineEvents.Add(new InventoryLotQuarantineEvent
+            {
+                CompanyId = companyId, InventoryLotBalanceId = lotBalanceId,
+                Action = "Quarantined", Reason = "Expired stock held for disposal",
+                ActorId = initialQuarantineActorId, OccurredAt = countDate.AddDays(-1)
             });
             await seed.SaveChangesAsync();
         }
