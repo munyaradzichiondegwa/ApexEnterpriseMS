@@ -1461,6 +1461,22 @@ public sealed class SupplyChainIntegrationTests
             Assert.Equal(invoiceLineId, draft.Lines.Single().ApInvoiceLineId);
             var posted = await CreateSupplyChainService(ctx).PostSupplierReturnAsync(companyId, draft.Id, Guid.NewGuid());
             Assert.Equal("Posted", posted.Status);
+
+            // A settled or partly settled invoice remains a valid posted source for a supplier return.
+            // Procurement reconciliation must not mistake payment status for an invoice reversal.
+            invoice.Status = InvoiceStatus.Paid;
+            await ctx.SaveChangesAsync();
+            var paidSourceReconciliation = await CreateSupplyChainService(ctx)
+                .GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
+            Assert.DoesNotContain(paidSourceReconciliation.Exceptions,
+                x => x.Contains("invalid or non-posted AP invoice-line source link"));
+
+            invoice.Status = InvoiceStatus.Partial;
+            await ctx.SaveChangesAsync();
+            var partialSourceReconciliation = await CreateSupplyChainService(ctx)
+                .GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
+            Assert.DoesNotContain(partialSourceReconciliation.Exceptions,
+                x => x.Contains("invalid or non-posted AP invoice-line source link"));
         }
 
         await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
