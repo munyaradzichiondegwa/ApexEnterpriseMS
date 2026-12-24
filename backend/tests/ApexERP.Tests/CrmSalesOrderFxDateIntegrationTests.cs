@@ -474,9 +474,9 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
             var blockedOrder = await crm.CreateSalesOrderAsync(companyId, customerId, today,
                 new[] { new SalesOrderLineRequest(itemId, 1m, 20m) });
 
-            async Task<IActionResult> Confirm(Guid orderId)
+            CrmController CreateController()
             {
-                var controller = new CrmController(quarantineContext, crm, audit, inventory)
+                return new CrmController(quarantineContext, crm, audit, inventory)
                 {
                     ControllerContext = new ControllerContext
                     {
@@ -492,21 +492,32 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
                         }
                     }
                 };
-                return await controller.ConfirmSalesOrder(orderId);
             }
 
-            Assert.IsType<OkObjectResult>(await Confirm(usableOrder.Id));
-            var conflict = Assert.IsType<ConflictObjectResult>(await Confirm(blockedOrder.Id));
+            Assert.IsType<OkObjectResult>(await CreateController().ConfirmSalesOrder(usableOrder.Id));
+            var conflict = Assert.IsType<ConflictObjectResult>(
+                await CreateController().ConfirmSalesOrder(blockedOrder.Id));
             Assert.Contains("Insufficient eligible unreserved stock", conflict.Value!.GetType()
                 .GetProperty("error")!.GetValue(conflict.Value)!.ToString());
+
+            var cancelled = Assert.IsType<OkObjectResult>(await CreateController().CancelSalesOrder(
+                usableOrder.Id, new CancelSalesOrderRequest("Customer withdrew the order"), CancellationToken.None));
+            Assert.Equal(SalesOrderStatus.Cancelled, Assert.IsType<SalesOrder>(cancelled.Value).Status);
+
+            // Cancelling the confirmed order releases its reservation, allowing the
+            // previously blocked order to be confirmed without changing physical stock.
+            Assert.IsType<OkObjectResult>(await CreateController().ConfirmSalesOrder(blockedOrder.Id));
         }
 
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
-        Assert.Equal(SalesOrderStatus.Confirmed,
-            (await verify.SalesOrders.SingleAsync(x => x.Lines.Any(l => l.InventoryItemId == itemId) &&
-                x.Id != Guid.Empty && x.Status == SalesOrderStatus.Confirmed)).Status);
-        Assert.Equal(SalesOrderStatus.Draft, await verify.SalesOrders.Where(x =>
-            x.CompanyId == companyId && x.Status == SalesOrderStatus.Draft).Select(x => x.Status).SingleAsync());
+        Assert.Equal(SalesOrderStatus.Cancelled, await verify.SalesOrders.Where(x =>
+            x.CompanyId == companyId && x.Id != Guid.Empty && x.Status == SalesOrderStatus.Cancelled)
+            .Select(x => x.Status).SingleAsync());
+        Assert.Equal(SalesOrderStatus.Confirmed, await verify.SalesOrders.Where(x =>
+            x.CompanyId == companyId && x.Status == SalesOrderStatus.Confirmed).Select(x => x.Status).SingleAsync());
+        Assert.Equal(5m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+        Assert.Single(await verify.AuditLogs.Where(x => x.CompanyId == companyId &&
+            x.Action == "CRM.SalesOrderCancelled").ToListAsync());
         Assert.True((await verify.InventoryLotBalances.SingleAsync(x => x.Id == expiredLotId)).IsQuarantined);
     }
 
