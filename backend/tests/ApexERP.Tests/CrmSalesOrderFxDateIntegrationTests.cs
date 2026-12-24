@@ -108,6 +108,16 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
             return Assert.IsType<ArInvoice>(Assert.IsType<OkObjectResult>(response).Value);
         }
 
+        // A legacy order without the immutable currency snapshot must not inherit a
+        // later customer-currency change and be silently redenominated at invoice time.
+        order.Currency = null;
+        await context.SaveChangesAsync();
+        var missingCurrency = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            crm.ConvertToInvoiceAsync(companyId, order.Id, incomeId, vatId));
+        Assert.Contains("no valid transaction-currency snapshot", missingCurrency.Message);
+        order.Currency = "EUR";
+        await context.SaveChangesAsync();
+
         // Two separate DbContexts model two API instances racing to invoice the same order.
         var converted = await Task.WhenAll(
             ConvertFromIndependentRequestAsync(),
