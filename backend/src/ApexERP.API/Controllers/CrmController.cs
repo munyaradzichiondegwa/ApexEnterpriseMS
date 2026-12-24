@@ -914,7 +914,7 @@ namespace ApexERP.API.Controllers
                     // Use both lifecycle locks so cancellation cannot race with fulfilment,
                     // invoice conversion, or confirmation on another API instance.
                     await _db.AcquireTransactionLockAsync($"sales-order-state:{CompanyId:N}:{id:N}", token);
-                    await _db.AcquireTransactionLockAsync($"crm:sales-order-invoice:{CompanyId:N}:{id:N}", token);
+                    await _db.AcquireTransactionLockAsync($"sales-order-invoice:{CompanyId:N}:{id:N}", token);
                     var current = await _db.SalesOrders.Include(x => x.Lines)
                         .FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, token);
                     if (current == null) return null;
