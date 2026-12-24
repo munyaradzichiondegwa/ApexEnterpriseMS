@@ -739,5 +739,27 @@ namespace ApexERP.Tests
                 Assert.Equal(1, await ctx.ArCreditNotes.CountAsync(x => x.Id == creditId && x.Status == "Posted"));
             }
         }
+
+        [PostgresFact]
+        public async Task Ar_credit_rejects_a_different_vat_control_account()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var (company, asset, revenue, vat, _) = await SeedAsync(db);
+            await using var ctx = db.NewContext(company);
+            var customer = new Customer { CompanyId = company, Code = "C-VAT", Name = "VAT customer", IsActive = true };
+            ctx.Customers.Add(customer);
+            var invoice = new ArInvoice { CompanyId = company, CustomerId = customer.Id, InvoiceNo = "INV-VAT",
+                InvoiceDate = DateTime.UtcNow.Date, DueDate = DateTime.UtcNow.Date, Currency = "USD",
+                ExchangeRate = 1m, Subtotal = 100m, VatAmount = 15m, Total = 115m, Outstanding = 115m,
+                VatOutputAccountId = vat, Status = InvoiceStatus.Posted };
+            ctx.ArInvoices.Add(invoice);
+            await ctx.SaveChangesAsync();
+            var svc = new ReceivablesControlService(ctx, Gl(ctx), Gov(ctx), new AuditService(ctx));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                svc.CreateCreditNoteAsync(company, invoice.Id, 115m, "Return", revenue, asset, asset, Preparer));
+            Assert.Empty(await ctx.ArCreditNotes.Where(x => x.CompanyId == company).ToListAsync());
+            var credit = await svc.CreateCreditNoteAsync(company, invoice.Id, 115m, "Return", revenue, asset, vat, Preparer);
+            Assert.Equal(vat, credit.VatOutputAccountId);
+        }
     }
 }
