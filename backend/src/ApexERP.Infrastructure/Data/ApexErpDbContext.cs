@@ -1388,6 +1388,8 @@ namespace ApexERP.Infrastructure.Data
                 .HasOne<CostCentre>().WithMany().HasForeignKey(x => x.CostCentreId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<ArInvoiceLine>()
                 .HasOne<SalesOrderLine>().WithMany().HasForeignKey(x => x.SalesOrderLineId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ArInvoiceLine>().HasIndex(x => new { x.ArInvoiceId, x.SalesOrderLineId })
+                .IsUnique().HasFilter("\"SalesOrderLineId\" IS NOT NULL");
             modelBuilder.Entity<ApInvoiceLine>()
                 .HasOne<CostCentre>().WithMany().HasForeignKey(x => x.CostCentreId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<ApInvoiceLine>()
