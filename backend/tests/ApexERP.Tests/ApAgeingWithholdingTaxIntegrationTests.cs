@@ -145,4 +145,130 @@ public sealed class ApAgeingWithholdingTaxIntegrationTests
         Assert.Equal(0m, supplier.Days90Plus);
         Assert.Equal(250m, supplier.Total);
     }
+
+    [PostgresFact]
+    public async Task AP_ageing_reconstructs_invoice_and_payment_reversals_at_their_effective_dates()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var decemberPeriodId = Guid.NewGuid();
+        var januaryPeriodId = Guid.NewGuid();
+        var reversedInvoiceId = Guid.NewGuid();
+        var activeInvoiceId = Guid.NewGuid();
+        var reversedInvoiceJournalId = Guid.NewGuid();
+        var invoiceReversalJournalId = Guid.NewGuid();
+        var activeInvoiceJournalId = Guid.NewGuid();
+        var reversedPaymentJournalId = Guid.NewGuid();
+        var paymentReversalJournalId = Guid.NewGuid();
+        var paymentId = Guid.NewGuid();
+        var beforeReversal = new DateTime(2026, 12, 31);
+        var afterReversal = new DateTime(2027, 1, 31);
+        var reversalDate = new DateTime(2027, 1, 10);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "AP reversal ageing tenant"
+            });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "AP reversal ageing company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.AddRange(
+                new AccountingPeriod
+                {
+                    Id = decemberPeriodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                    StartDate = new DateTime(2026, 12, 1), EndDate = beforeReversal
+                },
+                new AccountingPeriod
+                {
+                    Id = januaryPeriodId, CompanyId = companyId, Year = 2027, PeriodNo = 1,
+                    StartDate = new DateTime(2027, 1, 1), EndDate = afterReversal
+                });
+            seed.Suppliers.Add(new Supplier
+            {
+                Id = supplierId, CompanyId = companyId, Code = "SUP-REV-AGE",
+                Name = "Reversal ageing supplier", Currency = "USD"
+            });
+            seed.JournalEntries.AddRange(
+                new JournalEntry
+                {
+                    Id = reversedInvoiceJournalId, CompanyId = companyId, PeriodId = decemberPeriodId,
+                    EntryNo = "AP-REV-AGE-INV-1", EntryDate = new DateTime(2026, 12, 1),
+                    Source = JournalSource.AP, Status = JournalStatus.Reversed, Reference = "Invoice reversed after year end"
+                },
+                new JournalEntry
+                {
+                    Id = invoiceReversalJournalId, CompanyId = companyId, PeriodId = januaryPeriodId,
+                    EntryNo = "AP-REV-AGE-INV-1-R", EntryDate = reversalDate,
+                    Source = JournalSource.AP, Status = JournalStatus.Posted,
+                    ReversalOfId = reversedInvoiceJournalId, Reference = "Invoice reversal"
+                },
+                new JournalEntry
+                {
+                    Id = activeInvoiceJournalId, CompanyId = companyId, PeriodId = decemberPeriodId,
+                    EntryNo = "AP-REV-AGE-INV-2", EntryDate = new DateTime(2026, 12, 2),
+                    Source = JournalSource.AP, Status = JournalStatus.Posted, Reference = "Open invoice"
+                },
+                new JournalEntry
+                {
+                    Id = reversedPaymentJournalId, CompanyId = companyId, PeriodId = decemberPeriodId,
+                    EntryNo = "AP-REV-AGE-PAY-1", EntryDate = new DateTime(2026, 12, 15),
+                    Source = JournalSource.AP, Status = JournalStatus.Reversed, Reference = "Payment later reversed"
+                },
+                new JournalEntry
+                {
+                    Id = paymentReversalJournalId, CompanyId = companyId, PeriodId = januaryPeriodId,
+                    EntryNo = "AP-REV-AGE-PAY-1-R", EntryDate = reversalDate,
+                    Source = JournalSource.AP, Status = JournalStatus.Posted,
+                    ReversalOfId = reversedPaymentJournalId, Reference = "Payment reversal"
+                });
+            seed.ApInvoices.AddRange(
+                new ApInvoice
+                {
+                    Id = reversedInvoiceId, CompanyId = companyId, SupplierId = supplierId,
+                    InvoiceNo = "AP-REV-AGE-001", InvoiceDate = new DateTime(2026, 12, 1),
+                    DueDate = beforeReversal, Currency = "USD", ExchangeRate = 1m,
+                    Subtotal = 40m, Total = 40m, Outstanding = 0m, Status = InvoiceStatus.Cancelled,
+                    JournalEntryId = reversedInvoiceJournalId, ReversalJournalEntryId = invoiceReversalJournalId,
+                    ReversedAtUtc = reversalDate
+                },
+                new ApInvoice
+                {
+                    Id = activeInvoiceId, CompanyId = companyId, SupplierId = supplierId,
+                    InvoiceNo = "AP-REV-AGE-002", InvoiceDate = new DateTime(2026, 12, 2),
+                    DueDate = beforeReversal, Currency = "USD", ExchangeRate = 1m,
+                    Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted,
+                    JournalEntryId = activeInvoiceJournalId
+                });
+            seed.ApPayments.Add(new ApPayment
+            {
+                Id = paymentId, CompanyId = companyId, SupplierId = supplierId,
+                PaymentNo = "AP-REV-AGE-PAY-1", PaymentDate = new DateTime(2026, 12, 15),
+                Currency = "USD", Amount = 30m, PaymentMethod = PaymentMethod.BankTransfer,
+                JournalEntryId = reversedPaymentJournalId
+            });
+            seed.ApPaymentAllocations.Add(new ApPaymentAllocation
+            {
+                ApPaymentId = paymentId, ApInvoiceId = activeInvoiceId, AmountApplied = 30m
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+        var service = new ApService(context, gl);
+
+        var before = await service.GetAgeingAsync(companyId, beforeReversal);
+        Assert.Equal(110m, Assert.Single(before).Total);
+
+        var after = await service.GetAgeingAsync(companyId, afterReversal);
+        Assert.Equal(100m, Assert.Single(after).Total);
+        Assert.Equal(100m, after.Single().Days30);
+    }
+
 }
