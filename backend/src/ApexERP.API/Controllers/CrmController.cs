@@ -130,6 +130,8 @@ namespace ApexERP.API.Controllers
                 request.Lines.Any(x => x.InventoryItemId == Guid.Empty || x.Quantity <= 0m || x.UnitPrice < 0m))
                 return BadRequest(new { error = "A customer, valid date range and at least one valid quote line are required." });
 
+            var quoteDateUtc = DateTime.SpecifyKind(request.QuoteDate.Date, DateTimeKind.Utc);
+            var validUntilUtc = DateTime.SpecifyKind(request.ValidUntil.Date, DateTimeKind.Utc);
             try
             {
                 var quote = await _db.InTransactionAsync(async token =>
@@ -155,15 +157,15 @@ namespace ApexERP.API.Controllers
                         return new SalesQuoteLineSnapshot(item.Id, item.Sku, item.Name, x.Quantity,
                             x.UnitPrice, Math.Round(x.Quantity * x.UnitPrice, 6));
                     }).ToList();
-                    var snapshot = new SalesQuoteVersionSnapshot(1, DateTime.UtcNow, request.ValidUntil,
+                    var snapshot = new SalesQuoteVersionSnapshot(1, DateTime.UtcNow, validUntilUtc,
                         string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim(), lines);
                     var created = new SalesQuote
                     {
                         CompanyId = CompanyId,
                         QuoteNo = $"{prefix}{count + 1:D5}",
                         CustomerId = request.CustomerId,
-                        QuoteDate = request.QuoteDate,
-                        ValidUntil = request.ValidUntil,
+                        QuoteDate = quoteDateUtc,
+                        ValidUntil = validUntilUtc,
                         CurrentVersion = 1,
                         Status = "Draft",
                         VersionsJson = JsonSerializer.Serialize(new[] { snapshot })
@@ -196,7 +198,8 @@ namespace ApexERP.API.Controllers
                     if (current == null) return null;
                     if (current.Status is not ("Draft" or "Rejected") || current.ConvertedSalesOrderId.HasValue)
                         throw new InvalidOperationException("Only an unconverted draft or rejected quote can be revised.");
-                    if (request.ValidUntil.Date < current.QuoteDate.Date)
+                    var validUntilUtc = DateTime.SpecifyKind(request.ValidUntil.Date, DateTimeKind.Utc);
+                    if (validUntilUtc.Date < current.QuoteDate.Date)
                         throw new InvalidOperationException("Quote expiry cannot precede the quote date.");
                     var itemIds = request.Lines.Select(x => x.InventoryItemId).Distinct().ToList();
                     var items = await _db.InventoryItems.Where(x => itemIds.Contains(x.Id) &&
@@ -214,10 +217,10 @@ namespace ApexERP.API.Controllers
                         return new SalesQuoteLineSnapshot(item.Id, item.Sku, item.Name, x.Quantity,
                             x.UnitPrice, Math.Round(x.Quantity * x.UnitPrice, 6));
                     }).ToList();
-                    history.Add(new SalesQuoteVersionSnapshot(nextVersion, DateTime.UtcNow, request.ValidUntil,
+                    history.Add(new SalesQuoteVersionSnapshot(nextVersion, DateTime.UtcNow, validUntilUtc,
                         string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim(), lines));
                     current.CurrentVersion = nextVersion;
-                    current.ValidUntil = request.ValidUntil;
+                    current.ValidUntil = validUntilUtc;
                     current.VersionsJson = JsonSerializer.Serialize(history);
                     current.Status = "Draft";
                     current.SubmittedAt = null;
