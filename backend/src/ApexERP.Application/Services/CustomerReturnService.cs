@@ -46,7 +46,7 @@ public sealed class CustomerReturnService
                 ?? throw new InvalidOperationException("The original customer is no longer available in this company.");
             var orderLineIds = note.Lines.Select(x => x.SalesOrderLineId).ToArray();
             var orderLines = await _db.SalesOrderLines.Where(x =>
-                orderLineIds.Contains(x.Id) && x.CompanyId == companyId && x.SalesOrderId == order.Id).ToListAsync(token);
+                orderLineIds.Contains(x.Id) && x.SalesOrderId == order.Id).ToListAsync(token);
             if (orderLines.Count != orderLineIds.Distinct().Count())
                 throw new InvalidOperationException("The delivery note contains a line that is not part of its original sales order.");
 
