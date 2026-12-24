@@ -65,7 +65,7 @@ namespace ApexERP.Application.Services
                     if (creditNoteDate.Date < invoice.InvoiceDate.Date || invoice.Subtotal <= 0m)
                         throw new InvalidOperationException("The credit-note date must follow the source invoice date and the source invoice subtotal must be positive.");
                     var apControlLine = sourceJournal.Lines.SingleOrDefault(x =>
-                        x.Description == "AP: " + invoice.InvoiceNo && x.Credit > 0m)
+                        x.Narrative == "AP: " + invoice.InvoiceNo && x.Credit > 0m)
                         ?? throw new InvalidOperationException("The source AP control journal line cannot be identified.");
                     var sourceWht = taxComponents.SingleOrDefault(x => x.InvoiceId == invoice.Id && x.TaxType == TaxType.WHT);
                     if (invoice.WhtAmount > 0m && (sourceWht == null || sourceWht.Amount != invoice.WhtAmount))
@@ -136,13 +136,13 @@ namespace ApexERP.Application.Services
                                     !poLineById.TryGetValue(sourceLine.PurchaseOrderLineId.Value, out var poLine))
                                     throw new InvalidOperationException("The PO-linked invoice line must retain its exact purchase-order line.");
                                 var grniSource = sourceJournal.Lines.SingleOrDefault(x =>
-                                    x.Description == "GRNI clearing for purchase-order line " + poLine.Id.ToString("N") && x.Debit > 0m)
+                                    x.Narrative == "GRNI clearing for purchase-order line " + poLine.Id.ToString("N") && x.Debit > 0m)
                                     ?? throw new InvalidOperationException("The source GRNI account cannot be identified.");
                                 grniAccount = grniSource.GlAccountId;
                                 grni = decimal.Round(returned.Quantity * poLine.UnitCost, 6, MidpointRounding.AwayFromZero);
                                 variance = decimal.Round(lineSubtotal - grni, 6, MidpointRounding.AwayFromZero);
                                 var varianceSource = sourceJournal.Lines.FirstOrDefault(x =>
-                                    x.Description == "Purchase price variance for purchase-order line " + poLine.Id.ToString("N"));
+                                    x.Narrative == "Purchase price variance for purchase-order line " + poLine.Id.ToString("N"));
                                 if (Math.Abs(variance) > 0.000001m)
                                     varianceAccount = varianceSource?.GlAccountId ??
                                         await ResolveInventoryAccountAsync(companyId, "inventory.accounting.purchasePriceVarianceAccountId",
