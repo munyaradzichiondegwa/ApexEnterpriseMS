@@ -247,7 +247,7 @@ public sealed class AddApSupplierCreditLifecycle : Migration
             $function$;
 
             CREATE TRIGGER TR_ApSupplierCreditNotes_Company
-            BEFORE INSERT OR UPDATE OF "CompanyId", "SupplierId", "SupplierReturnId", "ApInvoiceId", "ApControlAccountId", "WhtPayableAccountId", "SourceWhtTaxComponentId", "FundCentreId", "GrantId", "ProjectId", "JournalEntryId", "ReversalJournalEntryId"
+            BEFORE INSERT OR UPDATE OF "CompanyId", "SupplierId", "SupplierReturnId", "ApInvoiceId", "ApControlAccountId", "WhtPayableAccountId", "SourceWhtTaxComponentId", "FundCentreId", "GrantId", "ProjectId", "JournalEntryId", "ReversalJournalEntryId", "Status"
             ON "ApSupplierCreditNotes"
             FOR EACH ROW EXECUTE FUNCTION fn_guard_ap_supplier_credit_note_company();
 
