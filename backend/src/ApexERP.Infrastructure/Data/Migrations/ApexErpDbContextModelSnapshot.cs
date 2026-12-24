@@ -5328,6 +5328,10 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasForeignKey("SupplierReturnId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.ApInvoiceLine", null)
+                        .WithMany()
+                        .HasForeignKey("ApInvoiceLineId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.GrantBudgetLine", b =>
@@ -8420,6 +8424,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid>("InventoryItemId").HasColumnType("uuid");
                     b.Property<Guid?>("InventoryMovementId").HasColumnType("uuid");
                     b.Property<Guid?>("PriceVarianceJournalEntryId").HasColumnType("uuid");
+                    b.Property<Guid?>("ApInvoiceLineId").HasColumnType("uuid");
                     b.Property<Guid?>("JournalEntryId").HasColumnType("uuid");
                     b.Property<decimal>("Quantity").HasColumnType("numeric(20,6)");
                     b.Property<Guid>("SupplierReturnId").HasColumnType("uuid");
@@ -8429,6 +8434,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasKey("Id");
                     b.HasIndex("SupplierReturnId");
                     b.HasIndex("CompanyId", "SupplierReturnId", "GoodsReceiptLineId").IsUnique();
+                    b.HasIndex("CompanyId", "ApInvoiceLineId");
                     b.ToTable("SupplierReturnLines");
                 });
 
