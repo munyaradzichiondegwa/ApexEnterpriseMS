@@ -10,7 +10,8 @@ public sealed record CustomerReturnInspectionInput(Guid LineId, decimal Quantity
 
 public sealed record CustomerReturnSourceMovementCandidate(Guid Id, decimal QuantityIssued, decimal QuantityPreviouslyReturned,
     decimal QuantityRemaining, decimal UnitCost, Guid? WarehouseId, Guid? InventoryLotBalanceId, string? LotNumber,
-    string? SerialNumber, DateTime? ExpiryDate, bool IsQuarantined, bool TraceabilityEvidenceMissing);
+    string? SerialNumber, DateTime? ExpiryDate, bool IsQuarantined, bool TraceabilityEvidenceMissing,
+    bool LedgerEvidenceAvailable);
 public sealed record CustomerReturnDeliveryLineCandidate(Guid DeliveryNoteLineId, Guid SalesOrderLineId, Guid InventoryItemId,
     string Sku, string ItemName, decimal QuantityDispatched, decimal QuantityPreviouslyReturned, decimal QuantityRemaining,
     Guid? ArInvoiceLineId, bool FinancialCreditAvailable, bool RequiresTraceability,
@@ -49,6 +50,8 @@ public sealed class CustomerReturnService
         var itemIds = note.Lines.Select(x => x.InventoryItemId).Distinct().ToArray();
         var items = await _db.InventoryItems.Where(x => x.CompanyId == companyId && itemIds.Contains(x.Id))
             .ToDictionaryAsync(x => x.Id, ct);
+        if (note.Lines.Any(x => !items.ContainsKey(x.InventoryItemId)))
+            throw new InvalidOperationException("A delivery line references an inventory item outside this company.");
         var prior = await (from line in _db.CustomerReturnLines
             join header in _db.CustomerReturns on line.CustomerReturnId equals header.Id
             where line.CompanyId == companyId && lineIds.Contains(line.DeliveryNoteLineId) &&
@@ -73,6 +76,12 @@ public sealed class CustomerReturnService
             ? await _db.ArInvoiceLines.Where(x => x.ArInvoiceId == order.ArInvoiceId.Value &&
                 x.SalesOrderLineId.HasValue).ToListAsync(ct)
             : new List<ArInvoiceLine>();
+        var sourceJournalIds = movements.Where(x => x.JournalEntryId.HasValue)
+            .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+        var sourceJournals = sourceJournalIds.Length == 0
+            ? new Dictionary<Guid, JournalEntry>()
+            : await _db.JournalEntries.Where(x => x.CompanyId == companyId && sourceJournalIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
 
         var candidates = note.Lines.OrderBy(x => x.Id).Select(line =>
         {
@@ -93,14 +102,16 @@ public sealed class CustomerReturnService
                     movement.Id, -movement.Quantity, previouslyReturned,
                     Math.Max(0m, -movement.Quantity - previouslyReturned), movement.UnitCost,
                     movement.WarehouseId, trace?.Id, trace?.LotNumber, trace?.SerialNumber, trace?.ExpiryDate,
-                    trace?.IsQuarantined ?? false, requiresTraceability && trace == null);
+                    trace?.IsQuarantined ?? false, requiresTraceability && trace == null,
+                    movement.JournalEntryId.HasValue && sourceJournals.TryGetValue(movement.JournalEntryId.Value, out var journal) &&
+                        journal.Status == JournalStatus.Posted);
             }).ToList();
             var invoiceLine = invoiceLines.SingleOrDefault(x => x.SalesOrderLineId == line.SalesOrderLineId &&
                 x.InventoryItemId == line.InventoryItemId);
             return new CustomerReturnDeliveryLineCandidate(
                 line.Id, line.SalesOrderLineId, line.InventoryItemId, item.Sku, item.Name,
                 line.Quantity, linePrior, Math.Max(0m, line.Quantity - linePrior),
-                invoiceLine?.Id, !order.ArInvoiceId.HasValue || invoiceLine != null,
+                invoiceLine?.Id, order.ArInvoiceId.HasValue && invoiceLine != null,
                 item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking,
                 sourceCandidates);
         }).ToList();
