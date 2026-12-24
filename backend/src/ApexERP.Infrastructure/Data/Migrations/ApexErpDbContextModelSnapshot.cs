@@ -4080,6 +4080,9 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<decimal>("AccumulatedDepreciation")
                         .HasColumnType("numeric(20,6)");
 
+                    b.Property<Guid?>("AcquisitionJournalLineId")
+                        .HasColumnType("uuid");
+
                     b.Property<decimal>("AcquisitionCost")
                         .HasColumnType("numeric(20,6)");
 
@@ -4151,6 +4154,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CategoryId");
+
+                    b.HasIndex("CompanyId", "AcquisitionJournalLineId").IsUnique().HasFilter("\"AcquisitionJournalLineId\" IS NOT NULL");
 
                     b.HasIndex("CompanyId", "DisposalJournalEntryId").IsUnique().HasFilter("\"DisposalJournalEntryId\" IS NOT NULL");
 
