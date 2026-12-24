@@ -88,6 +88,7 @@ builder.Services.AddScoped<FxRevaluationService>();
 builder.Services.AddScoped<ArService>();
 builder.Services.AddScoped<ApService>();
 builder.Services.AddScoped<InventoryService>();
+builder.Services.AddScoped<CustomerReturnService>();
 builder.Services.AddScoped<FixedAssetService>();
 builder.Services.AddScoped<PayrollService>();
 builder.Services.AddScoped<TaxComplianceService>();
