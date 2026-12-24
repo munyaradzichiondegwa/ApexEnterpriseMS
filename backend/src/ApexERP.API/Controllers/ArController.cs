@@ -168,6 +168,12 @@ namespace ApexERP.API.Controllers
             return Ok(await query.OrderByDescending(x => x.ReceiptDate).Take(500).ToListAsync(ct));
         }
 
+        [HttpGet("credit-notes")]
+        [HasPermission(Permissions.ArRead)]
+        public async Task<IActionResult> GetCreditNotes(CancellationToken ct) =>
+            Ok(await _db.ArCreditNotes.Where(x => x.CompanyId == CompanyId)
+                .OrderByDescending(x => x.CreatedAt).Take(200).ToListAsync(ct));
+
         [HttpGet("credit-notes/{id:guid}/lines")]
         [HasPermission(Permissions.ArRead)]
         public async Task<IActionResult> GetCreditNoteLines(Guid id, CancellationToken ct)
