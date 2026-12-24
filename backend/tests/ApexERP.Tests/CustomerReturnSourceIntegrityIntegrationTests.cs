@@ -146,6 +146,25 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Return_lifecycle_cannot_skip_receipt_and_inspection()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seed = await SeedAsync(db);
+
+        await using var context = db.NewContext(seed.CompanyId, seed.ActorId, seed.TenantId);
+        var header = NewReturn(seed, "CR-LIFECYCLE-GUARD");
+        context.CustomerReturns.Add(header);
+        await context.SaveChangesAsync();
+
+        header.Status = "Posted";
+        header.PostedBy = seed.ActorId;
+        header.PostedAt = DateTime.UtcNow;
+        var error = await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+        var pg = Assert.IsType<PostgresException>(error.InnerException);
+        Assert.Equal(PostgresErrorCodes.RaiseException, pg.SqlState);
+    }
+
+    [PostgresFact]
     public async Task Cumulative_return_quantity_cannot_exceed_the_exact_original_issue_movement()
     {
         await using var db = await TestDb.CreateAsync();
