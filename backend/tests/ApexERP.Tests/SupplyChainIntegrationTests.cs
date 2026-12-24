@@ -1590,7 +1590,7 @@ public sealed class SupplyChainIntegrationTests
                 CompanyId = companyId, SupplierId = supplierId, InvoiceNo = invoiceNo,
                 InvoiceDate = invoiceDate, DueDate = UtcDate(31),
                 Currency = "USD", ExchangeRate = 1m, Subtotal = 50m, VatAmount = 5m,
-                WhtAmount = 5m, Total = 55m, Outstanding = 0m, Status = InvoiceStatus.Paid,
+                WhtAmount = 5m, Total = 55m, Outstanding = 0m, Status = InvoiceStatus.Posted,
                 JournalEntryId = sourceJournal.Id, PurchaseOrderId = po.Id,
                 Lines = new List<ApInvoiceLine>
                 {
@@ -1642,6 +1642,10 @@ public sealed class SupplyChainIntegrationTests
                     GlAccountId = whtPayableId, TaxAccountMappingId = whtMappingId,
                     MappingVersionNumber = 1, JournalEntryId = sourceJournal.Id, JournalLineId = whtJournalLine.Id
                 });
+            await ctx.SaveChangesAsync();
+            // Tax evidence is created only after the invoice reaches Posted; settlement may
+            // then transition the invoice to Paid without invalidating its immutable evidence.
+            sourceInvoice.Status = InvoiceStatus.Paid;
             await ctx.SaveChangesAsync();
 
             var targetJournal = await gl.PostAsync(companyId, invoiceDate, JournalSource.AP,
