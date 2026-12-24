@@ -1,0 +1,46 @@
+using ApexERP.API.Common;
+using ApexERP.Application.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace ApexERP.API.Controllers;
+
+public sealed record CreateCustomerReturnRequest(Guid DeliveryNoteId, DateTime ReturnDate, string Reason,
+    IReadOnlyCollection<CustomerReturnLineInput> Lines);
+public sealed record InspectCustomerReturnRequest(IReadOnlyCollection<CustomerReturnInspectionInput> Lines);
+
+[Route("api/v1/customer-returns")]
+public sealed class CustomerReturnsController : ApiControllerBase
+{
+    private readonly CustomerReturnService _returns;
+    public CustomerReturnsController(CustomerReturnService returns) => _returns = returns;
+
+    [HttpGet]
+    public async Task<IActionResult> Get([FromQuery] Guid? deliveryNoteId, CancellationToken ct) =>
+        Ok(await _returns.GetAsync(CompanyId, deliveryNoteId, ct));
+
+    [HttpPost]
+    public async Task<IActionResult> Create(CreateCustomerReturnRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _returns.CreateAsync(CompanyId, request.DeliveryNoteId, request.ReturnDate,
+                request.Reason, request.Lines, UserId, ct);
+            return CreatedAtAction(nameof(Get), new { deliveryNoteId = result.DeliveryNoteId }, result);
+        }
+        catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+    }
+
+    [HttpPost("{id:guid}/receive")]
+    public async Task<IActionResult> Receive(Guid id, CancellationToken ct)
+    {
+        try { return Ok(await _returns.ReceiveAsync(CompanyId, id, UserId, ct)); }
+        catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+    }
+
+    [HttpPost("{id:guid}/inspect")]
+    public async Task<IActionResult> Inspect(Guid id, InspectCustomerReturnRequest request, CancellationToken ct)
+    {
+        try { return Ok(await _returns.InspectAsync(CompanyId, id, request.Lines, UserId, ct)); }
+        catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+    }
+}
