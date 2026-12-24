@@ -443,15 +443,21 @@ namespace ApexERP.API.Controllers
                         .ToDictionaryAsync(item => item.Id, token);
                     if (items.Count != itemIds.Count)
                         throw new InvalidOperationException("Every reserved sales-order item must remain active in this company.");
-                    var reserved = await _db.SalesOrderLines.Where(line =>
-                        itemIds.Contains(line.InventoryItemId) &&
-                        _db.SalesOrders.Any(order => order.CompanyId == CompanyId &&
-                            order.Id == line.SalesOrderId &&
-                            (order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.Invoiced)))
-                        .GroupBy(line => line.InventoryItemId)
-                        .Select(group => new { ItemId = group.Key, Quantity = group.Sum(line => line.Quantity) })
-                        .ToListAsync(token);
-                    var reservedByItem = reserved.ToDictionary(row => row.ItemId, row => row.Quantity);
+                    var dispatched = await (from line in _db.DeliveryNoteLines
+                        join note in _db.DeliveryNotes on line.DeliveryNoteId equals note.Id
+                        where note.CompanyId == CompanyId && note.Status == "Posted" &&
+                            itemIds.Contains(line.InventoryItemId)
+                        group line by line.SalesOrderLineId into grouped
+                        select new { LineId = grouped.Key, Quantity = grouped.Sum(x => x.Quantity) })
+                        .ToDictionaryAsync(x => x.LineId, x => x.Quantity, token);
+                    var reserved = await (from line in _db.SalesOrderLines
+                        join order in _db.SalesOrders on line.SalesOrderId equals order.Id
+                        where itemIds.Contains(line.InventoryItemId) && order.CompanyId == CompanyId &&
+                            (order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.Invoiced)
+                        select new { line.Id, line.InventoryItemId, line.Quantity }).ToListAsync(token);
+                    var reservedByItem = reserved.GroupBy(x => x.InventoryItemId)
+                        .ToDictionary(g => g.Key, g => g.Sum(x =>
+                            Math.Max(0m, x.Quantity - dispatched.GetValueOrDefault(x.Id))));
                     var traceBalances = await _db.InventoryLotBalances.Where(x =>
                         x.CompanyId == CompanyId && itemIds.Contains(x.InventoryItemId) && x.QuantityOnHand > 0m)
                         .ToListAsync(token);
