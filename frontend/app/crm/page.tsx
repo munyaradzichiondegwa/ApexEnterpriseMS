@@ -322,7 +322,8 @@ export default function CrmPage() {
                     {o.status === "Draft" && <button className="btn-secondary text-xs" onClick={() => confirmOrder(o.id)}>Confirm</button>}
                     {(o.status === "Confirmed" || o.status === "Invoiced") && <>
                       <button className="btn-secondary text-xs" onClick={() => openDeliveryNotes(o.id)}>Delivery notes</button>
-                      <button className="btn-secondary text-xs" onClick={() => fulfillOrder(o.id)}>Dispatch all remaining</button>
+                      {!((o.lines ?? []).some((line: any) => { const item = items.find(x => x.id === line.inventoryItemId); return item?.requiresLotTracking || item?.requiresSerialTracking || item?.requiresExpiryTracking; })) && <button className="btn-secondary text-xs" onClick={() => fulfillOrder(o.id)}>Dispatch all remaining</button>}
+                      {(o.lines ?? []).some((line: any) => { const item = items.find(x => x.id === line.inventoryItemId); return item?.requiresLotTracking || item?.requiresSerialTracking || item?.requiresExpiryTracking; }) && <span className="text-xs text-amber-700">Use delivery notes to allocate exact lots / serials.</span>}
                     </>}
                     {(o.status === "Draft" || o.status === "Confirmed") && <button className="btn-secondary text-xs" onClick={() => cancelOrder(o.id)}>Cancel order</button>}
                     {(o.status === "Confirmed" || o.status === "Fulfilled") && !o.arInvoiceId && <button className="btn-primary text-xs" onClick={() => invoiceOrder(o.id)}>Create AR invoice</button>}
