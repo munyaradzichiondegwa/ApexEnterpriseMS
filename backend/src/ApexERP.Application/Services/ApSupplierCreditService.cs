@@ -42,8 +42,9 @@ namespace ApexERP.Application.Services
                 var lineById = sourceLines.ToDictionary(x => x.Id);
                 var allPriorNotes = await _db.ApSupplierCreditNotes.Include(x => x.Lines)
                     .Where(x => x.CompanyId == companyId && invoiceIds.Contains(x.ApInvoiceId)).ToListAsync(token);
-                if (allPriorNotes.Any(x => x.SupplierReturnId == supplierReturnId))
-                    throw new InvalidOperationException("A supplier credit note already exists for this return; a reversed note must be corrected through a new return and credit-note audit trail.");
+                if (allPriorNotes.Any(x => x.SupplierReturnId == supplierReturnId &&
+                    x.Status != ApSupplierCreditNoteStatus.Reversed))
+                    throw new InvalidOperationException("An active supplier credit note already exists for this return and source invoice.");
                 var priorNotes = allPriorNotes.Where(x => x.Status != ApSupplierCreditNoteStatus.Reversed).ToList();
                 var taxComponents = await _db.InvoiceTaxComponents.Where(x => x.CompanyId == companyId &&
                     x.InvoiceKind == "AP" && invoiceIds.Contains(x.InvoiceId)).ToListAsync(token);
