@@ -347,10 +347,10 @@ namespace ApexERP.Application.Services
                     var dispatchedByLine = reservedLineIds.Count == 0
                         ? new Dictionary<Guid, decimal>()
                         : (await (from deliveryLine in _db.DeliveryNoteLines
-                            join movement in _db.InventoryMovements on (Guid?)deliveryLine.Id equals movement.DeliveryNoteLineId
+                            join dispatchedMovement in _db.InventoryMovements on (Guid?)deliveryLine.Id equals dispatchedMovement.DeliveryNoteLineId
                             where deliveryLine.CompanyId == companyId && reservedLineIds.Contains(deliveryLine.SalesOrderLineId) &&
-                                movement.CompanyId == companyId && movement.MovementType == MovementType.Sale
-                            group movement by deliveryLine.SalesOrderLineId into grouped
+                                dispatchedMovement.CompanyId == companyId && dispatchedMovement.MovementType == MovementType.Sale
+                            group dispatchedMovement by deliveryLine.SalesOrderLineId into grouped
                             select new { SalesOrderLineId = grouped.Key, Quantity = grouped.Sum(x => -x.Quantity) })
                             .ToListAsync(token)).ToDictionary(x => x.SalesOrderLineId, x => x.Quantity);
                     var reservedQuantity = reservedLines.Sum(x =>
