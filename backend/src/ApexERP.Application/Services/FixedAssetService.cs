@@ -725,6 +725,18 @@ namespace ApexERP.Application.Services
                 .ToListAsync(ct);
             var journalById = journals.ToDictionary(x => x.Id);
             var assetById = assets.ToDictionary(x => x.Id);
+            var acquisitionLineIds = assets.Where(x => x.AcquisitionJournalLineId.HasValue)
+                .Select(x => x.AcquisitionJournalLineId!.Value).ToArray();
+            var acquisitionSources = await (from line in _db.JournalLines
+                join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                where acquisitionLineIds.Contains(line.Id) && journal.CompanyId == companyId
+                select new { line.Id, line.GlAccountId, line.BaseDebit, line.BaseCredit,
+                    journal.Status, journal.ReversalOfId, journal.EntryDate, JournalId = journal.Id })
+                .ToDictionaryAsync(x => x.Id, ct);
+            var acquisitionJournalIds = acquisitionSources.Values.Select(x => x.JournalId).ToArray();
+            var reversedAcquisitions = await _db.JournalEntries.Where(x => x.CompanyId == companyId &&
+                x.ReversalOfId.HasValue && acquisitionJournalIds.Contains(x.ReversalOfId.Value))
+                .Select(x => x.ReversalOfId!.Value).ToListAsync(ct);
             var rows = new List<FixedAssetLifecycleReconciliationRow>();
 
             foreach (var asset in assets)
@@ -740,6 +752,21 @@ namespace ApexERP.Application.Services
                     journal.Status == JournalStatus.Posted && journal.ReversalOfId == null;
 
                 var journalEvidenceComplete = true;
+                if (asset.AcquisitionJournalLineId.HasValue)
+                {
+                    var category = await _db.AssetCategories.FirstOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Id == asset.CategoryId, ct);
+                    if (!acquisitionSources.TryGetValue(asset.AcquisitionJournalLineId.Value, out var source) ||
+                        category == null || source.GlAccountId != category.AssetAccountId ||
+                        source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
+                        source.BaseCredit != 0m || source.BaseDebit <= 0m ||
+                        source.EntryDate.Date > asset.AcquisitionDate.Date ||
+                        reversedAcquisitions.Contains(source.JournalId))
+                    {
+                        journalEvidenceComplete = false;
+                        exceptions.Add("Acquisition source is missing, reversed or inconsistent with the asset category and acquisition date.");
+                    }
+                }
                 foreach (var entry in assetDepreciation)
                     if (!JournalIsPosted(entry.JournalEntryId))
                     { journalEvidenceComplete = false; exceptions.Add("Depreciation entry is missing a posted, unreversed journal."); }
