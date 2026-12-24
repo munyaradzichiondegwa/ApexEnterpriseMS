@@ -1399,4 +1399,74 @@ public sealed class SupplyChainIntegrationTests
         Assert.Equal(0m, apBalance);
     }
 
+
+    [PostgresFact]
+    public async Task Invoiced_supplier_return_requires_and_preserves_exact_AP_invoice_line_attribution()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 10m);
+        Guid receiptId;
+        Guid receiptLineId;
+        Guid invoiceLineId;
+        var supplierId = Guid.NewGuid();
+        var preparer = Guid.NewGuid();
+
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var receipt = await CreateSupplyChainService(ctx).ReceiveGoodsAsync(companyId, po.Id,
+                new DateTime(2026, 12, 1), null,
+                new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 10m, 5m) });
+            receiptId = receipt.Id;
+            receiptLineId = receipt.Lines.Single().Id;
+
+            var invoice = new ApInvoice
+            {
+                CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-SR-LINK-001",
+                InvoiceDate = new DateTime(2026, 12, 2), DueDate = new DateTime(2027, 1, 1),
+                Currency = "USD", ExchangeRate = 1m, Subtotal = 50m, VatAmount = 0m,
+                WhtAmount = 0m, Total = 50m, Outstanding = 50m, Status = InvoiceStatus.Posted,
+                PurchaseOrderId = po.Id,
+                Lines = new List<ApInvoiceLine>
+                {
+                    new()
+                    {
+                        Description = "Exact PO receipt invoice line", InventoryItemId = seeded.ItemId,
+                        PurchaseOrderLineId = po.Lines.Single().Id, Quantity = 10m, UnitCost = 5m,
+                        LineSubtotal = 50m, LineVat = 0m, LineTotal = 50m,
+                        GlAccountId = (await ctx.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).AssetAccountId
+                    }
+                }
+            };
+            ctx.Suppliers.Add(new Supplier
+            {
+                Id = supplierId, CompanyId = companyId, Code = "SUP-SR-LINK",
+                Name = "Supplier return attribution test", Currency = "USD"
+            });
+            ctx.ApInvoices.Add(invoice);
+            await ctx.SaveChangesAsync();
+            invoiceLineId = invoice.Lines.Single().Id;
+
+            var missingAttribution = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateSupplyChainService(ctx).CreateSupplierReturnAsync(companyId, receiptId,
+                    new DateTime(2026, 12, 3), "Invoiced goods without source line",
+                    new[] { new SupplierReturnLineRequest(receiptLineId, 2m) }, preparer));
+            Assert.Contains("exact posted AP invoice line", missingAttribution.Message);
+
+            var draft = await CreateSupplyChainService(ctx).CreateSupplierReturnAsync(companyId, receiptId,
+                new DateTime(2026, 12, 3), "Return two invoiced units",
+                new[] { new SupplierReturnLineRequest(receiptLineId, 2m, invoiceLineId) }, preparer);
+            Assert.Equal(invoiceLineId, draft.Lines.Single().ApInvoiceLineId);
+            var posted = await CreateSupplyChainService(ctx).PostSupplierReturnAsync(companyId, draft.Id, Guid.NewGuid());
+            Assert.Equal("Posted", posted.Status);
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var persistedLine = await verify.SupplierReturnLines.SingleAsync(x => x.ApInvoiceLineId == invoiceLineId);
+        Assert.Equal(2m, persistedLine.Quantity);
+        Assert.Equal(8m, (await verify.InventoryItems.SingleAsync(x => x.Id == seeded.ItemId)).QuantityOnHand);
+    }
+
 }
