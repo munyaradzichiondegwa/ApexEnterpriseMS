@@ -307,7 +307,9 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
             // The legacy all-at-once endpoint must dispatch only the remaining quantity,
             // not duplicate the portion already posted through the delivery-note workflow.
             var fulfilled = await fulfilmentController.FulfillSalesOrder(firstOrderId,
-                new FulfillSalesOrderRequest(null, new DateTime(2026, 12, 21)), CancellationToken.None);
+                new FulfillSalesOrderRequest(null, new DateTime(2026, 12, 21),
+                    "Receiving officer", "Receiving officer", DateTime.UtcNow,
+                    "acceptance://signed-proof/legacy-fulfilment"), CancellationToken.None);
             Assert.IsType<OkObjectResult>(fulfilled);
             var invoice = await fulfilmentController.ConvertToInvoice(firstOrderId,
                 new ConvertToInvoiceRequest(incomeAccountId, vatControlAccountId));
