@@ -30,7 +30,11 @@ public sealed class PurchaseOrderCurrencyIntegrationTests
         seed.Suppliers.Add(new Supplier
         {
             Id = supplierId, CompanyId = companyId, Code = "PO-CUR-S",
-            Name = "PO Currency Supplier", Currency = "USD"
+            Name = "PO Currency Supplier", Currency = "USD",
+            ProcurementVendorId = vendorId, ProcurementVendorLinkedAtUtc = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+            ProcurementVendorLinkedBy = Guid.NewGuid(),
+            ProcurementVendorLinkReason = "Seeded fixture confirms both records are the same legal counterparty.",
+            ProcurementVendorLinkEvidenceReference = "TEST-KYC-PO-CUR-001"
         });
         seed.PurchaseOrders.Add(new PurchaseOrder
         {
