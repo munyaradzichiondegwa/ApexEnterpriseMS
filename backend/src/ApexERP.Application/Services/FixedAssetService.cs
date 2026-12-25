@@ -821,22 +821,22 @@ namespace ApexERP.Application.Services
                     var lossLines = entry.ImpairmentLossAccountId.HasValue
                         ? impairmentLines.Where(x => x.GlAccountId == entry.ImpairmentLossAccountId.Value).ToList()
                         : new List<JournalLine>();
-                    var surplusLines = category?.RevaluationSurplusEquityAccountId.HasValue == true
-                        ? impairmentLines.Where(x => x.GlAccountId == category.RevaluationSurplusEquityAccountId.Value).ToList()
+                    var surplusAccountId = category?.RevaluationSurplusEquityAccountId;
+                    var surplusLines = surplusAccountId.HasValue
+                        ? impairmentLines.Where(x => x.GlAccountId == surplusAccountId.Value).ToList()
                         : new List<JournalLine>();
                     var ociReversal = surplusLines.Sum(x => x.Debit - x.Credit);
                     var profitOrLoss = lossLines.Sum(x => x.Debit - x.Credit);
                     var lossAccountIsExpense = entry.ImpairmentLossAccountId.HasValue &&
                         await _db.GlAccounts.AnyAsync(x => x.Id == entry.ImpairmentLossAccountId.Value &&
                             x.CompanyId == companyId && x.Type == GlAccountType.Expense, ct);
-                    var surplusAccountIsEquity = category?.RevaluationSurplusEquityAccountId.HasValue == true &&
-                        await _db.GlAccounts.AnyAsync(x => x.Id == category.RevaluationSurplusEquityAccountId.Value &&
+                    var surplusAccountIsEquity = surplusAccountId.HasValue &&
+                        await _db.GlAccounts.AnyAsync(x => x.Id == surplusAccountId.Value &&
                             x.CompanyId == companyId && x.Type == GlAccountType.Equity, ct);
                     var onlyExpectedAccounts = category != null && impairmentLines.All(x =>
                         x.GlAccountId == category.AccumulatedDepreciationAccountId ||
                         (entry.ImpairmentLossAccountId.HasValue && x.GlAccountId == entry.ImpairmentLossAccountId.Value) ||
-                        (category.RevaluationSurplusEquityAccountId.HasValue &&
-                            x.GlAccountId == category.RevaluationSurplusEquityAccountId.Value));
+                        (surplusAccountId.HasValue && x.GlAccountId == surplusAccountId.Value));
                     if (!JournalIsPosted(entry.JournalEntryId) || impairmentJournal == null ||
                         impairmentJournal.Source != JournalSource.Impairment ||
                         impairmentJournal.Reference != "IMP-" + entry.Id.ToString("N")[..8] ||
