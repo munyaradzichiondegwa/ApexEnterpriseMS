@@ -109,9 +109,9 @@ test("manufacturing workspace creates a work centre and reserves routing capacit
   await expect(page.getByText("WC-FIN-01 — Finite capacity centre")).toBeVisible();
 
   const routingForm = page.locator("form").filter({ hasText: "Routing and finite capacity" });
-  await routingForm.locator("input").nth(2).fill("Precision assembly");
-  await routingForm.locator("input").nth(3).fill("1");
-  await routingForm.locator("input").nth(4).fill("3");
+  await routingForm.locator("input").nth(1).fill("Precision assembly");
+  await routingForm.locator("input").nth(2).fill("1");
+  await routingForm.locator("input").nth(3).fill("3");
   await page.getByRole("button", { name: "Reserve capacity and schedule" }).click();
   await expect(page.getByText("1. Precision assembly · Planned")).toBeVisible();
   await expect(page.getByText("Routing operation scheduled and capacity reserved.")).toBeVisible();
