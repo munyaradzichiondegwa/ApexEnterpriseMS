@@ -108,7 +108,7 @@ function DashboardContent() {
         </div>
       </div>
 
-      {canReadFinancial && <FinancialTrendPanel enabled from={new Date(new Date().getFullYear(), 0, 1).toISOString().slice(0, 10)} to={new Date().toISOString().slice(0, 10)} />}
+      {canReadFinancial && <FinancialTrendPanel from={new Date(new Date().getFullYear(), 0, 1).toISOString().slice(0, 10)} to={new Date().toISOString().slice(0, 10)} />}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {canReadFinancial && <div className="card">
