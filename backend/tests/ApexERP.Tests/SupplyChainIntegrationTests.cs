@@ -640,7 +640,8 @@ public sealed class SupplyChainIntegrationTests
     }
 
     private static async Task<(Guid TenantId, Guid VendorId, Guid ItemId, Guid OtherItemId)> SeedCompanyAsync(
-        TestDb db, Guid companyId, ValuationMethod valuationMethod = ValuationMethod.FIFO)
+        TestDb db, Guid companyId, ValuationMethod valuationMethod = ValuationMethod.FIFO,
+        bool mapSupplierToVendor = true)
     {
         var tenantId = Guid.NewGuid();
         var vendorId = Guid.NewGuid();
@@ -671,10 +672,11 @@ public sealed class SupplyChainIntegrationTests
         {
             Id = vendorId, CompanyId = companyId,
             Code = "S-GRN", Name = "GRN Supplier", Currency = "USD", IsActive = true,
-            ProcurementVendorId = vendorId, ProcurementVendorLinkedAtUtc = new DateTime(2026, 11, 26, 0, 0, 0, DateTimeKind.Utc),
-            ProcurementVendorLinkedBy = Guid.NewGuid(),
-            ProcurementVendorLinkReason = "Seeded fixture confirms both records are the same legal counterparty.",
-            ProcurementVendorLinkEvidenceReference = "TEST-KYC-GRN-001"
+            ProcurementVendorId = mapSupplierToVendor ? vendorId : null,
+            ProcurementVendorLinkedAtUtc = mapSupplierToVendor ? new DateTime(2026, 11, 26, 0, 0, 0, DateTimeKind.Utc) : null,
+            ProcurementVendorLinkedBy = mapSupplierToVendor ? Guid.NewGuid() : null,
+            ProcurementVendorLinkReason = mapSupplierToVendor ? "Seeded fixture confirms both records are the same legal counterparty." : null,
+            ProcurementVendorLinkEvidenceReference = mapSupplierToVendor ? "TEST-KYC-GRN-001" : null
         });
         seed.GlAccounts.AddRange(
             new GlAccount
@@ -1592,7 +1594,7 @@ public sealed class SupplyChainIntegrationTests
         static DateTime UtcDate(int day) => new(2026, 12, day, 0, 0, 0, DateTimeKind.Utc);
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
-        var seeded = await SeedCompanyAsync(db, companyId);
+        var seeded = await SeedCompanyAsync(db, companyId, mapSupplierToVendor: false);
         var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
             seeded.VendorId, seeded.ItemId, 10m);
         var supplierId = seeded.VendorId;
