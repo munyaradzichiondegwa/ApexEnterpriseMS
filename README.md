@@ -50,7 +50,7 @@
 
 ## Overview
 
-ApexERP's operational modules post to a shared double-entry ledger, so finance, payroll, inventory, procurement, manufacturing, projects, grants and public sector budgets feed one set of books. Each company's data is isolated, and related companies can be consolidated into a group.
+ApexERP's operational modules post to a shared double-entry ledger, so finance, payroll, inventory, procurement, manufacturing, projects, grants and public sector budgets feed one set of books. A customer organisation is the tenant boundary; a company is a legal entity within that tenant. Authorised users can switch companies within their tenant. Platform administration uses a separate identity. Related companies can be consolidated into a group.
 
 | Organisation | Typical use |
 |---|---|
@@ -66,9 +66,9 @@ ApexERP's operational modules post to a shared double-entry ledger, so finance, 
 |---|---|
 | **General ledger** | Chart of accounts, cost centres and segments, journal approval workflow, reversals, FX rates and revaluation, period close and locking, fiscal year close |
 | **Receivables** | Customers, invoices, receipts, ageing, statements, credit notes, credit overrides, expected credit loss runs |
-| **Payables** | Suppliers, invoices, payments, payment runs, bank detail change verification, three-way matching, withholding schedules |
+| **Payables** | Suppliers, invoices, payments, payment runs, bank detail change verification, three-way matching, withholding schedules, supplier credit notes and invoice reversal |
 | **Cash and bank** | Bank accounts, statement import, matching and reconciliation certification, petty cash, cash forecasting |
-| **Fixed assets** | Categories, register, depreciation, revaluation, impairment and disposal |
+| **Fixed assets** | Categories, register, depreciation, revaluation, impairment, disposal and source-linked lifecycle reconciliation |
 | **Accounting schedules** | Accruals, prepayments, revenue contracts and inventory valuation |
 
 ### Operations and people
@@ -76,8 +76,8 @@ ApexERP's operational modules post to a shared double-entry ledger, so finance, 
 | Area | Capabilities |
 |---|---|
 | **Inventory** | Warehouses, items, receipts and issues, FIFO and weighted average costing, low-stock alerts |
-| **Supply chain** | Vendors, purchase orders, approval, goods receipt and lifecycle reconciliation |
-| **Manufacturing** | Bills of materials with scrap factors, standard costing, work orders and work-in-progress reconciliation |
+| **Supply chain** | Vendors, purchase orders, approval, goods receipt, supplier returns and lifecycle reconciliation; explicit AP supplier-to-vendor identity mapping |
+| **Manufacturing** | Bills of materials, standard costing, work orders, routing and capacity scheduling, inspection, scrap, rework and work-in-progress reconciliation |
 | **CRM and sales** | Leads and sales orders that convert into invoices |
 | **Projects** | Tasks, timesheets, labour allocation, budgets and a ledger bridge |
 | **HR and payroll** | Employee lifecycle, departments, leave, payroll runs with independent review, payslips, statutory returns and payment evidence |
@@ -89,6 +89,12 @@ ApexERP's operational modules post to a shared double-entry ledger, so finance, 
 | **Grants and donors** | Budgets, budget against actual, indirect cost recovery, sub-awards, beneficiaries, distributions, donor reports and close-out |
 | **Public sector finance** | Fund centres, budget allocations and versions, commitments, variance explanations, budget statements and IPSAS 24 cashbook reconciliation |
 | **Procurement** | Method catalogue, procurement calendars, prequalification, tenders, vendor portal, bid opening, evaluation committees, awards, standstill and file retention |
+
+### Workflow navigation
+
+Controls remain independently permissioned but are surfaced in their owning modules rather than duplicated in the sidebar. Accounts Payable and Accounts Receivable contain their respective Controls tabs; Cash & Bank contains Reconciliation & Cash Controls. General Ledger links to cross-ledger reconciliation and accounting processes. Fixed Assets and Inventory link to their respective accounting processes. Existing direct routes remain available. Dashboard links are permission-aware; API authorisation remains authoritative.
+
+See the [module ownership and navigation guide](docs/ERP_MODULE_OWNERSHIP_AND_NAVIGATION.md) for the detailed mapping and remaining review items.
 
 ### Reporting and group
 
@@ -129,7 +135,7 @@ flowchart LR
 
 | Layer | Technology |
 |---|---|
-| Web | Next.js 15 (App Router), React 18, TypeScript, Tailwind CSS |
+| Web | Next.js 15.5 (App Router), React 18, TypeScript, Tailwind CSS |
 | API | ASP.NET Core 8, C# |
 | Data | Entity Framework Core migrations, PostgreSQL 16 with PostGIS |
 | Testing | xUnit, Vitest, Playwright |
@@ -305,6 +311,7 @@ See the [operations guide](docs/OPERATIONS.md) for upgrades, row-level security,
 - **Accounting frameworks:** ApexERP supports financial reporting but is not certified as compliant with any accounting framework or statute. Accounting treatments cover selected topics only. Have a qualified accountant review reports before relying on them.
 - **Tax rates:** the PAYE bands in `seed.sql` are illustrative. Confirm all rates against current ZIMRA publications before live use.
 - **External services:** ZIMRA, PRAZ/e-GP, bank, payment and mobile money connections need provider registration, credentials and in some cases further development.
+- **Verification:** implementation and automated tests do not establish statutory certification or production readiness. Cross-module acceptance, independent accounting review, tenant isolation and recovery evidence must be assessed against the current release.
 - **Readiness:** module maturity varies. Review the [readiness tracker](docs/READINESS_TRACKER.md) before production use.
 
 ## Documentation
