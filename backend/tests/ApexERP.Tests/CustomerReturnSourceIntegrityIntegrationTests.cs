@@ -89,6 +89,9 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
             Id = noteId, CompanyId = companyId, NoteNumber = "DN-RETURN-SOURCE",
             SalesOrderId = orderId, DispatchDate = new DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc),
             WarehouseId = warehouseId, Status = "Posted", RecipientName = "Customer",
+            SignedBy = "Customer recipient",
+            SignedAt = new DateTime(2026, 12, 2, 1, 0, 0, DateTimeKind.Utc),
+            EvidenceReference = "POD-RETURN-SOURCE-001",
             PostedBy = actorId, PostedAt = new DateTime(2026, 12, 2, 1, 0, 0, DateTimeKind.Utc)
         });
         context.DeliveryNoteLines.AddRange(
