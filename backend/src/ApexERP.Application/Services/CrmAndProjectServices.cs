@@ -1043,6 +1043,39 @@ namespace ApexERP.Application.Services
             var unbilledMilestones = await _db.ProjectMilestones.Where(x => x.CompanyId == companyId &&
                 x.ProjectId == projectId && x.Status != "Billed" && x.Status != "Cancelled")
                 .Select(x => x.Id).ToListAsync(ct);
+            // A billed status alone is not evidence of an intact receivable. Recheck
+            // every source invoice and its journal at closeout, including partial billings.
+            var milestoneBillings = await (from billing in _db.ProjectMilestoneBillings
+                join milestone in _db.ProjectMilestones on billing.ProjectMilestoneId equals milestone.Id
+                where billing.CompanyId == companyId && milestone.CompanyId == companyId &&
+                    milestone.ProjectId == projectId
+                select new { billing.Id, billing.ProjectMilestoneId, billing.InvoiceId, billing.Amount })
+                .ToListAsync(ct);
+            var billingInvoiceIds = milestoneBillings.Select(x => x.InvoiceId).Distinct().ToArray();
+            var billingInvoices = await _db.ArInvoices.Where(x => x.CompanyId == companyId &&
+                billingInvoiceIds.Contains(x.Id)).Select(x => new
+                { x.Id, x.Subtotal, x.JournalEntryId, x.Status }).ToListAsync(ct);
+            var billingJournalIds = billingInvoices.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).ToArray();
+            var validBillingJournals = (await _db.JournalEntries.Where(x =>
+                x.CompanyId == companyId && billingJournalIds.Contains(x.Id) &&
+                x.Status == JournalStatus.Posted && x.ReversalOfId == null &&
+                !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                    reversal.ReversalOfId == x.Id && reversal.Status == JournalStatus.Posted))
+                .Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+            var invalidBillings = milestoneBillings.Where(b =>
+            {
+                var invoice = billingInvoices.FirstOrDefault(i => i.Id == b.InvoiceId);
+                return invoice == null || invoice.Status is InvoiceStatus.Draft or InvoiceStatus.Cancelled ||
+                    !invoice.JournalEntryId.HasValue || !validBillingJournals.Contains(invoice.JournalEntryId.Value) ||
+                    Math.Abs(invoice.Subtotal - b.Amount) > 0.01m;
+            }).Select(x => x.Id).ToList();
+            var billedMilestones = await _db.ProjectMilestones.Where(x =>
+                x.CompanyId == companyId && x.ProjectId == projectId && x.BilledAmount > 0m)
+                .Select(x => new { x.Id, x.BilledAmount }).ToListAsync(ct);
+            var inconsistentMilestones = billedMilestones.Where(x =>
+                Math.Abs(milestoneBillings.Where(b => b.ProjectMilestoneId == x.Id).Sum(b => b.Amount) -
+                    x.BilledAmount) > 0.01m).Select(x => x.Id).ToList();
             var projectCostJournals = await _db.ProjectCostJournals.Where(x =>
                 x.CompanyId == companyId && x.ProjectId == projectId)
                 .Select(x => new { x.Id, x.Status, x.JournalEntryId, x.ReversalJournalEntryId, x.SourceType, x.SourceId, x.Amount })
@@ -1158,6 +1191,7 @@ namespace ApexERP.Application.Services
                 .Concat(unjournaledTimesheets.Select(x => $"Timesheet:{x:N}"))
                 .Concat(unjournaledMovements.Select(x => $"InventoryMovement:{x:N}"))
                 .Concat(unjournaledInvoices.Select(x => $"ApInvoice:{x:N}"))
+                .Concat(unjournaledResourcePlans.Select(x => $"ResourcePlan:{x:N}"))
                 .Distinct(StringComparer.Ordinal).ToList();
             // Only include source costs whose linked journal is verified posted and unreversed.
             // Unreconciled/orphaned ProjectCostJournal rows remain blockers but must not inflate actuals.
@@ -1166,7 +1200,8 @@ namespace ApexERP.Application.Services
                 x.ProjectId == projectId && x.Status != "Cancelled")
                 .SumAsync(x => (decimal?)(x.BilledAmount - x.CreditedAmount), ct) ?? 0m;
             var blockerCount = openTasks.Count + unapprovedTimesheets.Count + openPlans.Count +
-                unbilledMilestones.Count + unreconciledCosts.Count;
+                unbilledMilestones.Count + unreconciledCosts.Count +
+                invalidBillings.Count + inconsistentMilestones.Count;
             var payload = new
             {
                 ProjectId = projectId, GeneratedAt = DateTime.UtcNow,
@@ -1177,6 +1212,7 @@ namespace ApexERP.Application.Services
                 UnjournaledInventoryMovements = unjournaledMovements,
                 UnjournaledApInvoices = unjournaledInvoices,
                 UnjournaledResourcePlans = unjournaledResourcePlans,
+                InvalidMilestoneBillings = invalidBillings, InconsistentMilestones = inconsistentMilestones,
                 TotalActualCost = totalActualCost, TotalBilled = totalBilled, BlockerCount = blockerCount
             };
             return (openTasks.Count, unapprovedTimesheets.Count, openPlans.Count, unbilledMilestones.Count,
