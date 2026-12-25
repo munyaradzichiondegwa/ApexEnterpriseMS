@@ -611,4 +611,43 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
         }
     }
 
+
+    [PostgresFact]
+    public async Task Customer_return_candidates_cannot_cross_company_or_tenant_boundaries()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var source = await SeedAsync(db);
+        var otherTenantId = Guid.NewGuid();
+        var otherCompanyId = Guid.NewGuid();
+        var otherActorId = Guid.NewGuid();
+
+        await using (var seedOther = db.NewContext(null))
+        {
+            seedOther.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = otherTenantId, Name = "Isolated customer return tenant", IsActive = true
+            });
+            seedOther.Companies.Add(new Company
+            {
+                Id = otherCompanyId, TenantId = otherTenantId,
+                Name = "Isolated customer return company",
+                FunctionalCurrency = "USD", BaseCurrency = "USD", IsActive = true
+            });
+            await seedOther.SaveChangesAsync();
+        }
+
+        await using var isolated = db.NewContext(otherCompanyId, otherActorId, otherTenantId);
+        var audit = new AuditService(isolated);
+        var gl = new GlPostingService(isolated, audit, new JournalControlOptions());
+        var service = new CustomerReturnService(isolated, new InventoryService(isolated, gl), audit);
+
+        // The delivery note exists and is posted in the source company, but must be
+        // indistinguishable from a missing document in another tenant's RLS context.
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetReturnCandidatesAsync(otherCompanyId, source.DeliveryNoteId));
+        Assert.Equal("Delivery note not found.", error.Message);
+        Assert.Empty(await isolated.CustomerReturns.ToListAsync());
+        Assert.Empty(await isolated.CustomerReturnLines.ToListAsync());
+    }
+
 }
