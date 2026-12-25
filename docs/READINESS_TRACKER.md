@@ -1,3 +1,15 @@
+# 25 December 2026 — AP supplier/procurement identity crosswalk engineering
+
+- Added an explicit AP Supplier → procurement Vendor identity link. No matching by name, code, tax number or coincident GUID is performed. The link records the acting user, UTC timestamp, reason and external evidence reference.
+- The database migration adds a same-company vendor FK, a company-scoped unique index (one AP supplier per procurement vendor), and a trigger requiring complete evidence and preventing changes/removal after a link is established. Cross-company, duplicate and mutation attempts have PostgreSQL integration coverage.
+- Added AP API candidate discovery and an audited link command. The AP supplier workspace now exposes candidate selection and requires a reason and evidence reference before recording the immutable link.
+- Supplier-return AP credit-note creation and posting now require the AP supplier's explicit crosswalk to match the exact source PO vendor. Procurement lifecycle reconciliation reports a missing or mismatched crosswalk for credit-note sources. A regression test proves that credit-note creation is blocked until the mapping is recorded.
+- Migration inventory now records 109 migration IDs across 108 migration source files. The compiled EF migration assembly and clean migration/recovery pipeline still need to pass on the new exact head.
+- **Verification status: pending.** The immediately preceding head aa67242dd85095ddd6267a1aadad9fed665e51e6 passed all three CI jobs, but the crosswalk changes in this section are newer and are not covered by that run. Do not treat the preceding green run as verification of this increment.
+- PR #146 remains draft and unmerged. At the previous comparison checkpoint it was 357 commits ahead and one commit behind main; reconcile that divergence before merge. No production migration or data has been changed.
+
+---
+
 ## AP invoice reversal engineering increment — 18 December 2026
 
 - Implemented a permission-protected reversal command for unpaid posted AP invoices. It serializes requests by company/invoice, also takes the AP settlement lock, and uses the existing atomic GL journal reversal. The original invoice and original journal reference are retained; separate compensating-journal, actor, timestamp and reason fields are persisted, and the source invoice is marked Cancelled.
