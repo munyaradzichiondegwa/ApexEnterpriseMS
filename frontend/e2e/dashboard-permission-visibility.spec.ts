@@ -52,7 +52,7 @@ test("financial-report readers see the executive dashboard while inaccessible in
   await expect(page.getByRole("heading", { name: "Cash, working capital and control health" })).toBeVisible();
   await expect(page.getByText("Stock data is unavailable to your role or could not be loaded.")).toBeVisible();
   await expect(page.getByText("All stock levels healthy.")).toHaveCount(0);
-  await expect(page.getByText("Unavailable")).toHaveCount(1); // Only the unrelated low-stock summary is unavailable.
+  await expect(page.getByText("Unavailable", { exact: true })).toHaveCount(1); // Only the unrelated low-stock summary is unavailable.
   await expect(page.getByText("Total Assets")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Financial performance trend" })).toHaveCount(0);
   expect(financialTrendRequests).toBe(0);
