@@ -84,19 +84,32 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
         context.SalesOrderLines.AddRange(
             new SalesOrderLine { Id = firstOrderLineId, SalesOrderId = orderId, InventoryItemId = itemId, Quantity = 5m, UnitPrice = 10m, LineTotal = 50m },
             new SalesOrderLine { Id = secondOrderLineId, SalesOrderId = orderId, InventoryItemId = itemId, Quantity = 5m, UnitPrice = 10m, LineTotal = 50m });
-        context.DeliveryNotes.Add(new DeliveryNote
+        await context.SaveChangesAsync();
+
+        // The database intentionally forbids inserting lines after a delivery note is posted.
+        // Persist the header as Draft, add its immutable source lines, then post it with full POD evidence.
+        var deliveryNote = new DeliveryNote
         {
             Id = noteId, CompanyId = companyId, NoteNumber = "DN-RETURN-SOURCE",
             SalesOrderId = orderId, DispatchDate = new DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc),
-            WarehouseId = warehouseId, Status = "Posted", RecipientName = "Customer",
+            WarehouseId = warehouseId, Status = "Draft", RecipientName = "Customer",
             SignedBy = "Customer recipient",
             SignedAt = new DateTime(2026, 12, 2, 1, 0, 0, DateTimeKind.Utc),
-            EvidenceReference = "POD-RETURN-SOURCE-001",
-            PostedBy = actorId, PostedAt = new DateTime(2026, 12, 2, 1, 0, 0, DateTimeKind.Utc)
-        });
+            EvidenceReference = "POD-RETURN-SOURCE-001"
+        };
+        context.DeliveryNotes.Add(deliveryNote);
+        await context.SaveChangesAsync();
+
         context.DeliveryNoteLines.AddRange(
             new DeliveryNoteLine { Id = firstDeliveryLineId, CompanyId = companyId, DeliveryNoteId = noteId, SalesOrderLineId = firstOrderLineId, InventoryItemId = itemId, Quantity = 5m },
             new DeliveryNoteLine { Id = secondDeliveryLineId, CompanyId = companyId, DeliveryNoteId = noteId, SalesOrderLineId = secondOrderLineId, InventoryItemId = itemId, Quantity = 5m });
+        await context.SaveChangesAsync();
+
+        deliveryNote.Status = "Posted";
+        deliveryNote.PostedBy = actorId;
+        deliveryNote.PostedAt = new DateTime(2026, 12, 2, 1, 0, 0, DateTimeKind.Utc);
+        await context.SaveChangesAsync();
+
         context.InventoryMovements.AddRange(
             new InventoryMovement
             {
