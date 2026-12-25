@@ -22,10 +22,6 @@ const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
 
 export default function InventoryPage() {
-  return <AppShell><InventoryContent /></AppShell>;
-}
-
-function InventoryContent() {
   const [items, setItems] = useState<Item[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -164,7 +160,7 @@ function InventoryContent() {
   const selectedItem = items.find(i => i.id === selected);
   const bookValue = items.reduce((sum, i) => sum + i.quantityOnHand * i.averageCost, 0);
 
-  return <>
+  return <AppShell>
     <div className="flex flex-wrap justify-between gap-3 mb-5"><div><h1 className="text-2xl font-bold mb-1">Inventory</h1><p className="text-slate-500">Stock register, warehouses, perpetual FIFO/AVCO costing and ledger-linked movements.</p></div><div className="text-sm text-slate-600">{items.length} items · {warehouses.length} warehouses · {lowStock.length} reorder alerts</div></div>
     <RelatedWorkflowLink href="/automation" label="Inventory valuation & impairment" description="IAS 2 net realisable value assessments and inventory write-down approvals belong with inventory valuation." />
     {error && <div role="alert" className="bg-red-50 text-red-700 rounded p-3 my-4 text-sm">{error}</div>}
@@ -320,5 +316,5 @@ function InventoryContent() {
     </div>}
 
     {tab === "reorder" && <section className="card overflow-x-auto"><h2 className="font-semibold mb-2">Reorder exceptions</h2><p className="text-sm text-slate-500 mb-3">Active items at or below their configured reorder level.</p><table className="table-base"><thead><tr><th>SKU</th><th>Item</th><th>On hand</th><th>Reorder at</th><th>Suggested quantity</th><th>Method</th></tr></thead><tbody>{lowStock.map(i=><tr key={i.id}><td className="font-mono">{i.sku}</td><td>{i.name}</td><td className="text-right">{fmt(i.quantityOnHand)}</td><td className="text-right">{fmt(i.reorderLevel)}</td><td className="text-right font-semibold">{fmt(i.reorderQuantity)}</td><td>{i.valuationMethod}</td></tr>)}</tbody></table>{!lowStock.length&&<p className="text-sm text-emerald-700 py-4">No active items are currently below their reorder threshold.</p>}</section>}
-  </>;
+  </AppShell>;
 }
