@@ -1200,6 +1200,10 @@ namespace ApexERP.Application.Services
 
             var postedScrapCost = scrapRecords.Where(x => x.Status == "Posted").Sum(x => x.ScrapCost);
             var postedReworkCost = reworkRecords.Where(x => x.Status == "Posted").Sum(x => x.ReworkCost);
+            var controlAccountIds = journals.SelectMany(x => x.Lines).Select(x => x.GlAccountId).Distinct().ToArray();
+            var controlAccountTypes = await _db.GlAccounts.Where(x =>
+                x.CompanyId == companyId && controlAccountIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, x => x.Type, ct);
             if (scrapRecords.Any(x => x.Status != "Posted" || !x.JournalEntryId.HasValue) ||
                 Math.Abs(postedScrapCost - workOrder.TotalScrapCost) > 0.000001m ||
                 Math.Abs(scrapRecords.Where(x => x.Status == "Posted").Sum(x => x.Quantity) - workOrder.TotalScrapQuantity) > 0.000001m)
@@ -1211,16 +1215,29 @@ namespace ApexERP.Application.Services
             foreach (var scrap in scrapRecords.Where(x => x.Status == "Posted"))
             {
                 var journal = journals.FirstOrDefault(x => x.Id == scrap.JournalEntryId);
+                var wipLines = journal?.Lines.Where(x => x.GlAccountId == wipAccountId).ToList() ?? new();
+                var expenseLines = journal?.Lines.Where(x => x.GlAccountId != wipAccountId &&
+                    controlAccountTypes.TryGetValue(x.GlAccountId, out var type) && type == GlAccountType.Expense).ToList() ?? new();
                 if (journal == null || journal.Status != JournalStatus.Posted ||
-                    Math.Abs(journal.Lines.Where(x => x.GlAccountId == wipAccountId).Sum(x => x.Debit - x.Credit) + scrap.ScrapCost) > 0.000001m)
-                    exceptions.Add("Scrap record " + scrap.Id + " has no matching posted WIP credit journal.");
+                    journal.Reference != "MFG-SCRAP-" + scrap.Id.ToString("N") || journal.Lines.Count != 2 ||
+                    wipLines.Count != 1 || wipLines[0].Debit != 0m || wipLines[0].Credit != scrap.ScrapCost ||
+                    expenseLines.Count != 1 || expenseLines[0].Debit != scrap.ScrapCost || expenseLines[0].Credit != 0m ||
+                    journal.Lines.Sum(x => x.Debit) != journal.Lines.Sum(x => x.Credit))
+                    exceptions.Add("Scrap record " + scrap.Id + " does not reconcile to its exact posted WIP-credit and scrap-expense journal.");
             }
             foreach (var rework in reworkRecords.Where(x => x.Status == "Posted"))
             {
                 var journal = journals.FirstOrDefault(x => x.Id == rework.JournalEntryId);
+                var wipLines = journal?.Lines.Where(x => x.GlAccountId == wipAccountId).ToList() ?? new();
+                var absorptionLinesForRework = journal?.Lines.Where(x => x.GlAccountId != wipAccountId &&
+                    controlAccountTypes.TryGetValue(x.GlAccountId, out var type) && type == GlAccountType.Expense).ToList() ?? new();
                 if (journal == null || journal.Status != JournalStatus.Posted ||
-                    Math.Abs(journal.Lines.Where(x => x.GlAccountId == wipAccountId).Sum(x => x.Debit - x.Credit) - rework.ReworkCost) > 0.000001m)
-                    exceptions.Add("Rework record " + rework.Id + " has no matching posted WIP debit journal.");
+                    journal.Reference != "MFG-REWORK-" + rework.Id.ToString("N") || journal.Lines.Count != 2 ||
+                    wipLines.Count != 1 || wipLines[0].Debit != rework.ReworkCost || wipLines[0].Credit != 0m ||
+                    absorptionLinesForRework.Count != 1 || absorptionLinesForRework[0].Debit != 0m ||
+                    absorptionLinesForRework[0].Credit != rework.ReworkCost ||
+                    journal.Lines.Sum(x => x.Debit) != journal.Lines.Sum(x => x.Credit))
+                    exceptions.Add("Rework record " + rework.Id + " does not reconcile to its exact posted WIP-debit and rework-absorption journal.");
             }
             if (workOrder.RequiresRouting && workOrder.Status == WorkOrderStatus.Completed)
             {
