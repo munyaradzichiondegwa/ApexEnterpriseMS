@@ -858,7 +858,12 @@ public sealed class SupplyChainIntegrationTests
             seed.Suppliers.Add(new Supplier
             {
                 Id = supplierId, CompanyId = companyId, Code = "SUP-AP-01",
-                Name = "AP commitment supplier", Currency = "USD"
+                Name = "AP commitment supplier", Currency = "USD",
+                ProcurementVendorId = vendorId,
+                ProcurementVendorLinkedAtUtc = new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc),
+                ProcurementVendorLinkedBy = managerId,
+                ProcurementVendorLinkReason = "Matched against the approved procurement counterparty.",
+                ProcurementVendorLinkEvidenceReference = "VENDOR-KYC-AP-001"
             });
             seed.Vendors.Add(new Vendor
             {
