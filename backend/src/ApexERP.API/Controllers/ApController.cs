@@ -65,7 +65,9 @@ namespace ApexERP.API.Controllers
             {
                 s.Id, s.CompanyId, s.Code, s.Name, s.Email, s.Phone, s.Currency, s.ApAccountId,
                 s.VatNo, s.PaymentTermsDays, s.WhtApplicable, s.WhtRate, s.IsActive,
-                s.BankName, s.BankAccountNo, s.BankBranch, s.PaymentHold, s.LinkedCompanyId,
+                // Supplier bank coordinates are intentionally excluded from the general AP register.
+                // Payment execution and verified bank-change workflows read them server-side.
+                s.PaymentHold, s.LinkedCompanyId,
                 s.ProcurementVendorId, s.ProcurementVendorLinkedAtUtc, s.ProcurementVendorLinkedBy,
                 s.ProcurementVendorLinkReason, s.ProcurementVendorLinkEvidenceReference,
                 s.CreatedAt, s.UpdatedAt, s.CreatedBy, s.UpdatedBy,
@@ -94,7 +96,13 @@ namespace ApexERP.API.Controllers
             };
             _db.Suppliers.Add(s);
             await _db.SaveChangesAsync();
-            return Ok(s);
+            // Do not serialize the Supplier entity: it contains raw bank coordinates.
+            return Ok(new
+            {
+                s.Id, s.CompanyId, s.Code, s.Name, s.Email, s.Phone, s.Currency, s.ApAccountId,
+                s.VatNo, s.PaymentTermsDays, s.WhtApplicable, s.WhtRate, s.IsActive,
+                s.PaymentHold, s.LinkedCompanyId, s.CreatedAt, s.UpdatedAt, s.CreatedBy, s.UpdatedBy
+            });
         }
 
         [HttpGet("suppliers/procurement-vendor-candidates")]
