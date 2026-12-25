@@ -40,11 +40,15 @@ function DashboardContent() {
     const to = now.toISOString();
 
     let active = true;
+    setLoadError(null);
+    setExec(null);
+    setControlsExec(null);
+    setExecError(null);
     Promise.allSettled([
       canReadFinancial ? api.get("/reports/balance-sheet") : Promise.reject({ response: { status: 403 } }),
       canReadFinancial ? api.get(`/reports/income-statement?from=${from}&to=${to}`) : Promise.reject({ response: { status: 403 } }),
       api.get("/inventory/items/low-stock"),
-      api.get("/reports/dashboard"),
+      canReadFinancial ? api.get("/reports/dashboard") : Promise.reject({ response: { status: 403 } }),
       api.get("/controls/dashboard"),
     ]).then(([bs, is, ls, ex, controls]) => {
       if (!active) return;
@@ -76,7 +80,7 @@ function DashboardContent() {
       if (notices.length) setLoadError(notices.join(" "));
     });
     return () => { active = false; };
-  }, []);
+  }, [canReadFinancial]);
 
   const fmt = (n: number | undefined) => (n ?? 0).toLocaleString(undefined, { style: "currency", currency: "USD" });
 
@@ -132,7 +136,7 @@ function DashboardContent() {
         </div>
       </div>
 
-      <ExecutiveDashboard exec={exec} error={execError} controlsOnly={controlsExec} />
+      <ExecutiveDashboard exec={canReadFinancial ? exec : null} error={execError} controlsOnly={controlsExec} />
     </>
   );
 }
