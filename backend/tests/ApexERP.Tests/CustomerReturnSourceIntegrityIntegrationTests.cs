@@ -405,12 +405,23 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
             var service = new ReceivablesControlService(context,
                 new GlPostingService(context, audit, new JournalControlOptions()), governance, audit);
 
-            await service.CreateCreditNoteFromReturnAsync(seed.CompanyId,
-                (await context.CustomerReturnLines.Where(x => x.Id == firstReturnLineId)
-                    .Select(x => x.CustomerReturnId).SingleAsync()), new[]
+            var firstReturnId = await context.CustomerReturnLines.Where(x => x.Id == firstReturnLineId)
+                .Select(x => x.CustomerReturnId).SingleAsync();
+            var firstCredit = await service.CreateCreditNoteFromReturnAsync(seed.CompanyId,
+                firstReturnId, new[]
                 {
                     new CustomerReturnCreditInput(firstReturnLineId, 5m)
                 }, seed.ArControlAccountId, null, "Accepted goods returned", seed.ActorId);
+
+            // A receipt or another settlement can reduce the invoice after a credit draft
+            // was prepared. Approval must revalidate the total outstanding exposure.
+            var invoice = await context.ArInvoices.SingleAsync(x => x.Id == seed.InvoiceId);
+            invoice.Outstanding = 40m;
+            invoice.Status = InvoiceStatus.Partial;
+            await context.SaveChangesAsync();
+            var approvalError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ApproveCreditNoteAsync(seed.CompanyId, firstCredit.Id, seed.ActorId));
+            Assert.Contains("Draft and approved credit notes", approvalError.Message);
 
             var secondReturnId = await context.CustomerReturnLines.Where(x => x.Id == secondReturnLineId)
                 .Select(x => x.CustomerReturnId).SingleAsync();
