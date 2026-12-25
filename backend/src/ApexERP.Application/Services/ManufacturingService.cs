@@ -1186,10 +1186,10 @@ namespace ApexERP.Application.Services
             var absorptionLines = absorptionJournals.SelectMany(x => x.Lines)
                 .Where(x => x.GlAccountId == wipAccountId).ToList();
             var labourWip = absorptionLines.Where(x =>
-                x.Narrative.Contains("Capitalise direct manufacturing labour into WIP", StringComparison.Ordinal))
+                x.Narrative?.Contains("Capitalise direct manufacturing labour into WIP", StringComparison.Ordinal) == true)
                 .Sum(x => x.Debit - x.Credit);
             var overheadWip = absorptionLines.Where(x =>
-                x.Narrative.Contains("Absorb manufacturing overhead into WIP", StringComparison.Ordinal))
+                x.Narrative?.Contains("Absorb manufacturing overhead into WIP", StringComparison.Ordinal) == true)
                 .Sum(x => x.Debit - x.Credit);
             if (Math.Abs(labourWip - workOrder.TotalLabourCost) > 0.000001m)
                 exceptions.Add("Direct manufacturing labour does not reconcile between the work order and WIP GL.");
