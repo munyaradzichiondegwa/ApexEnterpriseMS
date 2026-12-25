@@ -2209,3 +2209,12 @@ Acceptance tests added for wrong delivery-issue linkage, cumulative return quant
 - Dashboard data panels now remount on active company or user change, including the financial trend panel. In-flight responses from the previous company are ignored after unmount.
 - Added browser regression for switching between two legal entities and replacing financial and inventory values.
 - Exact-head browser/CI verification remains pending; this is not a release acceptance claim.
+
+
+## Cross-company workspace isolation and AR return-credit balance guards — 2026-12-25
+
+- Company switching now remounts every authorised module workspace using the active company and user identity as the React key. This prevents mounted AR, inventory, manufacturing and other module screens from retaining prior-company component state after a successful switch. Dashboard data effects also ignore responses after unmount.
+- Session refresh after a company switch now fails visibly instead of silently retaining a stale cached profile. A rejected refresh clears the local session and redirects to sign-in; an unreachable refresh reports that reload is required.
+- Return-linked AR credit creation now reserves the invoice's remaining receivable across all draft and approved credit notes. Approval rechecks the aggregate draft/approved exposure against the current outstanding balance. Posting rechecks the aggregate approved exposure under the shared invoice settlement lock, protecting against intervening receipts and other settlement changes.
+- Added PostgreSQL integration coverage for multiple return-linked credit notes, creation-time overcommit prevention, approval after the invoice balance changes, and posting-time aggregate exposure validation.
+- Verification remains pending on the exact latest PR head. No successful CI or deployment is claimed. PR #146 remains a draft and is not merge-ready; branch comparison currently reports one commit behind `main` and a divergent history.
