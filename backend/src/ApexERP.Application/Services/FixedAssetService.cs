@@ -336,6 +336,11 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                // Serialize registration with disposal and component transfers. A parent
+                // must not be disposed while a new active component is being registered.
+                await _db.AcquireTransactionLockAsync($"fixed-assets:number:{companyId:N}:{assetNo.Trim()}", token);
+                if (parentAssetId.HasValue)
+                    await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{parentAssetId.Value:N}", token);
                 var category = await _db.AssetCategories.FirstOrDefaultAsync(c =>
                     c.Id == categoryId && c.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The asset category does not belong to this company.");
