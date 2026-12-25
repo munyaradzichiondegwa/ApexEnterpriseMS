@@ -47,7 +47,9 @@ namespace ApexERP.API.Controllers
                 .Select(x => new
                 {
                     x.Id, x.BatchNo, x.VerificationDate, x.Location, x.PerformedBy,
-                    x.IsComplete,
+                    IsComplete = x.IsComplete || _db.AuditLogs.Any(a =>
+                        a.CompanyId == CompanyId && a.EntityType == nameof(AssetVerificationBatch) &&
+                        a.EntityId == x.Id && a.Action == "AssetVerificationBatch.Completed"),
                     ScanCount = _db.AssetVerificationScans.Count(s => s.AssetVerificationBatchId == x.Id)
                 }).ToListAsync(ct);
             return Ok(batches);
