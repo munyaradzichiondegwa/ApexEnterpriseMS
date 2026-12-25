@@ -545,6 +545,16 @@ namespace ApexERP.Application.Services
                     await ProcurementPaymentMilestoneGuard.EnsureInvoiceNotCertifiedForReversalAsync(
                         _db, companyId, invoice.PurchaseOrderId.Value, invoice.Id, token);
                 }
+                // A supplier credit note is a separate posted AP subledger/GL event against this
+                // invoice. Reversing the source invoice while any draft or posted note remains
+                // active would orphan that credit chain. The PO lock above serializes this check
+                // with credit-note creation and posting for PO-backed invoices.
+                var hasActiveSupplierCreditNotes = await _db.ApSupplierCreditNotes.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ApInvoiceId == invoice.Id &&
+                    x.Status != ApSupplierCreditNoteStatus.Reversed, token);
+                if (hasActiveSupplierCreditNotes)
+                    throw new InvalidOperationException(
+                        "An AP invoice with an active supplier credit note cannot be reversed. Reverse or cancel the supplier credit note first.");
                 var reversal = await _gl.ReverseAsync(companyId, invoice.JournalEntryId.Value, reversalDate,
                     $"AP invoice {invoice.InvoiceNo} reversal: {reason.Trim()}", token, actorId);
                 if (invoice.CommitmentId.HasValue)
