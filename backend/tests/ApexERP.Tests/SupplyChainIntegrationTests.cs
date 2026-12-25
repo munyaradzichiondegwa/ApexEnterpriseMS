@@ -1825,6 +1825,44 @@ public sealed class SupplyChainIntegrationTests
                 Assert.Equal(20m, (await reversalCheck.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
                 Assert.NotNull((await reversalCheck.ApSupplierCreditApplications.SingleAsync(x => x.Id == winningApplication.Id)).ReversedAtUtc);
             }
+
+            // An active supplier credit note must keep its source AP invoice from being
+            // reversed, even when the source invoice itself is unpaid and otherwise reversible.
+            var guardInvoiceNo = "AP-CREDIT-REVERSAL-GUARD";
+            var guardJournal = await gl.PostAsync(companyId, UtcDate(11), JournalSource.AP,
+                "Unpaid AP invoice with active supplier credit note", guardInvoiceNo,
+                new[]
+                {
+                    new GlLineRequest(expenseId, 12m, 0m, "USD", 1m, null, "Operating expense"),
+                    new GlLineRequest(apControlId, 0m, 12m, "USD", 1m, null, "AP: " + guardInvoiceNo)
+                });
+            var guardInvoice = new ApInvoice
+            {
+                CompanyId = companyId, SupplierId = supplierId, InvoiceNo = guardInvoiceNo,
+                InvoiceDate = UtcDate(10), DueDate = UtcDate(31),
+                Currency = "USD", ExchangeRate = 1m, Subtotal = 12m, VatAmount = 0m,
+                WhtAmount = 0m, Total = 12m, Outstanding = 12m, Status = InvoiceStatus.Posted,
+                JournalEntryId = guardJournal.Id
+            };
+            ctx.ApInvoices.Add(guardInvoice);
+            await ctx.SaveChangesAsync();
+
+            var activeDraftCredit = new ApSupplierCreditNote
+            {
+                CompanyId = companyId, CreditNoteNo = "SCN-REVERSAL-GUARD-001",
+                SupplierId = supplierId, SupplierReturnId = returnId, ApInvoiceId = guardInvoice.Id,
+                CreditNoteDate = UtcDate(11), Currency = "USD", ExchangeRate = 1m,
+                Subtotal = 1m, VatAmount = 0m, WhtAmount = 0m, Total = 1m,
+                SupplierCreditAmount = 1m, CreditBalance = 1m,
+                ApControlAccountId = apControlId, Status = ApSupplierCreditNoteStatus.Draft
+            };
+            ctx.ApSupplierCreditNotes.Add(activeDraftCredit);
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.ReverseInvoiceAsync(companyId, guardInvoice.Id, UtcDate(12),
+                    "Cannot reverse while a supplier credit note remains active", Guid.NewGuid()));
+            Assert.Equal(InvoiceStatus.Posted,
+                (await ctx.ApInvoices.SingleAsync(x => x.Id == guardInvoice.Id)).Status);
         }
 
         await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
