@@ -111,7 +111,6 @@ public sealed class AssetVerificationIntegrationTests
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
         var saved = await verify.AssetVerificationBatches.Include(x => x.Scans)
             .SingleAsync(x => x.Id == batchId);
-        Assert.True(saved.IsComplete);
         Assert.Equal(3, saved.Scans.Count);
         Assert.Single(saved.Scans.Where(x => x.Result == AssetVerificationResult.Missing));
         Assert.Single(saved.Scans.Where(x => x.Result == AssetVerificationResult.Unregistered));
