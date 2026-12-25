@@ -938,7 +938,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Counted inventory item is no longer active in this company.");
                 var existingLot = line.InventoryLotBalanceId.HasValue
                     ? await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
-                        x.Id == line.InventoryLotBalanceId.Value && x.CompanyId == companyId &&
+                        x.Id == line.InventoryLotBalanceId.GetValueOrDefault() && x.CompanyId == companyId &&
                         x.InventoryItemId == line.InventoryItemId, token)
                     : null;
                 if (line.InventoryLotBalanceId.HasValue && existingLot == null)
