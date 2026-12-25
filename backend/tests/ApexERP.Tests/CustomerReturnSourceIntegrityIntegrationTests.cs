@@ -101,15 +101,8 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
         await context.SaveChangesAsync();
 
         context.DeliveryNoteLines.AddRange(
-            new DeliveryNoteLine { Id = firstDeliveryLineId, CompanyId = companyId, DeliveryNoteId = noteId, SalesOrderLineId = firstOrderLineId, InventoryItemId = itemId, Quantity = 5m },
-            new DeliveryNoteLine { Id = secondDeliveryLineId, CompanyId = companyId, DeliveryNoteId = noteId, SalesOrderLineId = secondOrderLineId, InventoryItemId = itemId, Quantity = 5m });
-        await context.SaveChangesAsync();
-
-        deliveryNote.Status = "Posted";
-        deliveryNote.PostedBy = actorId;
-        deliveryNote.PostedAt = new DateTime(2026, 12, 2, 1, 0, 0, DateTimeKind.Utc);
-        await context.SaveChangesAsync();
-
+            new DeliveryNoteLine { Id = firstDeliveryLineId, CompanyId = companyId, DeliveryNoteId = noteId, SalesOrderLineId = firstOrderLineId, InventoryItemId = itemId, Quantity = 5m, InventoryMovementId = firstMovementId },
+            new DeliveryNoteLine { Id = secondDeliveryLineId, CompanyId = companyId, DeliveryNoteId = noteId, SalesOrderLineId = secondOrderLineId, InventoryItemId = itemId, Quantity = 5m, InventoryMovementId = secondMovementId });
         context.InventoryMovements.AddRange(
             new InventoryMovement
             {
@@ -127,6 +120,13 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
                 Reference = "DN-RETURN-SOURCE-LINE-2", SalesOrderId = orderId,
                 DeliveryNoteId = noteId, DeliveryNoteLineId = secondDeliveryLineId
             });
+        // Persist both exact issue movements and their line links while the note is Draft.
+        // The posting trigger verifies this evidence before it permits the status transition.
+        await context.SaveChangesAsync();
+
+        deliveryNote.Status = "Posted";
+        deliveryNote.PostedBy = actorId;
+        deliveryNote.PostedAt = new DateTime(2026, 12, 2, 1, 0, 0, DateTimeKind.Utc);
         await context.SaveChangesAsync();
 
         await using (var invoiceContext = db.NewContext(companyId, actorId, tenantId))
