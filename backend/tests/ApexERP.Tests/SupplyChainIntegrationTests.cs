@@ -1867,7 +1867,7 @@ public sealed class SupplyChainIntegrationTests
 
         await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
         Assert.Equal(2m, (await verify.SupplierReturnLines.SingleAsync(x => x.ApInvoiceLineId == sourceInvoiceLineId)).Quantity);
-        Assert.Equal(10m, (await verify.ApSupplierCreditNotes.SingleAsync(x => x.Id == replacement.Id)).CreditBalance);
+        Assert.Equal(10m, (await verify.ApSupplierCreditNotes.SingleAsync(x => x.SupplierReturnId == returnId && x.Status == ApSupplierCreditNoteStatus.Posted)).CreditBalance);
         Assert.Equal(20m, (await verify.ApInvoices.SingleAsync(x => x.Id == sourceInvoiceId)).Outstanding +
             (await verify.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
     }
