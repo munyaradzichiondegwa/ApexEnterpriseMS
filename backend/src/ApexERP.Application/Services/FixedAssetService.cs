@@ -324,7 +324,7 @@ namespace ApexERP.Application.Services
         public Task<FixedAsset> RegisterAssetAsync(Guid companyId, string assetNo, string name, Guid categoryId,
             DateTime acquisitionDate, decimal acquisitionCost, DepreciationMethod method, int usefulLifeMonths,
             decimal residualValue, Guid? costCentreId, CancellationToken ct = default,
-            Guid? parentAssetId = null, Guid? acquisitionJournalLineId = null)
+            Guid? parentAssetId = null, Guid? acquisitionJournalLineId = null, string? assetTagValue = null)
         {
             if (string.IsNullOrWhiteSpace(assetNo) || string.IsNullOrWhiteSpace(name))
                 throw new InvalidOperationException("An asset number and name are required.");
@@ -349,6 +349,17 @@ namespace ApexERP.Application.Services
                 if (parentAssetId.HasValue && !await _db.FixedAssets.AnyAsync(a =>
                     a.Id == parentAssetId.Value && a.CompanyId == companyId && a.Status == AssetStatus.Active, token))
                     throw new InvalidOperationException("A component must reference an active parent asset in this company.");
+                var normalizedTag = string.IsNullOrWhiteSpace(assetTagValue) ? null : assetTagValue.Trim();
+                if (normalizedTag != null)
+                {
+                    if (normalizedTag.Length > 200)
+                        throw new InvalidOperationException("An asset tag value cannot exceed 200 characters.");
+                    await _db.AcquireTransactionLockAsync(
+                        $"fixed-assets:tag:{companyId:N}:{normalizedTag.ToUpperInvariant()}", token);
+                    if (await _db.FixedAssets.AnyAsync(a => a.CompanyId == companyId &&
+                        a.AssetTagValue != null && a.AssetTagValue.ToUpper() == normalizedTag.ToUpper(), token))
+                        throw new InvalidOperationException("The asset tag value already exists in this company.");
+                }
                 var requiredAccounts = await _db.GlAccounts.Where(a =>
                     a.CompanyId == companyId && a.IsActive && a.IsPostable &&
                     new[] { category.AssetAccountId, category.DepreciationExpenseAccountId,
@@ -403,7 +414,8 @@ namespace ApexERP.Application.Services
                     Status = AssetStatus.Active,
                     CostCentreId = costCentreId,
                     ParentAssetId = parentAssetId,
-                    AcquisitionJournalLineId = acquisitionJournalLineId
+                    AcquisitionJournalLineId = acquisitionJournalLineId,
+                    AssetTagValue = normalizedTag
                 };
                 _db.FixedAssets.Add(asset);
                 await _db.SaveChangesAsync(token);
