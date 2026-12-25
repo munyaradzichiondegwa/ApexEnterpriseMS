@@ -10,7 +10,7 @@ concurrency:
 
 on:
   push:
-    branches: [main, feature/procurement-file-governance-20261206, feature/enterprise-module-final-verified-fix-20261218, feature/reporting-bi-full-pack-snapshots-20261218]
+    branches: [main, engineering/crm-sales-lifecycle-20261224, feature/procurement-file-governance-20261206, feature/enterprise-module-final-verified-fix-20261218, feature/reporting-bi-full-pack-snapshots-20261218]
   pull_request:
   workflow_dispatch:
 
