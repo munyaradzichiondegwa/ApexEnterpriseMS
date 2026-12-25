@@ -103,7 +103,7 @@ export default function FixedAssetsPage() {
   }
   async function createAsset(e:React.FormEvent){
     e.preventDefault();
-    await run(async()=>{await api.post("/fixed-assets/assets",{...assetForm,costCentreId:assetForm.costCentreId||null,parentAssetId:assetForm.parentAssetId||null,acquisitionJournalLineId:assetForm.acquisitionJournalLineId.trim()||null,assetTagValue:assetForm.assetTagValue.trim()||null,acquisitionCost:Number(assetForm.acquisitionCost),usefulLifeMonths:Number(assetForm.usefulLifeMonths),residualValue:Number(assetForm.residualValue)});setAssetForm(v=>({...v,assetNo:"",name:"",acquisitionDate:today(),acquisitionCost:0,residualValue:0}));},"Asset registered.");
+    await run(async()=>{await api.post("/fixed-assets/assets",{...assetForm,costCentreId:assetForm.costCentreId||null,parentAssetId:assetForm.parentAssetId||null,acquisitionJournalLineId:assetForm.acquisitionJournalLineId.trim()||null,assetTagValue:assetForm.assetTagValue.trim()||null,acquisitionCost:Number(assetForm.acquisitionCost),usefulLifeMonths:Number(assetForm.usefulLifeMonths),residualValue:Number(assetForm.residualValue)});setAssetForm(v=>({...v,assetNo:"",name:"",assetTagValue:"",acquisitionDate:today(),acquisitionCost:0,residualValue:0}));},"Asset registered.");
   }
   async function runDepreciation(e:React.FormEvent){
     e.preventDefault();
