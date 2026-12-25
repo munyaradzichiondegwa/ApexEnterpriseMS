@@ -33,13 +33,13 @@ test("dashboard reloads all panels after switching legal entity", async ({ page 
     return route.fulfill({ json: [] });
   });
   await page.goto("/dashboard");
-  await expect(page.getByText("$500.00")).toBeVisible();
+  await expect(page.locator(".card").filter({ hasText: "Total Assets" }).getByText("$500.00", { exact: true })).toBeVisible();
   await expect(page.getByText("First stock", { exact: false })).toBeVisible();
   await page.getByLabel("Active legal entity").selectOption(second);
-  await expect(page.getByText("$900.00")).toBeVisible();
+  await expect(page.locator(".card").filter({ hasText: "Total Assets" }).getByText("$900.00", { exact: true })).toBeVisible();
   await expect(page.getByText("Second stock", { exact: false })).toBeVisible();
   await expect(page.getByText("First stock", { exact: false })).toHaveCount(0);
-  await expect(page.getByText("$500.00")).toHaveCount(0);
+  await expect(page.locator(".card").filter({ hasText: "Total Assets" }).getByText("$500.00", { exact: true })).toHaveCount(0);
 });
 
 
