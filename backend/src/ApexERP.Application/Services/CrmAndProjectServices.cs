@@ -596,6 +596,8 @@ namespace ApexERP.Application.Services
                 var project = await _db.Projects.FirstOrDefaultAsync(x =>
                     x.Id == milestone.ProjectId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project not found.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                    throw new InvalidOperationException("A closed or cancelled project cannot accept milestone credit linkage.");
                 if (!project.ClientId.HasValue || project.ClientId.Value != creditNote.CustomerId)
                     throw new InvalidOperationException("The credit note customer does not match the project's approved customer.");
                 if (await _db.ProjectMilestoneCredits.AnyAsync(x =>
@@ -611,6 +613,10 @@ namespace ApexERP.Application.Services
                     x.Status == JournalStatus.Posted && x.Source == JournalSource.AR &&
                     x.ReversalOfId == null, token))
                     throw new InvalidOperationException("The linked milestone invoice does not have a valid posted AR journal.");
+                if (await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                    x.Status == JournalStatus.Posted &&
+                    (x.ReversalOfId == invoice.JournalEntryId || x.ReversalOfId == creditNote.JournalEntryId), token))
+                    throw new InvalidOperationException("A reversed invoice or credit journal cannot support milestone credit linkage.");
                 var vatCreditAmount = invoice.VatAmount > 0m && invoice.Total > 0m
                     ? Math.Round(creditNote.Amount * invoice.VatAmount / invoice.Total, 2, MidpointRounding.ToEven)
                     : 0m;
