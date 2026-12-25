@@ -52,7 +52,10 @@ test("financial-report readers see the executive dashboard while inaccessible in
   await expect(page.getByRole("heading", { name: "Cash, working capital and control health" })).toBeVisible();
   await expect(page.getByText("Stock data is unavailable to your role or could not be loaded.")).toBeVisible();
   await expect(page.getByText("All stock levels healthy.")).toHaveCount(0);
-  await expect(page.getByText("Unavailable").first()).toBeVisible();
+  await expect(page.getByText("Unavailable")).toHaveCount(0);
+  await expect(page.getByText("Total Assets")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Financial performance trend" })).toHaveCount(0);
+  expect(financialTrendRequests).toBe(0);
 });
 
 test("users without financial-report access receive an explicit permission explanation and controls-only dashboard", async ({ page }) => {
@@ -74,9 +77,11 @@ test("users without financial-report access receive an explicit permission expla
     periodClose: null,
   };
 
+  let financialTrendRequests = 0;
   await page.route("**/backend/api/v1/**", async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname.replace("/backend/api/v1", "");
+    if (path === "/reports/financial-trend") financialTrendRequests++;
     if (path === "/auth/refresh") return route.fulfill({ json: {
       accessToken: "controls-reader-token", userId, companyId,
       role: "ControlsReader", permissions, expiresAt: "2027-12-31T23:59:59Z",
