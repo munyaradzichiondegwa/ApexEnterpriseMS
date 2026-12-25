@@ -627,8 +627,10 @@ namespace ApexERP.Application.Services
                 if (creditNote.Amount <= 0m || netCreditAmount <= 0m ||
                     netCreditAmount > billing.Amount - alreadyCreditedOnBilling + 0.000001m)
                     throw new InvalidOperationException("The net revenue portion of the credit note cannot exceed the uncredited value of its specific milestone invoice.");
+                var creditJournalId = creditNote.JournalEntryId ??
+                    throw new InvalidOperationException("The credit note does not have a linked posted AR journal.");
                 var journal = await _db.JournalEntries.FirstOrDefaultAsync(x =>
-                    x.Id == creditNote.JournalEntryId.Value && x.CompanyId == companyId &&
+                    x.Id == creditJournalId && x.CompanyId == companyId &&
                     x.Status == JournalStatus.Posted && x.Source == JournalSource.AR &&
                     x.Reference == creditNote.CreditNoteNo && x.ReversalOfId == null, token)
                     ?? throw new InvalidOperationException("The credit note does not have a valid posted AR journal.");
