@@ -1,3 +1,15 @@
+# 25 December 2026 — Post-merge status reconciliation
+
+This entry supersedes earlier status statements below wherever they conflict with the current GitHub PR state. Historical sections are retained as an audit trail and should not be read as current status without checking the referenced PR and commit.
+
+- **PR #146 — CRM and Sales lifecycle controls:** merged to `main` at `ada26ec24da5a6ffa6e315698f85ae8c04263665`. Its current PR description records the CRM lead-progression and sales-order cancellation controls. The remaining CRM/Sales scope in that description—quotation/version/approval, delivery-note evidence, customer-return and inspection/disposition, source-linked AR credit-note and inventory/COGS/VAT reversals, and full browser/tenant/permission acceptance—must remain tracked until independently evidenced; do not infer completion from the merge alone.
+- **PR #156 — fixed-asset tag registration:** merged at `ccf22f4ba1168c92a9622bb6b68c48d61a92c365`. Tag capture, normalization, company-scoped uniqueness, register display and PostgreSQL regression coverage are in main.
+- **PR #157 — README reconciliation and documentation-drift prevention:** merged at `aab55fe73842e8705e68c0c780ce529f0b3e45a3`. README feature/configuration/security/deployment descriptions were reconciled against mainline evidence; `.github/PULL_REQUEST_TEMPLATE.md` now requires each feature PR to review affected README sections and acceptance boundaries.
+- **Current open inventory candidates:** PR #143 and PR #145 remain open drafts with old baselines and are not merge-ready. Their changes must be compared file-by-file with current main. Do not merge either branch wholesale or count their historical CI as current acceptance. Port only a demonstrated missing behaviour into a fresh main-based branch and add exact-head PostgreSQL/frontend/browser tests.
+- **Current release/production gates below remain open unless separately supported by fresh, target-specific evidence.** CI fixtures, merged code and documentation procedures do not establish production tenant isolation, provider connectivity, statutory certification, live deployment controls or production recovery acceptance.
+
+---
+
 # 25 December 2026 — Dashboard permission-aware navigation correction
 
 - Executive dashboard destination links now follow the same module permissions as the sidebar: AR and AP ageing links require their respective read permissions; Cash & Bank, General Ledger, audit/reconciliation/governance, period close and integrations destinations are shown only when the user has the owning module permission.
