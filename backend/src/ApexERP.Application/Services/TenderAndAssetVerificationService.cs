@@ -1150,6 +1150,11 @@ namespace ApexERP.Application.Services
         public Task<AssetVerificationBatch> StartBatchAsync(Guid companyId, string? location,
             Guid performedBy, CancellationToken ct = default)
         {
+            if (performedBy == Guid.Empty)
+                throw new InvalidOperationException("An authenticated asset-verification operator is required.");
+            if (location?.Trim().Length > 200)
+                throw new InvalidOperationException("The verification location cannot exceed 200 characters.");
+
             return _db.InTransactionAsync(async token =>
             {
                 var prefix = $"AVB-{DateTime.UtcNow:yyyy}-";
@@ -1161,22 +1166,27 @@ namespace ApexERP.Application.Services
                     CompanyId = companyId,
                     BatchNo = $"{prefix}{(count + 1):D5}",
                     VerificationDate = DateTime.UtcNow,
-                    Location = location,
+                    Location = string.IsNullOrWhiteSpace(location) ? null : location.Trim(),
                     PerformedBy = performedBy
                 };
                 _db.AssetVerificationBatches.Add(batch);
+                new AuditService(_db).Record(companyId, performedBy, "AssetVerificationBatch.Started",
+                    "FixedAssets", nameof(AssetVerificationBatch), batch.Id,
+                    before: null, after: new { batch.BatchNo, batch.Location, batch.VerificationDate });
                 await _db.SaveChangesAsync(token);
                 return batch;
             }, ct);
         }
 
-        /// <summary>Records one scan and immediately determines Found/Missing/ConditionChanged by
-        /// matching against the fixed asset register's AssetTagValue.</summary>
+        /// <summary>Matches a scanned tag against the company asset register. Unknown tags are explicitly Unregistered.</summary>
         public Task<AssetVerificationScan> RecordScanAsync(Guid companyId, Guid batchId,
-            string scannedTagValue, string? observedConditionNotes, CancellationToken ct = default)
+            string scannedTagValue, string? observedConditionNotes, CancellationToken ct = default,
+            Guid? scannedBy = null)
         {
             if (string.IsNullOrWhiteSpace(scannedTagValue) || scannedTagValue.Trim().Length > 256)
                 throw new InvalidOperationException("A scanned asset tag is required and must not exceed 256 characters.");
+            if (observedConditionNotes?.Trim().Length > 1000)
+                throw new InvalidOperationException("Asset condition notes cannot exceed 1,000 characters.");
 
             return _db.InTransactionAsync(async token =>
             {
@@ -1184,16 +1194,21 @@ namespace ApexERP.Application.Services
                 var batch = await _db.AssetVerificationBatches
                     .SingleOrDefaultAsync(x => x.Id == batchId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Verification batch not found.");
-                if (batch.IsComplete)
+                var isCompleted = batch.IsComplete || await _db.AuditLogs.AnyAsync(a =>
+                    a.CompanyId == companyId && a.EntityType == nameof(AssetVerificationBatch) &&
+                    a.EntityId == batchId && a.Action == "AssetVerificationBatch.Completed", token);
+                if (isCompleted)
                     throw new InvalidOperationException("A completed asset-verification batch is immutable; start a new batch for additional scans.");
 
                 var tag = scannedTagValue.Trim();
+                var canonicalTag = tag.ToUpperInvariant();
                 if (await _db.AssetVerificationScans.AnyAsync(x =>
-                    x.AssetVerificationBatchId == batchId && x.ScannedTagValue == tag, token))
+                    x.AssetVerificationBatchId == batchId && x.ScannedTagValue.ToUpper() == canonicalTag, token))
                     throw new InvalidOperationException("This asset tag has already been recorded in the verification batch.");
 
                 var asset = await _db.FixedAssets.FirstOrDefaultAsync(a =>
-                    a.CompanyId == companyId && a.AssetTagValue == tag, token);
+                    a.CompanyId == companyId && a.AssetTagValue != null &&
+                    a.AssetTagValue.ToUpper() == canonicalTag, token);
                 var scan = new AssetVerificationScan
                 {
                     AssetVerificationBatchId = batchId,
@@ -1201,17 +1216,23 @@ namespace ApexERP.Application.Services
                     ScannedTagValue = tag,
                     ConditionNotes = string.IsNullOrWhiteSpace(observedConditionNotes) ? null : observedConditionNotes.Trim(),
                     Result = asset == null
-                        ? AssetVerificationResult.Found
-                        : (!string.IsNullOrWhiteSpace(observedConditionNotes) ? AssetVerificationResult.ConditionChanged : AssetVerificationResult.Found)
+                        ? AssetVerificationResult.Unregistered
+                        : (!string.IsNullOrWhiteSpace(observedConditionNotes)
+                            ? AssetVerificationResult.ConditionChanged : AssetVerificationResult.Found)
                 };
                 _db.AssetVerificationScans.Add(scan);
+                new AuditService(_db).Record(companyId, scannedBy, "AssetVerificationScan.Recorded",
+                    "FixedAssets", nameof(AssetVerificationScan), scan.Id,
+                    before: null, after: new { batchId, scan.FixedAssetId, scan.ScannedTagValue,
+                        scan.Result, scan.ConditionNotes });
                 await _db.SaveChangesAsync(token);
                 return scan;
             }, ct);
         }
 
-        /// <summary>Closes the batch and flags every active, tagged asset that was never scanned as Missing.</summary>
-        public Task<AssetVerificationBatch> CompleteBatchAsync(Guid companyId, Guid batchId, CancellationToken ct = default)
+        /// <summary>Closes the batch and records every active, tagged asset not found during scanning as Missing.</summary>
+        public Task<AssetVerificationBatch> CompleteBatchAsync(Guid companyId, Guid batchId,
+            CancellationToken ct = default, Guid? completedBy = null)
         {
             return _db.InTransactionAsync(async token =>
             {
@@ -1219,27 +1240,49 @@ namespace ApexERP.Application.Services
                 var batch = await _db.AssetVerificationBatches.Include(b => b.Scans)
                     .FirstOrDefaultAsync(b => b.Id == batchId && b.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Verification batch not found.");
-                if (batch.IsComplete) return batch;
+                var alreadyCompleted = batch.IsComplete || await _db.AuditLogs.AnyAsync(a =>
+                    a.CompanyId == companyId && a.EntityType == nameof(AssetVerificationBatch) &&
+                    a.EntityId == batchId && a.Action == "AssetVerificationBatch.Completed", token);
+                if (alreadyCompleted)
+                {
+                    batch.IsComplete = true;
+                    return batch;
+                }
 
-                var scannedAssetIds = batch.Scans.Where(s => s.FixedAssetId.HasValue)
+                var scannedAssetIds = batch.Scans.Where(s => s.FixedAssetId.HasValue &&
+                    s.Result != AssetVerificationResult.Unregistered)
                     .Select(s => s.FixedAssetId!.Value).ToHashSet();
                 var allTaggedAssets = await _db.FixedAssets
-                    .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active && a.AssetTagValue != null)
+                    .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active &&
+                        a.AssetTagValue != null && a.AssetTagValue != "")
                     .ToListAsync(token);
 
+                var existingScans = batch.Scans.ToList();
+                var missingScans = new List<AssetVerificationScan>();
                 foreach (var asset in allTaggedAssets.Where(a => !scannedAssetIds.Contains(a.Id)))
                 {
-                    _db.AssetVerificationScans.Add(new AssetVerificationScan
+                    var missingScan = new AssetVerificationScan
                     {
                         AssetVerificationBatchId = batch.Id,
                         FixedAssetId = asset.Id,
                         ScannedTagValue = asset.AssetTagValue!,
                         Result = AssetVerificationResult.Missing
-                    });
+                    };
+                    _db.AssetVerificationScans.Add(missingScan);
+                    missingScans.Add(missingScan);
                 }
 
-                batch.IsComplete = true;
                 await _db.SaveChangesAsync(token);
+                var finalScans = existingScans.Concat(missingScans).ToList();
+                new AuditService(_db).Record(companyId, completedBy, "AssetVerificationBatch.Completed",
+                    "FixedAssets", nameof(AssetVerificationBatch), batch.Id,
+                    before: new { IsComplete = false },
+                    after: new { IsComplete = true, ScanCount = finalScans.Count,
+                        MissingCount = finalScans.Count(s => s.Result == AssetVerificationResult.Missing),
+                        UnregisteredCount = finalScans.Count(s => s.Result == AssetVerificationResult.Unregistered) });
+                await _db.SaveChangesAsync(token);
+                batch.Scans = finalScans;
+                batch.IsComplete = true;
                 return batch;
             }, ct);
         }
