@@ -50,6 +50,11 @@ public sealed class AddAuditedSupplierVendorCrosswalk : Migration
             unique: true,
             filter: "\"ProcurementVendorId\" IS NOT NULL");
 
+        migrationBuilder.CreateIndex(
+            name: "IX_Suppliers_ProcurementVendorId",
+            table: "Suppliers",
+            column: "ProcurementVendorId");
+
         migrationBuilder.AddForeignKey(
             name: "FK_Suppliers_Vendors_ProcurementVendorId",
             table: "Suppliers",
@@ -115,6 +120,9 @@ public sealed class AddAuditedSupplierVendorCrosswalk : Migration
             """);
         migrationBuilder.DropForeignKey(
             name: "FK_Suppliers_Vendors_ProcurementVendorId",
+            table: "Suppliers");
+        migrationBuilder.DropIndex(
+            name: "IX_Suppliers_ProcurementVendorId",
             table: "Suppliers");
         migrationBuilder.DropIndex(
             name: "IX_Suppliers_CompanyId_ProcurementVendorId",
