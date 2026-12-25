@@ -127,4 +127,51 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
         Assert.Empty(await target.FixedAssets.ToListAsync());
     }
 
+
+    [PostgresFact]
+    public async Task Asset_tag_is_trimmed_and_case_insensitively_unique_within_company()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var accumulatedAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Asset tag uniqueness", BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "Asset cost", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = accumulatedAccountId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Tagged equipment",
+                AssetAccountId = assetAccountId, AccumulatedDepreciationAccountId = accumulatedAccountId,
+                DepreciationExpenseAccountId = expenseAccountId, DefaultUsefulLifeMonths = 60
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var service = new FixedAssetService(ctx,
+            new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+        var asset = await service.RegisterAssetAsync(companyId, "TAG-ASSET-001", "Tagged equipment",
+            categoryId, date, 100m, DepreciationMethod.StraightLine, 60, 0m, null,
+            assetTagValue: "  RFID-0001  ");
+
+        Assert.Equal("RFID-0001", asset.AssetTagValue);
+        var duplicate = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RegisterAssetAsync(companyId, "TAG-ASSET-002", "Duplicate tag",
+                categoryId, date, 100m, DepreciationMethod.StraightLine, 60, 0m, null,
+                assetTagValue: "rfid-0001"));
+        Assert.Contains("asset tag value already exists", duplicate.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(await ctx.FixedAssets.Where(x => x.CompanyId == companyId).ToListAsync());
+    }
+
 }
