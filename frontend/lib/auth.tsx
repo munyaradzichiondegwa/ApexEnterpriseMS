@@ -188,7 +188,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [user, loading, sessionNotice, can, login, register, acceptTenantAdministratorInvitation, logout, refreshProfile]
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  // Key the entire authenticated route tree: page components can own state above AppShell, so an inner shell key alone cannot clear stale company data.
+  return <AuthContext.Provider value={value}>
+    <div key={`${user?.companyId ?? "anonymous"}:${user?.userId ?? "anonymous"}`}>{children}</div>
+  </AuthContext.Provider>;
 }
 
 export function useAuth() {
