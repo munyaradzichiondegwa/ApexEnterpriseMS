@@ -36,8 +36,8 @@ test("inventory workspace opens, attests and posts a physical count", async ({ p
     id: lineId, inventoryItemId: itemId, sku: "COUNT-LOT-01",
     name: "Expiry tracked stock", inventoryLotBalanceId: null,
     expectedQuantity: 8, countedQuantity: counted ? 7 : 0,
-    isCounted: counted, countedLotNumber: "LOT-A", countedSerialNumber: null,
-    countedExpiryDate: "2027-06-30T00:00:00Z", variance: counted ? -1 : null,
+    isCounted: counted, countedLotNumber: counted ? "LOT-A" : null, countedSerialNumber: null,
+    countedExpiryDate: counted ? "2027-06-30T00:00:00Z" : null, variance: counted ? -1 : null,
   };
 
   await page.route("**/backend/api/v1/**", async route => {
@@ -127,6 +127,6 @@ test("inventory workspace opens, attests and posts a physical count", async ({ p
   await expect(page.getByText("Attested · variance -1")).toBeVisible();
 
   await page.getByRole("button", { name: "Post physical count" }).click();
-  await expect(page.getByText("Posted", { exact: true })).toBeVisible();
+  await expect(page.getByText("Posted", { exact: true }).last()).toBeVisible();
   await expect(page.getByRole("button", { name: "Post physical count" })).toHaveCount(0);
 });
