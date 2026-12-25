@@ -106,6 +106,11 @@ public sealed class AssetVerificationIntegrationTests
         Assert.True(saved.IsComplete);
         Assert.Equal(3, saved.Scans.Count);
         Assert.Single(saved.Scans.Where(x => x.Result == AssetVerificationResult.Missing));
+        Assert.Single(saved.Scans.Where(x => x.Result == AssetVerificationResult.Unregistered));
+        Assert.Equal(2, await verify.AuditLogs.CountAsync(x => x.CompanyId == companyId &&
+            x.EntityType == nameof(AssetVerificationScan) && x.Action == "AssetVerificationScan.Recorded"));
+        Assert.Contains(await verify.AuditLogs.Where(x => x.CompanyId == companyId && x.EntityId == batchId)
+            .Select(x => x.Action).ToListAsync(), action => action == "AssetVerificationBatch.Completed");
     }
 
     [PostgresFact]
