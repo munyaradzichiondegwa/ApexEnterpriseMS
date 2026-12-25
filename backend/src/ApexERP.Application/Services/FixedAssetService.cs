@@ -779,6 +779,20 @@ namespace ApexERP.Application.Services
                         exceptions.Add("Acquisition source is missing, reversed or inconsistent with the asset category and acquisition date.");
                     }
                 }
+                else
+                {
+                    // A component may derive its initial cost from a posted parent-to-component
+                    // allocation journal. A top-level asset without a linked acquisition line has
+                    // no auditable source for its opening gross cost and must not reconcile cleanly.
+                    var allocatedSourceExists = asset.ParentAssetId.HasValue &&
+                        assetAllocations.Any(x => x.ComponentAssetId == asset.Id && x.Status == "Posted" &&
+                            JournalIsPosted(x.JournalEntryId));
+                    if (!allocatedSourceExists)
+                    {
+                        journalEvidenceComplete = false;
+                        exceptions.Add("Acquisition source journal line is not linked to this asset and no posted component-allocation source exists.");
+                    }
+                }
                 foreach (var entry in assetDepreciation)
                     if (!JournalIsPosted(entry.JournalEntryId))
                     { journalEvidenceComplete = false; exceptions.Add("Depreciation entry is missing a posted, unreversed journal."); }
