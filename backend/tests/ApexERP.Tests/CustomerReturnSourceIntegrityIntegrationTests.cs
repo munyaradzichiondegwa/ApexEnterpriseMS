@@ -350,7 +350,7 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
                     SourceInventoryMovementId: seed.FirstIssueMovementId),
                 new CustomerReturnLineInput(seed.FirstDeliveryLineId, 3m, seed.FirstInvoiceLineId)
             }, seed.ActorId));
-        Assert.Contains("Cumulative returns cannot exceed the quantity on the exact source inventory issue movement", error.Message);
+        Assert.Contains("Cumulative returns across all delivery notes", error.Message);
         Assert.False(await context.CustomerReturns.AnyAsync(x => x.CompanyId == seed.CompanyId));
     }
 
