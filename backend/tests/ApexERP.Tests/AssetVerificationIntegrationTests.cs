@@ -96,8 +96,17 @@ public sealed class AssetVerificationIntegrationTests
             Assert.DoesNotContain(completed.Scans, x => x.FixedAssetId == untaggedAssetId);
             Assert.DoesNotContain(completed.Scans, x => x.FixedAssetId == disposedAssetId);
 
+        }
+
+        await using (var reopened = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var reopenedService = new AssetVerificationService(reopened);
+            var repeatedCompletion = await reopenedService.CompleteBatchAsync(companyId, batchId, completedBy: actorId);
+            Assert.True(repeatedCompletion.IsComplete);
+            Assert.Equal(3, repeatedCompletion.Scans.Count);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                service.RecordScanAsync(companyId, batch.Id, "TAG-ANOTHER", null));
+                reopenedService.RecordScanAsync(companyId, batchId, "TAG-ANOTHER", null));
+        }
         }
 
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
@@ -109,8 +118,8 @@ public sealed class AssetVerificationIntegrationTests
         Assert.Single(saved.Scans.Where(x => x.Result == AssetVerificationResult.Unregistered));
         Assert.Equal(2, await verify.AuditLogs.CountAsync(x => x.CompanyId == companyId &&
             x.EntityType == nameof(AssetVerificationScan) && x.Action == "AssetVerificationScan.Recorded"));
-        Assert.Contains(await verify.AuditLogs.Where(x => x.CompanyId == companyId && x.EntityId == batchId)
-            .Select(x => x.Action).ToListAsync(), action => action == "AssetVerificationBatch.Completed");
+        Assert.Equal(1, await verify.AuditLogs.CountAsync(x => x.CompanyId == companyId && x.EntityId == batchId &&
+            x.Action == "AssetVerificationBatch.Completed"));
     }
 
     [PostgresFact]
