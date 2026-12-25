@@ -189,7 +189,6 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> Get([FromQuery] DateTime? asOf) => Ok(await _dash.GetAsync(CompanyId, DateOrToday(asOf)));
     }
-}
 
     /// <summary>
     /// Non-financial executive dashboard for users with Controls read access.
