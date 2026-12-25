@@ -13,6 +13,8 @@ type Depreciation = { id: string; periodDate: string; amount: number; nbvAfter: 
 type ComponentAllocation = { id: string; batchId: string; parentAssetId: string; componentAssetId: string; allocatedCost: number; allocatedAccumulatedDepreciation: number; allocatedRevaluationSurplus: number; allocationDate: string; status: string; journalEntryId?: string | null };
 type AssetLifecycleControlAccount = { accountId: string; accountCode: string; accountName: string; accountRole: string; subledgerBalance: number; ledgerBalance: number; difference: number; reconciled: boolean; exception?: string | null };
 type AssetLifecycleReconciliation = { assetCount: number; exceptionCount: number; reconciled: boolean; rows: Array<{assetId:string;assetNo:string;status:string;acquisitionCost:number;accumulatedDepreciation:number;currentNbv:number;depreciationCount:number;revaluationCount:number;impairmentCount:number;componentAllocationCount:number;journalEvidenceComplete:boolean;disposalEvidenceComplete:boolean;chronologyValid:boolean;exceptions:string[]}>; controlAccounts: AssetLifecycleControlAccount[] };
+type AssetVerificationScan = { id: string; fixedAssetId?: string | null; scannedTagValue: string; result: "Found" | "Missing" | "ConditionChanged" | "Unregistered"; conditionNotes?: string | null; scannedAt: string };
+type AssetVerificationBatch = { id: string; batchNo: string; verificationDate: string; location?: string | null; performedBy: string; isComplete: boolean; scanCount?: number; scans?: AssetVerificationScan[] };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -23,7 +25,7 @@ export default function FixedAssetsPage() {
   const [costCentres,setCostCentres]=useState<CostCentre[]>([]);
   const [selectedAssetId,setSelectedAssetId]=useState("");
   const [schedule,setSchedule]=useState<Depreciation[]>([]);
-  const [tab,setTab]=useState<"assets"|"categories"|"depreciation"|"disposal"|"revaluation"|"component-allocation"|"reconciliation">("assets");
+  const [tab,setTab]=useState<"assets"|"categories"|"depreciation"|"disposal"|"revaluation"|"component-allocation"|"reconciliation"|"verification">("assets");
   const [error,setError]=useState<string|null>(null);
   const [message,setMessage]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
@@ -40,6 +42,11 @@ export default function FixedAssetsPage() {
   const [allocationBatchId,setAllocationBatchId]=useState("");
   const [allocationRecords,setAllocationRecords]=useState<ComponentAllocation[]>([]);
   const [lifecycleReconciliation,setLifecycleReconciliation]=useState<AssetLifecycleReconciliation|null>(null);
+  const [verificationBatches,setVerificationBatches]=useState<AssetVerificationBatch[]>([]);
+  const [verificationBatch,setVerificationBatch]=useState<AssetVerificationBatch|null>(null);
+  const [verificationLocation,setVerificationLocation]=useState("");
+  const [verificationTag,setVerificationTag]=useState("");
+  const [verificationCondition,setVerificationCondition]=useState("");
 
   async function load(){
     setError(null);
@@ -56,6 +63,47 @@ export default function FixedAssetsPage() {
     try{const response=await api.get("/gl/cost-centres");setCostCentres(response.data);}catch{setCostCentres([]);}
     try{setLifecycleReconciliation((await api.get("/fixed-assets/reconciliation/lifecycle")).data);}
     catch{setLifecycleReconciliation(null);}
+    try{setVerificationBatches((await api.get("/fixed-assets/asset-verification/batches")).data);}
+    catch{setVerificationBatches([]);}
+  }
+  async function loadVerificationBatch(batchId:string){
+    if(!batchId){setVerificationBatch(null);return;}
+    try{setVerificationBatch((await api.get("/fixed-assets/asset-verification/batches/"+batchId)).data);}
+    catch(e){setError(extractErrorMessage(e));}
+  }
+  async function startVerificationBatch(e:React.FormEvent){
+    e.preventDefault();
+    setBusy(true);setError(null);setMessage(null);
+    try{
+      const response=await api.post("/fixed-assets/asset-verification/batches",{location:verificationLocation||null});
+      await load();
+      await loadVerificationBatch(response.data.id);
+      setVerificationLocation("");
+      setMessage("Physical asset verification batch started.");
+    }catch(error){setError(extractErrorMessage(error));}
+    finally{setBusy(false);}
+  }
+  async function recordVerificationScan(e:React.FormEvent){
+    e.preventDefault();
+    if(!verificationBatch||verificationBatch.isComplete)return;
+    setBusy(true);setError(null);setMessage(null);
+    try{
+      await api.post("/fixed-assets/asset-verification/batches/"+verificationBatch.id+"/scans",{
+        scannedTagValue:verificationTag,observedConditionNotes:verificationCondition||null
+      });
+      setVerificationTag("");setVerificationCondition("");
+      await loadVerificationBatch(verificationBatch.id);await load();
+      setMessage("Asset tag recorded and matched against the company register.");
+    }catch(error){setError(extractErrorMessage(error));}
+    finally{setBusy(false);}
+  }
+  async function completeVerificationBatch(){
+    if(!verificationBatch||verificationBatch.isComplete)return;
+    await run(async()=>{
+      const response=await api.post("/fixed-assets/asset-verification/batches/"+verificationBatch.id+"/complete");
+      setVerificationBatch(response.data);
+      await loadVerificationBatch(verificationBatch.id);
+    },"Verification batch completed. Unscanned active tagged assets were recorded as missing.");
   }
   async function loadAllocation(batchId:string){
     if(!batchId){setAllocationRecords([]);return;}
@@ -137,7 +185,7 @@ export default function FixedAssetsPage() {
       <div className="card"><div className="text-xs text-slate-500">Gross acquisition cost</div><div className="text-2xl font-semibold">{fmt(assets.reduce((s,a)=>s+a.acquisitionCost,0))}</div></div>
       <div className="card"><div className="text-xs text-slate-500">Net book value</div><div className="text-2xl font-semibold">{fmt(activeAssets.reduce((s,a)=>s+a.currentNbv,0))}</div></div>
     </div>
-    <div className="flex flex-wrap gap-2 mb-5">{([["assets","Asset register"],["categories","Categories & accounts"],["depreciation","Depreciation"],["component-allocation","Component allocation"],["disposal","Disposals"],["revaluation","Revaluation"],["reconciliation","Lifecycle reconciliation"]] as const).map(([k,l])=><button key={k} className={tab===k?"btn-primary":"btn-secondary"} onClick={()=>setTab(k)}>{l}</button>)}</div>
+    <div className="flex flex-wrap gap-2 mb-5">{([["assets","Asset register"],["categories","Categories & accounts"],["depreciation","Depreciation"],["component-allocation","Component allocation"],["disposal","Disposals"],["revaluation","Revaluation"],["reconciliation","Lifecycle reconciliation"],["verification","Physical verification"]] as const).map(([k,l])=><button key={k} className={tab===k?"btn-primary":"btn-secondary"} onClick={()=>setTab(k)}>{l}</button>)}</div>
 
     {tab==="reconciliation"&&<section className="card overflow-x-auto space-y-3">
       <div className="flex flex-wrap justify-between gap-3"><div><h2 className="font-semibold">Fixed-asset lifecycle evidence reconciliation</h2><p className="text-xs text-slate-500">Checks posted journals, component transfers, event chronology, carrying values and disposal evidence for every asset in this company.</p></div>
@@ -155,6 +203,41 @@ export default function FixedAssetsPage() {
       </tbody></table></div>
       <button className="btn-secondary text-xs" disabled={busy} onClick={()=>void load()}>Refresh lifecycle reconciliation</button>
     </section>}
+
+    {tab==="verification"&&<div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+      <section className="card space-y-3">
+        <h2 className="font-semibold">Start a physical verification</h2>
+        <form onSubmit={startVerificationBatch} className="space-y-3">
+          <div><label className="label">Site / location (optional)</label><input className="input" maxLength={200} value={verificationLocation} onChange={e=>setVerificationLocation(e.target.value)} placeholder="e.g. Head office, warehouse A"/></div>
+          <button className="btn-primary w-full" disabled={busy}>Start verification batch</button>
+        </form>
+        <div className="border-t pt-3">
+          <h3 className="font-medium mb-2">Recent verification batches</h3>
+          <div className="space-y-2">{verificationBatches.map(batch=><button key={batch.id} className={"w-full text-left rounded border p-3 "+(verificationBatch?.id===batch.id?"border-brand-500 bg-brand-50":"")} onClick={()=>void loadVerificationBatch(batch.id)}>
+            <div className="font-medium">{batch.batchNo}</div><div className="text-xs text-slate-500">{batch.location||"No location"} · {new Date(batch.verificationDate).toLocaleDateString()}</div>
+            <div className="text-xs mt-1">{batch.isComplete?"Completed":"Open"} · {batch.scanCount??0} scans</div>
+          </button>)}</div>
+          {!verificationBatches.length&&<p className="text-sm text-slate-500">No physical verification batches have been recorded.</p>}
+        </div>
+      </section>
+      <section className="xl:col-span-2 card space-y-3">
+        <div className="flex flex-wrap justify-between gap-3"><div><h2 className="font-semibold">Scan and reconcile asset tags</h2><p className="text-xs text-slate-500">Enter a tag manually or use a barcode/RFID reader that types into the focused field.</p></div>
+          {verificationBatch&&<div className="text-sm"><span className="font-medium">{verificationBatch.batchNo}</span> · {verificationBatch.isComplete?"Completed":"Open"}</div>}</div>
+        {!verificationBatch&&<p className="text-sm text-slate-500 py-8 text-center">Start a batch or select an existing batch to view its scans.</p>}
+        {verificationBatch&&<>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm"><div><span className="text-slate-500">Location</span><div>{verificationBatch.location||"Not specified"}</div></div><div><span className="text-slate-500">Verification date</span><div>{new Date(verificationBatch.verificationDate).toLocaleString()}</div></div></div>
+          {!verificationBatch.isComplete&&<form onSubmit={recordVerificationScan} className="grid grid-cols-1 md:grid-cols-2 gap-3 border-y py-3">
+            <div><label className="label">Scanned asset tag</label><input className="input" required maxLength={256} autoFocus value={verificationTag} onChange={e=>setVerificationTag(e.target.value)} placeholder="Scan or enter tag"/></div>
+            <div><label className="label">Observed condition (optional)</label><input className="input" maxLength={1000} value={verificationCondition} onChange={e=>setVerificationCondition(e.target.value)} placeholder="e.g. casing damaged"/></div>
+            <div className="md:col-span-2 flex gap-2"><button className="btn-primary" disabled={busy||!verificationTag.trim()}>Record scan</button><button type="button" className="btn-secondary" disabled={busy} onClick={()=>void completeVerificationBatch()}>Complete batch</button></div>
+          </form>}
+          <div className="overflow-x-auto"><table className="table-base"><thead><tr><th>Scanned tag</th><th>Register match</th><th>Result</th><th>Condition notes</th><th>Scanned at</th></tr></thead><tbody>
+            {(verificationBatch.scans||[]).map(scan=><tr key={scan.id}><td className="font-mono text-xs">{scan.scannedTagValue}</td><td>{scan.fixedAssetId?assets.find(a=>a.id===scan.fixedAssetId)?.assetNo||scan.fixedAssetId.slice(0,8):"No registered asset"}</td><td>{scan.result}</td><td>{scan.conditionNotes||"—"}</td><td>{new Date(scan.scannedAt).toLocaleString()}</td></tr>)}
+          </tbody></table></div>
+          {verificationBatch.isComplete&&<p className="text-sm text-emerald-700">Batch is immutable. Missing tagged assets and unregistered scans remain in the audit record.</p>}
+        </>}
+      </section>
+    </div>}
 
     {tab==="assets"&&<div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Asset register</h2><table className="table-base"><thead><tr><th>Asset</th><th>Category</th><th>Acquisition cost</th><th>Accumulated depreciation</th><th>NBV</th><th>Status</th><th>Schedule</th></tr></thead><tbody>
