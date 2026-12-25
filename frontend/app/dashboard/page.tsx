@@ -22,6 +22,7 @@ function DashboardContent() {
   const [lowStockAvailable, setLowStockAvailable] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [exec, setExec] = useState<any>(null);
+  const [controlsExec, setControlsExec] = useState<any>(null);
   const [execError, setExecError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -35,10 +36,12 @@ function DashboardContent() {
       api.get(`/reports/income-statement?from=${from}&to=${to}`),
       api.get("/inventory/items/low-stock"),
       api.get("/reports/dashboard"),
-    ]).then(([bs, is, ls, ex]) => {
+      api.get("/controls/dashboard"),
+    ]).then(([bs, is, ls, ex, controls]) => {
       if (!active) return;
       if (ex.status === "fulfilled") setExec(ex.value.data);
-      else setExecError("The control and cash dashboard is not available to your role or could not be loaded.");
+      else if (controls.status === "fulfilled") setControlsExec(controls.value.data);
+      else setExecError("The dashboard is not available to your role or could not be loaded.");
       setBalanceSheetAvailable(bs.status === "fulfilled");
       setIncomeStatementAvailable(is.status === "fulfilled");
       setLowStockAvailable(ls.status === "fulfilled");
@@ -104,15 +107,43 @@ function DashboardContent() {
         </div>
       </div>
 
-      <ExecutiveDashboard exec={exec} error={execError} />
+      <ExecutiveDashboard exec={exec} error={execError} controlsOnly={controlsExec} />
     </>
+  );
+}
+
+
+function ControlsOnlyDashboard({ exec }: { exec: any }) {
+  const c = exec.controls;
+  const close = exec.periodClose;
+  return (
+    <div className="mt-10" aria-label="Control health dashboard">
+      <h2 className="text-xl font-bold mb-1">Control health</h2>
+      <p className="text-slate-500 mb-4 text-sm">Operational control indicators available under your Controls permissions. Financial balances and tax amounts remain restricted to financial-report readers.</p>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+        <Stat label="Open exceptions" value={c.openExceptions} tone={c.critical ? "bad" : c.high ? "warn" : "good"} hint={`${c.critical} critical, ${c.high} high, ${c.overdue} overdue`} />
+        <Stat label="Integrity tests failing" value={c.selfTestsFailing} tone={c.selfTestsFailing ? "bad" : "good"} />
+        <Stat label="Sub-ledgers unreconciled" value={c.unreconciledAreas} tone={c.unreconciledAreas ? "bad" : "good"} />
+        <Stat label="Approvals waiting" value={c.pendingJournalApprovals + c.paymentRunsAwaitingAuthorisation + c.supplierBankChangesPending} hint={`${c.pendingJournalApprovals} journals, ${c.paymentRunsAwaitingAuthorisation} payment runs, ${c.supplierBankChangesPending} bank changes`} />
+      </div>
+      <div className="flex flex-wrap gap-4 text-sm mb-6">
+        <Link className="text-brand-700 underline" href="/audit">Audit workspace</Link>
+        <Link className="text-brand-700 underline" href="/reconciliation">Sub-ledger reconciliation</Link>
+        <Link className="text-brand-700 underline" href="/governance">Governance</Link>
+        {c.emergencyAccessUnreviewed > 0 && <span className="text-red-700 font-medium">{c.emergencyAccessUnreviewed} emergency access grant(s) not yet reviewed</span>}
+      </div>
+      <Section title="Period close">
+        {close ? <p className="text-sm">Period {close.period} ends {fmtDate(close.endDate)}: {close.done} of {close.tasks} checklist steps done{close.blocked ? `, ${close.blocked} blocked` : ""}. <Link className="text-brand-700 underline" href="/period-close">Open checklist</Link></p> : <p className="text-sm text-slate-500">No open period.</p>}
+      </Section>
+    </div>
   );
 }
 
 type Ageing = { current: number; days1to30: number; days31to60: number; days61to90: number; over90: number; total: number };
 
 /** Financial position, control health, period close, compliance and operations (spec 14). Each tile links to the screen that fixes it. */
-function ExecutiveDashboard({ exec, error }: { exec: any; error: string | null }) {
+function ExecutiveDashboard({ exec, error, controlsOnly }: { exec: any; error: string | null; controlsOnly: any }) {
+  if (!exec && controlsOnly) return <ControlsOnlyDashboard exec={controlsOnly} />;
   if (error) return <p className="text-sm text-slate-500 mt-8">{error}</p>;
   if (!exec) return null;
   const f = exec.financial, c = exec.controls, k = exec.compliance, o = exec.operations, close = exec.periodClose;
