@@ -41,7 +41,11 @@ namespace ApexERP.Tests
             {
                 Id = supplierId, CompanyId = companyId, Code = "MATCH-SUP",
                 Name = "Match Supplier", Currency = "USD", IsActive = true,
-                WhtApplicable = false, PaymentTermsDays = 30
+                WhtApplicable = false, PaymentTermsDays = 30,
+                ProcurementVendorId = vendorId, ProcurementVendorLinkedAtUtc = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+                ProcurementVendorLinkedBy = Guid.NewGuid(),
+                ProcurementVendorLinkReason = "Seeded fixture confirms both records are the same legal counterparty.",
+                ProcurementVendorLinkEvidenceReference = "TEST-KYC-MATCH-001"
             });
             ctx.Vendors.Add(new Vendor
             {
