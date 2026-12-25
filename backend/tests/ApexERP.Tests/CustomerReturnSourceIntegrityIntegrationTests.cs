@@ -434,7 +434,7 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
 
             // Two individually valid credits may become collectively unsafe after a
             // later settlement. Posting must recheck the complete approved exposure.
-            var invoice = await context.ArInvoices.SingleAsync(x => x.Id == seed.InvoiceId);
+            invoice = await context.ArInvoices.SingleAsync(x => x.Id == seed.InvoiceId);
             invoice.Outstanding = 100m;
             invoice.Status = InvoiceStatus.Posted;
             await context.SaveChangesAsync();
