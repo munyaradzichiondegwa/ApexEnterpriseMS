@@ -2563,7 +2563,7 @@
       "migrationId": "20261225060000_AddAuditedSupplierVendorCrosswalk",
       "className": "AddAuditedSupplierVendorCrosswalk",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261225060000_AddAuditedSupplierVendorCrosswalk.cs",
-      "sourceSha": "b790dee14bd36ad52524a9faf2f4946ac5f14698",
+      "sourceSha": "93e40275036b8c824681ebe315c56de10c06d968",
       "operations": {
         "AddColumn": 5,
         "CreateIndex": 1,
@@ -2588,7 +2588,7 @@
       "migrationId": "20261225070000_HardenSupplierVendorCrosswalkImmutability",
       "className": "HardenSupplierVendorCrosswalkImmutability",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261225070000_HardenSupplierVendorCrosswalkImmutability.cs",
-      "sourceSha": "4333b5a1ef83b218cab3f6f5561dae0054a0c1e7",
+      "sourceSha": "30bbbfc54eaca11bc6283e5f2a6f81ac20cd3f9e",
       "operations": {
         "Sql": 1
       },
