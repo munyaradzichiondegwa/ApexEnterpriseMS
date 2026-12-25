@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr146-customer-return-lifecycle-2026-12-24",
   "branch": "engineering/crm-sales-lifecycle-20261224",
-  "sourceFileCount": 106,
-  "migrationIdCount": 106,
+  "sourceFileCount": 107,
+  "migrationIdCount": 107,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2519,6 +2519,24 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261224190000"
+    },
+    {
+      "migrationId": "20261224200000_AlignReturnForeignKeyIndexes",
+      "className": "AlignReturnForeignKeyIndexes",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261224200000_AlignReturnForeignKeyIndexes.cs",
+      "sourceSha": "f74aa80e6833c17f3825b1254639809cd1734185",
+      "operations": {
+        "DropIndex": 1,
+        "CreateIndex": 1
+      },
+      "referencedIdentifiers": [
+        "IX_ArInvoiceLines_ArInvoiceId",
+        "ArInvoiceLines",
+        "IX_ArCreditNoteLines_CustomerReturnLineId",
+        "ArCreditNoteLines"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261224200000"
     }
   ],
   "verificationBaseline": {
