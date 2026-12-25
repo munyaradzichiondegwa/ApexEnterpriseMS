@@ -447,10 +447,12 @@ public sealed class CustomerReturnService
                 throw new InvalidOperationException("Only an inspected customer return can be posted to inventory.");
 
             var inventoryReceiptDate = result.ReceivedAt ?? result.InspectedAt ?? DateTime.UtcNow;
-            foreach (var line in result.Lines.OrderBy(x => x.Id))
+            // Match inventory's item lock order across multi-item returns.
+            foreach (var line in result.Lines.OrderBy(x => x.InventoryItemId).ThenBy(x => x.Id))
             {
                 if (line.QuantityAccepted <= 0m || line.Disposition is not ("Restock" or "Quarantine" or "Rework"))
                     continue;
+                await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{line.InventoryItemId:N}", token);
                 var item = await _db.InventoryItems.FirstAsync(x =>
                     x.Id == line.InventoryItemId && x.CompanyId == companyId, token);
                 var trace = line.InventoryLotBalanceId.HasValue
@@ -464,6 +466,9 @@ public sealed class CustomerReturnService
                 if (line.Disposition is "Quarantine" or "Rework" && trace == null)
                     throw new InvalidOperationException("Quarantine or rework posting requires an original lot or serial identity.");
 
+                if (line.Disposition == "Restock" &&
+                    (trace?.IsQuarantined == true || (trace?.ExpiryDate.HasValue == true && trace.ExpiryDate.Value.Date < DateTime.UtcNow.Date)))
+                    throw new InvalidOperationException("The original lot is now quarantined or expired; it cannot be restocked without a new controlled inspection.");
                 var sourceMovement = await _db.InventoryMovements.FirstOrDefaultAsync(x =>
                     x.Id == line.SourceInventoryMovementId && x.CompanyId == companyId &&
                     x.DeliveryNoteLineId == line.DeliveryNoteLineId && x.MovementType == MovementType.Sale && x.Quantity < 0m, token)
@@ -488,6 +493,9 @@ public sealed class CustomerReturnService
                     traceBalanceId: trace?.Id, customerReturnId: result.Id, customerReturnLineId: line.Id,
                     customerReturnCogsAccountId: originalCogsAccountId,
                     customerReturnAssetAccountId: originalAssetAccountId);
+
+                line.InventoryMovementId = movement.Id;
+                line.UpdatedBy = actorId;
 
                 if (line.Disposition is "Quarantine" or "Rework")
                 {
