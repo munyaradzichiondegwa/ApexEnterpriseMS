@@ -431,7 +431,30 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
                     new CustomerReturnCreditInput(secondReturnLineId, 5m)
                 }, seed.ArControlAccountId, null, "Second accepted goods return", seed.ActorId));
             Assert.Contains("draft or approved credits", error.Message);
-            Assert.Equal(1, await context.ArCreditNotes.CountAsync(x => x.CompanyId == seed.CompanyId));
+
+            // Two individually valid credits may become collectively unsafe after a
+            // later settlement. Posting must recheck the complete approved exposure.
+            var invoice = await context.ArInvoices.SingleAsync(x => x.Id == seed.InvoiceId);
+            invoice.Outstanding = 100m;
+            invoice.Status = InvoiceStatus.Posted;
+            await context.SaveChangesAsync();
+            var secondCredit = await service.CreateCreditNoteFromReturnAsync(seed.CompanyId,
+                secondReturnId, new[]
+                {
+                    new CustomerReturnCreditInput(secondReturnLineId, 5m)
+                }, seed.ArControlAccountId, null, "Second accepted goods return", seed.ActorId);
+            firstCredit.Status = "Approved";
+            firstCredit.ApprovedBy = seed.ActorId;
+            secondCredit.Status = "Approved";
+            secondCredit.ApprovedBy = seed.ActorId;
+            invoice.Outstanding = 75m;
+            invoice.Status = InvoiceStatus.Partial;
+            await context.SaveChangesAsync();
+
+            var postError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PostCreditNoteAsync(seed.CompanyId, firstCredit.Id, seed.ActorId));
+            Assert.Contains("Approved credit notes", postError.Message);
+            Assert.Equal(2, await context.ArCreditNotes.CountAsync(x => x.CompanyId == seed.CompanyId));
         }
     }
 }
