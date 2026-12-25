@@ -65,7 +65,20 @@ export default function ProjectDeliveryWorkspace({ projectId }: { projectId: str
   }
   async function approvePlan(id:string){await run(async()=>{await api.post("/projects/resource-plans/"+id+"/approve",{});},"Resource plan approved.");}
   async function completePlan(p:ResourcePlan){
-    await run(async()=>{await api.post("/projects/resource-plans/"+p.id+"/complete",{actualQuantity:p.plannedQuantity,actualCost:p.plannedQuantity*p.plannedUnitCost});},"Resource plan completed. Post the corresponding source cost journal before project closeout.");
+    const actual = resourceActuals[p.id];
+    if (!actual?.quantity?.trim() || !actual?.cost?.trim()) {
+      setError("Enter the measured actual quantity and source-reconciled actual cost.");
+      return;
+    }
+    const quantity = Number(actual.quantity), cost = Number(actual.cost);
+    if (!Number.isFinite(quantity) || !Number.isFinite(cost) || quantity < 0 || cost < 0) {
+      setError("Actual quantity and cost must be valid non-negative numbers.");
+      return;
+    }
+    await run(async()=>{
+      await api.post("/projects/resource-plans/"+p.id+"/complete",{actualQuantity:quantity,actualCost:cost});
+      setResourceActuals(v=>{const next={...v};delete next[p.id];return next;});
+    },"Resource plan completed. Post the corresponding source cost journal before project closeout.");
   }
   async function createMilestone(e:React.FormEvent){
     e.preventDefault();
