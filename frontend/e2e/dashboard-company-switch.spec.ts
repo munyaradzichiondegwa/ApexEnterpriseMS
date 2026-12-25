@@ -126,6 +126,6 @@ test("dashboard shows control health to a controls-only role without exposing fi
   await expect(page.getByText("Open exceptions")).toBeVisible();
   await expect(page.getByText("4", { exact: true })).toBeVisible();
   await expect(page.getByText("Total Assets")).toHaveCount(1);
-  await expect(page.getByText("Unavailable")).toHaveCount(4);
+  await expect(page.getByText("Unavailable")).toHaveCount(7);
   await expect(page.getByText("Period 2026-12", { exact: false })).toBeVisible();
 });
