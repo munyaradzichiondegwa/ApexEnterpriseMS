@@ -45,7 +45,6 @@
 - [API](#api)
 - [Testing](#testing)
 - [Deployment](#deployment)
-- [Scope and limitations](#scope-and-limitations)
 - [Documentation](#documentation)
 
 ## Overview
@@ -79,9 +78,9 @@ ApexERP's operational modules post to a shared double-entry ledger, so finance, 
 |---|---|
 | **Inventory** | Warehouse-specific balances and transfers; FIFO and weighted-average costing; sales reservations and controlled fulfilment; independent physical counts with variance posting; lot/serial/expiry traceability; FEFO issue selection for expiry-tracked stock; lot quarantine, quarantine history and expiry alerts; stock, movement, layer and valuation reconciliation. Legacy/unallocated movement evidence and exceptional tracked-stock adjustments still require controlled reconciliation. |
 | **Supply chain** | Vendor and purchase-order lifecycle, approval, goods receipt, GRNI/PPV, three-way match and procurement lifecycle reconciliation; supplier qualification/performance measures; source-linked partial supplier returns and full-GRN reversals; FIFO layer reversal and AVCO price-variance journals; AP credit-note bridge for invoiced returns. Supplier quality scoring is withheld where accepted/rejected inspection evidence is incomplete. |
-| **Manufacturing** | Bills of materials and production work orders; production-warehouse issue/receipt; persisted work-centre routing operations; finite-capacity scheduling and rescheduling; operation start/completion; operation and final inspections; controlled scrap and rework preparation, independent approval and posting; standard-versus-actual production variance records/journals and WIP reconciliation. |
+| **Manufacturing** | Bills of materials and production work orders; production-warehouse issue/receipt; persisted work-centre routing operations; finite-capacity scheduling and rescheduling; operation start/completion; operation and final inspections; controlled scrap and rework preparation, independent approval and posting; standard-versus-actual production variance records/journals and WIP reconciliation. Work-centre calendars, capacity, standard costs and quality criteria require company-level configuration and operational validation. |
 | **CRM and sales** | Auditable lead progression, sales orders, effective-dated order-to-invoice conversion, inventory reservation and fulfilment, cancellation controls and source-linked customer return/credit-note workflow. |
-| **Projects** | Project budgets and tasks with predecessor dependencies; timesheet submission/approval and labour allocation; resource plans with measured actuals reconciled to approved timesheets, stock issues or goods receipts; milestone approval and AR billing; source-linked project-cost journals and reversals; controlled closeout evidence and reconciliation. |
+| **Projects** | Project budgets and tasks with predecessor dependencies; timesheet submission/approval and labour allocation; resource plans with measured actuals reconciled to approved timesheets, stock issues or goods receipts; milestone approval and AR billing; source-linked project-cost journals and reversals; controlled closeout evidence and reconciliation. Closeout requires all timesheets, resource plans, milestones and project-cost sources to be resolved and reconciled. |
 | **HR and payroll** | Employee and department lifecycle, leave, payroll preparation/review/posting, payslips, effective-dated statutory packs, PAYE/NSSA/AIDS Levy calculations and statutory-liability reconciliation. Authority-specific filing layouts and direct transmission remain dependent on current provider acceptance. |
 
 ### NGO and public sector
@@ -118,31 +117,6 @@ ApexERP's operational modules post to a shared double-entry ledger, so finance, 
 - Tenant/company/branch/member/invitation and subscription-plan administration.
 - Separate platform-administration control plane and tenant lifecycle workflows.
 - Signed inbound webhooks, integration message queue and controlled retry/dead-letter handling.
-
-## Recent engineering and acceptance updates
-
-The following capabilities are present on `main` as of 25 December 2026. The linked tests are repository acceptance evidence; they are not a statement that every workflow has been independently certified or accepted in production.
-
-- **Inventory:** warehouse transfer and valuation controls; physical counts and traceability; FEFO issue selection; quarantine and expiry monitoring; reservation/fulfilment controls. PostgreSQL coverage includes count posting, lot/serial identity, expiry, quarantine, movement/layer reconciliation and warehouse boundaries. Browser acceptance now exercises the physical-count workflow.
-- **Supply chain and AP:** supplier returns are linked to exact GRN lines and source inventory movements; full-GRN reversal and partial returns are supported; FIFO source layers and AVCO price differences are accounted for. Invoiced returns can create and post source-linked AP credit notes with VAT/WHT, AP-control and settlement effects. Credit applications and reversals are covered, including concurrency and source-chain validation.
-- **Manufacturing:** persisted work-centre operations, capacity reservations/rescheduling, operation execution and inspection, scrap/rework dispositions, variance posting and WIP reconciliation are implemented. PostgreSQL workflow/execution tests cover these controls; browser acceptance exercises work-centre creation and routing-capacity reservation.
-- **Projects:** resource plans, measured actuals, milestone billing, project-cost journals, task dependencies and closeout controls are implemented. Resource actuals are submitted as measured quantities/costs and reconciled to timesheet, inventory-issue or goods-receipt evidence rather than copied from planned values.
-- **Fixed assets:** acquisition and disposal journal linkage, component allocations, impairment, physical verification and lifecycle/control-account reconciliation are covered by PostgreSQL tests. Registration now captures normalized asset tags and rejects case-insensitive duplicates within a company.
-- **CRM/customer returns:** sales-order reservation, fulfilment, cancellation and invoice conversion are controlled; customer returns use source-linked inventory/COGS reversal and AR credit-note posting.
-- **Reporting and group:** financial-statement snapshots, exports, reconciliation-derived status, framework profiles and selected IFRS 18/advanced accounting controls are implemented. Group reporting includes intercompany and currency-translation acceptance.
-- **Navigation and permissions:** module workspaces are consolidated under their owning modules; dashboard and navigation destinations are permission-aware. Hiding a link is not an authorization boundary; API authorization remains authoritative.
-
-### Current acceptance boundaries
-
-ApexERP is an actively developed ERP platform. A merged feature or passing CI workflow is not, by itself, evidence of statutory certification, complete module readiness, successful production deployment, or approval to post live financial data. Review [the readiness tracker](docs/READINESS_TRACKER.md), [the reporting/framework audit](docs/REPORTING_BI_FRAMEWORK_COMPLETION_AUDIT.md) and the relevant module acceptance tests before production use.
-
-- **Inventory:** reconcile legacy/unallocated movement history and any tracked-stock adjustments that lack exact source evidence. Physical counts, lot/serial/expiry, FEFO, quarantine and expiry-alert workflows exist; this does not remove the need for company-specific stocktake and valuation sign-off.
-- **Supply chain:** supplier qualification quality measures depend on complete receipt-inspection evidence. Review AVCO return price-variance treatment, supplier crosswalk evidence and exceptional three-way-match discrepancies against each company's approved accounting policy.
-- **Manufacturing:** configure and validate real work-centre calendars, capacity, standard costs and quality criteria. Code-level inspection, scrap/rework and variance workflows do not constitute factory process validation or proof that every production scenario is supported.
-- **Projects:** closeout is evidence-driven; unresolved timesheets, resource plans, unbilled milestones, missing source cost journals or unreconciled project costs must be resolved before closure.
-- **Accounting frameworks:** configured profiles and selected executable treatments are not certification. Framework transition, recognition/measurement, tax, presentation and disclosure coverage requires qualified independent accounting validation.
-- **External services:** ZIMRA FDMS, PRAZ/e-GP, banking, payment and mobile-money connections require provider credentials, approvals, contract tests and acceptance. A local workflow, signing capability or queue does not establish a live provider connection.
-- **Production operations:** tenant/RLS, backup recovery, monitoring, deployment gates, provider-side auto-deployment controls and customer-specific year-end-close procedures must be verified against the live environment. CI and isolated recovery rehearsals are not substitutes for production evidence.
 
 ## Architecture
 
@@ -332,13 +306,6 @@ GitHub Actions runs the build, tests and database migration checks.
 - The managed production release gate requires signed, digest-pinned environment acceptance evidence and approval. Provider-side auto-deploy must not bypass that gate; verify the hosting configuration independently.
 
 See the [operations guide](docs/OPERATIONS.md) for upgrades, row-level security, backups and recovery.
-
-## Scope and limitations
-
-- **Accounting frameworks:** framework profiles, rule engines, source schedules and IFRS 18 controls implement selected treatments and disclosures only. They do not establish complete IFRS, IFRS for SMEs, US GAAP or IPSAS compliance. Obtain qualified independent accounting validation for each entity and reporting period.
-- **Tax and statutory content:** seed PAYE bands are illustrative. Use approved, effective-dated jurisdiction packs and verify rates, thresholds, filing layouts and statutory treatment against current authority publications before live use.
-- **External services:** ZIMRA FDMS, PRAZ/e-GP, banking, payment, mobile-money, authoritative FX and external identity/document services require provider registration, credentials, adapter readiness and independent acceptance. A local signing, queue or export workflow is not proof of provider connectivity or authority acceptance.
-- **Production readiness:** module maturity varies. Review the [readiness tracker](docs/READINESS_TRACKER.md), [reporting/framework completion audit](docs/REPORTING_BI_FRAMEWORK_COMPLETION_AUDIT.md) and [operations guide](docs/OPERATIONS.md). Confirm tenant isolation, deployment controls, backup/recovery, monitoring and customer-specific close procedures against the live environment before production use.
 
 ## Documentation
 
