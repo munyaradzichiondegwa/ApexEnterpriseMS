@@ -7,6 +7,8 @@ import { api, extractErrorMessage } from "@/lib/api";
 
 export default function ApPage() {
   const [suppliers, setSuppliers] = useState<any[]>([]);
+  const [vendorCandidates, setVendorCandidates] = useState<any[]>([]);
+  const [vendorLinkDrafts, setVendorLinkDrafts] = useState<Record<string, { vendorId: string; reason: string; evidenceReference: string }>>({});
   const [invoices, setInvoices] = useState<any[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
@@ -24,6 +26,7 @@ export default function ApPage() {
 
   function load() {
     api.get("/ap/suppliers").then((r) => setSuppliers(r.data)).catch((e) => setError(extractErrorMessage(e)));
+    api.get("/ap/suppliers/procurement-vendor-candidates").then((r) => setVendorCandidates(r.data || [])).catch(() => setVendorCandidates([]));
     api.get("/ap/invoices").then((r) => setInvoices(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/ap/payments").then((r) => setPayments(r.data)).catch(() => {});
     api.get("/gl/accounts").then((r) => setAccounts(r.data.filter((x:any)=>x.isActive))).catch(() => {});
@@ -38,6 +41,21 @@ export default function ApPage() {
     try {
       await api.post("/ap/suppliers", newSupplier);
       setNewSupplier({ code: "", name: "", email: "", currency: "USD", paymentTermsDays: 30, whtApplicable: false, whtRate: 0.10 });
+      load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function linkSupplierVendor(supplierId: string) {
+    const draft = vendorLinkDrafts[supplierId];
+    if (!draft?.vendorId || draft.reason.trim().length < 20 || draft.evidenceReference.trim().length < 3) {
+      setError("Select a procurement vendor and provide a reason of at least 20 characters plus an evidence reference.");
+      return;
+    }
+    try {
+      await api.post(`/ap/suppliers/${supplierId}/procurement-vendor-link`, {
+        vendorId: draft.vendorId, reason: draft.reason.trim(), evidenceReference: draft.evidenceReference.trim(),
+      });
+      setError(null);
       load();
     } catch (err) { setError(extractErrorMessage(err)); }
   }
@@ -169,12 +187,31 @@ export default function ApPage() {
       {tab === "suppliers" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 card overflow-x-auto">
+            <h2 className="font-semibold mb-2">Supplier register and procurement identity</h2>
+            <p className="text-xs text-slate-500 mb-3">AP Suppliers and procurement Vendors are separate legal-counterparty records. Link them only after checking the legal identity evidence. Links are company-scoped, one-to-one and immutable once recorded; names and codes are never auto-matched.</p>
             <table className="table-base">
-              <thead><tr><th>Code</th><th>Name</th><th>Email</th><th>WHT Applicable</th><th>WHT Rate</th></tr></thead>
+              <thead><tr><th>Code</th><th>Name</th><th>Email</th><th>WHT Applicable</th><th>WHT Rate</th><th>Procurement vendor crosswalk</th></tr></thead>
               <tbody>
-                {suppliers.map((s) => (
-                  <tr key={s.id}><td>{s.code}</td><td>{s.name}</td><td>{s.email}</td><td>{s.whtApplicable ? "Yes" : "No"}</td><td>{(s.whtRate * 100).toFixed(0)}%</td></tr>
-                ))}
+                {suppliers.map((s) => {
+                  const draft = vendorLinkDrafts[s.id] || { vendorId: "", reason: "", evidenceReference: "" };
+                  return <tr key={s.id}>
+                    <td>{s.code}</td><td>{s.name}</td><td>{s.email}</td><td>{s.whtApplicable ? "Yes" : "No"}</td><td>{(s.whtRate * 100).toFixed(0)}%</td>
+                    <td className="min-w-[360px]">
+                      {s.procurementVendorId ? <div className="space-y-1 text-sm">
+                        <div className="font-medium">{s.procurementVendor?.code || "Vendor"} — {s.procurementVendor?.name || s.procurementVendorId}</div>
+                        <div className="text-xs text-slate-500">Linked {s.procurementVendorLinkedAtUtc ? new Date(s.procurementVendorLinkedAtUtc).toLocaleString() : "with legacy evidence"} · {s.procurementVendorLinkEvidenceReference || "Evidence reference unavailable"}</div>
+                      </div> : <div className="space-y-2">
+                        <select className="input" aria-label={`Procurement vendor for ${s.code}`} value={draft.vendorId} onChange={e=>setVendorLinkDrafts(current=>({...current,[s.id]:{...draft,vendorId:e.target.value}}))}>
+                          <option value="">Select verified procurement vendor</option>
+                          {vendorCandidates.map(v=><option key={v.id} value={v.id}>{v.code} — {v.name}{v.isBlacklisted ? " (blacklisted)" : v.isApproved ? " (approved)" : " (not approved)"}</option>)}
+                        </select>
+                        <input className="input" aria-label={`Crosswalk reason for ${s.code}`} placeholder="Reason (minimum 20 characters)" value={draft.reason} onChange={e=>setVendorLinkDrafts(current=>({...current,[s.id]:{...draft,reason:e.target.value}}))}/>
+                        <input className="input" aria-label={`Crosswalk evidence reference for ${s.code}`} placeholder="Legal identity evidence reference" value={draft.evidenceReference} onChange={e=>setVendorLinkDrafts(current=>({...current,[s.id]:{...draft,evidenceReference:e.target.value}}))}/>
+                        <button type="button" className="btn-secondary text-xs" disabled={!draft.vendorId || draft.reason.trim().length < 20 || draft.evidenceReference.trim().length < 3} onClick={()=>linkSupplierVendor(s.id)}>Record immutable crosswalk</button>
+                      </div>}
+                    </td>
+                  </tr>;
+                })}
               </tbody>
             </table>
           </div>
