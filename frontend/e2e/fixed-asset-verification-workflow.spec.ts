@@ -40,6 +40,7 @@ test("fixed-asset physical verification records found and unregistered tags and 
     if (path === "/auth/companies") return route.fulfill({ json: [{ id: companyId, name: "Asset verification company", isActive: true }] });
     if (path === "/fixed-assets/assets") return route.fulfill({ json: [asset] });
     if (path === "/fixed-assets/categories") return route.fulfill({ json: [] });
+    if (path === "/fixed-assets/assets/" + assetId + "/depreciation-schedule") return route.fulfill({ json: [] });
     if (path === "/gl/accounts") return route.fulfill({ json: [] });
     if (path === "/fixed-assets/accounting-settings/revaluation-loss") return route.fulfill({ json: { accountId: null } });
     if (path === "/gl/cost-centres") return route.fulfill({ json: [] });
@@ -89,7 +90,7 @@ test("fixed-asset physical verification records found and unregistered tags and 
   await expect(page.getByRole("heading", { name: "Start a physical verification" })).toBeVisible();
   await page.locator('input[maxlength="200"]:visible').fill("Plant A");
   await page.getByRole("button", { name: "Start verification batch" }).click();
-  await expect(page.getByText("AVB-2026-00001", { exact: true })).toBeVisible();
+  await expect(page.getByText("AVB-2026-00001", { exact: true }).first()).toBeVisible();
 
   await page.locator('input[maxlength="256"]:visible').fill("TAG-001");
   await page.locator('input[maxlength="1000"]:visible').fill("Casing damaged");
