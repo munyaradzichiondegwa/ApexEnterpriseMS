@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr146-customer-return-lifecycle-2026-12-24",
   "branch": "engineering/crm-sales-lifecycle-20261224",
-  "sourceFileCount": 107,
-  "migrationIdCount": 108,
+  "sourceFileCount": 108,
+  "migrationIdCount": 109,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2558,6 +2558,31 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261224200000"
+    },
+    {
+      "migrationId": "20261225060000_AddAuditedSupplierVendorCrosswalk",
+      "className": "AddAuditedSupplierVendorCrosswalk",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261225060000_AddAuditedSupplierVendorCrosswalk.cs",
+      "sourceSha": "b790dee14bd36ad52524a9faf2f4946ac5f14698",
+      "operations": {
+        "AddColumn": 5,
+        "CreateIndex": 1,
+        "AddForeignKey": 1,
+        "Sql": 2
+      },
+      "referencedIdentifiers": [
+        "Suppliers.ProcurementVendorId",
+        "Suppliers.ProcurementVendorLinkedAtUtc",
+        "Suppliers.ProcurementVendorLinkedBy",
+        "Suppliers.ProcurementVendorLinkReason",
+        "Suppliers.ProcurementVendorLinkEvidenceReference",
+        "IX_Suppliers_CompanyId_ProcurementVendorId",
+        "FK_Suppliers_Vendors_ProcurementVendorId",
+        "fn_guard_supplier_procurement_vendor_link",
+        "TR_Suppliers_ProcurementVendorLink"
+      ],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261225060000"
     }
   ],
   "verificationBaseline": {
