@@ -566,6 +566,13 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
             Assert.Equal(2, reversalLines.Count);
             Assert.Contains(reversalLines, x => x.GlAccountId == seed.AssetAccountId && x.Debit == 20m);
             Assert.Contains(reversalLines, x => x.GlAccountId == seed.CogsAccountId && x.Credit == 20m);
+
+            // The posting exception must not permit later changes to inspected evidence
+            // or replacement of the already attached movement.
+            await Assert.ThrowsAsync<PostgresException>(() => context.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE \"CustomerReturnLines\" SET \"QuantityAccepted\" = 4 WHERE \"Id\" = {returnLineId}"));
+            await Assert.ThrowsAsync<PostgresException>(() => context.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE \"CustomerReturnLines\" SET \"InventoryMovementId\" = NULL WHERE \"Id\" = {returnLineId}"));
         }
 
         await using (var context = db.NewContext(seed.CompanyId, seed.ActorId, seed.TenantId))
