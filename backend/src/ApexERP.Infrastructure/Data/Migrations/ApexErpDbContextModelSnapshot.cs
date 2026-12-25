@@ -8596,6 +8596,8 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasIndex("CompanyId", "Code")
                         .IsUnique();
 
+                    b.HasIndex("ProcurementVendorId");
+
                     b.HasIndex("CompanyId", "ProcurementVendorId")
                         .IsUnique()
                         .HasFilter("\"ProcurementVendorId\" IS NOT NULL");
