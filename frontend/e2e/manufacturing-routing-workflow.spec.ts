@@ -99,17 +99,19 @@ test("manufacturing workspace creates a work centre and reserves routing capacit
   await page.goto("/manufacturing");
   await page.getByRole("button", { name: "Routing & quality execution" }).click();
   await expect(page.getByRole("heading", { name: "Work centres and capacity" })).toBeVisible();
-  await page.getByLabel("Code").fill("WC-FIN-01");
-  await page.getByLabel("Name").fill("Finite capacity centre");
-  await page.getByLabel("Hours/day").fill("8");
-  await page.getByLabel("Labour rate").fill("20");
-  await page.getByLabel("Overhead rate").fill("5");
+  const centreForm = page.locator("form").filter({ hasText: "Work centres and capacity" });
+  await centreForm.locator("input").nth(0).fill("WC-FIN-01");
+  await centreForm.locator("input").nth(1).fill("Finite capacity centre");
+  await centreForm.locator("input").nth(2).fill("8");
+  await centreForm.locator("input").nth(3).fill("20");
+  await centreForm.locator("input").nth(4).fill("5");
   await page.getByRole("button", { name: "Create work centre" }).click();
   await expect(page.getByText("WC-FIN-01 — Finite capacity centre")).toBeVisible();
 
-  await page.getByLabel("Operation").fill("Precision assembly");
-  await page.getByLabel("Setup hours").fill("1");
-  await page.getByLabel("Run hours").fill("3");
+  const routingForm = page.locator("form").filter({ hasText: "Routing and finite capacity" });
+  await routingForm.locator("input").nth(2).fill("Precision assembly");
+  await routingForm.locator("input").nth(3).fill("1");
+  await routingForm.locator("input").nth(4).fill("3");
   await page.getByRole("button", { name: "Reserve capacity and schedule" }).click();
   await expect(page.getByText("1. Precision assembly · Planned")).toBeVisible();
   await expect(page.getByText("Routing operation scheduled and capacity reserved.")).toBeVisible();
