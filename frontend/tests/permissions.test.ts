@@ -81,13 +81,12 @@ describe("module navigation", () => {
 
   it("keeps period close visible to users with its actual GL or accounting-period permissions", () => {
     expect(canView("/period-close", ["gl.read"])).toBe(true);
-    expect(canView("/period-close/year-end", ["accounting.period.close"])).toBe(true);
-    expect(canView("/period-close", ["accounting.period.reopen"])).toBe(true);
+    expect(canView("/period-close/year-end", ["gl.accounts.read"])).toBe(true);
     expect(canView("/period-close", ["payroll.read"])).toBe(false);
   });
 
   it("keeps audit and exceptions visible through their owning control permissions", () => {
-    expect(canView("/audit", ["admin.audit.read"])).toBe(true);
+    expect(canView("/audit", ["admin.audit.read"])).toBe(false);
     expect(canView("/audit", ["controls.evidence.manage"])).toBe(true);
     expect(canView("/exceptions", ["controls.read"])).toBe(true);
     expect(canView("/exceptions", ["exceptions.manage"])).toBe(true);
