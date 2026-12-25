@@ -1675,6 +1675,17 @@ public sealed class SupplyChainIntegrationTests
             Assert.Equal("Posted", postedReturn.Status);
             returnId = postedReturn.Id;
 
+            // Recheck the entire source chain when drafting a credit note; a persisted
+            // return line must not be able to redirect a credit to another inventory item.
+            var returnedLine = postedReturn.Lines.Single();
+            var originalReturnedItemId = returnedLine.InventoryItemId;
+            returnedLine.InventoryItemId = Guid.NewGuid();
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.CreateSupplierCreditNotesFromReturnAsync(companyId, returnId, creditDate));
+            returnedLine.InventoryItemId = originalReturnedItemId;
+            await ctx.SaveChangesAsync();
+
             var notes = await ap.CreateSupplierCreditNotesFromReturnAsync(companyId, returnId, creditDate);
             var note = Assert.Single(notes);
             creditNoteId = note.Id;
@@ -1683,6 +1694,15 @@ public sealed class SupplyChainIntegrationTests
             Assert.Equal(1m, note.WhtAmount);
             Assert.Equal(10m, note.SupplierCreditAmount);
             Assert.Equal(1m, Assert.Single(note.Lines).VatAmount);
+
+            // Revalidate again at posting, after the draft has been prepared. A changed
+            // return-to-GRN item link must block the financial journal.
+            returnedLine.InventoryItemId = Guid.NewGuid();
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.PostSupplierCreditNoteAsync(companyId, creditNoteId, Guid.NewGuid()));
+            returnedLine.InventoryItemId = originalReturnedItemId;
+            await ctx.SaveChangesAsync();
 
             var postedNote = await ap.PostSupplierCreditNoteAsync(companyId, creditNoteId, Guid.NewGuid());
             Assert.Equal(ApSupplierCreditNoteStatus.Posted, postedNote.Status);
