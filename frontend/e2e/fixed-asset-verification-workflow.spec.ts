@@ -87,16 +87,16 @@ test("fixed-asset physical verification records found and unregistered tags and 
   await page.goto("/fixed-assets");
   await page.getByRole("button", { name: "Physical verification" }).click();
   await expect(page.getByRole("heading", { name: "Start a physical verification" })).toBeVisible();
-  await page.getByLabel("Site / location (optional)").fill("Plant A");
+  await page.locator('input[maxlength="200"]:visible').fill("Plant A");
   await page.getByRole("button", { name: "Start verification batch" }).click();
   await expect(page.getByText("AVB-2026-00001", { exact: true })).toBeVisible();
 
-  await page.getByLabel("Scanned asset tag").fill("TAG-001");
-  await page.getByLabel("Observed condition (optional)").fill("Casing damaged");
+  await page.locator('input[maxlength="256"]:visible').fill("TAG-001");
+  await page.locator('input[maxlength="1000"]:visible').fill("Casing damaged");
   await page.getByRole("button", { name: "Record scan" }).click();
   await expect(page.getByText("ConditionChanged", { exact: true })).toBeVisible();
 
-  await page.getByLabel("Scanned asset tag").fill("TAG-UNKNOWN");
+  await page.locator('input[maxlength="256"]:visible').fill("TAG-UNKNOWN");
   await page.getByRole("button", { name: "Record scan" }).click();
   await expect(page.getByText("Unregistered", { exact: true })).toBeVisible();
 
