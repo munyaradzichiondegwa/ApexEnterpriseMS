@@ -1,0 +1,110 @@
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+
+#nullable disable
+
+namespace ApexERP.Infrastructure.Data.Migrations;
+
+[DbContext(typeof(ApexErpDbContext))]
+[Migration("20261225070000_HardenSupplierVendorCrosswalkImmutability")]
+public sealed class HardenSupplierVendorCrosswalkImmutability : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.Sql("""
+            CREATE OR REPLACE FUNCTION fn_guard_supplier_procurement_vendor_link()
+            RETURNS trigger LANGUAGE plpgsql AS $function$
+            DECLARE
+                v_vendor_company uuid;
+            BEGIN
+                -- Check an established link before handling NEW=NULL. Otherwise a caller
+                -- could clear the vendor and all evidence together and bypass immutability.
+                IF TG_OP = 'UPDATE' AND OLD."ProcurementVendorId" IS NOT NULL AND (
+                    NEW."ProcurementVendorId" IS DISTINCT FROM OLD."ProcurementVendorId"
+                    OR NEW."ProcurementVendorLinkedAtUtc" IS DISTINCT FROM OLD."ProcurementVendorLinkedAtUtc"
+                    OR NEW."ProcurementVendorLinkedBy" IS DISTINCT FROM OLD."ProcurementVendorLinkedBy"
+                    OR NEW."ProcurementVendorLinkReason" IS DISTINCT FROM OLD."ProcurementVendorLinkReason"
+                    OR NEW."ProcurementVendorLinkEvidenceReference" IS DISTINCT FROM OLD."ProcurementVendorLinkEvidenceReference"
+                ) THEN
+                    RAISE EXCEPTION 'An established supplier procurement vendor crosswalk is immutable.';
+                END IF;
+
+                IF NEW."ProcurementVendorId" IS NULL THEN
+                    IF NEW."ProcurementVendorLinkedAtUtc" IS NOT NULL
+                       OR NEW."ProcurementVendorLinkedBy" IS NOT NULL
+                       OR NEW."ProcurementVendorLinkReason" IS NOT NULL
+                       OR NEW."ProcurementVendorLinkEvidenceReference" IS NOT NULL THEN
+                        RAISE EXCEPTION 'Supplier procurement vendor link evidence cannot exist without a vendor link.';
+                    END IF;
+                    RETURN NEW;
+                END IF;
+
+                SELECT "CompanyId" INTO v_vendor_company
+                FROM "Vendors" WHERE "Id" = NEW."ProcurementVendorId";
+
+                IF NOT FOUND OR v_vendor_company IS DISTINCT FROM NEW."CompanyId" THEN
+                    RAISE EXCEPTION 'The procurement vendor link must reference a vendor in the same company.';
+                END IF;
+
+                IF NEW."ProcurementVendorLinkedAtUtc" IS NULL
+                   OR NEW."ProcurementVendorLinkedBy" IS NULL
+                   OR length(btrim(COALESCE(NEW."ProcurementVendorLinkReason", ''))) < 20
+                   OR length(btrim(COALESCE(NEW."ProcurementVendorLinkEvidenceReference", ''))) < 3 THEN
+                    RAISE EXCEPTION 'A supplier procurement vendor link requires an actor, timestamp, reason and evidence reference.';
+                END IF;
+
+                RETURN NEW;
+            END;
+            $function$;
+            """);
+    }
+
+    protected override void Down(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.Sql("""
+            CREATE OR REPLACE FUNCTION fn_guard_supplier_procurement_vendor_link()
+            RETURNS trigger LANGUAGE plpgsql AS $function$
+            DECLARE
+                v_vendor_company uuid;
+            BEGIN
+                IF NEW."ProcurementVendorId" IS NULL THEN
+                    IF NEW."ProcurementVendorLinkedAtUtc" IS NOT NULL
+                       OR NEW."ProcurementVendorLinkedBy" IS NOT NULL
+                       OR NEW."ProcurementVendorLinkReason" IS NOT NULL
+                       OR NEW."ProcurementVendorLinkEvidenceReference" IS NOT NULL THEN
+                        RAISE EXCEPTION 'Supplier procurement vendor link evidence cannot exist without a vendor link.';
+                    END IF;
+                    RETURN NEW;
+                END IF;
+
+                SELECT "CompanyId" INTO v_vendor_company
+                FROM "Vendors" WHERE "Id" = NEW."ProcurementVendorId";
+
+                IF NOT FOUND OR v_vendor_company IS DISTINCT FROM NEW."CompanyId" THEN
+                    RAISE EXCEPTION 'The procurement vendor link must reference a vendor in the same company.';
+                END IF;
+
+                IF NEW."ProcurementVendorLinkedAtUtc" IS NULL
+                   OR NEW."ProcurementVendorLinkedBy" IS NULL
+                   OR length(btrim(COALESCE(NEW."ProcurementVendorLinkReason", ''))) < 20
+                   OR length(btrim(COALESCE(NEW."ProcurementVendorLinkEvidenceReference", ''))) < 3 THEN
+                    RAISE EXCEPTION 'A supplier procurement vendor link requires an actor, timestamp, reason and evidence reference.';
+                END IF;
+
+                IF TG_OP = 'UPDATE' AND OLD."ProcurementVendorId" IS NOT NULL AND (
+                    NEW."ProcurementVendorId" IS DISTINCT FROM OLD."ProcurementVendorId"
+                    OR NEW."ProcurementVendorLinkedAtUtc" IS DISTINCT FROM OLD."ProcurementVendorLinkedAtUtc"
+                    OR NEW."ProcurementVendorLinkedBy" IS DISTINCT FROM OLD."ProcurementVendorLinkedBy"
+                    OR NEW."ProcurementVendorLinkReason" IS DISTINCT FROM OLD."ProcurementVendorLinkReason"
+                    OR NEW."ProcurementVendorLinkEvidenceReference" IS DISTINCT FROM OLD."ProcurementVendorLinkEvidenceReference"
+                ) THEN
+                    RAISE EXCEPTION 'An established supplier procurement vendor crosswalk is immutable.';
+                END IF;
+
+                RETURN NEW;
+            END;
+            $function$;
+            """);
+    }
+}
