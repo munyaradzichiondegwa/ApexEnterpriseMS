@@ -415,6 +415,11 @@ namespace ApexERP.Application.Services
             var inv = await Db.ArInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, token) ?? throw new InvalidOperationException("Invoice not found.");
             if (inv.Status is InvoiceStatus.Draft or InvoiceStatus.Cancelled) throw new InvalidOperationException("Only posted invoices can be credited.");
             if (amount <= 0 || amount > inv.Outstanding) throw new InvalidOperationException("The credit amount must be positive and no more than the invoice's outstanding balance.");
+            // Aggregate credits cannot safely coexist with source-line credits: the former
+            // have no quantities or tax allocation to reconcile against a return.
+            if (await Db.ArCreditNotes.AnyAsync(x => x.CompanyId == companyId && x.ArInvoiceId == invoiceId &&
+                x.CustomerReturnId != null && x.Status != "Cancelled" && x.Status != "Rejected", token))
+                throw new InvalidOperationException("This invoice has return-linked credits; use the source-linked return workflow.");
             if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("A reason is required.");
             if (inv.VatAmount > 0 && vatOutputAccountId == null) throw new InvalidOperationException("This invoice carries VAT; supply the VAT output account.");
             if (inv.VatAmount > 0 && inv.VatOutputAccountId.HasValue && inv.VatOutputAccountId != vatOutputAccountId)
@@ -589,6 +594,10 @@ namespace ApexERP.Application.Services
                 var cn = await Db.ArCreditNotes.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId && x.ArInvoiceId == invoiceId, token)
                     ?? throw new InvalidOperationException("Credit note not found.");
                 if (cn.Status != "Draft") throw new InvalidOperationException("Only draft credit notes can be approved.");
+                if (!cn.CustomerReturnId.HasValue && await Db.ArCreditNotes.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ArInvoiceId == invoiceId && x.CustomerReturnId != null &&
+                    x.Status != "Cancelled" && x.Status != "Rejected", token))
+                    throw new InvalidOperationException("This invoice has return-linked credits; reconcile the aggregate credit before proceeding.");
                 if (cn.CustomerReturnId.HasValue && await Db.ArCreditNotes.AnyAsync(x =>
                     x.CompanyId == companyId && x.ArInvoiceId == invoiceId && x.CustomerReturnId == null &&
                     x.Status != "Cancelled" && x.Status != "Rejected", token))
@@ -614,6 +623,10 @@ namespace ApexERP.Application.Services
                 var cn = await Db.ArCreditNotes.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId && x.ArInvoiceId == invoiceId, token)
                     ?? throw new InvalidOperationException("Credit note not found.");
                 if (cn.Status != "Approved") throw new InvalidOperationException("Only approved credit notes can be posted.");
+                if (!cn.CustomerReturnId.HasValue && await Db.ArCreditNotes.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ArInvoiceId == invoiceId && x.CustomerReturnId != null &&
+                    x.Status != "Cancelled" && x.Status != "Rejected", token))
+                    throw new InvalidOperationException("This invoice has return-linked credits; reconcile the aggregate credit before proceeding.");
                 if (cn.CustomerReturnId.HasValue && await Db.ArCreditNotes.AnyAsync(x =>
                     x.CompanyId == companyId && x.ArInvoiceId == invoiceId && x.CustomerReturnId == null &&
                     x.Status != "Cancelled" && x.Status != "Rejected", token))
