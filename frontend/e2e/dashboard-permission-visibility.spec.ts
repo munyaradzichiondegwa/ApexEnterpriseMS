@@ -27,7 +27,7 @@ test("financial-report readers see the executive dashboard while inaccessible in
     },
     compliance: { vatOutputThisMonth: 0, vatInputThisMonth: 0, withholdingThisMonth: 0 },
     operations: { integrationPending: 0, integrationProcessing: 0, integrationDeadLetter: 0, backgroundJobFailures7d: 0 },
-    periodClose: null,
+    periodClose: { period: "2026-12", endDate: "2026-12-31", tasks: 8, done: 5, blocked: 1 },
   };
 
   let financialTrendRequests = 0;
