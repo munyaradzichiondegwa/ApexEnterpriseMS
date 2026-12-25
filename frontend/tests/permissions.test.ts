@@ -79,6 +79,21 @@ describe("module navigation", () => {
     expect(canView("/receivables-controls", ["ar.read"])).toBe(true);
   });
 
+  it("keeps period close visible to users with its actual GL or accounting-period permissions", () => {
+    expect(canView("/period-close", ["gl.read"])).toBe(true);
+    expect(canView("/period-close/year-end", ["accounting.period.close"])).toBe(true);
+    expect(canView("/period-close", ["accounting.period.reopen"])).toBe(true);
+    expect(canView("/period-close", ["payroll.read"])).toBe(false);
+  });
+
+  it("keeps audit and exceptions visible through their owning control permissions", () => {
+    expect(canView("/audit", ["admin.audit.read"])).toBe(true);
+    expect(canView("/audit", ["controls.evidence.manage"])).toBe(true);
+    expect(canView("/exceptions", ["controls.read"])).toBe(true);
+    expect(canView("/exceptions", ["exceptions.manage"])).toBe(true);
+    expect(canView("/exceptions", ["payroll.read"])).toBe(false);
+  });
+
   it("gates platform administration with admin permissions", () => {
     expect(canView("/platform/admin", ["admin.users.manage"])).toBe(true);
     expect(canView("/platform/admin", ["gl.accounts.read"])).toBe(false);
