@@ -29,7 +29,7 @@ test("dashboard reloads all panels after switching legal entity", async ({ page 
     if (path === "/reports/balance-sheet") return route.fulfill({ json: { totalAssets: amount, totalLiabilities: 200 } });
     if (path === "/reports/income-statement") return route.fulfill({ json: { totalIncome: amount, totalExpense: 90, netProfit: amount - 90 } });
     if (path === "/inventory/items/low-stock") return route.fulfill({ json: [{ id: company, name: company === first ? "First stock" : "Second stock", sku: "SKU", quantityOnHand: 1, reorderLevel: 2 }] });
-    if (path === "/reports/dashboard") return route.fulfill({ status: 403, json: {} });
+    if (path === "/reports/dashboard" || path === "/controls/dashboard") return route.fulfill({ status: 403, json: {} });
     return route.fulfill({ json: [] });
   });
   await page.goto("/dashboard");
@@ -95,4 +95,37 @@ test("mounted inventory workspace reloads when the active legal entity changes",
   await page.getByLabel("Active legal entity").selectOption(second);
   await expect(page.getByText("Second company stock")).toBeVisible();
   await expect(page.getByText("First company stock")).toHaveCount(0);
+});
+
+test("dashboard shows control health to a controls-only role without exposing financial panels", async ({ page }) => {
+  const userId = "d1460000-0000-4000-8000-000000000004";
+  await page.addInitScript(({ userId }) => {
+    localStorage.setItem("apexerp_user", JSON.stringify({
+      userId, companyId: "d1460000-0000-4000-8000-000000000001",
+      email: "controls-reader@example.test", role: "ControlsReader",
+      permissions: ["controls.read"], expiresAt: "2027-12-31T23:59:59Z",
+    }));
+  }, { userId });
+  await page.route("**/backend/api/v1/**", async route => {
+    const path = new URL(route.request().url()).pathname.replace("/backend/api/v1", "");
+    if (path === "/reports/dashboard") return route.fulfill({ status: 403, json: {} });
+    if (path === "/controls/dashboard") return route.fulfill({ json: {
+      asOf: "2026-12-25",
+      controls: {
+        openExceptions: 4, critical: 1, high: 2, overdue: 1,
+        selfTestsFailing: 2, unreconciledAreas: 3,
+        pendingJournalApprovals: 1, paymentRunsAwaitingAuthorisation: 2,
+        supplierBankChangesPending: 1, emergencyAccessUnreviewed: 0,
+      },
+      periodClose: { period: "2026-12", endDate: "2026-12-31", tasks: 8, done: 5, blocked: 1 },
+    }});
+    return route.fulfill({ status: 403, json: {} });
+  });
+  await page.goto("/dashboard");
+  await expect(page.getByRole("heading", { name: "Control health" })).toBeVisible();
+  await expect(page.getByText("Open exceptions")).toBeVisible();
+  await expect(page.getByText("4", { exact: true })).toBeVisible();
+  await expect(page.getByText("Total Assets")).toHaveCount(1);
+  await expect(page.getByText("Unavailable")).toHaveCount(4);
+  await expect(page.getByText("Period 2026-12", { exact: false })).toBeVisible();
 });
