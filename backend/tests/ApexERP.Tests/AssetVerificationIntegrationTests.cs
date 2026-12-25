@@ -107,7 +107,6 @@ public sealed class AssetVerificationIntegrationTests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 reopenedService.RecordScanAsync(companyId, batchId, "TAG-ANOTHER", null));
         }
-        }
 
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
         var saved = await verify.AssetVerificationBatches.Include(x => x.Scans)
