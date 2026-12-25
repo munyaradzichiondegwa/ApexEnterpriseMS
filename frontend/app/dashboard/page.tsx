@@ -13,6 +13,12 @@ export default function DashboardPage() {
   return <AppShell><DashboardContent /></AppShell>;
 }
 
+function isPermissionDenied(result: PromiseSettledResult<unknown>): boolean {
+  if (result.status !== "rejected") return false;
+  const status = (result.reason as { response?: { status?: number } })?.response?.status;
+  return status === 401 || status === 403;
+}
+
 function DashboardContent() {
   const [balanceSheet, setBalanceSheet] = useState<any>(null);
   const [incomeStatement, setIncomeStatement] = useState<any>(null);
@@ -41,16 +47,30 @@ function DashboardContent() {
       if (!active) return;
       if (ex.status === "fulfilled") setExec(ex.value.data);
       else if (controls.status === "fulfilled") setControlsExec(controls.value.data);
-      else setExecError("The dashboard is not available to your role or could not be loaded.");
+      else {
+        const reasons = [
+          isPermissionDenied(ex) ? "Your role does not have reports.financial.read access." : null,
+          isPermissionDenied(controls) ? "Your role does not have controls.read access." : null,
+          ex.status === "rejected" && !isPermissionDenied(ex) ? "The financial dashboard endpoint failed to load." : null,
+          controls.status === "rejected" && !isPermissionDenied(controls) ? "The controls dashboard endpoint failed to load." : null,
+        ].filter(Boolean);
+        setExecError(reasons.length ? reasons.join(" ") : "The dashboard is not available to your role or could not be loaded.");
+      }
       setBalanceSheetAvailable(bs.status === "fulfilled");
       setIncomeStatementAvailable(is.status === "fulfilled");
       setLowStockAvailable(ls.status === "fulfilled");
       if (bs.status === "fulfilled") setBalanceSheet(bs.value.data);
       if (is.status === "fulfilled") setIncomeStatement(is.value.data);
       if (ls.status === "fulfilled") setLowStock(ls.value.data);
-      if (bs.status === "rejected" && is.status === "rejected") {
-        setLoadError("Could not reach the ApexERP API. Make sure the backend is running.");
+
+      const notices: string[] = [];
+      if (isPermissionDenied(bs) || isPermissionDenied(is)) {
+        notices.push("Some financial summary values are hidden because your role does not have reports.financial.read access.");
       }
+      if ([bs, is].some(result => result.status === "rejected" && !isPermissionDenied(result))) {
+        notices.push("One or more financial reports failed to load. Check API availability and try again.");
+      }
+      if (notices.length) setLoadError(notices.join(" "));
     });
     return () => { active = false; };
   }, []);
@@ -62,7 +82,7 @@ function DashboardContent() {
       <h1 className="text-2xl font-bold mb-1">Dashboard</h1>
       <p className="text-slate-500 mb-6">Real-time snapshot across all posted modules.</p>
 
-      {loadError && <div className="card mb-6 text-amber-700 bg-amber-50 border-amber-200">{loadError}</div>}
+      {loadError && <div role="status" className="card mb-6 text-amber-700 bg-amber-50 border-amber-200">{loadError}</div>}
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
         <div className="card">
