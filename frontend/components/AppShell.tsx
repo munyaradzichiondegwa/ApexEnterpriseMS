@@ -192,7 +192,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       <main className="flex-1 min-w-0 bg-slate-50">
         <div className="max-w-6xl mx-auto p-4 sm:p-6 md:p-8">
           {allowed ? (
-            <div key={`${user.companyId}:${user.userId}`}>{children}</div>
+            <div>{children}</div>
           ) : (
             <div className="card max-w-lg" role="alert">
               <h1 className="text-lg font-bold mb-1">You don&apos;t have access to this area</h1>
