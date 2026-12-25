@@ -6,7 +6,7 @@ import RelatedWorkflowLink from "@/components/RelatedWorkflowLink";
 import { api, extractErrorMessage } from "@/lib/api";
 
 type Category = { id: string; name: string; defaultMethod: string; defaultUsefulLifeMonths: number; assetAccountId: string; depreciationExpenseAccountId: string; accumulatedDepreciationAccountId: string; revaluationSurplusEquityAccountId?: string | null };
-type Asset = { id: string; assetNo: string; name: string; categoryId: string; acquisitionDate: string; acquisitionCost: number; depreciationMethod: string; usefulLifeMonths: number; residualValue: number; accumulatedDepreciation: number; currentNbv: number; status: string; disposalDate?: string | null; costCentreId?: string | null; parentAssetId?: string | null };
+type Asset = { id: string; assetNo: string; name: string; categoryId: string; acquisitionDate: string; acquisitionCost: number; depreciationMethod: string; usefulLifeMonths: number; residualValue: number; accumulatedDepreciation: number; currentNbv: number; status: string; disposalDate?: string | null; costCentreId?: string | null; parentAssetId?: string | null; assetTagValue?: string | null };
 type Account = { id: string; code: string; name: string; type: string; isActive: boolean };
 type CostCentre = { id: string; code: string; name: string };
 type Depreciation = { id: string; periodDate: string; amount: number; nbvAfter: number; journalEntryId?: string | null };
@@ -27,7 +27,7 @@ export default function FixedAssetsPage() {
   const [error,setError]=useState<string|null>(null);
   const [message,setMessage]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
-  const [assetForm,setAssetForm]=useState({assetNo:"",name:"",categoryId:"",acquisitionDate:today(),acquisitionCost:0,method:"StraightLine",usefulLifeMonths:60,residualValue:0,costCentreId:"",parentAssetId:"",acquisitionJournalLineId:""});
+  const [assetForm,setAssetForm]=useState({assetNo:"",name:"",categoryId:"",acquisitionDate:today(),acquisitionCost:0,method:"StraightLine",usefulLifeMonths:60,residualValue:0,costCentreId:"",parentAssetId:"",acquisitionJournalLineId:"",assetTagValue:""});
   const [categoryForm,setCategoryForm]=useState({name:"",defaultMethod:"StraightLine",defaultUsefulLifeMonths:60,assetAccountId:"",depreciationExpenseAccountId:"",accumulatedDepreciationAccountId:"",revaluationSurplusEquityAccountId:""});
   const [depreciationMonth,setDepreciationMonth]=useState(today().slice(0,7));
   const [disposal,setDisposal]=useState({assetId:"",date:today(),proceeds:0,bankAccountId:"",gainLossAccountId:""});
@@ -103,7 +103,7 @@ export default function FixedAssetsPage() {
   }
   async function createAsset(e:React.FormEvent){
     e.preventDefault();
-    await run(async()=>{await api.post("/fixed-assets/assets",{...assetForm,costCentreId:assetForm.costCentreId||null,parentAssetId:assetForm.parentAssetId||null,acquisitionJournalLineId:assetForm.acquisitionJournalLineId.trim()||null,acquisitionCost:Number(assetForm.acquisitionCost),usefulLifeMonths:Number(assetForm.usefulLifeMonths),residualValue:Number(assetForm.residualValue)});setAssetForm(v=>({...v,assetNo:"",name:"",acquisitionDate:today(),acquisitionCost:0,residualValue:0}));},"Asset registered.");
+    await run(async()=>{await api.post("/fixed-assets/assets",{...assetForm,costCentreId:assetForm.costCentreId||null,parentAssetId:assetForm.parentAssetId||null,acquisitionJournalLineId:assetForm.acquisitionJournalLineId.trim()||null,assetTagValue:assetForm.assetTagValue.trim()||null,acquisitionCost:Number(assetForm.acquisitionCost),usefulLifeMonths:Number(assetForm.usefulLifeMonths),residualValue:Number(assetForm.residualValue)});setAssetForm(v=>({...v,assetNo:"",name:"",acquisitionDate:today(),acquisitionCost:0,residualValue:0}));},"Asset registered.");
   }
   async function runDepreciation(e:React.FormEvent){
     e.preventDefault();
@@ -158,11 +158,12 @@ export default function FixedAssetsPage() {
 
     {tab==="assets"&&<div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Asset register</h2><table className="table-base"><thead><tr><th>Asset</th><th>Category</th><th>Acquisition cost</th><th>Accumulated depreciation</th><th>NBV</th><th>Status</th><th>Schedule</th></tr></thead><tbody>
-        {assets.map(a=><tr key={a.id}><td><div className="font-mono text-xs">{a.assetNo}</div><div className="font-medium">{a.name}</div>{a.parentAssetId&&<div className="text-xs text-slate-500">Component of {assets.find(parent=>parent.id===a.parentAssetId)?.assetNo||a.parentAssetId.slice(0,8)}</div>}</td><td>{categories.find(c=>c.id===a.categoryId)?.name||"—"}</td><td className="text-right">{fmt(a.acquisitionCost)}</td><td className="text-right">{fmt(a.accumulatedDepreciation)}</td><td className="text-right">{fmt(a.currentNbv)}</td><td>{a.status}</td><td><button className="btn-secondary text-xs" onClick={()=>{setSelectedAssetId(a.id);setTab("depreciation");}}>View</button></td></tr>)}
+        {assets.map(a=><tr key={a.id}><td><div className="font-mono text-xs">{a.assetNo}</div><div className="font-medium">{a.name}</div>{a.parentAssetId&&<div className="text-xs text-slate-500">Component of {assets.find(parent=>parent.id===a.parentAssetId)?.assetNo||a.parentAssetId.slice(0,8)}</div>}{a.assetTagValue&&<div className="text-xs text-slate-500">Tag: {a.assetTagValue}</div>}</td><td>{categories.find(c=>c.id===a.categoryId)?.name||"—"}</td><td className="text-right">{fmt(a.acquisitionCost)}</td><td className="text-right">{fmt(a.accumulatedDepreciation)}</td><td className="text-right">{fmt(a.currentNbv)}</td><td>{a.status}</td><td><button className="btn-secondary text-xs" onClick={()=>{setSelectedAssetId(a.id);setTab("depreciation");}}>View</button></td></tr>)}
       </tbody></table></section>
       <form onSubmit={createAsset} className="card space-y-3 h-fit"><h2 className="font-semibold">Register asset</h2>
         <div><label className="label">Asset number</label><input className="input" required value={assetForm.assetNo} onChange={e=>setAssetForm({...assetForm,assetNo:e.target.value})}/></div>
         <div><label className="label">Asset name</label><input className="input" required value={assetForm.name} onChange={e=>setAssetForm({...assetForm,name:e.target.value})}/></div>
+        <div><label className="label">Asset tag / barcode / RFID (optional)</label><input className="input" maxLength={200} value={assetForm.assetTagValue} onChange={e=>setAssetForm({...assetForm,assetTagValue:e.target.value})} placeholder="Unique physical identification value"/></div>
         <div><label className="label">Category</label><select className="input" required value={assetForm.categoryId} onChange={e=>setAssetForm({...assetForm,categoryId:e.target.value})}><option value="">Select category</option>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
         <div><label className="label">Posted acquisition journal line ID</label><input className="input" value={assetForm.acquisitionJournalLineId} onChange={e=>setAssetForm({...assetForm,acquisitionJournalLineId:e.target.value})} placeholder="Journal line UUID"/><p className="text-xs text-slate-500 mt-1">Link the posted asset-cost debit in functional currency. Leave blank only for legacy or separately controlled component registration.</p></div>
         <div><label className="label">Acquisition date</label><input className="input" type="date" required value={assetForm.acquisitionDate} onChange={e=>setAssetForm({...assetForm,acquisitionDate:e.target.value})}/></div>
