@@ -1,3 +1,12 @@
+# 25 December 2026 — Dashboard permission-aware navigation correction
+
+- Executive dashboard destination links now follow the same module permissions as the sidebar: AR and AP ageing links require their respective read permissions; Cash & Bank, General Ledger, audit/reconciliation/governance, period close and integrations destinations are shown only when the user has the owning module permission.
+- Controls-only dashboard keeps its permitted controls workspaces and period-close access, while financial-report-only and controls-only roles no longer see links to modules they cannot open. Financial summary data remains gated separately by `reports.financial.read`; these UI checks do not replace API authorization.
+- Added Playwright assertions for financial-only and controls-only roles, including hidden inaccessible destinations and visible controls destinations.
+- **Verification:** the preceding exact head `0f2ccbc5633b88b68022cad653117c311149dcea` passed all three CI jobs (backend/PostgreSQL, migrations, frontend). The dashboard-navigation correction is newer; exact-head CI is required before acceptance. PR #146 remains draft/unmerged; no production deployment or migration is claimed.
+
+---
+
 # 25 December 2026 — AP supplier/procurement identity crosswalk engineering
 
 - Added an explicit AP Supplier → procurement Vendor identity link. No matching by name, code, tax number or coincident GUID is performed. The link records the acting user, UTC timestamp, reason and external evidence reference.
