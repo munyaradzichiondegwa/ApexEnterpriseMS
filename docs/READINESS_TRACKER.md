@@ -2278,3 +2278,12 @@ Acceptance tests added for wrong delivery-issue linkage, cumulative return quant
 - Exact-head backend run `51707033840` completed with 1,123 passed and 7 failed. All 7 failures had the same fixture cause: `CustomerReturnSourceIntegrityIntegrationTests.SeedAsync` inserted a `DeliveryNote` already marked Posted without the signed-recipient and proof-of-delivery fields required by database constraint `CK_DeliveryNotes_PostedEvidence`. The failures occurred during seed at line 114, before the return assertions ran; they are not evidence that the seven return controls themselves failed.
 - Corrected the fixture as a three-stage lifecycle: persist the delivery header as Draft; insert its source lines together with exact inventory issue movements and each line's `InventoryMovementId`; then transition it to Posted with `SignedBy`, `SignedAt`, `EvidenceReference`, `PostedBy`, and `PostedAt`. The posting trigger requires the exact issue movement to exist before the transition, while a separate trigger prevents line inserts/updates after posting. The evidence-only first correction and the second lines-before-posting correction were both insufficient; CI identified the additional issue-link requirement. This is the current fixture correction, pending another exact-head backend run.
 - Verification of these two latest changes is pending exact-head CI run `51708430390`. The prior attempt was cancelled when the corrected commit was pushed. No merge or release is claimed.
+
+
+### AP supplier bank-coordinate response minimisation — 25 December 2026
+
+- The general AP supplier register endpoint previously serialized raw supplier bank name, account number and branch for every caller who could read the supplier list. The AP frontend does not consume those values.
+- The supplier-list response now omits all three bank-coordinate fields. Supplier creation now returns an explicit safe projection rather than serializing the persisted Supplier entity.
+- Bank coordinates remain persisted for payment execution and controlled bank-change workflows; this change limits read exposure and does not discard the captured data.
+- Added PostgreSQL-backed controller acceptance coverage proving both list and create responses omit bank names, account numbers and branches while the submitted values remain persisted server-side.
+- Exact-head CI, PostgreSQL execution, frontend build and browser acceptance remain pending. This is an implementation correction, not a verified release claim.
