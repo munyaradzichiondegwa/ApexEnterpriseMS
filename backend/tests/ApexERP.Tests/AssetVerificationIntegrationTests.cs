@@ -83,12 +83,12 @@ public sealed class AssetVerificationIntegrationTests
 
             var unknown = await service.RecordScanAsync(companyId, batch.Id, "TAG-UNREGISTERED", null);
             Assert.Null(unknown.FixedAssetId);
-            Assert.Equal(AssetVerificationResult.Found, unknown.Result);
+            Assert.Equal(AssetVerificationResult.Unregistered, unknown.Result);
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                service.RecordScanAsync(companyId, batch.Id, "TAG-FOUND", null));
+                service.RecordScanAsync(companyId, batch.Id, "tag-found", null));
 
-            var completed = await service.CompleteBatchAsync(companyId, batch.Id);
+            var completed = await service.CompleteBatchAsync(companyId, batch.Id, completedBy: actorId);
             Assert.True(completed.IsComplete);
             Assert.Equal(3, completed.Scans.Count);
             Assert.Contains(completed.Scans, x => x.FixedAssetId == missingAssetId &&
