@@ -360,7 +360,7 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
                     SourceInventoryMovementId: seed.FirstIssueMovementId),
                 new CustomerReturnLineInput(seed.FirstDeliveryLineId, 3m, seed.FirstInvoiceLineId)
             }, seed.ActorId));
-        Assert.Contains("exact source inventory issue", error.Message);
+        Assert.Contains("Cumulative returns across all delivery notes", error.Message);
         Assert.False(await context.CustomerReturns.AnyAsync(x => x.CompanyId == seed.CompanyId));
     }
 
