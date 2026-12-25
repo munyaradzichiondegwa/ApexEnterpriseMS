@@ -383,6 +383,23 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException("Final inspection quantity must reconcile to the last routing operation's recorded output and the released production quantity.");
                     if (operations.Any(x => x.OperatorId == inspectorId || x.CompletedBy == inspectorId))
                         throw new InvalidOperationException("A routing operator or operation completer cannot independently perform final inspection.");
+                    // A final inspection is the terminal disposition of the batch. Do not
+                    // freeze it while an earlier operation still has unresolved rework.
+                    // Rejections from an earlier stage must remain visible in the final
+                    // disposition; a later inspection cannot silently turn them into good output.
+                    var inProcess = await _db.ManufacturingInspections.Where(x =>
+                        x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
+                        x.InspectionType == "InProcess").ToListAsync(token);
+                    var rework = await _db.ManufacturingReworkRecords.Where(x =>
+                        x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
+                        x.Status != "Rejected").ToListAsync(token);
+                    if (rework.Any(x => x.Status != "Posted") ||
+                        inProcess.Any(x => Math.Abs(rework.Where(r => r.OperationId == x.OperationId)
+                            .Sum(r => r.Quantity) - x.ReworkQuantity) > 0.000001m))
+                        throw new InvalidOperationException("All in-process rework must be reconciled and posted before final inspection.");
+                    if (inProcess.Any(x => x.RejectedQuantity > rejectedQuantity + 0.000001m))
+                        throw new InvalidOperationException("Final inspection cannot accept units already rejected by an in-process inspection.");
+
                 }
                 var inspection = new ManufacturingInspection
                 {
