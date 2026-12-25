@@ -169,9 +169,10 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
         var seed = await SeedAsync(db);
 
         await using var context = db.NewContext(seed.CompanyId, seed.ActorId, seed.TenantId);
-        context.CustomerReturns.Add(NewReturn(seed, "CR-SOURCE-MISMATCH"));
+        var header = NewReturn(seed, "CR-SOURCE-MISMATCH");
+        context.CustomerReturns.Add(header);
         await context.SaveChangesAsync();
-        context.CustomerReturnLines.Add(NewLine(seed, seed.FirstDeliveryLineId, seed.SecondIssueMovementId, 1m));
+        context.CustomerReturnLines.Add(NewLine(seed, seed.FirstDeliveryLineId, seed.SecondIssueMovementId, 1m, header.Id));
 
         var error = await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
         var pg = Assert.IsType<PostgresException>(error.InnerException);
