@@ -2,7 +2,7 @@
   "generatedFrom": "pr146-customer-return-lifecycle-2026-12-24",
   "branch": "engineering/crm-sales-lifecycle-20261224",
   "sourceFileCount": 107,
-  "migrationIdCount": 107,
+  "migrationIdCount": 108,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1100,6 +1100,27 @@
         "ExternalCashbookImportedTransactions"
       ],
       "historyStatus": "unrecorded",
+      "timestampGroup": "20261128330000"
+    },
+    {
+      "migrationId": "20261128330000_AddZimbabweDswtFilingWorkflow",
+      "className": "AddZimbabweDswtFilingWorkflow",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128320000_AddZimbabweTaxpayerTin.cs",
+      "sourceSha": "e14c940f2607b6bba91ef9619ff8e44f6b3793e8",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 3
+      },
+      "referencedIdentifiers": [
+        "ZimbabweDswtFilings",
+        "CK_ZimbabweDswtFilings_Period",
+        "CK_ZimbabweDswtFilings_Amounts",
+        "CK_ZimbabweDswtFilings_Hash",
+        "IX_ZimbabweDswtFilings_CompanyId_TaxYear_TaxPeriod_ReturnVersion",
+        "IX_ZimbabweDswtFilings_CompanyId_IdempotencyKey",
+        "IX_ZimbabweDswtFilings_CompanyId_SubmissionReference"
+      ],
+      "historyStatus": "recorded",
       "timestampGroup": "20261128330000"
     },
     {
