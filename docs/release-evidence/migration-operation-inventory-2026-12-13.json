@@ -2563,10 +2563,10 @@
       "migrationId": "20261225060000_AddAuditedSupplierVendorCrosswalk",
       "className": "AddAuditedSupplierVendorCrosswalk",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261225060000_AddAuditedSupplierVendorCrosswalk.cs",
-      "sourceSha": "93e40275036b8c824681ebe315c56de10c06d968",
+      "sourceSha": "47c114d26de014f3cf9bad203decf065151a29fe",
       "operations": {
         "AddColumn": 5,
-        "CreateIndex": 1,
+        "CreateIndex": 2,
         "AddForeignKey": 1,
         "Sql": 1
       },
