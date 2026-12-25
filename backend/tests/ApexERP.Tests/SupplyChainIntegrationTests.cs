@@ -670,7 +670,11 @@ public sealed class SupplyChainIntegrationTests
         seed.Suppliers.Add(new Supplier
         {
             Id = vendorId, CompanyId = companyId,
-            Code = "S-GRN", Name = "GRN Supplier", Currency = "USD", IsActive = true
+            Code = "S-GRN", Name = "GRN Supplier", Currency = "USD", IsActive = true,
+            ProcurementVendorId = vendorId, ProcurementVendorLinkedAtUtc = new DateTime(2026, 11, 26, 0, 0, 0, DateTimeKind.Utc),
+            ProcurementVendorLinkedBy = Guid.NewGuid(),
+            ProcurementVendorLinkReason = "Seeded fixture confirms both records are the same legal counterparty.",
+            ProcurementVendorLinkEvidenceReference = "TEST-KYC-GRN-001"
         });
         seed.GlAccounts.AddRange(
             new GlAccount
