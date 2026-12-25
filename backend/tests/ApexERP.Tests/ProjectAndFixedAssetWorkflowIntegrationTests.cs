@@ -1035,6 +1035,18 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 lifecycle.ControlAccounts.Where(x => !x.Reconciled).Select(x =>
                     $"{x.AccountRole} ({x.AccountCode}) difference {x.Difference:N2}: {x.Exception}"))));
         Assert.Contains(lifecycle.Rows, x => x.AssetId == assetId && x.DisposalEvidenceComplete);
+
+        // The register's proceeds field must reconcile to the posted journal, not merely
+        // point at a posted journal with the right reference.
+        disposedAsset.DisposalProceeds = 51m;
+        await disposalCheck.SaveChangesAsync();
+        var alteredProceeds = await lifecycleService.GetLifecycleReconciliationAsync(companyId);
+        var alteredDisposalRow = alteredProceeds.Rows.Single(x => x.AssetId == assetId);
+        Assert.False(alteredDisposalRow.DisposalEvidenceComplete);
+        Assert.Contains(alteredDisposalRow.Exceptions, x => x.Contains("journal lines do not reconcile"));
+        disposedAsset.DisposalProceeds = 50m;
+        await disposalCheck.SaveChangesAsync();
+
         var disposal = await disposalCheck.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.Reference == "FA-REVAL-01" && x.Id != journal.Id);
         Assert.Equal(50m, disposal.Lines.Where(x => x.GlAccountId == assetAccountId).Sum(x => x.Credit));
