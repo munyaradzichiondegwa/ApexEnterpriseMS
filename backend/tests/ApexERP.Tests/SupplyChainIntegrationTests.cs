@@ -371,7 +371,7 @@ public sealed class SupplyChainIntegrationTests
         Assert.Equal(JournalStatus.Posted, varianceJournal.Status);
         Assert.Equal(3m, varianceJournal.Lines.Sum(x => x.Debit));
         Assert.Equal(3m, varianceJournal.Lines.Sum(x => x.Credit));
-        Assert.Contains(varianceJournal.Lines, x => x.Narrative.Contains("Unfavourable AVCO supplier-return"));
+        Assert.Contains(varianceJournal.Lines, x => x.Narrative?.Contains("Unfavourable AVCO supplier-return") == true);
     }
 
     [PostgresFact]
