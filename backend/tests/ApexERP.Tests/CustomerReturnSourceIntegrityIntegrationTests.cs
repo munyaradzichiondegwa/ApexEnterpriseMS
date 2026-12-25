@@ -152,9 +152,9 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
         Status = "Draft", PreparedBy = seed.ActorId, CreatedBy = seed.ActorId
     };
 
-    private static CustomerReturnLine NewLine(Seed seed, Guid deliveryLineId, Guid sourceMovementId, decimal quantity) => new()
+    private static CustomerReturnLine NewLine(Seed seed, Guid deliveryLineId, Guid sourceMovementId, decimal quantity, Guid? returnId = null, Guid? invoiceLineId = null) => new()
     {
-        CompanyId = seed.CompanyId, DeliveryNoteLineId = deliveryLineId,
+        CompanyId = seed.CompanyId, CustomerReturnId = returnId ?? Guid.Empty, ArInvoiceLineId = invoiceLineId, DeliveryNoteLineId = deliveryLineId,
         InventoryItemId = seed.ItemId, SourceInventoryMovementId = sourceMovementId,
         WarehouseId = seed.WarehouseId, QuantityReturned = quantity,
         QuantityAccepted = 0m, QuantityRejected = 0m,
@@ -274,11 +274,7 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
         var header = NewReturn(seed, "CR-INVOICE-LINE-MISMATCH");
         context.CustomerReturns.Add(header);
         await context.SaveChangesAsync();
-        context.CustomerReturnLines.Add(NewLine(seed, seed.FirstDeliveryLineId, seed.FirstIssueMovementId, 1m)
-        {
-            CustomerReturnId = header.Id,
-            ArInvoiceLineId = seed.SecondInvoiceLineId
-        });
+        context.CustomerReturnLines.Add(NewLine(seed, seed.FirstDeliveryLineId, seed.FirstIssueMovementId, 1m, header.Id, seed.SecondInvoiceLineId));
 
         var error = await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
         var pg = Assert.IsType<PostgresException>(error.InnerException);
@@ -316,10 +312,7 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
             await first.SaveChangesAsync();
             var headerId = await first.CustomerReturns.Where(x => x.ReturnNumber == "CR-SOURCE-FIRST")
                 .Select(x => x.Id).SingleAsync();
-            first.CustomerReturnLines.Add(NewLine(seed, seed.FirstDeliveryLineId, seed.FirstIssueMovementId, 4m)
-            {
-                CustomerReturnId = headerId
-            });
+            first.CustomerReturnLines.Add(NewLine(seed, seed.FirstDeliveryLineId, seed.FirstIssueMovementId, 4m, headerId));
             await first.SaveChangesAsync();
         }
 
@@ -329,10 +322,7 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
             await second.SaveChangesAsync();
             var headerId = await second.CustomerReturns.Where(x => x.ReturnNumber == "CR-SOURCE-SECOND")
                 .Select(x => x.Id).SingleAsync();
-            second.CustomerReturnLines.Add(NewLine(seed, seed.FirstDeliveryLineId, seed.FirstIssueMovementId, 2m)
-            {
-                CustomerReturnId = headerId
-            });
+            second.CustomerReturnLines.Add(NewLine(seed, seed.FirstDeliveryLineId, seed.FirstIssueMovementId, 2m, headerId));
             var error = await Assert.ThrowsAsync<DbUpdateException>(() => second.SaveChangesAsync());
             var pg = Assert.IsType<PostgresException>(error.InnerException);
             Assert.Equal(PostgresErrorCodes.RaiseException, pg.SqlState);
@@ -360,7 +350,7 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
                     SourceInventoryMovementId: seed.FirstIssueMovementId),
                 new CustomerReturnLineInput(seed.FirstDeliveryLineId, 3m, seed.FirstInvoiceLineId)
             }, seed.ActorId));
-        Assert.Contains("Cumulative returns across all delivery notes", error.Message);
+        Assert.Contains("Cumulative returns cannot exceed the quantity on the exact source inventory issue movement", error.Message);
         Assert.False(await context.CustomerReturns.AnyAsync(x => x.CompanyId == seed.CompanyId));
     }
 
