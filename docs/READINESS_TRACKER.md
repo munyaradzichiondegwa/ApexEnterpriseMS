@@ -2222,3 +2222,10 @@ Acceptance tests added for wrong delivery-issue linkage, cumulative return quant
 - Added a second Playwright regression proving a mounted Inventory workspace replaces its item register after a legal-entity switch; this checks that the fix is shared by module screens rather than dashboard-only.
 
 - AP supplier credit creation and posting now independently revalidate the exact SupplierReturnLine → GoodsReceiptLine → PurchaseOrderLine → AP invoice line chain, including item identity, original receipt unit cost, purchase-order identity and supplier identity. Added PostgreSQL tampering regressions at both draft creation and journal posting boundaries; exact-head execution remains pending.
+
+### Shared workspace navigation permission correction — 25 December 2026
+
+- Corrected frontend route visibility for the shared Period Close workspace: it is visible to users with either GL read access (period list) or Controls read access (checklist), rather than requiring only a generic `controls.*` grant.
+- Corrected Audit workspace visibility to follow its Controls read endpoints. Corrected Exceptions workspace visibility to accept either its own Exceptions permissions or Controls permissions used by the shared control-exception workflow.
+- Added unit regressions for GL-only Period Close access, Controls-backed Audit access, and both Exceptions permission paths, including negative cases.
+- These changes address a concrete UI-side cause of modules disappearing from navigation despite a user having the permissions needed by the underlying API. They do not broaden API authorization. Frontend unit/build/browser execution remains pending exact-head CI.
