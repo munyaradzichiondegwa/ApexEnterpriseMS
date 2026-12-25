@@ -32,8 +32,7 @@ test("project resource completion submits measured actuals, not planned values",
     return route.fulfill({ json: [] });
   });
   await page.goto("/projects");
-  await page.getByRole("button", { name: "Delivery", exact: true }).click();
-  await page.getByRole("button", { name: /delivery/i }).filter({ hasText: /delivery/i }).last().click();
+  await page.getByRole("button", { name: "Resources, billing & closeout" }).click();
   await expect(page.getByText("Engineer hours")).toBeVisible();
   const card = page.locator(".rounded.border.p-2").filter({ hasText: "Engineer hours" });
   await card.locator('input[type="number"]').nth(0).fill("8");
