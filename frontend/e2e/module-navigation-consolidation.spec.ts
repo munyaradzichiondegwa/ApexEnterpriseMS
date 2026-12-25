@@ -53,7 +53,11 @@ test("top-level navigation presents capabilities under their owning ERP modules"
   for (const name of [
     "General Ledger", "Accounts Receivable", "Accounts Payable",
     "Cash & Bank", "Inventory", "Fixed Assets", "Supply Chain",
-    "CRM & Sales", "Projects", "Manufacturing",
+    "CRM & Sales", "Projects", "Manufacturing", "Dashboard", "Payroll & HR",
+    "ZW Tax Compliance", "Reporting & BI", "Group & Consolidation", "Public Sector",
+    "Grants & NGO", "Exceptions", "Period Close", "Audit Workspace",
+    "Governance & Approvals", "Integrations & Jobs", "Account Security",
+    "Admin & Settings", "Organisation & Licensing",
   ]) {
     await expect(page.getByRole("navigation").getByRole("link", { name, exact: true })).toBeVisible();
   }
@@ -64,4 +68,13 @@ test("top-level navigation presents capabilities under their owning ERP modules"
   ]) {
     await expect(page.getByRole("navigation").getByRole("link", { name, exact: true })).toHaveCount(0);
   }
+  // The mobile drawer must expose the same owning modules, not the removed duplicates.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Open navigation menu" }).click();
+  const drawer = page.getByRole("navigation");
+  await expect(drawer.getByRole("link", { name: "Accounts Payable", exact: true })).toBeVisible();
+  await expect(drawer.getByRole("link", { name: "Accounts Receivable", exact: true })).toBeVisible();
+  await expect(drawer.getByRole("link", { name: "Payables Controls", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Close navigation menu" }).click();
+  await expect(page.getByRole("navigation")).toHaveCount(0);
 });
