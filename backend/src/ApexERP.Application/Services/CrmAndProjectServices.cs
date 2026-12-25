@@ -1054,24 +1054,25 @@ namespace ApexERP.Application.Services
             var billingInvoiceIds = milestoneBillings.Select(x => x.InvoiceId).Distinct().ToArray();
             var billingInvoices = await _db.ArInvoices.Where(x => x.CompanyId == companyId &&
                 billingInvoiceIds.Contains(x.Id)).Select(x => new
-                { x.Id, x.Subtotal, x.JournalEntryId, x.Status }).ToListAsync(ct);
+                { x.Id, x.InvoiceNo, x.Subtotal, x.JournalEntryId, x.Status }).ToListAsync(ct);
             var billingJournalIds = billingInvoices.Where(x => x.JournalEntryId.HasValue)
                 .Select(x => x.JournalEntryId!.Value).ToArray();
             var validBillingJournals = (await _db.JournalEntries.Where(x =>
                 x.CompanyId == companyId && billingJournalIds.Contains(x.Id) &&
-                x.Status == JournalStatus.Posted && x.ReversalOfId == null &&
+                x.Status == JournalStatus.Posted && x.Source == JournalSource.AR && x.ReversalOfId == null &&
                 !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
                     reversal.ReversalOfId == x.Id && reversal.Status == JournalStatus.Posted))
-                .Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+                .Select(x => new { x.Id, x.Reference }).ToListAsync(ct)).ToDictionary(x => x.Id);
             var invalidBillings = milestoneBillings.Where(b =>
             {
                 var invoice = billingInvoices.FirstOrDefault(i => i.Id == b.InvoiceId);
                 return invoice == null || invoice.Status is InvoiceStatus.Draft or InvoiceStatus.Cancelled ||
-                    !invoice.JournalEntryId.HasValue || !validBillingJournals.Contains(invoice.JournalEntryId.Value) ||
+                    !invoice.JournalEntryId.HasValue || !validBillingJournals.TryGetValue(invoice.JournalEntryId.Value, out var journal) ||
+                    journal.Reference != invoice.InvoiceNo ||
                     Math.Abs(invoice.Subtotal - b.Amount) > 0.01m;
             }).Select(x => x.Id).ToList();
             var billedMilestones = await _db.ProjectMilestones.Where(x =>
-                x.CompanyId == companyId && x.ProjectId == projectId && x.BilledAmount > 0m)
+                x.CompanyId == companyId && x.ProjectId == projectId)
                 .Select(x => new { x.Id, x.BilledAmount }).ToListAsync(ct);
             var inconsistentMilestones = billedMilestones.Where(x =>
                 Math.Abs(milestoneBillings.Where(b => b.ProjectMilestoneId == x.Id).Sum(b => b.Amount) -
@@ -1108,7 +1109,7 @@ namespace ApexERP.Application.Services
                 return c.Amount <= 0m || c.Amount > note.Amount + 0.01m;
             }).Select(x => x.Id).ToList();
             var inconsistentCreditTotals = await _db.ProjectMilestones.Where(x =>
-                x.CompanyId == companyId && x.ProjectId == projectId && x.CreditedAmount > 0m)
+                x.CompanyId == companyId && x.ProjectId == projectId)
                 .Select(x => new { x.Id, x.CreditedAmount }).ToListAsync(ct);
             var invalidCreditTotals = inconsistentCreditTotals.Where(x =>
                 Math.Abs(milestoneCredits.Where(c => c.ProjectMilestoneId == x.Id).Sum(c => c.Amount) -
