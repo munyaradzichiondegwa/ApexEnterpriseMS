@@ -268,7 +268,17 @@ public sealed class CustomerReturnService
                     where line.CompanyId == companyId && line.SourceInventoryMovementId == sourceMovement.Id &&
                         header.CompanyId == companyId && header.Status != "Cancelled"
                     select (decimal?)line.QuantityReturned).SumAsync(token) ?? 0m;
-                if (alreadyReturnedFromSource + input.QuantityReturned > sourceMovement.Quantity)
+                // The projection above stores the positive magnitude of the negative sale issue.
+                // Include all lines in this request that resolve to the same source, including
+                // a trace-only selection and an explicit movement selection.
+                var requestedFromSource = lines.Where(x =>
+                    x.DeliveryNoteLineId == deliveryLine.Id &&
+                    (x.SourceInventoryMovementId == sourceMovement.Id ||
+                     (!x.SourceInventoryMovementId.HasValue &&
+                      (x.InventoryLotBalanceId == input.InventoryLotBalanceId ||
+                       (!x.InventoryLotBalanceId.HasValue && issued.Count == 1)))))
+                    .Sum(x => x.QuantityReturned);
+                if (alreadyReturnedFromSource + requestedFromSource > sourceMovement.Quantity)
                     throw new InvalidOperationException("Cumulative returns cannot exceed the quantity on the exact source inventory issue movement.");
                 var sourceWarehouseId = sourceMovement.WarehouseId;
                 var selectedQuantity = sourceMovement.Quantity;
