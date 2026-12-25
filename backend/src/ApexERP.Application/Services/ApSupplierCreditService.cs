@@ -332,13 +332,13 @@ namespace ApexERP.Application.Services
                         x.Id == creditLine.SupplierReturnLineId && x.ApInvoiceLineId == creditLine.ApInvoiceLineId);
                     var receiptLine = returnLine == null ? null : sourceReceipt.Lines.SingleOrDefault(x =>
                         x.Id == returnLine.GoodsReceiptLineId);
-                    var poLine = receiptLine == null ? null : sourcePoLineById.GetValueOrDefault(receiptLine.PurchaseOrderLineId);
-                    if (returnLine == null || receiptLine == null || poLine == null ||
+                    var sourcePoLine = receiptLine == null ? null : sourcePoLineById.GetValueOrDefault(receiptLine.PurchaseOrderLineId);
+                    if (returnLine == null || receiptLine == null || sourcePoLine == null ||
                         returnLine.InventoryItemId != receiptLine.InventoryItemId ||
                         returnLine.InventoryItemId != sourceLine.InventoryItemId ||
                         returnLine.UnitCost != receiptLine.UnitCost ||
                         sourceLine.PurchaseOrderLineId != receiptLine.PurchaseOrderLineId ||
-                        poLine.InventoryItemId != returnLine.InventoryItemId)
+                        sourcePoLine.InventoryItemId != returnLine.InventoryItemId)
                         throw new InvalidOperationException("A supplier credit line no longer matches its exact return, goods-receipt, purchase-order and AP invoice item/line source chain.");
                     if (sourceLine.GlAccountId != creditLine.ExpenseOrAssetAccountId ||
                         sourceLine.CostCentreId != creditLine.CostCentreId ||
