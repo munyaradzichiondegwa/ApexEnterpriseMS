@@ -69,6 +69,13 @@ public sealed class SupplyChainIntegrationTests
             await Assert.ThrowsAsync<DbUpdateException>(() => immutable.SaveChangesAsync());
         }
 
+        await using (var incomplete = db.NewContext(companyA))
+        {
+            var supplier = await incomplete.Suppliers.SingleAsync(x => x.Id == supplierA2);
+            supplier.ProcurementVendorId = vendorC;
+            await Assert.ThrowsAsync<DbUpdateException>(() => incomplete.SaveChangesAsync());
+        }
+
         await using (var duplicate = db.NewContext(companyA))
         {
             var supplier = await duplicate.Suppliers.SingleAsync(x => x.Id == supplierA2);
