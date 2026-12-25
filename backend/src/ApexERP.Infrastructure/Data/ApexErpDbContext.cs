@@ -798,7 +798,7 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<Customer>().HasIndex(c => new { c.CompanyId, c.Code }).IsUnique();
             modelBuilder.Entity<Supplier>().HasIndex(s => new { s.CompanyId, s.Code }).IsUnique();
             modelBuilder.Entity<Supplier>().HasIndex(s => new { s.CompanyId, s.ProcurementVendorId })
-                .IsUnique().HasFilter("\\\"ProcurementVendorId\\\" IS NOT NULL");
+                .IsUnique().HasFilter("\"ProcurementVendorId\" IS NOT NULL");
             modelBuilder.Entity<Supplier>()
                 .HasOne<Vendor>()
                 .WithMany()
