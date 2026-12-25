@@ -146,4 +146,55 @@ public sealed class AssetVerificationIntegrationTests
             new AssetVerificationService(ctx).RecordScanAsync(companyA, batchB, "FOREIGN-TAG", null));
         Assert.Empty(await ctx.AssetVerificationScans.ToListAsync());
     }
+    [PostgresFact]
+    public async Task Concurrent_duplicate_asset_tag_scans_are_serialized_and_audited_once()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        Guid batchId;
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Asset verification concurrency",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var setup = db.NewContext(companyId))
+        {
+            var batch = await new AssetVerificationService(setup)
+                .StartBatchAsync(companyId, "Plant C", actorId);
+            batchId = batch.Id;
+        }
+
+        async Task<bool> TryRecordAsync()
+        {
+            await using var context = db.NewContext(companyId);
+            try
+            {
+                await new AssetVerificationService(context).RecordScanAsync(
+                    companyId, batchId, "UNKNOWN-CONCURRENT", null, scannedBy: actorId);
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        var outcomes = await Task.WhenAll(TryRecordAsync(), TryRecordAsync());
+        Assert.Single(outcomes.Where(x => x));
+
+        await using var verify = db.NewContext(companyId);
+        var scan = await verify.AssetVerificationScans.SingleAsync(x => x.AssetVerificationBatchId == batchId);
+        Assert.Equal(AssetVerificationResult.Unregistered, scan.Result);
+        Assert.Equal(1, await verify.AuditLogs.CountAsync(x => x.CompanyId == companyId &&
+            x.EntityType == nameof(AssetVerificationScan) && x.EntityId == scan.Id &&
+            x.Action == "AssetVerificationScan.Recorded"));
+    }
+
 }
