@@ -742,7 +742,7 @@ namespace ApexERP.Application.Services
                 join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
                 where acquisitionLineIds.Contains(line.Id) && journal.CompanyId == companyId
                 select new { line.Id, line.GlAccountId, line.BaseDebit, line.BaseCredit,
-                    journal.Status, journal.ReversalOfId, journal.EntryDate, JournalId = journal.Id })
+                    journal.Status, journal.ReversalOfId, journal.EntryDate, journal.Source, journal.Reference, JournalId = journal.Id })
                 .ToDictionaryAsync(x => x.Id, ct);
             var acquisitionJournalIds = acquisitionSources.Values.Select(x => x.JournalId).ToArray();
             var reversedAcquisitions = await _db.JournalEntries.Where(x => x.CompanyId == companyId &&
@@ -772,7 +772,8 @@ namespace ApexERP.Application.Services
                         category == null || source.GlAccountId != category.AssetAccountId ||
                         source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
                         source.BaseCredit != 0m || source.BaseDebit <= 0m ||
-                        source.EntryDate.Date > asset.AcquisitionDate.Date ||
+                        (source.EntryDate.Date > asset.AcquisitionDate.Date &&
+                            !(source.Source == JournalSource.Assets && source.Reference == asset.AssetNo)) ||
                         reversedAcquisitions.Contains(source.JournalId))
                     {
                         journalEvidenceComplete = false;
