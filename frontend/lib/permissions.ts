@@ -70,12 +70,9 @@ export function canView(pathname: string, granted: readonly string[] | null | un
   // only the page's similarly named module hid legitimate workflows from users
   // whose role held the actual owning-module permission.
   if (first === "/period-close")
-    return hasAnyInModule(granted, "controls") || hasAnyInModule(granted, "gl") ||
-      hasPermission(granted, "accounting.period.close") ||
-      hasPermission(granted, "accounting.period.reopen");
+    return hasAnyInModule(granted, "controls") || hasAnyInModule(granted, "gl");
   if (first === "/audit")
-    return hasAnyInModule(granted, "controls") || hasPermission(granted, "admin.audit.read") ||
-      hasPermission(granted, "admin.*");
+    return hasAnyInModule(granted, "controls");
   if (first === "/exceptions")
     return hasAnyInModule(granted, "exceptions") || hasAnyInModule(granted, "controls");
   if (!(first in PATH_MODULES)) return true;
