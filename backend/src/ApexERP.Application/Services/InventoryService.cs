@@ -1072,7 +1072,7 @@ namespace ApexERP.Application.Services
                     InventoryMovement movement;
                     var selectedLot = line.InventoryLotBalanceId.HasValue
                         ? await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
-                            x.Id == line.InventoryLotBalanceId.Value && x.CompanyId == companyId &&
+                            x.Id == line.InventoryLotBalanceId.GetValueOrDefault() && x.CompanyId == companyId &&
                             x.InventoryItemId == line.InventoryItemId, token)
                             ?? throw new InvalidOperationException("The counted lot no longer exists in this company.")
                         : null;
