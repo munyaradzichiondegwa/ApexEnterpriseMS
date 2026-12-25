@@ -8597,7 +8597,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
                     b.HasIndex("CompanyId", "ProcurementVendorId")
                         .IsUnique()
-                        .HasFilter("\\\"ProcurementVendorId\\\" IS NOT NULL");
+                        .HasFilter("\"ProcurementVendorId\" IS NOT NULL");
 
                     b.ToTable("Suppliers");
                 });
@@ -9510,10 +9510,12 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
             modelBuilder.Entity("ApexERP.Domain.Entities.Supplier", b =>
                 {
-                    b.HasOne("ApexERP.Domain.Entities.Vendor", null)
+                    b.HasOne("ApexERP.Domain.Entities.Vendor", "ProcurementVendor")
                         .WithMany()
                         .HasForeignKey("ProcurementVendorId")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("ProcurementVendor");
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.ApInvoice", b =>
