@@ -10,6 +10,81 @@ namespace ApexERP.Tests;
 public sealed class SupplyChainIntegrationTests
 {
     [PostgresFact]
+    public async Task Supplier_vendor_crosswalk_is_company_scoped_unique_evidenced_and_immutable()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyA = Guid.NewGuid();
+        var companyB = Guid.NewGuid();
+        var vendorA = Guid.NewGuid();
+        var vendorC = Guid.NewGuid();
+        var vendorB = Guid.NewGuid();
+        var supplierA = Guid.NewGuid();
+        var supplierA2 = Guid.NewGuid();
+        await using (var seed = db.NewContext(companyA))
+        {
+            seed.Companies.AddRange(
+                new Company { Id = companyA, Name = "Crosswalk A", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = companyB, Name = "Crosswalk B", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Vendors.AddRange(
+                new Vendor { Id = vendorA, CompanyId = companyA, Code = "V-A", Name = "Vendor A" },
+                new Vendor { Id = vendorC, CompanyId = companyA, Code = "V-C", Name = "Vendor C" },
+                new Vendor { Id = vendorB, CompanyId = companyB, Code = "V-B", Name = "Vendor B" });
+            seed.Suppliers.AddRange(
+                new Supplier { Id = supplierA, CompanyId = companyA, Code = "S-A", Name = "Supplier A" },
+                new Supplier { Id = supplierA2, CompanyId = companyA, Code = "S-A2", Name = "Supplier A2" });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var crossCompany = db.NewContext(companyA))
+        {
+            var supplier = await crossCompany.Suppliers.SingleAsync(x => x.Id == supplierA);
+            supplier.ProcurementVendorId = vendorB;
+            supplier.ProcurementVendorLinkedAtUtc = DateTime.UtcNow;
+            supplier.ProcurementVendorLinkedBy = Guid.NewGuid();
+            supplier.ProcurementVendorLinkReason = "Verified against the legal counterparty register.";
+            supplier.ProcurementVendorLinkEvidenceReference = "KYC-2026-001";
+            await Assert.ThrowsAsync<DbUpdateException>(() => crossCompany.SaveChangesAsync());
+        }
+
+        var linkedAt = DateTime.UtcNow;
+        var linkedBy = Guid.NewGuid();
+        await using (var valid = db.NewContext(companyA))
+        {
+            var supplier = await valid.Suppliers.SingleAsync(x => x.Id == supplierA);
+            supplier.ProcurementVendorId = vendorA;
+            supplier.ProcurementVendorLinkedAtUtc = linkedAt;
+            supplier.ProcurementVendorLinkedBy = linkedBy;
+            supplier.ProcurementVendorLinkReason = "Verified against the legal counterparty register.";
+            supplier.ProcurementVendorLinkEvidenceReference = "KYC-2026-001";
+            await valid.SaveChangesAsync();
+        }
+
+        await using (var immutable = db.NewContext(companyA))
+        {
+            var supplier = await immutable.Suppliers.SingleAsync(x => x.Id == supplierA);
+            supplier.ProcurementVendorId = vendorC;
+            await Assert.ThrowsAsync<DbUpdateException>(() => immutable.SaveChangesAsync());
+        }
+
+        await using (var duplicate = db.NewContext(companyA))
+        {
+            var supplier = await duplicate.Suppliers.SingleAsync(x => x.Id == supplierA2);
+            supplier.ProcurementVendorId = vendorA;
+            supplier.ProcurementVendorLinkedAtUtc = DateTime.UtcNow;
+            supplier.ProcurementVendorLinkedBy = Guid.NewGuid();
+            supplier.ProcurementVendorLinkReason = "Verified as a second supplier record for the same legal entity.";
+            supplier.ProcurementVendorLinkEvidenceReference = "KYC-2026-002";
+            await Assert.ThrowsAsync<DbUpdateException>(() => duplicate.SaveChangesAsync());
+        }
+
+        await using var verify = db.NewContext(companyA);
+        var persisted = await verify.Suppliers.SingleAsync(x => x.Id == supplierA);
+        Assert.Equal(vendorA, persisted.ProcurementVendorId);
+        Assert.Equal(linkedAt, persisted.ProcurementVendorLinkedAtUtc);
+        Assert.Equal(linkedBy, persisted.ProcurementVendorLinkedBy);
+    }
+
+    [PostgresFact]
     public async Task Goods_receipt_rejects_an_empty_receipt_before_mutating_the_database()
     {
         await using var db = await TestDb.CreateAsync();
@@ -1525,6 +1600,11 @@ public sealed class SupplyChainIntegrationTests
                 Status = PeriodStatus.Open
             });
             var supplier = await ctx.Suppliers.SingleAsync(x => x.Id == supplierId);
+            supplier.ProcurementVendorId = po.VendorId;
+            supplier.ProcurementVendorLinkedAtUtc = UtcDate(1);
+            supplier.ProcurementVendorLinkedBy = Guid.NewGuid();
+            supplier.ProcurementVendorLinkReason = "Verified against the procurement award and supplier KYC record.";
+            supplier.ProcurementVendorLinkEvidenceReference = "KYC-AP-CREDIT-001";
             supplier.WhtApplicable = true;
             supplier.WhtRate = 0.10m;
             ctx.GlAccounts.AddRange(
