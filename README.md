@@ -98,7 +98,6 @@ ApexERP's operational modules post to a shared double-entry ledger, so finance, 
 - Intercompany transaction mirroring, elimination/netting, functional-currency translation and group financial statement packs, including controlled group snapshots.
 - Prepared/reviewed/approved/published report-issuance workflow, sealed statement snapshots and PDF/Excel exports.
 
-**Framework boundary:** these engines and profiles cover selected topics and controlled workflows. They are not complete implementations of every recognition, measurement, presentation, tax, transition or disclosure requirement in any framework. The accounting matrix and independent validation remain necessary before statutory reliance.
 
 ### Zimbabwe compliance
 
