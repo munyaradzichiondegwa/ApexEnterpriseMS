@@ -355,4 +355,72 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
         Assert.False(await context.CustomerReturns.AnyAsync(x => x.CompanyId == seed.CompanyId));
     }
 
+
+    [PostgresFact]
+    public async Task Return_credit_drafts_cannot_overcommit_the_invoice_remaining_receivable()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seed = await SeedAsync(db);
+        await using (var update = db.NewContext(seed.CompanyId, seed.ActorId, seed.TenantId))
+        {
+            var invoice = await update.ArInvoices.SingleAsync(x => x.Id == seed.InvoiceId);
+            invoice.Outstanding = 75m;
+            invoice.Status = InvoiceStatus.Partial;
+            await update.SaveChangesAsync();
+        }
+
+        Guid firstReturnLineId;
+        Guid secondReturnLineId;
+        await using (var context = db.NewContext(seed.CompanyId, seed.ActorId, seed.TenantId))
+        {
+            var audit = new AuditService(context);
+            var gl = new GlPostingService(context, audit, new JournalControlOptions());
+            var returns = new CustomerReturnService(context, new InventoryService(context, gl), audit);
+
+            var first = await returns.CreateAsync(seed.CompanyId, seed.DeliveryNoteId,
+                new DateTime(2026, 12, 3), "First source-linked return",
+                new[] { new CustomerReturnLineInput(seed.FirstDeliveryLineId, 5m,
+                    SourceInventoryMovementId: seed.FirstIssueMovementId) }, seed.ActorId);
+            await returns.ReceiveAsync(seed.CompanyId, first.Id, seed.ActorId);
+            await returns.InspectAsync(seed.CompanyId, first.Id,
+                new[] { new CustomerReturnInspectionInput(first.Lines.Single().Id, 5m, 0m, "Restock") },
+                seed.ActorId);
+            firstReturnLineId = first.Lines.Single().Id;
+
+            var second = await returns.CreateAsync(seed.CompanyId, seed.DeliveryNoteId,
+                new DateTime(2026, 12, 3), "Second source-linked return",
+                new[] { new CustomerReturnLineInput(seed.SecondDeliveryLineId, 5m,
+                    SourceInventoryMovementId: seed.SecondIssueMovementId) }, seed.ActorId);
+            await returns.ReceiveAsync(seed.CompanyId, second.Id, seed.ActorId);
+            await returns.InspectAsync(seed.CompanyId, second.Id,
+                new[] { new CustomerReturnInspectionInput(second.Lines.Single().Id, 5m, 0m, "Restock") },
+                seed.ActorId);
+            secondReturnLineId = second.Lines.Single().Id;
+        }
+
+        await using (var context = db.NewContext(seed.CompanyId, seed.ActorId, seed.TenantId))
+        {
+            var audit = new AuditService(context);
+            var governance = new GovernanceService(context, audit, new SettingsService(context));
+            var service = new ReceivablesControlService(context,
+                new GlPostingService(context, audit, new JournalControlOptions()), governance, audit);
+
+            await service.CreateCreditNoteFromReturnAsync(seed.CompanyId,
+                (await context.CustomerReturnLines.Where(x => x.Id == firstReturnLineId)
+                    .Select(x => x.CustomerReturnId).SingleAsync()), new[]
+                {
+                    new CustomerReturnCreditInput(firstReturnLineId, 5m)
+                }, seed.ArControlAccountId, null, "Accepted goods returned", seed.ActorId);
+
+            var secondReturnId = await context.CustomerReturnLines.Where(x => x.Id == secondReturnLineId)
+                .Select(x => x.CustomerReturnId).SingleAsync();
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateCreditNoteFromReturnAsync(seed.CompanyId, secondReturnId, new[]
+                {
+                    new CustomerReturnCreditInput(secondReturnLineId, 5m)
+                }, seed.ArControlAccountId, null, "Second accepted goods return", seed.ActorId));
+            Assert.Contains("draft or approved credits", error.Message);
+            Assert.Equal(1, await context.ArCreditNotes.CountAsync(x => x.CompanyId == seed.CompanyId));
+        }
+    }
 }
