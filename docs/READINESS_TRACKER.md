@@ -2218,3 +2218,5 @@ Acceptance tests added for wrong delivery-issue linkage, cumulative return quant
 - Return-linked AR credit creation now reserves the invoice's remaining receivable across all draft and approved credit notes. Approval rechecks the aggregate draft/approved exposure against the current outstanding balance. Posting rechecks the aggregate approved exposure under the shared invoice settlement lock, protecting against intervening receipts and other settlement changes.
 - Added PostgreSQL integration coverage for multiple return-linked credit notes, creation-time overcommit prevention, approval after the invoice balance changes, and posting-time aggregate exposure validation.
 - Verification remains pending on the exact latest PR head. No successful CI or deployment is claimed. PR #146 remains a draft and is not merge-ready; branch comparison currently reports one commit behind `main` and a divergent history.
+
+- Added a second Playwright regression proving a mounted Inventory workspace replaces its item register after a legal-entity switch; this checks that the fix is shared by module screens rather than dashboard-only.
