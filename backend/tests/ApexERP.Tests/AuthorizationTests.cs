@@ -388,6 +388,20 @@ namespace ApexERP.Tests
                 .ToArray();
 
         [Fact]
+        public void Controls_dashboard_is_scoped_to_controls_read_not_financial_report_read()
+        {
+            var method = typeof(ControlsDashboardController).GetMethod("Get");
+            Assert.NotNull(method);
+            Assert.Null(method!.GetCustomAttribute<HasPermissionAttribute>());
+
+            var controller = Model(typeof(ControlsDashboardController));
+            var action = controller.Actions.Single(a => a.ActionName == "Get");
+            Assert.Equal(new[] { "perm:controls.read" }, Required(action));
+            Assert.False(PermissionEvaluator.Has(new HashSet<string> { Permissions.ReportsFinancialRead }, "controls.read"));
+            Assert.True(PermissionEvaluator.Has(new HashSet<string> { "controls.read" }, "controls.read"));
+        }
+
+        [Fact]
         public void Reads_default_to_module_read_and_writes_to_module_write()
         {
             var controller = Model(typeof(FakePayrollController));
