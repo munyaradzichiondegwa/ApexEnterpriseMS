@@ -1,3 +1,4 @@
+using ApexERP.Application.Services;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
@@ -337,4 +338,30 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
             Assert.Equal(PostgresErrorCodes.RaiseException, pg.SqlState);
         }
     }
+
+    [PostgresFact]
+    public async Task Return_creation_counts_explicit_and_implicit_selections_of_the_same_issue()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seed = await SeedAsync(db);
+        await using var context = db.NewContext(seed.CompanyId, seed.ActorId, seed.TenantId);
+        var audit = new AuditService(context);
+        var inventory = new InventoryService(context, new GlPostingService(context, audit, new JournalControlOptions()));
+        var service = new CustomerReturnService(context, inventory, audit);
+
+        // Both selections resolve to the same issue even though one omits its ID.
+        // The service must reject the combined quantity before persisting any return.
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateAsync(
+            seed.CompanyId, seed.DeliveryNoteId, new DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc),
+            "Combined source quantity exceeds dispatch",
+            new[]
+            {
+                new CustomerReturnLineInput(seed.FirstDeliveryLineId, 3m, seed.FirstInvoiceLineId,
+                    SourceInventoryMovementId: seed.FirstIssueMovementId),
+                new CustomerReturnLineInput(seed.FirstDeliveryLineId, 3m, seed.FirstInvoiceLineId)
+            }, seed.ActorId));
+        Assert.Contains("exact source inventory issue", error.Message);
+        Assert.False(await context.CustomerReturns.AnyAsync(x => x.CompanyId == seed.CompanyId));
+    }
+
 }
