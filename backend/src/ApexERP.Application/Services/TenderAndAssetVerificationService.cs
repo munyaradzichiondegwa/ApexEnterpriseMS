@@ -1152,7 +1152,7 @@ namespace ApexERP.Application.Services
         {
             if (performedBy == Guid.Empty)
                 throw new InvalidOperationException("An authenticated asset-verification operator is required.");
-            if (location?.Trim().Length > 200)
+            if (location != null && location.Trim().Length > 200)
                 throw new InvalidOperationException("The verification location cannot exceed 200 characters.");
 
             return _db.InTransactionAsync(async token =>
@@ -1185,7 +1185,7 @@ namespace ApexERP.Application.Services
         {
             if (string.IsNullOrWhiteSpace(scannedTagValue) || scannedTagValue.Trim().Length > 256)
                 throw new InvalidOperationException("A scanned asset tag is required and must not exceed 256 characters.");
-            if (observedConditionNotes?.Trim().Length > 1000)
+            if (!string.IsNullOrWhiteSpace(observedConditionNotes) && observedConditionNotes.Trim().Length > 1000)
                 throw new InvalidOperationException("Asset condition notes cannot exceed 1,000 characters.");
 
             return _db.InTransactionAsync(async token =>
