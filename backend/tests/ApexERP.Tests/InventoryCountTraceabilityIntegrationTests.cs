@@ -126,6 +126,8 @@ public sealed class InventoryCountTraceabilityIntegrationTests
             await service.RecordCountAsync(companyId, count.Id, newLotLine.Id, 2m, counterId);
             await service.RecordCountAsync(companyId, count.Id, newSerialLine.Id, 1m, counterId);
 
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PostCountAsync(companyId, count.Id, counterId));
             var posted = await service.PostCountAsync(companyId, count.Id, posterId);
             Assert.Equal("Posted", posted.Status);
         }
