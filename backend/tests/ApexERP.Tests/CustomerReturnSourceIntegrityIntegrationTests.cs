@@ -554,7 +554,7 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
             var receipt = await context.InventoryMovements.SingleAsync(x => x.Id == postedLine.InventoryMovementId);
             Assert.Equal(MovementType.CustomerReturn, receipt.MovementType);
             Assert.Equal(5m, receipt.Quantity);
-            Assert.Equal(seed.FirstIssueMovementId, receipt.DeliveryNoteLineId.HasValue ? seed.FirstIssueMovementId : Guid.Empty);
+            Assert.Equal(seed.FirstIssueMovementId, postedLine.SourceInventoryMovementId);
             Assert.Equal(returnId, receipt.CustomerReturnId);
             Assert.Equal(returnLineId, receipt.CustomerReturnLineId);
             Assert.NotNull(receipt.JournalEntryId);
@@ -603,8 +603,9 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
             var journalLines = await context.JournalLines.Where(x => x.JournalEntryId == journal.Id).ToListAsync();
             Assert.Equal(57.5m, journalLines.Sum(x => x.Debit));
             Assert.Equal(57.5m, journalLines.Sum(x => x.Credit));
-            Assert.Contains(journalLines, x => x.GlAccountId == (await context.ArInvoiceLines
-                .Where(y => y.Id == seed.FirstInvoiceLineId).Select(y => y.GlAccountId).SingleAsync()) && x.Debit == 50m);
+            var revenueAccountId = await context.ArInvoiceLines
+                .Where(x => x.Id == seed.FirstInvoiceLineId).Select(x => x.GlAccountId).SingleAsync();
+            Assert.Contains(journalLines, x => x.GlAccountId == revenueAccountId && x.Debit == 50m);
             Assert.Contains(journalLines, x => x.GlAccountId == seed.VatOutputAccountId && x.Debit == 7.5m);
             Assert.Contains(journalLines, x => x.GlAccountId == seed.ArControlAccountId && x.Credit == 57.5m);
         }
