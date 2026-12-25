@@ -797,6 +797,13 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<GlAccount>().HasIndex(a => new { a.CompanyId, a.Code }).IsUnique();
             modelBuilder.Entity<Customer>().HasIndex(c => new { c.CompanyId, c.Code }).IsUnique();
             modelBuilder.Entity<Supplier>().HasIndex(s => new { s.CompanyId, s.Code }).IsUnique();
+            modelBuilder.Entity<Supplier>().HasIndex(s => new { s.CompanyId, s.ProcurementVendorId })
+                .IsUnique().HasFilter("\\\"ProcurementVendorId\\\" IS NOT NULL");
+            modelBuilder.Entity<Supplier>()
+                .HasOne<Vendor>()
+                .WithMany()
+                .HasForeignKey(s => s.ProcurementVendorId)
+                .OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<InventoryItem>().HasIndex(i => new { i.CompanyId, i.Sku }).IsUnique();
             modelBuilder.Entity<Employee>().HasIndex(e => new { e.CompanyId, e.EmployeeNo }).IsUnique();
             modelBuilder.Entity<ArInvoice>().HasIndex(i => new { i.CompanyId, i.InvoiceNo }).IsUnique();
