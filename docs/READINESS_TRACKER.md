@@ -2237,3 +2237,10 @@ Acceptance tests added for wrong delivery-issue linkage, cumulative return quant
 - The dashboard now falls back to this control-only view when the financial dashboard is forbidden but Controls access is granted. Financial summary cards remain unavailable rather than being inferred or exposed.
 - Added a browser regression for a Controls-only role and kept company-switch fixtures explicitly denied on both dashboard endpoints.
 - Exact-head .NET build, frontend unit/typecheck/build, PostgreSQL and browser execution remain pending. No pass is claimed until CI reports against the final head.
+
+### Fixed-asset acquisition-source reconciliation hardening — 25 December 2026
+
+- Lifecycle reconciliation now fails closed when a top-level asset has no linked acquisition journal line. A component without a direct acquisition line must instead have a posted parent-to-component allocation journal as its source.
+- Exact linked opening-balance journals are supported using the asset-number `-OPENING` reference convention, so migrated opening balances remain auditable without pretending their conversion date was the original acquisition date.
+- Added PostgreSQL regression coverage for a missing top-level acquisition-line link and updated component/opening-balance fixtures to retain exact source-line IDs.
+- The reconciliation still requires exact-head PostgreSQL CI. Disposal journal amount-to-account reconstruction and impairment allocation continuity remain open lifecycle acceptance areas.
