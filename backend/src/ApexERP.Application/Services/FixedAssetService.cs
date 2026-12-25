@@ -836,9 +836,9 @@ namespace ApexERP.Application.Services
                 var disposalEvidenceComplete = false;
                 if (asset.Status == AssetStatus.Disposed)
                 {
+                    var disposalJournal = journalById.GetValueOrDefault(asset.DisposalJournalEntryId ?? Guid.Empty);
                     disposalEvidenceComplete = asset.DisposalDate.HasValue && asset.DisposalProceeds.HasValue &&
-                        JournalIsPosted(asset.DisposalJournalEntryId) &&
-                        journalById.TryGetValue(asset.DisposalJournalEntryId ?? Guid.Empty, out var disposalJournal) &&
+                        JournalIsPosted(asset.DisposalJournalEntryId) && disposalJournal != null &&
                         disposalJournal.Source == JournalSource.Assets && disposalJournal.Reference == asset.AssetNo;
                     if (disposalEvidenceComplete && disposalJournal != null)
                     {
