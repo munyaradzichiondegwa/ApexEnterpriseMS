@@ -68,6 +68,18 @@ public sealed class HardenSupplierVendorCrosswalkImmutability : Migration
             DECLARE
                 v_vendor_company uuid;
             BEGIN
+                -- Check an established link before handling NEW=NULL. Otherwise a caller
+                -- could clear the vendor and all evidence together and bypass immutability.
+                IF TG_OP = 'UPDATE' AND OLD."ProcurementVendorId" IS NOT NULL AND (
+                    NEW."ProcurementVendorId" IS DISTINCT FROM OLD."ProcurementVendorId"
+                    OR NEW."ProcurementVendorLinkedAtUtc" IS DISTINCT FROM OLD."ProcurementVendorLinkedAtUtc"
+                    OR NEW."ProcurementVendorLinkedBy" IS DISTINCT FROM OLD."ProcurementVendorLinkedBy"
+                    OR NEW."ProcurementVendorLinkReason" IS DISTINCT FROM OLD."ProcurementVendorLinkReason"
+                    OR NEW."ProcurementVendorLinkEvidenceReference" IS DISTINCT FROM OLD."ProcurementVendorLinkEvidenceReference"
+                ) THEN
+                    RAISE EXCEPTION 'An established supplier procurement vendor crosswalk is immutable.';
+                END IF;
+
                 IF NEW."ProcurementVendorId" IS NULL THEN
                     IF NEW."ProcurementVendorLinkedAtUtc" IS NOT NULL
                        OR NEW."ProcurementVendorLinkedBy" IS NOT NULL
@@ -92,19 +104,10 @@ public sealed class HardenSupplierVendorCrosswalkImmutability : Migration
                     RAISE EXCEPTION 'A supplier procurement vendor link requires an actor, timestamp, reason and evidence reference.';
                 END IF;
 
-                IF TG_OP = 'UPDATE' AND OLD."ProcurementVendorId" IS NOT NULL AND (
-                    NEW."ProcurementVendorId" IS DISTINCT FROM OLD."ProcurementVendorId"
-                    OR NEW."ProcurementVendorLinkedAtUtc" IS DISTINCT FROM OLD."ProcurementVendorLinkedAtUtc"
-                    OR NEW."ProcurementVendorLinkedBy" IS DISTINCT FROM OLD."ProcurementVendorLinkedBy"
-                    OR NEW."ProcurementVendorLinkReason" IS DISTINCT FROM OLD."ProcurementVendorLinkReason"
-                    OR NEW."ProcurementVendorLinkEvidenceReference" IS DISTINCT FROM OLD."ProcurementVendorLinkEvidenceReference"
-                ) THEN
-                    RAISE EXCEPTION 'An established supplier procurement vendor crosswalk is immutable.';
-                END IF;
-
                 RETURN NEW;
             END;
             $function$;
+
             """);
     }
 }
