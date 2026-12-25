@@ -136,13 +136,13 @@ function DashboardContent() {
         </div>
       </div>
 
-      <ExecutiveDashboard exec={canReadFinancial ? exec : null} error={execError} controlsOnly={controlsExec} />
+      <ExecutiveDashboard exec={canReadFinancial ? exec : null} error={execError} controlsOnly={controlsExec} can={can} />
     </>
   );
 }
 
 
-function ControlsOnlyDashboard({ exec }: { exec: any }) {
+function ControlsOnlyDashboard({ exec, can }: { exec: any; can: (permission: string) => boolean }) {
   const c = exec.controls;
   const close = exec.periodClose;
   return (
@@ -156,13 +156,13 @@ function ControlsOnlyDashboard({ exec }: { exec: any }) {
         <Stat label="Approvals waiting" value={c.pendingJournalApprovals + c.paymentRunsAwaitingAuthorisation + c.supplierBankChangesPending} hint={`${c.pendingJournalApprovals} journals, ${c.paymentRunsAwaitingAuthorisation} payment runs, ${c.supplierBankChangesPending} bank changes`} />
       </div>
       <div className="flex flex-wrap gap-4 text-sm mb-6">
-        <Link className="text-brand-700 underline" href="/audit">Audit workspace</Link>
-        <Link className="text-brand-700 underline" href="/reconciliation">Sub-ledger reconciliation</Link>
-        <Link className="text-brand-700 underline" href="/governance">Governance</Link>
+        {can("controls.read") && <Link className="text-brand-700 underline" href="/audit">Audit workspace</Link>}
+        {can("controls.read") && <Link className="text-brand-700 underline" href="/reconciliation">Sub-ledger reconciliation</Link>}
+        {can("controls.read") && <Link className="text-brand-700 underline" href="/governance">Governance</Link>}
         {c.emergencyAccessUnreviewed > 0 && <span className="text-red-700 font-medium">{c.emergencyAccessUnreviewed} emergency access grant(s) not yet reviewed</span>}
       </div>
       <Section title="Period close">
-        {close ? <p className="text-sm">Period {close.period} ends {fmtDate(close.endDate)}: {close.done} of {close.tasks} checklist steps done{close.blocked ? `, ${close.blocked} blocked` : ""}. <Link className="text-brand-700 underline" href="/period-close">Open checklist</Link></p> : <p className="text-sm text-slate-500">No open period.</p>}
+        {close ? <p className="text-sm">Period {close.period} ends {fmtDate(close.endDate)}: {close.done} of {close.tasks} checklist steps done{close.blocked ? `, ${close.blocked} blocked` : ""}. {(can("controls.read") || can("gl.read")) && <Link className="text-brand-700 underline" href="/period-close">Open checklist</Link>}</p> : <p className="text-sm text-slate-500">No open period.</p>}
       </Section>
     </div>
   );
@@ -171,8 +171,8 @@ function ControlsOnlyDashboard({ exec }: { exec: any }) {
 type Ageing = { current: number; days1to30: number; days31to60: number; days61to90: number; over90: number; total: number };
 
 /** Financial position, control health, period close, compliance and operations (spec 14). Each tile links to the screen that fixes it. */
-function ExecutiveDashboard({ exec, error, controlsOnly }: { exec: any; error: string | null; controlsOnly: any }) {
-  if (!exec && controlsOnly) return <ControlsOnlyDashboard exec={controlsOnly} />;
+function ExecutiveDashboard({ exec, error, controlsOnly, can }: { exec: any; error: string | null; controlsOnly: any; can: (permission: string) => boolean }) {
+  if (!exec && controlsOnly) return <ControlsOnlyDashboard exec={controlsOnly} can={can} />;
   if (error) return <p className="text-sm text-slate-500 mt-8">{error}</p>;
   if (!exec) return null;
   const f = exec.financial, c = exec.controls, k = exec.compliance, o = exec.operations, close = exec.periodClose;
@@ -192,7 +192,7 @@ function ExecutiveDashboard({ exec, error, controlsOnly }: { exec: any; error: s
       <DashboardCharts financial={f} />
 
       <div className="grid md:grid-cols-2 gap-4 mb-8">
-        {([["Receivables ageing", f.receivablesAgeing, "/ar"], ["Payables ageing", f.payablesAgeing, "/ap"]] as const).map(([title, a, href]) => (
+        {([...(can("ar.read") ? [["Receivables ageing", f.receivablesAgeing, "/ar"] as const] : []), ...(can("ap.read") ? [["Payables ageing", f.payablesAgeing, "/ap"] as const] : [])]).map(([title, a, href]) => (
           <Section key={title} title={title}>
             <DataTable caption={title} rowKey={(r) => r.label} rows={ageingRows("Outstanding", a as Ageing)} columns={[
               { header: "Current", align: "right", cell: (r) => fmtMoney(r.current) }, { header: "1-30", align: "right", cell: (r) => fmtMoney(r.days1to30) }, { header: "31-60", align: "right", cell: (r) => fmtMoney(r.days31to60) },
@@ -209,8 +209,10 @@ function ExecutiveDashboard({ exec, error, controlsOnly }: { exec: any; error: s
         <Stat label="Approvals waiting" value={c.pendingJournalApprovals + c.paymentRunsAwaitingAuthorisation + c.supplierBankChangesPending} hint={`${c.pendingJournalApprovals} journals, ${c.paymentRunsAwaitingAuthorisation} payment runs, ${c.supplierBankChangesPending} bank changes`} />
       </div>
       <div className="flex flex-wrap gap-4 text-sm mb-8">
-        <Link className="text-brand-700 underline" href="/audit">Audit workspace</Link><Link className="text-brand-700 underline" href="/cash-bank">Cash &amp; Bank</Link><Link className="text-brand-700 underline" href="/gl">General Ledger</Link>
-        <Link className="text-brand-700 underline" href="/governance">Governance</Link>
+        {can("controls.read") && <Link className="text-brand-700 underline" href="/audit">Audit workspace</Link>}
+        {can("cashbank.read") && <Link className="text-brand-700 underline" href="/cash-bank">Cash &amp; Bank</Link>}
+        {can("gl.read") && <Link className="text-brand-700 underline" href="/gl">General Ledger</Link>}
+        {can("controls.read") && <Link className="text-brand-700 underline" href="/governance">Governance</Link>}
         {c.emergencyAccessUnreviewed > 0 && <span className="text-red-700 font-medium">{c.emergencyAccessUnreviewed} emergency access grant(s) not yet reviewed</span>}
       </div>
 
@@ -219,7 +221,7 @@ function ExecutiveDashboard({ exec, error, controlsOnly }: { exec: any; error: s
           {close ? <p className="text-sm">Period {close.period} ends {fmtDate(close.endDate)}: {close.done} of {close.tasks} checklist steps done{close.blocked ? `, ${close.blocked} blocked` : ""}. <Link className="text-brand-700 underline" href="/period-close">Open checklist</Link></p> : <p className="text-sm text-slate-500">No open period.</p>}
         </Section>
         <Section title="Integrations and jobs">
-          <p className="text-sm">{o.integrationPending} message(s) pending, {o.integrationProcessing ?? 0} processing, <span className={o.integrationDeadLetter ? "text-red-700 font-medium" : ""}>{o.integrationDeadLetter} dead-lettered</span>, {o.backgroundJobFailures7d} job failure(s) in 7 days. <Link className="text-brand-700 underline" href="/integrations">Open</Link></p>
+          <p className="text-sm">{o.integrationPending} message(s) pending, {o.integrationProcessing ?? 0} processing, <span className={o.integrationDeadLetter ? "text-red-700 font-medium" : ""}>{o.integrationDeadLetter} dead-lettered</span>, {o.backgroundJobFailures7d} job failure(s) in 7 days. {can("integrations.read") && <Link className="text-brand-700 underline" href="/integrations">Open</Link>}</p>
         </Section>
       </div>
     </div>
