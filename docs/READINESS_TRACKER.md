@@ -2258,3 +2258,11 @@ Acceptance tests added for wrong delivery-issue linkage, cumulative return quant
 - A posted zero-loss assessment is correctly treated as a valid no-journal outcome; a zero-loss assessment with an unexpected journal is flagged.
 - Added PostgreSQL regression coverage for a tampered impairment amount and a valid zero-loss assessment.
 - These controls complement acquisition-source and disposal-journal reconciliation. Exact-head PostgreSQL acceptance is still pending.
+
+## 25 December 2026 — supplier-credit posting race and customer-return fixture correction
+
+- Closed a stale-state window in `PostSupplierCreditNoteAsync`: the supplier return is initially read before the purchase-order transaction lock; after the lock is acquired, the service now reloads the persisted return header before accepting its status as authority for AP journal posting. This prevents a return cancelled while the credit-posting request waited for the PO lock from being treated as still Posted by a stale EF-tracked entity.
+- Added a PostgreSQL integration regression to the supplier-return/AP credit-note lifecycle test. A second DbContext changes the persisted return to Cancelled after the original context has tracked it as Posted; credit-note posting must reject it, after which the fixture restores the return and continues the positive posting/application/reversal path.
+- Exact-head backend run `51707033840` completed with 1,123 passed and 7 failed. All 7 failures had the same fixture cause: `CustomerReturnSourceIntegrityIntegrationTests.SeedAsync` inserted a `DeliveryNote` already marked Posted without the signed-recipient and proof-of-delivery fields required by database constraint `CK_DeliveryNotes_PostedEvidence`. The failures occurred during seed at line 114, before the return assertions ran; they are not evidence that the seven return controls themselves failed.
+- Corrected the fixture with `SignedBy`, `SignedAt`, and `EvidenceReference`, preserving the posted-delivery evidence invariant rather than weakening the database constraint.
+- Verification of these two latest changes is pending exact-head CI run `51708430390`. The prior attempt was cancelled when the corrected commit was pushed. No merge or release is claimed.
