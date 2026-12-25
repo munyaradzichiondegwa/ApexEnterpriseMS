@@ -8576,6 +8576,21 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<string>("Phone")
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("ProcurementVendorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ProcurementVendorLinkEvidenceReference")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ProcurementVendorLinkedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ProcurementVendorLinkedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ProcurementVendorLinkReason")
+                        .HasColumnType("text");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
