@@ -416,7 +416,7 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         var lot = await verify.InventoryLotBalances.SingleAsync(x =>
             x.CompanyId == companyId && x.InventoryItemId == itemId && x.LotNumber == "EXPIRED-LOT");
         var writeOff = await verify.InventoryMovements.SingleAsync(x =>
-            x.CompanyId == companyId && x.Reference.StartsWith("EXPIRY-WRITEOFF:COUNT:"));
+            x.CompanyId == companyId && x.Reference?.StartsWith("EXPIRY-WRITEOFF:COUNT:") == true);
         Assert.Equal(0m, item.QuantityOnHand);
         Assert.Equal(0m, lot.QuantityOnHand);
         Assert.True(lot.IsQuarantined);
