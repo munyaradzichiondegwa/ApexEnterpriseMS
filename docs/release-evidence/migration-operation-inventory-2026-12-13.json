@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr146-customer-return-lifecycle-2026-12-24",
   "branch": "engineering/crm-sales-lifecycle-20261224",
-  "sourceFileCount": 108,
-  "migrationIdCount": 109,
+  "sourceFileCount": 109,
+  "migrationIdCount": 110,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2583,6 +2583,26 @@
       ],
       "historyStatus": "recorded",
       "timestampGroup": "20261225060000"
+    },
+    {
+      "migrationId": "20261225070000_HardenSupplierVendorCrosswalkImmutability",
+      "className": "HardenSupplierVendorCrosswalkImmutability",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261225070000_HardenSupplierVendorCrosswalkImmutability.cs",
+      "sourceSha": "4333b5a1ef83b218cab3f6f5561dae0054a0c1e7",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "fn_guard_supplier_procurement_vendor_link",
+        "TR_Suppliers_ProcurementVendorLink",
+        "Suppliers.ProcurementVendorId",
+        "Suppliers.ProcurementVendorLinkedAtUtc",
+        "Suppliers.ProcurementVendorLinkedBy",
+        "Suppliers.ProcurementVendorLinkReason",
+        "Suppliers.ProcurementVendorLinkEvidenceReference"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261225070000"
     }
   ],
   "verificationBaseline": {
