@@ -773,7 +773,8 @@ namespace ApexERP.Application.Services
                         source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
                         source.BaseCredit != 0m || source.BaseDebit <= 0m ||
                         (source.EntryDate.Date > asset.AcquisitionDate.Date &&
-                            !(source.Source == JournalSource.Assets && source.Reference == asset.AssetNo)) ||
+                            !(source.Source == JournalSource.Assets &&
+                                (source.Reference == asset.AssetNo || source.Reference == asset.AssetNo + "-OPENING"))) ||
                         reversedAcquisitions.Contains(source.JournalId))
                     {
                         journalEvidenceComplete = false;
