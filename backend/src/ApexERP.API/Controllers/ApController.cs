@@ -151,7 +151,8 @@ namespace ApexERP.API.Controllers
             supplier.ProcurementVendorLinkReason = reason;
             supplier.ProcurementVendorLinkEvidenceReference = evidence;
             _audit.Record(CompanyId, UserId, "LINK", "AP", "SupplierProcurementVendorCrosswalk", supplier.Id,
-                null, new { supplier.Id, supplier.Code, supplier.Name, vendor.Id, vendor.Code, vendor.Name,
+                null, new { supplierId = supplier.Id, supplierCode = supplier.Code, supplierName = supplier.Name,
+                    vendorId = vendor.Id, vendorCode = vendor.Code, vendorName = vendor.Name,
                     linkedAt, linkedBy = UserId, reason, evidence });
             try
             {
