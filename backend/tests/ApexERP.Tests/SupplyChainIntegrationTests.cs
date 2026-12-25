@@ -22,17 +22,20 @@ public sealed class SupplyChainIntegrationTests
         var supplierA2 = Guid.NewGuid();
         await using (var seed = db.NewContext(companyA))
         {
-            seed.Companies.AddRange(
-                new Company { Id = companyA, Name = "Crosswalk A", BaseCurrency = "USD", FunctionalCurrency = "USD" },
-                new Company { Id = companyB, Name = "Crosswalk B", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Companies.Add(new Company { Id = companyA, Name = "Crosswalk A", BaseCurrency = "USD", FunctionalCurrency = "USD" });
             seed.Vendors.AddRange(
                 new Vendor { Id = vendorA, CompanyId = companyA, Code = "V-A", Name = "Vendor A" },
-                new Vendor { Id = vendorC, CompanyId = companyA, Code = "V-C", Name = "Vendor C" },
-                new Vendor { Id = vendorB, CompanyId = companyB, Code = "V-B", Name = "Vendor B" });
+                new Vendor { Id = vendorC, CompanyId = companyA, Code = "V-C", Name = "Vendor C" });
             seed.Suppliers.AddRange(
                 new Supplier { Id = supplierA, CompanyId = companyA, Code = "S-A", Name = "Supplier A" },
                 new Supplier { Id = supplierA2, CompanyId = companyA, Code = "S-A2", Name = "Supplier A2" });
             await seed.SaveChangesAsync();
+        }
+        await using (var otherCompany = db.NewContext(companyB))
+        {
+            otherCompany.Companies.Add(new Company { Id = companyB, Name = "Crosswalk B", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            otherCompany.Vendors.Add(new Vendor { Id = vendorB, CompanyId = companyB, Code = "V-B", Name = "Vendor B" });
+            await otherCompany.SaveChangesAsync();
         }
 
         await using (var crossCompany = db.NewContext(companyA))
