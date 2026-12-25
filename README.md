@@ -68,18 +68,18 @@ ApexERP's operational modules post to a shared double-entry ledger, so finance, 
 | **Receivables** | Customers, invoices, receipts, ageing, statements, credit notes, credit overrides, expected credit loss runs |
 | **Payables** | Suppliers, invoices, payments, payment runs, bank detail change verification, three-way matching, withholding schedules |
 | **Cash and bank** | Bank accounts, statement import, matching and reconciliation certification, petty cash, cash forecasting |
-| **Fixed assets** | Categories, register, depreciation, revaluation, impairment and disposal |
+| **Fixed assets** | Categories, register, depreciation, component relationships, revaluation, impairment, physical verification and source-linked acquisition/disposal controls with lifecycle reconciliation |
 | **Accounting schedules** | Accruals, prepayments, revenue contracts and inventory valuation |
 
 ### Operations and people
 
 | Area | Capabilities |
 |---|---|
-| **Inventory** | Warehouses, items, receipts and issues, FIFO and weighted average costing, low-stock alerts |
-| **Supply chain** | Vendors, purchase orders, approval, goods receipt and lifecycle reconciliation |
-| **Manufacturing** | Bills of materials with scrap factors, standard costing, work orders and work-in-progress reconciliation |
+| **Inventory** | Warehouse-specific balances, warehouse transfers, FIFO and weighted-average costing, sales reservations and controlled fulfilment, movement-to-valuation diagnostics; physical counts and lot/serial/expiry traceability remain in progress |
+| **Supply chain** | Vendors, purchase orders, approval, goods receipt, supplier qualification/performance evidence and procurement lifecycle reconciliation; supplier-return/GRN reversal coverage continues to mature |
+| **Manufacturing** | Bills of materials, production warehouses, work orders, scheduled release/completion controls, WIP and source-journal reconciliation; routings, finite-capacity scheduling and full quality/scrap/rework variance workflows remain open |
 | **CRM and sales** | Leads and sales orders that convert into invoices |
-| **Projects** | Tasks, timesheets, labour allocation, budgets and a ledger bridge |
+| **Projects** | Tasks, predecessor dependencies, timesheet budget controls, labour allocation, budgets, grant/cost-centre attribution and ledger linkage; resource planning, milestone billing and full closeout remain open |
 | **HR and payroll** | Employee lifecycle, departments, leave, payroll runs with independent review, payslips, statutory returns and payment evidence |
 
 ### NGO and public sector
@@ -115,6 +115,25 @@ ApexERP's operational modules post to a shared double-entry ledger, so finance, 
 - Organisation management: companies, branches, members, invitations and subscription plans.
 - Platform administration: tenants, plans, support access, service levels and lifecycle jobs.
 - Signed inbound webhooks and an integration message queue.
+
+## Recent engineering and acceptance updates
+
+The following increments are merged into `main` as of 25 December 2026:
+
+- **Inventory, procurement, manufacturing, fixed assets and projects:** the integrated module gap-closure work adds warehouse-level balances and transfers, sales-order stock reservations and fulfilment, manufacturing production-warehouse and schedule controls, project task dependencies and timesheet budget safeguards, supplier delivery/qualification measures, fixed-asset component relationships, impairment and physical-verification controls. These are implemented capabilities, not a claim that every module is production-certified.
+- **CRM and sales:** lead progression is auditable; draft/confirmed sales-order cancellation is reason-coded and coordinated with stock reservations and fulfilment. Fulfilled or invoiced orders must use the controlled return/credit-note path.
+- **Customer returns and receivables:** PostgreSQL acceptance covers source-linked returns, inspection, inventory/COGS reversal and AR credit-note posting with invoice-line linkage, VAT reversal, AR control and balance reconciliation. Additional quarantine/rework/scrap, partial-return and concurrency coverage remains outstanding.
+- **Fixed-asset source integrity:** PostgreSQL acceptance verifies company-scoped acquisition-journal linkage and acquisition-to-disposal lifecycle evidence, including balanced disposal postings, duplicate-disposal rejection and reconciliation.
+- **Navigation:** AP and AR control workspaces are surfaced within their owning modules; Cash & Bank owns bank reconciliation and cash controls; cross-module sub-ledger reconciliation and accounting process workspaces are linked from their owning modules. Compatibility routes and server-side permissions remain in place. Dashboard destinations are permission-aware; hiding a link is not an authorization boundary.
+
+### Current acceptance boundaries
+
+ApexERP is an actively developed ERP platform. A merged feature or passing CI workflow is not, by itself, evidence of statutory certification, complete module readiness, successful production deployment, or approval to post live financial data. Review [the readiness tracker](docs/READINESS_TRACKER.md) for outstanding engineering, tenant-isolation, browser, deployment and operational controls. In particular:
+
+- Inventory physical counts and full lot/serial/expiry traceability; manufacturing routings, finite-capacity scheduling and complete quality/scrap/rework variance accounting; procurement GRN reversal and remaining supplier-return/AP exception coverage; and project resource planning, milestone billing and closeout are not represented as complete.
+- Accounting-framework support is not certification. Framework configuration, transition, disclosures and individual accounting treatments require qualified independent accounting validation before statutory reliance.
+- External ZIMRA, PRAZ/e-GP, banking and payment integrations require provider-specific credentials, approvals and acceptance. A local workflow or queue does not establish a live provider connection.
+- Production tenant/RLS, backup recovery, monitoring, deployment-gate and customer-specific year-end-close controls must be verified against the live environment; CI and isolated recovery rehearsals are not substitutes.
 
 ## Architecture
 
