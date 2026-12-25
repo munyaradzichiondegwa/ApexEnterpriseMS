@@ -71,10 +71,12 @@ namespace ApexERP.Application.Services
                         !invoice.JournalEntryId.HasValue || !journalById.TryGetValue(invoice.JournalEntryId.Value, out var sourceJournal) ||
                         sourceJournal.Status != JournalStatus.Posted)
                         throw new InvalidOperationException("A supplier credit requires an unreversed, posted source AP invoice.");
-                    if (invoice.PurchaseOrderId != sourcePurchaseOrder.Id ||
-                        !await _db.Suppliers.AnyAsync(x => x.Id == invoice.SupplierId && x.CompanyId == companyId, token) ||
+                    var sourceSupplier = await _db.Suppliers.FirstOrDefaultAsync(x =>
+                        x.Id == invoice.SupplierId && x.CompanyId == companyId, token);
+                    if (invoice.PurchaseOrderId != sourcePurchaseOrder.Id || sourceSupplier == null ||
+                        sourceSupplier.ProcurementVendorId != sourcePurchaseOrder.VendorId ||
                         !await _db.Vendors.AnyAsync(x => x.Id == sourcePurchaseOrder.VendorId && x.CompanyId == companyId, token))
-                        throw new InvalidOperationException("The source AP invoice must link to the exact supplier-return purchase order, and both its supplier and the PO vendor must belong to this company.");
+                        throw new InvalidOperationException("The source AP invoice must link to the exact supplier-return purchase order, and its AP supplier must have an explicit, same-company procurement vendor crosswalk to that PO vendor.");
                     if (await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
                         x.ReversalOfId == sourceJournal.Id && x.Status == JournalStatus.Posted, token))
                         throw new InvalidOperationException("The source AP invoice journal has already been reversed.");
@@ -280,13 +282,15 @@ namespace ApexERP.Application.Services
                 var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == note.ApInvoiceId, token)
                     ?? throw new InvalidOperationException("The source AP invoice no longer exists.");
+                var sourceSupplier = await _db.Suppliers.FirstOrDefaultAsync(x =>
+                    x.Id == invoice.SupplierId && x.CompanyId == companyId, token);
                 if (invoice.PurchaseOrderId != sourcePurchaseOrder.Id ||
-                    invoice.SupplierId != note.SupplierId ||
-                    !await _db.Suppliers.AnyAsync(x => x.Id == invoice.SupplierId && x.CompanyId == companyId, token) ||
+                    invoice.SupplierId != note.SupplierId || sourceSupplier == null ||
+                    sourceSupplier.ProcurementVendorId != sourcePurchaseOrder.VendorId ||
                     !await _db.Vendors.AnyAsync(x => x.Id == sourcePurchaseOrder.VendorId && x.CompanyId == companyId, token) ||
                     invoice.Status is not
                     (InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid) || !invoice.JournalEntryId.HasValue)
-                    throw new InvalidOperationException("The source AP invoice must remain linked to the exact return purchase order, and its supplier and PO vendor must remain valid within this company.");
+                    throw new InvalidOperationException("The source AP invoice must remain linked to the exact return purchase order, and its AP supplier must retain an explicit, same-company procurement vendor crosswalk to that PO vendor.");
                 var sourceJournal = await _db.JournalEntries.Include(x => x.Lines).SingleOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value && x.Status == JournalStatus.Posted, token)
                     ?? throw new InvalidOperationException("The original AP invoice journal is no longer posted.");
