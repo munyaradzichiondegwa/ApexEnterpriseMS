@@ -8602,6 +8602,9 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .IsUnique()
                         .HasFilter("\"ProcurementVendorId\" IS NOT NULL");
 
+                    b.HasIndex("ProcurementVendorId")
+                        .HasDatabaseName("IX_Suppliers_ProcurementVendorId");
+
                     b.ToTable("Suppliers");
                 });
 
