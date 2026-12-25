@@ -262,7 +262,7 @@ npm run dev
 
 ## Configuration
 
-Set these as environment variables. `.env.example` lists the Compose variables and optional provider/recovery settings. Keep all secrets in a secret manager or ignored local `.env`; never commit secret values.
+Set these as environment variables. `.env.example` provides examples for many Compose, provider and recovery settings; the production profile also requires secrets and values that must be supplied separately. Keep all secrets in a secret manager or ignored local `.env`; never commit secret values.
 
 | Variable | Purpose |
 |---|---|
@@ -287,7 +287,7 @@ Set these as environment variables. `.env.example` lists the Compose variables a
 
 - Role-based permissions, denied by default.
 - 15-minute access tokens and rotating 7-day refresh tokens held in an HttpOnly cookie.
-- TOTP two-factor authentication, account lockout and rate limiting.
+- Enrolable TOTP multi-factor authentication, account lockout and authentication rate limiting.
 - Tenant and company query filters, with optional PostgreSQL row-level security as a second boundary.
 - Membership, role and subscription state are checked on each signed-in tenant request.
 - Segregation of duties, multi-tier approvals and an audit log.
