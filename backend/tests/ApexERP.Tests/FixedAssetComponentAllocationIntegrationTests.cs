@@ -263,6 +263,34 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         Assert.True(lifecycle.Reconciled,
             string.Join(" | ", lifecycle.Rows.SelectMany(x => x.Exceptions.Select(e => x.AssetNo + ": " + e))
                 .Concat(lifecycle.ControlAccounts.Where(x => !x.Reconciled).Select(x => x.AccountRole + ": " + x.Exception))));
+
+        // A posted impairment must reconcile to its source amounts, not just a journal ID.
+        var persistedImpairment = await verify.ImpairmentAssessments.SingleAsync(x => x.Id == componentImpairmentId);
+        persistedImpairment.ImpairmentLoss = 51m;
+        await verify.SaveChangesAsync();
+        var alteredImpairment = await depreciationService.GetLifecycleReconciliationAsync(companyId);
+        var alteredImpairmentRow = alteredImpairment.Rows.Single(x => x.AssetId == componentOneId);
+        Assert.False(alteredImpairmentRow.JournalEvidenceComplete);
+        Assert.Contains(alteredImpairmentRow.Exceptions, x => x.Contains("exact accumulated-impairment"));
+
+        persistedImpairment.ImpairmentLoss = 50m;
+        verify.ImpairmentAssessments.Add(new ImpairmentAssessment
+        {
+            Id = Guid.NewGuid(), CompanyId = companyId, FixedAssetId = componentTwoId,
+            AssessmentDate = new DateTime(2027, 2, 1), CarryingAmount = componentTwo.CurrentNbv,
+            FairValueLessCostsToSell = componentTwo.CurrentNbv, ValueInUse = componentTwo.CurrentNbv,
+            RecoverableAmount = componentTwo.CurrentNbv, ImpairmentLoss = 0m,
+            Indicators = "No impairment indicator requiring a write-down",
+            Assumptions = "Recoverable amount equals carrying amount", Status = "Posted",
+            CreatedBy = impairmentPreparer
+        });
+        await verify.SaveChangesAsync();
+        var zeroLossLifecycle = await depreciationService.GetLifecycleReconciliationAsync(companyId);
+        Assert.True(zeroLossLifecycle.Rows.Single(x => x.AssetId == componentTwoId).JournalEvidenceComplete);
+        Assert.True(zeroLossLifecycle.Reconciled,
+            string.Join(" | ", zeroLossLifecycle.Rows.SelectMany(x => x.Exceptions.Select(e => x.AssetNo + ": " + e))
+                .Concat(zeroLossLifecycle.ControlAccounts.Where(x => !x.Reconciled).Select(x => x.AccountRole + ": " + x.Exception))));
+
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             depreciationService.PrepareComponentCostAllocationAsync(companyId, parentId,
                 new DateTime(2026, 12, 14), "Backdated component allocation",
