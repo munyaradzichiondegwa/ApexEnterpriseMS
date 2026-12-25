@@ -123,6 +123,7 @@ namespace ApexERP.Domain.Entities
         /// <summary>Explicit procurement Vendor identity for this AP Supplier. A link is set only by the audited
         /// crosswalk command and is immutable once assigned; matching names or codes are never identity evidence.</summary>
         public Guid? ProcurementVendorId { get; set; }
+        public Vendor? ProcurementVendor { get; set; }
         public DateTime? ProcurementVendorLinkedAtUtc { get; set; }
         public Guid? ProcurementVendorLinkedBy { get; set; }
         public string? ProcurementVendorLinkReason { get; set; }
