@@ -66,7 +66,7 @@ test("inventory workspace opens, attests and posts a physical count", async ({ p
     }
     if (path === "/inventory/items/low-stock") return route.fulfill({ json: [] });
     if (path === "/inventory/items/reservations") return route.fulfill({ json: [] });
-    if (path === "/inventory/items/expiry-alerts?daysAhead=90") return route.fulfill({ json: { alerts: [] } });
+    if (path === "/inventory/items/expiry-alerts") return route.fulfill({ json: { alerts: [] } });
     if (path === "/inventory/items/quarantine") return route.fulfill({ json: [] });
     if (path === "/inventory/items/quarantine-candidates") return route.fulfill({ json: [] });
     if (path === "/inventory/reconciliation") return route.fulfill({ json: {
