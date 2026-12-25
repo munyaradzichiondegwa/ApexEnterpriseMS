@@ -2251,3 +2251,10 @@ Acceptance tests added for wrong delivery-issue linkage, cumulative return quant
 - Fixed-asset disposal reconciliation now loads the posted journal lines and checks the asset-cost credit, accumulated-depreciation debit, proceeds debit, gain/loss account type and amount, allowed account set, journal balance, exact source reference and posted/unreversed status. A regression mutates recorded disposal proceeds and requires reconciliation to fail.
 - Manufacturing WIP reconciliation now checks scrap and rework journals against their exact record references, WIP debit/credit, expense counterpart, amount, two-line structure and journal balance. Nullable journal narratives are handled safely.
 - Workflow #7300 failed because the earlier supplier-credit source check referenced a non-existent `PurchaseOrder.SupplierId`; migration drift did not establish a separate model drift because its preliminary build failed first. The invalid property references have been corrected. Workflow #7305 is running against the subsequent head; its final build, PostgreSQL tests, migration drift, browser suite and boot checks remain unverified.
+
+### Fixed-asset impairment reconciliation — 25 December 2026
+
+- Lifecycle reconciliation now checks posted impairment source journals by exact assessment reference and journal source, the accumulated-impairment credit, the optional OCI revaluation-surplus reversal debit, the optional P&L impairment expense debit, account roles, amount allocation and journal balance.
+- A posted zero-loss assessment is correctly treated as a valid no-journal outcome; a zero-loss assessment with an unexpected journal is flagged.
+- Added PostgreSQL regression coverage for a tampered impairment amount and a valid zero-loss assessment.
+- These controls complement acquisition-source and disposal-journal reconciliation. Exact-head PostgreSQL acceptance is still pending.
