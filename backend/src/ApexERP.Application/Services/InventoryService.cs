@@ -990,9 +990,16 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException("The counted expiry date conflicts with the existing identity of this lot.");
                 }
 
+                // A zero-balance placeholder and an explicitly added line must not
+                // both claim the same newly discovered lot or serial.
+                if (countedQuantity > 0m && (item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking) &&
+                    await _db.InventoryCountLines.AnyAsync(x => x.CompanyId == companyId &&
+                        x.InventoryCountId == countId && x.InventoryItemId == item.Id && x.Id != line.Id &&
+                        x.IsCounted && x.CountedQuantity > 0m &&
+                        x.CountedLotNumber == resolvedLotNumber && x.CountedSerialNumber == resolvedSerialNumber, token))
+                    throw new InvalidOperationException("This physical count already records the same lot or serial identity on another line.");
+
                 line.CountedQuantity = countedQuantity;
-                line.CountedBy = recordedBy;
-                line.CountedAt = DateTime.UtcNow;
                 line.CountedBy = recordedBy;
                 line.CountedAt = DateTime.UtcNow;
                 line.CountedLotNumber = resolvedLotNumber;
@@ -1024,6 +1031,15 @@ namespace ApexERP.Application.Services
                     .OrderBy(x => x.InventoryItemId).ThenBy(x => x.Id).ToListAsync(token);
                 if (lines.Count == 0 || lines.Any(x => !x.IsCounted))
                     throw new InvalidOperationException("Every inventory count line must have an independently recorded physical quantity before posting.");
+
+                if (lines.Any(x => x.CountedBy == postedBy))
+                    throw new InvalidOperationException("A physical count recorder cannot post their own count.");
+                var duplicateIdentities = lines.Where(x => x.CountedQuantity > 0m &&
+                    (x.CountedLotNumber != null || x.CountedSerialNumber != null))
+                    .GroupBy(x => new { x.InventoryItemId, x.CountedLotNumber, x.CountedSerialNumber })
+                    .Any(g => g.Count() > 1);
+                if (duplicateIdentities)
+                    throw new InvalidOperationException("A lot or serial identity is counted more than once.");
 
                 // Freeze each item before comparing the physical-count snapshot with current stock.
                 // A receipt or issue after the snapshot requires a fresh count, not a stale adjustment.
