@@ -15,7 +15,8 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
         Guid WarehouseId, Guid SalesOrderId, Guid FirstSalesOrderLineId, Guid SecondSalesOrderLineId,
         Guid DeliveryNoteId, Guid FirstDeliveryLineId, Guid SecondDeliveryLineId,
         Guid FirstIssueMovementId, Guid SecondIssueMovementId, Guid InvoiceId,
-        Guid FirstInvoiceLineId, Guid SecondInvoiceLineId, Guid ArControlAccountId);
+        Guid FirstInvoiceLineId, Guid SecondInvoiceLineId, Guid AssetAccountId, Guid CogsAccountId,
+        Guid ArControlAccountId, Guid VatOutputAccountId);
 
     private static async Task<Seed> SeedAsync(TestDb db)
     {
@@ -37,6 +38,7 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
         var cogsAccountId = Guid.NewGuid();
         var revenueAccountId = Guid.NewGuid();
         var arControlAccountId = Guid.NewGuid();
+        var vatOutputAccountId = Guid.NewGuid();
         var invoiceId = Guid.NewGuid();
         var firstInvoiceLineId = Guid.NewGuid();
         var secondInvoiceLineId = Guid.NewGuid();
@@ -58,7 +60,8 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
             new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
             new GlAccount { Id = cogsAccountId, CompanyId = companyId, Code = "5100", Name = "Cost of sales", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
             new GlAccount { Id = revenueAccountId, CompanyId = companyId, Code = "4000", Name = "Sales revenue", Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true },
-            new GlAccount { Id = arControlAccountId, CompanyId = companyId, Code = "1200", Name = "Accounts receivable", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
+            new GlAccount { Id = arControlAccountId, CompanyId = companyId, Code = "1200", Name = "Accounts receivable", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+            new GlAccount { Id = vatOutputAccountId, CompanyId = companyId, Code = "2200", Name = "VAT output", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
         context.Customers.Add(new Customer
         {
             Id = customerId, CompanyId = companyId, Code = "RETURN-SOURCE-CUSTOMER",
@@ -155,7 +158,8 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
 
         return new Seed(tenantId, companyId, actorId, customerId, itemId, warehouseId, orderId,
             firstOrderLineId, secondOrderLineId, noteId, firstDeliveryLineId, secondDeliveryLineId,
-            firstMovementId, secondMovementId, invoiceId, firstInvoiceLineId, secondInvoiceLineId, arControlAccountId);
+            firstMovementId, secondMovementId, invoiceId, firstInvoiceLineId, secondInvoiceLineId,
+            assetAccountId, cogsAccountId, arControlAccountId, vatOutputAccountId);
     }
 
     private static CustomerReturn NewReturn(Seed seed, string number) => new()
@@ -473,4 +477,137 @@ public sealed class CustomerReturnSourceIntegrityIntegrationTests
             Assert.Equal(2, await context.ArCreditNotes.CountAsync(x => x.CompanyId == seed.CompanyId));
         }
     }
+
+    [PostgresFact]
+    public async Task Customer_return_inventory_and_vat_credit_postings_reconcile_to_original_sources()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seed = await SeedAsync(db);
+        var approverId = Guid.NewGuid();
+
+        // Give both dispatched source movements their actual posted COGS/inventory journals.
+        // Customer-return posting must reverse the exact source accounts, not current item defaults.
+        await using (var sourceContext = db.NewContext(seed.CompanyId, seed.ActorId, seed.TenantId))
+        {
+            var audit = new AuditService(sourceContext);
+            var gl = new GlPostingService(sourceContext, audit, new JournalControlOptions());
+            foreach (var movementId in new[] { seed.FirstIssueMovementId, seed.SecondIssueMovementId })
+            {
+                var sourceJournal = await gl.PostAsync(seed.CompanyId,
+                    new DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc), JournalSource.Inventory,
+                    "Original sale inventory issue", $"SOURCE-ISSUE-{movementId:N}",
+                    new[]
+                    {
+                        new GlLineRequest(seed.CogsAccountId, 20m, 0m, "USD", 1m, null, "Original COGS"),
+                        new GlLineRequest(seed.AssetAccountId, 0m, 20m, "USD", 1m, null, "Original inventory relief")
+                    }, postedBy: seed.ActorId);
+                var movement = await sourceContext.InventoryMovements.SingleAsync(x => x.Id == movementId);
+                movement.JournalEntryId = sourceJournal.Id;
+                await sourceContext.SaveChangesAsync();
+            }
+
+            var invoice = await sourceContext.ArInvoices.SingleAsync(x => x.Id == seed.InvoiceId);
+            invoice.VatAmount = 15m;
+            invoice.Total = 115m;
+            invoice.Outstanding = 115m;
+            invoice.VatOutputAccountId = seed.VatOutputAccountId;
+            var firstInvoiceLine = await sourceContext.ArInvoiceLines.SingleAsync(x => x.Id == seed.FirstInvoiceLineId);
+            firstInvoiceLine.LineVat = 7.5m;
+            firstInvoiceLine.LineTotal = 57.5m;
+            var secondInvoiceLine = await sourceContext.ArInvoiceLines.SingleAsync(x => x.Id == seed.SecondInvoiceLineId);
+            secondInvoiceLine.LineVat = 7.5m;
+            secondInvoiceLine.LineTotal = 57.5m;
+            var item = await sourceContext.InventoryItems.SingleAsync(x => x.Id == seed.ItemId);
+            item.QuantityOnHand = 0m;
+            item.AverageCost = 4m;
+            await sourceContext.SaveChangesAsync();
+        }
+
+        Guid returnId;
+        Guid returnLineId;
+        await using (var context = db.NewContext(seed.CompanyId, seed.ActorId, seed.TenantId))
+        {
+            var audit = new AuditService(context);
+            var gl = new GlPostingService(context, audit, new JournalControlOptions());
+            var inventory = new InventoryService(context, gl);
+            var returns = new CustomerReturnService(context, inventory, audit);
+            var customerReturn = await returns.CreateAsync(seed.CompanyId, seed.DeliveryNoteId,
+                new DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc), "End-to-end customer return acceptance",
+                new[]
+                {
+                    new CustomerReturnLineInput(seed.FirstDeliveryLineId, 5m,
+                        SourceInventoryMovementId: seed.FirstIssueMovementId)
+                }, seed.ActorId);
+            returnId = customerReturn.Id;
+            returnLineId = customerReturn.Lines.Single().Id;
+
+            await returns.ReceiveAsync(seed.CompanyId, returnId, seed.ActorId);
+            await returns.InspectAsync(seed.CompanyId, returnId,
+                new[] { new CustomerReturnInspectionInput(returnLineId, 5m, 0m, "Restock", "Original goods inspected and accepted") },
+                seed.ActorId);
+            var postedReturn = await returns.PostInventoryAsync(seed.CompanyId, returnId, seed.ActorId);
+
+            Assert.Equal("Posted", postedReturn.Status);
+            var postedLine = Assert.Single(postedReturn.Lines);
+            Assert.Equal(20m, postedLine.CostOfSalesReversal);
+            Assert.NotNull(postedLine.InventoryMovementId);
+            var receipt = await context.InventoryMovements.SingleAsync(x => x.Id == postedLine.InventoryMovementId);
+            Assert.Equal(MovementType.CustomerReturn, receipt.MovementType);
+            Assert.Equal(5m, receipt.Quantity);
+            Assert.Equal(seed.FirstIssueMovementId, receipt.DeliveryNoteLineId.HasValue ? seed.FirstIssueMovementId : Guid.Empty);
+            Assert.Equal(returnId, receipt.CustomerReturnId);
+            Assert.Equal(returnLineId, receipt.CustomerReturnLineId);
+            Assert.NotNull(receipt.JournalEntryId);
+
+            var item = await context.InventoryItems.SingleAsync(x => x.Id == seed.ItemId);
+            Assert.Equal(5m, item.QuantityOnHand);
+
+            var reversalLines = await context.JournalLines.Where(x => x.JournalEntryId == receipt.JournalEntryId).ToListAsync();
+            Assert.Equal(2, reversalLines.Count);
+            Assert.Contains(reversalLines, x => x.GlAccountId == seed.AssetAccountId && x.Debit == 20m);
+            Assert.Contains(reversalLines, x => x.GlAccountId == seed.CogsAccountId && x.Credit == 20m);
+        }
+
+        await using (var context = db.NewContext(seed.CompanyId, seed.ActorId, seed.TenantId))
+        {
+            var audit = new AuditService(context);
+            var governance = new GovernanceService(context, audit, new SettingsService(context));
+            var receivables = new ReceivablesControlService(context,
+                new GlPostingService(context, audit, new JournalControlOptions()), governance, audit);
+            var credit = await receivables.CreateCreditNoteFromReturnAsync(seed.CompanyId, returnId,
+                new[] { new CustomerReturnCreditInput(returnLineId, 5m) },
+                seed.ArControlAccountId, seed.VatOutputAccountId, "Accepted returned goods and VAT reversal", seed.ActorId);
+            Assert.Equal(57.5m, credit.Amount);
+            Assert.Equal(returnId, credit.CustomerReturnId);
+
+            await receivables.ApproveCreditNoteAsync(seed.CompanyId, credit.Id, approverId);
+            var postedCredit = await receivables.PostCreditNoteAsync(seed.CompanyId, credit.Id, Guid.NewGuid());
+            Assert.Equal("Posted", postedCredit.Status);
+            Assert.NotNull(postedCredit.JournalEntryId);
+
+            var invoice = await context.ArInvoices.AsNoTracking().SingleAsync(x => x.Id == seed.InvoiceId);
+            Assert.Equal(57.5m, invoice.Outstanding);
+            Assert.Equal(InvoiceStatus.Partial, invoice.Status);
+
+            var creditLines = await context.ArCreditNoteLines.Where(x => x.ArCreditNoteId == credit.Id).ToListAsync();
+            var creditLine = Assert.Single(creditLines);
+            Assert.Equal(returnLineId, creditLine.CustomerReturnLineId);
+            Assert.Equal(seed.FirstInvoiceLineId, creditLine.ArInvoiceLineId);
+            Assert.Equal(50m, creditLine.NetAmount);
+            Assert.Equal(7.5m, creditLine.VatAmount);
+            Assert.Equal(57.5m, creditLine.TotalAmount);
+
+            var journal = await context.JournalEntries.SingleAsync(x => x.Id == postedCredit.JournalEntryId);
+            Assert.Equal(JournalSource.AR, journal.Source);
+            Assert.Equal(JournalStatus.Posted, journal.Status);
+            var journalLines = await context.JournalLines.Where(x => x.JournalEntryId == journal.Id).ToListAsync();
+            Assert.Equal(57.5m, journalLines.Sum(x => x.Debit));
+            Assert.Equal(57.5m, journalLines.Sum(x => x.Credit));
+            Assert.Contains(journalLines, x => x.GlAccountId == (await context.ArInvoiceLines
+                .Where(y => y.Id == seed.FirstInvoiceLineId).Select(y => y.GlAccountId).SingleAsync()) && x.Debit == 50m);
+            Assert.Contains(journalLines, x => x.GlAccountId == seed.VatOutputAccountId && x.Debit == 7.5m);
+            Assert.Contains(journalLines, x => x.GlAccountId == seed.ArControlAccountId && x.Credit == 57.5m);
+        }
+    }
+
 }
