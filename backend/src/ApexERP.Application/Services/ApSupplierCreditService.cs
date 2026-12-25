@@ -25,6 +25,13 @@ namespace ApexERP.Application.Services
                 await _db.Entry(supplierReturn).ReloadAsync(token);
                 if (supplierReturn.Status != "Posted")
                     throw new InvalidOperationException("Only a posted supplier return can create an AP supplier credit note.");
+                var sourceReceipt = await _db.GoodsReceipts.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                    x.Id == supplierReturn.GoodsReceiptId && x.CompanyId == companyId &&
+                    x.PurchaseOrderId == supplierReturn.PurchaseOrderId, token)
+                    ?? throw new InvalidOperationException("The supplier return's exact source goods receipt is missing or belongs to another purchase order.");
+                var sourcePurchaseOrder = await _db.PurchaseOrders.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                    x.Id == supplierReturn.PurchaseOrderId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The supplier return's source purchase order is missing.");
                 if (creditNoteDate.Date < supplierReturn.ReturnDate.Date)
                     throw new InvalidOperationException("A supplier credit note cannot be backdated before its supplier return.");
 
@@ -64,6 +71,12 @@ namespace ApexERP.Application.Services
                         !invoice.JournalEntryId.HasValue || !journalById.TryGetValue(invoice.JournalEntryId.Value, out var sourceJournal) ||
                         sourceJournal.Status != JournalStatus.Posted)
                         throw new InvalidOperationException("A supplier credit requires an unreversed, posted source AP invoice.");
+                    var sourceSupplier = await _db.Suppliers.FirstOrDefaultAsync(x =>
+                        x.Id == invoice.SupplierId && x.CompanyId == companyId, token);
+                    if (invoice.PurchaseOrderId != sourcePurchaseOrder.Id || sourceSupplier == null ||
+                        sourceSupplier.ProcurementVendorId != sourcePurchaseOrder.VendorId ||
+                        !await _db.Vendors.AnyAsync(x => x.Id == sourcePurchaseOrder.VendorId && x.CompanyId == companyId, token))
+                        throw new InvalidOperationException("The source AP invoice must link to the exact supplier-return purchase order, and its AP supplier must have an explicit, same-company procurement vendor crosswalk to that PO vendor.");
                     if (await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
                         x.ReversalOfId == sourceJournal.Id && x.Status == JournalStatus.Posted, token))
                         throw new InvalidOperationException("The source AP invoice journal has already been reversed.");
@@ -106,6 +119,20 @@ namespace ApexERP.Application.Services
                         var sourceLine = lineById[sourceLineGroup.Key];
                         if (sourceLine.Quantity <= 0m)
                             throw new InvalidOperationException("A source AP invoice line has no valid quantity.");
+                        foreach (var returnedLine in sourceLineGroup)
+                        {
+                            var receiptLine = sourceReceipt.Lines.SingleOrDefault(x =>
+                                x.Id == returnedLine.GoodsReceiptLineId);
+                            var poLine = sourcePurchaseOrder.Lines.SingleOrDefault(x =>
+                                x.Id == receiptLine?.PurchaseOrderLineId);
+                            if (receiptLine == null || poLine == null ||
+                                returnedLine.InventoryItemId != receiptLine.InventoryItemId ||
+                                returnedLine.InventoryItemId != sourceLine.InventoryItemId ||
+                                returnedLine.UnitCost != receiptLine.UnitCost ||
+                                sourceLine.PurchaseOrderLineId != receiptLine.PurchaseOrderLineId ||
+                                poLine.InventoryItemId != returnedLine.InventoryItemId)
+                                throw new InvalidOperationException("Each supplier credit line must preserve the exact return, goods-receipt, purchase-order and AP invoice item/line chain.");
+                        }
                         var priorSourceLines = previousLines.Where(x => x.ApInvoiceLineId == sourceLine.Id).ToList();
                         var priorQuantity = priorSourceLines.Sum(x => x.Quantity);
                         var currentQuantity = sourceLineGroup.Sum(x => x.Quantity);
@@ -235,18 +262,35 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The source supplier return no longer exists.");
                 await _db.AcquireTransactionLockAsync("purchase-order:" + companyId.ToString("N") + ":" +
                     supplierReturn.PurchaseOrderId.ToString("N"), token);
+                // The return was loaded before the PO lock. A concurrent cancel/post may have
+                // committed while this operation waited, so re-read its persisted state before
+                // using the source return as authority for a financial journal.
+                await _db.Entry(supplierReturn).ReloadAsync(token);
                 if (note.Status != ApSupplierCreditNoteStatus.Draft || note.JournalEntryId.HasValue)
                     throw new InvalidOperationException("Only a draft supplier credit note can be posted.");
                 if (supplierReturn.Status != "Posted" || note.Lines.Count == 0 ||
                     note.Lines.Any(x => supplierReturn.Lines.All(r => r.Id != x.SupplierReturnLineId ||
                         r.ApInvoiceLineId != x.ApInvoiceLineId || r.Quantity < x.Quantity)))
                     throw new InvalidOperationException("The credit-note lines no longer agree with the posted supplier return.");
+                var sourceReceipt = await _db.GoodsReceipts.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == supplierReturn.GoodsReceiptId &&
+                    x.PurchaseOrderId == supplierReturn.PurchaseOrderId, token)
+                    ?? throw new InvalidOperationException("The supplier return's source goods receipt no longer matches its purchase order.");
+                var sourcePurchaseOrder = await _db.PurchaseOrders.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == supplierReturn.PurchaseOrderId, token)
+                    ?? throw new InvalidOperationException("The supplier return's source purchase order no longer exists.");
                 var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == note.ApInvoiceId, token)
                     ?? throw new InvalidOperationException("The source AP invoice no longer exists.");
-                if (invoice.SupplierId != note.SupplierId || invoice.Status is not
+                var sourceSupplier = await _db.Suppliers.FirstOrDefaultAsync(x =>
+                    x.Id == invoice.SupplierId && x.CompanyId == companyId, token);
+                if (invoice.PurchaseOrderId != sourcePurchaseOrder.Id ||
+                    invoice.SupplierId != note.SupplierId || sourceSupplier == null ||
+                    sourceSupplier.ProcurementVendorId != sourcePurchaseOrder.VendorId ||
+                    !await _db.Vendors.AnyAsync(x => x.Id == sourcePurchaseOrder.VendorId && x.CompanyId == companyId, token) ||
+                    invoice.Status is not
                     (InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid) || !invoice.JournalEntryId.HasValue)
-                    throw new InvalidOperationException("The source AP invoice is no longer valid for supplier credit.");
+                    throw new InvalidOperationException("The source AP invoice must remain linked to the exact return purchase order, and its AP supplier must retain an explicit, same-company procurement vendor crosswalk to that PO vendor.");
                 var sourceJournal = await _db.JournalEntries.Include(x => x.Lines).SingleOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value && x.Status == JournalStatus.Posted, token)
                     ?? throw new InvalidOperationException("The original AP invoice journal is no longer posted.");
@@ -295,6 +339,18 @@ namespace ApexERP.Application.Services
                 foreach (var creditLine in note.Lines)
                 {
                     var sourceLine = sourceLineById[creditLine.ApInvoiceLineId];
+                    var returnLine = supplierReturn.Lines.SingleOrDefault(x =>
+                        x.Id == creditLine.SupplierReturnLineId && x.ApInvoiceLineId == creditLine.ApInvoiceLineId);
+                    var receiptLine = returnLine == null ? null : sourceReceipt.Lines.SingleOrDefault(x =>
+                        x.Id == returnLine.GoodsReceiptLineId);
+                    var sourcePoLine = receiptLine == null ? null : sourcePoLineById.GetValueOrDefault(receiptLine.PurchaseOrderLineId);
+                    if (returnLine == null || receiptLine == null || sourcePoLine == null ||
+                        returnLine.InventoryItemId != receiptLine.InventoryItemId ||
+                        returnLine.InventoryItemId != sourceLine.InventoryItemId ||
+                        returnLine.UnitCost != receiptLine.UnitCost ||
+                        sourceLine.PurchaseOrderLineId != receiptLine.PurchaseOrderLineId ||
+                        sourcePoLine.InventoryItemId != returnLine.InventoryItemId)
+                        throw new InvalidOperationException("A supplier credit line no longer matches its exact return, goods-receipt, purchase-order and AP invoice item/line source chain.");
                     if (sourceLine.GlAccountId != creditLine.ExpenseOrAssetAccountId ||
                         sourceLine.CostCentreId != creditLine.CostCentreId ||
                         sourceLine.TaxCodeId != creditLine.TaxCodeId)

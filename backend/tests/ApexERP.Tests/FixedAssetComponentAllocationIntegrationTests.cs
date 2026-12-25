@@ -31,6 +31,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         var componentTwoId = Guid.NewGuid();
         var preparerId = Guid.NewGuid();
         var posterId = Guid.NewGuid();
+        var parentAcquisitionLineId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
@@ -72,7 +73,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                 Source = JournalSource.Assets, Reference = "FA-PARENT", Status = JournalStatus.Posted,
                 Lines = new List<JournalLine>
                 {
-                    new() { Id = Guid.NewGuid(), GlAccountId = parentAssetAccountId, Debit = 1120m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 1120m, Narrative = "Opening asset carrying value before depreciation" },
+                    new() { Id = parentAcquisitionLineId, GlAccountId = parentAssetAccountId, Debit = 1120m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 1120m, Narrative = "Opening asset carrying value before depreciation" },
                     new() { Id = Guid.NewGuid(), GlAccountId = parentAccumulatedDepreciationAccountId, Credit = 200m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 200m, Narrative = "Opening accumulated depreciation" },
                     new() { Id = Guid.NewGuid(), GlAccountId = revaluationEquityAccountId, Credit = 120m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 120m, Narrative = "Opening revaluation surplus" },
                     new() { Id = Guid.NewGuid(), GlAccountId = openingBankId, Credit = 800m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 800m, Narrative = "Opening acquisition funding" }
@@ -90,7 +91,8 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                     AccumulatedDepreciation = 200m, CurrentNbv = 920m,
                     CumulativeRevaluationSurplus = 120m,
                     DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 120,
-                    ResidualValue = 100m, Status = AssetStatus.Active
+                    ResidualValue = 100m, Status = AssetStatus.Active,
+                    AcquisitionJournalLineId = parentAcquisitionLineId
                 },
                 new FixedAsset
                 {
@@ -261,6 +263,34 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         Assert.True(lifecycle.Reconciled,
             string.Join(" | ", lifecycle.Rows.SelectMany(x => x.Exceptions.Select(e => x.AssetNo + ": " + e))
                 .Concat(lifecycle.ControlAccounts.Where(x => !x.Reconciled).Select(x => x.AccountRole + ": " + x.Exception))));
+
+        // A posted impairment must reconcile to its source amounts, not just a journal ID.
+        var persistedImpairment = await verify.ImpairmentAssessments.SingleAsync(x => x.Id == componentImpairmentId);
+        persistedImpairment.ImpairmentLoss = 51m;
+        await verify.SaveChangesAsync();
+        var alteredImpairment = await depreciationService.GetLifecycleReconciliationAsync(companyId);
+        var alteredImpairmentRow = alteredImpairment.Rows.Single(x => x.AssetId == componentOneId);
+        Assert.False(alteredImpairmentRow.JournalEvidenceComplete);
+        Assert.Contains(alteredImpairmentRow.Exceptions, x => x.Contains("exact accumulated-impairment"));
+
+        persistedImpairment.ImpairmentLoss = 50m;
+        verify.ImpairmentAssessments.Add(new ImpairmentAssessment
+        {
+            Id = Guid.NewGuid(), CompanyId = companyId, FixedAssetId = componentTwoId,
+            AssessmentDate = new DateTime(2027, 2, 1), CarryingAmount = componentTwo.CurrentNbv,
+            FairValueLessCostsToSell = componentTwo.CurrentNbv, ValueInUse = componentTwo.CurrentNbv,
+            RecoverableAmount = componentTwo.CurrentNbv, ImpairmentLoss = 0m,
+            Indicators = "No impairment indicator requiring a write-down",
+            Assumptions = "Recoverable amount equals carrying amount", Status = "Posted",
+            CreatedBy = impairmentPreparer
+        });
+        await verify.SaveChangesAsync();
+        var zeroLossLifecycle = await depreciationService.GetLifecycleReconciliationAsync(companyId);
+        Assert.True(zeroLossLifecycle.Rows.Single(x => x.AssetId == componentTwoId).JournalEvidenceComplete);
+        Assert.True(zeroLossLifecycle.Reconciled,
+            string.Join(" | ", zeroLossLifecycle.Rows.SelectMany(x => x.Exceptions.Select(e => x.AssetNo + ": " + e))
+                .Concat(zeroLossLifecycle.ControlAccounts.Where(x => !x.Reconciled).Select(x => x.AccountRole + ": " + x.Exception))));
+
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             depreciationService.PrepareComponentCostAllocationAsync(companyId, parentId,
                 new DateTime(2026, 12, 14), "Backdated component allocation",

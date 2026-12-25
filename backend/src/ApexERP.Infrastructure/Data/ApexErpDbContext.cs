@@ -124,8 +124,13 @@ namespace ApexERP.Infrastructure.Data
 
         // CRM & Sales
         public DbSet<CrmLead> CrmLeads => Set<CrmLead>();
+        public DbSet<SalesQuote> SalesQuotes => Set<SalesQuote>();
         public DbSet<SalesOrder> SalesOrders => Set<SalesOrder>();
         public DbSet<SalesOrderLine> SalesOrderLines => Set<SalesOrderLine>();
+        public DbSet<DeliveryNote> DeliveryNotes => Set<DeliveryNote>();
+        public DbSet<DeliveryNoteLine> DeliveryNoteLines => Set<DeliveryNoteLine>();
+        public DbSet<CustomerReturn> CustomerReturns => Set<CustomerReturn>();
+        public DbSet<CustomerReturnLine> CustomerReturnLines => Set<CustomerReturnLine>();
 
         // Manufacturing
         public DbSet<BomHeader> BomHeaders => Set<BomHeader>();
@@ -183,6 +188,7 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<EclProvisionRun> EclProvisionRuns => Set<EclProvisionRun>();
         public DbSet<CreditLimitOverride> CreditLimitOverrides => Set<CreditLimitOverride>();
         public DbSet<ArCreditNote> ArCreditNotes => Set<ArCreditNote>();
+        public DbSet<ArCreditNoteLine> ArCreditNoteLines => Set<ArCreditNoteLine>();
         public DbSet<ApPaymentRun> ApPaymentRuns => Set<ApPaymentRun>();
         public DbSet<ApPaymentRunItem> ApPaymentRunItems => Set<ApPaymentRunItem>();
         public DbSet<SupplierBankChange> SupplierBankChanges => Set<SupplierBankChange>();
@@ -791,6 +797,15 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<GlAccount>().HasIndex(a => new { a.CompanyId, a.Code }).IsUnique();
             modelBuilder.Entity<Customer>().HasIndex(c => new { c.CompanyId, c.Code }).IsUnique();
             modelBuilder.Entity<Supplier>().HasIndex(s => new { s.CompanyId, s.Code }).IsUnique();
+            modelBuilder.Entity<Supplier>().HasIndex(s => new { s.CompanyId, s.ProcurementVendorId })
+                .IsUnique().HasFilter("\"ProcurementVendorId\" IS NOT NULL");
+            modelBuilder.Entity<Supplier>().HasIndex(s => s.ProcurementVendorId)
+                .HasDatabaseName("IX_Suppliers_ProcurementVendorId");
+            modelBuilder.Entity<Supplier>()
+                .HasOne(s => s.ProcurementVendor)
+                .WithMany()
+                .HasForeignKey(s => s.ProcurementVendorId)
+                .OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<InventoryItem>().HasIndex(i => new { i.CompanyId, i.Sku }).IsUnique();
             modelBuilder.Entity<Employee>().HasIndex(e => new { e.CompanyId, e.EmployeeNo }).IsUnique();
             modelBuilder.Entity<ArInvoice>().HasIndex(i => new { i.CompanyId, i.InvoiceNo }).IsUnique();
@@ -981,6 +996,116 @@ namespace ApexERP.Infrastructure.Data
                 .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("FK_PurchaseOrders_Projects_ProjectId");
 
+            modelBuilder.Entity<SalesOrder>().Property(x => x.Currency).HasMaxLength(3);
+            modelBuilder.Entity<SalesQuote>().Property(x => x.VersionsJson).HasColumnType("jsonb");
+            modelBuilder.Entity<SalesQuote>().Property(x => x.QuoteNo).HasMaxLength(40);
+            modelBuilder.Entity<SalesQuote>().Property(x => x.Status).HasMaxLength(24);
+            modelBuilder.Entity<SalesQuote>().ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_SalesQuotes_Version", "\"CurrentVersion\" >= 1");
+                t.HasCheckConstraint("CK_SalesQuotes_Validity", "\"ValidUntil\" >= \"QuoteDate\"");
+                t.HasCheckConstraint("CK_SalesQuotes_VersionsJson", "jsonb_typeof(\"VersionsJson\") = 'array' AND jsonb_array_length(\"VersionsJson\") = \"CurrentVersion\"");
+                t.HasCheckConstraint("CK_SalesQuotes_Status", "\"Status\" IN ('Draft', 'PendingApproval', 'Approved', 'Rejected', 'Converted')");
+                t.HasCheckConstraint("CK_SalesQuotes_Conversion", "(\"Status\" = 'Converted') = (\"ConvertedSalesOrderId\" IS NOT NULL)");
+                t.HasCheckConstraint("CK_SalesQuotes_Approval", "(\"Status\" IN ('Approved', 'Converted') AND \"ApprovedBy\" IS NOT NULL AND \"ApprovedAt\" IS NOT NULL) OR (\"Status\" NOT IN ('Approved', 'Converted') AND \"ApprovedBy\" IS NULL AND \"ApprovedAt\" IS NULL)");
+                t.HasCheckConstraint("CK_SalesQuotes_Submission", "(\"Status\" = 'Draft' AND \"SubmittedAt\" IS NULL) OR (\"Status\" <> 'Draft' AND \"SubmittedAt\" IS NOT NULL)");
+                t.HasCheckConstraint("CK_SalesQuotes_IndependentApproval", "\"ApprovedBy\" IS NULL OR \"CreatedBy\" IS NULL OR \"ApprovedBy\" <> \"CreatedBy\"");
+                t.HasCheckConstraint("CK_SalesQuotes_RejectionReason", "\"Status\" <> 'Rejected' OR length(trim(coalesce(\"DecisionReason\", ''))) > 0");
+            });
+            modelBuilder.Entity<SalesQuote>().HasIndex(x => new { x.CompanyId, x.QuoteNo }).IsUnique();
+            modelBuilder.Entity<SalesQuote>().HasIndex(x => new { x.CompanyId, x.CustomerId, x.Status });
+            modelBuilder.Entity<SalesQuote>().HasOne<Customer>().WithMany()
+                .HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<SalesQuote>().HasOne<SalesOrder>().WithMany()
+                .HasForeignKey(x => x.ConvertedSalesOrderId).OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<DeliveryNote>().Property(x => x.NoteNumber).HasMaxLength(40);
+            modelBuilder.Entity<DeliveryNote>().Property(x => x.Status).HasMaxLength(16);
+            modelBuilder.Entity<DeliveryNote>().Property(x => x.RecipientName).HasMaxLength(200);
+            modelBuilder.Entity<DeliveryNote>().Property(x => x.SignedBy).HasMaxLength(200);
+            modelBuilder.Entity<DeliveryNote>().Property(x => x.EvidenceReference).HasMaxLength(500);
+            modelBuilder.Entity<DeliveryNote>().ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_DeliveryNotes_Status", "\"Status\" IN ('Draft', 'Posted', 'Cancelled')");
+                t.HasCheckConstraint("CK_DeliveryNotes_PostedEvidence", "\"Status\" <> 'Posted' OR (length(trim(\"RecipientName\")) > 0 AND length(trim(coalesce(\"SignedBy\", ''))) > 0 AND \"SignedAt\" IS NOT NULL AND length(trim(coalesce(\"EvidenceReference\", ''))) > 0 AND \"PostedAt\" IS NOT NULL AND \"PostedBy\" IS NOT NULL)");
+            });
+            modelBuilder.Entity<DeliveryNote>().HasIndex(x => new { x.CompanyId, x.NoteNumber }).IsUnique();
+            modelBuilder.Entity<DeliveryNote>().HasIndex(x => new { x.CompanyId, x.SalesOrderId, x.Status });
+            modelBuilder.Entity<DeliveryNote>().HasMany(x => x.Lines).WithOne()
+                .HasForeignKey(x => x.DeliveryNoteId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<DeliveryNote>().HasOne<SalesOrder>().WithMany()
+                .HasForeignKey(x => x.SalesOrderId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<DeliveryNote>().HasOne<Warehouse>().WithMany()
+                .HasForeignKey(x => x.WarehouseId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<DeliveryNoteLine>().HasIndex(x => new { x.CompanyId, x.SalesOrderLineId, x.DeliveryNoteId }).IsUnique();
+            modelBuilder.Entity<DeliveryNoteLine>().ToTable(t =>
+                t.HasCheckConstraint("CK_DeliveryNoteLines_Quantity", "\"Quantity\" > 0"));
+            modelBuilder.Entity<DeliveryNoteLine>().HasOne<SalesOrderLine>().WithMany()
+                .HasForeignKey(x => x.SalesOrderLineId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<DeliveryNoteLine>().HasOne<InventoryItem>().WithMany()
+                .HasForeignKey(x => x.InventoryItemId).OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<CustomerReturn>().Property(x => x.ReturnNumber).HasMaxLength(40);
+            modelBuilder.Entity<CustomerReturn>().Property(x => x.Status).HasMaxLength(16);
+            modelBuilder.Entity<CustomerReturn>().Property(x => x.Reason).HasMaxLength(1000);
+            modelBuilder.Entity<CustomerReturn>().HasIndex(x => new { x.CompanyId, x.ReturnNumber }).IsUnique();
+            modelBuilder.Entity<CustomerReturn>().HasIndex(x => new { x.CompanyId, x.DeliveryNoteId, x.Status });
+            modelBuilder.Entity<CustomerReturn>().HasIndex(x => x.SalesOrderId);
+            modelBuilder.Entity<CustomerReturn>().HasIndex(x => x.DeliveryNoteId);
+            modelBuilder.Entity<CustomerReturn>().HasIndex(x => x.CustomerId);
+            modelBuilder.Entity<CustomerReturn>().ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_CustomerReturns_Status", "\"Status\" IN ('Draft','Received','Inspected','Posted','Cancelled')");
+                t.HasCheckConstraint("CK_CustomerReturns_ReceivedEvidence", "\"Status\" NOT IN ('Received','Inspected','Posted') OR (\"ReceivedBy\" IS NOT NULL AND \"ReceivedAt\" IS NOT NULL)");
+                t.HasCheckConstraint("CK_CustomerReturns_InspectionEvidence", "\"Status\" NOT IN ('Inspected','Posted') OR (\"InspectedBy\" IS NOT NULL AND \"InspectedAt\" IS NOT NULL)");
+                t.HasCheckConstraint("CK_CustomerReturns_PostedEvidence", "\"Status\" <> 'Posted' OR (\"PostedBy\" IS NOT NULL AND \"PostedAt\" IS NOT NULL)");
+            });
+            modelBuilder.Entity<CustomerReturn>().HasMany(x => x.Lines).WithOne()
+                .HasForeignKey(x => x.CustomerReturnId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<CustomerReturn>().HasOne<SalesOrder>().WithMany().HasForeignKey(x => x.SalesOrderId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<CustomerReturn>().HasOne<DeliveryNote>().WithMany().HasForeignKey(x => x.DeliveryNoteId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<CustomerReturn>().HasOne<Customer>().WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => new { x.CompanyId, x.DeliveryNoteLineId });
+            modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.CustomerReturnId);
+            modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.DeliveryNoteLineId);
+            modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.InventoryItemId);
+            modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.WarehouseId);
+            modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.SourceInventoryMovementId);
+            modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.InventoryLotBalanceId);
+            modelBuilder.Entity<CustomerReturnLine>().HasIndex(x => x.ArInvoiceLineId);
+            modelBuilder.Entity<CustomerReturnLine>().ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_CustomerReturnLines_Quantity", "\"QuantityReturned\" > 0 AND \"QuantityAccepted\" >= 0 AND \"QuantityRejected\" >= 0 AND \"QuantityAccepted\" + \"QuantityRejected\" <= \"QuantityReturned\"");
+                t.HasCheckConstraint("CK_CustomerReturnLines_Cost", "\"UnitCost\" >= 0 AND \"CostOfSalesReversal\" >= 0");
+                t.HasCheckConstraint("CK_CustomerReturnLines_InspectionStatus", "\"InspectionStatus\" IN ('Pending','Accepted','Partial','Rejected')");
+                t.HasCheckConstraint("CK_CustomerReturnLines_Disposition", "\"Disposition\" IN ('Quarantine','Restock','Rework','Scrap','ReturnToCustomer')");
+            });
+            modelBuilder.Entity<CustomerReturnLine>().HasOne<DeliveryNoteLine>().WithMany().HasForeignKey(x => x.DeliveryNoteLineId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<CustomerReturnLine>().HasOne<InventoryItem>().WithMany().HasForeignKey(x => x.InventoryItemId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<CustomerReturnLine>().HasOne<Warehouse>().WithMany().HasForeignKey(x => x.WarehouseId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<CustomerReturnLine>().HasOne<InventoryMovement>().WithMany().HasForeignKey(x => x.SourceInventoryMovementId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<CustomerReturnLine>().HasOne<InventoryLotBalance>().WithMany().HasForeignKey(x => x.InventoryLotBalanceId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<CustomerReturnLine>().HasOne<ArInvoiceLine>().WithMany().HasForeignKey(x => x.ArInvoiceLineId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ArCreditNoteLine>().HasIndex(x => new { x.CompanyId, x.CustomerReturnLineId });
+            modelBuilder.Entity<ArCreditNoteLine>().HasIndex(x => x.ArCreditNoteId);
+            modelBuilder.Entity<ArCreditNoteLine>().HasIndex(x => x.ArInvoiceLineId);
+            modelBuilder.Entity<ArCreditNoteLine>().ToTable(t => t.HasCheckConstraint("CK_ArCreditNoteLines_Amounts", "\"Quantity\" > 0 AND \"NetAmount\" >= 0 AND \"VatAmount\" >= 0 AND \"TotalAmount\" = \"NetAmount\" + \"VatAmount\""));
+            modelBuilder.Entity<ArCreditNoteLine>().HasOne<ArCreditNote>().WithMany().HasForeignKey(x => x.ArCreditNoteId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<ArCreditNoteLine>().HasOne<CustomerReturnLine>().WithMany().HasForeignKey(x => x.CustomerReturnLineId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ArCreditNoteLine>().HasOne<ArInvoiceLine>().WithMany().HasForeignKey(x => x.ArInvoiceLineId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ArCreditNote>().HasOne<CustomerReturn>().WithMany().HasForeignKey(x => x.CustomerReturnId).OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<InventoryMovement>().HasOne<SalesOrder>().WithMany()
+                .HasForeignKey(x => x.SalesOrderId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<InventoryMovement>().HasOne<DeliveryNote>().WithMany()
+                .HasForeignKey(x => x.DeliveryNoteId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<InventoryMovement>().HasOne<DeliveryNoteLine>().WithMany()
+                .HasForeignKey(x => x.DeliveryNoteLineId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<InventoryMovement>().HasOne<CustomerReturn>().WithMany().HasForeignKey(x => x.CustomerReturnId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<InventoryMovement>().HasOne<CustomerReturnLine>().WithMany().HasForeignKey(x => x.CustomerReturnLineId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<InventoryMovement>().HasIndex(x => x.CustomerReturnId);
+            modelBuilder.Entity<InventoryMovement>().HasIndex(x => x.CustomerReturnLineId);
+
             modelBuilder.Entity<SalesOrder>()
                 .HasMany(o => o.Lines)
                 .WithOne()
@@ -1060,6 +1185,8 @@ namespace ApexERP.Infrastructure.Data
             ApplyTenantFilter<InventoryItem>(modelBuilder);
             ApplyTenantFilter<InventoryCostLayer>(modelBuilder);
             ApplyTenantFilter<InventoryMovement>(modelBuilder);
+            ApplyTenantFilter<DeliveryNote>(modelBuilder);
+            ApplyTenantFilter<DeliveryNoteLine>(modelBuilder);
             ApplyTenantFilter<AssetCategory>(modelBuilder);
             ApplyTenantFilter<FixedAsset>(modelBuilder);
             ApplyTenantFilter<DepreciationEntry>(modelBuilder);
@@ -1071,6 +1198,7 @@ namespace ApexERP.Infrastructure.Data
             ApplyTenantFilter<PurchaseOrder>(modelBuilder);
             ApplyTenantFilter<GoodsReceipt>(modelBuilder);
             ApplyTenantFilter<CrmLead>(modelBuilder);
+            ApplyTenantFilter<SalesQuote>(modelBuilder);
             ApplyTenantFilter<SalesOrder>(modelBuilder);
             ApplyTenantFilter<BomHeader>(modelBuilder);
             ApplyTenantFilter<WorkOrder>(modelBuilder);
@@ -1269,6 +1397,10 @@ namespace ApexERP.Infrastructure.Data
                 .HasOne<CostCentre>().WithMany().HasForeignKey(x => x.CostCentreId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<ArInvoiceLine>()
                 .HasOne<CostCentre>().WithMany().HasForeignKey(x => x.CostCentreId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ArInvoiceLine>()
+                .HasOne<SalesOrderLine>().WithMany().HasForeignKey(x => x.SalesOrderLineId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<ArInvoiceLine>().HasIndex(x => new { x.ArInvoiceId, x.SalesOrderLineId })
+                .IsUnique().HasFilter("\"SalesOrderLineId\" IS NOT NULL");
             modelBuilder.Entity<ApInvoiceLine>()
                 .HasOne<CostCentre>().WithMany().HasForeignKey(x => x.CostCentreId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<ApInvoiceLine>()

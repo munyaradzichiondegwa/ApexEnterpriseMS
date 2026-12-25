@@ -58,6 +58,7 @@ namespace ApexERP.Domain.Entities
     public class ArInvoiceLine : BaseEntity
     {
         public Guid ArInvoiceId { get; set; }
+        public Guid? SalesOrderLineId { get; set; }
         public string Description { get; set; } = string.Empty;
         public Guid? InventoryItemId { get; set; }
         public decimal Quantity { get; set; } = 1;
@@ -118,6 +119,15 @@ namespace ApexERP.Domain.Entities
         /// <summary>Group/Inter-Company (PRD Module 2): set when this "supplier" is actually another
         /// company within the same group (the counterparty of a mirror-posted intercompany invoice).</summary>
         public Guid? LinkedCompanyId { get; set; }
+
+        /// <summary>Explicit procurement Vendor identity for this AP Supplier. A link is set only by the audited
+        /// crosswalk command and is immutable once assigned; matching names or codes are never identity evidence.</summary>
+        public Guid? ProcurementVendorId { get; set; }
+        public Vendor? ProcurementVendor { get; set; }
+        public DateTime? ProcurementVendorLinkedAtUtc { get; set; }
+        public Guid? ProcurementVendorLinkedBy { get; set; }
+        public string? ProcurementVendorLinkReason { get; set; }
+        public string? ProcurementVendorLinkEvidenceReference { get; set; }
     }
 
     public class ApInvoice : TenantEntity

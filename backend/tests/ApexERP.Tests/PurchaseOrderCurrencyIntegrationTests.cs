@@ -30,7 +30,11 @@ public sealed class PurchaseOrderCurrencyIntegrationTests
         seed.Suppliers.Add(new Supplier
         {
             Id = supplierId, CompanyId = companyId, Code = "PO-CUR-S",
-            Name = "PO Currency Supplier", Currency = "USD"
+            Name = "PO Currency Supplier", Currency = "USD",
+            ProcurementVendorId = vendorId, ProcurementVendorLinkedAtUtc = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+            ProcurementVendorLinkedBy = Guid.NewGuid(),
+            ProcurementVendorLinkReason = "Seeded fixture confirms both records are the same legal counterparty.",
+            ProcurementVendorLinkEvidenceReference = "TEST-KYC-PO-CUR-001"
         });
         seed.PurchaseOrders.Add(new PurchaseOrder
         {
@@ -79,6 +83,31 @@ public sealed class PurchaseOrderCurrencyIntegrationTests
         Assert.Equal("USD", reconciled.Currency);
         reconciled.Currency = "ZWL";
         await Assert.ThrowsAsync<DbUpdateException>(() => verify.SaveChangesAsync());
+    }
+
+    [PostgresFact]
+    public async Task AP_capture_rejects_a_PO_vendor_without_an_explicit_supplier_crosswalk()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seeded = await SeedAsync(db, "USD");
+        await using var ctx = db.NewContext(seeded.CompanyId);
+        var unmappedSupplierId = Guid.NewGuid();
+        ctx.Suppliers.Add(new Supplier
+        {
+            Id = unmappedSupplierId, CompanyId = seeded.CompanyId,
+            Code = "PO-CUR-UNMAPPED", Name = "Unmapped AP supplier", Currency = "USD"
+        });
+        await ctx.SaveChangesAsync();
+        var service = CreateService(ctx);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateInvoiceAsync(seeded.CompanyId, unmappedSupplierId,
+                new DateTime(2026, 12, 2), "USD", 1m,
+                Array.Empty<ApInvoiceLineRequest>(), purchaseOrderId: seeded.PurchaseOrderId));
+
+        Assert.Contains("explicit", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("crosswalk", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await ctx.ApInvoices.ToListAsync());
     }
 
     [PostgresFact]

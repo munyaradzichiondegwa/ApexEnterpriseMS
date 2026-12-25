@@ -939,25 +939,33 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             var service = new FixedAssetService(ctx, gl);
             // Seed opening control-account balances for the parent asset and its
             // pre-existing revaluation surplus before testing subsequent lifecycle journals.
-            await gl.PostAsync(companyId, new DateTime(2026, 12, 1), JournalSource.Assets,
-                "Opening fixed-asset balances", "FA-REVAL-OPENING",
+            var openingAssetJournal = await gl.PostAsync(companyId, new DateTime(2026, 12, 1), JournalSource.Assets,
+                "Opening fixed-asset balances", "FA-REVAL-01-OPENING",
                 new[]
                 {
                     new GlLineRequest(assetAccountId, 100m, 0m, "USD", 1m, Narrative: "Opening asset cost"),
                     new GlLineRequest(surplusAccountId, 0m, 30m, "USD", 1m, Narrative: "Opening revaluation surplus"),
                     new GlLineRequest(openingBalanceAccountId, 0m, 70m, "USD", 1m, Narrative: "Opening balance offset")
                 });
+            var parent = await ctx.FixedAssets.SingleAsync(x => x.Id == assetId);
+            parent.AcquisitionJournalLineId = openingAssetJournal.Lines.Single(x => x.GlAccountId == assetAccountId).Id;
+            await ctx.SaveChangesAsync();
+
             var component = await service.RegisterAssetAsync(companyId, "FA-REVAL-01-C1",
                 "Component asset", categoryId, new DateTime(2025, 1, 1), 10m,
                 DepreciationMethod.StraightLine, 120, 0m, null, default, assetId);
             Assert.Equal(assetId, component.ParentAssetId);
-            await gl.PostAsync(companyId, new DateTime(2026, 12, 1), JournalSource.Assets,
+            var openingComponentJournal = await gl.PostAsync(companyId, new DateTime(2026, 12, 1), JournalSource.Assets,
                 "Opening component cost", "FA-REVAL-01-C1-OPENING",
                 new[]
                 {
                     new GlLineRequest(assetAccountId, 10m, 0m, "USD", 1m, Narrative: "Opening component cost"),
                     new GlLineRequest(openingBalanceAccountId, 0m, 10m, "USD", 1m, Narrative: "Opening component offset")
                 });
+            var savedComponent = await ctx.FixedAssets.SingleAsync(x => x.Id == component.Id);
+            savedComponent.AcquisitionJournalLineId = openingComponentJournal.Lines.Single(x => x.GlAccountId == assetAccountId).Id;
+            await ctx.SaveChangesAsync();
+
             var revaluation = await service.RevalueAsync(companyId, assetId,
                 new DateTime(2026, 12, 20), 50m, "Independent valuer");
             Assert.Equal(-50m, revaluation.SurplusAmount);
@@ -1027,6 +1035,18 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 lifecycle.ControlAccounts.Where(x => !x.Reconciled).Select(x =>
                     $"{x.AccountRole} ({x.AccountCode}) difference {x.Difference:N2}: {x.Exception}"))));
         Assert.Contains(lifecycle.Rows, x => x.AssetId == assetId && x.DisposalEvidenceComplete);
+
+        // The register's proceeds field must reconcile to the posted journal, not merely
+        // point at a posted journal with the right reference.
+        disposedAsset.DisposalProceeds = 51m;
+        await disposalCheck.SaveChangesAsync();
+        var alteredProceeds = await lifecycleService.GetLifecycleReconciliationAsync(companyId);
+        var alteredDisposalRow = alteredProceeds.Rows.Single(x => x.AssetId == assetId);
+        Assert.False(alteredDisposalRow.DisposalEvidenceComplete);
+        Assert.Contains(alteredDisposalRow.Exceptions, x => x.Contains("journal lines do not reconcile"));
+        disposedAsset.DisposalProceeds = 50m;
+        await disposalCheck.SaveChangesAsync();
+
         var disposal = await disposalCheck.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.Reference == "FA-REVAL-01" && x.Id != journal.Id);
         Assert.Equal(50m, disposal.Lines.Where(x => x.GlAccountId == assetAccountId).Sum(x => x.Credit));

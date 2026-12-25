@@ -80,6 +80,40 @@ namespace ApexERP.Tests
         }
     }
 
+    public class ExecutiveDashboardPermissionTests
+    {
+        [Fact]
+        public void Executive_dashboard_uses_the_same_permission_as_financial_report_readers()
+        {
+            var method = typeof(DashboardController).GetMethod("Get");
+            Assert.NotNull(method);
+            var permission = method!.GetCustomAttribute<HasPermissionAttribute>();
+            Assert.NotNull(permission);
+            Assert.Equal(Permissions.ReportsFinancialRead, permission!.Permission);
+            Assert.True(PermissionEvaluator.Has(new HashSet<string> { Permissions.ReportsFinancialRead }, permission.Permission));
+            Assert.False(PermissionEvaluator.Has(new HashSet<string> { Permissions.ReportsExport }, permission.Permission));
+        }
+    }
+
+    public class CrmSalesQuotePermissionTests
+    {
+        [Fact]
+        public void Quote_approval_and_rejection_require_explicit_independent_approval_permission()
+        {
+            Assert.True(Permissions.IsKnown(Permissions.CrmSalesQuotesApprove));
+            foreach (var name in new[] { "ApproveSalesQuote", "RejectSalesQuote" })
+            {
+                var method = typeof(CrmController).GetMethod(name);
+                Assert.NotNull(method);
+                var permission = method!.GetCustomAttribute<HasPermissionAttribute>();
+                Assert.NotNull(permission);
+                Assert.Equal(Permissions.CrmSalesQuotesApprove, permission!.Permission);
+                Assert.False(PermissionEvaluator.Has(new HashSet<string> { "crm.write" }, permission.Permission));
+                Assert.True(PermissionEvaluator.Has(new HashSet<string> { Permissions.CrmSalesQuotesApprove }, permission.Permission));
+            }
+        }
+    }
+
     public class Ifrs18PresentationPermissionTests
     {
         [Fact]
@@ -352,6 +386,20 @@ namespace ApexERP.Tests
                 .SelectMany(f => f.AuthorizeData ?? Array.Empty<IAuthorizeData>())
                 .Select(d => d.Policy!)
                 .ToArray();
+
+        [Fact]
+        public void Controls_dashboard_is_scoped_to_controls_read_not_financial_report_read()
+        {
+            var method = typeof(ControlsDashboardController).GetMethod("Get");
+            Assert.NotNull(method);
+            Assert.Null(method!.GetCustomAttribute<HasPermissionAttribute>());
+
+            var controller = Model(typeof(ControlsDashboardController));
+            var action = controller.Actions.Single(a => a.ActionName == "Get");
+            Assert.Equal(new[] { "perm:controls.read" }, Required(action));
+            Assert.False(PermissionEvaluator.Has(new HashSet<string> { Permissions.ReportsFinancialRead }, "controls.read"));
+            Assert.True(PermissionEvaluator.Has(new HashSet<string> { "controls.read" }, "controls.read"));
+        }
 
         [Fact]
         public void Reads_default_to_module_read_and_writes_to_module_write()

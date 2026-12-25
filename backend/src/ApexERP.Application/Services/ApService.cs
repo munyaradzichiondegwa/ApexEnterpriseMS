@@ -59,6 +59,8 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The linked legacy purchase order has no verified currency. Reconcile its contractual denomination before capturing an invoice.");
                 if (!string.Equals(currency?.Trim(), purchaseOrder.Currency, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("The AP invoice currency must match the immutable purchase-order currency. Record any FX difference through an approved variance process.");
+                if (supplier.ProcurementVendorId != purchaseOrder.VendorId)
+                    throw new InvalidOperationException("Before capturing a PO-linked AP invoice, record the explicit, same-company AP supplier to procurement vendor crosswalk in the supplier register.");
                 if (fundCentreId.HasValue && fundCentreId != purchaseOrder.FundCentreId)
                     throw new InvalidOperationException("The invoice fund centre does not match its purchase order.");
                 if (grantId.HasValue && grantId != purchaseOrder.GrantId)
@@ -545,6 +547,16 @@ namespace ApexERP.Application.Services
                     await ProcurementPaymentMilestoneGuard.EnsureInvoiceNotCertifiedForReversalAsync(
                         _db, companyId, invoice.PurchaseOrderId.Value, invoice.Id, token);
                 }
+                // A supplier credit note is a separate posted AP subledger/GL event against this
+                // invoice. Reversing the source invoice while any draft or posted note remains
+                // active would orphan that credit chain. The PO lock above serializes this check
+                // with credit-note creation and posting for PO-backed invoices.
+                var hasActiveSupplierCreditNotes = await _db.ApSupplierCreditNotes.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ApInvoiceId == invoice.Id &&
+                    x.Status != ApSupplierCreditNoteStatus.Reversed, token);
+                if (hasActiveSupplierCreditNotes)
+                    throw new InvalidOperationException(
+                        "An AP invoice with an active supplier credit note cannot be reversed. Reverse or cancel the supplier credit note first.");
                 var reversal = await _gl.ReverseAsync(companyId, invoice.JournalEntryId.Value, reversalDate,
                     $"AP invoice {invoice.InvoiceNo} reversal: {reason.Trim()}", token, actorId);
                 if (invoice.CommitmentId.HasValue)

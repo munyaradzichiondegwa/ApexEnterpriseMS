@@ -383,6 +383,23 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException("Final inspection quantity must reconcile to the last routing operation's recorded output and the released production quantity.");
                     if (operations.Any(x => x.OperatorId == inspectorId || x.CompletedBy == inspectorId))
                         throw new InvalidOperationException("A routing operator or operation completer cannot independently perform final inspection.");
+                    // A final inspection is the terminal disposition of the batch. Do not
+                    // freeze it while an earlier operation still has unresolved rework.
+                    // Rejections from an earlier stage must remain visible in the final
+                    // disposition; a later inspection cannot silently turn them into good output.
+                    var inProcess = await _db.ManufacturingInspections.Where(x =>
+                        x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
+                        x.InspectionType == "InProcess").ToListAsync(token);
+                    var rework = await _db.ManufacturingReworkRecords.Where(x =>
+                        x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
+                        x.Status != "Rejected").ToListAsync(token);
+                    if (rework.Any(x => x.Status != "Posted") ||
+                        inProcess.Any(x => Math.Abs(rework.Where(r => r.OperationId == x.OperationId)
+                            .Sum(r => r.Quantity) - x.ReworkQuantity) > 0.000001m))
+                        throw new InvalidOperationException("All in-process rework must be reconciled and posted before final inspection.");
+                    if (inProcess.Any(x => x.RejectedQuantity > rejectedQuantity + 0.000001m))
+                        throw new InvalidOperationException("Final inspection cannot accept units already rejected by an in-process inspection.");
+
                 }
                 var inspection = new ManufacturingInspection
                 {
@@ -1169,10 +1186,10 @@ namespace ApexERP.Application.Services
             var absorptionLines = absorptionJournals.SelectMany(x => x.Lines)
                 .Where(x => x.GlAccountId == wipAccountId).ToList();
             var labourWip = absorptionLines.Where(x =>
-                x.Narrative.Contains("Capitalise direct manufacturing labour into WIP", StringComparison.Ordinal))
+                x.Narrative?.Contains("Capitalise direct manufacturing labour into WIP", StringComparison.Ordinal) == true)
                 .Sum(x => x.Debit - x.Credit);
             var overheadWip = absorptionLines.Where(x =>
-                x.Narrative.Contains("Absorb manufacturing overhead into WIP", StringComparison.Ordinal))
+                x.Narrative?.Contains("Absorb manufacturing overhead into WIP", StringComparison.Ordinal) == true)
                 .Sum(x => x.Debit - x.Credit);
             if (Math.Abs(labourWip - workOrder.TotalLabourCost) > 0.000001m)
                 exceptions.Add("Direct manufacturing labour does not reconcile between the work order and WIP GL.");
@@ -1183,6 +1200,10 @@ namespace ApexERP.Application.Services
 
             var postedScrapCost = scrapRecords.Where(x => x.Status == "Posted").Sum(x => x.ScrapCost);
             var postedReworkCost = reworkRecords.Where(x => x.Status == "Posted").Sum(x => x.ReworkCost);
+            var controlAccountIds = journals.SelectMany(x => x.Lines).Select(x => x.GlAccountId).Distinct().ToArray();
+            var controlAccountTypes = await _db.GlAccounts.Where(x =>
+                x.CompanyId == companyId && controlAccountIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, x => x.Type, ct);
             if (scrapRecords.Any(x => x.Status != "Posted" || !x.JournalEntryId.HasValue) ||
                 Math.Abs(postedScrapCost - workOrder.TotalScrapCost) > 0.000001m ||
                 Math.Abs(scrapRecords.Where(x => x.Status == "Posted").Sum(x => x.Quantity) - workOrder.TotalScrapQuantity) > 0.000001m)
@@ -1194,16 +1215,29 @@ namespace ApexERP.Application.Services
             foreach (var scrap in scrapRecords.Where(x => x.Status == "Posted"))
             {
                 var journal = journals.FirstOrDefault(x => x.Id == scrap.JournalEntryId);
+                var wipLines = journal?.Lines.Where(x => x.GlAccountId == wipAccountId).ToList() ?? new();
+                var expenseLines = journal?.Lines.Where(x => x.GlAccountId != wipAccountId &&
+                    controlAccountTypes.TryGetValue(x.GlAccountId, out var type) && type == GlAccountType.Expense).ToList() ?? new();
                 if (journal == null || journal.Status != JournalStatus.Posted ||
-                    Math.Abs(journal.Lines.Where(x => x.GlAccountId == wipAccountId).Sum(x => x.Debit - x.Credit) + scrap.ScrapCost) > 0.000001m)
-                    exceptions.Add("Scrap record " + scrap.Id + " has no matching posted WIP credit journal.");
+                    journal.Reference != "MFG-SCRAP-" + scrap.Id.ToString("N") || journal.Lines.Count != 2 ||
+                    wipLines.Count != 1 || wipLines[0].Debit != 0m || wipLines[0].Credit != scrap.ScrapCost ||
+                    expenseLines.Count != 1 || expenseLines[0].Debit != scrap.ScrapCost || expenseLines[0].Credit != 0m ||
+                    journal.Lines.Sum(x => x.Debit) != journal.Lines.Sum(x => x.Credit))
+                    exceptions.Add("Scrap record " + scrap.Id + " does not reconcile to its exact posted WIP-credit and scrap-expense journal.");
             }
             foreach (var rework in reworkRecords.Where(x => x.Status == "Posted"))
             {
                 var journal = journals.FirstOrDefault(x => x.Id == rework.JournalEntryId);
+                var wipLines = journal?.Lines.Where(x => x.GlAccountId == wipAccountId).ToList() ?? new();
+                var absorptionLinesForRework = journal?.Lines.Where(x => x.GlAccountId != wipAccountId &&
+                    controlAccountTypes.TryGetValue(x.GlAccountId, out var type) && type == GlAccountType.Expense).ToList() ?? new();
                 if (journal == null || journal.Status != JournalStatus.Posted ||
-                    Math.Abs(journal.Lines.Where(x => x.GlAccountId == wipAccountId).Sum(x => x.Debit - x.Credit) - rework.ReworkCost) > 0.000001m)
-                    exceptions.Add("Rework record " + rework.Id + " has no matching posted WIP debit journal.");
+                    journal.Reference != "MFG-REWORK-" + rework.Id.ToString("N") || journal.Lines.Count != 2 ||
+                    wipLines.Count != 1 || wipLines[0].Debit != rework.ReworkCost || wipLines[0].Credit != 0m ||
+                    absorptionLinesForRework.Count != 1 || absorptionLinesForRework[0].Debit != 0m ||
+                    absorptionLinesForRework[0].Credit != rework.ReworkCost ||
+                    journal.Lines.Sum(x => x.Debit) != journal.Lines.Sum(x => x.Credit))
+                    exceptions.Add("Rework record " + rework.Id + " does not reconcile to its exact posted WIP-debit and rework-absorption journal.");
             }
             if (workOrder.RequiresRouting && workOrder.Status == WorkOrderStatus.Completed)
             {

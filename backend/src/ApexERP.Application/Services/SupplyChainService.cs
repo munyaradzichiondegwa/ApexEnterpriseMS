@@ -887,6 +887,11 @@ namespace ApexERP.Application.Services
             var creditAppliedByNote = creditApplications.Where(x => !x.ReversedAtUtc.HasValue)
                 .GroupBy(x => x.ApSupplierCreditNoteId)
                 .ToDictionary(x => x.Key, x => x.Sum(a => a.AppliedAmount));
+            var creditSupplierIds = creditNotes.Select(x => x.SupplierId).Distinct().ToArray();
+            var creditSuppliers = creditSupplierIds.Length == 0
+                ? new List<Supplier>()
+                : await _db.Suppliers.Where(x => x.CompanyId == companyId && creditSupplierIds.Contains(x.Id)).ToListAsync(ct);
+            var creditSupplierById = creditSuppliers.ToDictionary(x => x.Id);
             foreach (var note in creditNotes)
             {
                 if (note.Subtotal != note.Lines.Sum(x => x.Subtotal) ||
@@ -907,6 +912,10 @@ namespace ApexERP.Application.Services
                     sourceInvoice.Currency != note.Currency)
                     exceptions.Add("Supplier credit note " + note.CreditNoteNo +
                         " no longer agrees with its source AP invoice supplier and currency.");
+                if (!creditSupplierById.TryGetValue(note.SupplierId, out var linkedSupplier) ||
+                    linkedSupplier.ProcurementVendorId != po.VendorId)
+                    exceptions.Add("Supplier credit note " + note.CreditNoteNo +
+                        " lacks the explicit same-company AP supplier to purchase-order vendor crosswalk.");
                 var noteJournalStatus = JournalStatus(note.JournalEntryId);
                 if (note.Status == ApSupplierCreditNoteStatus.Posted)
                 {

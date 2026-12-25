@@ -21,8 +21,30 @@ namespace ApexERP.Application.Services
 
         public async Task<CrmLead> ConvertLeadStatusAsync(Guid companyId, Guid leadId, LeadStatus newStatus, CancellationToken ct = default)
         {
+            if (!Enum.IsDefined(newStatus))
+                throw new InvalidOperationException("The requested lead status is not recognised.");
+
             var lead = await _db.CrmLeads.FirstOrDefaultAsync(l => l.Id == leadId && l.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Lead not found.");
+
+            var allowed = lead.Status switch
+            {
+                LeadStatus.New => newStatus is LeadStatus.Contacted or LeadStatus.Lost,
+                LeadStatus.Contacted => newStatus is LeadStatus.Qualified or LeadStatus.Lost,
+                LeadStatus.Qualified => newStatus is LeadStatus.Won or LeadStatus.Lost,
+                // A lost prospect may be deliberately re-opened after a new engagement.
+                LeadStatus.Lost => newStatus == LeadStatus.Contacted,
+                // Won is terminal; subsequent commercial activity belongs to the customer
+                // and sales-order lifecycle, not to a prospect lead.
+                LeadStatus.Won => false,
+                _ => false
+            };
+
+            if (newStatus == lead.Status)
+                return lead;
+            if (!allowed)
+                throw new InvalidOperationException($"Lead status cannot move from {lead.Status} to {newStatus}.");
+
             lead.Status = newStatus;
             await _db.SaveChangesAsync(ct);
             return lead;
@@ -34,8 +56,12 @@ namespace ApexERP.Application.Services
             var requestedLines = lines.ToList();
             if (requestedLines.Count == 0 || requestedLines.Any(l => l.InventoryItemId == Guid.Empty || l.Quantity <= 0m || l.UnitPrice < 0m))
                 throw new InvalidOperationException("A sales order requires at least one valid item line with positive quantity and non-negative unit price.");
-            if (!await _db.Customers.AnyAsync(c => c.Id == customerId && c.CompanyId == companyId && c.IsActive, ct))
-                throw new InvalidOperationException("The customer must be active and belong to this company.");
+            var customer = await _db.Customers.FirstOrDefaultAsync(c => c.Id == customerId &&
+                c.CompanyId == companyId && c.IsActive, ct)
+                ?? throw new InvalidOperationException("The customer must be active and belong to this company.");
+            var orderCurrency = customer.Currency.Trim().ToUpperInvariant();
+            if (orderCurrency.Length != 3 || orderCurrency.Any(c => c < 'A' || c > 'Z'))
+                throw new InvalidOperationException("The customer must have a valid three-letter transaction currency.");
             var itemIds = requestedLines.Select(l => l.InventoryItemId).Distinct().ToList();
             var items = await _db.InventoryItems.Where(i => itemIds.Contains(i.Id) && i.CompanyId == companyId && i.IsActive).ToListAsync(ct);
             if (items.Count != itemIds.Count)
@@ -59,6 +85,7 @@ namespace ApexERP.Application.Services
                 OrderNo = $"{prefix}{(count + 1):D5}",
                 CustomerId = customerId,
                 OrderDate = orderDate,
+                Currency = orderCurrency,
                 Status = SalesOrderStatus.Draft,
                 Total = lineEntities.Sum(l => l.LineTotal),
                 Lines = lineEntities
@@ -114,13 +141,20 @@ namespace ApexERP.Application.Services
                 var lineRequests = order.Lines.Select(l =>
                 {
                     var item = items.First(i => i.Id == l.InventoryItemId);
-                    return new ArInvoiceLineRequest(item.Name, l.Quantity, l.UnitPrice, null, item.SalesAccountId ?? incomeAccountId);
+                    return new ArInvoiceLineRequest(item.Name, l.Quantity, l.UnitPrice, null,
+                        item.SalesAccountId ?? incomeAccountId, SalesOrderLineId: l.Id, InventoryItemId: l.InventoryItemId);
                 });
 
                 var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, token)
                     ?? throw new InvalidOperationException("Company not found.");
                 var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
-                var invoiceCurrency = customer.Currency.Trim().ToUpperInvariant();
+                // Legacy orders pre-dating the immutable currency snapshot must be reconciled
+                // explicitly. Falling back to the customer's current currency can silently
+                // redenominate an already-agreed sale.
+                if (string.IsNullOrWhiteSpace(order.Currency) || order.Currency.Length != 3 ||
+                    order.Currency.Any(c => c < 'A' || c > 'Z'))
+                    throw new InvalidOperationException("The sales order has no valid transaction-currency snapshot. Reconcile its original currency before invoicing.");
+                var invoiceCurrency = order.Currency;
                 var fxRate = 1m;
                 if (!string.Equals(invoiceCurrency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
                 {
@@ -562,6 +596,8 @@ namespace ApexERP.Application.Services
                 var project = await _db.Projects.FirstOrDefaultAsync(x =>
                     x.Id == milestone.ProjectId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project not found.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
+                    throw new InvalidOperationException("A closed or cancelled project cannot accept milestone credit linkage.");
                 if (!project.ClientId.HasValue || project.ClientId.Value != creditNote.CustomerId)
                     throw new InvalidOperationException("The credit note customer does not match the project's approved customer.");
                 if (await _db.ProjectMilestoneCredits.AnyAsync(x =>
@@ -577,6 +613,10 @@ namespace ApexERP.Application.Services
                     x.Status == JournalStatus.Posted && x.Source == JournalSource.AR &&
                     x.ReversalOfId == null, token))
                     throw new InvalidOperationException("The linked milestone invoice does not have a valid posted AR journal.");
+                if (await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                    x.Status == JournalStatus.Posted &&
+                    (x.ReversalOfId == invoice.JournalEntryId || x.ReversalOfId == creditNote.JournalEntryId), token))
+                    throw new InvalidOperationException("A reversed invoice or credit journal cannot support milestone credit linkage.");
                 var vatCreditAmount = invoice.VatAmount > 0m && invoice.Total > 0m
                     ? Math.Round(creditNote.Amount * invoice.VatAmount / invoice.Total, 2, MidpointRounding.ToEven)
                     : 0m;
@@ -587,8 +627,10 @@ namespace ApexERP.Application.Services
                 if (creditNote.Amount <= 0m || netCreditAmount <= 0m ||
                     netCreditAmount > billing.Amount - alreadyCreditedOnBilling + 0.000001m)
                     throw new InvalidOperationException("The net revenue portion of the credit note cannot exceed the uncredited value of its specific milestone invoice.");
+                var creditJournalId = creditNote.JournalEntryId ??
+                    throw new InvalidOperationException("The credit note does not have a linked posted AR journal.");
                 var journal = await _db.JournalEntries.FirstOrDefaultAsync(x =>
-                    x.Id == creditNote.JournalEntryId.Value && x.CompanyId == companyId &&
+                    x.Id == creditJournalId && x.CompanyId == companyId &&
                     x.Status == JournalStatus.Posted && x.Source == JournalSource.AR &&
                     x.Reference == creditNote.CreditNoteNo && x.ReversalOfId == null, token)
                     ?? throw new InvalidOperationException("The credit note does not have a valid posted AR journal.");
@@ -1003,6 +1045,77 @@ namespace ApexERP.Application.Services
             var unbilledMilestones = await _db.ProjectMilestones.Where(x => x.CompanyId == companyId &&
                 x.ProjectId == projectId && x.Status != "Billed" && x.Status != "Cancelled")
                 .Select(x => x.Id).ToListAsync(ct);
+            // A billed status alone is not evidence of an intact receivable. Recheck
+            // every source invoice and its journal at closeout, including partial billings.
+            var milestoneBillings = await (from billing in _db.ProjectMilestoneBillings
+                join milestone in _db.ProjectMilestones on billing.ProjectMilestoneId equals milestone.Id
+                where billing.CompanyId == companyId && milestone.CompanyId == companyId &&
+                    milestone.ProjectId == projectId
+                select new { billing.Id, billing.ProjectMilestoneId, billing.InvoiceId, billing.Amount })
+                .ToListAsync(ct);
+            var billingInvoiceIds = milestoneBillings.Select(x => x.InvoiceId).Distinct().ToArray();
+            var billingInvoices = await _db.ArInvoices.Where(x => x.CompanyId == companyId &&
+                billingInvoiceIds.Contains(x.Id)).Select(x => new
+                { x.Id, x.InvoiceNo, x.Subtotal, x.JournalEntryId, x.Status }).ToListAsync(ct);
+            var billingJournalIds = billingInvoices.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).ToArray();
+            var validBillingJournals = (await _db.JournalEntries.Where(x =>
+                x.CompanyId == companyId && billingJournalIds.Contains(x.Id) &&
+                x.Status == JournalStatus.Posted && x.Source == JournalSource.AR && x.ReversalOfId == null &&
+                !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                    reversal.ReversalOfId == x.Id && reversal.Status == JournalStatus.Posted))
+                .Select(x => new { x.Id, x.Reference }).ToListAsync(ct)).ToDictionary(x => x.Id);
+            var invalidBillings = milestoneBillings.Where(b =>
+            {
+                var invoice = billingInvoices.FirstOrDefault(i => i.Id == b.InvoiceId);
+                return invoice == null || invoice.Status is InvoiceStatus.Draft or InvoiceStatus.Cancelled ||
+                    !invoice.JournalEntryId.HasValue || !validBillingJournals.TryGetValue(invoice.JournalEntryId.Value, out var journal) ||
+                    journal.Reference != invoice.InvoiceNo ||
+                    Math.Abs(invoice.Subtotal - b.Amount) > 0.01m;
+            }).Select(x => x.Id).ToList();
+            var billedMilestones = await _db.ProjectMilestones.Where(x =>
+                x.CompanyId == companyId && x.ProjectId == projectId)
+                .Select(x => new { x.Id, x.BilledAmount }).ToListAsync(ct);
+            var inconsistentMilestones = billedMilestones.Where(x =>
+                Math.Abs(milestoneBillings.Where(b => b.ProjectMilestoneId == x.Id).Sum(b => b.Amount) -
+                    x.BilledAmount) > 0.01m).Select(x => x.Id).ToList();
+            var milestoneIds = await _db.ProjectMilestones.Where(x =>
+                x.CompanyId == companyId && x.ProjectId == projectId).Select(x => x.Id).ToArrayAsync(ct);
+            var milestoneCredits = await _db.ProjectMilestoneCredits.Where(x =>
+                x.CompanyId == companyId && milestoneIds.Contains(x.ProjectMilestoneId))
+                .Select(x => new { x.Id, x.ProjectMilestoneId, x.ProjectMilestoneBillingId,
+                    x.CreditNoteId, x.InvoiceId, x.Amount }).ToListAsync(ct);
+            var creditIds = milestoneCredits.Select(x => x.CreditNoteId).Distinct().ToArray();
+            var creditNotes = await _db.ArCreditNotes.Where(x => x.CompanyId == companyId &&
+                creditIds.Contains(x.Id)).Select(x => new { x.Id, x.ArInvoiceId, x.Status,
+                    x.JournalEntryId, x.CreditNoteNo, x.Amount }).ToListAsync(ct);
+            var creditJournalIds = creditNotes.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).ToArray();
+            var validCreditJournals = (await _db.JournalEntries.Where(x =>
+                x.CompanyId == companyId && creditJournalIds.Contains(x.Id) &&
+                x.Status == JournalStatus.Posted && x.Source == JournalSource.AR && x.ReversalOfId == null &&
+                !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                    reversal.ReversalOfId == x.Id && reversal.Status == JournalStatus.Posted))
+                .Select(x => new { x.Id, x.Reference }).ToListAsync(ct)).ToDictionary(x => x.Id);
+            var invalidCredits = milestoneCredits.Where(c =>
+            {
+                var note = creditNotes.FirstOrDefault(x => x.Id == c.CreditNoteId);
+                var billing = milestoneBillings.FirstOrDefault(x => x.Id == c.ProjectMilestoneBillingId);
+                var invoice = billingInvoices.FirstOrDefault(x => x.Id == c.InvoiceId);
+                if (note == null || billing == null || invoice == null ||
+                    billing.ProjectMilestoneId != c.ProjectMilestoneId || billing.InvoiceId != c.InvoiceId ||
+                    note.ArInvoiceId != c.InvoiceId || note.Status != "Posted" ||
+                    !note.JournalEntryId.HasValue || !validCreditJournals.TryGetValue(note.JournalEntryId.Value, out var journal) ||
+                    journal.Reference != note.CreditNoteNo)
+                    return true;
+                return c.Amount <= 0m || c.Amount > note.Amount + 0.01m;
+            }).Select(x => x.Id).ToList();
+            var inconsistentCreditTotals = await _db.ProjectMilestones.Where(x =>
+                x.CompanyId == companyId && x.ProjectId == projectId)
+                .Select(x => new { x.Id, x.CreditedAmount }).ToListAsync(ct);
+            var invalidCreditTotals = inconsistentCreditTotals.Where(x =>
+                Math.Abs(milestoneCredits.Where(c => c.ProjectMilestoneId == x.Id).Sum(c => c.Amount) -
+                    x.CreditedAmount) > 0.01m).Select(x => x.Id).ToList();
             var projectCostJournals = await _db.ProjectCostJournals.Where(x =>
                 x.CompanyId == companyId && x.ProjectId == projectId)
                 .Select(x => new { x.Id, x.Status, x.JournalEntryId, x.ReversalJournalEntryId, x.SourceType, x.SourceId, x.Amount })
@@ -1118,6 +1231,7 @@ namespace ApexERP.Application.Services
                 .Concat(unjournaledTimesheets.Select(x => $"Timesheet:{x:N}"))
                 .Concat(unjournaledMovements.Select(x => $"InventoryMovement:{x:N}"))
                 .Concat(unjournaledInvoices.Select(x => $"ApInvoice:{x:N}"))
+                .Concat(unjournaledResourcePlans.Select(x => $"ResourcePlan:{x:N}"))
                 .Distinct(StringComparer.Ordinal).ToList();
             // Only include source costs whose linked journal is verified posted and unreversed.
             // Unreconciled/orphaned ProjectCostJournal rows remain blockers but must not inflate actuals.
@@ -1126,7 +1240,8 @@ namespace ApexERP.Application.Services
                 x.ProjectId == projectId && x.Status != "Cancelled")
                 .SumAsync(x => (decimal?)(x.BilledAmount - x.CreditedAmount), ct) ?? 0m;
             var blockerCount = openTasks.Count + unapprovedTimesheets.Count + openPlans.Count +
-                unbilledMilestones.Count + unreconciledCosts.Count;
+                unbilledMilestones.Count + unreconciledCosts.Count +
+                invalidBillings.Count + inconsistentMilestones.Count + invalidCredits.Count + invalidCreditTotals.Count;
             var payload = new
             {
                 ProjectId = projectId, GeneratedAt = DateTime.UtcNow,
@@ -1137,6 +1252,8 @@ namespace ApexERP.Application.Services
                 UnjournaledInventoryMovements = unjournaledMovements,
                 UnjournaledApInvoices = unjournaledInvoices,
                 UnjournaledResourcePlans = unjournaledResourcePlans,
+                InvalidMilestoneBillings = invalidBillings, InconsistentMilestones = inconsistentMilestones,
+                InvalidMilestoneCredits = invalidCredits, InconsistentCreditTotals = invalidCreditTotals,
                 TotalActualCost = totalActualCost, TotalBilled = totalBilled, BlockerCount = blockerCount
             };
             return (openTasks.Count, unapprovedTimesheets.Count, openPlans.Count, unbilledMilestones.Count,

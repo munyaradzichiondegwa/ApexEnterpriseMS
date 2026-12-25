@@ -1472,6 +1472,7 @@ public static class FrameworkAccountingAdvancedEngine
             x.ComparativePeriodEnd.Date > date.Date ||
             x.OpeningAdjustments.Count == 0 || x.ComparativeAdjustments.Count == 0 ||
             !x.ExemptionScheduleComplete || !x.ReconciliationToPreviousFrameworkComplete ||
+            string.IsNullOrWhiteSpace(rule.TreatmentParametersJson) ||
             string.IsNullOrWhiteSpace(x.SourceFingerprint) || string.IsNullOrWhiteSpace(x.ApprovalReference) ||
             x.PreparedBy == Guid.Empty || x.ReviewedBy == Guid.Empty || x.ApprovedBy == Guid.Empty ||
             x.PreparedBy == x.ReviewedBy || x.PreparedBy == x.ApprovedBy || x.ReviewedBy == x.ApprovedBy)

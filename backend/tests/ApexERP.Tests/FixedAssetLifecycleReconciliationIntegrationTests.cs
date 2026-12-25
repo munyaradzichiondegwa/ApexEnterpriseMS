@@ -22,6 +22,7 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         var surplusAccountId = Guid.NewGuid();
         var bankAccountId = Guid.NewGuid();
         var expenseAccountId = Guid.NewGuid();
+        var acquisitionLineId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
         var today = DateTime.UtcNow.Date;
 
@@ -62,16 +63,17 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
                 AcquisitionDate = today.AddDays(-10), AcquisitionCost = 100m,
                 DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 60,
                 ResidualValue = 0m, AccumulatedDepreciation = 0m, CurrentNbv = 100m,
-                CumulativeRevaluationSurplus = 0m, Status = AssetStatus.Active
+                CumulativeRevaluationSurplus = 0m, Status = AssetStatus.Active,
+                AcquisitionJournalLineId = acquisitionLineId
             });
             seed.JournalEntries.Add(new JournalEntry
             {
                 Id = Guid.NewGuid(), CompanyId = companyId, EntryNo = "FA-RECON-OPEN",
-                EntryDate = today, PeriodId = periodId, Source = JournalSource.Assets,
+                EntryDate = today.AddDays(-10), PeriodId = periodId, Source = JournalSource.Assets,
                 Reference = "FA-RECON-001", Status = JournalStatus.Posted,
                 Lines = new List<JournalLine>
                 {
-                    new() { Id = Guid.NewGuid(), GlAccountId = assetAccountId, Debit = 100m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 100m, BaseCredit = 0m, Narrative = "Asset acquisition" },
+                    new() { Id = acquisitionLineId, GlAccountId = assetAccountId, Debit = 100m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 100m, BaseCredit = 0m, Narrative = "Asset acquisition" },
                     new() { Id = Guid.NewGuid(), GlAccountId = bankAccountId, Debit = 0m, Credit = 100m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = 100m, Narrative = "Bank settlement" }
                 }
             });
@@ -88,6 +90,18 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         Assert.Equal(3, reconciled.ControlAccounts.Count);
         Assert.Equal(100m, reconciled.ControlAccounts.Single(x => x.AccountRole == "Asset cost").SubledgerBalance);
         Assert.Equal(100m, reconciled.ControlAccounts.Single(x => x.AccountRole == "Asset cost").LedgerBalance);
+
+        // A balanced control account is not sufficient if the asset register has no
+        // direct acquisition-line link (or posted component-allocation source).
+        var registeredAsset = await ctx.FixedAssets.SingleAsync(x => x.Id == assetId);
+        registeredAsset.AcquisitionJournalLineId = null;
+        await ctx.SaveChangesAsync();
+        var missingAcquisition = await service.GetLifecycleReconciliationAsync(companyId);
+        var missingSourceRow = missingAcquisition.Rows.Single(x => x.AssetId == assetId);
+        Assert.False(missingSourceRow.JournalEvidenceComplete);
+        Assert.Contains(missingSourceRow.Exceptions, x => x.Contains("Acquisition source journal line is not linked"));
+        registeredAsset.AcquisitionJournalLineId = acquisitionLineId;
+        await ctx.SaveChangesAsync();
 
         ctx.JournalEntries.Add(new JournalEntry
         {
@@ -109,5 +123,34 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         Assert.Equal(100m, assetControl.SubledgerBalance);
         Assert.Equal(5m, assetControl.Difference);
         Assert.False(assetControl.Reconciled);
+
+        // A journal may still have Posted status after a separate reversal is posted.
+        // Its subledger evidence must not be treated as an unreversed depreciation charge.
+        var depreciationJournalId = Guid.NewGuid();
+        ctx.JournalEntries.AddRange(
+            new JournalEntry
+            {
+                Id = depreciationJournalId, CompanyId = companyId, EntryNo = "FA-DEP-EVIDENCE",
+                EntryDate = today, PeriodId = periodId, Source = JournalSource.Assets,
+                Reference = "FA-DEP-EVIDENCE", Status = JournalStatus.Posted
+            },
+            new JournalEntry
+            {
+                Id = Guid.NewGuid(), CompanyId = companyId, EntryNo = "FA-DEP-REVERSAL",
+                EntryDate = today, PeriodId = periodId, Source = JournalSource.Assets,
+                Reference = "FA-DEP-REVERSAL", Status = JournalStatus.Posted,
+                ReversalOfId = depreciationJournalId
+            });
+        ctx.DepreciationEntries.Add(new DepreciationEntry
+        {
+            CompanyId = companyId, FixedAssetId = assetId, PeriodDate = today,
+            Amount = 1m, NbvAfter = 99m, JournalEntryId = depreciationJournalId
+        });
+        await ctx.SaveChangesAsync();
+        var reversed = await service.GetLifecycleReconciliationAsync(companyId);
+        var row = reversed.Rows.Single(x => x.AssetId == assetId);
+        Assert.False(row.JournalEvidenceComplete);
+        Assert.Contains(row.Exceptions, x => x.Contains("Depreciation entry"));
+
     }
 }

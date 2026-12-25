@@ -126,6 +126,8 @@ public sealed class InventoryCountTraceabilityIntegrationTests
             await service.RecordCountAsync(companyId, count.Id, newLotLine.Id, 2m, counterId);
             await service.RecordCountAsync(companyId, count.Id, newSerialLine.Id, 1m, counterId);
 
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PostCountAsync(companyId, count.Id, counterId));
             var posted = await service.PostCountAsync(companyId, count.Id, posterId);
             Assert.Equal("Posted", posted.Status);
         }
@@ -414,7 +416,7 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         var lot = await verify.InventoryLotBalances.SingleAsync(x =>
             x.CompanyId == companyId && x.InventoryItemId == itemId && x.LotNumber == "EXPIRED-LOT");
         var writeOff = await verify.InventoryMovements.SingleAsync(x =>
-            x.CompanyId == companyId && x.Reference.StartsWith("EXPIRY-WRITEOFF:COUNT:"));
+            x.CompanyId == companyId && x.Reference != null && x.Reference.StartsWith("EXPIRY-WRITEOFF:COUNT:"));
         Assert.Equal(0m, item.QuantityOnHand);
         Assert.Equal(0m, lot.QuantityOnHand);
         Assert.True(lot.IsQuarantined);

@@ -191,14 +191,22 @@ namespace ApexERP.API.Controllers
         [HttpGet("items/reservations")]
         public async Task<IActionResult> GetReservations(CancellationToken ct)
         {
-            var reserved = await (from line in _db.SalesOrderLines
+            // Reserve only the undispatched remainder of each active order line.
+            // Draft and cancelled delivery notes do not release stock.
+            var dispatched = await (from line in _db.DeliveryNoteLines
+                join note in _db.DeliveryNotes on line.DeliveryNoteId equals note.Id
+                where note.CompanyId == CompanyId && note.Status == "Posted"
+                group line by line.SalesOrderLineId into grouped
+                select new { LineId = grouped.Key, Quantity = grouped.Sum(x => x.Quantity) })
+                .ToDictionaryAsync(x => x.LineId, x => x.Quantity, ct);
+            var activeLines = await (from line in _db.SalesOrderLines
                 join order in _db.SalesOrders on line.SalesOrderId equals order.Id
                 where order.CompanyId == CompanyId &&
                     (order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.Invoiced)
-                group line by line.InventoryItemId into grouped
-                select new { ItemId = grouped.Key, ReservedQuantity = grouped.Sum(line => line.Quantity) })
-                .ToListAsync(ct);
-            var reservedByItem = reserved.ToDictionary(x => x.ItemId, x => x.ReservedQuantity);
+                select new { line.Id, line.InventoryItemId, line.Quantity }).ToListAsync(ct);
+            var reservedByItem = activeLines.GroupBy(x => x.InventoryItemId)
+                .ToDictionary(g => g.Key, g => g.Sum(x =>
+                    Math.Max(0m, x.Quantity - dispatched.GetValueOrDefault(x.Id))));
             var items = await _db.InventoryItems.Where(item =>
                 item.CompanyId == CompanyId && item.IsActive)
                 .OrderBy(item => item.Sku)

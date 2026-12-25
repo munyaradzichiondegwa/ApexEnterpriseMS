@@ -304,6 +304,10 @@ public sealed class ManufacturingExecutionIntegrationTests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
                     "InProcess", 1m, 1m, 0m, 0m, date, inProcessInspector, "QC-INPROCESS-DUPLICATE"));
+            // A final inspection cannot bypass the unresolved in-process rework.
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordInspectionAsync(companyId, workOrderId, null,
+                    "Final", 1m, 1m, 0m, 0m, date, finalInspector, "QC-FINAL-UNRESOLVED"));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.PrepareReworkAsync(companyId, workOrderId, operation.Id, 1.1m, 2m,
                     "Rework quantity exceeds inspected operation output", reworkPreparer));

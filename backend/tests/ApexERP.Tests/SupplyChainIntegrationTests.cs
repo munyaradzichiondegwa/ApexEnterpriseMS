@@ -10,6 +10,102 @@ namespace ApexERP.Tests;
 public sealed class SupplyChainIntegrationTests
 {
     [PostgresFact]
+    public async Task Supplier_vendor_crosswalk_is_company_scoped_unique_evidenced_and_immutable()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyA = Guid.NewGuid();
+        var companyB = Guid.NewGuid();
+        var vendorA = Guid.NewGuid();
+        var vendorC = Guid.NewGuid();
+        var vendorB = Guid.NewGuid();
+        var supplierA = Guid.NewGuid();
+        var supplierA2 = Guid.NewGuid();
+        await using (var seed = db.NewContext(companyA))
+        {
+            seed.Companies.Add(new Company { Id = companyA, Name = "Crosswalk A", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Vendors.AddRange(
+                new Vendor { Id = vendorA, CompanyId = companyA, Code = "V-A", Name = "Vendor A" },
+                new Vendor { Id = vendorC, CompanyId = companyA, Code = "V-C", Name = "Vendor C" });
+            seed.Suppliers.AddRange(
+                new Supplier { Id = supplierA, CompanyId = companyA, Code = "S-A", Name = "Supplier A" },
+                new Supplier { Id = supplierA2, CompanyId = companyA, Code = "S-A2", Name = "Supplier A2" });
+            await seed.SaveChangesAsync();
+        }
+        await using (var otherCompany = db.NewContext(companyB))
+        {
+            otherCompany.Companies.Add(new Company { Id = companyB, Name = "Crosswalk B", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            otherCompany.Vendors.Add(new Vendor { Id = vendorB, CompanyId = companyB, Code = "V-B", Name = "Vendor B" });
+            await otherCompany.SaveChangesAsync();
+        }
+
+        await using (var crossCompany = db.NewContext(companyA))
+        {
+            var supplier = await crossCompany.Suppliers.SingleAsync(x => x.Id == supplierA);
+            supplier.ProcurementVendorId = vendorB;
+            supplier.ProcurementVendorLinkedAtUtc = DateTime.UtcNow;
+            supplier.ProcurementVendorLinkedBy = Guid.NewGuid();
+            supplier.ProcurementVendorLinkReason = "Verified against the legal counterparty register.";
+            supplier.ProcurementVendorLinkEvidenceReference = "KYC-2026-001";
+            await Assert.ThrowsAsync<DbUpdateException>(() => crossCompany.SaveChangesAsync());
+        }
+
+        var linkedAt = DateTime.UtcNow;
+        var linkedBy = Guid.NewGuid();
+        await using (var valid = db.NewContext(companyA))
+        {
+            var supplier = await valid.Suppliers.SingleAsync(x => x.Id == supplierA);
+            supplier.ProcurementVendorId = vendorA;
+            supplier.ProcurementVendorLinkedAtUtc = linkedAt;
+            supplier.ProcurementVendorLinkedBy = linkedBy;
+            supplier.ProcurementVendorLinkReason = "Verified against the legal counterparty register.";
+            supplier.ProcurementVendorLinkEvidenceReference = "KYC-2026-001";
+            await valid.SaveChangesAsync();
+        }
+
+        await using (var immutable = db.NewContext(companyA))
+        {
+            var supplier = await immutable.Suppliers.SingleAsync(x => x.Id == supplierA);
+            supplier.ProcurementVendorId = vendorC;
+            await Assert.ThrowsAsync<DbUpdateException>(() => immutable.SaveChangesAsync());
+        }
+
+        await using (var incomplete = db.NewContext(companyA))
+        {
+            var supplier = await incomplete.Suppliers.SingleAsync(x => x.Id == supplierA2);
+            supplier.ProcurementVendorId = vendorC;
+            await Assert.ThrowsAsync<DbUpdateException>(() => incomplete.SaveChangesAsync());
+        }
+
+        await using (var duplicate = db.NewContext(companyA))
+        {
+            var supplier = await duplicate.Suppliers.SingleAsync(x => x.Id == supplierA2);
+            supplier.ProcurementVendorId = vendorA;
+            supplier.ProcurementVendorLinkedAtUtc = DateTime.UtcNow;
+            supplier.ProcurementVendorLinkedBy = Guid.NewGuid();
+            supplier.ProcurementVendorLinkReason = "Verified as a second supplier record for the same legal entity.";
+            supplier.ProcurementVendorLinkEvidenceReference = "KYC-2026-002";
+            await Assert.ThrowsAsync<DbUpdateException>(() => duplicate.SaveChangesAsync());
+        }
+
+        await using (var unlink = db.NewContext(companyA))
+        {
+            var supplier = await unlink.Suppliers.SingleAsync(x => x.Id == supplierA);
+            supplier.ProcurementVendorId = null;
+            supplier.ProcurementVendorLinkedAtUtc = null;
+            supplier.ProcurementVendorLinkedBy = null;
+            supplier.ProcurementVendorLinkReason = null;
+            supplier.ProcurementVendorLinkEvidenceReference = null;
+            await Assert.ThrowsAsync<DbUpdateException>(() => unlink.SaveChangesAsync());
+        }
+
+        await using var verify = db.NewContext(companyA);
+        var persisted = await verify.Suppliers.SingleAsync(x => x.Id == supplierA);
+        Assert.Equal(vendorA, persisted.ProcurementVendorId);
+        Assert.Equal(linkedAt.Ticks / 10, persisted.ProcurementVendorLinkedAtUtc!.Value.Ticks / 10);
+        Assert.Equal(linkedBy, persisted.ProcurementVendorLinkedBy);
+    }
+
+    [PostgresFact]
     public async Task Goods_receipt_rejects_an_empty_receipt_before_mutating_the_database()
     {
         await using var db = await TestDb.CreateAsync();
@@ -371,7 +467,7 @@ public sealed class SupplyChainIntegrationTests
         Assert.Equal(JournalStatus.Posted, varianceJournal.Status);
         Assert.Equal(3m, varianceJournal.Lines.Sum(x => x.Debit));
         Assert.Equal(3m, varianceJournal.Lines.Sum(x => x.Credit));
-        Assert.Contains(varianceJournal.Lines, x => x.Narrative.Contains("Unfavourable AVCO supplier-return"));
+        Assert.Contains(varianceJournal.Lines, x => x.Narrative?.Contains("Unfavourable AVCO supplier-return") == true);
     }
 
     [PostgresFact]
@@ -544,7 +640,8 @@ public sealed class SupplyChainIntegrationTests
     }
 
     private static async Task<(Guid TenantId, Guid VendorId, Guid ItemId, Guid OtherItemId)> SeedCompanyAsync(
-        TestDb db, Guid companyId, ValuationMethod valuationMethod = ValuationMethod.FIFO)
+        TestDb db, Guid companyId, ValuationMethod valuationMethod = ValuationMethod.FIFO,
+        bool mapSupplierToVendor = true)
     {
         var tenantId = Guid.NewGuid();
         var vendorId = Guid.NewGuid();
@@ -574,7 +671,12 @@ public sealed class SupplyChainIntegrationTests
         seed.Suppliers.Add(new Supplier
         {
             Id = vendorId, CompanyId = companyId,
-            Code = "S-GRN", Name = "GRN Supplier", Currency = "USD", IsActive = true
+            Code = "S-GRN", Name = "GRN Supplier", Currency = "USD", IsActive = true,
+            ProcurementVendorId = mapSupplierToVendor ? vendorId : null,
+            ProcurementVendorLinkedAtUtc = mapSupplierToVendor ? new DateTime(2026, 11, 26, 0, 0, 0, DateTimeKind.Utc) : null,
+            ProcurementVendorLinkedBy = mapSupplierToVendor ? Guid.NewGuid() : null,
+            ProcurementVendorLinkReason = mapSupplierToVendor ? "Seeded fixture confirms both records are the same legal counterparty." : null,
+            ProcurementVendorLinkEvidenceReference = mapSupplierToVendor ? "TEST-KYC-GRN-001" : null
         });
         seed.GlAccounts.AddRange(
             new GlAccount
@@ -756,7 +858,12 @@ public sealed class SupplyChainIntegrationTests
             seed.Suppliers.Add(new Supplier
             {
                 Id = supplierId, CompanyId = companyId, Code = "SUP-AP-01",
-                Name = "AP commitment supplier", Currency = "USD"
+                Name = "AP commitment supplier", Currency = "USD",
+                ProcurementVendorId = vendorId,
+                ProcurementVendorLinkedAtUtc = new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc),
+                ProcurementVendorLinkedBy = managerId,
+                ProcurementVendorLinkReason = "Matched against the approved procurement counterparty.",
+                ProcurementVendorLinkEvidenceReference = "VENDOR-KYC-AP-001"
             });
             seed.Vendors.Add(new Vendor
             {
@@ -1492,7 +1599,7 @@ public sealed class SupplyChainIntegrationTests
         static DateTime UtcDate(int day) => new(2026, 12, day, 0, 0, 0, DateTimeKind.Utc);
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
-        var seeded = await SeedCompanyAsync(db, companyId);
+        var seeded = await SeedCompanyAsync(db, companyId, mapSupplierToVendor: false);
         var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
             seeded.VendorId, seeded.ItemId, 10m);
         var supplierId = seeded.VendorId;
@@ -1675,6 +1782,36 @@ public sealed class SupplyChainIntegrationTests
             Assert.Equal("Posted", postedReturn.Status);
             returnId = postedReturn.Id;
 
+            var missingCrosswalk = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.CreateSupplierCreditNotesFromReturnAsync(companyId, returnId, creditDate));
+            Assert.Contains("crosswalk", missingCrosswalk.Message, StringComparison.OrdinalIgnoreCase);
+            supplier.ProcurementVendorId = po.VendorId;
+            supplier.ProcurementVendorLinkedAtUtc = UtcDate(1);
+            supplier.ProcurementVendorLinkedBy = Guid.NewGuid();
+            supplier.ProcurementVendorLinkReason = "Verified against the procurement award and supplier KYC record.";
+            supplier.ProcurementVendorLinkEvidenceReference = "KYC-AP-CREDIT-001";
+            await ctx.SaveChangesAsync();
+
+            // Recheck the entire source chain when drafting a credit note; a persisted
+            // return line must not be able to redirect a credit to another inventory item.
+            var returnedLine = postedReturn.Lines.Single();
+            var originalReturnedItemId = returnedLine.InventoryItemId;
+            var originalItem = await ctx.InventoryItems.SingleAsync(x => x.Id == originalReturnedItemId);
+            var wrongItem = new InventoryItem
+            {
+                CompanyId = companyId, Sku = "AP-CREDIT-WRONG-ITEM",
+                Name = "Wrong source item", AssetAccountId = originalItem.AssetAccountId,
+                CogsAccountId = originalItem.CogsAccountId, IsActive = true
+            };
+            ctx.InventoryItems.Add(wrongItem);
+            await ctx.SaveChangesAsync();
+            returnedLine.InventoryItemId = wrongItem.Id;
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.CreateSupplierCreditNotesFromReturnAsync(companyId, returnId, creditDate));
+            returnedLine.InventoryItemId = originalReturnedItemId;
+            await ctx.SaveChangesAsync();
+
             var notes = await ap.CreateSupplierCreditNotesFromReturnAsync(companyId, returnId, creditDate);
             var note = Assert.Single(notes);
             creditNoteId = note.Id;
@@ -1683,6 +1820,34 @@ public sealed class SupplyChainIntegrationTests
             Assert.Equal(1m, note.WhtAmount);
             Assert.Equal(10m, note.SupplierCreditAmount);
             Assert.Equal(1m, Assert.Single(note.Lines).VatAmount);
+
+            // Simulate a return cancellation committed by another request after this
+            // DbContext tracked the Posted return. Posting must refresh the source header
+            // after acquiring the PO lock rather than trusting that stale tracked status.
+            await using (var competingContext = db.NewContext(companyId, tenantId: seeded.TenantId))
+            {
+                var competingReturn = await competingContext.SupplierReturns.SingleAsync(x => x.Id == returnId);
+                competingReturn.Status = "Cancelled";
+                await competingContext.SaveChangesAsync();
+            }
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.PostSupplierCreditNoteAsync(companyId, creditNoteId, Guid.NewGuid()));
+            await using (var restoreContext = db.NewContext(companyId, tenantId: seeded.TenantId))
+            {
+                var restoredReturn = await restoreContext.SupplierReturns.SingleAsync(x => x.Id == returnId);
+                restoredReturn.Status = "Posted";
+                await restoreContext.SaveChangesAsync();
+            }
+            await ctx.Entry(postedReturn).ReloadAsync();
+
+            // Revalidate again at posting, after the draft has been prepared. A changed
+            // return-to-GRN item link must block the financial journal.
+            returnedLine.InventoryItemId = Guid.NewGuid();
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.PostSupplierCreditNoteAsync(companyId, creditNoteId, Guid.NewGuid()));
+            returnedLine.InventoryItemId = originalReturnedItemId;
+            await ctx.SaveChangesAsync();
 
             var postedNote = await ap.PostSupplierCreditNoteAsync(companyId, creditNoteId, Guid.NewGuid());
             Assert.Equal(ApSupplierCreditNoteStatus.Posted, postedNote.Status);
@@ -1777,11 +1942,49 @@ public sealed class SupplyChainIntegrationTests
                 Assert.Equal(20m, (await reversalCheck.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
                 Assert.NotNull((await reversalCheck.ApSupplierCreditApplications.SingleAsync(x => x.Id == winningApplication.Id)).ReversedAtUtc);
             }
+
+            // An active supplier credit note must keep its source AP invoice from being
+            // reversed, even when the source invoice itself is unpaid and otherwise reversible.
+            var guardInvoiceNo = "AP-CREDIT-REVERSAL-GUARD";
+            var guardJournal = await gl.PostAsync(companyId, UtcDate(11), JournalSource.AP,
+                "Unpaid AP invoice with active supplier credit note", guardInvoiceNo,
+                new[]
+                {
+                    new GlLineRequest(expenseId, 12m, 0m, "USD", 1m, null, "Operating expense"),
+                    new GlLineRequest(apControlId, 0m, 12m, "USD", 1m, null, "AP: " + guardInvoiceNo)
+                });
+            var guardInvoice = new ApInvoice
+            {
+                CompanyId = companyId, SupplierId = supplierId, InvoiceNo = guardInvoiceNo,
+                InvoiceDate = UtcDate(10), DueDate = UtcDate(31),
+                Currency = "USD", ExchangeRate = 1m, Subtotal = 12m, VatAmount = 0m,
+                WhtAmount = 0m, Total = 12m, Outstanding = 12m, Status = InvoiceStatus.Posted,
+                JournalEntryId = guardJournal.Id
+            };
+            ctx.ApInvoices.Add(guardInvoice);
+            await ctx.SaveChangesAsync();
+
+            var activeDraftCredit = new ApSupplierCreditNote
+            {
+                CompanyId = companyId, CreditNoteNo = "SCN-REVERSAL-GUARD-001",
+                SupplierId = supplierId, SupplierReturnId = returnId, ApInvoiceId = guardInvoice.Id,
+                CreditNoteDate = UtcDate(11), Currency = "USD", ExchangeRate = 1m,
+                Subtotal = 1m, VatAmount = 0m, WhtAmount = 0m, Total = 1m,
+                SupplierCreditAmount = 1m, CreditBalance = 1m,
+                ApControlAccountId = apControlId, Status = ApSupplierCreditNoteStatus.Draft
+            };
+            ctx.ApSupplierCreditNotes.Add(activeDraftCredit);
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.ReverseInvoiceAsync(companyId, guardInvoice.Id, UtcDate(12),
+                    "Cannot reverse while a supplier credit note remains active", Guid.NewGuid()));
+            Assert.Equal(InvoiceStatus.Posted,
+                (await ctx.ApInvoices.SingleAsync(x => x.Id == guardInvoice.Id)).Status);
         }
 
         await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
         Assert.Equal(2m, (await verify.SupplierReturnLines.SingleAsync(x => x.ApInvoiceLineId == sourceInvoiceLineId)).Quantity);
-        Assert.Equal(10m, (await verify.ApSupplierCreditNotes.SingleAsync(x => x.Id != creditNoteId)).CreditBalance);
+        Assert.Equal(10m, (await verify.ApSupplierCreditNotes.SingleAsync(x => x.SupplierReturnId == returnId && x.Status == ApSupplierCreditNoteStatus.Posted)).CreditBalance);
         Assert.Equal(20m, (await verify.ApInvoices.SingleAsync(x => x.Id == sourceInvoiceId)).Outstanding +
             (await verify.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
     }

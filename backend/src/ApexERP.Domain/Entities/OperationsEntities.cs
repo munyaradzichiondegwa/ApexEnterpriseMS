@@ -131,11 +131,30 @@ namespace ApexERP.Domain.Entities
         public string? Notes { get; set; }
     }
 
+    /// <summary>Customer quotation aggregate with immutable, append-only version snapshots.</summary>
+    public class SalesQuote : TenantEntity
+    {
+        public string QuoteNo { get; set; } = string.Empty;
+        public Guid CustomerId { get; set; }
+        public DateTime QuoteDate { get; set; }
+        public DateTime ValidUntil { get; set; }
+        public int CurrentVersion { get; set; } = 1;
+        public string Status { get; set; } = "Draft";
+        public string VersionsJson { get; set; } = "[]";
+        public Guid? ConvertedSalesOrderId { get; set; }
+        public DateTime? SubmittedAt { get; set; }
+        public Guid? ApprovedBy { get; set; }
+        public DateTime? ApprovedAt { get; set; }
+        public string? DecisionReason { get; set; }
+    }
+
     public class SalesOrder : TenantEntity
     {
         public string OrderNo { get; set; } = string.Empty;
         public Guid CustomerId { get; set; }
         public DateTime OrderDate { get; set; }
+        /// <summary>Immutable transaction currency captured from the customer when the order is created; null only for legacy orders.</summary>
+        public string? Currency { get; set; }
         public SalesOrderStatus Status { get; set; } = SalesOrderStatus.Draft;
         public decimal Total { get; set; }
         public Guid? ArInvoiceId { get; set; }
@@ -150,6 +169,74 @@ namespace ApexERP.Domain.Entities
         public decimal Quantity { get; set; }
         public decimal UnitPrice { get; set; }
         public decimal LineTotal { get; set; }
+    }
+
+    /// <summary>Dispatch document for a sales order. Posted notes are immutable source evidence for stock issues.</summary>
+    public class DeliveryNote : TenantEntity
+    {
+        public string NoteNumber { get; set; } = string.Empty;
+        public Guid SalesOrderId { get; set; }
+        public DateTime DispatchDate { get; set; }
+        public Guid? WarehouseId { get; set; }
+        public string Status { get; set; } = "Draft";
+        public string? Carrier { get; set; }
+        public string? VehicleReference { get; set; }
+        public string RecipientName { get; set; } = string.Empty;
+        public string? SignedBy { get; set; }
+        public DateTime? SignedAt { get; set; }
+        public string? EvidenceReference { get; set; }
+        public Guid? PostedBy { get; set; }
+        public DateTime? PostedAt { get; set; }
+        public ICollection<DeliveryNoteLine> Lines { get; set; } = new List<DeliveryNoteLine>();
+    }
+
+    public class DeliveryNoteLine : TenantEntity
+    {
+        public Guid DeliveryNoteId { get; set; }
+        public Guid SalesOrderLineId { get; set; }
+        public Guid InventoryItemId { get; set; }
+        public decimal Quantity { get; set; }
+        public Guid? InventoryMovementId { get; set; }
+    }
+
+    /// <summary>Customer return against posted dispatch evidence; financial credit and stock disposition are separate stages.</summary>
+    public class CustomerReturn : TenantEntity
+    {
+        public string ReturnNumber { get; set; } = string.Empty;
+        public Guid SalesOrderId { get; set; }
+        public Guid DeliveryNoteId { get; set; }
+        public Guid CustomerId { get; set; }
+        public DateTime ReturnDate { get; set; }
+        public string Reason { get; set; } = string.Empty;
+        public string Status { get; set; } = "Draft";
+        public Guid PreparedBy { get; set; }
+        public Guid? ReceivedBy { get; set; }
+        public DateTime? ReceivedAt { get; set; }
+        public Guid? InspectedBy { get; set; }
+        public DateTime? InspectedAt { get; set; }
+        public Guid? PostedBy { get; set; }
+        public DateTime? PostedAt { get; set; }
+        public ICollection<CustomerReturnLine> Lines { get; set; } = new List<CustomerReturnLine>();
+    }
+
+    public class CustomerReturnLine : TenantEntity
+    {
+        public Guid CustomerReturnId { get; set; }
+        public Guid DeliveryNoteLineId { get; set; }
+        public Guid InventoryItemId { get; set; }
+        public Guid SourceInventoryMovementId { get; set; }
+        public Guid? WarehouseId { get; set; }
+        public decimal QuantityReturned { get; set; }
+        public decimal QuantityAccepted { get; set; }
+        public decimal QuantityRejected { get; set; }
+        public string InspectionStatus { get; set; } = "Pending";
+        public string Disposition { get; set; } = "Quarantine";
+        public string? InspectionNotes { get; set; }
+        public Guid? InventoryLotBalanceId { get; set; }
+        public Guid? InventoryMovementId { get; set; }
+        public decimal UnitCost { get; set; }
+        public decimal CostOfSalesReversal { get; set; }
+        public Guid? ArInvoiceLineId { get; set; }
     }
 
     // ---------- Manufacturing & Production ----------

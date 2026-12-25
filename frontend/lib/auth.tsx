@@ -164,11 +164,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshProfile = useCallback(async () => {
     const outcome = await refreshSession();
-    if (outcome.ok) {
-      const saved = readSession(safeStorage());
-      if (saved.status === "ok") setUser(saved.user);
+    if (!outcome.ok) {
+      if (outcome.reason === "rejected") {
+        clearSession(safeStorage());
+        setUser(null);
+        setSessionNotice(SESSION_NOTICES.expired);
+        router.push("/login?reason=expired");
+        throw new Error("Your session expired while switching companies. Sign in again.");
+      }
+      throw new Error("The company switch was submitted, but the active session could not be refreshed. Check your connection and reload before continuing.");
     }
-  }, []);
+    const saved = readSession(safeStorage());
+    if (saved.status !== "ok") {
+      throw new Error("The company switch was submitted, but the refreshed company profile could not be read. Reload before continuing.");
+    }
+    setUser(saved.user);
+  }, [router]);
 
   const can = useCallback((permission: string) => hasPermission(user?.permissions, permission), [user]);
 
@@ -177,7 +188,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [user, loading, sessionNotice, can, login, register, acceptTenantAdministratorInvitation, logout, refreshProfile]
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  // Key the entire authenticated route tree: page components can own state above AppShell, so an inner shell key alone cannot clear stale company data.
+  return <AuthContext.Provider value={value}>
+    <div key={`${user?.companyId ?? "anonymous"}:${user?.userId ?? "anonymous"}`}>{children}</div>
+  </AuthContext.Provider>;
 }
 
 export function useAuth() {

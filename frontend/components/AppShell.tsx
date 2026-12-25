@@ -14,9 +14,13 @@ import BrandMark from "@/components/BrandMark";
 const NAV = [
   { href: "/dashboard", label: "Dashboard" },
   { href: "/gl", label: "General Ledger" },
+  { href: "/automation", label: "Accounting Automation" },
   { href: "/ar", label: "Accounts Receivable" },
+  { href: "/receivables-controls", label: "Receivables Controls" },
   { href: "/ap", label: "Accounts Payable" },
+  { href: "/payables-controls", label: "Payables Controls" },
   { href: "/cash-bank", label: "Cash & Bank" },
+  { href: "/reconciliation", label: "Sub-ledger Reconciliation" },
   { href: "/inventory", label: "Inventory" },
   { href: "/fixed-assets", label: "Fixed Assets" },
   { href: "/payroll", label: "Payroll & HR" },
@@ -188,7 +192,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       <main className="flex-1 min-w-0 bg-slate-50">
         <div className="max-w-6xl mx-auto p-4 sm:p-6 md:p-8">
           {allowed ? (
-            children
+            <div>{children}</div>
           ) : (
             <div className="card max-w-lg" role="alert">
               <h1 className="text-lg font-bold mb-1">You don&apos;t have access to this area</h1>

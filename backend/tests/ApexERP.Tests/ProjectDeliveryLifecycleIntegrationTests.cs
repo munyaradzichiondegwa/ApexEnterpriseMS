@@ -745,6 +745,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             Assert.Equal("Draft", closeout.Status);
             Assert.Equal(0, closeout.UnbilledMilestoneCount);
             Assert.Equal(100m, closeout.TotalBilled);
+            Assert.Contains("\"InvalidMilestoneBillings\":[]", closeout.EvidenceJson);
+            Assert.Contains("\"InconsistentMilestones\":[]", closeout.EvidenceJson);
         }
 
         await using var verify = db.NewContext(companyId, tenantId: tenantId);

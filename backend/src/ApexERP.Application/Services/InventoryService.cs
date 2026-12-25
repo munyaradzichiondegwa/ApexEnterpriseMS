@@ -143,7 +143,8 @@ namespace ApexERP.Application.Services
             decimal quantity, decimal unitCost, DateTime date, MovementType type, string? reference,
             Guid? costCentreId = null, CancellationToken ct = default, Guid? projectId = null,
             Guid? fundCentreId = null, Guid? grantId = null, string? lotNumber = null,
-            string? serialNumber = null, DateTime? expiryDate = null, Guid? traceBalanceId = null)
+            string? serialNumber = null, DateTime? expiryDate = null, Guid? traceBalanceId = null,
+            Guid? customerReturnId = null, Guid? customerReturnLineId = null, Guid? customerReturnCogsAccountId = null, Guid? customerReturnAssetAccountId = null)
         {
             if (quantity <= 0m || unitCost < 0m || date == default)
                 throw new InvalidOperationException("A valid receipt date, positive quantity and non-negative unit cost are required.");
@@ -159,6 +160,38 @@ namespace ApexERP.Application.Services
                     .Select(x => (DateTime?)x.MovementDate).MaxAsync(token);
                 if (latestMovementDate.HasValue && date.Date < latestMovementDate.Value.Date)
                     throw new InvalidOperationException("An inventory receipt cannot be backdated before the latest item movement; reconcile the valuation sequence before posting.");
+                if (type == MovementType.CustomerReturn)
+                {
+                    if (!customerReturnId.HasValue || !customerReturnLineId.HasValue ||
+                        !string.Equals(reference, $"CR-{customerReturnId.Value:N}-{customerReturnLineId.Value:N}", StringComparison.Ordinal))
+                        throw new InvalidOperationException("A customer-return receipt must identify its exact return header and line.");
+                    var sourceLine = await _db.CustomerReturnLines.FirstOrDefaultAsync(x =>
+                        x.Id == customerReturnLineId.Value && x.CompanyId == companyId &&
+                        x.CustomerReturnId == customerReturnId.Value && x.InventoryItemId == itemId, token)
+                        ?? throw new InvalidOperationException("The customer-return source line does not match this inventory item and company.");
+                    var sourceReturn = await _db.CustomerReturns.FirstOrDefaultAsync(x =>
+                        x.Id == customerReturnId.Value && x.CompanyId == companyId && x.Status == "Inspected", token)
+                        ?? throw new InvalidOperationException("Only an inspected customer return can create an inventory receipt.");
+                    if (sourceLine.QuantityAccepted <= 0m || sourceLine.QuantityAccepted != quantity ||
+                        sourceLine.Disposition is not ("Restock" or "Quarantine" or "Rework") ||
+                        sourceLine.WarehouseId != warehouseId ||
+                        Math.Abs(sourceLine.UnitCost - unitCost) > 0.000001m ||
+                        sourceLine.InventoryLotBalanceId != traceBalanceId)
+                        throw new InvalidOperationException("The return receipt quantity, cost, disposition and original trace identity must exactly match the inspected return line.");
+                    if (!customerReturnCogsAccountId.HasValue || !await _db.GlAccounts.AnyAsync(a =>
+                        a.Id == customerReturnCogsAccountId.Value && a.CompanyId == companyId && a.IsActive &&
+                        a.IsPostable && a.Type == GlAccountType.Expense, token))
+                        throw new InvalidOperationException("The original sale's COGS account must remain active, postable and in this company before a customer-return reversal.");
+                    if (!customerReturnAssetAccountId.HasValue || !await _db.GlAccounts.AnyAsync(a =>
+                        a.Id == customerReturnAssetAccountId.Value && a.CompanyId == companyId && a.IsActive &&
+                        a.IsPostable && a.Type == GlAccountType.Asset, token))
+                        throw new InvalidOperationException("The original inventory asset account must remain active, postable and in this company before a customer-return reversal.");
+                    if (await _db.InventoryMovements.AnyAsync(x =>
+                        x.CompanyId == companyId && x.CustomerReturnLineId == sourceLine.Id, token))
+                        throw new InvalidOperationException("This customer-return line already has an inventory receipt.");
+                }
+                else if (customerReturnId.HasValue || customerReturnLineId.HasValue || customerReturnCogsAccountId.HasValue || customerReturnAssetAccountId.HasValue)
+                    throw new InvalidOperationException("Customer-return source references may only be used for customer-return receipts.");
                 if ((item.RequiresLotTracking || item.RequiresExpiryTracking) && string.IsNullOrWhiteSpace(lotNumber))
                     throw new InvalidOperationException("This inventory item requires a lot number on every receipt.");
                 if (item.RequiresSerialTracking && (string.IsNullOrWhiteSpace(serialNumber) || quantity != 1m))
@@ -168,9 +201,10 @@ namespace ApexERP.Application.Services
                 if (item.RequiresExpiryTracking && string.IsNullOrWhiteSpace(lotNumber) && string.IsNullOrWhiteSpace(serialNumber))
                     throw new InvalidOperationException("Expiry-tracked inventory requires a lot or serial identity on every receipt.");
                 if (!string.IsNullOrWhiteSpace(serialNumber) && await _db.InventoryLotBalances.AnyAsync(x =>
-                    x.CompanyId == companyId && x.InventoryItemId == itemId && x.SerialNumber == serialNumber.Trim(), token))
+                    x.CompanyId == companyId && x.InventoryItemId == itemId && x.SerialNumber == serialNumber.Trim() &&
+                    !(type == MovementType.CustomerReturn && traceBalanceId.HasValue && x.Id == traceBalanceId.Value && x.QuantityOnHand == 0m), token))
                     throw new InvalidOperationException("The serial number has already been recorded for this inventory item.");
-                if (expiryDate.HasValue && expiryDate.Value.Date < date.Date && type != MovementType.Adjustment)
+                if (expiryDate.HasValue && expiryDate.Value.Date < date.Date && type is not (MovementType.Adjustment or MovementType.CustomerReturn))
                     throw new InvalidOperationException("A lot expiry date cannot precede its receipt date.");
                 if (warehouseId.HasValue && !await _db.Warehouses.AnyAsync(
                     w => w.Id == warehouseId.Value && w.CompanyId == companyId && w.IsActive, token))
@@ -196,7 +230,8 @@ namespace ApexERP.Application.Services
                 {
                     CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
                     MovementDate = date, MovementType = type, Quantity = quantity, UnitCost = unitCost, Reference = reference,
-                    CostCentreId = costCentreId, ProjectId = projectId, FundCentreId = fundCentreId, GrantId = grantId
+                    CostCentreId = costCentreId, ProjectId = projectId, FundCentreId = fundCentreId, GrantId = grantId,
+                    CustomerReturnId = customerReturnId, CustomerReturnLineId = customerReturnLineId
                 };
                 _db.InventoryMovements.Add(movement);
 
@@ -220,12 +255,17 @@ namespace ApexERP.Application.Services
 
                 item.QuantityOnHand += quantity;
                 var totalValue = Math.Round(quantity * unitCost, 6);
-                var offsetAccountId = await ResolveReceiptOffsetAccountAsync(companyId, item, type, token);
+                var offsetAccountId = type == MovementType.CustomerReturn
+                    ? customerReturnCogsAccountId!.Value
+                    : await ResolveReceiptOffsetAccountAsync(companyId, item, type, token);
+                var assetAccountId = type == MovementType.CustomerReturn
+                    ? customerReturnAssetAccountId!.Value
+                    : item.AssetAccountId;
                 var journal = await _gl.PostAsync(companyId, date, MapSource(type),
                     $"Stock receipt: {item.Sku} x{quantity}", reference,
                     new[]
                     {
-                        new GlLineRequest(item.AssetAccountId, totalValue, 0m, functionalCurrency, 1m, costCentreId, "Inventory asset increase", fundCentreId, grantId, ProjectId: projectId),
+                        new GlLineRequest(assetAccountId, totalValue, 0m, functionalCurrency, 1m, costCentreId, "Inventory asset increase", fundCentreId, grantId, ProjectId: projectId),
                         new GlLineRequest(offsetAccountId, 0m, totalValue, functionalCurrency, 1m, costCentreId, "GRNI / WIP / inventory adjustment offset", fundCentreId, grantId, ProjectId: projectId)
                     }, token);
 
@@ -243,8 +283,10 @@ namespace ApexERP.Application.Services
                         x.LotNumber == normalizedLotNumber && x.SerialNumber == normalizedSerialNumber &&
                         x.ExpiryDate == normalizedExpiryDate, token)
                         ?? throw new InvalidOperationException("The selected traceability balance no longer matches the receipt identity.");
-                    if (item.RequiresSerialTracking)
-                        throw new InvalidOperationException("A serial-tracked receipt cannot increase an existing serial balance.");
+                    if (item.RequiresSerialTracking &&
+                        !(type == MovementType.CustomerReturn && existingBalance.SerialNumber != null &&
+                          existingBalance.QuantityOnHand == 0m && quantity == 1m))
+                        throw new InvalidOperationException("A serial-tracked receipt cannot increase an existing serial balance except for the exact dispatched serial on an authorised customer return.");
                     var previousQuantity = existingBalance.QuantityOnHand;
                     var newQuantity = previousQuantity + quantity;
                     existingBalance.UnitCost = newQuantity > 0m
@@ -275,7 +317,7 @@ namespace ApexERP.Application.Services
             Guid? costCentreId = null, CancellationToken ct = default, Guid? projectId = null,
             Guid? fundCentreId = null, Guid? grantId = null, Guid? salesOrderId = null,
             string? lotNumber = null, string? serialNumber = null, Guid? traceBalanceId = null,
-            Guid? sourceMovementId = null)
+            Guid? sourceMovementId = null, Guid? deliveryNoteId = null, Guid? deliveryNoteLineId = null)
         {
             if (quantity <= 0m || date == default)
                 throw new InvalidOperationException("A valid issue date and positive issue quantity are required.");
@@ -299,24 +341,64 @@ namespace ApexERP.Application.Services
                         x.Id == salesOrderId.Value && x.CompanyId == companyId &&
                         (x.Status == SalesOrderStatus.Confirmed || x.Status == SalesOrderStatus.Invoiced), token)
                         ?? throw new InvalidOperationException("The linked sales order must remain confirmed or invoiced in this company.");
-                    var expectedReference = $"SO-FULFILL-{salesOrder.Id:N}-{itemId:N}";
-                    if (!string.Equals(reference, expectedReference, StringComparison.Ordinal))
-                        throw new InvalidOperationException("The sale movement reference must identify the exact sales-order and item fulfilment.");
-                    var orderedQuantity = salesOrder.Lines.Where(x => x.InventoryItemId == itemId).Sum(x => x.Quantity);
-                    var previouslyIssued = await _db.InventoryMovements.Where(x =>
-                        x.CompanyId == companyId && x.InventoryItemId == itemId &&
-                        x.MovementType == MovementType.Sale && x.Reference == expectedReference)
-                        .SumAsync(x => (decimal?)(-x.Quantity), token) ?? 0m;
-                    if (orderedQuantity <= 0m || previouslyIssued + quantity > orderedQuantity)
-                        throw new InvalidOperationException("The sale issue exceeds the remaining quantity reserved by its sales order.");
+                    if (deliveryNoteId.HasValue || deliveryNoteLineId.HasValue)
+                    {
+                        if (!deliveryNoteId.HasValue || !deliveryNoteLineId.HasValue)
+                            throw new InvalidOperationException("A delivery-note sale issue must identify both its header and exact line.");
+                        var note = await _db.DeliveryNotes.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                            x.Id == deliveryNoteId.Value && x.CompanyId == companyId &&
+                            x.SalesOrderId == salesOrder.Id && x.Status == "Draft", token)
+                            ?? throw new InvalidOperationException("The delivery note must be a draft for this sales order.");
+                        var noteLine = note.Lines.SingleOrDefault(x => x.Id == deliveryNoteLineId.Value &&
+                            x.InventoryItemId == itemId && salesOrder.Lines.Any(orderLine =>
+                                orderLine.Id == x.SalesOrderLineId && orderLine.InventoryItemId == itemId))
+                            ?? throw new InvalidOperationException("The delivery-note line must reference an exact line on this sales order.");
+                        var expectedReference = $"DN-{note.Id:N}-{noteLine.Id:N}";
+                        var expectedTraceReference = traceBalanceId.HasValue
+                            ? $"{expectedReference}|TRACE:{traceBalanceId.Value:N}" : expectedReference;
+                        if (!string.Equals(reference, expectedTraceReference, StringComparison.Ordinal))
+                            throw new InvalidOperationException("The sale movement reference must identify the exact delivery-note line and, when selected, its exact trace balance.");
+                        var previouslyIssued = await _db.InventoryMovements.Where(x =>
+                            x.CompanyId == companyId && x.MovementType == MovementType.Sale &&
+                            x.DeliveryNoteLineId == noteLine.Id)
+                            .SumAsync(x => (decimal?)(-x.Quantity), token) ?? 0m;
+                        if (previouslyIssued + quantity > noteLine.Quantity)
+                            throw new InvalidOperationException("The sale issue exceeds the quantity authorised by its delivery-note line.");
+                    }
+                    else
+                    {
+                        var expectedReference = $"SO-FULFILL-{salesOrder.Id:N}-{itemId:N}";
+                        if (!string.Equals(reference, expectedReference, StringComparison.Ordinal))
+                            throw new InvalidOperationException("The sale movement reference must identify the exact sales-order and item fulfilment.");
+                        var orderedQuantity = salesOrder.Lines.Where(x => x.InventoryItemId == itemId).Sum(x => x.Quantity);
+                        var previouslyIssued = await _db.InventoryMovements.Where(x =>
+                            x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                            x.MovementType == MovementType.Sale &&
+                            (x.SalesOrderId == salesOrder.Id || x.Reference == expectedReference))
+                            .SumAsync(x => (decimal?)(-x.Quantity), token) ?? 0m;
+                        if (orderedQuantity <= 0m || previouslyIssued + quantity > orderedQuantity)
+                            throw new InvalidOperationException("The sale issue exceeds the remaining quantity reserved by its sales order.");
+                    }
                 }
                 else
                 {
-                    var reservedQuantity = await (from line in _db.SalesOrderLines
+                    var reservedLines = await (from line in _db.SalesOrderLines
                         join order in _db.SalesOrders on line.SalesOrderId equals order.Id
                         where order.CompanyId == companyId && line.InventoryItemId == itemId &&
                             (order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.Invoiced)
-                        select (decimal?)line.Quantity).SumAsync(token) ?? 0m;
+                        select new { line.Id, line.Quantity }).ToListAsync(token);
+                    var reservedLineIds = reservedLines.Select(x => x.Id).ToList();
+                    var dispatchedByLine = reservedLineIds.Count == 0
+                        ? new Dictionary<Guid, decimal>()
+                        : (await (from deliveryLine in _db.DeliveryNoteLines
+                            join dispatchedMovement in _db.InventoryMovements on (Guid?)deliveryLine.Id equals dispatchedMovement.DeliveryNoteLineId
+                            where deliveryLine.CompanyId == companyId && reservedLineIds.Contains(deliveryLine.SalesOrderLineId) &&
+                                dispatchedMovement.CompanyId == companyId && dispatchedMovement.MovementType == MovementType.Sale
+                            group dispatchedMovement by deliveryLine.SalesOrderLineId into grouped
+                            select new { SalesOrderLineId = grouped.Key, Quantity = grouped.Sum(x => -x.Quantity) })
+                            .ToListAsync(token)).ToDictionary(x => x.SalesOrderLineId, x => x.Quantity);
+                    var reservedQuantity = reservedLines.Sum(x =>
+                        Math.Max(0m, x.Quantity - dispatchedByLine.GetValueOrDefault(x.Id)));
                     // Distinguish a genuine reservation conflict from ordinary stock shortage.
                     // When physical stock itself is insufficient, let the stock validation below
                     // report that condition; reservation protection applies only when stock exists
@@ -472,7 +554,8 @@ namespace ApexERP.Application.Services
                     CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
                     MovementDate = date, MovementType = type, Quantity = -quantity,
                     UnitCost = Math.Round(costOfIssue / quantity, 6), Reference = reference,
-                    CostCentreId = costCentreId, ProjectId = projectId, FundCentreId = fundCentreId, GrantId = grantId
+                    CostCentreId = costCentreId, ProjectId = projectId, FundCentreId = fundCentreId, GrantId = grantId,
+                    SalesOrderId = salesOrderId, DeliveryNoteId = deliveryNoteId, DeliveryNoteLineId = deliveryNoteLineId
                 };
                 _db.InventoryMovements.Add(movement);
 
@@ -855,7 +938,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Counted inventory item is no longer active in this company.");
                 var existingLot = line.InventoryLotBalanceId.HasValue
                     ? await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
-                        x.Id == line.InventoryLotBalanceId.Value && x.CompanyId == companyId &&
+                        x.Id == line.InventoryLotBalanceId.GetValueOrDefault() && x.CompanyId == companyId &&
                         x.InventoryItemId == line.InventoryItemId, token)
                     : null;
                 if (line.InventoryLotBalanceId.HasValue && existingLot == null)
@@ -907,9 +990,16 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException("The counted expiry date conflicts with the existing identity of this lot.");
                 }
 
+                // A zero-balance placeholder and an explicitly added line must not
+                // both claim the same newly discovered lot or serial.
+                if (countedQuantity > 0m && (item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking) &&
+                    await _db.InventoryCountLines.AnyAsync(x => x.CompanyId == companyId &&
+                        x.InventoryCountId == countId && x.InventoryItemId == item.Id && x.Id != line.Id &&
+                        x.IsCounted && x.CountedQuantity > 0m &&
+                        x.CountedLotNumber == resolvedLotNumber && x.CountedSerialNumber == resolvedSerialNumber, token))
+                    throw new InvalidOperationException("This physical count already records the same lot or serial identity on another line.");
+
                 line.CountedQuantity = countedQuantity;
-                line.CountedBy = recordedBy;
-                line.CountedAt = DateTime.UtcNow;
                 line.CountedBy = recordedBy;
                 line.CountedAt = DateTime.UtcNow;
                 line.CountedLotNumber = resolvedLotNumber;
@@ -942,6 +1032,15 @@ namespace ApexERP.Application.Services
                 if (lines.Count == 0 || lines.Any(x => !x.IsCounted))
                     throw new InvalidOperationException("Every inventory count line must have an independently recorded physical quantity before posting.");
 
+                if (lines.Any(x => x.CountedBy == postedBy))
+                    throw new InvalidOperationException("A physical count recorder cannot post their own count.");
+                var duplicateIdentities = lines.Where(x => x.CountedQuantity > 0m &&
+                    (x.CountedLotNumber != null || x.CountedSerialNumber != null))
+                    .GroupBy(x => new { x.InventoryItemId, x.CountedLotNumber, x.CountedSerialNumber })
+                    .Any(g => g.Count() > 1);
+                if (duplicateIdentities)
+                    throw new InvalidOperationException("A lot or serial identity is counted more than once.");
+
                 // Freeze each item before comparing the physical-count snapshot with current stock.
                 // A receipt or issue after the snapshot requires a fresh count, not a stale adjustment.
                 foreach (var itemGroup in lines.GroupBy(x => x.InventoryItemId).OrderBy(x => x.Key))
@@ -955,7 +1054,7 @@ namespace ApexERP.Application.Services
                     foreach (var line in itemGroup.Where(x => x.InventoryLotBalanceId.HasValue))
                     {
                         var currentLot = await _db.InventoryLotBalances.AsNoTracking().FirstOrDefaultAsync(x =>
-                            x.Id == line.InventoryLotBalanceId.Value && x.CompanyId == companyId &&
+                            x.Id == line.InventoryLotBalanceId.GetValueOrDefault() && x.CompanyId == companyId &&
                             x.InventoryItemId == itemGroup.Key && x.WarehouseId == count.WarehouseId, token);
                         if (currentLot == null || Math.Abs(currentLot.QuantityOnHand - line.ExpectedQuantity) > 0.000001m)
                             throw new InvalidOperationException("A counted lot or serial balance changed after the snapshot; open a fresh count.");
@@ -973,7 +1072,7 @@ namespace ApexERP.Application.Services
                     InventoryMovement movement;
                     var selectedLot = line.InventoryLotBalanceId.HasValue
                         ? await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
-                            x.Id == line.InventoryLotBalanceId.Value && x.CompanyId == companyId &&
+                            x.Id == line.InventoryLotBalanceId.GetValueOrDefault() && x.CompanyId == companyId &&
                             x.InventoryItemId == line.InventoryItemId, token)
                             ?? throw new InvalidOperationException("The counted lot no longer exists in this company.")
                         : null;

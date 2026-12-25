@@ -117,7 +117,8 @@ namespace ApexERP.Domain.Common
         Transfer,
         ProductionIssue,
         ProductionReceipt,
-        SupplierReturn
+        SupplierReturn,
+        CustomerReturn
     }
 
     public enum DepreciationMethod

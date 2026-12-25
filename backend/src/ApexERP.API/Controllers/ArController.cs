@@ -17,6 +17,8 @@ namespace ApexERP.API.Controllers
     public record ArReceiptRequest(Guid CustomerId, DateTime ReceiptDate, string Currency, decimal Amount,
         PaymentMethod Method, string? Reference, Guid BankGlAccountId, Guid ArControlAccountId, Dictionary<Guid, decimal> Allocations,
         IReadOnlyCollection<SettlementComponentRequest>? ComponentAllocations = null);
+    public record CreateReturnCreditNoteRequest(Guid CustomerReturnId, IReadOnlyCollection<CustomerReturnCreditInput> Lines,
+        Guid ArControlAccountId, Guid? VatOutputAccountId, string Reason);
 
     public record CreateCustomerRequest(string Code, string Name, string? Email, string? Phone, string? Currency, decimal CreditLimit, Guid? ArAccountId, string? VatNo,
         int PaymentTermsDays, string? Tin = null, string? LegalName = null, string? FiscalAddress = null);
@@ -164,6 +166,67 @@ namespace ApexERP.API.Controllers
             var query = _db.ArReceipts.Where(x => x.CompanyId == CompanyId);
             if (year.HasValue) query = query.Where(x => x.ReceiptDate.Year == year.Value);
             return Ok(await query.OrderByDescending(x => x.ReceiptDate).Take(500).ToListAsync(ct));
+        }
+
+        [HttpGet("credit-notes")]
+        [HasPermission(Permissions.ArRead)]
+        public async Task<IActionResult> GetCreditNotes(CancellationToken ct) =>
+            Ok(await _db.ArCreditNotes.Where(x => x.CompanyId == CompanyId)
+                .OrderByDescending(x => x.CreatedAt).Take(200).ToListAsync(ct));
+
+        [HttpGet("credit-notes/{id:guid}/lines")]
+        [HasPermission(Permissions.ArRead)]
+        public async Task<IActionResult> GetCreditNoteLines(Guid id, CancellationToken ct)
+        {
+            if (!await _db.ArCreditNotes.AnyAsync(x => x.Id == id && x.CompanyId == CompanyId, ct))
+                return NotFound(new { error = "Credit note not found." });
+            return Ok(await _db.ArCreditNoteLines.Where(x => x.CompanyId == CompanyId && x.ArCreditNoteId == id)
+                .OrderBy(x => x.ArInvoiceLineId).ToListAsync(ct));
+        }
+
+        [HttpPost("credit-notes/from-customer-return")]
+        public async Task<IActionResult> CreateReturnCreditNote(CreateReturnCreditNoteRequest req, CancellationToken ct)
+        {
+            try
+            {
+                var note = await _credit.CreateCreditNoteFromReturnAsync(CompanyId, req.CustomerReturnId,
+                    req.Lines, req.ArControlAccountId, req.VatOutputAccountId, req.Reason, UserId, ct);
+                var lines = await _db.ArCreditNoteLines.Where(x => x.CompanyId == CompanyId && x.ArCreditNoteId == note.Id)
+                    .OrderBy(x => x.ArInvoiceLineId).ToListAsync(ct);
+                return Ok(new { creditNote = note, lines });
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+            catch (DbUpdateException) { return Conflict(new { error = "Credit note source or invoice settlement changed concurrently. Refresh and retry." }); }
+        }
+
+        [HttpPost("credit-notes/{id:guid}/approve")]
+        [HasPermission(Permissions.ControlsApprove)]
+        public async Task<IActionResult> ApproveCreditNote(Guid id, CancellationToken ct)
+        {
+            try
+            {
+                var note = await _credit.ApproveCreditNoteAsync(CompanyId, id, UserId, ct);
+                var lines = await _db.ArCreditNoteLines.Where(x => x.CompanyId == CompanyId && x.ArCreditNoteId == note.Id)
+                    .OrderBy(x => x.ArInvoiceLineId).ToListAsync(ct);
+                return Ok(new { creditNote = note, lines });
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+            catch (DbUpdateException) { return Conflict(new { error = "Credit note approval state or invoice settlement changed concurrently. Refresh and retry." }); }
+        }
+
+        [HttpPost("credit-notes/{id:guid}/post")]
+        [HasPermission(Permissions.ArInvoicesPost)]
+        public async Task<IActionResult> PostCreditNote(Guid id, CancellationToken ct)
+        {
+            try
+            {
+                var note = await _credit.PostCreditNoteAsync(CompanyId, id, UserId, ct);
+                var lines = await _db.ArCreditNoteLines.Where(x => x.CompanyId == CompanyId && x.ArCreditNoteId == note.Id)
+                    .OrderBy(x => x.ArInvoiceLineId).ToListAsync(ct);
+                return Ok(new { creditNote = note, lines });
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+            catch (DbUpdateException) { return Conflict(new { error = "Credit note posting conflicted with a source or invoice settlement change. Refresh and retry." }); }
         }
 
         [HttpGet("ageing")]

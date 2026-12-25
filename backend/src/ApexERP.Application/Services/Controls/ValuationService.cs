@@ -370,6 +370,8 @@ namespace ApexERP.Application.Services
     // =================================================================================================
     // IFRS 9 expected credit loss, credit limits, credit notes (spec 17)
     // =================================================================================================
+    public sealed record CustomerReturnCreditInput(Guid CustomerReturnLineId, decimal Quantity);
+
     public class ReceivablesControlService : PostingServiceBase
     {
         public ReceivablesControlService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, AuditService audit) : base(db, gl, gov, audit) { }
@@ -405,16 +407,26 @@ namespace ApexERP.Application.Services
         }
 
         // ---- credit notes ----
-        public async Task<ArCreditNote> CreateCreditNoteAsync(Guid companyId, Guid invoiceId, decimal amount, string reason, Guid revenueReversalAccountId, Guid arControlAccountId,
-            Guid? vatOutputAccountId, Guid userId, CancellationToken ct = default)
+        public Task<ArCreditNote> CreateCreditNoteAsync(Guid companyId, Guid invoiceId, decimal amount, string reason, Guid revenueReversalAccountId, Guid arControlAccountId,
+            Guid? vatOutputAccountId, Guid userId, CancellationToken ct = default) =>
+            Db.InTransactionAsync(async token =>
         {
-            var inv = await Db.ArInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Invoice not found.");
+            await Db.AcquireTransactionLockAsync($"ar-settlement:{companyId:N}:{invoiceId:N}", token);
+            var inv = await Db.ArInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, token) ?? throw new InvalidOperationException("Invoice not found.");
             if (inv.Status is InvoiceStatus.Draft or InvoiceStatus.Cancelled) throw new InvalidOperationException("Only posted invoices can be credited.");
             if (amount <= 0 || amount > inv.Outstanding) throw new InvalidOperationException("The credit amount must be positive and no more than the invoice's outstanding balance.");
+            // Aggregate credits cannot safely coexist with source-line credits: the former
+            // have no quantities or tax allocation to reconcile against a return.
+            if (await Db.ArCreditNotes.AnyAsync(x => x.CompanyId == companyId && x.ArInvoiceId == invoiceId &&
+                x.CustomerReturnId != null && x.Status != "Cancelled" && x.Status != "Rejected", token))
+                throw new InvalidOperationException("This invoice has return-linked credits; use the source-linked return workflow.");
             if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("A reason is required.");
             if (inv.VatAmount > 0 && vatOutputAccountId == null) throw new InvalidOperationException("This invoice carries VAT; supply the VAT output account.");
-            await EnsureAccountsAsync(companyId, ct, revenueReversalAccountId, arControlAccountId, vatOutputAccountId);
-            var count = await Db.ArCreditNotes.IgnoreQueryFilters().CountAsync(n => n.CompanyId == companyId, ct);
+            if (inv.VatAmount > 0 && inv.VatOutputAccountId.HasValue && inv.VatOutputAccountId != vatOutputAccountId)
+                throw new InvalidOperationException("VAT output account must match the posted invoice.");
+            await EnsureAccountsAsync(companyId, token, revenueReversalAccountId, arControlAccountId, vatOutputAccountId);
+            await Db.AcquireTransactionLockAsync($"docno:{companyId:N}:AR-CN", token);
+            var count = await Db.ArCreditNotes.IgnoreQueryFilters().CountAsync(n => n.CompanyId == companyId, token);
             var cn = new ArCreditNote
             {
                 CompanyId = companyId, CreditNoteNo = $"CN-{DateTime.UtcNow:yyyy}-{count + 1:D5}", ArInvoiceId = invoiceId, CustomerId = inv.CustomerId, Amount = amount, Reason = reason,
@@ -422,33 +434,264 @@ namespace ApexERP.Application.Services
             };
             Db.ArCreditNotes.Add(cn);
             Audit.Record(companyId, userId, "CreditNote.Created", "AR", nameof(ArCreditNote), cn.Id, null, new { cn.CreditNoteNo, amount });
-            await Db.SaveChangesAsync(ct); return cn;
-        }
+            await Db.SaveChangesAsync(token); return cn;
+        }, ct);
 
-        public async Task<ArCreditNote> ApproveCreditNoteAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default)
-        {
-            var cn = await Db.ArCreditNotes.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Credit note not found.");
-            if (cn.Status != "Draft") throw new InvalidOperationException("Only draft credit notes can be approved.");
-            await RequireApprovalAsync(companyId, approver, "ArCreditNote", cn.Amount, cn.PreparedBy, ct);
-            cn.Status = "Approved"; cn.ApprovedBy = approver;
-            Audit.Record(companyId, approver, "CreditNote.Approved", "AR", nameof(ArCreditNote), cn.Id, null, new { cn.Amount });
-            await Db.SaveChangesAsync(ct); return cn;
-        }
+        public Task<ArCreditNote> CreateCreditNoteFromReturnAsync(Guid companyId, Guid customerReturnId,
+            IReadOnlyCollection<CustomerReturnCreditInput> creditLines, Guid arControlAccountId,
+            Guid? vatOutputAccountId, string reason, Guid userId, CancellationToken ct = default) =>
+            Db.InTransactionAsync(async token =>
+            {
+                if (customerReturnId == Guid.Empty || userId == Guid.Empty || string.IsNullOrWhiteSpace(reason) ||
+                    reason.Trim().Length < 5 || reason.Trim().Length > 1000 ||
+                    creditLines == null || creditLines.Count == 0 ||
+                    creditLines.Any(x => x.CustomerReturnLineId == Guid.Empty || x.Quantity <= 0m) ||
+                    creditLines.Select(x => x.CustomerReturnLineId).Distinct().Count() != creditLines.Count)
+                    throw new InvalidOperationException("A return, reason and unique positive credit quantities are required.");
+
+                var invoiceId = await (from r in Db.CustomerReturns.AsNoTracking()
+                    join o in Db.SalesOrders.AsNoTracking() on r.SalesOrderId equals o.Id
+                    where r.Id == customerReturnId && r.CompanyId == companyId
+                    select (Guid?)o.ArInvoiceId).FirstOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("The customer return must be linked to an invoiced sales order.");
+                await Db.AcquireTransactionLockAsync($"sales-return:{companyId:N}:{customerReturnId:N}", token);
+                await Db.AcquireTransactionLockAsync($"ar-settlement:{companyId:N}:{invoiceId:N}", token);
+
+                var customerReturn = await Db.CustomerReturns.Include(x => x.Lines)
+                    .FirstOrDefaultAsync(x => x.Id == customerReturnId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Customer return not found.");
+                if (customerReturn.Status is not ("Inspected" or "Posted"))
+                    throw new InvalidOperationException("Only an inspected or physically posted customer return can be credited.");
+                var order = await Db.SalesOrders.FirstAsync(x => x.Id == customerReturn.SalesOrderId && x.CompanyId == companyId, token);
+                if (order.ArInvoiceId != invoiceId)
+                    throw new InvalidOperationException("The original sales invoice link changed; refresh the return before creating a credit note.");
+                var invoice = await Db.ArInvoices.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                    x.Id == invoiceId && x.CompanyId == companyId && x.CustomerId == customerReturn.CustomerId, token)
+                    ?? throw new InvalidOperationException("The original customer invoice was not found.");
+                if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial))
+                    throw new InvalidOperationException("Only an open posted invoice can be credited.");
+                if (await Db.ArCreditNotes.AnyAsync(x => x.CompanyId == companyId && x.ArInvoiceId == invoiceId &&
+                    x.CustomerReturnId == null && x.Status != "Cancelled" && x.Status != "Rejected", token))
+                    throw new InvalidOperationException("This invoice has an existing aggregate credit note without line-level source evidence; reconcile it before issuing a return-linked credit.");
+                if (invoice.VatAmount > 0m && !vatOutputAccountId.HasValue)
+                    throw new InvalidOperationException("The original invoice carries VAT; select its VAT output control account.");
+                if (invoice.VatAmount > 0m && invoice.VatOutputAccountId.HasValue && invoice.VatOutputAccountId != vatOutputAccountId)
+                    throw new InvalidOperationException("The VAT output account must match the posted invoice.");
+                var customer = await Db.Customers.FirstOrDefaultAsync(x =>
+                    x.Id == customerReturn.CustomerId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The customer linked to the original invoice was not found.");
+                if (customer.ArAccountId.HasValue && customer.ArAccountId.Value != arControlAccountId)
+                    throw new InvalidOperationException("The credit note must use the customer's configured AR control account.");
+                await EnsureAccountsAsync(companyId, token, arControlAccountId, vatOutputAccountId);
+
+                var pendingCredits = await (from line in Db.ArCreditNoteLines
+                    join note in Db.ArCreditNotes on line.ArCreditNoteId equals note.Id
+                    where line.CompanyId == companyId && note.CompanyId == companyId &&
+                        note.ArInvoiceId == invoiceId && note.Status != "Cancelled" && note.Status != "Rejected"
+                    group line by line.CustomerReturnLineId into grouped
+                    select new { ReturnLineId = grouped.Key, Quantity = grouped.Sum(x => x.Quantity) })
+                    .ToDictionaryAsync(x => x.ReturnLineId, x => x.Quantity, token);
+                var pendingInvoiceLineCreditRows = await (from line in Db.ArCreditNoteLines
+                    join note in Db.ArCreditNotes on line.ArCreditNoteId equals note.Id
+                    where line.CompanyId == companyId && note.CompanyId == companyId &&
+                        note.ArInvoiceId == invoiceId && note.Status != "Cancelled" && note.Status != "Rejected"
+                    group line by line.ArInvoiceLineId into grouped
+                    select new
+                    {
+                        InvoiceLineId = grouped.Key,
+                        Quantity = grouped.Sum(x => x.Quantity),
+                        Net = grouped.Sum(x => x.NetAmount),
+                        Vat = grouped.Sum(x => x.VatAmount)
+                    }).ToListAsync(token);
+                var pendingInvoiceLineCredits = pendingInvoiceLineCreditRows.ToDictionary(
+                    x => x.InvoiceLineId, x => (x.Quantity, x.Net, x.Vat));
+
+                var prepared = new List<(CustomerReturnLine ReturnLine, ArInvoiceLine InvoiceLine, decimal Quantity, decimal Net, decimal Vat)>();
+                foreach (var input in creditLines)
+                {
+                    var returnLine = customerReturn.Lines.SingleOrDefault(x => x.Id == input.CustomerReturnLineId)
+                        ?? throw new InvalidOperationException("Every credit quantity must reference a line on this customer return.");
+                    if (!returnLine.ArInvoiceLineId.HasValue || returnLine.QuantityAccepted <= 0m)
+                        throw new InvalidOperationException("Only accepted return quantities linked to an original invoice line can be credited.");
+                    var deliveryLine = await Db.DeliveryNoteLines.FirstOrDefaultAsync(x =>
+                        x.Id == returnLine.DeliveryNoteLineId && x.CompanyId == companyId, token)
+                        ?? throw new InvalidOperationException("The original delivery line for this return no longer exists.");
+                    var invoiceLine = invoice.Lines.SingleOrDefault(x => x.Id == returnLine.ArInvoiceLineId.Value &&
+                        x.InventoryItemId == returnLine.InventoryItemId &&
+                        x.SalesOrderLineId == deliveryLine.SalesOrderLineId)
+                        ?? throw new InvalidOperationException("The return line must match the exact sales-order line and inventory line on the original invoice.");
+                    var remaining = returnLine.QuantityAccepted - pendingCredits.GetValueOrDefault(returnLine.Id);
+                    if (input.Quantity > remaining)
+                        throw new InvalidOperationException("The requested credit quantity exceeds the accepted return quantity not already credited.");
+                    var priorInvoiceLine = pendingInvoiceLineCredits.GetValueOrDefault(invoiceLine.Id);
+                    var preparedForInvoiceLine = prepared.Where(x => x.InvoiceLine.Id == invoiceLine.Id).ToList();
+                    var alreadyCreditedOnInvoiceLine = priorInvoiceLine.Quantity + preparedForInvoiceLine.Sum(x => x.Quantity);
+                    if (alreadyCreditedOnInvoiceLine + input.Quantity > invoiceLine.Quantity)
+                        throw new InvalidOperationException("Cumulative credit quantities cannot exceed the original invoice line quantity.");
+                    if (invoiceLine.Quantity <= 0m)
+                        throw new InvalidOperationException("The original invoice line has an invalid quantity.");
+                    if (!await Db.GlAccounts.AnyAsync(a => a.Id == invoiceLine.GlAccountId &&
+                        a.CompanyId == companyId && a.IsActive && a.IsPostable && a.Type == GlAccountType.Income, token))
+                        throw new InvalidOperationException("An original invoice revenue account is no longer active and postable.");
+                    var isFinalInvoiceLineCredit = alreadyCreditedOnInvoiceLine + input.Quantity == invoiceLine.Quantity;
+                    var net = isFinalInvoiceLineCredit
+                        ? invoiceLine.LineSubtotal - priorInvoiceLine.Net - preparedForInvoiceLine.Sum(x => x.Net)
+                        : Math.Round(invoiceLine.LineSubtotal * input.Quantity / invoiceLine.Quantity, 6, MidpointRounding.ToEven);
+                    var vat = isFinalInvoiceLineCredit
+                        ? invoiceLine.LineVat - priorInvoiceLine.Vat - preparedForInvoiceLine.Sum(x => x.Vat)
+                        : Math.Round(invoiceLine.LineVat * input.Quantity / invoiceLine.Quantity, 6, MidpointRounding.ToEven);
+                    prepared.Add((returnLine, invoiceLine, input.Quantity, net, vat));
+                }
+
+                var amount = prepared.Sum(x => x.Net + x.Vat);
+                var alreadyPreparedAmount = await Db.ArCreditNotes.Where(x =>
+                    x.CompanyId == companyId && x.ArInvoiceId == invoiceId &&
+                    (x.Status == "Draft" || x.Status == "Approved"))
+                    .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
+                if (amount <= 0m || alreadyPreparedAmount + amount > invoice.Outstanding)
+                    throw new InvalidOperationException("The source-linked credit and all other draft or approved credits cannot exceed the invoice's remaining receivable.");
+                await Db.AcquireTransactionLockAsync($"docno:{companyId:N}:AR-CN", token);
+                var count = await Db.ArCreditNotes.IgnoreQueryFilters().CountAsync(x => x.CompanyId == companyId, token);
+                var revenueAccounts = prepared.Select(x => x.InvoiceLine.GlAccountId).Distinct().ToArray();
+                var cn = new ArCreditNote
+                {
+                    CompanyId = companyId,
+                    CreditNoteNo = $"CN-{DateTime.UtcNow:yyyy}-{count + 1:D5}",
+                    ArInvoiceId = invoice.Id,
+                    CustomerId = invoice.CustomerId,
+                    CustomerReturnId = customerReturn.Id,
+                    Amount = amount,
+                    Reason = reason.Trim(),
+                    PreparedBy = userId,
+                    CreatedBy = userId,
+                    RevenueReversalAccountId = revenueAccounts.Length == 1 ? revenueAccounts[0] : null,
+                    ArControlAccountId = arControlAccountId,
+                    VatOutputAccountId = vatOutputAccountId
+                };
+                Db.ArCreditNotes.Add(cn);
+                foreach (var row in prepared)
+                    Db.ArCreditNoteLines.Add(new ArCreditNoteLine
+                    {
+                        CompanyId = companyId,
+                        ArCreditNoteId = cn.Id,
+                        CustomerReturnLineId = row.ReturnLine.Id,
+                        ArInvoiceLineId = row.InvoiceLine.Id,
+                        Quantity = row.Quantity,
+                        NetAmount = row.Net,
+                        VatAmount = row.Vat,
+                        TotalAmount = row.Net + row.Vat,
+                        CreatedBy = userId
+                    });
+                Audit.Record(companyId, userId, "CreditNote.ReturnLinkedCreated", "AR", nameof(ArCreditNote), cn.Id, null,
+                    new { cn.CreditNoteNo, cn.CustomerReturnId, cn.Amount, LineCount = prepared.Count });
+                await Db.SaveChangesAsync(token);
+                return cn;
+            }, ct);
+
+        public Task<ArCreditNote> ApproveCreditNoteAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default) =>
+            Db.InTransactionAsync(async token =>
+            {
+                var invoiceId = await Db.ArCreditNotes.AsNoTracking()
+                    .Where(x => x.Id == id && x.CompanyId == companyId)
+                    .Select(x => (Guid?)x.ArInvoiceId).FirstOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("Credit note not found.");
+                await Db.AcquireTransactionLockAsync($"ar-settlement:{companyId:N}:{invoiceId:N}", token);
+                var cn = await Db.ArCreditNotes.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId && x.ArInvoiceId == invoiceId, token)
+                    ?? throw new InvalidOperationException("Credit note not found.");
+                if (cn.Status != "Draft") throw new InvalidOperationException("Only draft credit notes can be approved.");
+                var approvalInvoice = await Db.ArInvoices.FirstOrDefaultAsync(x =>
+                    x.Id == invoiceId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The original invoice was not found.");
+                if (approvalInvoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial))
+                    throw new InvalidOperationException("Only an open posted invoice can have a credit note approved.");
+                var preparedCreditTotal = await Db.ArCreditNotes.Where(x =>
+                    x.CompanyId == companyId && x.ArInvoiceId == invoiceId &&
+                    (x.Status == "Draft" || x.Status == "Approved"))
+                    .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
+                if (preparedCreditTotal > approvalInvoice.Outstanding)
+                    throw new InvalidOperationException("Draft and approved credit notes now exceed the invoice's remaining receivable; reconcile the credits before approval.");
+                if (!cn.CustomerReturnId.HasValue && await Db.ArCreditNotes.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ArInvoiceId == invoiceId && x.CustomerReturnId != null &&
+                    x.Status != "Cancelled" && x.Status != "Rejected", token))
+                    throw new InvalidOperationException("This invoice has return-linked credits; reconcile the aggregate credit before proceeding.");
+                if (cn.CustomerReturnId.HasValue && await Db.ArCreditNotes.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ArInvoiceId == invoiceId && x.CustomerReturnId == null &&
+                    x.Status != "Cancelled" && x.Status != "Rejected", token))
+                    throw new InvalidOperationException("An aggregate credit note exists for this invoice; reconcile it before approving a return-linked credit.");
+                await RequireApprovalAsync(companyId, approver, "ArCreditNote", cn.Amount, cn.PreparedBy, token);
+                cn.Status = "Approved"; cn.ApprovedBy = approver;
+                Audit.Record(companyId, approver, "CreditNote.Approved", "AR", nameof(ArCreditNote), cn.Id, null, new { cn.Amount });
+                await Db.SaveChangesAsync(token); return cn;
+            }, ct);
 
         public Task<ArCreditNote> PostCreditNoteAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
-                var cn = await Db.ArCreditNotes.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, token) ?? throw new InvalidOperationException("Credit note not found.");
+                // Read only the immutable source key before taking the shared settlement lock.
+                // Loading a tracked note before waiting would retain stale status after another post.
+                var invoiceId = await Db.ArCreditNotes.AsNoTracking()
+                    .Where(x => x.Id == id && x.CompanyId == companyId)
+                    .Select(x => (Guid?)x.ArInvoiceId).FirstOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("Credit note not found.");
+                // Receipts use this same lock, so a receipt and a credit cannot both consume
+                // the same outstanding balance. Reload the note only after acquiring it.
+                await Db.AcquireTransactionLockAsync($"ar-settlement:{companyId:N}:{invoiceId:N}", token);
+                var cn = await Db.ArCreditNotes.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId && x.ArInvoiceId == invoiceId, token)
+                    ?? throw new InvalidOperationException("Credit note not found.");
                 if (cn.Status != "Approved") throw new InvalidOperationException("Only approved credit notes can be posted.");
+                if (!cn.CustomerReturnId.HasValue && await Db.ArCreditNotes.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ArInvoiceId == invoiceId && x.CustomerReturnId != null &&
+                    x.Status != "Cancelled" && x.Status != "Rejected", token))
+                    throw new InvalidOperationException("This invoice has return-linked credits; reconcile the aggregate credit before proceeding.");
+                if (cn.CustomerReturnId.HasValue && await Db.ArCreditNotes.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ArInvoiceId == invoiceId && x.CustomerReturnId == null &&
+                    x.Status != "Cancelled" && x.Status != "Rejected", token))
+                    throw new InvalidOperationException("An aggregate credit note exists for this invoice; reconcile it before posting a return-linked credit.");
                 var inv = await Db.ArInvoices.FirstAsync(i => i.Id == cn.ArInvoiceId && i.CompanyId == companyId, token);
+                if (inv.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial))
+                    throw new InvalidOperationException("Only an open posted invoice can be credited.");
                 if (cn.Amount > inv.Outstanding) throw new InvalidOperationException("The invoice's outstanding balance is now lower than the credit amount.");
-                var vat = inv.VatAmount > 0 && inv.Total > 0 ? Math.Round(cn.Amount * inv.VatAmount / inv.Total, 2, MidpointRounding.ToEven) : 0m;
-                var net = cn.Amount - vat;
-                var lines = new List<GlLineRequest> { new(cn.RevenueReversalAccountId!.Value, net, 0, inv.Currency, inv.ExchangeRate, null, $"Credit note {cn.CreditNoteNo}") };
-                if (vat > 0) lines.Add(new GlLineRequest(cn.VatOutputAccountId!.Value, vat, 0, inv.Currency, inv.ExchangeRate, null, "VAT output reversed"));
-                lines.Add(new GlLineRequest(cn.ArControlAccountId!.Value, 0, cn.Amount, inv.Currency, inv.ExchangeRate, null, $"Receivable reduced: {inv.InvoiceNo}"));
+                var approvedCreditTotal = await Db.ArCreditNotes.Where(x =>
+                    x.CompanyId == companyId && x.ArInvoiceId == invoiceId && x.Status == "Approved")
+                    .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
+                if (approvedCreditTotal > inv.Outstanding)
+                    throw new InvalidOperationException("Approved credit notes now exceed the invoice's remaining receivable; reconcile the settlement before posting.");
+                List<GlLineRequest> lines;
+                if (cn.CustomerReturnId.HasValue)
+                {
+                    var sourceLines = await Db.ArCreditNoteLines.Where(x =>
+                        x.CompanyId == companyId && x.ArCreditNoteId == cn.Id).ToListAsync(token);
+                    if (sourceLines.Count == 0 || sourceLines.Sum(x => x.TotalAmount) != cn.Amount)
+                        throw new InvalidOperationException("The return-linked credit note lines do not reconcile to the header amount.");
+                    var invoiceLines = await Db.ArInvoiceLines.Where(x =>
+                        sourceLines.Select(y => y.ArInvoiceLineId).Contains(x.Id)).ToDictionaryAsync(x => x.Id, token);
+                    if (invoiceLines.Count != sourceLines.Select(x => x.ArInvoiceLineId).Distinct().Count())
+                        throw new InvalidOperationException("An original invoice line for this credit note is missing.");
+                    lines = sourceLines.GroupBy(x => invoiceLines[x.ArInvoiceLineId].GlAccountId)
+                        .Select(group => new GlLineRequest(group.Key, group.Sum(x => x.NetAmount), 0m,
+                            inv.Currency, inv.ExchangeRate, null, $"Returned goods revenue reversal: {cn.CreditNoteNo}"))
+                        .ToList();
+                    var sourceVat = sourceLines.Sum(x => x.VatAmount);
+                    if (sourceVat > 0m)
+                    {
+                        if (!cn.VatOutputAccountId.HasValue || cn.VatOutputAccountId != inv.VatOutputAccountId)
+                            throw new InvalidOperationException("The return credit VAT account must match the original posted invoice.");
+                        lines.Add(new GlLineRequest(cn.VatOutputAccountId.Value, sourceVat, 0m,
+                            inv.Currency, inv.ExchangeRate, null, "Source-line VAT output reversed"));
+                    }
+                    lines.Add(new GlLineRequest(cn.ArControlAccountId!.Value, 0m, cn.Amount,
+                        inv.Currency, inv.ExchangeRate, null, $"Receivable reduced: {inv.InvoiceNo}"));
+                }
+                else
+                {
+                    var vat = inv.VatAmount > 0 && inv.Total > 0 ? Math.Round(cn.Amount * inv.VatAmount / inv.Total, 2, MidpointRounding.ToEven) : 0m;
+                    var net = cn.Amount - vat;
+                    lines = new List<GlLineRequest> { new(cn.RevenueReversalAccountId!.Value, net, 0, inv.Currency, inv.ExchangeRate, null, $"Credit note {cn.CreditNoteNo}") };
+                    if (vat > 0) lines.Add(new GlLineRequest(cn.VatOutputAccountId!.Value, vat, 0, inv.Currency, inv.ExchangeRate, null, "VAT output reversed"));
+                    lines.Add(new GlLineRequest(cn.ArControlAccountId!.Value, 0, cn.Amount, inv.Currency, inv.ExchangeRate, null, $"Receivable reduced: {inv.InvoiceNo}"));
+                }
                 var je = await Gl.PostAsync(companyId, DateTime.UtcNow.Date, JournalSource.AR, $"Credit note {cn.CreditNoteNo}", cn.CreditNoteNo, lines, token, userId);
-                inv.Outstanding -= cn.Amount; if (inv.Outstanding == 0) inv.Status = InvoiceStatus.Paid;
+                inv.Outstanding -= cn.Amount; inv.Status = inv.Outstanding == 0 ? InvoiceStatus.Paid : InvoiceStatus.Partial;
                 cn.Status = "Posted"; cn.JournalEntryId = je.Id;
                 Audit.Record(companyId, userId, "CreditNote.Posted", "AR", nameof(ArCreditNote), cn.Id, null, new { je.EntryNo });
                 await Db.SaveChangesAsync(token); return cn;

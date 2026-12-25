@@ -1,3 +1,24 @@
+# 25 December 2026 — Dashboard permission-aware navigation correction
+
+- Executive dashboard destination links now follow the same module permissions as the sidebar: AR and AP ageing links require their respective read permissions; Cash & Bank, General Ledger, audit/reconciliation/governance, period close and integrations destinations are shown only when the user has the owning module permission.
+- Controls-only dashboard keeps its permitted controls workspaces and period-close access, while financial-report-only and controls-only roles no longer see links to modules they cannot open. Financial summary data remains gated separately by `reports.financial.read`; these UI checks do not replace API authorization.
+- Added Playwright assertions for financial-only and controls-only roles, including hidden inaccessible destinations and visible controls destinations.
+- **Verification:** the preceding exact head `0f2ccbc5633b88b68022cad653117c311149dcea` passed all three CI jobs (backend/PostgreSQL, migrations, frontend). The dashboard-navigation correction is newer; exact-head CI is required before acceptance. PR #146 remains draft/unmerged; no production deployment or migration is claimed.
+
+---
+
+# 25 December 2026 — AP supplier/procurement identity crosswalk engineering
+
+- Added an explicit AP Supplier → procurement Vendor identity link. No matching by name, code, tax number or coincident GUID is performed. The link records the acting user, UTC timestamp, reason and external evidence reference.
+- The database migrations add a same-company vendor FK, a company-scoped unique index (one AP supplier per procurement vendor), and a trigger requiring complete evidence and preventing changes/removal after a link is established from the first migration. The follow-up hardening migration preserves the safe trigger when rolled back; the initial migration and its rollback path now also retain the immutability guard. Cross-company, duplicate, missing-evidence, unlink and remap attempts have PostgreSQL integration coverage.
+- Added AP API candidate discovery and an audited link command. The AP supplier workspace now exposes candidate selection and requires a reason and evidence reference before recording the immutable link.
+- New PO-linked AP invoice capture, supplier-return AP credit-note creation and credit-note posting now require the AP supplier's explicit crosswalk to match the exact source PO vendor. Procurement lifecycle reconciliation reports a missing or mismatched crosswalk for credit-note sources. Regression tests prove that PO invoice and credit-note creation are blocked until the mapping is recorded; the AP entry screen also prevents selecting an unmapped supplier for a PO invoice.
+- Migration inventory now records 110 migration IDs across 109 migration source files; both supplier crosswalk migration source hashes are current and both new IDs are marked unrecorded (not applied to production). The compiled EF migration assembly and clean migration/recovery pipeline still need to pass on the new exact head.
+- **Verification status: pending.** The immediately preceding head aa67242dd85095ddd6267a1aadad9fed665e51e6 passed all three CI jobs, but the crosswalk changes in this section are newer and are not covered by that run. Do not treat the preceding green run as verification of this increment.
+- PR #146 remains draft and unmerged. Its branch has now been synchronised with main using a two-parent merge commit that retained the branch's more complete customer-return implementation; the current comparison is 380 commits ahead and zero behind, and GitHub reports the PR mergeable. No production migration or data has been changed.
+
+---
+
 ## AP invoice reversal engineering increment — 18 December 2026
 
 - Implemented a permission-protected reversal command for unpaid posted AP invoices. It serializes requests by company/invoice, also takes the AP settlement lock, and uses the existing atomic GL journal reversal. The original invoice and original journal reference are retained; separate compensating-journal, actor, timestamp and reason fields are persisted, and the source invoice is marked Cancelled.
@@ -131,8 +152,11 @@ See [GL and Period Close acceptance record](GL_PERIOD_CLOSE_ACCEPTANCE_2026-12-1
 
 ### CRM & Sales
 - Sales-order creation validates an active same-company customer and active same-company inventory items, requires at least one line, positive quantity and non-negative price.
-- Number generation, order confirmation and invoice conversion are transaction-serialized. Only Draft orders can be confirmed; invoice conversion remains restricted to Confirmed orders.
-- CRM UI now creates sales orders from customer and inventory registers, shows draft/confirmed/invoiced states, supports confirmation and AR invoice conversion with explicit income/VAT control account selection.
+- Number generation, order confirmation, fulfilment, cancellation and invoice conversion are transaction-serialized. Only Draft orders can be confirmed; cancellation is restricted to Draft or Confirmed orders without an AR invoice or posted stock issue. Fulfilled/invoiced orders require controlled return and credit-note processing.
+- Lead progression now enforces an explicit pipeline: New -> Contacted -> Qualified -> Won/Lost, with Lost -> Contacted as a deliberate re-opening path. Won is terminal; skipped/invalid transitions are rejected. Status changes and audit events commit atomically under a lead-scoped lock; repeated same-status requests are idempotent.
+- Sales-order cancellation requires a reason, records it in the audit event, prevents cancellation after stock issue or invoice linkage, and releases a confirmed order's stock reservation without changing physical inventory.
+- CRM UI exposes reason-coded cancellation for Draft and Confirmed orders alongside order confirmation, stock fulfilment and AR invoice conversion.
+- Still open: quotation/quote versioning and approval, delivery-note and dispatch evidence, customer-return authorisation/receipt/inspection, return-to-inventory disposition, source-linked AR credit-note/VAT/COGS reversal, and complete end-to-end CRM browser/tenant/permission acceptance.
 
 ### Grants, Donors & NGO Management
 - Grant setup validates donor, amount, date range, currency, indirect-cost rate and unique company grant number.
@@ -2147,10 +2171,10 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 
 ### Inventory, procurement, manufacturing, fixed assets and project delivery — 21 December 2026
 
-- **Inventory counts and traceability:** controlled warehouse count headers/lines, independent physical-count capture, atomic variance posting, lot/serial receipt identity and source-movement linkage are implemented with PostgreSQL acceptance. Expired tracked stock is now rejected for sales and production issues while supplier returns and controlled adjustments remain available for disposition; a PostgreSQL regression covers expired-lot production rejection. Remaining acceptance includes positive count variances against an already-known lot, FEFO selection policy, expiry alerts/quarantine and complete multi-warehouse/company reconciliation.
-- **Supplier returns and GRN reversals:** return headers/lines, exact source-GRN movement references, unreturned/unbilled quantity guards, AP invoice conflict checks, FIFO source-layer reversal, AVCO variance fail-closed behaviour, full-GRN reversal and PO net-receipt updates are implemented. PostgreSQL acceptance covers partial supplier return, full GRN reversal and transactional rollback. Broader acceptance still needs same-item multi-line PO cases, concurrent return posting, AP credit-note integration and tenant/permission denial.
-- **Manufacturing:** the current lifecycle still has BOM/work-order release, warehouse-routed material issue, labour/overhead absorption, finished-goods receipt and WIP reconciliation. It still lacks persisted routing/work-centre operations, finite capacity reservation/scheduling, operation-level execution, independent quality inspection, scrap/rework dispositions and standard-versus-actual variance accounting. Partial output remains blocked rather than miscosted. This is the principal unclosed engineering workstream.
-- **Fixed assets:** parent/component registration and protected disposal are implemented. Component cost allocation now proportionally transfers gross acquisition cost, accumulated depreciation and the asset-specific cumulative revaluation surplus to active child components, with separate equity-account validation, GL posting and subledger updates. A migration and PostgreSQL regression cover the OCI/equity transfer. Remaining acceptance includes impairment allocation/reconciliation across components, depreciation schedule continuity after transfer, disposal/revaluation history reconciliation and cross-company negative paths.
+- **Inventory counts and traceability:** controlled warehouse count headers/lines, independent physical-count capture, atomic variance posting, lot/serial receipt identity, source-movement linkage, expiry alerts, quarantine/release history, FEFO selection and company-wide movement/traceability/FIFO/reservation reconciliation are implemented. Expired or quarantined stock is blocked from normal issues; controlled supplier returns and adjustments remain separate dispositions. Exact-head PostgreSQL/browser verification and additional positive-count-variance cases remain acceptance gates.
+- **Supplier returns and GRN reversals:** return headers/lines, exact source-GRN movement references, unreturned/unbilled quantity guards, AP invoice conflict checks, FIFO source-layer reversal, AVCO variance fail-closed behaviour, full-GRN reversal and PO net-receipt updates are implemented. The AP bridge now creates source-invoice/source-line-linked supplier credit notes, reverses VAT input and WHT, reconciles GRNI and purchase-price variance, posts the AP control journal, supports credit application to another same-supplier/currency invoice, and supports application and note reversal. PostgreSQL acceptance covers VAT/WHT, a paid source invoice, target-invoice application, historical ageing, reversal and concurrent application/reversal. Remaining acceptance includes same-item multi-line PO cases, concurrent supplier-return posting and explicit tenant/permission denial.
+- **Manufacturing:** persisted work centres and routing operations, sequence-controlled execution, serialized finite-capacity reservation by centre/day, controlled rescheduling, operation-level labour/overhead capture, independent in-process/final inspection, controlled scrap and rework, standard-cost calculation and standard-versus-actual variance posting are implemented. PostgreSQL acceptance covers concurrent and multi-day capacity, routed production, inspection, scrap/rework, variance and schedule changes. Final-inspection controls now prevent unresolved in-process rework or previously rejected output from being silently accepted. Remaining gates are exact-head CI, broader cross-tenant/permission-negative coverage, and independent manufacturing/accounting validation; this workstream is not release-certified.
+- **Fixed assets:** parent/component registration, protected disposal, component cost allocation and source-linked lifecycle reconciliation are implemented in increments. Component allocation transfers gross acquisition cost, accumulated depreciation and asset-specific cumulative revaluation surplus with separate equity-account validation and GL posting. Remaining acceptance includes full acquisition-to-disposal source evidence, impairment allocation/reconciliation across components, depreciation schedule continuity after transfer, disposal/revaluation history reconciliation, and cross-company negative paths.
 - **Project delivery:** project resource plans, approval/completion, milestone billing through AR with project-tagged revenue, source-linked cost journals and segregated closeout are implemented. Closeout evidence now also blocks approved timesheets, project inventory movements and project-linked AP invoices that have not reached a corresponding posted project-cost journal. Resource-plan actuals now reconcile employee hours/cost to approved timesheets, inventory consumption to project-tagged stock issues, and vendor actuals to project-linked GRNs net of posted supplier returns. The added inventory/vendor source-evidence PostgreSQL regressions remain pending exact-head CI. Remaining acceptance includes partial milestone billing/credit notes, cost-journal reversal linkage and concurrency/tenant/permission coverage.
 - **Verification:** the current branch has been updated repeatedly and previous workflow runs were cancelled when superseded. The latest commit after the component-surplus migration/snapshot update requires a fresh exact-head backend/PostgreSQL, frontend/browser, migration drift/clean-install/rollback and RLS/hardening run. No merge or production deployment is claimed.
 
@@ -2181,3 +2205,94 @@ Implementation added to PR #144; verification pending exact-head CI:
 - Serialize matching, posting and override using transaction-scoped invoice/PO locks; reload state after lock acquisition and reject competing/stale approvals.
 - Re-evaluate the discrepancy at posting; invalidate overrides when the reviewed evidence changes.
 - Added PostgreSQL tests for averaging concealment, discrepancy persistence/no journal, competing reviewers and stale override invalidation. This is not closed until exact-head backend/PostgreSQL, migration and frontend CI pass.
+
+
+## Customer returns and source-linked AR credit lifecycle — 2026-12-24
+
+Implementation added to PR #146; **not release-accepted and not yet verified on the exact current head**.
+
+- Customer returns are created only from posted delivery notes and link each return line to the exact original sales-order line, delivery-note line and inventory sale-issue movement.
+- Partial-return quantities are serialized and guarded at source-movement, delivery-line and sales-order-line levels. Cancelled draft returns release the reserved return quantity; received or inspected returns cannot be cancelled.
+- Receipt and inspection are separate states. Source, quantity and valuation evidence becomes immutable after physical receipt; inspection decisions must reconcile accepted plus rejected quantity to the quantity received.
+- Accepted stock can be restocked, quarantined or routed to rework only with required lot/serial evidence. Scrap and return-to-customer dispositions do not create available inventory.
+- Customer-return inventory movements require a posted GL journal and preserve the original sale's COGS and inventory-asset accounts. Posting is checked against accepted quantities, source movement, valuation and return-line references.
+- AR credit notes are source-linked to accepted return quantities and exact original invoice lines. Net and VAT are calculated from invoice-line amounts; cumulative credit quantities cannot exceed accepted return quantities or original invoice-line quantities. Aggregate invoice-level credits without line evidence block return-linked credit creation/approval/posting until reconciled.
+- CRM now exposes return candidate selection, intake, inspection, inventory posting and credit preparation. AR exposes the credit-note register, source-line evidence, approval and posting workflow.
+- Existing Automation, Reconciliation, Payables Controls and Receivables Controls pages are now reachable from navigation under their owning module permissions. Platform administration routes are gated by admin permissions.
+
+Acceptance tests added for wrong delivery-issue linkage, cumulative return quantity, invalid lifecycle transition, wrong invoice-line linkage and excess credit quantity. The migration operation inventory now matches the current migration assembly.
+
+**Outstanding release evidence and limitations:** exact-head backend build and PostgreSQL tests; EF model-drift check; clean migration install and rollback/reapply; frontend build and browser/tenant/permission acceptance; verification of the inventory and AR journal postings on a clean database. A fresh CI run for the current PR head has not been observed. Settled invoices with no receivable balance still require a customer-refund/credit-balance workflow, which is not implemented here. Legacy invoice lines without exact sales-order-line attribution and original issue movements without valid posted journals fail closed and require reconciliation.
+
+
+## Dashboard legal-entity isolation — 2026-12-25
+
+- Dashboard data panels now remount on active company or user change, including the financial trend panel. In-flight responses from the previous company are ignored after unmount.
+- Added browser regression for switching between two legal entities and replacing financial and inventory values.
+- Exact-head browser/CI verification remains pending; this is not a release acceptance claim.
+
+
+## Cross-company workspace isolation and AR return-credit balance guards — 2026-12-25
+
+- Company switching now remounts every authorised module workspace using the active company and user identity as the React key. This prevents mounted AR, inventory, manufacturing and other module screens from retaining prior-company component state after a successful switch. Dashboard data effects also ignore responses after unmount.
+- Session refresh after a company switch now fails visibly instead of silently retaining a stale cached profile. A rejected refresh clears the local session and redirects to sign-in; an unreachable refresh reports that reload is required.
+- Return-linked AR credit creation now reserves the invoice's remaining receivable across all draft and approved credit notes. Approval rechecks the aggregate draft/approved exposure against the current outstanding balance. Posting rechecks the aggregate approved exposure under the shared invoice settlement lock, protecting against intervening receipts and other settlement changes.
+- Added PostgreSQL integration coverage for multiple return-linked credit notes, creation-time overcommit prevention, approval after the invoice balance changes, and posting-time aggregate exposure validation.
+- Verification remains pending on the exact latest PR head. No successful CI or deployment is claimed. PR #146 remains a draft and is not merge-ready; branch comparison currently reports one commit behind `main` and a divergent history.
+
+- Added a second Playwright regression proving a mounted Inventory workspace replaces its item register after a legal-entity switch; this checks that the fix is shared by module screens rather than dashboard-only.
+
+- AP supplier credit creation and posting now independently revalidate the exact SupplierReturnLine → GoodsReceiptLine → PurchaseOrderLine → AP invoice line chain, including item identity, original receipt unit cost, purchase-order identity and supplier identity. Added PostgreSQL tampering regressions at both draft creation and journal posting boundaries; exact-head execution remains pending.
+
+### Shared workspace navigation permission correction — 25 December 2026
+
+- Corrected frontend route visibility for the shared Period Close workspace: it is visible to users with either GL read access (period list) or Controls read access (checklist), rather than requiring only a generic `controls.*` grant.
+- Corrected Audit workspace visibility to follow its Controls read endpoints. Corrected Exceptions workspace visibility to accept either its own Exceptions permissions or Controls permissions used by the shared control-exception workflow.
+- Added unit regressions for GL-only Period Close access, Controls-backed Audit access, and both Exceptions permission paths, including negative cases.
+- These changes address a concrete UI-side cause of modules disappearing from navigation despite a user having the permissions needed by the underlying API. They do not broaden API authorization. Frontend unit/build/browser execution remains pending exact-head CI.
+
+### Dashboard role-scoped control-health fallback — 25 December 2026
+
+- The combined executive dashboard remains protected by `reports.financial.read`; it includes cash, receivables, payables, tax amounts and ageing and must not be exposed to Controls-only roles.
+- Added a separate `/controls/dashboard` read endpoint protected by the API's `controls.read` module permission. It returns only non-financial control indicators and period-close progress; it does not return financial balances, ageing or tax amounts.
+- The dashboard now falls back to this control-only view when the financial dashboard is forbidden but Controls access is granted. Financial summary cards remain unavailable rather than being inferred or exposed.
+- Added a browser regression for a Controls-only role and kept company-switch fixtures explicitly denied on both dashboard endpoints.
+- Exact-head .NET build, frontend unit/typecheck/build, PostgreSQL and browser execution remain pending. No pass is claimed until CI reports against the final head.
+
+### Fixed-asset acquisition-source reconciliation hardening — 25 December 2026
+
+- Lifecycle reconciliation now fails closed when a top-level asset has no linked acquisition journal line. A component without a direct acquisition line must instead have a posted parent-to-component allocation journal as its source.
+- Exact linked opening-balance journals are supported using the asset-number `-OPENING` reference convention, so migrated opening balances remain auditable without pretending their conversion date was the original acquisition date.
+- Added PostgreSQL regression coverage for a missing top-level acquisition-line link and updated component/opening-balance fixtures to retain exact source-line IDs.
+- The reconciliation still requires exact-head PostgreSQL CI. Disposal journal amount-to-account reconstruction and impairment allocation continuity remain open lifecycle acceptance areas.
+
+### Follow-on engineering verification — 25 December 2026
+
+- Fixed the supplier-credit build failure found by workflow #7300: `PurchaseOrder` identifies its procurement counterparty through `VendorId`, not `SupplierId`. Credit creation/posting now validate the exact PO link and verify both the AP supplier and PO vendor are company-scoped records. **The domain currently has separate Vendor and Supplier masters with no explicit crosswalk; therefore this validation does not prove that both records represent the same legal counterparty.** An explicit, governed Vendor-to-Supplier mapping remains a required master-data control before claiming same-counterparty assurance.
+- Fixed-asset disposal reconciliation now loads the posted journal lines and checks the asset-cost credit, accumulated-depreciation debit, proceeds debit, gain/loss account type and amount, allowed account set, journal balance, exact source reference and posted/unreversed status. A regression mutates recorded disposal proceeds and requires reconciliation to fail.
+- Manufacturing WIP reconciliation now checks scrap and rework journals against their exact record references, WIP debit/credit, expense counterpart, amount, two-line structure and journal balance. Nullable journal narratives are handled safely.
+- Workflow #7300 failed because the earlier supplier-credit source check referenced a non-existent `PurchaseOrder.SupplierId`; migration drift did not establish a separate model drift because its preliminary build failed first. The invalid property references have been corrected. Workflow #7305 is running against the subsequent head; its final build, PostgreSQL tests, migration drift, browser suite and boot checks remain unverified.
+
+### Fixed-asset impairment reconciliation — 25 December 2026
+
+- Lifecycle reconciliation now checks posted impairment source journals by exact assessment reference and journal source, the accumulated-impairment credit, the optional OCI revaluation-surplus reversal debit, the optional P&L impairment expense debit, account roles, amount allocation and journal balance.
+- A posted zero-loss assessment is correctly treated as a valid no-journal outcome; a zero-loss assessment with an unexpected journal is flagged.
+- Added PostgreSQL regression coverage for a tampered impairment amount and a valid zero-loss assessment.
+- These controls complement acquisition-source and disposal-journal reconciliation. Exact-head PostgreSQL acceptance is still pending.
+
+## 25 December 2026 — supplier-credit posting race and customer-return fixture correction
+
+- Closed a stale-state window in `PostSupplierCreditNoteAsync`: the supplier return is initially read before the purchase-order transaction lock; after the lock is acquired, the service now reloads the persisted return header before accepting its status as authority for AP journal posting. This prevents a return cancelled while the credit-posting request waited for the PO lock from being treated as still Posted by a stale EF-tracked entity.
+- Added a PostgreSQL integration regression to the supplier-return/AP credit-note lifecycle test. A second DbContext changes the persisted return to Cancelled after the original context has tracked it as Posted; credit-note posting must reject it, after which the fixture restores the return and continues the positive posting/application/reversal path.
+- Exact-head backend run `51707033840` completed with 1,123 passed and 7 failed. All 7 failures had the same fixture cause: `CustomerReturnSourceIntegrityIntegrationTests.SeedAsync` inserted a `DeliveryNote` already marked Posted without the signed-recipient and proof-of-delivery fields required by database constraint `CK_DeliveryNotes_PostedEvidence`. The failures occurred during seed at line 114, before the return assertions ran; they are not evidence that the seven return controls themselves failed.
+- Corrected the fixture as a three-stage lifecycle: persist the delivery header as Draft; insert its source lines together with exact inventory issue movements and each line's `InventoryMovementId`; then transition it to Posted with `SignedBy`, `SignedAt`, `EvidenceReference`, `PostedBy`, and `PostedAt`. The posting trigger requires the exact issue movement to exist before the transition, while a separate trigger prevents line inserts/updates after posting. The evidence-only first correction and the second lines-before-posting correction were both insufficient; CI identified the additional issue-link requirement. This is the current fixture correction, pending another exact-head backend run.
+- Verification of these two latest changes is pending exact-head CI run `51708430390`. The prior attempt was cancelled when the corrected commit was pushed. No merge or release is claimed.
+
+
+### AP supplier bank-coordinate response minimisation — 25 December 2026
+
+- The general AP supplier register endpoint previously serialized raw supplier bank name, account number and branch for every caller who could read the supplier list. The AP frontend does not consume those values.
+- The supplier-list response now omits all three bank-coordinate fields. Supplier creation now returns an explicit safe projection rather than serializing the persisted Supplier entity.
+- Bank coordinates remain persisted for payment execution and controlled bank-change workflows; this change limits read exposure and does not discard the captured data.
+- Added PostgreSQL-backed controller acceptance coverage proving both list and create responses omit bank names, account numbers and branches while the submitted values remain persisted server-side.
+- Exact-head CI, PostgreSQL execution, frontend build and browser acceptance remain pending. This is an implementation correction, not a verified release claim.

@@ -2155,11 +2155,13 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.Property<Guid?>("VatOutputAccountId")
                         .HasColumnType("uuid");
+                    b.Property<Guid?>("CustomerReturnId").HasColumnType("uuid");
 
                     b.HasKey("Id");
 
                     b.HasIndex("CompanyId", "CreditNoteNo")
                         .IsUnique();
+                    b.HasIndex("CustomerReturnId");
 
                     b.ToTable("ArCreditNotes");
                 });
@@ -2255,6 +2257,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.Property<Guid>("ArInvoiceId")
                         .HasColumnType("uuid");
+                    b.Property<Guid?>("SalesOrderLineId").HasColumnType("uuid");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -2304,7 +2307,9 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ArInvoiceId");
+                    b.HasIndex("SalesOrderLineId");
+                    b.HasIndex("ArInvoiceId", "SalesOrderLineId").IsUnique()
+                        .HasFilter("\"SalesOrderLineId\" IS NOT NULL");
 
                     b.ToTable("ArInvoiceLines");
                 });
@@ -5130,6 +5135,164 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.CustomerReturn", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<string>("ReturnNumber").IsRequired().HasMaxLength(40).HasColumnType("character varying(40)");
+                    b.Property<Guid>("SalesOrderId").HasColumnType("uuid");
+                    b.Property<Guid>("DeliveryNoteId").HasColumnType("uuid");
+                    b.Property<Guid>("CustomerId").HasColumnType("uuid");
+                    b.Property<DateTime>("ReturnDate").HasColumnType("timestamp with time zone");
+                    b.Property<string>("Reason").IsRequired().HasMaxLength(1000).HasColumnType("character varying(1000)");
+                    b.Property<string>("Status").IsRequired().HasMaxLength(16).HasColumnType("character varying(16)");
+                    b.Property<Guid>("PreparedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("ReceivedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("ReceivedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("InspectedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("InspectedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("PostedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("PostedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "ReturnNumber").IsUnique();
+                    b.HasIndex("CompanyId", "DeliveryNoteId", "Status");
+                    b.HasIndex("SalesOrderId");
+                    b.HasIndex("DeliveryNoteId");
+                    b.HasIndex("CustomerId");
+                    b.ToTable("CustomerReturns", t =>
+                    {
+                        t.HasCheckConstraint("CK_CustomerReturns_Status", "\"Status\" IN ('Draft','Received','Inspected','Posted','Cancelled')");
+                        t.HasCheckConstraint("CK_CustomerReturns_ReceivedEvidence", "\"Status\" NOT IN ('Received','Inspected','Posted') OR (\"ReceivedBy\" IS NOT NULL AND \"ReceivedAt\" IS NOT NULL)");
+                        t.HasCheckConstraint("CK_CustomerReturns_InspectionEvidence", "\"Status\" NOT IN ('Inspected','Posted') OR (\"InspectedBy\" IS NOT NULL AND \"InspectedAt\" IS NOT NULL)");
+                        t.HasCheckConstraint("CK_CustomerReturns_PostedEvidence", "\"Status\" <> 'Posted' OR (\"PostedBy\" IS NOT NULL AND \"PostedAt\" IS NOT NULL)");
+                    });
+                });
+            modelBuilder.Entity("ApexERP.Domain.Entities.CustomerReturnLine", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("CustomerReturnId").HasColumnType("uuid");
+                    b.Property<Guid>("DeliveryNoteLineId").HasColumnType("uuid");
+                    b.Property<Guid>("InventoryItemId").HasColumnType("uuid");
+                    b.Property<Guid>("SourceInventoryMovementId").HasColumnType("uuid");
+                    b.Property<Guid?>("WarehouseId").HasColumnType("uuid");
+                    b.Property<decimal>("QuantityReturned").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("QuantityAccepted").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("QuantityRejected").HasColumnType("numeric(20,6)");
+                    b.Property<string>("InspectionStatus").IsRequired().HasColumnType("text");
+                    b.Property<string>("Disposition").IsRequired().HasColumnType("text");
+                    b.Property<string>("InspectionNotes").HasColumnType("text");
+                    b.Property<Guid?>("InventoryLotBalanceId").HasColumnType("uuid");
+                    b.Property<Guid?>("InventoryMovementId").HasColumnType("uuid");
+                    b.Property<decimal>("UnitCost").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("CostOfSalesReversal").HasColumnType("numeric(20,6)");
+                    b.Property<Guid?>("ArInvoiceLineId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "DeliveryNoteLineId");
+                    b.HasIndex("CustomerReturnId");
+                    b.HasIndex("DeliveryNoteLineId");
+                    b.HasIndex("InventoryItemId");
+                    b.HasIndex("SourceInventoryMovementId");
+                    b.HasIndex("WarehouseId");
+                    b.HasIndex("InventoryLotBalanceId");
+                    b.HasIndex("ArInvoiceLineId");
+                    b.ToTable("CustomerReturnLines", t =>
+                    {
+                        t.HasCheckConstraint("CK_CustomerReturnLines_Quantity", "\"QuantityReturned\" > 0 AND \"QuantityAccepted\" >= 0 AND \"QuantityRejected\" >= 0 AND \"QuantityAccepted\" + \"QuantityRejected\" <= \"QuantityReturned\"");
+                        t.HasCheckConstraint("CK_CustomerReturnLines_Cost", "\"UnitCost\" >= 0 AND \"CostOfSalesReversal\" >= 0");
+                        t.HasCheckConstraint("CK_CustomerReturnLines_InspectionStatus", "\"InspectionStatus\" IN ('Pending','Accepted','Partial','Rejected')");
+                        t.HasCheckConstraint("CK_CustomerReturnLines_Disposition", "\"Disposition\" IN ('Quarantine','Restock','Rework','Scrap','ReturnToCustomer')");
+                    });
+                });
+            modelBuilder.Entity("ApexERP.Domain.Entities.ArCreditNoteLine", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("ArCreditNoteId").HasColumnType("uuid");
+                    b.Property<Guid>("CustomerReturnLineId").HasColumnType("uuid");
+                    b.Property<Guid>("ArInvoiceLineId").HasColumnType("uuid");
+                    b.Property<decimal>("Quantity").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("NetAmount").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("VatAmount").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("TotalAmount").HasColumnType("numeric(20,6)");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "CustomerReturnLineId");
+                    b.HasIndex("ArCreditNoteId");
+                    b.HasIndex("ArInvoiceLineId");
+                    b.HasIndex("CustomerReturnLineId");
+                    b.ToTable("ArCreditNoteLines", t =>
+                        t.HasCheckConstraint("CK_ArCreditNoteLines_Amounts", "\"Quantity\" > 0 AND \"NetAmount\" >= 0 AND \"VatAmount\" >= 0 AND \"TotalAmount\" = \"NetAmount\" + \"VatAmount\""));
+                });
+            modelBuilder.Entity("ApexERP.Domain.Entities.ArCreditNote", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.CustomerReturn", null).WithMany().HasForeignKey("CustomerReturnId").OnDelete(DeleteBehavior.Restrict);
+                });
+            modelBuilder.Entity("ApexERP.Domain.Entities.CustomerReturn", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.SalesOrder", null).WithMany().HasForeignKey("SalesOrderId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.DeliveryNote", null).WithMany().HasForeignKey("DeliveryNoteId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.Customer", null).WithMany().HasForeignKey("CustomerId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+            modelBuilder.Entity("ApexERP.Domain.Entities.CustomerReturnLine", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.CustomerReturn", null).WithMany("Lines").HasForeignKey("CustomerReturnId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.DeliveryNoteLine", null).WithMany().HasForeignKey("DeliveryNoteLineId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.InventoryItem", null).WithMany().HasForeignKey("InventoryItemId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.Warehouse", null).WithMany().HasForeignKey("WarehouseId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.InventoryMovement", null).WithMany().HasForeignKey("SourceInventoryMovementId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.InventoryLotBalance", null).WithMany().HasForeignKey("InventoryLotBalanceId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.ArInvoiceLine", null).WithMany().HasForeignKey("ArInvoiceLineId").OnDelete(DeleteBehavior.Restrict);
+                });
+            modelBuilder.Entity("ApexERP.Domain.Entities.ArCreditNoteLine", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.ArCreditNote", null).WithMany().HasForeignKey("ArCreditNoteId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.CustomerReturnLine", null).WithMany().HasForeignKey("CustomerReturnLineId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.ArInvoiceLine", null).WithMany().HasForeignKey("ArInvoiceLineId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+            modelBuilder.Entity("ApexERP.Domain.Entities.DeliveryNote", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.SalesOrder", null).WithMany()
+                        .HasForeignKey("SalesOrderId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.Warehouse", null).WithMany()
+                        .HasForeignKey("WarehouseId").OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.DeliveryNoteLine", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.DeliveryNote", null).WithMany("Lines")
+                        .HasForeignKey("DeliveryNoteId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.SalesOrderLine", null).WithMany()
+                        .HasForeignKey("SalesOrderLineId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.InventoryItem", null).WithMany()
+                        .HasForeignKey("InventoryItemId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.InventoryMovement", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.SalesOrder", null).WithMany()
+                        .HasForeignKey("SalesOrderId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.DeliveryNote", null).WithMany()
+                        .HasForeignKey("DeliveryNoteId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.DeliveryNoteLine", null).WithMany()
+                        .HasForeignKey("DeliveryNoteLineId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.CustomerReturn", null).WithMany().HasForeignKey("CustomerReturnId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.CustomerReturnLine", null).WithMany().HasForeignKey("CustomerReturnLineId").OnDelete(DeleteBehavior.Restrict);
+                    b.HasIndex("CustomerReturnId");
+                    b.HasIndex("CustomerReturnLineId");
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.PublicSectorBudgetVersionLine", b =>
                 {
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
@@ -6216,6 +6379,12 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid?>("CreatedBy")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("SalesOrderId").HasColumnType("uuid");
+                    b.Property<Guid?>("DeliveryNoteId").HasColumnType("uuid");
+                    b.Property<Guid?>("DeliveryNoteLineId").HasColumnType("uuid");
+                    b.Property<Guid?>("CustomerReturnId").HasColumnType("uuid");
+                    b.Property<Guid?>("CustomerReturnLineId").HasColumnType("uuid");
+
                     b.Property<Guid>("InventoryItemId")
                         .HasColumnType("uuid");
 
@@ -6260,7 +6429,66 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
                     b.HasKey("Id");
 
+                    b.HasIndex("SalesOrderId");
+                    b.HasIndex("DeliveryNoteId");
+                    b.HasIndex("DeliveryNoteLineId");
                     b.ToTable("InventoryMovements");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.DeliveryNote", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<string>("Carrier").HasColumnType("text");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<DateTime>("DispatchDate").HasColumnType("timestamp with time zone");
+                    b.Property<string>("EvidenceReference").HasMaxLength(500).HasColumnType("character varying(500)");
+                    b.Property<string>("NoteNumber").IsRequired().HasMaxLength(40).HasColumnType("character varying(40)");
+                    b.Property<DateTime?>("PostedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("PostedBy").HasColumnType("uuid");
+                    b.Property<string>("RecipientName").IsRequired().HasMaxLength(200).HasColumnType("character varying(200)");
+                    b.Property<Guid>("SalesOrderId").HasColumnType("uuid");
+                    b.Property<DateTime?>("SignedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("SignedBy").HasMaxLength(200).HasColumnType("character varying(200)");
+                    b.Property<string>("Status").IsRequired().HasMaxLength(16).HasColumnType("character varying(16)");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.Property<string>("VehicleReference").HasColumnType("text");
+                    b.Property<Guid?>("WarehouseId").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("SalesOrderId");
+                    b.HasIndex("WarehouseId");
+                    b.HasIndex("CompanyId", "NoteNumber").IsUnique();
+                    b.HasIndex("CompanyId", "SalesOrderId", "Status");
+                    b.ToTable("DeliveryNotes", t =>
+                    {
+                        t.HasCheckConstraint("CK_DeliveryNotes_Status", "\"Status\" IN ('Draft', 'Posted', 'Cancelled')");
+                        t.HasCheckConstraint("CK_DeliveryNotes_PostedEvidence", "\"Status\" <> 'Posted' OR (length(trim(\"RecipientName\")) > 0 AND length(trim(coalesce(\"SignedBy\", ''))) > 0 AND \"SignedAt\" IS NOT NULL AND length(trim(coalesce(\"EvidenceReference\", ''))) > 0 AND \"PostedAt\" IS NOT NULL AND \"PostedBy\" IS NOT NULL)");
+                    });
+                    b.Navigation("Lines");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.DeliveryNoteLine", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid>("DeliveryNoteId").HasColumnType("uuid");
+                    b.Property<Guid?>("InventoryMovementId").HasColumnType("uuid");
+                    b.Property<Guid>("InventoryItemId").HasColumnType("uuid");
+                    b.Property<decimal>("Quantity").HasColumnType("numeric(20,6)");
+                    b.Property<Guid>("SalesOrderLineId").HasColumnType("uuid");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("DeliveryNoteId");
+                    b.HasIndex("InventoryItemId");
+                    b.HasIndex("SalesOrderLineId");
+                    b.HasIndex("CompanyId", "SalesOrderLineId", "DeliveryNoteId").IsUnique();
+                    b.ToTable("DeliveryNoteLines", t =>
+                        t.HasCheckConstraint("CK_DeliveryNoteLines_Quantity", "\"Quantity\" > 0"));
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.InventoryNrvAssessment", b =>
@@ -7874,6 +8102,45 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.ToTable("Roles");
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.SalesQuote", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid>("CustomerId").HasColumnType("uuid");
+                    b.Property<DateTime>("QuoteDate").HasColumnType("timestamp with time zone");
+                    b.Property<string>("QuoteNo").IsRequired().HasMaxLength(40).HasColumnType("character varying(40)");
+                    b.Property<string>("Status").IsRequired().HasMaxLength(24).HasColumnType("character varying(24)");
+                    b.Property<DateTime>("ValidUntil").HasColumnType("timestamp with time zone");
+                    b.Property<int>("CurrentVersion").HasColumnType("integer");
+                    b.Property<string>("VersionsJson").IsRequired().HasColumnType("jsonb");
+                    b.Property<Guid?>("ConvertedSalesOrderId").HasColumnType("uuid");
+                    b.Property<DateTime?>("SubmittedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("ApprovedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("ApprovedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("DecisionReason").HasColumnType("text");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "QuoteNo").IsUnique();
+                    b.HasIndex("CompanyId", "CustomerId", "Status");
+                    b.HasIndex("ConvertedSalesOrderId");
+                    b.HasIndex("CustomerId");
+                    b.ToTable("SalesQuotes", t =>
+                        {
+                            t.HasCheckConstraint("CK_SalesQuotes_Version", "\"CurrentVersion\" >= 1");
+                            t.HasCheckConstraint("CK_SalesQuotes_Validity", "\"ValidUntil\" >= \"QuoteDate\"");
+                            t.HasCheckConstraint("CK_SalesQuotes_VersionsJson", "jsonb_typeof(\"VersionsJson\") = 'array' AND jsonb_array_length(\"VersionsJson\") = \"CurrentVersion\"");
+                            t.HasCheckConstraint("CK_SalesQuotes_Status", "\"Status\" IN ('Draft', 'PendingApproval', 'Approved', 'Rejected', 'Converted')");
+                            t.HasCheckConstraint("CK_SalesQuotes_Conversion", "(\"Status\" = 'Converted') = (\"ConvertedSalesOrderId\" IS NOT NULL)");
+                            t.HasCheckConstraint("CK_SalesQuotes_Approval", "(\"Status\" IN ('Approved', 'Converted') AND \"ApprovedBy\" IS NOT NULL AND \"ApprovedAt\" IS NOT NULL) OR (\"Status\" NOT IN ('Approved', 'Converted') AND \"ApprovedBy\" IS NULL AND \"ApprovedAt\" IS NULL)");
+                            t.HasCheckConstraint("CK_SalesQuotes_Submission", "(\"Status\" = 'Draft' AND \"SubmittedAt\" IS NULL) OR (\"Status\" <> 'Draft' AND \"SubmittedAt\" IS NOT NULL)");
+                            t.HasCheckConstraint("CK_SalesQuotes_IndependentApproval", "\"ApprovedBy\" IS NULL OR \"CreatedBy\" IS NULL OR \"ApprovedBy\" <> \"CreatedBy\"");
+                            t.HasCheckConstraint("CK_SalesQuotes_RejectionReason", "\"Status\" <> 'Rejected' OR length(trim(coalesce(\"DecisionReason\", ''))) > 0");
+                        });
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.SalesOrder", b =>
                 {
                     b.Property<Guid>("Id")
@@ -7897,6 +8164,10 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
                     b.Property<DateTime>("OrderDate")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Currency")
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
 
                     b.Property<string>("OrderNo")
                         .IsRequired()
@@ -8276,6 +8547,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid?>("LinkedCompanyId")
                         .HasColumnType("uuid");
 
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
@@ -8287,6 +8559,21 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasColumnType("integer");
 
                     b.Property<string>("Phone")
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("ProcurementVendorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ProcurementVendorLinkEvidenceReference")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ProcurementVendorLinkedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ProcurementVendorLinkedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ProcurementVendorLinkReason")
                         .HasColumnType("text");
 
                     b.Property<DateTime?>("UpdatedAt")
@@ -8308,6 +8595,15 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
                     b.HasIndex("CompanyId", "Code")
                         .IsUnique();
+
+                    b.HasIndex("ProcurementVendorId");
+
+                    b.HasIndex("CompanyId", "ProcurementVendorId")
+                        .IsUnique()
+                        .HasFilter("\"ProcurementVendorId\" IS NOT NULL");
+
+                    b.HasIndex("ProcurementVendorId")
+                        .HasDatabaseName("IX_Suppliers_ProcurementVendorId");
 
                     b.ToTable("Suppliers");
                 });
@@ -9218,6 +9514,16 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.ToTable("WorkflowRequests");
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.Supplier", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.Vendor", "ProcurementVendor")
+                        .WithMany()
+                        .HasForeignKey("ProcurementVendorId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("ProcurementVendor");
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.ApInvoice", b =>
                 {
                     b.HasOne("ApexERP.Domain.Entities.Supplier", "Supplier")
@@ -9303,6 +9609,8 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .WithMany()
                         .HasForeignKey("CostCentreId")
                         .OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.SalesOrderLine", null).WithMany()
+                        .HasForeignKey("SalesOrderLineId").OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.ArReceiptAllocation", b =>
@@ -9474,6 +9782,19 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .WithMany("Schedule")
                         .HasForeignKey("PerformanceObligationId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.SalesQuote", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.SalesOrder", null)
+                        .WithMany()
+                        .HasForeignKey("ConvertedSalesOrderId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                    b.HasOne("ApexERP.Domain.Entities.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

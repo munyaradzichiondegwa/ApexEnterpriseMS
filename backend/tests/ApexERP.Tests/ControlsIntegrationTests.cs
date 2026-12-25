@@ -703,5 +703,65 @@ namespace ApexERP.Tests
                 "IPSAS24.STATEMENT.ISSUE:11111111111111111111111111111111", "{\"status\":\"Draft\"}", Approver));
         }
 
+
+        [PostgresFact]
+        public async Task Ar_credit_post_updates_partial_balance_and_cannot_post_twice()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var (company, asset, revenue, _, _) = await SeedAsync(db);
+            var customerId = Guid.NewGuid();
+            var invoiceId = Guid.NewGuid();
+            Guid creditId;
+            await using (var ctx = db.NewContext(company))
+            {
+                ctx.Customers.Add(new Customer { Id = customerId, CompanyId = company, Code = "C-CN", Name = "Credit customer", IsActive = true });
+                ctx.ArInvoices.Add(new ArInvoice { Id = invoiceId, CompanyId = company, CustomerId = customerId,
+                    InvoiceNo = "INV-CN", InvoiceDate = DateTime.UtcNow.Date, DueDate = DateTime.UtcNow.Date,
+                    Currency = "USD", ExchangeRate = 1m, Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted });
+                await ctx.SaveChangesAsync();
+                var svc = new ReceivablesControlService(ctx, Gl(ctx), Gov(ctx), new AuditService(ctx));
+                var credit = await svc.CreateCreditNoteAsync(company, invoiceId, 40m, "Return", revenue, asset, null, Preparer);
+                await svc.ApproveCreditNoteAsync(company, credit.Id, Approver);
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    svc.ApproveCreditNoteAsync(company, credit.Id, Approver));
+                creditId = credit.Id;
+            }
+            await using (var ctx = db.NewContext(company))
+            {
+                var svc = new ReceivablesControlService(ctx, Gl(ctx), Gov(ctx), new AuditService(ctx));
+                await svc.PostCreditNoteAsync(company, creditId, Preparer);
+            }
+            await using (var ctx = db.NewContext(company))
+            {
+                var svc = new ReceivablesControlService(ctx, Gl(ctx), Gov(ctx), new AuditService(ctx));
+                await Assert.ThrowsAsync<InvalidOperationException>(() => svc.PostCreditNoteAsync(company, creditId, Preparer));
+                var invoice = await ctx.ArInvoices.SingleAsync(x => x.Id == invoiceId);
+                Assert.Equal(60m, invoice.Outstanding);
+                Assert.Equal(InvoiceStatus.Partial, invoice.Status);
+                Assert.Equal(1, await ctx.ArCreditNotes.CountAsync(x => x.Id == creditId && x.Status == "Posted"));
+            }
+        }
+
+        [PostgresFact]
+        public async Task Ar_credit_rejects_a_different_vat_control_account()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var (company, asset, revenue, vat, _) = await SeedAsync(db);
+            await using var ctx = db.NewContext(company);
+            var customer = new Customer { CompanyId = company, Code = "C-VAT", Name = "VAT customer", IsActive = true };
+            ctx.Customers.Add(customer);
+            var invoice = new ArInvoice { CompanyId = company, CustomerId = customer.Id, InvoiceNo = "INV-VAT",
+                InvoiceDate = DateTime.UtcNow.Date, DueDate = DateTime.UtcNow.Date, Currency = "USD",
+                ExchangeRate = 1m, Subtotal = 100m, VatAmount = 15m, Total = 115m, Outstanding = 115m,
+                VatOutputAccountId = vat, Status = InvoiceStatus.Posted };
+            ctx.ArInvoices.Add(invoice);
+            await ctx.SaveChangesAsync();
+            var svc = new ReceivablesControlService(ctx, Gl(ctx), Gov(ctx), new AuditService(ctx));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                svc.CreateCreditNoteAsync(company, invoice.Id, 115m, "Return", revenue, asset, asset, Preparer));
+            Assert.Empty(await ctx.ArCreditNotes.Where(x => x.CompanyId == company).ToListAsync());
+            var credit = await svc.CreateCreditNoteAsync(company, invoice.Id, 115m, "Return", revenue, asset, vat, Preparer);
+            Assert.Equal(vat, credit.VatOutputAccountId);
+        }
     }
 }

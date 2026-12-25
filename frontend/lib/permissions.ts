@@ -56,6 +56,7 @@ export const PATH_MODULES: Record<string, string | null> = {
   "/integrations": "integrations",
   "/security": null,
   "/admin": "admin",
+  "/platform": "admin",
 };
 
 /** Can the user open this page? Unknown paths (login, register, ...) are not gated here. */
@@ -65,6 +66,15 @@ export function canView(pathname: string, granted: readonly string[] | null | un
   // independently enforces GL, AR, Fixed Assets or Inventory permissions per workflow.
   if (first === "/automation")
     return ["gl", "ar", "fixed-assets", "inventory"].some((module) => hasAnyInModule(granted, module));
+  // These workspaces aggregate endpoints from more than one API module. Requiring
+  // only the page's similarly named module hid legitimate workflows from users
+  // whose role held the actual owning-module permission.
+  if (first === "/period-close")
+    return hasAnyInModule(granted, "controls") || hasAnyInModule(granted, "gl");
+  if (first === "/audit")
+    return hasAnyInModule(granted, "controls");
+  if (first === "/exceptions")
+    return hasAnyInModule(granted, "exceptions") || hasAnyInModule(granted, "controls");
   if (!(first in PATH_MODULES)) return true;
   const module = PATH_MODULES[first];
   return module === null || hasAnyInModule(granted, module);

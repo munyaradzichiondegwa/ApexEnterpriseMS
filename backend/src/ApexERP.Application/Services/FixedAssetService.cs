@@ -336,6 +336,11 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                // Serialize registration with disposal and component transfers. A parent
+                // must not be disposed while a new active component is being registered.
+                await _db.AcquireTransactionLockAsync($"fixed-assets:number:{companyId:N}:{assetNo.Trim()}", token);
+                if (parentAssetId.HasValue)
+                    await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{parentAssetId.Value:N}", token);
                 var category = await _db.AssetCategories.FirstOrDefaultAsync(c =>
                     c.Id == categoryId && c.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The asset category does not belong to this company.");
@@ -708,7 +713,8 @@ namespace ApexERP.Application.Services
                 .Select(x => new { x.FixedAssetId, x.RevaluationDate, x.JournalEntryId }).ToListAsync(ct);
             var impairments = await _db.ImpairmentAssessments.Where(x =>
                 x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
-                .Select(x => new { x.FixedAssetId, x.AssessmentDate, x.JournalEntryId, x.Status }).ToListAsync(ct);
+                .Select(x => new { x.Id, x.FixedAssetId, x.AssessmentDate, x.JournalEntryId,
+                    x.Status, x.ImpairmentLoss, x.ImpairmentLossAccountId }).ToListAsync(ct);
             var allocations = await _db.FixedAssetComponentAllocations.Where(x =>
                 x.CompanyId == companyId && (assetIds.Contains(x.ParentAssetId) ||
                     assetIds.Contains(x.ComponentAssetId)))
@@ -721,10 +727,12 @@ namespace ApexERP.Application.Services
                 .Concat(allocations.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
                 .Concat(assets.Where(x => x.DisposalJournalEntryId.HasValue).Select(x => x.DisposalJournalEntryId!.Value))
                 .Distinct().ToArray();
-            var journals = await _db.JournalEntries.Where(x =>
-                x.CompanyId == companyId && journalIds.Contains(x.Id))
-                .Select(x => new { x.Id, x.Status, x.Source, x.Reference, x.ReversalOfId })
-                .ToListAsync(ct);
+            var journals = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                x.CompanyId == companyId && journalIds.Contains(x.Id)).ToListAsync(ct);
+            var reversedLifecycleJournalIds = (await _db.JournalEntries.Where(x =>
+                x.CompanyId == companyId && x.Status == JournalStatus.Posted &&
+                x.ReversalOfId.HasValue && journalIds.Contains(x.ReversalOfId.Value))
+                .Select(x => x.ReversalOfId!.Value).ToListAsync(ct)).ToHashSet();
             var journalById = journals.ToDictionary(x => x.Id);
             var assetById = assets.ToDictionary(x => x.Id);
             var acquisitionLineIds = assets.Where(x => x.AcquisitionJournalLineId.HasValue)
@@ -733,7 +741,7 @@ namespace ApexERP.Application.Services
                 join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
                 where acquisitionLineIds.Contains(line.Id) && journal.CompanyId == companyId
                 select new { line.Id, line.GlAccountId, line.BaseDebit, line.BaseCredit,
-                    journal.Status, journal.ReversalOfId, journal.EntryDate, JournalId = journal.Id })
+                    journal.Status, journal.ReversalOfId, journal.EntryDate, journal.Source, journal.Reference, JournalId = journal.Id })
                 .ToDictionaryAsync(x => x.Id, ct);
             var acquisitionJournalIds = acquisitionSources.Values.Select(x => x.JournalId).ToArray();
             var reversedAcquisitions = await _db.JournalEntries.Where(x => x.CompanyId == companyId &&
@@ -751,7 +759,8 @@ namespace ApexERP.Application.Services
                     x.ParentAssetId == asset.Id || x.ComponentAssetId == asset.Id).ToList();
                 bool JournalIsPosted(Guid? id) => id.HasValue &&
                     journalById.TryGetValue(id.Value, out var journal) &&
-                    journal.Status == JournalStatus.Posted && journal.ReversalOfId == null;
+                    journal.Status == JournalStatus.Posted && journal.ReversalOfId == null &&
+                    !reversedLifecycleJournalIds.Contains(id.Value);
 
                 var journalEvidenceComplete = true;
                 if (asset.AcquisitionJournalLineId.HasValue)
@@ -762,11 +771,27 @@ namespace ApexERP.Application.Services
                         category == null || source.GlAccountId != category.AssetAccountId ||
                         source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
                         source.BaseCredit != 0m || source.BaseDebit <= 0m ||
-                        source.EntryDate.Date > asset.AcquisitionDate.Date ||
+                        (source.EntryDate.Date > asset.AcquisitionDate.Date &&
+                            !(source.Source == JournalSource.Assets &&
+                                (source.Reference == asset.AssetNo || source.Reference == asset.AssetNo + "-OPENING"))) ||
                         reversedAcquisitions.Contains(source.JournalId))
                     {
                         journalEvidenceComplete = false;
                         exceptions.Add("Acquisition source is missing, reversed or inconsistent with the asset category and acquisition date.");
+                    }
+                }
+                else
+                {
+                    // A component may derive its initial cost from a posted parent-to-component
+                    // allocation journal. A top-level asset without a linked acquisition line has
+                    // no auditable source for its opening gross cost and must not reconcile cleanly.
+                    var allocatedSourceExists = asset.ParentAssetId.HasValue &&
+                        assetAllocations.Any(x => x.ComponentAssetId == asset.Id && x.Status == "Posted" &&
+                            JournalIsPosted(x.JournalEntryId));
+                    if (!allocatedSourceExists)
+                    {
+                        journalEvidenceComplete = false;
+                        exceptions.Add("Acquisition source journal line is not linked to this asset and no posted component-allocation source exists.");
                     }
                 }
                 foreach (var entry in assetDepreciation)
@@ -776,8 +801,59 @@ namespace ApexERP.Application.Services
                     if (!JournalIsPosted(entry.JournalEntryId))
                     { journalEvidenceComplete = false; exceptions.Add("Posted revaluation is missing a posted, unreversed journal."); }
                 foreach (var entry in assetImpairments.Where(x => x.Status == "Posted"))
-                    if (!JournalIsPosted(entry.JournalEntryId))
-                    { journalEvidenceComplete = false; exceptions.Add("Posted impairment is missing a posted, unreversed journal."); }
+                {
+                    if (entry.ImpairmentLoss <= 0m)
+                    {
+                        if (entry.JournalEntryId.HasValue)
+                        {
+                            journalEvidenceComplete = false;
+                            exceptions.Add("A no-loss impairment assessment unexpectedly references a journal.");
+                        }
+                        continue;
+                    }
+
+                    var impairmentJournal = journalById.GetValueOrDefault(entry.JournalEntryId ?? Guid.Empty);
+                    var category = await _db.AssetCategories.SingleOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Id == asset.CategoryId, ct);
+                    var impairmentLines = impairmentJournal?.Lines.ToList() ?? new List<JournalLine>();
+                    var accumulatedLines = category == null ? new List<JournalLine>() : impairmentLines.Where(x =>
+                        x.GlAccountId == category.AccumulatedDepreciationAccountId).ToList();
+                    var lossLines = entry.ImpairmentLossAccountId.HasValue
+                        ? impairmentLines.Where(x => x.GlAccountId == entry.ImpairmentLossAccountId.Value).ToList()
+                        : new List<JournalLine>();
+                    var surplusAccountId = category?.RevaluationSurplusEquityAccountId;
+                    var surplusLines = surplusAccountId.HasValue
+                        ? impairmentLines.Where(x => x.GlAccountId == surplusAccountId.Value).ToList()
+                        : new List<JournalLine>();
+                    var ociReversal = surplusLines.Sum(x => x.Debit - x.Credit);
+                    var profitOrLoss = lossLines.Sum(x => x.Debit - x.Credit);
+                    var lossAccountIsExpense = entry.ImpairmentLossAccountId.HasValue &&
+                        await _db.GlAccounts.AnyAsync(x => x.Id == entry.ImpairmentLossAccountId.Value &&
+                            x.CompanyId == companyId && x.Type == GlAccountType.Expense, ct);
+                    var surplusAccountIsEquity = surplusAccountId.HasValue &&
+                        await _db.GlAccounts.AnyAsync(x => x.Id == surplusAccountId.Value &&
+                            x.CompanyId == companyId && x.Type == GlAccountType.Equity, ct);
+                    var onlyExpectedAccounts = category != null && impairmentLines.All(x =>
+                        x.GlAccountId == category.AccumulatedDepreciationAccountId ||
+                        (entry.ImpairmentLossAccountId.HasValue && x.GlAccountId == entry.ImpairmentLossAccountId.Value) ||
+                        (surplusAccountId.HasValue && x.GlAccountId == surplusAccountId.Value));
+                    if (!JournalIsPosted(entry.JournalEntryId) || impairmentJournal == null ||
+                        impairmentJournal.Source != JournalSource.Impairment ||
+                        impairmentJournal.Reference != "IMP-" + entry.Id.ToString("N")[..8] ||
+                        accumulatedLines.Count != 1 || accumulatedLines[0].Debit != 0m ||
+                        accumulatedLines[0].Credit != entry.ImpairmentLoss ||
+                        lossLines.Count > 1 || surplusLines.Count > 1 ||
+                        profitOrLoss < 0m || ociReversal < 0m ||
+                        Math.Abs(profitOrLoss + ociReversal - entry.ImpairmentLoss) > 0.000001m ||
+                        (profitOrLoss > 0m && (!lossAccountIsExpense || lossLines[0].Debit != profitOrLoss || lossLines[0].Credit != 0m)) ||
+                        (ociReversal > 0m && (!surplusAccountIsEquity || surplusLines[0].Debit != ociReversal || surplusLines[0].Credit != 0m)) ||
+                        !onlyExpectedAccounts ||
+                        impairmentLines.Sum(x => x.Debit) != impairmentLines.Sum(x => x.Credit))
+                    {
+                        journalEvidenceComplete = false;
+                        exceptions.Add("Posted impairment does not reconcile to its exact accumulated-impairment, OCI-reversal and profit-or-loss journal lines.");
+                    }
+                }
                 foreach (var entry in assetAllocations.Where(x => x.Status == "Posted"))
                     if (!JournalIsPosted(entry.JournalEntryId))
                     { journalEvidenceComplete = false; exceptions.Add("Posted component allocation is missing a posted, unreversed journal."); }
@@ -809,15 +885,69 @@ namespace ApexERP.Application.Services
                 if (!chronologyValid)
                     exceptions.Add("A posted asset event falls outside the acquisition-to-disposal date window.");
 
-                var disposalEvidenceComplete = asset.Status == AssetStatus.Disposed
-                    ? asset.DisposalDate.HasValue && asset.DisposalProceeds.HasValue &&
-                      JournalIsPosted(asset.DisposalJournalEntryId) &&
-                      journalById.TryGetValue(asset.DisposalJournalEntryId ?? Guid.Empty, out var disposalJournal) &&
-                      disposalJournal.Source == JournalSource.Assets && disposalJournal.Reference == asset.AssetNo
-                    : !asset.DisposalDate.HasValue && !asset.DisposalProceeds.HasValue &&
-                      !asset.DisposalJournalEntryId.HasValue;
+                var disposalEvidenceComplete = false;
+                if (asset.Status == AssetStatus.Disposed)
+                {
+                    var disposalJournal = journalById.GetValueOrDefault(asset.DisposalJournalEntryId ?? Guid.Empty);
+                    disposalEvidenceComplete = asset.DisposalDate.HasValue && asset.DisposalProceeds.HasValue &&
+                        JournalIsPosted(asset.DisposalJournalEntryId) && disposalJournal != null &&
+                        disposalJournal.Source == JournalSource.Assets && disposalJournal.Reference == asset.AssetNo;
+                    if (disposalEvidenceComplete && disposalJournal != null)
+                    {
+                        var category = await _db.AssetCategories.SingleOrDefaultAsync(x =>
+                            x.CompanyId == companyId && x.Id == asset.CategoryId, ct);
+                        var lines = disposalJournal.Lines.ToList();
+                        var assetCredits = category == null ? new List<JournalLine>() : lines.Where(x =>
+                            x.GlAccountId == category.AssetAccountId && x.BaseCredit > 0m && x.BaseDebit == 0m).ToList();
+                        var accumulatedDebits = category == null ? new List<JournalLine>() : lines.Where(x =>
+                            x.GlAccountId == category.AccumulatedDepreciationAccountId &&
+                            x.BaseDebit >= 0m && x.BaseCredit == 0m).ToList();
+                        var lineAccountIds = lines.Select(x => x.GlAccountId).Distinct().ToArray();
+                        var accountTypes = await _db.GlAccounts.Where(x =>
+                            x.CompanyId == companyId && lineAccountIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, x => x.Type, ct);
+                        var proceedsLines = lines.Where(x => x.GlAccountId != category?.AssetAccountId &&
+                            x.GlAccountId != category?.AccumulatedDepreciationAccountId &&
+                            accountTypes.TryGetValue(x.GlAccountId, out var type) && type == GlAccountType.Asset &&
+                            x.BaseDebit >= 0m && x.BaseCredit == 0m).ToList();
+                        var gainLossLines = lines.Where(x => x.GlAccountId != category?.AssetAccountId &&
+                            x.GlAccountId != category?.AccumulatedDepreciationAccountId &&
+                            accountTypes.TryGetValue(x.GlAccountId, out var type) &&
+                            type is GlAccountType.Income or GlAccountType.Expense &&
+                            (x.BaseDebit > 0m || x.BaseCredit > 0m)).ToList();
+                        var disposedGrossCost = assetCredits.Sum(x => x.BaseCredit);
+                        var disposedAccumulatedDepreciation = accumulatedDebits.Sum(x => x.BaseDebit);
+                        var disposedNbv = disposedGrossCost - disposedAccumulatedDepreciation;
+                        var expectedGainLoss = asset.DisposalProceeds!.Value - disposedNbv;
+                        var expectedGainLossLine = expectedGainLoss > 0m
+                            ? gainLossLines.Count == 1 && gainLossLines[0].BaseCredit == expectedGainLoss &&
+                                gainLossLines[0].BaseDebit == 0m && accountTypes[gainLossLines[0].GlAccountId] == GlAccountType.Income
+                            : expectedGainLoss < 0m
+                                ? gainLossLines.Count == 1 && gainLossLines[0].BaseDebit == -expectedGainLoss &&
+                                    gainLossLines[0].BaseCredit == 0m && accountTypes[gainLossLines[0].GlAccountId] == GlAccountType.Expense
+                                : gainLossLines.Count == 0;
+                        var proceedsMatch = asset.DisposalProceeds == 0m
+                            ? proceedsLines.Count <= 1 && proceedsLines.All(x => x.BaseDebit == 0m)
+                            : proceedsLines.Count == 1 && proceedsLines[0].BaseDebit == asset.DisposalProceeds &&
+                                proceedsLines[0].BaseCredit == 0m;
+                        var onlyExpectedAccounts = category != null && lines.All(x =>
+                            x.GlAccountId == category.AssetAccountId ||
+                            x.GlAccountId == category.AccumulatedDepreciationAccountId ||
+                            proceedsLines.Any(p => p.GlAccountId == x.GlAccountId) ||
+                            gainLossLines.Any(g => g.GlAccountId == x.GlAccountId));
+                        disposalEvidenceComplete = category != null && assetCredits.Count == 1 &&
+                            accumulatedDebits.Count == 1 && proceedsMatch && expectedGainLossLine &&
+                            onlyExpectedAccounts && lines.Sum(x => x.BaseDebit) == lines.Sum(x => x.BaseCredit) &&
+                            disposedGrossCost > 0m && disposedAccumulatedDepreciation <= disposedGrossCost;
+                    }
+                }
+                else
+                {
+                    disposalEvidenceComplete = !asset.DisposalDate.HasValue &&
+                        !asset.DisposalProceeds.HasValue && !asset.DisposalJournalEntryId.HasValue;
+                }
                 if (!disposalEvidenceComplete)
-                    exceptions.Add("Disposal status, date, proceeds and posted disposal journal do not reconcile.");
+                    exceptions.Add("Disposal status, date, proceeds and posted disposal journal lines do not reconcile to the asset, accumulated-depreciation, proceeds and gain/loss accounts.");
                 if (asset.AcquisitionCost < 0m || asset.AccumulatedDepreciation < 0m ||
                     asset.CurrentNbv < 0m || asset.CumulativeRevaluationSurplus < 0m)
                     exceptions.Add("Asset carrying-value fields contain a negative balance.");

@@ -185,6 +185,24 @@ namespace ApexERP.API.Controllers
     {
         private readonly DashboardService _dash;
         public DashboardController(DashboardService dash) { _dash = dash; }
-        [HttpGet] public async Task<IActionResult> Get([FromQuery] DateTime? asOf) => Ok(await _dash.GetAsync(CompanyId, DateOrToday(asOf)));
+        [HttpGet]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> Get([FromQuery] DateTime? asOf) => Ok(await _dash.GetAsync(CompanyId, DateOrToday(asOf)));
+    }
+
+    /// <summary>
+    /// Non-financial executive dashboard for users with Controls read access.
+    /// Kept separate from the financial dashboard so Controls access cannot reveal
+    /// cash, receivables, payables, tax amounts or financial ageing.
+    /// </summary>
+    [Route("api/v1/controls/dashboard")]
+    public class ControlsDashboardController : ControlsControllerBase
+    {
+        private readonly DashboardService _dashboard;
+        public ControlsDashboardController(DashboardService dashboard) { _dashboard = dashboard; }
+
+        [HttpGet]
+        public async Task<IActionResult> Get([FromQuery] DateTime? asOf) =>
+            Ok(await _dashboard.GetControlHealthAsync(CompanyId, DateOrToday(asOf)));
     }
 }

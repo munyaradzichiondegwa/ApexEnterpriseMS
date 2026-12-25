@@ -10,7 +10,7 @@ concurrency:
 
 on:
   push:
-    branches: [main, feature/procurement-file-governance-20261206, feature/enterprise-module-final-verified-fix-20261218, feature/reporting-bi-full-pack-snapshots-20261218]
+    branches: [main, engineering/crm-sales-lifecycle-20261224, feature/procurement-file-governance-20261206, feature/enterprise-module-final-verified-fix-20261218, feature/reporting-bi-full-pack-snapshots-20261218]
   pull_request:
   workflow_dispatch:
 
@@ -101,14 +101,12 @@ jobs:
             cat src/ApexERP.Infrastructure/Data/Migrations/*CiDriftCheck.cs
             exit 1
           fi
-          # EF emits no temporary migration when the model and snapshot agree. Only remove
-          # the CI probe if it was actually discovered; otherwise migrations remove would
-          # delete the repository's latest real migration.
-          if dotnet ef migrations list --no-connect -p src/ApexERP.Infrastructure -s src/ApexERP.API | grep -q CiDriftCheck; then
-            dotnet ef migrations remove -p src/ApexERP.Infrastructure -s src/ApexERP.API --force
-            # EF tooling may leave the empty generated designer alongside the removed migration.
-            rm -f src/ApexERP.Infrastructure/Data/Migrations/*CiDriftCheck*.cs
-          fi
+          # EF can timestamp this temporary probe earlier than a future-dated
+          # migration already in the branch. "dotnet ef migrations remove" removes the
+          # latest migration by ID, not necessarily the probe, so it can delete real work.
+          # Remove only files named for this probe and restore the committed snapshot.
+          rm -f src/ApexERP.Infrastructure/Data/Migrations/*CiDriftCheck*.cs
+          git checkout -- src/ApexERP.Infrastructure/Data/Migrations/ApexErpDbContextModelSnapshot.cs
           if dotnet ef migrations list --no-connect -p src/ApexERP.Infrastructure -s src/ApexERP.API | grep -q CiDriftCheck; then
             echo "::error::Temporary CiDriftCheck migration leaked into the migration assembly."
             exit 1
@@ -138,8 +136,15 @@ jobs:
             | sort -u > /tmp/apexerp-ef-migrations.txt
           applied_before="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
           expected_migrations="$(wc -l < /tmp/apexerp-ef-migrations.txt | tr -d ' ')"
-          inventory_migrations="$(jq -r '.migrationIdCount' ../docs/release-evidence/migration-operation-inventory-2026-12-13.json)"
-          echo "EF migration assembly discovered $expected_migrations migration IDs; inventory records $inventory_migrations"
+          inventory_file="../docs/release-evidence/migration-operation-inventory-2026-12-13.json"
+          inventory_migrations="$(jq -r '.migrationIdCount' "$inventory_file")"
+          jq -r '.migrations[].migrationId' "$inventory_file" | LC_ALL=C sort -u > /tmp/apexerp-inventory-migrations.txt
+          inventory_ids="$(wc -l < /tmp/apexerp-inventory-migrations.txt | tr -d ' ')"
+          echo "EF migration assembly discovered $expected_migrations migration IDs; inventory declares $inventory_migrations and contains $inventory_ids IDs"
+          if ! diff -u /tmp/apexerp-inventory-migrations.txt /tmp/apexerp-ef-migrations.txt; then
+            echo "::error::The release migration inventory does not exactly match the compiled EF migration assembly."
+            exit 1
+          fi
           test "$expected_migrations" -eq "$inventory_migrations"
           cat /tmp/apexerp-ef-migrations.txt
           echo "Migration lifecycle check: applied=$applied_before expected=$expected_migrations"
