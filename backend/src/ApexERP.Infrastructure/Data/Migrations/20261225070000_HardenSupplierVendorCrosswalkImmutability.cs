@@ -66,10 +66,24 @@ public sealed class HardenSupplierVendorCrosswalkImmutability : Migration
             END;
             $function$;
             """);
+
+        // The original crosswalk migration created the guard function but omitted
+        // the trigger binding. Attach it here so the database actually enforces
+        // the immutability function on every supplier update.
+        migrationBuilder.Sql("""
+            DROP TRIGGER IF EXISTS "TR_Suppliers_ProcurementVendorLink" ON "Suppliers";
+            CREATE TRIGGER "TR_Suppliers_ProcurementVendorLink"
+            BEFORE INSERT OR UPDATE ON "Suppliers"
+            FOR EACH ROW EXECUTE FUNCTION fn_guard_supplier_procurement_vendor_link();
+            """);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.Sql("""
+            DROP TRIGGER IF EXISTS "TR_Suppliers_ProcurementVendorLink" ON "Suppliers";
+            """);
+
         migrationBuilder.Sql("""
             CREATE OR REPLACE FUNCTION fn_guard_supplier_procurement_vendor_link()
             RETURNS trigger LANGUAGE plpgsql AS $function$
