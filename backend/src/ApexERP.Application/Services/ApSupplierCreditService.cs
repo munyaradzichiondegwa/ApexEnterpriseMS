@@ -260,6 +260,10 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The source supplier return no longer exists.");
                 await _db.AcquireTransactionLockAsync("purchase-order:" + companyId.ToString("N") + ":" +
                     supplierReturn.PurchaseOrderId.ToString("N"), token);
+                // The return was loaded before the PO lock. A concurrent cancel/post may have
+                // committed while this operation waited, so re-read its persisted state before
+                // using the source return as authority for a financial journal.
+                await _db.Entry(supplierReturn).ReloadAsync(token);
                 if (note.Status != ApSupplierCreditNoteStatus.Draft || note.JournalEntryId.HasValue)
                     throw new InvalidOperationException("Only a draft supplier credit note can be posted.");
                 if (supplierReturn.Status != "Posted" || note.Lines.Count == 0 ||
