@@ -32,7 +32,7 @@ BEGIN
              AND m."UnitCost"=NEW."UnitCost" AND m."WarehouseId"=NEW."WarehouseId")
     THEN RETURN NEW; END IF;
     IF v_status IN ('Inspected','Posted','Cancelled') THEN
-        RAISE EXCEPTION 'Inspected, posted or cancelled return lines are immutable.';
+        RAISE EXCEPTION 'Inspected, posted or cancelled return lines are immutable. status=%, oldMovement=%, newMovement=%, changed=%', v_status, OLD."InventoryMovementId", NEW."InventoryMovementId", (SELECT jsonb_object_agg(k, v) FROM jsonb_each(to_jsonb(NEW)) AS n(k,v) WHERE v IS DISTINCT FROM (to_jsonb(OLD)->k));
     END IF;
     IF v_status='Draft' AND TG_OP<>'DELETE' THEN
         IF NEW."InspectionStatus"<>'Pending' OR NEW."QuantityAccepted"<>0 OR
