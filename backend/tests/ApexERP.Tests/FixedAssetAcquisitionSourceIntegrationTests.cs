@@ -50,4 +50,81 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
         var result = await service.GetLifecycleReconciliationAsync(company);
         Assert.True(result.Reconciled, string.Join("; ", result.Rows.SelectMany(x => x.Exceptions)));
     }
+
+    [PostgresFact]
+    public async Task Acquisition_journal_line_cannot_be_linked_to_an_asset_in_another_company()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var sourceCompanyId = Guid.NewGuid();
+        var targetCompanyId = Guid.NewGuid();
+        var sourceCategoryId = Guid.NewGuid();
+        var targetCategoryId = Guid.NewGuid();
+        var sourceAssetAccountId = Guid.NewGuid();
+        var sourceAccumulatedAccountId = Guid.NewGuid();
+        var sourceExpenseAccountId = Guid.NewGuid();
+        var sourceBankAccountId = Guid.NewGuid();
+        var targetAssetAccountId = Guid.NewGuid();
+        var targetAccumulatedAccountId = Guid.NewGuid();
+        var targetExpenseAccountId = Guid.NewGuid();
+        var sourceLineId = Guid.NewGuid();
+        var sourcePeriodId = Guid.NewGuid();
+        var acquisitionDate = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.AddRange(
+                new Company { Id = sourceCompanyId, Name = "Asset source company", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = targetCompanyId, Name = "Asset target company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = sourcePeriodId, CompanyId = sourceCompanyId, Year = 2026, PeriodNo = 12,
+                StartDate = acquisitionDate, EndDate = acquisitionDate.AddDays(30), Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = sourceAssetAccountId, CompanyId = sourceCompanyId, Code = "1500", Name = "Source asset cost", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = sourceAccumulatedAccountId, CompanyId = sourceCompanyId, Code = "1590", Name = "Source accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = sourceExpenseAccountId, CompanyId = sourceCompanyId, Code = "6100", Name = "Source depreciation expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = sourceBankAccountId, CompanyId = sourceCompanyId, Code = "1100", Name = "Source bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = targetAssetAccountId, CompanyId = targetCompanyId, Code = "1500", Name = "Target asset cost", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = targetAccumulatedAccountId, CompanyId = targetCompanyId, Code = "1590", Name = "Target accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = targetExpenseAccountId, CompanyId = targetCompanyId, Code = "6100", Name = "Target depreciation expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.AssetCategories.AddRange(
+                new AssetCategory
+                {
+                    Id = sourceCategoryId, CompanyId = sourceCompanyId, Name = "Source plant",
+                    AssetAccountId = sourceAssetAccountId, AccumulatedDepreciationAccountId = sourceAccumulatedAccountId,
+                    DepreciationExpenseAccountId = sourceExpenseAccountId, DefaultUsefulLifeMonths = 60
+                },
+                new AssetCategory
+                {
+                    Id = targetCategoryId, CompanyId = targetCompanyId, Name = "Target plant",
+                    AssetAccountId = targetAssetAccountId, AccumulatedDepreciationAccountId = targetAccumulatedAccountId,
+                    DepreciationExpenseAccountId = targetExpenseAccountId, DefaultUsefulLifeMonths = 60
+                });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                CompanyId = sourceCompanyId, EntryNo = "SOURCE-ACQUISITION-001",
+                EntryDate = acquisitionDate, PeriodId = sourcePeriodId, Source = JournalSource.Assets,
+                Reference = "SOURCE-ACQUISITION-001", Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new() { Id = sourceLineId, GlAccountId = sourceAssetAccountId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                    new() { GlAccountId = sourceBankAccountId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m }
+                }
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var target = db.NewContext(targetCompanyId);
+        var gl = new GlPostingService(target, new AuditService(target), new JournalControlOptions());
+        var service = new FixedAssetService(target, gl);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RegisterAssetAsync(targetCompanyId, "FA-CROSS-COMPANY", "Cross-company asset",
+                targetCategoryId, acquisitionDate, 100m, DepreciationMethod.StraightLine,
+                60, 0m, null, acquisitionJournalLineId: sourceLineId));
+
+        Assert.Contains("Acquisition source must be a posted asset-cost debit in this company", error.Message);
+        Assert.Empty(await target.FixedAssets.ToListAsync());
+    }
+
 }
