@@ -443,6 +443,7 @@ namespace ApexERP.Application.Services
             Db.InTransactionAsync(async token =>
             {
                 if (customerReturnId == Guid.Empty || userId == Guid.Empty || string.IsNullOrWhiteSpace(reason) ||
+                    reason.Trim().Length < 5 || reason.Trim().Length > 1000 ||
                     creditLines == null || creditLines.Count == 0 ||
                     creditLines.Any(x => x.CustomerReturnLineId == Guid.Empty || x.Quantity <= 0m) ||
                     creditLines.Select(x => x.CustomerReturnLineId).Distinct().Count() != creditLines.Count)
@@ -543,8 +544,12 @@ namespace ApexERP.Application.Services
                 }
 
                 var amount = prepared.Sum(x => x.Net + x.Vat);
-                if (amount <= 0m || amount > invoice.Outstanding)
-                    throw new InvalidOperationException("The source-linked credit must be positive and cannot exceed the invoice's remaining receivable.");
+                var alreadyPreparedAmount = await Db.ArCreditNotes.Where(x =>
+                    x.CompanyId == companyId && x.ArInvoiceId == invoiceId &&
+                    (x.Status == "Draft" || x.Status == "Approved"))
+                    .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
+                if (amount <= 0m || alreadyPreparedAmount + amount > invoice.Outstanding)
+                    throw new InvalidOperationException("The source-linked credit and all other draft or approved credits cannot exceed the invoice's remaining receivable.");
                 await Db.AcquireTransactionLockAsync($"docno:{companyId:N}:AR-CN", token);
                 var count = await Db.ArCreditNotes.IgnoreQueryFilters().CountAsync(x => x.CompanyId == companyId, token);
                 var revenueAccounts = prepared.Select(x => x.InvoiceLine.GlAccountId).Distinct().ToArray();
@@ -594,6 +599,17 @@ namespace ApexERP.Application.Services
                 var cn = await Db.ArCreditNotes.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId && x.ArInvoiceId == invoiceId, token)
                     ?? throw new InvalidOperationException("Credit note not found.");
                 if (cn.Status != "Draft") throw new InvalidOperationException("Only draft credit notes can be approved.");
+                var approvalInvoice = await Db.ArInvoices.FirstOrDefaultAsync(x =>
+                    x.Id == invoiceId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The original invoice was not found.");
+                if (approvalInvoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial))
+                    throw new InvalidOperationException("Only an open posted invoice can have a credit note approved.");
+                var preparedCreditTotal = await Db.ArCreditNotes.Where(x =>
+                    x.CompanyId == companyId && x.ArInvoiceId == invoiceId &&
+                    (x.Status == "Draft" || x.Status == "Approved"))
+                    .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
+                if (preparedCreditTotal > approvalInvoice.Outstanding)
+                    throw new InvalidOperationException("Draft and approved credit notes now exceed the invoice's remaining receivable; reconcile the credits before approval.");
                 if (!cn.CustomerReturnId.HasValue && await Db.ArCreditNotes.AnyAsync(x =>
                     x.CompanyId == companyId && x.ArInvoiceId == invoiceId && x.CustomerReturnId != null &&
                     x.Status != "Cancelled" && x.Status != "Rejected", token))
@@ -635,6 +651,11 @@ namespace ApexERP.Application.Services
                 if (inv.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial))
                     throw new InvalidOperationException("Only an open posted invoice can be credited.");
                 if (cn.Amount > inv.Outstanding) throw new InvalidOperationException("The invoice's outstanding balance is now lower than the credit amount.");
+                var approvedCreditTotal = await Db.ArCreditNotes.Where(x =>
+                    x.CompanyId == companyId && x.ArInvoiceId == invoiceId && x.Status == "Approved")
+                    .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
+                if (approvedCreditTotal > inv.Outstanding)
+                    throw new InvalidOperationException("Approved credit notes now exceed the invoice's remaining receivable; reconcile the settlement before posting.");
                 List<GlLineRequest> lines;
                 if (cn.CustomerReturnId.HasValue)
                 {
