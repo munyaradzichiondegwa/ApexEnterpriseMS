@@ -12,10 +12,13 @@ public sealed class HardenSupplierVendorCrosswalkImmutability : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.CreateIndex(
-            name: "IX_Suppliers_ProcurementVendorId",
-            table: "Suppliers",
-            column: "ProcurementVendorId");
+        // Migration 20261225060000 creates this index on clean installs. Older databases
+        // may already have that migration recorded without the FK index, so reconcile it
+        // idempotently here rather than creating a duplicate during a clean migration chain.
+        migrationBuilder.Sql("""
+            CREATE INDEX IF NOT EXISTS "IX_Suppliers_ProcurementVendorId"
+            ON "Suppliers" ("ProcurementVendorId");
+            """);
 
         migrationBuilder.Sql("""
             CREATE OR REPLACE FUNCTION fn_guard_supplier_procurement_vendor_link()
@@ -67,10 +70,6 @@ public sealed class HardenSupplierVendorCrosswalkImmutability : Migration
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.DropIndex(
-            name: "IX_Suppliers_ProcurementVendorId",
-            table: "Suppliers");
-
         migrationBuilder.Sql("""
             CREATE OR REPLACE FUNCTION fn_guard_supplier_procurement_vendor_link()
             RETURNS trigger LANGUAGE plpgsql AS $function$
