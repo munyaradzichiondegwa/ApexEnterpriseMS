@@ -31,6 +31,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         var componentTwoId = Guid.NewGuid();
         var preparerId = Guid.NewGuid();
         var posterId = Guid.NewGuid();
+        var parentAcquisitionLineId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
@@ -72,7 +73,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                 Source = JournalSource.Assets, Reference = "FA-PARENT", Status = JournalStatus.Posted,
                 Lines = new List<JournalLine>
                 {
-                    new() { Id = Guid.NewGuid(), GlAccountId = parentAssetAccountId, Debit = 1120m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 1120m, Narrative = "Opening asset carrying value before depreciation" },
+                    new() { Id = parentAcquisitionLineId, GlAccountId = parentAssetAccountId, Debit = 1120m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 1120m, Narrative = "Opening asset carrying value before depreciation" },
                     new() { Id = Guid.NewGuid(), GlAccountId = parentAccumulatedDepreciationAccountId, Credit = 200m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 200m, Narrative = "Opening accumulated depreciation" },
                     new() { Id = Guid.NewGuid(), GlAccountId = revaluationEquityAccountId, Credit = 120m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 120m, Narrative = "Opening revaluation surplus" },
                     new() { Id = Guid.NewGuid(), GlAccountId = openingBankId, Credit = 800m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 800m, Narrative = "Opening acquisition funding" }
@@ -90,7 +91,8 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                     AccumulatedDepreciation = 200m, CurrentNbv = 920m,
                     CumulativeRevaluationSurplus = 120m,
                     DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 120,
-                    ResidualValue = 100m, Status = AssetStatus.Active
+                    ResidualValue = 100m, Status = AssetStatus.Active,
+                    AcquisitionJournalLineId = parentAcquisitionLineId
                 },
                 new FixedAsset
                 {
