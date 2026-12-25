@@ -54,3 +54,48 @@ test("financial-report readers see the executive dashboard while inaccessible in
   await expect(page.getByText("All stock levels healthy.")).toHaveCount(0);
   await expect(page.getByText("Unavailable").first()).toBeVisible();
 });
+
+test("users without financial-report access receive an explicit permission explanation and controls-only dashboard", async ({ page }) => {
+  const permissions = ["controls.read"];
+  await page.addInitScript(({ companyId, userId, permissions }) => {
+    localStorage.setItem("apexerp_user", JSON.stringify({
+      userId, companyId, email: "controls-reader@example.test",
+      role: "ControlsReader", permissions, expiresAt: "2027-12-31T23:59:59Z",
+    }));
+  }, { companyId, userId, permissions });
+
+  const controlsDashboard = {
+    controls: {
+      openExceptions: 2, critical: 1, high: 1, overdue: 0, selfTestsFailing: 0,
+      unreconciledAreas: 0, pendingJournalApprovals: 0,
+      paymentRunsAwaitingAuthorisation: 0, supplierBankChangesPending: 0,
+      emergencyAccessUnreviewed: 0,
+    },
+    periodClose: null,
+  };
+
+  await page.route("**/backend/api/v1/**", async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.replace("/backend/api/v1", "");
+    if (path === "/auth/refresh") return route.fulfill({ json: {
+      accessToken: "controls-reader-token", userId, companyId,
+      role: "ControlsReader", permissions, expiresAt: "2027-12-31T23:59:59Z",
+    }});
+    if (path === "/auth/companies") return route.fulfill({ json: [{ id: companyId, name: "Dashboard Test Company", isActive: true }] });
+    if (path === "/controls/dashboard") return route.fulfill({ json: controlsDashboard });
+    if (path === "/reports/balance-sheet" || path === "/reports/income-statement" ||
+        path === "/reports/financial-trend" || path === "/reports/dashboard" ||
+        path === "/inventory/items/low-stock") {
+      return route.fulfill({ status: 403, json: { error: "Forbidden" } });
+    }
+    return route.fulfill({ json: [] });
+  });
+
+  await page.goto("/dashboard");
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByText("Some financial summary values are hidden because your role does not have reports.financial.read access.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Control health" })).toBeVisible();
+  await expect(page.getByText("2", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Cash, working capital and control health" })).toHaveCount(0);
+  await expect(page.getByText("Could not reach the ApexERP API. Make sure the backend is running.")).toHaveCount(0);
+});
