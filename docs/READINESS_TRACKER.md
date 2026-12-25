@@ -2220,3 +2220,5 @@ Acceptance tests added for wrong delivery-issue linkage, cumulative return quant
 - Verification remains pending on the exact latest PR head. No successful CI or deployment is claimed. PR #146 remains a draft and is not merge-ready; branch comparison currently reports one commit behind `main` and a divergent history.
 
 - Added a second Playwright regression proving a mounted Inventory workspace replaces its item register after a legal-entity switch; this checks that the fix is shared by module screens rather than dashboard-only.
+
+- AP supplier credit creation and posting now independently revalidate the exact SupplierReturnLine → GoodsReceiptLine → PurchaseOrderLine → AP invoice line chain, including item identity, original receipt unit cost, purchase-order identity and supplier identity. Added PostgreSQL tampering regressions at both draft creation and journal posting boundaries; exact-head execution remains pending.
