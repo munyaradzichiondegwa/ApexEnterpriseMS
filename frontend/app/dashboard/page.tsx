@@ -8,6 +8,7 @@ import { Stat, Section, DataTable, Badge } from "@/components/ui";
 import { fmtMoney, fmtDate } from "@/lib/format";
 import FinancialTrendPanel from "@/components/FinancialTrendPanel";
 import DashboardCharts from "@/components/DashboardCharts";
+import { useAuth } from "@/lib/auth";
 
 export default function DashboardPage() {
   return <AppShell><DashboardContent /></AppShell>;
@@ -20,6 +21,8 @@ function isPermissionDenied(result: PromiseSettledResult<unknown>): boolean {
 }
 
 function DashboardContent() {
+  const { can } = useAuth();
+  const canReadFinancial = can("reports.financial.read");
   const [balanceSheet, setBalanceSheet] = useState<any>(null);
   const [incomeStatement, setIncomeStatement] = useState<any>(null);
   const [lowStock, setLowStock] = useState<any[]>([]);
@@ -38,8 +41,8 @@ function DashboardContent() {
 
     let active = true;
     Promise.allSettled([
-      api.get("/reports/balance-sheet"),
-      api.get(`/reports/income-statement?from=${from}&to=${to}`),
+      canReadFinancial ? api.get("/reports/balance-sheet") : Promise.reject({ response: { status: 403 } }),
+      canReadFinancial ? api.get(`/reports/income-statement?from=${from}&to=${to}`) : Promise.reject({ response: { status: 403 } }),
       api.get("/inventory/items/low-stock"),
       api.get("/reports/dashboard"),
       api.get("/controls/dashboard"),
@@ -84,34 +87,36 @@ function DashboardContent() {
 
       {loadError && <div role="status" className="card mb-6 text-amber-700 bg-amber-50 border-amber-200">{loadError}</div>}
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
-        <div className="card">
-          <div className="text-xs uppercase text-slate-400 font-medium">Total Assets</div>
-          <div className="text-2xl font-bold mt-1">{balanceSheetAvailable ? fmt(balanceSheet?.totalAssets) : "Unavailable"}</div>
-        </div>
-        <div className="card">
-          <div className="text-xs uppercase text-slate-400 font-medium">Total Liabilities</div>
-          <div className="text-2xl font-bold mt-1">{balanceSheetAvailable ? fmt(balanceSheet?.totalLiabilities) : "Unavailable"}</div>
-        </div>
-        <div className="card">
-          <div className="text-xs uppercase text-slate-400 font-medium">YTD Net Profit</div>
-          <div className="text-2xl font-bold mt-1">{incomeStatementAvailable ? fmt(incomeStatement?.netProfit) : "Unavailable"}</div>
-        </div>
+      <div className={`grid grid-cols-1 ${canReadFinancial ? "md:grid-cols-4" : "md:grid-cols-1"} gap-4 mb-8`}>
+        {canReadFinancial && <>
+          <div className="card">
+            <div className="text-xs uppercase text-slate-400 font-medium">Total Assets</div>
+            <div className="text-2xl font-bold mt-1">{balanceSheetAvailable ? fmt(balanceSheet?.totalAssets) : "Unavailable"}</div>
+          </div>
+          <div className="card">
+            <div className="text-xs uppercase text-slate-400 font-medium">Total Liabilities</div>
+            <div className="text-2xl font-bold mt-1">{balanceSheetAvailable ? fmt(balanceSheet?.totalLiabilities) : "Unavailable"}</div>
+          </div>
+          <div className="card">
+            <div className="text-xs uppercase text-slate-400 font-medium">YTD Net Profit</div>
+            <div className="text-2xl font-bold mt-1">{incomeStatementAvailable ? fmt(incomeStatement?.netProfit) : "Unavailable"}</div>
+          </div>
+        </>}
         <div className="card">
           <div className="text-xs uppercase text-slate-400 font-medium">Low Stock Items</div>
           <div className="text-2xl font-bold mt-1">{lowStockAvailable ? lowStock.length : "Unavailable"}</div>
         </div>
       </div>
 
-      <FinancialTrendPanel from={new Date(new Date().getFullYear(), 0, 1).toISOString().slice(0, 10)} to={new Date().toISOString().slice(0, 10)} />
+      {canReadFinancial && <FinancialTrendPanel enabled from={new Date(new Date().getFullYear(), 0, 1).toISOString().slice(0, 10)} to={new Date().toISOString().slice(0, 10)} />}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="card">
+        {canReadFinancial && <div className="card">
           <h2 className="font-semibold mb-3">YTD Income vs Expense</h2>
           <div className="flex justify-between text-sm py-1"><span className="text-slate-500">Income</span><span className="font-medium">{incomeStatementAvailable ? fmt(incomeStatement?.totalIncome) : "Unavailable"}</span></div>
           <div className="flex justify-between text-sm py-1"><span className="text-slate-500">Expense</span><span className="font-medium">{incomeStatementAvailable ? fmt(incomeStatement?.totalExpense) : "Unavailable"}</span></div>
           <div className="flex justify-between text-sm py-1 border-t border-slate-200 mt-1 pt-2"><span className="font-semibold">Net Profit</span><span className="font-semibold">{incomeStatementAvailable ? fmt(incomeStatement?.netProfit) : "Unavailable"}</span></div>
-        </div>
+        </div>}
         <div className="card">
           <h2 className="font-semibold mb-3">Items Below Reorder Level</h2>
           {!lowStockAvailable && <p className="text-sm text-amber-700">Stock data is unavailable to your role or could not be loaded.</p>}
