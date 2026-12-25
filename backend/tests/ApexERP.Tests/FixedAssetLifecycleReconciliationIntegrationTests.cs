@@ -109,5 +109,34 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         Assert.Equal(100m, assetControl.SubledgerBalance);
         Assert.Equal(5m, assetControl.Difference);
         Assert.False(assetControl.Reconciled);
+
+        // A journal may still have Posted status after a separate reversal is posted.
+        // Its subledger evidence must not be treated as an unreversed depreciation charge.
+        var depreciationJournalId = Guid.NewGuid();
+        ctx.JournalEntries.AddRange(
+            new JournalEntry
+            {
+                Id = depreciationJournalId, CompanyId = companyId, EntryNo = "FA-DEP-EVIDENCE",
+                EntryDate = today, PeriodId = periodId, Source = JournalSource.Assets,
+                Reference = "FA-DEP-EVIDENCE", Status = JournalStatus.Posted
+            },
+            new JournalEntry
+            {
+                Id = Guid.NewGuid(), CompanyId = companyId, EntryNo = "FA-DEP-REVERSAL",
+                EntryDate = today, PeriodId = periodId, Source = JournalSource.Assets,
+                Reference = "FA-DEP-REVERSAL", Status = JournalStatus.Posted,
+                ReversalOfId = depreciationJournalId
+            });
+        ctx.DepreciationEntries.Add(new DepreciationEntry
+        {
+            CompanyId = companyId, FixedAssetId = assetId, PeriodDate = today,
+            Amount = 1m, NbvAfter = 99m, JournalEntryId = depreciationJournalId
+        });
+        await ctx.SaveChangesAsync();
+        var reversed = await service.GetLifecycleReconciliationAsync(companyId);
+        var row = reversed.Rows.Single(x => x.AssetId == assetId);
+        Assert.False(row.JournalEvidenceComplete);
+        Assert.Contains(row.Exceptions, x => x.Contains("Depreciation entry"));
+
     }
 }
