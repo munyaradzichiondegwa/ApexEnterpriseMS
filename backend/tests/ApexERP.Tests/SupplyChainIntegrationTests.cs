@@ -1679,7 +1679,16 @@ public sealed class SupplyChainIntegrationTests
             // return line must not be able to redirect a credit to another inventory item.
             var returnedLine = postedReturn.Lines.Single();
             var originalReturnedItemId = returnedLine.InventoryItemId;
-            returnedLine.InventoryItemId = Guid.NewGuid();
+            var originalItem = await ctx.InventoryItems.SingleAsync(x => x.Id == originalReturnedItemId);
+            var wrongItem = new InventoryItem
+            {
+                CompanyId = companyId, Sku = "AP-CREDIT-WRONG-ITEM",
+                Name = "Wrong source item", AssetAccountId = originalItem.AssetAccountId,
+                CogsAccountId = originalItem.CogsAccountId, IsActive = true
+            };
+            ctx.InventoryItems.Add(wrongItem);
+            await ctx.SaveChangesAsync();
+            returnedLine.InventoryItemId = wrongItem.Id;
             await ctx.SaveChangesAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 ap.CreateSupplierCreditNotesFromReturnAsync(companyId, returnId, creditDate));
