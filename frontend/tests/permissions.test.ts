@@ -79,7 +79,7 @@ describe("module navigation", () => {
     expect(canView("/receivables-controls", ["ar.read"])).toBe(true);
   });
 
-  it("keeps period close visible to users with its actual GL or accounting-period permissions", () => {
+  it("keeps period close visible to users with its GL or Controls read permissions", () => {
     expect(canView("/period-close", ["gl.read"])).toBe(true);
     expect(canView("/period-close/year-end", ["gl.accounts.read"])).toBe(true);
     expect(canView("/period-close", ["payroll.read"])).toBe(false);
