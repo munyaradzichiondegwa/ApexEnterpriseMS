@@ -2229,3 +2229,11 @@ Acceptance tests added for wrong delivery-issue linkage, cumulative return quant
 - Corrected Audit workspace visibility to follow its Controls read endpoints. Corrected Exceptions workspace visibility to accept either its own Exceptions permissions or Controls permissions used by the shared control-exception workflow.
 - Added unit regressions for GL-only Period Close access, Controls-backed Audit access, and both Exceptions permission paths, including negative cases.
 - These changes address a concrete UI-side cause of modules disappearing from navigation despite a user having the permissions needed by the underlying API. They do not broaden API authorization. Frontend unit/build/browser execution remains pending exact-head CI.
+
+### Dashboard role-scoped control-health fallback — 25 December 2026
+
+- The combined executive dashboard remains protected by `reports.financial.read`; it includes cash, receivables, payables, tax amounts and ageing and must not be exposed to Controls-only roles.
+- Added a separate `/controls/dashboard` read endpoint protected by the API's `controls.read` module permission. It returns only non-financial control indicators and period-close progress; it does not return financial balances, ageing or tax amounts.
+- The dashboard now falls back to this control-only view when the financial dashboard is forbidden but Controls access is granted. Financial summary cards remain unavailable rather than being inferred or exposed.
+- Added a browser regression for a Controls-only role and kept company-switch fixtures explicitly denied on both dashboard endpoints.
+- Exact-head .NET build, frontend unit/typecheck/build, PostgreSQL and browser execution remain pending. No pass is claimed until CI reports against the final head.
