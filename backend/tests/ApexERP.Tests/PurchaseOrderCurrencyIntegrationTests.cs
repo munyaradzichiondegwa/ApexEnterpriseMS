@@ -86,6 +86,31 @@ public sealed class PurchaseOrderCurrencyIntegrationTests
     }
 
     [PostgresFact]
+    public async Task AP_capture_rejects_a_PO_vendor_without_an_explicit_supplier_crosswalk()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seeded = await SeedAsync(db, "USD");
+        await using var ctx = db.NewContext(seeded.CompanyId);
+        var unmappedSupplierId = Guid.NewGuid();
+        ctx.Suppliers.Add(new Supplier
+        {
+            Id = unmappedSupplierId, CompanyId = seeded.CompanyId,
+            Code = "PO-CUR-UNMAPPED", Name = "Unmapped AP supplier", Currency = "USD"
+        });
+        await ctx.SaveChangesAsync();
+        var service = CreateService(ctx);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateInvoiceAsync(seeded.CompanyId, unmappedSupplierId,
+                new DateTime(2026, 12, 2), "USD", 1m,
+                Array.Empty<ApInvoiceLineRequest>(), purchaseOrderId: seeded.PurchaseOrderId));
+
+        Assert.Contains("explicit", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("crosswalk", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await ctx.ApInvoices.ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task AP_capture_rejects_currency_that_differs_from_the_linked_purchase_order()
     {
         await using var db = await TestDb.CreateAsync();
