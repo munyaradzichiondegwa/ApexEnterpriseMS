@@ -730,6 +730,10 @@ namespace ApexERP.Application.Services
                 x.CompanyId == companyId && journalIds.Contains(x.Id))
                 .Select(x => new { x.Id, x.Status, x.Source, x.Reference, x.ReversalOfId })
                 .ToListAsync(ct);
+            var reversedLifecycleJournalIds = (await _db.JournalEntries.Where(x =>
+                x.CompanyId == companyId && x.Status == JournalStatus.Posted &&
+                x.ReversalOfId.HasValue && journalIds.Contains(x.ReversalOfId.Value))
+                .Select(x => x.ReversalOfId!.Value).ToListAsync(ct)).ToHashSet();
             var journalById = journals.ToDictionary(x => x.Id);
             var assetById = assets.ToDictionary(x => x.Id);
             var acquisitionLineIds = assets.Where(x => x.AcquisitionJournalLineId.HasValue)
@@ -756,7 +760,8 @@ namespace ApexERP.Application.Services
                     x.ParentAssetId == asset.Id || x.ComponentAssetId == asset.Id).ToList();
                 bool JournalIsPosted(Guid? id) => id.HasValue &&
                     journalById.TryGetValue(id.Value, out var journal) &&
-                    journal.Status == JournalStatus.Posted && journal.ReversalOfId == null;
+                    journal.Status == JournalStatus.Posted && journal.ReversalOfId == null &&
+                    !reversedLifecycleJournalIds.Contains(id.Value);
 
                 var journalEvidenceComplete = true;
                 if (asset.AcquisitionJournalLineId.HasValue)
