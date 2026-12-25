@@ -2581,7 +2581,7 @@
         "fn_guard_supplier_procurement_vendor_link",
         "TR_Suppliers_ProcurementVendorLink"
       ],
-      "historyStatus": "recorded",
+      "historyStatus": "unrecorded",
       "timestampGroup": "20261225060000"
     },
     {
