@@ -66,6 +66,18 @@ export function canView(pathname: string, granted: readonly string[] | null | un
   // independently enforces GL, AR, Fixed Assets or Inventory permissions per workflow.
   if (first === "/automation")
     return ["gl", "ar", "fixed-assets", "inventory"].some((module) => hasAnyInModule(granted, module));
+  // These workspaces aggregate endpoints from more than one API module. Requiring
+  // only the page's similarly named module hid legitimate workflows from users
+  // whose role held the actual owning-module permission.
+  if (first === "/period-close")
+    return hasAnyInModule(granted, "controls") || hasAnyInModule(granted, "gl") ||
+      hasPermission(granted, "accounting.period.close") ||
+      hasPermission(granted, "accounting.period.reopen");
+  if (first === "/audit")
+    return hasAnyInModule(granted, "controls") || hasPermission(granted, "admin.audit.read") ||
+      hasPermission(granted, "admin.*");
+  if (first === "/exceptions")
+    return hasAnyInModule(granted, "exceptions") || hasAnyInModule(granted, "controls");
   if (!(first in PATH_MODULES)) return true;
   const module = PATH_MODULES[first];
   return module === null || hasAnyInModule(granted, module);
