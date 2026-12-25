@@ -1193,8 +1193,8 @@ public static class FrameworkAccountingTreatmentEngine
                     string.IsNullOrWhiteSpace(input.EmployeeBenefitObligationRollforwardEvidenceReference) ||
                     string.IsNullOrWhiteSpace(input.EmployeeBenefitPlanAssetsRollforwardEvidenceReference))
                     throw new InvalidOperationException("Defined-benefit accounting requires opening and closing obligation/plan-asset values, service/interest costs, contributions, benefits paid, actual asset returns, remeasurement, FX and settlement movements, plus separate roll-forward evidence.");
-                var hasObligationSettlementMovement = input.EmployeeBenefitObligationSettlementMovement.Value != 0m;
-                var hasPlanAssetSettlementMovement = input.EmployeeBenefitPlanAssetSettlementMovement.Value != 0m;
+                var hasObligationSettlementMovement = input.EmployeeBenefitObligationSettlementMovement.GetValueOrDefault() != 0m;
+                var hasPlanAssetSettlementMovement = input.EmployeeBenefitPlanAssetSettlementMovement.GetValueOrDefault() != 0m;
                 if ((input.EmployeeBenefitPastServiceCost.GetValueOrDefault() != 0m ||
                      input.EmployeeBenefitPlanAmendmentOccurred) &&
                     (!input.EmployeeBenefitPastServiceCost.HasValue ||
@@ -1219,13 +1219,13 @@ public static class FrameworkAccountingTreatmentEngine
                     throw new InvalidOperationException("Benefit curtailments require an evidenced curtailment gain or loss.");
                 var obligationRollforward = input.EmployeeBenefitOpeningObligation.Value +
                     input.EmployeeBenefitCurrentServiceCost.Value + input.EmployeeBenefitInterestCost.Value +
-                    (input.EmployeeBenefitPastServiceCost ?? 0m) + input.EmployeeBenefitObligationRemeasurement.Value +
-                    input.EmployeeBenefitObligationFxMovement.Value + input.EmployeeBenefitObligationSettlementMovement.Value -
-                    input.EmployeeBenefitObligationBenefitsPaid.Value;
+                    (input.EmployeeBenefitPastServiceCost ?? 0m) + input.EmployeeBenefitObligationRemeasurement.GetValueOrDefault() +
+                    input.EmployeeBenefitObligationFxMovement.GetValueOrDefault() + input.EmployeeBenefitObligationSettlementMovement.GetValueOrDefault() -
+                    input.EmployeeBenefitObligationBenefitsPaid.GetValueOrDefault();
                 var planAssetRollforward = input.EmployeeBenefitOpeningPlanAssets.Value +
-                    input.EmployeeBenefitEmployerContributions.Value + input.EmployeeBenefitActualReturnOnPlanAssets.Value +
-                    input.EmployeeBenefitPlanAssetFxMovement.Value + input.EmployeeBenefitPlanAssetSettlementMovement.Value -
-                    input.EmployeeBenefitPlanAssetBenefitsPaid.Value;
+                    input.EmployeeBenefitEmployerContributions.GetValueOrDefault() + input.EmployeeBenefitActualReturnOnPlanAssets.GetValueOrDefault() +
+                    input.EmployeeBenefitPlanAssetFxMovement.GetValueOrDefault() + input.EmployeeBenefitPlanAssetSettlementMovement.GetValueOrDefault() -
+                    input.EmployeeBenefitPlanAssetBenefitsPaid.GetValueOrDefault();
                 if (Math.Round(obligationRollforward, scale, MidpointRounding.AwayFromZero) !=
                     Math.Round(input.EmployeeBenefitDefinedBenefitObligation.Value, scale, MidpointRounding.AwayFromZero) ||
                     Math.Round(planAssetRollforward, scale, MidpointRounding.AwayFromZero) !=
@@ -1244,19 +1244,19 @@ public static class FrameworkAccountingTreatmentEngine
                     netPositionMovements.GroupBy(movement => movement.EvidenceReference, StringComparer.Ordinal)
                         .Any(group => group.Count() > 1) ||
                     Math.Round(netPositionMovements.Sum(movement => movement.EmployerContribution), scale,
-                        MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitEmployerContributions.Value, scale,
+                        MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitEmployerContributions.GetValueOrDefault(), scale,
                         MidpointRounding.AwayFromZero) ||
                     Math.Round(netPositionMovements.Sum(movement => movement.ObligationBenefitsPaid), scale,
-                        MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitObligationBenefitsPaid.Value, scale,
+                        MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitObligationBenefitsPaid.GetValueOrDefault(), scale,
                         MidpointRounding.AwayFromZero) ||
                     Math.Round(netPositionMovements.Sum(movement => movement.PlanAssetBenefitsPaid), scale,
-                        MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitPlanAssetBenefitsPaid.Value, scale,
+                        MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitPlanAssetBenefitsPaid.GetValueOrDefault(), scale,
                         MidpointRounding.AwayFromZero) ||
                     Math.Round(netPositionMovements.Sum(movement => movement.ObligationSettlementMovement), scale,
-                        MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitObligationSettlementMovement.Value, scale,
+                        MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitObligationSettlementMovement.GetValueOrDefault(), scale,
                         MidpointRounding.AwayFromZero) ||
                     Math.Round(netPositionMovements.Sum(movement => movement.PlanAssetSettlementMovement), scale,
-                        MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitPlanAssetSettlementMovement.Value, scale,
+                        MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitPlanAssetSettlementMovement.GetValueOrDefault(), scale,
                         MidpointRounding.AwayFromZero))
                     throw new InvalidOperationException("Dated employee-benefit contributions and benefit payments must reconcile exactly to the obligation and plan-asset roll-forward totals.");
                 decimal RemainingPeriodFraction(DateTime movementDate) =>
@@ -1299,8 +1299,8 @@ public static class FrameworkAccountingTreatmentEngine
                     throw new InvalidOperationException("Plan-asset interest income or expected return must reconcile to opening plan assets and the framework-specific rate assumption.");
                 var expectedPlanAssetInterestForActualReturn = expectedPlanAssetInterestAmount;
                 if (!expectedPlanAssetInterestForActualReturn.HasValue ||
-                    Math.Round(input.EmployeeBenefitActualReturnOnPlanAssets.Value -
-                        expectedPlanAssetInterestForActualReturn.Value - input.EmployeeBenefitPlanAssetRemeasurement.Value, scale,
+                    Math.Round(input.EmployeeBenefitActualReturnOnPlanAssets.GetValueOrDefault() -
+                        expectedPlanAssetInterestForActualReturn.Value - input.EmployeeBenefitPlanAssetRemeasurement.GetValueOrDefault(), scale,
                         MidpointRounding.AwayFromZero) != 0m)
                     throw new InvalidOperationException("Actual plan-asset return must reconcile to the framework-specific interest/expected-return component and the separately identified remeasurement.");
                 decimal assetCeilingInterest = 0m;
@@ -1349,8 +1349,8 @@ public static class FrameworkAccountingTreatmentEngine
                         expectedNetInterest)
                         throw new InvalidOperationException("Net interest must reconcile to the opening recognised net defined-benefit liability/asset, including the opening asset-ceiling effect.");
                 }
-                var netRemeasurement = input.EmployeeBenefitObligationRemeasurement.Value -
-                    input.EmployeeBenefitPlanAssetRemeasurement.Value +
+                var netRemeasurement = input.EmployeeBenefitObligationRemeasurement.GetValueOrDefault() -
+                    input.EmployeeBenefitPlanAssetRemeasurement.GetValueOrDefault() +
                     input.EmployeeBenefitAssetCeilingRemeasurement.GetValueOrDefault();
                 if (!input.EmployeeBenefitRemeasurement.HasValue ||
                     Math.Round(netRemeasurement, scale, MidpointRounding.AwayFromZero) !=
