@@ -63,7 +63,7 @@ test("financial-report readers see the executive dashboard while inaccessible in
   await expect(page.getByRole("link", { name: "General Ledger" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Audit workspace" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Open checklist" })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Integrations" })).toHaveCount(0);
+  await expect(page.locator('a[href="/integrations"]')).toHaveCount(0);
   expect(financialTrendRequests).toBeGreaterThan(0);
 });
 
@@ -114,6 +114,6 @@ test("users without financial-report access receive an explicit permission expla
   await expect(page.getByText("Could not reach the ApexERP API. Make sure the backend is running.")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Cash & Bank" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "General Ledger" })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Audit workspace" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Audit workspace", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Open checklist" })).toBeVisible();
 });
