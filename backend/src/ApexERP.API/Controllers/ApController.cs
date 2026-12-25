@@ -15,6 +15,7 @@ namespace ApexERP.API.Controllers
         string? SupplierInvoiceNo = null, Guid? PurchaseOrderId = null);
     public record CreateSupplierRequest(string Code, string Name, string? Email, string? Phone, string? Currency, Guid? ApAccountId, string? VatNo,
         int PaymentTermsDays, bool WhtApplicable, decimal WhtRate, string? BankName = null, string? BankAccountNo = null, string? BankBranch = null);
+    public record LinkSupplierProcurementVendorRequest(Guid VendorId, string Reason, string EvidenceReference);
     public record PostApInvoiceRequest(Guid ApControlAccountId, Guid VatInputAccountId, Guid WhtPayableAccountId);
     public record ReverseApInvoiceRequest(DateTime ReversalDate, string Reason);
     public record CreateSupplierCreditNotesRequest(DateTime CreditNoteDate);
@@ -35,8 +36,9 @@ namespace ApexERP.API.Controllers
 
         private readonly ApControlsService _controls;
         private readonly SettingsService _settings;
+        private readonly AuditService _audit;
 
-        public ApController(ApexErpDbContext db, ApService ap, GrantService grants, PublicSectorService publicSector, ApControlsService controls, SettingsService settings)
+        public ApController(ApexErpDbContext db, ApService ap, GrantService grants, PublicSectorService publicSector, ApControlsService controls, SettingsService settings, AuditService audit)
         {
             _db = db;
             _ap = ap;
@@ -44,6 +46,7 @@ namespace ApexERP.API.Controllers
             _publicSector = publicSector;
             _controls = controls;
             _settings = settings;
+            _audit = audit;
         }
 
         [HttpGet("suppliers")]
@@ -69,6 +72,65 @@ namespace ApexERP.API.Controllers
             _db.Suppliers.Add(s);
             await _db.SaveChangesAsync();
             return Ok(s);
+        }
+
+        [HttpGet("suppliers/procurement-vendor-candidates")]
+        public async Task<IActionResult> GetProcurementVendorCandidates(CancellationToken ct)
+        {
+            var candidates = await _db.Vendors
+                .Where(v => v.CompanyId == CompanyId && !_db.Suppliers.Any(s =>
+                    s.CompanyId == CompanyId && s.ProcurementVendorId == v.Id))
+                .OrderBy(v => v.Name)
+                .Select(v => new { v.Id, v.Code, v.Name, v.IsApproved, v.IsBlacklisted })
+                .ToListAsync(ct);
+            return Ok(candidates);
+        }
+
+        [HttpPost("suppliers/{id:guid}/procurement-vendor-link")]
+        [HasPermission("ap.write")]
+        public async Task<IActionResult> LinkSupplierToProcurementVendor(Guid id,
+            LinkSupplierProcurementVendorRequest request, CancellationToken ct)
+        {
+            if (request.VendorId == Guid.Empty || string.IsNullOrWhiteSpace(request.Reason) ||
+                request.Reason.Trim().Length < 20 || request.Reason.Trim().Length > 1000 ||
+                string.IsNullOrWhiteSpace(request.EvidenceReference) ||
+                request.EvidenceReference.Trim().Length < 3 || request.EvidenceReference.Trim().Length > 200)
+                return BadRequest(new { error = "A vendor, a reason of 20–1000 characters and an evidence reference of 3–200 characters are required." });
+
+            var supplier = await _db.Suppliers.FirstOrDefaultAsync(x => x.CompanyId == CompanyId && x.Id == id, ct);
+            if (supplier == null) return NotFound(new { error = "Supplier not found in this company." });
+            if (supplier.ProcurementVendorId.HasValue)
+            {
+                if (supplier.ProcurementVendorId.Value == request.VendorId)
+                    return Ok(new { supplier.Id, supplier.ProcurementVendorId, supplier.ProcurementVendorLinkedAtUtc, alreadyLinked = true });
+                return Conflict(new { error = "This supplier already has an immutable procurement vendor crosswalk." });
+            }
+
+            var vendor = await _db.Vendors.FirstOrDefaultAsync(x => x.CompanyId == CompanyId && x.Id == request.VendorId, ct);
+            if (vendor == null) return BadRequest(new { error = "The selected procurement vendor does not belong to this company." });
+            if (await _db.Suppliers.AnyAsync(x => x.CompanyId == CompanyId && x.ProcurementVendorId == vendor.Id, ct))
+                return Conflict(new { error = "The selected procurement vendor is already linked to another AP supplier." });
+
+            var linkedAt = DateTime.UtcNow;
+            var reason = request.Reason.Trim();
+            var evidence = request.EvidenceReference.Trim();
+            supplier.ProcurementVendorId = vendor.Id;
+            supplier.ProcurementVendorLinkedAtUtc = linkedAt;
+            supplier.ProcurementVendorLinkedBy = UserId;
+            supplier.ProcurementVendorLinkReason = reason;
+            supplier.ProcurementVendorLinkEvidenceReference = evidence;
+            _audit.Record(CompanyId, UserId, "LINK", "AP", "SupplierProcurementVendorCrosswalk", supplier.Id,
+                null, new { supplier.Id, supplier.Code, supplier.Name, vendor.Id, vendor.Code, vendor.Name,
+                    linkedAt, linkedBy = UserId, reason, evidence });
+            try
+            {
+                await _db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                return Conflict(new { error = "The procurement vendor was linked concurrently or the crosswalk failed a database integrity rule. Refresh and verify the supplier before retrying." });
+            }
+            return Ok(new { supplier.Id, supplier.ProcurementVendorId, supplier.ProcurementVendorLinkedAtUtc, alreadyLinked = false });
         }
 
         /// <summary>Without <c>page</c> the latest 200 invoices come back as before; with <c>page</c> (and optional <c>pageSize</c>, max 200) the response is paged.</summary>
