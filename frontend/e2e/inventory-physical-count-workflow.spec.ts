@@ -115,14 +115,16 @@ test("inventory workspace opens, attests and posts a physical count", async ({ p
   await page.goto("/inventory");
   await page.getByRole("button", { name: "Physical counts" }).click();
   await expect(page.getByRole("heading", { name: "Physical inventory counts" })).toBeVisible();
-  await page.getByLabel("Warehouse").selectOption(warehouseId);
+  const openCountForm = page.locator("form").filter({ hasText: "Open a count" });
+  await openCountForm.locator("select").selectOption(warehouseId);
   await page.getByRole("button", { name: "Open physical count" }).click();
   await expect(page.getByText("IC-2026-00001", { exact: true })).toBeVisible();
   await expect(page.getByText("Awaiting independent physical count")).toBeVisible();
 
-  await page.getByLabel("Counted quantity").fill("7");
-  await page.getByLabel("Lot number").first().fill("LOT-A");
-  await page.getByLabel("Expiry date").first().fill("2027-06-30");
+  const countLineCard = page.locator(".rounded.border.p-3").filter({ hasText: "Expiry tracked stock" });
+  await countLineCard.locator('input[type="number"]').fill("7");
+  await countLineCard.locator('input:not([type="number"]):not([type="date"])').first().fill("LOT-A");
+  await countLineCard.locator('input[type="date"]').fill("2027-06-30");
   await page.getByRole("button", { name: "Save count line" }).click();
   await expect(page.getByText("Attested · variance -1")).toBeVisible();
 
