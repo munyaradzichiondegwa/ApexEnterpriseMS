@@ -55,13 +55,13 @@ test("top-level navigation presents capabilities under their owning ERP modules"
     "Cash & Bank", "Inventory", "Fixed Assets", "Supply Chain",
     "CRM & Sales", "Projects", "Manufacturing",
   ]) {
-    await expect(page.getByRole("link", { name, exact: true })).toBeVisible();
+    await expect(page.getByRole("navigation").getByRole("link", { name, exact: true })).toBeVisible();
   }
 
   for (const name of [
     "Accounting Automation", "Payables Controls",
     "Receivables Controls", "Sub-ledger Reconciliation",
   ]) {
-    await expect(page.getByRole("link", { name, exact: true })).toHaveCount(0);
+    await expect(page.getByRole("navigation").getByRole("link", { name, exact: true })).toHaveCount(0);
   }
 });
