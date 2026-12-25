@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr146-customer-return-lifecycle-2026-12-24",
   "branch": "engineering/crm-sales-lifecycle-20261224",
-  "sourceFileCount": 109,
-  "migrationIdCount": 110,
+  "sourceFileCount": 110,
+  "migrationIdCount": 111,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2604,6 +2604,25 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261225070000"
+    },
+    {
+      "migrationId": "20261225090000_AllowSourceLinkedCustomerReturnPosting",
+      "className": "AllowSourceLinkedCustomerReturnPosting",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261225090000_AllowSourceLinkedCustomerReturnPosting.cs",
+      "sourceSha": "891557b322b448dd3d568a61e3eb9ae743780136",
+      "operations": {
+        "Sql": 2
+      },
+      "referencedIdentifiers": [
+        "fn_guard_customer_return_line_edit",
+        "CustomerReturnLines",
+        "CustomerReturns",
+        "InventoryMovements",
+        "InventoryMovementId",
+        "TR_CustomerReturnLines_ImmutableAfterInspection"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261225090000"
     }
   ],
   "verificationBaseline": {

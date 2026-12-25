@@ -233,16 +233,8 @@ namespace ApexERP.Application.Services
                     CostCentreId = costCentreId, ProjectId = projectId, FundCentreId = fundCentreId, GrantId = grantId,
                     CustomerReturnId = customerReturnId, CustomerReturnLineId = customerReturnLineId
                 };
-                _db.InventoryMovements.Add(movement);
-
                 if (item.ValuationMethod == ValuationMethod.FIFO)
                 {
-                    _db.InventoryCostLayers.Add(new InventoryCostLayer
-                    {
-                        CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
-                        ReceiptDate = date, OriginalQuantity = quantity, RemainingQuantity = quantity,
-                        UnitCost = unitCost, SourceMovementId = movement.Id
-                    });
                     item.AverageCost = await WeightedAverageAfterReceiptAsync(item, quantity, unitCost, token);
                 }
                 else
@@ -269,7 +261,20 @@ namespace ApexERP.Application.Services
                         new GlLineRequest(offsetAccountId, 0m, totalValue, functionalCurrency, 1m, costCentreId, "GRNI / WIP / inventory adjustment offset", fundCentreId, grantId, ProjectId: projectId)
                     }, token);
 
+                // Persist the posted journal before inserting the movement. Database guards
+                // require customer-return receipts to reference an already-posted journal at
+                // INSERT time; adding the movement before PostAsync flushes it with a null FK.
                 movement.JournalEntryId = journal.Id;
+                _db.InventoryMovements.Add(movement);
+                if (item.ValuationMethod == ValuationMethod.FIFO)
+                {
+                    _db.InventoryCostLayers.Add(new InventoryCostLayer
+                    {
+                        CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                        ReceiptDate = date, OriginalQuantity = quantity, RemainingQuantity = quantity,
+                        UnitCost = unitCost, SourceMovementId = movement.Id
+                    });
+                }
                 var normalizedLotNumber = string.IsNullOrWhiteSpace(lotNumber)
                     ? (string.IsNullOrWhiteSpace(serialNumber) ? null : serialNumber.Trim())
                     : lotNumber.Trim();
