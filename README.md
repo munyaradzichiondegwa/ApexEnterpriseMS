@@ -262,21 +262,25 @@ npm run dev
 
 ## Configuration
 
-Set these as environment variables. `.env.example` lists the variables used by Docker Compose.
+Set these as environment variables. `.env.example` lists the Compose variables and optional provider/recovery settings. Keep all secrets in a secret manager or ignored local `.env`; never commit secret values.
 
 | Variable | Purpose |
 |---|---|
 | `Jwt__Secret` | Token signing key, at least 32 characters. Always required. |
 | `ConnectionStrings__Default` | PostgreSQL connection. Always required. |
 | `Frontend__Origin` | Allowed web origins, comma-separated. Required outside development. |
-| `Security__RowLevelSecurity__Enabled` | Turns on PostgreSQL row-level security. Off by default. |
+| `Security__RowLevelSecurity__Enabled` | Turns on signed-context PostgreSQL row-level security. Requires the HMAC key and a direct PostgreSQL connection; production profile enables it. |
 | `APEX_RLS_CONTEXT_HMAC_KEY` | Signs the database security context. At least 32 bytes. Required with row-level security. |
 | `Controls__JournalApproval__AllowSelfApproval` | Allows self-approval of journals. Off by default outside development. |
 | `Jobs__Enabled` | Turns scheduled jobs on or off. On by default. |
 | `Swagger__Enabled` | Exposes Swagger outside development. |
 | `FDMS_DEVICE_KEY_PEM` | Fiscal device private key. Without it, invoices are not fiscalised. |
-| `PLATFORM_JWT_PUBLIC_KEY_PEM` | Public key for platform administrator tokens (Docker Compose name). |
-| `SMTP_HOST` and related | Email delivery for invitations (Docker Compose names). |
+| `PLATFORM_JWT_PUBLIC_KEY_PEM` | Public key for tokens from the separate platform identity issuer (Docker Compose name). Platform authentication is unavailable until a valid key is configured. |
+| `SMTP_HOST` and related | Email delivery for tenant/company invitations (Docker Compose names). Without SMTP, invitation delivery requires the administrator-controlled one-time token flow. |
+| `OPERATIONS_WORKER_URL`, `OPERATIONS_WORKER_SECRET` | Optional HMAC-authenticated worker for protected tenant lifecycle and operations jobs. |
+| `APEX_RUNTIME_PASSWORD` | Separate non-owner PostgreSQL API-role password for the production Compose profile. |
+| `BACKUP_PASSPHRASE`, WAL and recovery variables | Encrypted backup, off-host WAL retrieval and approved recovery objectives. Required by the production operations profile; see the operations guide. |
+| `PRAZ_EGP_*`, `PAYMENT_DISBURSEMENT_*`, `FX_RATE_SOURCE_*` and other provider variables | Optional external-provider configuration. Credentials alone do not activate or accept an integration; the corresponding release gate and evidence are required. |
 | `NEXT_PUBLIC_API_URL` | API address for the web app. Set before building. |
 
 ## Security and multi-tenancy
@@ -321,19 +325,20 @@ GitHub Actions runs the build, tests and database migration checks.
 
 ## Deployment
 
-- Apply migrations as a separate step with a schema owner. The API will not migrate automatically outside development.
-- Run the API as a non-owner database role when row-level security is on.
-- Set real secrets, web origins and `NEXT_PUBLIC_API_URL` before building.
-- `docker-compose.prod.yml` needs further environment-specific setup and is not a one-command deployment.
+- Apply migrations as a separate, controlled step with a schema-owner identity. The API refuses automatic schema migration outside Development.
+- Run the API as the dedicated non-owner, non-superuser `apex_app` role when row-level security is enabled; configure the signed tenant/company context key and direct database endpoint.
+- Set real secrets, HTTPS origins, `NEXT_PUBLIC_API_URL`, runtime-role credentials and provider-specific settings before building.
+- The production Compose profile requires tested WAL archive/restore commands, encrypted backup custody, off-host retention, alert delivery and owner-approved positive RPO/RTO targets. It is not a one-command deployment.
+- The managed production release gate requires signed, digest-pinned environment acceptance evidence and approval. Provider-side auto-deploy must not bypass that gate; verify the hosting configuration independently.
 
 See the [operations guide](docs/OPERATIONS.md) for upgrades, row-level security, backups and recovery.
 
 ## Scope and limitations
 
-- **Accounting frameworks:** ApexERP supports financial reporting but is not certified as compliant with any accounting framework or statute. Accounting treatments cover selected topics only. Have a qualified accountant review reports before relying on them.
-- **Tax rates:** the PAYE bands in `seed.sql` are illustrative. Confirm all rates against current ZIMRA publications before live use.
-- **External services:** ZIMRA, PRAZ/e-GP, bank, payment and mobile money connections need provider registration, credentials and in some cases further development.
-- **Readiness:** module maturity varies. Review the [readiness tracker](docs/READINESS_TRACKER.md) before production use.
+- **Accounting frameworks:** framework profiles, rule engines, source schedules and IFRS 18 controls implement selected treatments and disclosures only. They do not establish complete IFRS, IFRS for SMEs, US GAAP or IPSAS compliance. Obtain qualified independent accounting validation for each entity and reporting period.
+- **Tax and statutory content:** seed PAYE bands are illustrative. Use approved, effective-dated jurisdiction packs and verify rates, thresholds, filing layouts and statutory treatment against current authority publications before live use.
+- **External services:** ZIMRA FDMS, PRAZ/e-GP, banking, payment, mobile-money, authoritative FX and external identity/document services require provider registration, credentials, adapter readiness and independent acceptance. A local signing, queue or export workflow is not proof of provider connectivity or authority acceptance.
+- **Production readiness:** module maturity varies. Review the [readiness tracker](docs/READINESS_TRACKER.md), [reporting/framework completion audit](docs/REPORTING_BI_FRAMEWORK_COMPLETION_AUDIT.md) and [operations guide](docs/OPERATIONS.md). Confirm tenant isolation, deployment controls, backup/recovery, monitoring and customer-specific close procedures against the live environment before production use.
 
 ## Documentation
 
@@ -342,6 +347,8 @@ See the [operations guide](docs/OPERATIONS.md) for upgrades, row-level security,
 - [Module ownership and navigation](docs/ERP_MODULE_OWNERSHIP_AND_NAVIGATION.md)
 - [Tenant isolation and organisation hierarchy](docs/TENANT_ISOLATION_AND_ORG_HIERARCHY.md)
 - [Accounting and disclosure matrix](docs/FRAMEWORK_ACCOUNTING_DISCLOSURE_MATRIX.md)
+- [Reporting and framework completion audit](docs/REPORTING_BI_FRAMEWORK_COMPLETION_AUDIT.md)
+- [Procurement file governance](docs/PROCUREMENT_FILE_GOVERNANCE.md)
 - [Procurement integration blueprint](docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md)
 
 ## Contributing
