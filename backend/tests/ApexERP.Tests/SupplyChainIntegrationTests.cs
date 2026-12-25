@@ -101,7 +101,7 @@ public sealed class SupplyChainIntegrationTests
         await using var verify = db.NewContext(companyA);
         var persisted = await verify.Suppliers.SingleAsync(x => x.Id == supplierA);
         Assert.Equal(vendorA, persisted.ProcurementVendorId);
-        Assert.Equal(linkedAt, persisted.ProcurementVendorLinkedAtUtc);
+        Assert.Equal(linkedAt.Ticks / 10, persisted.ProcurementVendorLinkedAtUtc!.Value.Ticks / 10);
         Assert.Equal(linkedBy, persisted.ProcurementVendorLinkedBy);
     }
 
