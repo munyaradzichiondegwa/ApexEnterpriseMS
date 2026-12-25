@@ -124,7 +124,7 @@ test("inventory workspace opens, attests and posts a physical count", async ({ p
   const countLineCard = page.locator(".rounded.border.p-3").filter({ hasText: "Expiry tracked stock" });
   await countLineCard.locator('input[type="number"]').fill("7");
   await countLineCard.locator('input:not([type="number"]):not([type="date"])').first().fill("LOT-A");
-  await countLineCard.locator('input[type="date"]').fill("2027-06-30");
+  await countLineCard.locator('input[type="date"]').first().fill("2027-06-30");
   await page.getByRole("button", { name: "Save count line" }).click();
   await expect(page.getByText("Attested · variance -1")).toBeVisible();
 
