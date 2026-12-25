@@ -800,7 +800,7 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<Supplier>().HasIndex(s => new { s.CompanyId, s.ProcurementVendorId })
                 .IsUnique().HasFilter("\"ProcurementVendorId\" IS NOT NULL");
             modelBuilder.Entity<Supplier>()
-                .HasOne<Vendor>()
+                .HasOne(s => s.ProcurementVendor)
                 .WithMany()
                 .HasForeignKey(s => s.ProcurementVendorId)
                 .OnDelete(DeleteBehavior.Restrict);
