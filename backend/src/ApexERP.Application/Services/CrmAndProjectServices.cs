@@ -1076,6 +1076,43 @@ namespace ApexERP.Application.Services
             var inconsistentMilestones = billedMilestones.Where(x =>
                 Math.Abs(milestoneBillings.Where(b => b.ProjectMilestoneId == x.Id).Sum(b => b.Amount) -
                     x.BilledAmount) > 0.01m).Select(x => x.Id).ToList();
+            var milestoneIds = await _db.ProjectMilestones.Where(x =>
+                x.CompanyId == companyId && x.ProjectId == projectId).Select(x => x.Id).ToArrayAsync(ct);
+            var milestoneCredits = await _db.ProjectMilestoneCredits.Where(x =>
+                x.CompanyId == companyId && milestoneIds.Contains(x.ProjectMilestoneId))
+                .Select(x => new { x.Id, x.ProjectMilestoneId, x.ProjectMilestoneBillingId,
+                    x.CreditNoteId, x.InvoiceId, x.Amount }).ToListAsync(ct);
+            var creditIds = milestoneCredits.Select(x => x.CreditNoteId).Distinct().ToArray();
+            var creditNotes = await _db.ArCreditNotes.Where(x => x.CompanyId == companyId &&
+                creditIds.Contains(x.Id)).Select(x => new { x.Id, x.ArInvoiceId, x.Status,
+                    x.JournalEntryId, x.CreditNoteNo, x.Amount }).ToListAsync(ct);
+            var creditJournalIds = creditNotes.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).ToArray();
+            var validCreditJournals = (await _db.JournalEntries.Where(x =>
+                x.CompanyId == companyId && creditJournalIds.Contains(x.Id) &&
+                x.Status == JournalStatus.Posted && x.Source == JournalSource.AR && x.ReversalOfId == null &&
+                !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                    reversal.ReversalOfId == x.Id && reversal.Status == JournalStatus.Posted))
+                .Select(x => new { x.Id, x.Reference }).ToListAsync(ct)).ToDictionary(x => x.Id);
+            var invalidCredits = milestoneCredits.Where(c =>
+            {
+                var note = creditNotes.FirstOrDefault(x => x.Id == c.CreditNoteId);
+                var billing = milestoneBillings.FirstOrDefault(x => x.Id == c.ProjectMilestoneBillingId);
+                var invoice = billingInvoices.FirstOrDefault(x => x.Id == c.InvoiceId);
+                if (note == null || billing == null || invoice == null ||
+                    billing.ProjectMilestoneId != c.ProjectMilestoneId || billing.InvoiceId != c.InvoiceId ||
+                    note.ArInvoiceId != c.InvoiceId || note.Status != "Posted" ||
+                    !note.JournalEntryId.HasValue || !validCreditJournals.TryGetValue(note.JournalEntryId.Value, out var journal) ||
+                    journal.Reference != note.CreditNoteNo)
+                    return true;
+                return c.Amount <= 0m || c.Amount > note.Amount + 0.01m;
+            }).Select(x => x.Id).ToList();
+            var inconsistentCreditTotals = await _db.ProjectMilestones.Where(x =>
+                x.CompanyId == companyId && x.ProjectId == projectId && x.CreditedAmount > 0m)
+                .Select(x => new { x.Id, x.CreditedAmount }).ToListAsync(ct);
+            var invalidCreditTotals = inconsistentCreditTotals.Where(x =>
+                Math.Abs(milestoneCredits.Where(c => c.ProjectMilestoneId == x.Id).Sum(c => c.Amount) -
+                    x.CreditedAmount) > 0.01m).Select(x => x.Id).ToList();
             var projectCostJournals = await _db.ProjectCostJournals.Where(x =>
                 x.CompanyId == companyId && x.ProjectId == projectId)
                 .Select(x => new { x.Id, x.Status, x.JournalEntryId, x.ReversalJournalEntryId, x.SourceType, x.SourceId, x.Amount })
@@ -1201,7 +1238,7 @@ namespace ApexERP.Application.Services
                 .SumAsync(x => (decimal?)(x.BilledAmount - x.CreditedAmount), ct) ?? 0m;
             var blockerCount = openTasks.Count + unapprovedTimesheets.Count + openPlans.Count +
                 unbilledMilestones.Count + unreconciledCosts.Count +
-                invalidBillings.Count + inconsistentMilestones.Count;
+                invalidBillings.Count + inconsistentMilestones.Count + invalidCredits.Count + invalidCreditTotals.Count;
             var payload = new
             {
                 ProjectId = projectId, GeneratedAt = DateTime.UtcNow,
@@ -1213,6 +1250,7 @@ namespace ApexERP.Application.Services
                 UnjournaledApInvoices = unjournaledInvoices,
                 UnjournaledResourcePlans = unjournaledResourcePlans,
                 InvalidMilestoneBillings = invalidBillings, InconsistentMilestones = inconsistentMilestones,
+                InvalidMilestoneCredits = invalidCredits, InconsistentCreditTotals = invalidCreditTotals,
                 TotalActualCost = totalActualCost, TotalBilled = totalBilled, BlockerCount = blockerCount
             };
             return (openTasks.Count, unapprovedTimesheets.Count, openPlans.Count, unbilledMilestones.Count,
