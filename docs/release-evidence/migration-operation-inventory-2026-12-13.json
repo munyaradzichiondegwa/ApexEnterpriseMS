@@ -2588,9 +2588,9 @@
       "migrationId": "20261225070000_HardenSupplierVendorCrosswalkImmutability",
       "className": "HardenSupplierVendorCrosswalkImmutability",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261225070000_HardenSupplierVendorCrosswalkImmutability.cs",
-      "sourceSha": "ee9576270926eb4214fe512ef7fc0759cf75e8a5",
+      "sourceSha": "61ba57c2a9438c1da854ad906ba563bec9fe2ad2",
       "operations": {
-        "Sql": 2
+        "Sql": 3
       },
       "referencedIdentifiers": [
         "fn_guard_supplier_procurement_vendor_link",
