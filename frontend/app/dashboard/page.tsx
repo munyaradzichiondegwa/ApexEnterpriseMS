@@ -4,17 +4,13 @@ import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import Link from "next/link";
 import { api } from "@/lib/api";
-import { useAuth } from "@/lib/auth";
 import { Stat, Section, DataTable, Badge } from "@/components/ui";
 import { fmtMoney, fmtDate } from "@/lib/format";
 import FinancialTrendPanel from "@/components/FinancialTrendPanel";
 import DashboardCharts from "@/components/DashboardCharts";
 
 export default function DashboardPage() {
-  const { user } = useAuth();
-  // Remount all data panels when the active legal entity changes. Old requests
-  // must not populate the new company’s dashboard.
-  return <AppShell>{user && <DashboardContent key={`${user.companyId}:${user.userId}`} />}</AppShell>;
+  return <AppShell><DashboardContent /></AppShell>;
 }
 
 function DashboardContent() {
