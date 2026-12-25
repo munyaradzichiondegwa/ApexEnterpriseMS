@@ -157,6 +157,10 @@ public sealed class CustomerReturnService
             var order = await _db.SalesOrders.FirstOrDefaultAsync(x =>
                 x.Id == note.SalesOrderId && x.CompanyId == companyId, token)
                 ?? throw new InvalidOperationException("The delivery note's sales order was not found.");
+            // Different delivery notes can fulfil the same order line. Serialize all
+            // returns against the order before checking cumulative quantities, not
+            // just against the individual delivery note.
+            await _db.AcquireTransactionLockAsync($"sales-return-order:{companyId:N}:{order.Id:N}", token);
             if (returnDate.Date < note.DispatchDate.Date)
                 throw new InvalidOperationException("A customer return cannot predate the original dispatch.");
 
