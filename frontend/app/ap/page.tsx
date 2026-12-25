@@ -66,6 +66,14 @@ export default function ApPage() {
       if(invoiceForm.purchaseOrderId && invoiceForm.lines.some(line=>!line.purchaseOrderLineId)){
         setError("Attribute every purchase-order invoice line to its exact PO line before saving.");return;
       }
+      if (invoiceForm.purchaseOrderId) {
+        const selectedSupplier = suppliers.find(s => s.id === invoiceForm.supplierId);
+        const selectedPo = purchaseOrders.find(po => po.id === invoiceForm.purchaseOrderId);
+        if (!selectedSupplier?.procurementVendorId || selectedSupplier.procurementVendorId !== selectedPo?.vendorId) {
+          setError("This AP supplier is not explicitly linked to the selected purchase-order vendor. Record the verified crosswalk in the Suppliers tab before capturing the PO invoice.");
+          return;
+        }
+      }
       await api.post("/ap/invoices",{
         supplierId:invoiceForm.supplierId,invoiceDate:invoiceForm.invoiceDate,currency:invoiceForm.currency,
         exchangeRate:invoiceForm.exchangeRate,
