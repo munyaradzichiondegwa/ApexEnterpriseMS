@@ -939,25 +939,33 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             var service = new FixedAssetService(ctx, gl);
             // Seed opening control-account balances for the parent asset and its
             // pre-existing revaluation surplus before testing subsequent lifecycle journals.
-            await gl.PostAsync(companyId, new DateTime(2026, 12, 1), JournalSource.Assets,
-                "Opening fixed-asset balances", "FA-REVAL-OPENING",
+            var openingAssetJournal = await gl.PostAsync(companyId, new DateTime(2026, 12, 1), JournalSource.Assets,
+                "Opening fixed-asset balances", "FA-REVAL-01-OPENING",
                 new[]
                 {
                     new GlLineRequest(assetAccountId, 100m, 0m, "USD", 1m, Narrative: "Opening asset cost"),
                     new GlLineRequest(surplusAccountId, 0m, 30m, "USD", 1m, Narrative: "Opening revaluation surplus"),
                     new GlLineRequest(openingBalanceAccountId, 0m, 70m, "USD", 1m, Narrative: "Opening balance offset")
                 });
+            var parent = await ctx.FixedAssets.SingleAsync(x => x.Id == assetId);
+            parent.AcquisitionJournalLineId = openingAssetJournal.Lines.Single(x => x.GlAccountId == assetAccountId).Id;
+            await ctx.SaveChangesAsync();
+
             var component = await service.RegisterAssetAsync(companyId, "FA-REVAL-01-C1",
                 "Component asset", categoryId, new DateTime(2025, 1, 1), 10m,
                 DepreciationMethod.StraightLine, 120, 0m, null, default, assetId);
             Assert.Equal(assetId, component.ParentAssetId);
-            await gl.PostAsync(companyId, new DateTime(2026, 12, 1), JournalSource.Assets,
+            var openingComponentJournal = await gl.PostAsync(companyId, new DateTime(2026, 12, 1), JournalSource.Assets,
                 "Opening component cost", "FA-REVAL-01-C1-OPENING",
                 new[]
                 {
                     new GlLineRequest(assetAccountId, 10m, 0m, "USD", 1m, Narrative: "Opening component cost"),
                     new GlLineRequest(openingBalanceAccountId, 0m, 10m, "USD", 1m, Narrative: "Opening component offset")
                 });
+            var savedComponent = await ctx.FixedAssets.SingleAsync(x => x.Id == component.Id);
+            savedComponent.AcquisitionJournalLineId = openingComponentJournal.Lines.Single(x => x.GlAccountId == assetAccountId).Id;
+            await ctx.SaveChangesAsync();
+
             var revaluation = await service.RevalueAsync(companyId, assetId,
                 new DateTime(2026, 12, 20), 50m, "Independent valuer");
             Assert.Equal(-50m, revaluation.SurplusAmount);
