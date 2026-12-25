@@ -12,6 +12,11 @@ public sealed class HardenSupplierVendorCrosswalkImmutability : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.CreateIndex(
+            name: "IX_Suppliers_ProcurementVendorId",
+            table: "Suppliers",
+            column: "ProcurementVendorId");
+
         migrationBuilder.Sql("""
             CREATE OR REPLACE FUNCTION fn_guard_supplier_procurement_vendor_link()
             RETURNS trigger LANGUAGE plpgsql AS $function$
@@ -62,6 +67,10 @@ public sealed class HardenSupplierVendorCrosswalkImmutability : Migration
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.DropIndex(
+            name: "IX_Suppliers_ProcurementVendorId",
+            table: "Suppliers");
+
         migrationBuilder.Sql("""
             CREATE OR REPLACE FUNCTION fn_guard_supplier_procurement_vendor_link()
             RETURNS trigger LANGUAGE plpgsql AS $function$
