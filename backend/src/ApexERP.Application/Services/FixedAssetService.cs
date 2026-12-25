@@ -713,7 +713,8 @@ namespace ApexERP.Application.Services
                 .Select(x => new { x.FixedAssetId, x.RevaluationDate, x.JournalEntryId }).ToListAsync(ct);
             var impairments = await _db.ImpairmentAssessments.Where(x =>
                 x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
-                .Select(x => new { x.FixedAssetId, x.AssessmentDate, x.JournalEntryId, x.Status }).ToListAsync(ct);
+                .Select(x => new { x.Id, x.FixedAssetId, x.AssessmentDate, x.JournalEntryId,
+                    x.Status, x.ImpairmentLoss, x.ImpairmentLossAccountId }).ToListAsync(ct);
             var allocations = await _db.FixedAssetComponentAllocations.Where(x =>
                 x.CompanyId == companyId && (assetIds.Contains(x.ParentAssetId) ||
                     assetIds.Contains(x.ComponentAssetId)))
@@ -800,8 +801,59 @@ namespace ApexERP.Application.Services
                     if (!JournalIsPosted(entry.JournalEntryId))
                     { journalEvidenceComplete = false; exceptions.Add("Posted revaluation is missing a posted, unreversed journal."); }
                 foreach (var entry in assetImpairments.Where(x => x.Status == "Posted"))
-                    if (!JournalIsPosted(entry.JournalEntryId))
-                    { journalEvidenceComplete = false; exceptions.Add("Posted impairment is missing a posted, unreversed journal."); }
+                {
+                    if (entry.ImpairmentLoss <= 0m)
+                    {
+                        if (entry.JournalEntryId.HasValue)
+                        {
+                            journalEvidenceComplete = false;
+                            exceptions.Add("A no-loss impairment assessment unexpectedly references a journal.");
+                        }
+                        continue;
+                    }
+
+                    var impairmentJournal = journalById.GetValueOrDefault(entry.JournalEntryId ?? Guid.Empty);
+                    var category = await _db.AssetCategories.SingleOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Id == asset.CategoryId, ct);
+                    var impairmentLines = impairmentJournal?.Lines.ToList() ?? new List<JournalLine>();
+                    var accumulatedLines = category == null ? new List<JournalLine>() : impairmentLines.Where(x =>
+                        x.GlAccountId == category.AccumulatedDepreciationAccountId).ToList();
+                    var lossLines = entry.ImpairmentLossAccountId.HasValue
+                        ? impairmentLines.Where(x => x.GlAccountId == entry.ImpairmentLossAccountId.Value).ToList()
+                        : new List<JournalLine>();
+                    var surplusLines = category?.RevaluationSurplusEquityAccountId.HasValue == true
+                        ? impairmentLines.Where(x => x.GlAccountId == category.RevaluationSurplusEquityAccountId.Value).ToList()
+                        : new List<JournalLine>();
+                    var ociReversal = surplusLines.Sum(x => x.Debit - x.Credit);
+                    var profitOrLoss = lossLines.Sum(x => x.Debit - x.Credit);
+                    var lossAccountIsExpense = entry.ImpairmentLossAccountId.HasValue &&
+                        await _db.GlAccounts.AnyAsync(x => x.Id == entry.ImpairmentLossAccountId.Value &&
+                            x.CompanyId == companyId && x.Type == GlAccountType.Expense, ct);
+                    var surplusAccountIsEquity = category?.RevaluationSurplusEquityAccountId.HasValue == true &&
+                        await _db.GlAccounts.AnyAsync(x => x.Id == category.RevaluationSurplusEquityAccountId.Value &&
+                            x.CompanyId == companyId && x.Type == GlAccountType.Equity, ct);
+                    var onlyExpectedAccounts = category != null && impairmentLines.All(x =>
+                        x.GlAccountId == category.AccumulatedDepreciationAccountId ||
+                        (entry.ImpairmentLossAccountId.HasValue && x.GlAccountId == entry.ImpairmentLossAccountId.Value) ||
+                        (category.RevaluationSurplusEquityAccountId.HasValue &&
+                            x.GlAccountId == category.RevaluationSurplusEquityAccountId.Value));
+                    if (!JournalIsPosted(entry.JournalEntryId) || impairmentJournal == null ||
+                        impairmentJournal.Source != JournalSource.Impairment ||
+                        impairmentJournal.Reference != "IMP-" + entry.Id.ToString("N")[..8] ||
+                        accumulatedLines.Count != 1 || accumulatedLines[0].Debit != 0m ||
+                        accumulatedLines[0].Credit != entry.ImpairmentLoss ||
+                        lossLines.Count > 1 || surplusLines.Count > 1 ||
+                        profitOrLoss < 0m || ociReversal < 0m ||
+                        Math.Abs(profitOrLoss + ociReversal - entry.ImpairmentLoss) > 0.000001m ||
+                        (profitOrLoss > 0m && (!lossAccountIsExpense || lossLines[0].Debit != profitOrLoss || lossLines[0].Credit != 0m)) ||
+                        (ociReversal > 0m && (!surplusAccountIsEquity || surplusLines[0].Debit != ociReversal || surplusLines[0].Credit != 0m)) ||
+                        !onlyExpectedAccounts ||
+                        impairmentLines.Sum(x => x.Debit) != impairmentLines.Sum(x => x.Credit))
+                    {
+                        journalEvidenceComplete = false;
+                        exceptions.Add("Posted impairment does not reconcile to its exact accumulated-impairment, OCI-reversal and profit-or-loss journal lines.");
+                    }
+                }
                 foreach (var entry in assetAllocations.Where(x => x.Status == "Posted"))
                     if (!JournalIsPosted(entry.JournalEntryId))
                     { journalEvidenceComplete = false; exceptions.Add("Posted component allocation is missing a posted, unreversed journal."); }
