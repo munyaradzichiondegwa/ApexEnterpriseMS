@@ -2307,7 +2307,6 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ArInvoiceId");
                     b.HasIndex("SalesOrderLineId");
                     b.HasIndex("ArInvoiceId", "SalesOrderLineId").IsUnique()
                         .HasFilter("\"SalesOrderLineId\" IS NOT NULL");
@@ -5232,6 +5231,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasIndex("CompanyId", "CustomerReturnLineId");
                     b.HasIndex("ArCreditNoteId");
                     b.HasIndex("ArInvoiceLineId");
+                    b.HasIndex("CustomerReturnLineId");
                     b.ToTable("ArCreditNoteLines", t =>
                         t.HasCheckConstraint("CK_ArCreditNoteLines_Amounts", "\"Quantity\" > 0 AND \"NetAmount\" >= 0 AND \"VatAmount\" >= 0 AND \"TotalAmount\" = \"NetAmount\" + \"VatAmount\""));
                 });
