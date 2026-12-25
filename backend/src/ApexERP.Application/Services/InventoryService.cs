@@ -1054,7 +1054,7 @@ namespace ApexERP.Application.Services
                     foreach (var line in itemGroup.Where(x => x.InventoryLotBalanceId.HasValue))
                     {
                         var currentLot = await _db.InventoryLotBalances.AsNoTracking().FirstOrDefaultAsync(x =>
-                            x.Id == line.InventoryLotBalanceId.Value && x.CompanyId == companyId &&
+                            x.Id == line.InventoryLotBalanceId.GetValueOrDefault() && x.CompanyId == companyId &&
                             x.InventoryItemId == itemGroup.Key && x.WarehouseId == count.WarehouseId, token);
                         if (currentLot == null || Math.Abs(currentLot.QuantityOnHand - line.ExpectedQuantity) > 0.000001m)
                             throw new InvalidOperationException("A counted lot or serial balance changed after the snapshot; open a fresh count.");
