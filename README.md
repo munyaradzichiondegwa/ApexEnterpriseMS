@@ -59,8 +59,6 @@ ApexERP's operational modules post to a shared double-entry ledger, so finance, 
 
 ## Features
 
-**Status convention:** capability descriptions below are based on the current `main` branch. "Implemented" means code and repository acceptance coverage exist; it does not imply independent statutory certification or live-production acceptance. Provider-dependent integrations and bounded gaps are called out separately.
-
 ### Finance and accounting
 
 | Area | Current implementation |
@@ -69,18 +67,18 @@ ApexERP's operational modules post to a shared double-entry ledger, so finance, 
 | **Receivables** | Customer master, invoices, receipts, ageing and statements; sales-order conversion; source-linked customer returns and AR credit notes with inventory/COGS, VAT and AR-control reconciliation; credit limits/overrides and expected-credit-loss workflows. |
 | **Payables** | Supplier invoices, payments and payment runs; PO/GRN/AP three-way matching and discrepancy controls; supplier bank-detail verification; withholding schedules; supplier-return credit notes linked to exact return, GRN, PO and AP invoice lines; VAT/WHT, AP-control, settlement application and reversal controls. PO-linked AP activity requires an explicit, evidenced AP-supplier-to-procurement-vendor crosswalk. |
 | **Cash and bank** | Bank accounts, statement import and source validation, matching, reconciliation and independent certification; petty cash and cash forecasting. The forecast includes a trailing posted-ledger baseline and scenario assumptions; it is not an approved budget or a complete statistical cash forecast. |
-| **Fixed assets** | Asset register, optional physical tag/barcode/RFID, parent/component relationships, acquisition-journal source linkage, depreciation, revaluation, impairment, component cost allocation, physical verification, disposal and lifecycle/control-account reconciliation. |
+| **Fixed assets** | Asset register with normalized physical tag/barcode/RFID capture and company-scoped duplicate prevention; parent/component relationships; acquisition- and disposal-journal source linkage; depreciation, revaluation, impairment, component cost allocation, physical verification and lifecycle/control-account reconciliation. |
 | **Accounting schedules** | Accruals, prepayments, IFRS 15 revenue-contract schedules, inventory valuation controls and source-to-ledger reconciliation. |
 
 ### Operations and people
 
 | Area | Current implementation |
 |---|---|
-| **Inventory** | Warehouse-specific balances and transfers; FIFO and weighted-average costing; sales reservations and controlled fulfilment; independent physical counts with variance posting; lot/serial/expiry traceability; FEFO issue selection for expiry-tracked stock; lot quarantine, quarantine history and expiry alerts; stock, movement, layer and valuation reconciliation. Legacy/unallocated movement evidence and exceptional tracked-stock adjustments still require controlled reconciliation. |
-| **Supply chain** | Vendor and purchase-order lifecycle, approval, goods receipt, GRNI/PPV, three-way match and procurement lifecycle reconciliation; supplier qualification/performance measures; source-linked partial supplier returns and full-GRN reversals; FIFO layer reversal and AVCO price-variance journals; AP credit-note bridge for invoiced returns. Supplier quality scoring is withheld where accepted/rejected inspection evidence is incomplete. |
-| **Manufacturing** | Bills of materials and production work orders; production-warehouse issue/receipt; persisted work-centre routing operations; finite-capacity scheduling and rescheduling; operation start/completion; operation and final inspections; controlled scrap and rework preparation, independent approval and posting; standard-versus-actual production variance records/journals and WIP reconciliation. Work-centre calendars, capacity, standard costs and quality criteria require company-level configuration and operational validation. |
-| **CRM and sales** | Auditable lead progression, sales orders, effective-dated order-to-invoice conversion, inventory reservation and fulfilment, cancellation controls and source-linked customer return/credit-note workflow. |
-| **Projects** | Project budgets and tasks with predecessor dependencies; timesheet submission/approval and labour allocation; resource plans with measured actuals reconciled to approved timesheets, stock issues or goods receipts; milestone approval and AR billing; source-linked project-cost journals and reversals; controlled closeout evidence and reconciliation. Closeout requires all timesheets, resource plans, milestones and project-cost sources to be resolved and reconciled. |
+| **Inventory** | Warehouse-specific balances, transfers and warehouse-boundary controls; FIFO and weighted-average costing; sales reservations and controlled fulfilment; independently posted physical counts and variance reconciliation; lot/serial/expiry traceability; FEFO issue selection for expiry-tracked stock; lot quarantine, quarantine history and expiry alerts; stock, movement, layer and valuation reconciliation. Legacy/unallocated movement history and exceptional tracked-stock adjustments require controlled source reconciliation before they can be relied on. |
+| **Supply chain** | Vendor and purchase-order lifecycle, approval, goods receipt, GRNI/PPV, line-level three-way match and procurement lifecycle reconciliation; supplier qualification/performance measures; source-linked partial supplier returns and full-GRN reversals; FIFO layer reversal and AVCO price-variance journals; invoiced-return AP credit-note creation/posting with VAT/WHT, AP-control, settlement application and reversal. Supplier quality scoring depends on complete accepted/rejected receipt-inspection evidence; PO-linked AP activity requires an explicit AP-supplier-to-procurement-vendor crosswalk. |
+| **Manufacturing** | Bills of materials and production work orders; production-warehouse issue/receipt; persisted work-centre routing operations; finite-capacity reservations, scheduling and rescheduling; operation start/completion; operation and final inspections; controlled scrap and rework preparation, independent approval and posting; standard-versus-actual production variance records/journals and WIP reconciliation. Customer work-centre calendars, capacity, standard costs and quality criteria must be configured and validated against factory practice. |
+| **CRM and sales** | Auditable lead progression, sales orders, effective-dated order-to-invoice conversion, inventory reservation and fulfilment, controlled cancellation, and source-linked customer returns/AR credit notes with inventory/COGS, VAT and AR-control reversal. |
+| **Projects** | Project budgets and tasks with predecessor dependencies; timesheet submission/approval and labour allocation; resource plans with measured actuals reconciled to approved timesheets, stock issues or goods receipts; milestone approval and AR billing; source-linked project-cost journals and reversals; controlled closeout evidence and reconciliation before project closure. |
 | **HR and payroll** | Employee and department lifecycle, leave, payroll preparation/review/posting, payslips, effective-dated statutory packs, PAYE/NSSA/AIDS Levy calculations and statutory-liability reconciliation. Authority-specific filing layouts and direct transmission remain dependent on current provider acceptance. |
 
 ### NGO and public sector
@@ -89,25 +87,24 @@ ApexERP's operational modules post to a shared double-entry ledger, so finance, 
 |---|---|
 | **Grants and donors** | Grant master and restricted-budget controls, GL-account-level budgets, budget-versus-actual and periodised reporting, indirect-cost recovery, sub-award tracking, beneficiary/distribution records and donor financial reporting/closeout. |
 | **Public sector finance** | Fund-centre hierarchy, appropriations and budget versions, commitments and append-only commitment-ledger events for creation, realisation, release and reversal; budget execution and variance reporting; cash-source registers/reconciliation and IPSAS 24-related reporting controls. |
-| **Procurement** | Procurement-method catalogue and calendars, prequalification, tender/bid evaluation, awards, standstill, vendor portal, contract/procurement lifecycle controls, Section 69 evidence-file register, retention, legal hold and controlled disposal. External PRAZ/e-GP publication is not implied. |
+| **Procurement** | Procurement-method catalogue and calendars, prequalification, tender/bid evaluation, awards, standstill, vendor portal, contract/procurement lifecycle controls, Section 69 evidence-file register, retention, legal hold and controlled disposal. PRAZ/e-GP publication requires provider access, adapter validation and acceptance. |
 
 ### Reporting and group
 
 - Ledger-derived trial balance, statement of financial position, profit or loss/OCI, changes in equity and cash-flow statements, with notes and reconciliation checks.
 - Comparative reporting, dimension drill-down, operational/subledger reconciliation, budget performance, management dashboards and scenario analysis.
 - IFRS 18 presentation controls, including operating-expense analysis, management performance measures, main-business-activity assessments and transition/disclosure evidence.
-- Effective-dated reporting-framework profiles and policy registers for IFRS, IFRS for SMEs, US GAAP and IPSAS; selected executable accounting treatments, advanced engines and source schedules are implemented and tested.
+- Effective-dated reporting-framework profiles and policy registers for IFRS, IFRS for SMEs, US GAAP and IPSAS; selected executable accounting treatments, advanced engines and source schedules are implemented and tested. Coverage is topic-specific, not a complete implementation or certification of any framework; transition, recognition, measurement, tax and disclosure treatments require independent accounting validation.
 - Intercompany transaction mirroring, elimination/netting, functional-currency translation and group financial statement packs, including controlled group snapshots.
 - Prepared/reviewed/approved/published report-issuance workflow, sealed statement snapshots and PDF/Excel exports.
 
-**Framework boundary:** these engines and profiles cover selected topics and controlled workflows. They are not complete implementations of every recognition, measurement, presentation, tax, transition or disclosure requirement in any framework. The accounting matrix and independent validation remain necessary before statutory reliance.
 
 ### Zimbabwe compliance
 
 - Effective-dated payroll statutory calculations and reconciliation for PAYE, NSSA and AIDS Levy.
 - VAT and withholding-tax registers/reports and AP/AR tax-component reconciliation.
 - Electronic Commerce Operators' Tax and Digital Services Withholding Tax registers, calculations and filing records.
-- FDMS fiscal-device signing and submission/retry queue capability. A working local queue or configured signing key does not prove a live ZIMRA connection or successful authority acceptance.
+- FDMS fiscal-device signing and submission/retry queue capability. Live ZIMRA connectivity and authority acceptance require provider credentials, integration testing and acceptance; a local queue or configured signing key alone does not establish either.
 
 ### Governance and administration
 
@@ -116,7 +113,7 @@ ApexERP's operational modules post to a shared double-entry ledger, so finance, 
 - Scheduled processing for accrual reversal, prepayment amortisation, revenue recognition, control checks, reconciliation, integration retries and procurement deadlines.
 - Tenant/company/branch/member/invitation and subscription-plan administration.
 - Separate platform-administration control plane and tenant lifecycle workflows.
-- Signed inbound webhooks, integration message queue and controlled retry/dead-letter handling.
+- Signed inbound webhooks, integration message queue and controlled retry/dead-letter handling; external banking, payment, mobile-money, authoritative FX and identity connections require provider credentials and acceptance.
 
 ## Architecture
 
