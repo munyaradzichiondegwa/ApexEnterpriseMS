@@ -3542,21 +3542,6 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid?>("LinkedCompanyId")
                         .HasColumnType("uuid");
 
-                    b.Property<Guid?>("ProcurementVendorId")
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("ProcurementVendorLinkEvidenceReference")
-                        .HasColumnType("text");
-
-                    b.Property<DateTime?>("ProcurementVendorLinkedAtUtc")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<Guid?>("ProcurementVendorLinkedBy")
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("ProcurementVendorLinkReason")
-                        .HasColumnType("text");
-
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
@@ -8561,6 +8546,22 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
                     b.Property<Guid?>("LinkedCompanyId")
                         .HasColumnType("uuid");
+
+
+                    b.Property<Guid?>("ProcurementVendorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ProcurementVendorLinkEvidenceReference")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ProcurementVendorLinkedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ProcurementVendorLinkedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ProcurementVendorLinkReason")
+                        .HasColumnType("text");
 
                     b.Property<string>("Name")
                         .IsRequired()
