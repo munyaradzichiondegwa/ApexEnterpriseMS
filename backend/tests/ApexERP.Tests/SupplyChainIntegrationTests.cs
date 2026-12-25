@@ -1614,11 +1614,6 @@ public sealed class SupplyChainIntegrationTests
                 Status = PeriodStatus.Open
             });
             var supplier = await ctx.Suppliers.SingleAsync(x => x.Id == supplierId);
-            supplier.ProcurementVendorId = po.VendorId;
-            supplier.ProcurementVendorLinkedAtUtc = UtcDate(1);
-            supplier.ProcurementVendorLinkedBy = Guid.NewGuid();
-            supplier.ProcurementVendorLinkReason = "Verified against the procurement award and supplier KYC record.";
-            supplier.ProcurementVendorLinkEvidenceReference = "KYC-AP-CREDIT-001";
             supplier.WhtApplicable = true;
             supplier.WhtRate = 0.10m;
             ctx.GlAccounts.AddRange(
@@ -1768,6 +1763,16 @@ public sealed class SupplyChainIntegrationTests
             var postedReturn = await supply.PostSupplierReturnAsync(companyId, draftReturn.Id, Guid.NewGuid());
             Assert.Equal("Posted", postedReturn.Status);
             returnId = postedReturn.Id;
+
+            var missingCrosswalk = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.CreateSupplierCreditNotesFromReturnAsync(companyId, returnId, creditDate));
+            Assert.Contains("crosswalk", missingCrosswalk.Message, StringComparison.OrdinalIgnoreCase);
+            supplier.ProcurementVendorId = po.VendorId;
+            supplier.ProcurementVendorLinkedAtUtc = UtcDate(1);
+            supplier.ProcurementVendorLinkedBy = Guid.NewGuid();
+            supplier.ProcurementVendorLinkReason = "Verified against the procurement award and supplier KYC record.";
+            supplier.ProcurementVendorLinkEvidenceReference = "KYC-AP-CREDIT-001";
+            await ctx.SaveChangesAsync();
 
             // Recheck the entire source chain when drafting a credit note; a persisted
             // return line must not be able to redirect a credit to another inventory item.
