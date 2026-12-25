@@ -12,6 +12,24 @@ test("top-level navigation presents capabilities under their owning ERP modules"
     }));
   }, { companyId, userId, permissions });
 
+  const dashboard = {
+    asOf: "2026-12-24T00:00:00Z",
+    financial: {
+      cash: 250, receivables: 100, daysSalesOutstanding: 30,
+      payables: 80, daysPayablesOutstanding: 25, netWorkingCapital: 270,
+      receivablesAgeing: { current: 100, days1to30: 0, days31to60: 0, days61to90: 0, over90: 0, total: 100 },
+      payablesAgeing: { current: 80, days1to30: 0, days31to60: 0, days61to90: 0, over90: 0, total: 80 },
+    },
+    controls: {
+      openExceptions: 0, critical: 0, high: 0, overdue: 0, selfTestsFailing: 0,
+      unreconciledAreas: 0, pendingJournalApprovals: 0,
+      paymentRunsAwaitingAuthorisation: 0, supplierBankChangesPending: 0, emergencyAccessUnreviewed: 0,
+    },
+    compliance: { vatOutputThisMonth: 0, vatInputThisMonth: 0, withholdingThisMonth: 0 },
+    operations: { integrationPending: 0, integrationProcessing: 0, integrationDeadLetter: 0, backgroundJobFailures7d: 0 },
+    periodClose: null,
+  };
+
   await page.route("**/backend/api/v1/**", async route => {
     const path = new URL(route.request().url()).pathname.replace("/backend/api/v1", "");
     if (path === "/auth/refresh") return route.fulfill({ json: {
@@ -21,6 +39,11 @@ test("top-level navigation presents capabilities under their owning ERP modules"
     if (path === "/auth/companies") return route.fulfill({ json: [
       { id: companyId, name: "Navigation Test Company", isActive: true },
     ]});
+    if (path === "/reports/dashboard") return route.fulfill({ json: dashboard });
+    if (path === "/reports/balance-sheet") return route.fulfill({ json: { totalAssets: 500, totalLiabilities: 200 } });
+    if (path === "/reports/income-statement") return route.fulfill({ json: { totalIncome: 150, totalExpense: 90, netProfit: 60 } });
+    if (path === "/reports/financial-trend") return route.fulfill({ json: [] });
+    if (path === "/controls/dashboard") return route.fulfill({ json: {} });
     return route.fulfill({ json: [] });
   });
 
