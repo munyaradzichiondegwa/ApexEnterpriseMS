@@ -80,6 +80,17 @@ public sealed class SupplyChainIntegrationTests
             await Assert.ThrowsAsync<DbUpdateException>(() => duplicate.SaveChangesAsync());
         }
 
+        await using (var unlink = db.NewContext(companyA))
+        {
+            var supplier = await unlink.Suppliers.SingleAsync(x => x.Id == supplierA);
+            supplier.ProcurementVendorId = null;
+            supplier.ProcurementVendorLinkedAtUtc = null;
+            supplier.ProcurementVendorLinkedBy = null;
+            supplier.ProcurementVendorLinkReason = null;
+            supplier.ProcurementVendorLinkEvidenceReference = null;
+            await Assert.ThrowsAsync<DbUpdateException>(() => unlink.SaveChangesAsync());
+        }
+
         await using var verify = db.NewContext(companyA);
         var persisted = await verify.Suppliers.SingleAsync(x => x.Id == supplierA);
         Assert.Equal(vendorA, persisted.ProcurementVendorId);
