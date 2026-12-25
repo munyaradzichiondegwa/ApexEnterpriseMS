@@ -512,6 +512,24 @@ public sealed class ManufacturingWorkflowIntegrationTests
             Assert.True(reconciliation.Reconciled, string.Join(" | ", reconciliation.Exceptions));
             Assert.Equal(0m, reconciliation.ExpectedWip);
             Assert.Equal(0m, reconciliation.LedgerWip);
+
+            var persistedScrap = await ctx.ManufacturingScrapRecords.SingleAsync(x => x.WorkOrderId == scenario.WorkOrderId);
+            persistedScrap.ScrapCost += 1m;
+            await ctx.SaveChangesAsync();
+            var alteredScrap = await service.GetWipReconciliationAsync(scenario.CompanyId, scenario.WorkOrderId);
+            Assert.False(alteredScrap.Reconciled);
+            Assert.Contains(alteredScrap.Exceptions, x => x.Contains("exact posted WIP-credit and scrap-expense journal"));
+            persistedScrap.ScrapCost -= 1m;
+            await ctx.SaveChangesAsync();
+
+            var persistedRework = await ctx.ManufacturingReworkRecords.SingleAsync(x => x.WorkOrderId == scenario.WorkOrderId);
+            persistedRework.ReworkCost += 1m;
+            await ctx.SaveChangesAsync();
+            var alteredRework = await service.GetWipReconciliationAsync(scenario.CompanyId, scenario.WorkOrderId);
+            Assert.False(alteredRework.Reconciled);
+            Assert.Contains(alteredRework.Exceptions, x => x.Contains("exact posted WIP-debit and rework-absorption journal"));
+            persistedRework.ReworkCost -= 1m;
+            await ctx.SaveChangesAsync();
         }
 
         await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
