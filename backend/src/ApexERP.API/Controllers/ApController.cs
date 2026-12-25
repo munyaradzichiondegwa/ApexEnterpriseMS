@@ -50,10 +50,30 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpGet("suppliers")]
-        public async Task<IActionResult> GetSuppliers() => Ok(await _db.Suppliers
-            .Where(s => s.CompanyId == CompanyId)
-            .OrderBy(s => s.Name)
-            .ToListAsync());
+        public async Task<IActionResult> GetSuppliers(CancellationToken ct)
+        {
+            var suppliers = await _db.Suppliers.Where(s => s.CompanyId == CompanyId)
+                .OrderBy(s => s.Name).ToListAsync(ct);
+            var vendorIds = suppliers.Where(s => s.ProcurementVendorId.HasValue)
+                .Select(s => s.ProcurementVendorId!.Value).Distinct().ToArray();
+            var vendors = vendorIds.Length == 0
+                ? new Dictionary<Guid, (Guid Id, string Code, string Name)>()
+                : await _db.Vendors.Where(v => v.CompanyId == CompanyId && vendorIds.Contains(v.Id))
+                    .Select(v => new { v.Id, v.Code, v.Name })
+                    .ToDictionaryAsync(v => v.Id, v => (v.Id, v.Code, v.Name), ct);
+            return Ok(suppliers.Select(s => new
+            {
+                s.Id, s.CompanyId, s.Code, s.Name, s.Email, s.Phone, s.Currency, s.ApAccountId,
+                s.VatNo, s.PaymentTermsDays, s.WhtApplicable, s.WhtRate, s.IsActive,
+                s.BankName, s.BankAccountNo, s.BankBranch, s.PaymentHold, s.LinkedCompanyId,
+                s.ProcurementVendorId, s.ProcurementVendorLinkedAtUtc, s.ProcurementVendorLinkedBy,
+                s.ProcurementVendorLinkReason, s.ProcurementVendorLinkEvidenceReference,
+                s.CreatedAt, s.UpdatedAt, s.CreatedBy, s.UpdatedBy,
+                procurementVendor = s.ProcurementVendorId.HasValue && vendors.TryGetValue(s.ProcurementVendorId.Value, out var vendor)
+                    ? new { id = vendor.Id, code = vendor.Code, name = vendor.Name }
+                    : null
+            }));
+        }
 
         [HttpPost("suppliers")]
         public async Task<IActionResult> CreateSupplier(CreateSupplierRequest r)
