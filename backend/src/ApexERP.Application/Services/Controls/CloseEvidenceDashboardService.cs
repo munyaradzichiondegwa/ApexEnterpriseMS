@@ -542,6 +542,55 @@ namespace ApexERP.Application.Services
 
             return new { AsOf = asOf, Financial = financial, Controls = controls, PeriodClose = close, Compliance = compliance, Operations = operations };
         }
+
+        /// <summary>
+        /// Returns non-financial control health for dashboard users who have Controls read
+        /// permission but are not authorised to view financial statements or working-capital data.
+        /// </summary>
+        public async Task<object> GetControlHealthAsync(Guid companyId, DateTime asOf, CancellationToken ct = default)
+        {
+            asOf = asOf.Date;
+            var exceptions = await _db.ControlExceptions
+                .Where(e => e.CompanyId == companyId && e.Status != "CLOSED").ToListAsync(ct);
+            var latestTests = (await _db.ControlTestResults.Where(t => t.CompanyId == companyId)
+                .OrderByDescending(t => t.RunAt).Take(100).ToListAsync(ct))
+                .GroupBy(t => t.TestCode).Select(g => g.First()).ToList();
+            var latestReconciliations = (await _db.ReconciliationRuns.Where(r => r.CompanyId == companyId)
+                .OrderByDescending(r => r.CreatedAt).Take(60).ToListAsync(ct))
+                .GroupBy(r => r.Area).Select(g => g.First()).ToList();
+            var controls = new
+            {
+                OpenExceptions = exceptions.Count,
+                Critical = exceptions.Count(e => e.Severity == "Critical"),
+                High = exceptions.Count(e => e.Severity == "High"),
+                Overdue = exceptions.Count(e => e.DueDate != null && e.DueDate < asOf),
+                UnassignedExceptions = exceptions.Count(e => e.OwnerUserId == null),
+                SelfTests = latestTests.Select(t => new { t.TestCode, t.Title, t.Passed, t.RunAt }),
+                SelfTestsFailing = latestTests.Count(t => !t.Passed),
+                Reconciliations = latestReconciliations.Select(r => new { r.Area, r.Status, r.Difference, r.AsOfDate }),
+                UnreconciledAreas = latestReconciliations.Count(r => r.Status == "Unreconciled"),
+                PendingJournalApprovals = await _db.JournalEntries.CountAsync(j =>
+                    j.CompanyId == companyId && j.Status == JournalStatus.Submitted, ct),
+                PaymentRunsAwaitingAuthorisation = await _db.ApPaymentRuns.CountAsync(r =>
+                    r.CompanyId == companyId && r.Status == "Draft", ct),
+                SupplierBankChangesPending = await _db.SupplierBankChanges.CountAsync(c =>
+                    c.CompanyId == companyId && c.Status == "Pending", ct),
+                EmergencyAccessUnreviewed = await _db.ApprovalDelegations.CountAsync(d =>
+                    d.CompanyId == companyId && d.IsEmergency && d.ReviewedAt == null, ct)
+            };
+            var period = await _db.AccountingPeriods.Where(p => p.CompanyId == companyId &&
+                p.Status == PeriodStatus.Open).OrderBy(p => p.StartDate).FirstOrDefaultAsync(ct);
+            object? close = null;
+            if (period != null)
+            {
+                var tasks = await _db.PeriodCloseTasks.Where(t =>
+                    t.CompanyId == companyId && t.PeriodId == period.Id).ToListAsync(ct);
+                close = new { Period = $"{period.Year}-{period.PeriodNo:D2}", period.EndDate,
+                    Tasks = tasks.Count, Done = tasks.Count(t => t.Status is "Done" or "Waived"),
+                    Blocked = tasks.Count(t => t.Status == "Blocked") };
+            }
+            return new { AsOf = asOf, Controls = controls, PeriodClose = close };
+        }
     }
 
     /// <summary>Statutory payroll rates are configuration with effective dates and a recorded source (spec 25.2).</summary>
