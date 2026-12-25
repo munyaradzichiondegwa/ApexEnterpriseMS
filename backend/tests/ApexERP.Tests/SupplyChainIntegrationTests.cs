@@ -1704,6 +1704,25 @@ public sealed class SupplyChainIntegrationTests
             Assert.Equal(10m, note.SupplierCreditAmount);
             Assert.Equal(1m, Assert.Single(note.Lines).VatAmount);
 
+            // Simulate a return cancellation committed by another request after this
+            // DbContext tracked the Posted return. Posting must refresh the source header
+            // after acquiring the PO lock rather than trusting that stale tracked status.
+            await using (var competingContext = db.NewContext(companyId, tenantId: seeded.TenantId))
+            {
+                var competingReturn = await competingContext.SupplierReturns.SingleAsync(x => x.Id == returnId);
+                competingReturn.Status = "Cancelled";
+                await competingContext.SaveChangesAsync();
+            }
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.PostSupplierCreditNoteAsync(companyId, creditNoteId, Guid.NewGuid()));
+            await using (var restoreContext = db.NewContext(companyId, tenantId: seeded.TenantId))
+            {
+                var restoredReturn = await restoreContext.SupplierReturns.SingleAsync(x => x.Id == returnId);
+                restoredReturn.Status = "Posted";
+                await restoreContext.SaveChangesAsync();
+            }
+            await ctx.Entry(postedReturn).ReloadAsync();
+
             // Revalidate again at posting, after the draft has been prepared. A changed
             // return-to-GRN item link must block the financial journal.
             returnedLine.InventoryItemId = Guid.NewGuid();
