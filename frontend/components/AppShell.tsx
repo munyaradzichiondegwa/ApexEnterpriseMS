@@ -14,13 +14,9 @@ import BrandMark from "@/components/BrandMark";
 const NAV = [
   { href: "/dashboard", label: "Dashboard" },
   { href: "/gl", label: "General Ledger" },
-  { href: "/automation", label: "Accounting Automation" },
   { href: "/ar", label: "Accounts Receivable" },
-  { href: "/receivables-controls", label: "Receivables Controls" },
   { href: "/ap", label: "Accounts Payable" },
-  { href: "/payables-controls", label: "Payables Controls" },
   { href: "/cash-bank", label: "Cash & Bank" },
-  { href: "/reconciliation", label: "Sub-ledger Reconciliation" },
   { href: "/inventory", label: "Inventory" },
   { href: "/fixed-assets", label: "Fixed Assets" },
   { href: "/payroll", label: "Payroll & HR" },
