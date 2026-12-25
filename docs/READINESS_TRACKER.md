@@ -2202,3 +2202,10 @@ Implementation added to PR #146; **not release-accepted and not yet verified on 
 Acceptance tests added for wrong delivery-issue linkage, cumulative return quantity, invalid lifecycle transition, wrong invoice-line linkage and excess credit quantity. The migration operation inventory now matches the current migration assembly.
 
 **Outstanding release evidence and limitations:** exact-head backend build and PostgreSQL tests; EF model-drift check; clean migration install and rollback/reapply; frontend build and browser/tenant/permission acceptance; verification of the inventory and AR journal postings on a clean database. A fresh CI run for the current PR head has not been observed. Settled invoices with no receivable balance still require a customer-refund/credit-balance workflow, which is not implemented here. Legacy invoice lines without exact sales-order-line attribution and original issue movements without valid posted journals fail closed and require reconciliation.
+
+
+## Dashboard legal-entity isolation — 2026-12-25
+
+- Dashboard data panels now remount on active company or user change, including the financial trend panel. In-flight responses from the previous company are ignored after unmount.
+- Added browser regression for switching between two legal entities and replacing financial and inventory values.
+- Exact-head browser/CI verification remains pending; this is not a release acceptance claim.
