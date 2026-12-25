@@ -2568,7 +2568,7 @@
         "AddColumn": 5,
         "CreateIndex": 1,
         "AddForeignKey": 1,
-        "Sql": 2
+        "Sql": 1
       },
       "referencedIdentifiers": [
         "Suppliers.ProcurementVendorId",
