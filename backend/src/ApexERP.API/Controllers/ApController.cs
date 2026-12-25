@@ -51,7 +51,6 @@ namespace ApexERP.API.Controllers
 
         [HttpGet("suppliers")]
         public async Task<IActionResult> GetSuppliers() => Ok(await _db.Suppliers
-            .Include(s => s.ProcurementVendor)
             .Where(s => s.CompanyId == CompanyId)
             .OrderBy(s => s.Name)
             .ToListAsync());
