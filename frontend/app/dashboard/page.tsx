@@ -4,12 +4,20 @@ import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { Stat, Section, DataTable, Badge } from "@/components/ui";
 import { fmtMoney, fmtDate } from "@/lib/format";
 import FinancialTrendPanel from "@/components/FinancialTrendPanel";
 import DashboardCharts from "@/components/DashboardCharts";
 
 export default function DashboardPage() {
+  const { user } = useAuth();
+  // Remount all data panels when the active legal entity changes. Old requests
+  // must not populate the new company’s dashboard.
+  return <AppShell>{user && <DashboardContent key={`${user.companyId}:${user.userId}`} />}</AppShell>;
+}
+
+function DashboardContent() {
   const [balanceSheet, setBalanceSheet] = useState<any>(null);
   const [incomeStatement, setIncomeStatement] = useState<any>(null);
   const [lowStock, setLowStock] = useState<any[]>([]);
@@ -25,12 +33,14 @@ export default function DashboardPage() {
     const from = new Date(now.getFullYear(), 0, 1).toISOString();
     const to = now.toISOString();
 
+    let active = true;
     Promise.allSettled([
       api.get("/reports/balance-sheet"),
       api.get(`/reports/income-statement?from=${from}&to=${to}`),
       api.get("/inventory/items/low-stock"),
       api.get("/reports/dashboard"),
     ]).then(([bs, is, ls, ex]) => {
+      if (!active) return;
       if (ex.status === "fulfilled") setExec(ex.value.data);
       else setExecError("The control and cash dashboard is not available to your role or could not be loaded.");
       setBalanceSheetAvailable(bs.status === "fulfilled");
@@ -43,12 +53,13 @@ export default function DashboardPage() {
         setLoadError("Could not reach the ApexERP API. Make sure the backend is running.");
       }
     });
+    return () => { active = false; };
   }, []);
 
   const fmt = (n: number | undefined) => (n ?? 0).toLocaleString(undefined, { style: "currency", currency: "USD" });
 
   return (
-    <AppShell>
+    <>
       <h1 className="text-2xl font-bold mb-1">Dashboard</h1>
       <p className="text-slate-500 mb-6">Real-time snapshot across all posted modules.</p>
 
@@ -98,7 +109,7 @@ export default function DashboardPage() {
       </div>
 
       <ExecutiveDashboard exec={exec} error={execError} />
-    </AppShell>
+    </>
   );
 }
 
