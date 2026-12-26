@@ -90,7 +90,7 @@ namespace ApexERP.Tests
                 var scan = await serviceA.RecordScanAsync(companyA, batchAId, "  UNREGISTERED-TAG-01  ", "Observed at reception");
                 Assert.Equal("UNREGISTERED-TAG-01", scan.ScannedTagValue);
                 Assert.Null(scan.FixedAssetId);
-                Assert.Equal(AssetVerificationResult.Found, scan.Result);
+                Assert.Equal(AssetVerificationResult.Unregistered, scan.Result);
 
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
                     serviceA.RecordScanAsync(companyA, batchAId, "UNREGISTERED-TAG-01", null));
@@ -113,7 +113,8 @@ namespace ApexERP.Tests
             {
                 var persisted = await verify.AssetVerificationBatches
                     .Include(x => x.Scans).SingleAsync(x => x.Id == batchAId);
-                Assert.True(persisted.IsComplete);
+                Assert.False(persisted.IsComplete); // Completion is recorded in the append-only audit log.
+                Assert.True((await new AssetVerificationService(verify).CompleteBatchAsync(companyA, batchAId)).IsComplete);
                 Assert.Single(persisted.Scans);
                 Assert.DoesNotContain(await verify.AssetVerificationScans.ToListAsync(),
                     x => x.AssetVerificationBatchId == batchBId);
