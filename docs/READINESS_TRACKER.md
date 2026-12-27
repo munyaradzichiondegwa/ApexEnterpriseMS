@@ -1,3 +1,11 @@
+## 27 December 2026 — Fixed-asset physical verification
+
+- PR #160 merged at `06aead15aff3c106df823e3944a764131f19c2bc`. Physical verification now exposes company-scoped batch creation, scanning and completion through the API and Fixed Assets workspace. Unknown tags are classified as unregistered; duplicate scans are rejected and completion is derived from immutable audit evidence.
+- Exact-head CI [run 7515](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/52027389852) passed backend/PostgreSQL, frontend and migration/hardening jobs at `0c726bd8ad401c40985fa127179aef2c9b696f44`; Vercel reported success. The previous public-sector regression assertion was corrected before this run.
+- This closes the physical-verification workflow for the tested scope, not full fixed-asset subledger reconciliation, component accounting, impairment integration or production acceptance. Mainline post-merge CI remains to be verified.
+
+---
+
 # 25 December 2026 — Post-merge status reconciliation
 
 This entry supersedes earlier status statements below wherever they conflict with the current GitHub PR state. Historical sections are retained as an audit trail and should not be read as current status without checking the referenced PR and commit.
