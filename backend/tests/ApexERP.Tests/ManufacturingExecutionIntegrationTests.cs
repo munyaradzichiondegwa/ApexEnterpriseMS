@@ -319,6 +319,12 @@ public sealed class ManufacturingExecutionIntegrationTests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordInspectionAsync(companyId, workOrderId, null,
                     "Final", 1m, 0.8m, 0.2m, 0m, date, operationCompleter, "QC-FINAL-SELF"));
+            // Final disposition is terminal: unresolved rework must not freeze the batch.
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordInspectionAsync(companyId, workOrderId, null,
+                    "Final", 1m, 0.8m, 0m, 0.2m, date, finalInspector, "QC-FINAL-PENDING"));
+            Assert.False(await ctx.ManufacturingInspections.AnyAsync(x =>
+                x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.InspectionType == "Final"));
             await service.RecordInspectionAsync(companyId, workOrderId, null,
                 "Final", 1m, 0.8m, 0.2m, 0m, date, finalInspector, "QC-FINAL-001");
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
