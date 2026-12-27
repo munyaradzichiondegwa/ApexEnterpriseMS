@@ -321,7 +321,7 @@ namespace ApexERP.Application.Services
             string? evidenceReference, CancellationToken ct = default)
         {
             var type = (inspectionType ?? string.Empty).Trim();
-            if (type is not ("InProcess" or "Final") || inspectedQuantity <= 0m ||
+            if (type is not ("InProcess" or "Reinspection" or "Final") || inspectedQuantity <= 0m ||
                 acceptedQuantity < 0m || rejectedQuantity < 0m || reworkQuantity < 0m ||
                 Math.Abs(acceptedQuantity + rejectedQuantity + reworkQuantity - inspectedQuantity) > 0.000001m ||
                 inspectionDate == default || inspectorId == Guid.Empty ||
@@ -337,7 +337,7 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Inspections require an in-progress routed work order.");
                 if (inspectedQuantity > wo.QtyToProduce || (wo.ActualStart.HasValue && inspectionDate.Date < wo.ActualStart.Value.Date))
                     throw new InvalidOperationException("Inspection quantity or date falls outside the released work order.");
-                if (type == "InProcess" && !operationId.HasValue)
+                if (type is ("InProcess" or "Reinspection") && !operationId.HasValue)
                     throw new InvalidOperationException("An in-process inspection must identify the completed routing operation being inspected.");
                 // The current execution model records one controlled inspection disposition per
                 // operation and one final batch inspection. Repeated records would otherwise
@@ -346,6 +346,28 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
                     x.OperationId == operationId && x.InspectionType == "InProcess", token))
                     throw new InvalidOperationException("This routing operation already has an in-process inspection. Resolve its recorded rework disposition before proceeding; duplicate inspection rounds are not supported.");
+                if (type == "Reinspection")
+                {
+                    if (reworkQuantity != 0m || await _db.ManufacturingInspections.AnyAsync(x =>
+                        x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
+                        (x.InspectionType == "Final" || (x.InspectionType == "Reinspection" && x.OperationId == operationId)), token))
+                        throw new InvalidOperationException("Reinspection must be terminal and unique for the operation, before final inspection.");
+                    var original = await _db.ManufacturingInspections.FirstOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
+                        x.OperationId == operationId && x.InspectionType == "InProcess", token)
+                        ?? throw new InvalidOperationException("Reinspection requires an original in-process inspection.");
+                    var records = await _db.ManufacturingReworkRecords.Where(x =>
+                        x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
+                        x.OperationId == operationId && x.Status != "Rejected").ToListAsync(token);
+                    if (original.ReworkQuantity <= 0m || records.Count == 0 ||
+                        records.Any(x => x.Status != "Posted" || !x.PostedAt.HasValue ||
+                            x.PreparedBy == inspectorId || x.ApprovedBy == inspectorId || x.PostedBy == inspectorId) ||
+                        Math.Abs(records.Sum(x => x.Quantity) - original.ReworkQuantity) > 0.000001m ||
+                        Math.Abs(inspectedQuantity - original.ReworkQuantity) > 0.000001m ||
+                        inspectionDate < original.InspectionDate ||
+                        records.Any(x => x.PostedAt!.Value.Date > inspectionDate.Date))
+                        throw new InvalidOperationException("Reinspection requires the full posted rework quantity, a valid date and an independent inspector.");
+                }
                 if (type == "Final" && await _db.ManufacturingInspections.AnyAsync(x =>
                     x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
                     x.InspectionType == "Final", token))
@@ -355,7 +377,7 @@ namespace ApexERP.Application.Services
                     var operation = await _db.WorkOrderRoutingOperations.FirstOrDefaultAsync(x =>
                         x.Id == operationId.Value && x.CompanyId == companyId && x.WorkOrderId == workOrderId, token)
                         ?? throw new InvalidOperationException("Inspection operation does not belong to this work order.");
-                    if (type == "InProcess")
+                    if (type is "InProcess" or "Reinspection")
                     {
                         if (operation.Status != "Completed" || !operation.ActualEnd.HasValue ||
                             inspectionDate < operation.ActualEnd.Value)
@@ -402,7 +424,15 @@ namespace ApexERP.Application.Services
                         inProcess.Any(x => Math.Abs(rework.Where(r => r.OperationId == x.OperationId)
                             .Sum(r => r.Quantity) - x.ReworkQuantity) > 0.000001m))
                         throw new InvalidOperationException("All in-process rework must be reconciled and posted before final inspection.");
-                    if (inProcess.Any(x => x.RejectedQuantity > rejectedQuantity + 0.000001m))
+                    var reinspections = await _db.ManufacturingInspections.Where(x =>
+                        x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
+                        x.InspectionType == "Reinspection").ToListAsync(token);
+                    if (inProcess.Any(x => x.ReworkQuantity > 0m && !reinspections.Any(r =>
+                        r.OperationId == x.OperationId && r.InspectionDate <= inspectionDate &&
+                        Math.Abs(r.InspectedQuantity - x.ReworkQuantity) <= 0.000001m)))
+                        throw new InvalidOperationException("Every in-process rework disposition requires an independent reinspection before final inspection.");
+                    if (inProcess.Any(x => x.RejectedQuantity + reinspections.Where(r => r.OperationId == x.OperationId)
+                        .Sum(r => r.RejectedQuantity) > rejectedQuantity + 0.000001m))
                         throw new InvalidOperationException("Final inspection cannot accept units already rejected by an in-process inspection.");
 
                 }
