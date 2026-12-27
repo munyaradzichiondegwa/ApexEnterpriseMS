@@ -83,12 +83,12 @@ public sealed class AssetVerificationIntegrationTests
 
             var unknown = await service.RecordScanAsync(companyId, batch.Id, "TAG-UNREGISTERED", null);
             Assert.Null(unknown.FixedAssetId);
-            Assert.Equal(AssetVerificationResult.Found, unknown.Result);
+            Assert.Equal(AssetVerificationResult.Unregistered, unknown.Result);
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                service.RecordScanAsync(companyId, batch.Id, "TAG-FOUND", null));
+                service.RecordScanAsync(companyId, batch.Id, "tag-found", null));
 
-            var completed = await service.CompleteBatchAsync(companyId, batch.Id);
+            var completed = await service.CompleteBatchAsync(companyId, batch.Id, completedBy: actorId);
             Assert.True(completed.IsComplete);
             Assert.Equal(3, completed.Scans.Count);
             Assert.Contains(completed.Scans, x => x.FixedAssetId == missingAssetId &&
@@ -96,16 +96,28 @@ public sealed class AssetVerificationIntegrationTests
             Assert.DoesNotContain(completed.Scans, x => x.FixedAssetId == untaggedAssetId);
             Assert.DoesNotContain(completed.Scans, x => x.FixedAssetId == disposedAssetId);
 
+        }
+
+        await using (var reopened = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var reopenedService = new AssetVerificationService(reopened);
+            var repeatedCompletion = await reopenedService.CompleteBatchAsync(companyId, batchId, completedBy: actorId);
+            Assert.True(repeatedCompletion.IsComplete);
+            Assert.Equal(3, repeatedCompletion.Scans.Count);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                service.RecordScanAsync(companyId, batch.Id, "TAG-ANOTHER", null));
+                reopenedService.RecordScanAsync(companyId, batchId, "TAG-ANOTHER", null));
         }
 
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
         var saved = await verify.AssetVerificationBatches.Include(x => x.Scans)
             .SingleAsync(x => x.Id == batchId);
-        Assert.True(saved.IsComplete);
         Assert.Equal(3, saved.Scans.Count);
         Assert.Single(saved.Scans.Where(x => x.Result == AssetVerificationResult.Missing));
+        Assert.Single(saved.Scans.Where(x => x.Result == AssetVerificationResult.Unregistered));
+        Assert.Equal(2, await verify.AuditLogs.CountAsync(x => x.CompanyId == companyId &&
+            x.EntityType == nameof(AssetVerificationScan) && x.Action == "AssetVerificationScan.Recorded"));
+        Assert.Equal(1, await verify.AuditLogs.CountAsync(x => x.CompanyId == companyId && x.EntityId == batchId &&
+            x.Action == "AssetVerificationBatch.Completed"));
     }
 
     [PostgresFact]
@@ -133,4 +145,55 @@ public sealed class AssetVerificationIntegrationTests
             new AssetVerificationService(ctx).RecordScanAsync(companyA, batchB, "FOREIGN-TAG", null));
         Assert.Empty(await ctx.AssetVerificationScans.ToListAsync());
     }
+    [PostgresFact]
+    public async Task Concurrent_duplicate_asset_tag_scans_are_serialized_and_audited_once()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        Guid batchId;
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Asset verification concurrency",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var setup = db.NewContext(companyId))
+        {
+            var batch = await new AssetVerificationService(setup)
+                .StartBatchAsync(companyId, "Plant C", actorId);
+            batchId = batch.Id;
+        }
+
+        async Task<bool> TryRecordAsync()
+        {
+            await using var context = db.NewContext(companyId);
+            try
+            {
+                await new AssetVerificationService(context).RecordScanAsync(
+                    companyId, batchId, "UNKNOWN-CONCURRENT", null, scannedBy: actorId);
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        var outcomes = await Task.WhenAll(TryRecordAsync(), TryRecordAsync());
+        Assert.Single(outcomes.Where(x => x));
+
+        await using var verify = db.NewContext(companyId);
+        var scan = await verify.AssetVerificationScans.SingleAsync(x => x.AssetVerificationBatchId == batchId);
+        Assert.Equal(AssetVerificationResult.Unregistered, scan.Result);
+        Assert.Equal(1, await verify.AuditLogs.CountAsync(x => x.CompanyId == companyId &&
+            x.EntityType == nameof(AssetVerificationScan) && x.EntityId == scan.Id &&
+            x.Action == "AssetVerificationScan.Recorded"));
+    }
+
 }

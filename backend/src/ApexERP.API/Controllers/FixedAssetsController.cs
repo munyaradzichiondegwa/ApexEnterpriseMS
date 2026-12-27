@@ -16,6 +16,8 @@ namespace ApexERP.API.Controllers
     public record RunDepreciationRequest(DateTime PeriodDate);
     public record RevaluationLossAccountRequest(Guid AccountId);
     public record PrepareComponentAllocationRequest(Guid ParentAssetId, DateTime AllocationDate, string Reason, List<AssetComponentAllocationRequest> Allocations);
+    public record StartAssetVerificationBatchRequest(string? Location);
+    public record RecordAssetVerificationScanRequest(string ScannedTagValue, string? ObservedConditionNotes = null);
 
     [Route("api/v1/fixed-assets")]
     public class FixedAssetsController : ApiControllerBase
@@ -23,12 +25,101 @@ namespace ApexERP.API.Controllers
         private readonly ApexErpDbContext _db;
         private readonly FixedAssetService _assets;
         private readonly AuditService _audit;
+        private readonly AssetVerificationService _verification;
 
-        public FixedAssetsController(ApexErpDbContext db, FixedAssetService assets, AuditService audit)
+        public FixedAssetsController(ApexErpDbContext db, FixedAssetService assets, AuditService audit,
+            AssetVerificationService verification)
         {
             _db = db;
             _assets = assets;
             _audit = audit;
+            _verification = verification;
+        }
+
+        [HttpGet("asset-verification/batches")]
+        [HasPermission(Permissions.FixedAssetsRead)]
+        public async Task<IActionResult> GetAssetVerificationBatches(CancellationToken ct)
+        {
+            var batches = await _db.AssetVerificationBatches.AsNoTracking()
+                .Where(x => x.CompanyId == CompanyId)
+                .OrderByDescending(x => x.VerificationDate).ThenByDescending(x => x.BatchNo)
+                .Take(100)
+                .Select(x => new
+                {
+                    x.Id, x.BatchNo, x.VerificationDate, x.Location, x.PerformedBy,
+                    IsComplete = x.IsComplete || _db.AuditLogs.Any(a =>
+                        a.CompanyId == CompanyId && a.EntityType == nameof(AssetVerificationBatch) &&
+                        a.EntityId == x.Id && a.Action == "AssetVerificationBatch.Completed"),
+                    ScanCount = _db.AssetVerificationScans.Count(s => s.AssetVerificationBatchId == x.Id)
+                }).ToListAsync(ct);
+            return Ok(batches);
+        }
+
+        [HttpGet("asset-verification/batches/{batchId:guid}")]
+        [HasPermission(Permissions.FixedAssetsRead)]
+        public async Task<IActionResult> GetAssetVerificationBatch(Guid batchId, CancellationToken ct)
+        {
+            var batch = await _db.AssetVerificationBatches.AsNoTracking()
+                .Where(x => x.CompanyId == CompanyId && x.Id == batchId)
+                .Select(x => new
+                {
+                    x.Id, x.BatchNo, x.VerificationDate, x.Location, x.PerformedBy,
+                    IsComplete = x.IsComplete || _db.AuditLogs.Any(a =>
+                        a.CompanyId == CompanyId && a.EntityType == nameof(AssetVerificationBatch) &&
+                        a.EntityId == x.Id && a.Action == "AssetVerificationBatch.Completed"),
+                    Scans = _db.AssetVerificationScans.Where(s => s.AssetVerificationBatchId == x.Id)
+                        .OrderBy(s => s.ScannedAt).ThenBy(s => s.Id)
+                        .Select(s => new
+                        {
+                            s.Id, s.FixedAssetId, s.ScannedTagValue, s.Result,
+                            s.ConditionNotes, s.ScannedAt
+                        }).ToList()
+                }).FirstOrDefaultAsync(ct);
+            return batch == null ? NotFound() : Ok(batch);
+        }
+
+        [HttpPost("asset-verification/batches")]
+        [HasPermission(Permissions.FixedAssetsWrite)]
+        public async Task<IActionResult> StartAssetVerificationBatch(
+            StartAssetVerificationBatchRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var batch = await _verification.StartBatchAsync(CompanyId, request.Location, UserId, ct);
+                return CreatedAtAction(nameof(GetAssetVerificationBatch),
+                    new { batchId = batch.Id }, batch);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("asset-verification/batches/{batchId:guid}/scans")]
+        [HasPermission(Permissions.FixedAssetsWrite)]
+        public async Task<IActionResult> RecordAssetVerificationScan(Guid batchId,
+            RecordAssetVerificationScanRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var scan = await _verification.RecordScanAsync(CompanyId, batchId,
+                    request.ScannedTagValue, request.ObservedConditionNotes, ct, UserId);
+                return Ok(scan);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("asset-verification/batches/{batchId:guid}/complete")]
+        [HasPermission(Permissions.FixedAssetsWrite)]
+        public async Task<IActionResult> CompleteAssetVerificationBatch(Guid batchId, CancellationToken ct)
+        {
+            try
+            {
+                var batch = await _verification.CompleteBatchAsync(CompanyId, batchId, ct, UserId);
+                return Ok(new
+                {
+                    batch.Id, batch.BatchNo, batch.VerificationDate, batch.Location,
+                    batch.PerformedBy, IsComplete = true, Scans = batch.Scans
+                });
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpGet("reconciliation/lifecycle")]

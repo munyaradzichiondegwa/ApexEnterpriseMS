@@ -335,7 +335,7 @@ namespace ApexERP.Domain.Entities
 
     /// <summary>A physical asset-verification exercise (audit). Barcode/RFID hardware scanning
     /// itself is outside what this environment can integrate; the verification workflow, matching
-    /// logic (missing/found/condition-changed), and audit trail are real and fully wired -- the
+    /// logic (found/missing/unregistered/condition-changed), and audit trail are real and fully wired -- the
     /// "scan" input here is the tag value the operator's scanner or phone would produce.</summary>
     public class AssetVerificationBatch : TenantEntity
     {
@@ -348,7 +348,8 @@ namespace ApexERP.Domain.Entities
         public ICollection<AssetVerificationScan> Scans { get; set; } = new List<AssetVerificationScan>();
     }
 
-    public enum AssetVerificationResult { Found, Missing, ConditionChanged }
+    // Persisted enum values are integers; preserve Found=0, Missing=1, ConditionChanged=2.
+    public enum AssetVerificationResult { Found, Missing, ConditionChanged, Unregistered }
 
     public class AssetVerificationScan : BaseEntity
     {
