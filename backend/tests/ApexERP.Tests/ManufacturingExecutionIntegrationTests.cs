@@ -325,6 +325,23 @@ public sealed class ManufacturingExecutionIntegrationTests
                     "Final", 1m, 0.8m, 0m, 0.2m, date, finalInspector, "QC-FINAL-PENDING"));
             Assert.False(await ctx.ManufacturingInspections.AnyAsync(x =>
                 x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.InspectionType == "Final"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordInspectionAsync(companyId, workOrderId, null,
+                    "Final", 1m, 0.8m, 0.2m, 0m, date, finalInspector, "QC-FINAL-NO-REINSPECTION"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
+                    "Reinspection", 1m, 0.8m, 0.2m, 0m, date, reworkPoster, "QC-REINSPECTION-SELF"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
+                    "Reinspection", 0.5m, 0.5m, 0m, 0m, date, finalInspector, "QC-REINSPECTION-PARTIAL"));
+            await service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
+                "Reinspection", 1m, 0.8m, 0.2m, 0m, date, finalInspector, "QC-REINSPECTION-001");
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
+                    "Reinspection", 1m, 0.8m, 0.2m, 0m, date, finalInspector, "QC-REINSPECTION-DUPLICATE"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordInspectionAsync(companyId, workOrderId, null,
+                    "Final", 1m, 1m, 0m, 0m, date, finalInspector, "QC-FINAL-IGNORE-REJECTS"));
             await service.RecordInspectionAsync(companyId, workOrderId, null,
                 "Final", 1m, 0.8m, 0.2m, 0m, date, finalInspector, "QC-FINAL-001");
             await Assert.ThrowsAsync<InvalidOperationException>(() =>

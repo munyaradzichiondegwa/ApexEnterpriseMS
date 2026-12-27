@@ -134,7 +134,7 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
     if (!selectedOrderId) return;
     await run(async () => {
       await api.post("/manufacturing/work-orders/" + selectedOrderId + "/inspections", {
-        ...inspectionForm, operationId: inspectionForm.inspectionType === "InProcess" ? inspectionForm.operationId || null : null,
+        ...inspectionForm, operationId: inspectionForm.inspectionType !== "Final" ? inspectionForm.operationId || null : null,
         inspectedQuantity: Number(inspectionForm.inspectedQuantity),
         acceptedQuantity: Number(inspectionForm.acceptedQuantity),
         rejectedQuantity: Number(inspectionForm.rejectedQuantity),
@@ -234,8 +234,8 @@ export default function ManufacturingExecutionWorkspace({ orders, onChanged }: {
       <form onSubmit={recordInspection} className="card space-y-3 h-fit">
         <h3 className="font-semibold">Quality inspection</h3>
         <p className="text-xs text-slate-500">Accepted, rejected and rework quantities must add up to the inspected quantity. Final inspection reconciles the full released quantity before completion.</p>
-        <div><label className="label">Inspection stage</label><select className="input" value={inspectionForm.inspectionType} onChange={e => setInspectionForm(v => ({ ...v, inspectionType: e.target.value, operationId: "" }))}><option value="InProcess">In-process</option><option value="Final">Final</option></select></div>
-        {inspectionForm.inspectionType === "InProcess" && <div><label className="label">Completed operation</label><select className="input" required value={inspectionForm.operationId} onChange={e => setInspectionForm(v => ({ ...v, operationId: e.target.value }))}><option value="">Select operation</option>{operations.filter(x => x.status === "Completed").map(x => <option key={x.id} value={x.id}>{x.sequence}. {x.operationName}</option>)}</select></div>}
+        <div><label className="label">Inspection stage</label><select className="input" value={inspectionForm.inspectionType} onChange={e => setInspectionForm(v => ({ ...v, inspectionType: e.target.value, operationId: "" }))}><option value="InProcess">In-process</option><option value="Reinspection">Reinspection of posted rework</option><option value="Final">Final</option></select></div>
+        {inspectionForm.inspectionType !== "Final" && <div><label className="label">Completed operation</label><select className="input" required value={inspectionForm.operationId} onChange={e => setInspectionForm(v => ({ ...v, operationId: e.target.value }))}><option value="">Select operation</option>{operations.filter(x => x.status === "Completed").map(x => <option key={x.id} value={x.id}>{x.sequence}. {x.operationName}</option>)}</select></div>}
         <div className="grid grid-cols-2 gap-2">
           <div><label className="label">Inspected qty</label><input className="input" type="number" min="0.000001" step="0.000001" required value={inspectionForm.inspectedQuantity} onChange={e => setInspectionForm(v => ({ ...v, inspectedQuantity: Number(e.target.value) }))} /></div>
           <div><label className="label">Accepted qty</label><input className="input" type="number" min="0" step="0.000001" value={inspectionForm.acceptedQuantity} onChange={e => setInspectionForm(v => ({ ...v, acceptedQuantity: Number(e.target.value) }))} /></div>

@@ -497,9 +497,12 @@ public sealed class ManufacturingWorkflowIntegrationTests
                     null, "Final", 1m, 0.5m, 0.5m, 0m,
                     new DateTime(2026, 12, 15, 14, 59, 0), Guid.NewGuid(), "inspection://final/early"));
             Assert.Contains("before the last routing operation", earlyFinalInspection.Message);
+            await service.RecordInspectionAsync(scenario.CompanyId, scenario.WorkOrderId,
+                operationId, "Reinspection", 1m, 0.5m, 0.5m, 0m,
+                new DateTime(2026, 12, 15, 15, 2, 0), Guid.NewGuid(), "inspection://rework/01");
             var finalInspection = await service.RecordInspectionAsync(scenario.CompanyId, scenario.WorkOrderId,
                 null, "Final", 1m, 0.5m, 0.5m, 0m,
-                new DateTime(2026, 12, 15, 15, 1, 0), Guid.NewGuid(), "inspection://final/01");
+                new DateTime(2026, 12, 15, 15, 3, 0), Guid.NewGuid(), "inspection://final/01");
             Assert.Equal("Rejected", finalInspection.Result);
             var scrap = await service.PrepareScrapAsync(scenario.CompanyId, scenario.WorkOrderId,
                 0.5m, "FINAL-QUALITY-REJECT", scrapPreparer);
