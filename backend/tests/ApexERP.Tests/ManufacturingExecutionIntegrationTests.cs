@@ -314,39 +314,44 @@ public sealed class ManufacturingExecutionIntegrationTests
             var rework = await service.PrepareReworkAsync(companyId, workOrderId,
                 operation.Id, 1m, 2m, "Rework one rejected assembly", reworkPreparer);
             await service.ApproveReworkAsync(companyId, rework.Id, reworkApprover);
-            await service.PostReworkAsync(companyId, rework.Id, reworkPoster, date);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PostReworkAsync(companyId, rework.Id, reworkPoster, date.AddDays(-1)));
+            await service.PostReworkAsync(companyId, rework.Id, reworkPoster, date.AddDays(1));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
+                    "Reinspection", 1m, 0.8m, 0.2m, 0m, date, finalInspector, "QC-REINSPECTION-BACKDATED"));
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordInspectionAsync(companyId, workOrderId, null,
-                    "Final", 1m, 0.8m, 0.2m, 0m, date, operationCompleter, "QC-FINAL-SELF"));
+                    "Final", 1m, 0.8m, 0.2m, 0m, date.AddDays(1), operationCompleter, "QC-FINAL-SELF"));
             // Final disposition is terminal: unresolved rework must not freeze the batch.
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordInspectionAsync(companyId, workOrderId, null,
-                    "Final", 1m, 0.8m, 0m, 0.2m, date, finalInspector, "QC-FINAL-PENDING"));
+                    "Final", 1m, 0.8m, 0m, 0.2m, date.AddDays(1), finalInspector, "QC-FINAL-PENDING"));
             Assert.False(await ctx.ManufacturingInspections.AnyAsync(x =>
                 x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.InspectionType == "Final"));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordInspectionAsync(companyId, workOrderId, null,
-                    "Final", 1m, 0.8m, 0.2m, 0m, date, finalInspector, "QC-FINAL-NO-REINSPECTION"));
+                    "Final", 1m, 0.8m, 0.2m, 0m, date.AddDays(1), finalInspector, "QC-FINAL-NO-REINSPECTION"));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
-                    "Reinspection", 1m, 0.8m, 0.2m, 0m, date, reworkPoster, "QC-REINSPECTION-SELF"));
+                    "Reinspection", 1m, 0.8m, 0.2m, 0m, date.AddDays(1), reworkPoster, "QC-REINSPECTION-SELF"));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
-                    "Reinspection", 0.5m, 0.5m, 0m, 0m, date, finalInspector, "QC-REINSPECTION-PARTIAL"));
+                    "Reinspection", 0.5m, 0.5m, 0m, 0m, date.AddDays(1), finalInspector, "QC-REINSPECTION-PARTIAL"));
             await service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
-                "Reinspection", 1m, 0.8m, 0.2m, 0m, date, finalInspector, "QC-REINSPECTION-001");
+                "Reinspection", 1m, 0.8m, 0.2m, 0m, date.AddDays(1), finalInspector, "QC-REINSPECTION-001");
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordInspectionAsync(companyId, workOrderId, operation.Id,
-                    "Reinspection", 1m, 0.8m, 0.2m, 0m, date, finalInspector, "QC-REINSPECTION-DUPLICATE"));
+                    "Reinspection", 1m, 0.8m, 0.2m, 0m, date.AddDays(1), finalInspector, "QC-REINSPECTION-DUPLICATE"));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordInspectionAsync(companyId, workOrderId, null,
-                    "Final", 1m, 1m, 0m, 0m, date, finalInspector, "QC-FINAL-IGNORE-REJECTS"));
+                    "Final", 1m, 1m, 0m, 0m, date.AddDays(1), finalInspector, "QC-FINAL-IGNORE-REJECTS"));
             await service.RecordInspectionAsync(companyId, workOrderId, null,
-                "Final", 1m, 0.8m, 0.2m, 0m, date, finalInspector, "QC-FINAL-001");
+                "Final", 1m, 0.8m, 0.2m, 0m, date.AddDays(1), finalInspector, "QC-FINAL-001");
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordInspectionAsync(companyId, workOrderId, null,
-                    "Final", 1m, 0.8m, 0.2m, 0m, date, finalInspector, "QC-FINAL-DUPLICATE"));
+                    "Final", 1m, 0.8m, 0.2m, 0m, date.AddDays(1), finalInspector, "QC-FINAL-DUPLICATE"));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.PrepareScrapAsync(companyId, workOrderId, 0.3m,
                     "NON_RECOVERABLE_REJECT", scrapPreparer));
@@ -358,18 +363,18 @@ public sealed class ManufacturingExecutionIntegrationTests
             workOrderBeforeScrapPosting.TotalReworkCost += 1m;
             await ctx.SaveChangesAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                service.PostScrapAsync(companyId, scrap.Id, scrapPoster, date));
+                service.PostScrapAsync(companyId, scrap.Id, scrapPoster, date.AddDays(1)));
             workOrderBeforeScrapPosting.TotalReworkCost -= 1m;
             await ctx.SaveChangesAsync();
-            await service.PostScrapAsync(companyId, scrap.Id, scrapPoster, date);
+            await service.PostScrapAsync(companyId, scrap.Id, scrapPoster, date.AddDays(1));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                service.PostScrapAsync(companyId, scrap.Id, Guid.NewGuid(), date));
+                service.PostScrapAsync(companyId, scrap.Id, Guid.NewGuid(), date.AddDays(1)));
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                service.CompleteAsync(companyId, workOrderId, 0.8m, 11m, 5m, date,
+                service.CompleteAsync(companyId, workOrderId, 0.8m, 11m, 5m, date.AddDays(1),
                     completedBy: Guid.NewGuid()));
             var completed = await service.CompleteAsync(companyId, workOrderId,
-                0.8m, 10m, 5m, date, completedBy: Guid.NewGuid());
+                0.8m, 10m, 5m, date.AddDays(1), completedBy: Guid.NewGuid());
             Assert.Equal(WorkOrderStatus.Completed, completed.Status);
             Assert.Equal(0.8m, completed.QtyProduced);
             Assert.Equal(0.2m, completed.TotalScrapQuantity);
