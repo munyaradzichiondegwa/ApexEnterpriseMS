@@ -364,8 +364,7 @@ namespace ApexERP.Application.Services
                             x.PreparedBy == inspectorId || x.ApprovedBy == inspectorId || x.PostedBy == inspectorId) ||
                         Math.Abs(records.Sum(x => x.Quantity) - original.ReworkQuantity) > 0.000001m ||
                         Math.Abs(inspectedQuantity - original.ReworkQuantity) > 0.000001m ||
-                        inspectionDate < original.InspectionDate ||
-                        records.Any(x => x.PostedAt!.Value.Date > inspectionDate.Date))
+                        inspectionDate < original.InspectionDate)
                         throw new InvalidOperationException("Reinspection requires the full posted rework quantity, a valid date and an independent inspector.");
                 }
                 if (type == "Final" && await _db.ManufacturingInspections.AnyAsync(x =>
