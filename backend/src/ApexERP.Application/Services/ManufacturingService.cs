@@ -368,6 +368,11 @@ namespace ApexERP.Application.Services
                     if (type == "Final" && operation.Status != "Completed")
                         throw new InvalidOperationException("Final inspection cannot reference an incomplete operation.");
                 }
+                // Final inspection is the terminal disposition. The current workflow supports
+                // rework only against an in-process inspection, not a second final round.
+                // Reject unresolved final rework before it can permanently block completion.
+                if (type == "Final" && reworkQuantity > 0m)
+                    throw new InvalidOperationException("Final inspection cannot leave rework outstanding. Resolve rework at the in-process stage before recording final disposition.");
                 if (type == "Final")
                 {
                     var operations = await _db.WorkOrderRoutingOperations.Where(x =>
