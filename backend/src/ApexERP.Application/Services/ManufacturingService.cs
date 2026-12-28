@@ -435,6 +435,8 @@ namespace ApexERP.Application.Services
                     var rework = await _db.ManufacturingReworkRecords.Where(x =>
                         x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
                         x.Status != "Rejected").ToListAsync(token);
+                    if (inProcess.Any(x => x.InspectionDate > inspectionDate))
+                        throw new InvalidOperationException("Final inspection cannot precede an in-process inspection.");
                     if (rework.Any(x => x.Status != "Posted") ||
                         inProcess.Any(x => Math.Abs(rework.Where(r => r.OperationId == x.OperationId)
                             .Sum(r => r.Quantity) - x.ReworkQuantity) > 0.000001m))
@@ -442,6 +444,8 @@ namespace ApexERP.Application.Services
                     var reinspections = await _db.ManufacturingInspections.Where(x =>
                         x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
                         x.InspectionType == "Reinspection").ToListAsync(token);
+                    if (reinspections.Any(x => x.InspectionDate > inspectionDate))
+                        throw new InvalidOperationException("Final inspection cannot precede a reinspection.");
                     if (inProcess.Any(x => x.ReworkQuantity > 0m && !reinspections.Any(r =>
                         r.OperationId == x.OperationId && r.InspectionDate <= inspectionDate &&
                         Math.Abs(r.InspectedQuantity - x.ReworkQuantity) <= 0.000001m)))
@@ -510,7 +514,7 @@ namespace ApexERP.Application.Services
                 var record = new ManufacturingScrapRecord
                 {
                     CompanyId = companyId, WorkOrderId = workOrderId, Quantity = quantity,
-                    UnitCost = unitCost, ScrapCost = Math.Round(quantity * unitCost, 6),
+                    UnitCost = unitCost, ScrapCost = Math.Round(quantity * currentCost / wo.QtyToProduce, 6, MidpointRounding.AwayFromZero),
                     ReasonCode = reasonCode.Trim(), Status = "Draft", PreparedBy = preparedBy
                 };
                 _db.ManufacturingScrapRecords.Add(record);
