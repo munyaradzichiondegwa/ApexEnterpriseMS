@@ -335,6 +335,103 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
             run.Explanation, StringComparison.OrdinalIgnoreCase);
     }
 
+    [PostgresFact]
+    public async Task Sub_award_commitments_must_use_the_grant_award_currency()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedSubAwardScenarioAsync(db, 100m);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var service = new GrantService(context, null!, new TaxComplianceService(context));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateSubAwardAsync(scenario.CompanyId, scenario.GrantId,
+                "Foreign-currency sub-award", null, 50m, "ZWG",
+                new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), "Quarterly reports"));
+
+        var accepted = await service.CreateSubAwardAsync(scenario.CompanyId, scenario.GrantId,
+            "USD sub-award", null, 80m, " usd ",
+            new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), "Quarterly reports");
+        Assert.Equal("USD", accepted.Currency);
+        Assert.Equal(80m, accepted.Amount);
+    }
+
+    [PostgresFact]
+    public async Task Concurrent_sub_award_disbursements_cannot_exceed_the_award_commitment()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedSubAwardScenarioAsync(db, 100m);
+        Guid subAwardId;
+        await using (var seedContext = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var service = new GrantService(seedContext, null!, new TaxComplianceService(seedContext));
+            var subAward = await service.CreateSubAwardAsync(scenario.CompanyId, scenario.GrantId,
+                "Concurrent sub-award", null, 100m, "USD",
+                new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), "Quarterly reports");
+            subAwardId = subAward.Id;
+        }
+
+        async Task<(bool Success, string? Error)> TryDisburseAsync()
+        {
+            await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+            var service = new GrantService(context, null!, new TaxComplianceService(context));
+            try
+            {
+                await service.RecordDisbursementAsync(scenario.CompanyId, subAwardId,
+                    60m, new DateTime(2026, 12, 20), null);
+                return (true, null);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return (false, ex.Message);
+            }
+        }
+
+        var results = await Task.WhenAll(TryDisburseAsync(), TryDisburseAsync());
+        Assert.Single(results.Where(x => x.Success));
+        Assert.Single(results.Where(x => !x.Success));
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var saved = await verify.SubAwards.SingleAsync(x => x.Id == subAwardId);
+        Assert.Equal(60m, saved.TotalDisbursed);
+        Assert.Equal(60m, await verify.SubAwardDisbursements
+            .Where(x => x.SubAwardId == subAwardId).SumAsync(x => x.Amount));
+    }
+
+    private static async Task<SubAwardScenario> SeedSubAwardScenarioAsync(TestDb db, decimal awardAmount)
+    {
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var donorId = Guid.NewGuid();
+        var grantId = Guid.NewGuid();
+        await using var seed = db.NewContext(null);
+        seed.CustomerOrganisations.Add(new CustomerOrganisation
+        {
+            Id = tenantId, Name = "Sub-award control tenant", IsActive = true
+        });
+        seed.Companies.Add(new Company
+        {
+            Id = companyId, TenantId = tenantId, Name = "Sub-award control company",
+            BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+        });
+        seed.Customers.Add(new Customer
+        {
+            Id = donorId, CompanyId = companyId, Code = "DONOR-SUB",
+            Name = "Sub-award donor", Currency = "USD", IsActive = true
+        });
+        seed.Grants.Add(new Grant
+        {
+            Id = grantId, CompanyId = companyId, GrantNo = "GRANT-SUB-001",
+            Title = "Sub-award currency and concurrency", DonorCustomerId = donorId,
+            AwardAmount = awardAmount, Currency = "USD",
+            StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31),
+            IndirectCostRatePct = 0m, RestrictionsJson = "{}", EnforceRestriction = true,
+            Status = GrantStatus.Active
+        });
+        await seed.SaveChangesAsync();
+        return new SubAwardScenario(tenantId, companyId, grantId);
+    }
+
+    private sealed record SubAwardScenario(Guid TenantId, Guid CompanyId, Guid GrantId);
+
     private static async Task<GrantReconciliationScenario> SeedGrantReconciliationAsync(
         TestDb db, bool reverseOriginal, bool addReversal = false, bool recovery = false)
     {
