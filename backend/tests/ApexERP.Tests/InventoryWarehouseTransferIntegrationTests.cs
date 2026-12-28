@@ -793,4 +793,63 @@ public sealed class InventoryWarehouseTransferIntegrationTests
         Assert.Empty(await verify.InventoryCostLayers.ToListAsync());
     }
 
+
+    [PostgresFact]
+    public async Task Opening_stock_allocation_rejects_partial_movement_of_a_serial_identified_lot()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var sourceMovementId = Guid.NewGuid();
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Serial identified lot allocation",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Warehouses.Add(new Warehouse
+            {
+                Id = warehouseId, CompanyId = companyId, Code = "SER-LOT-OPEN", Name = "Serial lot warehouse"
+            });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "OPEN-SERIAL-LOT",
+                Name = "Serial identified lot", QuantityOnHand = 2m, AverageCost = 4m,
+                ValuationMethod = ValuationMethod.AVCO, RequiresLotTracking = true
+            });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                Id = sourceMovementId, CompanyId = companyId, InventoryItemId = itemId,
+                MovementDate = new DateTime(2026, 12, 1), MovementType = MovementType.Adjustment,
+                Quantity = 2m, UnitCost = 4m, Reference = "SERIAL-LOT-UNASSIGNED"
+            });
+            seed.InventoryLotBalances.Add(new InventoryLotBalance
+            {
+                CompanyId = companyId, InventoryItemId = itemId, WarehouseId = null,
+                LotNumber = "SERIAL-LOT-01", SerialNumber = "SERIAL-IDENTITY-01",
+                QuantityOnHand = 2m, UnitCost = 4m, SourceMovementId = sourceMovementId
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var service = new InventoryService(ctx,
+                new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.AllocateOpeningStockAsync(companyId, itemId, warehouseId,
+                    1m, new DateTime(2026, 12, 1), "SERIAL-LOT-OPENING-001", Guid.NewGuid()));
+            Assert.Contains("complete identity", error.Message);
+        }
+
+        await using var verify = db.NewContext(companyId);
+        var balance = await verify.InventoryLotBalances.SingleAsync(x =>
+            x.CompanyId == companyId && x.InventoryItemId == itemId);
+        Assert.Null(balance.WarehouseId);
+        Assert.Equal(2m, balance.QuantityOnHand);
+        Assert.Single(await verify.InventoryMovements.ToListAsync());
+    }
+
 }
