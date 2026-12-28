@@ -781,7 +781,7 @@ namespace ApexERP.Application.Services
                     returnLine.InventoryItemId == receiptLine.InventoryItemId &&
                     returnLine.UnitCost == receiptLine.UnitCost &&
                     movement.CompanyId == companyId && movement.InventoryItemId == receiptLine.InventoryItemId &&
-                    movement.MovementType == MovementType.GRN && movement.Reference == receipt.GrnNo &&
+                    movement.WarehouseId == receipt.WarehouseId && movement.MovementType == MovementType.GRN && movement.Reference == receipt.GrnNo &&
                     movement.MovementDate.Date == receipt.ReceiptDate.Date &&
                     movement.Quantity == receiptLine.QuantityReceived && movement.UnitCost == receiptLine.UnitCost &&
                     movement.JournalEntryId.HasValue &&
