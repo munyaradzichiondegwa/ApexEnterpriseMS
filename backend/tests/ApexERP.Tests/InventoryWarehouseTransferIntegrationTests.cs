@@ -473,7 +473,9 @@ public sealed class InventoryWarehouseTransferIntegrationTests
         var itemId = Guid.NewGuid();
         var warehouseId = Guid.NewGuid();
         var sourceMovementId = Guid.NewGuid();
+        var lotBalanceId = Guid.NewGuid();
         var actorId = Guid.NewGuid();
+        var quarantinedAt = new DateTime(2026, 12, 1);
         await using (var seed = db.NewContext(companyId))
         {
             seed.Companies.Add(new Company
@@ -634,11 +636,17 @@ public sealed class InventoryWarehouseTransferIntegrationTests
             });
             seed.InventoryLotBalances.Add(new InventoryLotBalance
             {
-                CompanyId = companyId, InventoryItemId = itemId, WarehouseId = null,
+                Id = lotBalanceId, CompanyId = companyId, InventoryItemId = itemId, WarehouseId = null,
                 LotNumber = "LOT-OPEN-01", ExpiryDate = new DateTime(2027, 12, 31),
                 QuantityOnHand = 3m, UnitCost = 8m, SourceMovementId = sourceMovementId,
                 IsQuarantined = true, QuarantineReason = "Opening inspection pending",
-                QuarantinedAt = new DateTime(2026, 12, 1), QuarantinedBy = actorId
+                QuarantinedAt = quarantinedAt, QuarantinedBy = actorId
+            });
+            seed.InventoryLotQuarantineEvents.Add(new InventoryLotQuarantineEvent
+            {
+                CompanyId = companyId, InventoryLotBalanceId = lotBalanceId,
+                Action = "Quarantined", Reason = "Opening inspection pending",
+                ActorId = actorId, OccurredAt = quarantinedAt
             });
             await seed.SaveChangesAsync();
         }
@@ -661,6 +669,14 @@ public sealed class InventoryWarehouseTransferIntegrationTests
         Assert.Equal("LOT-OPEN-01", destination.LotNumber);
         Assert.True(destination.IsQuarantined);
         Assert.Equal("Opening inspection pending", destination.QuarantineReason);
+        var carriedEvidence = Assert.Single(await verify.InventoryLotQuarantineEvents
+            .Where(x => x.CompanyId == companyId && x.InventoryLotBalanceId == destination.Id)
+            .ToListAsync());
+        Assert.Equal("Quarantined", carriedEvidence.Action);
+        Assert.Equal("Opening inspection pending", carriedEvidence.Reason);
+        Assert.Equal(actorId, carriedEvidence.ActorId);
+        Assert.Equal(quarantinedAt, carriedEvidence.OccurredAt);
+        Assert.Contains("preserved", carriedEvidence.Notes, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(3m, await verify.InventoryMovements.Where(x =>
             x.CompanyId == companyId && x.InventoryItemId == itemId).SumAsync(x => x.Quantity));
     }
