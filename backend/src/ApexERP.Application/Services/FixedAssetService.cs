@@ -775,6 +775,7 @@ namespace ApexERP.Application.Services
                     !reversedLifecycleJournalIds.Contains(id.Value);
 
                 var journalEvidenceComplete = true;
+                var acquisitionSourceEvidenceComplete = true;
                 if (asset.AcquisitionJournalLineId.HasValue)
                 {
                     var category = await _db.AssetCategories.FirstOrDefaultAsync(x =>
@@ -796,6 +797,7 @@ namespace ApexERP.Application.Services
                         reversedAcquisitions.Contains(source.JournalId))
                     {
                         journalEvidenceComplete = false;
+                        acquisitionSourceEvidenceComplete = false;
                         exceptions.Add("Acquisition source is missing, reversed or inconsistent with the asset category and acquisition date.");
                     }
                 }
@@ -810,6 +812,7 @@ namespace ApexERP.Application.Services
                     if (!allocatedSourceExists)
                     {
                         journalEvidenceComplete = false;
+                        acquisitionSourceEvidenceComplete = false;
                         exceptions.Add("Acquisition source journal line is not linked to this asset and no posted component-allocation source exists.");
                     }
                 }
@@ -1000,9 +1003,10 @@ namespace ApexERP.Application.Services
                             x.GlAccountId == category.AccumulatedDepreciationAccountId ||
                             proceedsLines.Any(p => p.GlAccountId == x.GlAccountId) ||
                             gainLossLines.Any(g => g.GlAccountId == x.GlAccountId));
-                        disposalEvidenceComplete = category != null && assetCredits.Count == 1 &&
-                            accumulatedDebits.Count == 1 && proceedsMatch && expectedGainLossLine &&
-                            onlyExpectedAccounts && lines.Sum(x => x.BaseDebit) == lines.Sum(x => x.BaseCredit) &&
+                        disposalEvidenceComplete = acquisitionSourceEvidenceComplete && category != null &&
+                            assetCredits.Count == 1 && accumulatedDebits.Count == 1 &&
+                            proceedsMatch && expectedGainLossLine && onlyExpectedAccounts &&
+                            lines.Sum(x => x.BaseDebit) == lines.Sum(x => x.BaseCredit) &&
                             disposedGrossCost > 0m && disposedGrossCost == expectedDisposedGrossCost &&
                             disposedAccumulatedDepreciation == expectedDisposedAccumulatedDepreciation &&
                             disposedAccumulatedDepreciation <= disposedGrossCost;
