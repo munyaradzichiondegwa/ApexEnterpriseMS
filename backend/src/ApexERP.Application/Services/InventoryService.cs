@@ -1358,9 +1358,13 @@ namespace ApexERP.Application.Services
                      x.Reference == openingReference), token))
                     throw new InvalidOperationException("This opening-stock evidence reference has already been allocated for the item.");
 
-                var assignedQuantity = await _db.InventoryMovements
+                var warehouseBalances = await _db.InventoryMovements
                     .Where(x => x.CompanyId == companyId && x.InventoryItemId == itemId && x.WarehouseId != null)
-                    .SumAsync(x => (decimal?)x.Quantity, token) ?? 0m;
+                    .GroupBy(x => x.WarehouseId)
+                    .Select(x => x.Sum(m => m.Quantity)).ToListAsync(token);
+                if (warehouseBalances.Any(x => x < -0.000001m))
+                    throw new InvalidOperationException("A warehouse already has a negative movement balance; reconcile location stock before allocating opening quantity.");
+                var assignedQuantity = warehouseBalances.Sum();
                 var unallocatedQuantity = item.QuantityOnHand - assignedQuantity;
                 if (unallocatedQuantity < -0.000001m)
                     throw new InvalidOperationException("Assigned warehouse movements exceed company on-hand quantity; reconcile before allocating stock.");
