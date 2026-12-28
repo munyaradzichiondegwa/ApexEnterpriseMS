@@ -1198,8 +1198,16 @@ namespace ApexERP.Application.Services
                             x.GlAccountId == category.AccumulatedDepreciationAccountId ||
                             proceedsLines.Any(p => p.GlAccountId == x.GlAccountId) ||
                             gainLossLines.Any(g => g.GlAccountId == x.GlAccountId));
+                        var disposalLinesUseFunctionalCurrency = lines.All(x =>
+                            string.Equals(x.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) &&
+                            Math.Abs(x.ExchangeRate - 1m) <= 0.0000001m &&
+                            x.BaseDebit == x.Debit && x.BaseCredit == x.Credit &&
+                            x.Debit >= 0m && x.Credit >= 0m &&
+                            !(x.Debit > 0m && x.Credit > 0m) &&
+                            x.CostCentreId == asset.CostCentreId);
                         disposalEvidenceComplete = journalEvidenceComplete &&
                             acquisitionSourceEvidenceComplete && category != null &&
+                            disposalLinesUseFunctionalCurrency &&
                             assetCredits.Count == 1 && accumulatedDebits.Count == 1 &&
                             proceedsMatch && expectedGainLossLine && onlyExpectedAccounts &&
                             lines.Sum(x => x.BaseDebit) == lines.Sum(x => x.BaseCredit) &&
