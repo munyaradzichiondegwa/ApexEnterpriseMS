@@ -833,8 +833,10 @@ namespace ApexERP.Application.Services
             var acquisitionSources = await (from line in _db.JournalLines
                 join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
                 where acquisitionLineIds.Contains(line.Id) && journal.CompanyId == companyId
-                select new { line.Id, line.GlAccountId, line.BaseDebit, line.BaseCredit,
-                    journal.Status, journal.ReversalOfId, journal.EntryDate, journal.Source, journal.Reference, JournalId = journal.Id })
+                select new { line.Id, line.GlAccountId, line.Debit, line.Credit, line.Currency,
+                    line.ExchangeRate, line.BaseDebit, line.BaseCredit, journal.Status,
+                    journal.ReversalOfId, journal.EntryDate, journal.Source, journal.Reference,
+                    JournalId = journal.Id })
                 .ToDictionaryAsync(x => x.Id, ct);
             var acquisitionJournalIds = acquisitionSources.Values.Select(x => x.JournalId).ToArray();
             var reversedAcquisitions = await _db.JournalEntries.Where(x => x.CompanyId == companyId &&
@@ -908,14 +910,17 @@ namespace ApexERP.Application.Services
                             postOpeningRevaluationMovement - postOpeningImpairmentSurplusMovement;
                     }
                     if (!hasSource || category == null || source!.GlAccountId != category.AssetAccountId ||
+                        source.Source != JournalSource.Assets ||
+                        (source.Reference != asset.AssetNo && source.Reference != asset.AssetNo + "-OPENING") ||
                         source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
+                        source.Debit <= 0m || source.Credit != 0m ||
+                        string.IsNullOrWhiteSpace(source.Currency) || source.ExchangeRate <= 0m ||
                         source.BaseCredit != 0m ||
                         (source.BaseDebit != expectedHistoricalAcquisitionCost &&
                             (!isOpeningSource || source.BaseDebit !=
                                 expectedHistoricalAcquisitionCost + expectedOpeningRevaluationSurplus)) ||
                         (source.EntryDate.Date > asset.AcquisitionDate.Date &&
-                            !(source.Source == JournalSource.Assets &&
-                                (source.Reference == asset.AssetNo || source.Reference == asset.AssetNo + "-OPENING"))) ||
+                            source.Reference != asset.AssetNo && source.Reference != asset.AssetNo + "-OPENING") ||
                         reversedAcquisitions.Contains(source.JournalId))
                     {
                         journalEvidenceComplete = false;
