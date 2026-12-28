@@ -900,9 +900,14 @@ namespace ApexERP.Application.Services
                             payment.Amount <= 0m || disbursement.Amount <= 0m)
                             throw new InvalidOperationException("Every AP-linked sub-award disbursement must retain its same-company payment, vendor, currency, date and source-journal linkage through grant closeout.");
 
+                        var linkedPaymentDisbursements = await _db.SubAwardDisbursements
+                            .Where(x => x.ApPaymentId == payment.Id)
+                            .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
                         var supplier = await _db.Suppliers.FirstOrDefaultAsync(x =>
                             x.Id == payment.SupplierId && x.CompanyId == companyId, token);
-                        if (supplier == null || supplier.ProcurementVendorId != award.SubAwardeeVendorId)
+                        if (linkedPaymentDisbursements <= 0m ||
+                            linkedPaymentDisbursements > payment.Amount + 0.01m ||
+                            supplier == null || supplier.ProcurementVendorId != award.SubAwardeeVendorId)
                             throw new InvalidOperationException("An AP-linked sub-award disbursement no longer matches its approved supplier/vendor crosswalk.");
 
                         var paymentJournal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
