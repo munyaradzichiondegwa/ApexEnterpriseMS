@@ -412,6 +412,46 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Concurrent_sub_award_creation_cannot_commit_more_than_the_grant_award()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedSubAwardScenarioAsync(db, 100m);
+
+        async Task<(bool Success, string? Error)> TryCreateAsync(string name)
+        {
+            await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+            var service = new GrantService(context, null!, new TaxComplianceService(context));
+            try
+            {
+                await service.CreateSubAwardAsync(scenario.CompanyId, scenario.GrantId,
+                    name, null, 60m, "USD",
+                    new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), "Quarterly reports");
+                return (true, null);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return (false, ex.Message);
+            }
+        }
+
+        var results = await Task.WhenAll(
+            TryCreateAsync("Concurrent sub-award A"),
+            TryCreateAsync("Concurrent sub-award B"));
+
+        Assert.Single(results.Where(x => x.Success));
+        Assert.Single(results.Where(x => !x.Success));
+        Assert.Contains("exceed the grant award amount", results.Single(x => !x.Success).Error!,
+            StringComparison.OrdinalIgnoreCase);
+
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var savedAwards = await verify.SubAwards.Where(x =>
+            x.CompanyId == scenario.CompanyId && x.GrantId == scenario.GrantId &&
+            x.Status == SubAwardStatus.Active).ToListAsync();
+        Assert.Single(savedAwards);
+        Assert.Equal(60m, savedAwards.Sum(x => x.Amount));
+    }
+
+    [PostgresFact]
     public async Task Concurrent_grant_closeout_initiation_returns_one_persisted_checklist()
     {
         await using var db = await TestDb.CreateAsync();
