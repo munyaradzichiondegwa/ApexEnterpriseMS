@@ -919,9 +919,12 @@ namespace ApexERP.Application.Services
                         if (paymentJournal == null || paymentJournal.Lines.Count < 2 ||
                             Math.Abs(paymentJournal.Lines.Sum(x => x.Debit) - payment.Amount) > 0.01m ||
                             Math.Abs(paymentJournal.Lines.Sum(x => x.Credit) - payment.Amount) > 0.01m ||
+                            Math.Abs(paymentJournal.Lines.Sum(x => x.BaseDebit) - payment.Amount) > 0.01m ||
+                            Math.Abs(paymentJournal.Lines.Sum(x => x.BaseCredit) - payment.Amount) > 0.01m ||
                             paymentJournal.Lines.Any(x =>
                                 !string.Equals(x.Currency, payment.Currency, StringComparison.OrdinalIgnoreCase) ||
-                                Math.Abs(x.ExchangeRate - 1m) > 0.0000001m))
+                                Math.Abs(x.ExchangeRate - 1m) > 0.0000001m ||
+                                x.BaseDebit != x.Debit || x.BaseCredit != x.Credit))
                             throw new InvalidOperationException("An AP-linked sub-award disbursement no longer has an exact posted, unreversed AP payment journal matching its payment amount and currency.");
                     }
                 }
