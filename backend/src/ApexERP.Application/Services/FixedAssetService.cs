@@ -922,7 +922,10 @@ namespace ApexERP.Application.Services
                     { journalEvidenceComplete = false; exceptions.Add("Posted component allocation is missing a posted, unreversed journal."); }
                 if (assetImpairments.Any(x => x.Status is "Draft" or "Approved") ||
                     assetAllocations.Any(x => x.Status is "Draft" or "Approved"))
+                {
+                    journalEvidenceComplete = false;
                     exceptions.Add("Asset has an unposted valuation, impairment or component-allocation workflow.");
+                }
 
                 foreach (var allocation in assetAllocations)
                 {
@@ -1044,7 +1047,8 @@ namespace ApexERP.Application.Services
                             x.GlAccountId == category.AccumulatedDepreciationAccountId ||
                             proceedsLines.Any(p => p.GlAccountId == x.GlAccountId) ||
                             gainLossLines.Any(g => g.GlAccountId == x.GlAccountId));
-                        disposalEvidenceComplete = acquisitionSourceEvidenceComplete && category != null &&
+                        disposalEvidenceComplete = journalEvidenceComplete &&
+                            acquisitionSourceEvidenceComplete && category != null &&
                             assetCredits.Count == 1 && accumulatedDebits.Count == 1 &&
                             proceedsMatch && expectedGainLossLine && onlyExpectedAccounts &&
                             lines.Sum(x => x.BaseDebit) == lines.Sum(x => x.BaseCredit) &&
