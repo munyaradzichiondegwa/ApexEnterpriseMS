@@ -145,7 +145,16 @@ public sealed class ArInvoiceValidationIntegrationTests
                 Id = invoiceId, CompanyId = f.CompanyId, CustomerId = f.CustomerId,
                 InvoiceNo = "AR-RECEIPT-001", InvoiceDate = new DateTime(2026, 12, 1),
                 DueDate = new DateTime(2026, 12, 31), Currency = "USD", ExchangeRate = 1m,
-                Subtotal = 25m, Total = 25m, Outstanding = 25m, Status = InvoiceStatus.Posted
+                Subtotal = 25m, Total = 25m, Outstanding = 25m, Status = InvoiceStatus.Posted,
+                Lines = new List<ArInvoiceLine>
+                {
+                    new()
+                    {
+                        Description = "Consulting services", Quantity = 1m, UnitPrice = 25m,
+                        LineSubtotal = 25m, LineVat = 0m, LineTotal = 25m,
+                        GlAccountId = f.IncomeAccountId
+                    }
+                }
             });
             await seed.SaveChangesAsync();
         }
