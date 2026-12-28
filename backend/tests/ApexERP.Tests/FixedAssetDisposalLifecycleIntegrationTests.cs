@@ -68,6 +68,24 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
             service.DisposeAsync(company, asset.Id, date.AddDays(3), 80m, bank, expense));
         var after = await service.GetLifecycleReconciliationAsync(company);
         Assert.True(after.Reconciled, string.Join("; ", after.Rows.SelectMany(x => x.Exceptions)));
+
+        // Persisted disposal metadata must remain aligned with both acquisition chronology
+        // and the exact posted disposal journal date.
+        disposed.DisposalDate = date.AddDays(-1);
+        await ctx.SaveChangesAsync();
+        var backdatedDisposal = await service.GetLifecycleReconciliationAsync(company);
+        var backdatedRow = backdatedDisposal.Rows.Single(x => x.AssetId == asset.Id);
+        Assert.False(backdatedRow.ChronologyValid);
+        Assert.False(backdatedRow.DisposalEvidenceComplete);
+
+        disposed.DisposalDate = date.AddDays(2);
+        await ctx.SaveChangesAsync();
+        // The database's append-only journal guard rejects direct edits to posted entries.
+        await Assert.ThrowsAsync<Npgsql.PostgresException>(() => ctx.JournalEntries
+            .Where(x => x.Id == disposal.Id)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.EntryDate, date.AddDays(3))));
+        var protectedJournal = await service.GetLifecycleReconciliationAsync(company);
+        Assert.True(protectedJournal.Reconciled, string.Join("; ", protectedJournal.Rows.SelectMany(x => x.Exceptions)));
     }
 
 }
