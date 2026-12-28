@@ -1330,7 +1330,7 @@ namespace ApexERP.Application.Services
             if (companyId == Guid.Empty || itemId == Guid.Empty || warehouseId == Guid.Empty ||
                 allocatedBy == Guid.Empty || quantity <= 0m || openingDate == default ||
                 string.IsNullOrWhiteSpace(evidenceReference) || evidenceReference.Trim().Length > 100 ||
-                (fifoUnitCost.HasValue && fifoUnitCost.Value <= 0m))
+                (fifoUnitCost.HasValue && fifoUnitCost.Value < 0m))
                 throw new InvalidOperationException("Opening-stock allocation requires an item, warehouse, actor, positive quantity, valid date and source evidence reference.");
 
             return _db.InTransactionAsync(async token =>
