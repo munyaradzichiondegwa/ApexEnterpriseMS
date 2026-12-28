@@ -412,6 +412,26 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Concurrent_grant_closeout_initiation_returns_one_persisted_checklist()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedSubAwardScenarioAsync(db, 100m);
+
+        async Task<Guid> InitiateAsync()
+        {
+            await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+            var service = new GrantService(context, null!, new TaxComplianceService(context));
+            return (await service.InitiateCloseoutAsync(scenario.CompanyId, scenario.GrantId)).Id;
+        }
+
+        var checklistIds = await Task.WhenAll(InitiateAsync(), InitiateAsync());
+        Assert.Equal(checklistIds[0], checklistIds[1]);
+
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        Assert.Equal(1, await verify.GrantCloseoutChecklists.CountAsync(x =>
+            x.CompanyId == scenario.CompanyId && x.GrantId == scenario.GrantId));
+    }
+
     public async Task Grant_closeout_requires_closed_sub_awards_and_reconciled_disbursement_totals()
     {
         await using var db = await TestDb.CreateAsync();
