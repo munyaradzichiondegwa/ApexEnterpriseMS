@@ -256,8 +256,12 @@ namespace ApexERP.Application.Services
             Guid arControlAccountId, Dictionary<Guid, decimal> allocations, CancellationToken ct,
             IReadOnlyCollection<SettlementComponentInput>? componentAllocations = null)
         {
-            if (amount <= 0m || string.IsNullOrWhiteSpace(currency) || allocations.Count == 0 || allocations.Any(x => x.Value <= 0m))
-                throw new InvalidOperationException("An AR receipt requires a positive amount, currency and positive allocation for at least one invoice.");
+            var normalisedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
+            if (amount <= 0m || receiptDate == default || normalisedCurrency.Length != 3 ||
+                normalisedCurrency.Any(ch => ch < 'A' || ch > 'Z') ||
+                allocations == null || allocations.Count == 0 || allocations.Any(x => x.Key == Guid.Empty || x.Value <= 0m))
+                throw new InvalidOperationException("An AR receipt requires a valid date, positive amount, ISO currency and positive allocation for at least one invoice.");
+            currency = normalisedCurrency;
             if (allocations.Values.Sum() != amount)
                 throw new InvalidOperationException("AR receipt amount must equal the total invoice allocations; unapplied customer cash is not supported.");
 
@@ -265,6 +269,19 @@ namespace ApexERP.Application.Services
                 ?? throw new InvalidOperationException("Customer not found.");
             if (!customer.IsActive)
                 throw new InvalidOperationException($"Customer {customer.Name} is inactive.");
+
+            var bankAccounts = await _db.BankAccounts
+                .Where(x => x.CompanyId == companyId && x.GlAccountId == bankGlAccountId)
+                .OrderBy(x => x.Id).Take(2).ToListAsync(ct);
+            if (bankAccounts.Count > 1)
+                throw new InvalidOperationException("The selected bank GL account maps to more than one bank account; AR receipt origin is ambiguous.");
+            Guid? bankAccountId = null;
+            if (bankAccounts.Count == 1)
+            {
+                if (!string.Equals(bankAccounts[0].Currency, currency, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("The selected bank account currency does not match the AR receipt currency.");
+                bankAccountId = bankAccounts[0].Id;
+            }
 
             // Lock every affected invoice in deterministic order so concurrent partial receipts
             // cannot consume the same remaining line/tax-component balance.
@@ -312,7 +329,23 @@ namespace ApexERP.Application.Services
                 }, ct);
 
             receipt.JournalEntryId = je.Id;
+            receipt.BankAccountId = bankAccountId;
             _db.ArReceipts.Add(receipt);
+            if (bankAccountId.HasValue)
+            {
+                _db.BankTransactions.Add(new BankTransaction
+                {
+                    CompanyId = companyId,
+                    BankAccountId = bankAccountId.Value,
+                    TransactionDate = receiptDate,
+                    Description = $"AR receipt {receiptNo}",
+                    Debit = 0m,
+                    Credit = amount,
+                    Reference = string.IsNullOrWhiteSpace(reference) ? receiptNo : reference.Trim(),
+                    IsReconciled = false,
+                    JournalEntryId = je.Id
+                });
+            }
             await _db.SaveChangesAsync(ct);
             return receipt;
         }
