@@ -89,7 +89,7 @@ test("sidebar groups modules, pins Dashboard, and supports Ctrl+K quick-jump", a
   await expect(nav.getByRole("link", { name: "Grants & NGO", exact: true })).toHaveCount(0);
   await nav.getByRole("button", { name: "Specialized / Sector" }).click();
   await expect(nav.getByRole("link", { name: "Public Sector", exact: true })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "Grants & NGO", exact: true })).toHaveCount(0);
+  await expect(nav.getByText("Grants & NGO (Locked)")).toBeVisible();
 
   await expect(nav.getByRole("link", { name: "Exceptions", exact: true })).toHaveCount(0);
   await nav.getByRole("button", { name: "Governance & Audit" }).click();
@@ -112,7 +112,7 @@ test("sidebar groups modules, pins Dashboard, and supports Ctrl+K quick-jump", a
   await expect(quickJump).toHaveValue("");
 });
 
-test("sector navigation is hidden when the tenant plan does not license those modules", async ({ page }) => {
+test("sector navigation remains visible but locked when the tenant plan does not license those modules", async ({ page }) => {
   await installNavigationSession(page, ["gl", "reports"], "NON_PROFIT");
   await page.setViewportSize({ width: 1440, height: 900 });
   const subscriptionLoaded = page.waitForResponse((response) => response.url().includes("/organisation/subscription"));
@@ -121,16 +121,20 @@ test("sector navigation is hidden when the tenant plan does not license those mo
   await Promise.all([subscriptionLoaded, profileLoaded]);
 
   const nav = page.getByRole("navigation", { name: "Primary navigation" });
-  await expect(nav.getByRole("button", { name: "Specialized / Sector" })).toHaveCount(0);
+  await expect(nav.getByRole("button", { name: "Specialized / Sector" })).toBeVisible();
   await expect(nav.getByRole("link", { name: "Public Sector", exact: true })).toHaveCount(0);
   await expect(nav.getByRole("link", { name: "Grants & NGO", exact: true })).toHaveCount(0);
+
+  await nav.getByRole("button", { name: "Specialized / Sector" }).click();
+  await expect(nav.getByText("Public Sector (Locked)")).toBeVisible();
+  await expect(nav.getByText("Grants & NGO (Locked)")).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Open navigation menu" }).click();
   const mobileNav = page.locator("aside").getByRole("navigation", { name: "Primary navigation" });
   await expect(mobileNav.getByRole("link", { name: "Dashboard", exact: true })).toBeVisible();
   await expect(mobileNav.getByRole("link", { name: "General Ledger", exact: true })).toBeVisible();
-  await expect(mobileNav.getByRole("button", { name: "Specialized / Sector" })).toHaveCount(0);
+  await expect(mobileNav.getByRole("button", { name: "Specialized / Sector" })).toBeVisible();
   await expect(page.locator("aside").getByRole("searchbox", { name: "Find a module" })).toBeVisible();
 });
 
@@ -142,5 +146,5 @@ test("NGO deployment profile exposes Grants & NGO only when its tenant plan lice
   const nav = page.getByRole("navigation", { name: "Primary navigation" });
   await nav.getByRole("button", { name: "Specialized / Sector" }).click();
   await expect(nav.getByRole("link", { name: "Grants & NGO", exact: true })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "Public Sector", exact: true })).toHaveCount(0);
+  await expect(nav.getByText("Public Sector (Locked)")).toBeVisible();
 });
