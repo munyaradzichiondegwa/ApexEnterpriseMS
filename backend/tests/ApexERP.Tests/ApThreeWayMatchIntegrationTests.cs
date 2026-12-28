@@ -397,11 +397,12 @@ namespace ApexERP.Tests
                 outstanding = posted.Outstanding;
             }
 
-            await using (var tamper = db.NewContext(f.CompanyId))
+            await using (var reversalContext = db.NewContext(f.CompanyId))
             {
-                var source = await tamper.JournalEntries.SingleAsync(x => x.Id == journalId);
-                source.Status = JournalStatus.Reversed;
-                await tamper.SaveChangesAsync();
+                var gl = new GlPostingService(reversalContext,
+                    new AuditService(reversalContext), new JournalControlOptions());
+                await gl.ReverseAsync(f.CompanyId, journalId,
+                    new DateTime(2026, 12, 20), "Reverse source invoice before attempted settlement");
             }
 
             await using var settlement = db.NewContext(f.CompanyId);
