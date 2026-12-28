@@ -147,7 +147,7 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
                 targetCategoryId, acquisitionDate, 100m, DepreciationMethod.StraightLine,
                 60, 0m, null, acquisitionJournalLineId: sourceLineId));
 
-        Assert.Contains("Acquisition source must be a posted asset-cost debit in this company", error.Message);
+        Assert.Contains("Acquisition source must be a posted AP invoice or asset-specific opening journal debit", error.Message);
         Assert.Empty(await target.FixedAssets.ToListAsync());
     }
 
