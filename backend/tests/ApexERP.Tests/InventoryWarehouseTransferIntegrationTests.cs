@@ -727,4 +727,54 @@ public sealed class InventoryWarehouseTransferIntegrationTests
             x.SerialNumber == "SER-OPEN-001"));
     }
 
+
+    [PostgresFact]
+    public async Task Opening_stock_allocation_rejects_negative_existing_warehouse_balances_without_mutation()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var sourceId = Guid.NewGuid();
+        var destinationId = Guid.NewGuid();
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Negative warehouse allocation guard",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Warehouses.AddRange(
+                new Warehouse { Id = sourceId, CompanyId = companyId, Code = "NEG-SRC", Name = "Negative source" },
+                new Warehouse { Id = destinationId, CompanyId = companyId, Code = "NEG-DST", Name = "Destination" });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "OPEN-NEG",
+                Name = "Negative warehouse balance item", QuantityOnHand = 4m,
+                AverageCost = 5m, ValuationMethod = ValuationMethod.AVCO
+            });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                CompanyId = companyId, InventoryItemId = itemId, WarehouseId = sourceId,
+                MovementDate = new DateTime(2026, 12, 1), MovementType = MovementType.Sale,
+                Quantity = -1m, UnitCost = 5m, Reference = "NEGATIVE-LOCATION-ISSUE"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var service = new InventoryService(ctx,
+                new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.AllocateOpeningStockAsync(companyId, itemId, destinationId,
+                    1m, new DateTime(2026, 12, 1), "OPENING-NEGATIVE-001", Guid.NewGuid()));
+            Assert.Contains("negative movement balance", error.Message);
+        }
+
+        await using var verify = db.NewContext(companyId);
+        Assert.Equal(4m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+        Assert.Single(await verify.InventoryMovements.ToListAsync());
+        Assert.Empty(await verify.InventoryCostLayers.ToListAsync());
+    }
+
 }
