@@ -536,6 +536,37 @@ namespace ApexERP.Application.Services
                 if (date.Date < subAward.StartDate.Date || date.Date > subAward.EndDate.Date)
                     throw new InvalidOperationException("A sub-award disbursement date must fall within the approved sub-award period.");
 
+                if (apPaymentId.HasValue)
+                {
+                    await _db.AcquireTransactionLockAsync(
+                        $"grant-subaward-payment:{companyId:N}:{apPaymentId.Value:N}", token);
+                    var payment = await _db.ApPayments.FirstOrDefaultAsync(x =>
+                        x.Id == apPaymentId.Value && x.CompanyId == companyId, token)
+                        ?? throw new InvalidOperationException("The linked AP payment must exist in the same company.");
+                    if (!subAward.SubAwardeeVendorId.HasValue)
+                        throw new InvalidOperationException("An AP payment can be linked only when the sub-award identifies its procurement vendor.");
+                    var supplier = await _db.Suppliers.FirstOrDefaultAsync(x =>
+                        x.Id == payment.SupplierId && x.CompanyId == companyId, token);
+                    if (supplier == null || supplier.ProcurementVendorId != subAward.SubAwardeeVendorId ||
+                        !string.Equals(payment.Currency, subAward.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        date.Date < payment.PaymentDate.Date || !payment.JournalEntryId.HasValue)
+                        throw new InvalidOperationException("The linked AP payment must match the sub-award vendor crosswalk, currency and disbursement date, and retain a posted source journal.");
+                    var paymentJournalValid = await _db.JournalEntries.AnyAsync(x =>
+                        x.Id == payment.JournalEntryId.Value && x.CompanyId == companyId &&
+                        x.Source == JournalSource.AP && x.Status == JournalStatus.Posted &&
+                        x.Reference == payment.PaymentNo && x.ReversalOfId == null &&
+                        !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                            reversal.ReversalOfId == x.Id && reversal.Status == JournalStatus.Posted), token);
+                    if (!paymentJournalValid)
+                        throw new InvalidOperationException("The linked AP payment journal must remain posted, unreversed and reference the exact payment number.");
+                    var alreadyLinkedToPayment = await (from disbursement in _db.SubAwardDisbursements
+                        join award in _db.SubAwards on disbursement.SubAwardId equals award.Id
+                        where award.CompanyId == companyId && disbursement.ApPaymentId == payment.Id
+                        select disbursement.Amount).SumAsync(token);
+                    if (alreadyLinkedToPayment + amount > payment.Amount)
+                        throw new InvalidOperationException("Linked sub-award disbursements cannot exceed the exact AP payment amount.");
+                }
+
                 var persistedDisbursements = await _db.SubAwardDisbursements
                     .Where(x => x.SubAwardId == subAwardId)
                     .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
