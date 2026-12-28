@@ -476,43 +476,54 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
-        public async Task<SubAward> CreateSubAwardAsync(Guid companyId, Guid grantId, string subAwardeeName, Guid? vendorId,
+        public Task<SubAward> CreateSubAwardAsync(Guid companyId, Guid grantId, string subAwardeeName, Guid? vendorId,
             decimal amount, string currency, DateTime startDate, DateTime endDate, string? reportingRequirements, CancellationToken ct = default)
         {
             if (string.IsNullOrWhiteSpace(subAwardeeName) || amount <= 0m || string.IsNullOrWhiteSpace(currency) ||
                 startDate == default || endDate < startDate)
                 throw new InvalidOperationException("Sub-awardee, positive amount, currency and a valid date range are required.");
-            if (!await _db.Grants.AnyAsync(g => g.Id == grantId && g.CompanyId == companyId && g.Status == GrantStatus.Active, ct))
-                throw new InvalidOperationException("The grant must be active and belong to this company.");
-            if (vendorId.HasValue && !await _db.Vendors.AnyAsync(v => v.Id == vendorId.Value && v.CompanyId == companyId, ct))
-                throw new InvalidOperationException("The selected vendor must belong to this company.");
-            var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == grantId && g.CompanyId == companyId && g.Status == GrantStatus.Active, ct)
-                ?? throw new InvalidOperationException("The grant must be active and belong to this company.");
-            currency = currency.Trim().ToUpperInvariant();
-            if (!string.Equals(currency, grant.Currency.Trim(), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Sub-award commitments must use the grant award currency; cross-currency commitments require a separately approved conversion and cannot be compared at face value.");
-            if (startDate.Date < grant.StartDate.Date || endDate.Date > grant.EndDate.Date)
-                throw new InvalidOperationException("A sub-award's effective dates must fall entirely within the grant award period.");
-            var alreadyCommitted = await _db.SubAwards.Where(s => s.GrantId == grantId && s.CompanyId == companyId && s.Status == SubAwardStatus.Active)
-                .SumAsync(s => s.Amount, ct);
-            if (alreadyCommitted + amount > grant.AwardAmount)
-                throw new InvalidOperationException("The sub-award would cause total active sub-awards to exceed the grant award amount.");
-            var subAward = new SubAward
+
+            return _db.InTransactionAsync(async token =>
             {
-                CompanyId = companyId,
-                GrantId = grantId,
-                SubAwardeeName = subAwardeeName,
-                SubAwardeeVendorId = vendorId,
-                Amount = amount,
-                Currency = currency,
-                StartDate = startDate,
-                EndDate = endDate,
-                ReportingRequirements = reportingRequirements,
-                Status = SubAwardStatus.Active
-            };
-            _db.SubAwards.Add(subAward);
-            await _db.SaveChangesAsync(ct);
-            return subAward;
+                // Share the grant-level lock with disbursements and closeout. Without this,
+                // concurrent sub-award creation can both read the same remaining award balance.
+                await _db.AcquireTransactionLockAsync($"grant-subaward:{companyId:N}:{grantId:N}", token);
+                var grant = await _db.Grants.FirstOrDefaultAsync(g =>
+                    g.Id == grantId && g.CompanyId == companyId && g.Status == GrantStatus.Active, token)
+                    ?? throw new InvalidOperationException("The grant must be active and belong to this company.");
+                if (vendorId.HasValue && !await _db.Vendors.AnyAsync(v =>
+                    v.Id == vendorId.Value && v.CompanyId == companyId, token))
+                    throw new InvalidOperationException("The selected vendor must belong to this company.");
+
+                currency = currency.Trim().ToUpperInvariant();
+                if (!string.Equals(currency, grant.Currency.Trim(), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Sub-award commitments must use the grant award currency; cross-currency commitments require a separately approved conversion and cannot be compared at face value.");
+                if (startDate.Date < grant.StartDate.Date || endDate.Date > grant.EndDate.Date)
+                    throw new InvalidOperationException("A sub-award's effective dates must fall entirely within the grant award period.");
+
+                var alreadyCommitted = await _db.SubAwards.Where(s =>
+                    s.GrantId == grantId && s.CompanyId == companyId && s.Status == SubAwardStatus.Active)
+                    .SumAsync(s => s.Amount, token);
+                if (alreadyCommitted + amount > grant.AwardAmount)
+                    throw new InvalidOperationException("The sub-award would cause total active sub-awards to exceed the grant award amount.");
+
+                var subAward = new SubAward
+                {
+                    CompanyId = companyId,
+                    GrantId = grantId,
+                    SubAwardeeName = subAwardeeName.Trim(),
+                    SubAwardeeVendorId = vendorId,
+                    Amount = amount,
+                    Currency = currency,
+                    StartDate = startDate,
+                    EndDate = endDate,
+                    ReportingRequirements = reportingRequirements,
+                    Status = SubAwardStatus.Active
+                };
+                _db.SubAwards.Add(subAward);
+                await _db.SaveChangesAsync(token);
+                return subAward;
+            }, ct);
         }
 
         public async Task<SubAwardDisbursement> RecordDisbursementAsync(Guid companyId, Guid subAwardId, decimal amount, DateTime date, Guid? apPaymentId, CancellationToken ct = default)
