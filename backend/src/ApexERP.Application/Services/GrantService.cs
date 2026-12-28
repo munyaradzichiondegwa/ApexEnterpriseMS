@@ -751,6 +751,10 @@ namespace ApexERP.Application.Services
 
         public async Task<GrantCloseoutChecklist> InitiateCloseoutAsync(Guid companyId, Guid grantId, CancellationToken ct = default)
         {
+            var grantExists = await _db.Grants.AnyAsync(g => g.Id == grantId && g.CompanyId == companyId, ct);
+            if (!grantExists)
+                throw new InvalidOperationException("Grant not found for closeout in the selected company.");
+
             var existing = await _db.GrantCloseoutChecklists.FirstOrDefaultAsync(c => c.GrantId == grantId && c.CompanyId == companyId, ct);
             if (existing != null) return existing;
 
@@ -770,6 +774,9 @@ namespace ApexERP.Application.Services
                 ?? throw new InvalidOperationException("Closeout checklist not found.");
             if (checklist.AcknowledgedAt.HasValue)
                 throw new InvalidOperationException("An acknowledged grant closeout is immutable. Reopening requires a separately governed process.");
+            var grant = await _db.Grants.FirstOrDefaultAsync(g =>
+                g.Id == checklist.GrantId && g.CompanyId == companyId, ct)
+                ?? throw new InvalidOperationException("The grant linked to this closeout checklist no longer exists in the selected company.");
 
             checklist.AllExpendituresPosted = allExpendituresPosted;
             checklist.SubAwardsClosed = subAwardsClosed;
@@ -785,8 +792,7 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The user who initiated the closeout checklist cannot independently acknowledge and close the grant.");
                 checklist.AcknowledgedBy = acknowledgedBy;
                 checklist.AcknowledgedAt = DateTime.UtcNow;
-                var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == checklist.GrantId && g.CompanyId == companyId, ct);
-                if (grant != null) grant.Status = GrantStatus.Closed;
+                grant.Status = GrantStatus.Closed;
             }
 
             await _db.SaveChangesAsync(ct);
