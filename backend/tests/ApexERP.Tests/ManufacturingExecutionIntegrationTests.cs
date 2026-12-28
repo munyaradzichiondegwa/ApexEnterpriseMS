@@ -282,7 +282,7 @@ public sealed class ManufacturingExecutionIntegrationTests
             var centre = await service.CreateWorkCentreAsync(companyId, "ROUTED-WC-01",
                 "Routed production centre", 8m, 10m, 5m, null);
             var operation = await service.ScheduleOperationAsync(companyId, workOrderId, 1,
-                centre.Id, "Assembly and test", 0m, 1m, date, date);
+                centre.Id, "Assembly and test", 0m, 1m, date, date.AddDays(1));
             await service.ReleaseAsync(companyId, workOrderId, date);
             await service.StartOperationAsync(companyId, operation.Id, operatorId, date);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
