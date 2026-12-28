@@ -355,6 +355,28 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Assert.Equal(2m, journal.Lines.Where(x => x.GlAccountId == f.VarianceAccountId).Sum(x => x.Credit));
             Assert.Equal(3.3m, journal.Lines.Where(x => x.GlAccountId == f.VatAccountId).Sum(x => x.Credit));
 
+            // A posted AP invoice journal is not proof that it belongs to a supplier
+            // credit note. A forged note linked to the source invoice journal must not
+            // create an AP subledger credit or reduce the target invoice balance.
+            var forgedCreditId = Guid.NewGuid();
+            ctx.ApSupplierCreditNotes.Add(new ApSupplierCreditNote
+            {
+                Id = forgedCreditId, CompanyId = f.CompanyId,
+                CreditNoteNo = "SCN-FORGED-JOURNAL", SupplierId = f.SupplierId,
+                SupplierReturnId = f.SupplierReturnId, ApInvoiceId = f.ApInvoiceId,
+                CreditNoteDate = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc),
+                Currency = "USD", ExchangeRate = 1m, Subtotal = 5m, Total = 5m,
+                SupplierCreditAmount = 5m, CreditBalance = 5m,
+                ApControlAccountId = f.ApControlAccountId,
+                JournalEntryId = f.SourceJournalId, Status = ApSupplierCreditNoteStatus.Posted
+            });
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.ApplySupplierCreditAsync(f.CompanyId, forgedCreditId, f.TargetInvoiceId,
+                    1m, new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid()));
+            Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x =>
+                x.Id == f.TargetInvoiceId)).Outstanding);
+
             var application = await ap.ApplySupplierCreditAsync(f.CompanyId, note.Id,
                 f.TargetInvoiceId, 12m, new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid());
             Assert.Equal(12m, application.AppliedAmount);
