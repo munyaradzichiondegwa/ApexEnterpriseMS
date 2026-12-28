@@ -1134,7 +1134,7 @@ namespace ApexERP.Application.Services
             var billingInvoiceIds = milestoneBillings.Select(x => x.InvoiceId).Distinct().ToArray();
             var billingInvoices = await _db.ArInvoices.Where(x => x.CompanyId == companyId &&
                 billingInvoiceIds.Contains(x.Id)).Select(x => new
-                { x.Id, x.InvoiceNo, x.Subtotal, x.JournalEntryId, x.Status }).ToListAsync(ct);
+                { x.Id, x.InvoiceNo, x.Subtotal, x.JournalEntryId, x.Status, x.Currency, x.ExchangeRate }).ToListAsync(ct);
             var billingJournalIds = billingInvoices.Where(x => x.JournalEntryId.HasValue)
                 .Select(x => x.JournalEntryId!.Value).ToArray();
             var validBillingJournals = (await _db.JournalEntries.Where(x =>
@@ -1166,15 +1166,16 @@ namespace ApexERP.Application.Services
             var creditIds = milestoneCredits.Select(x => x.CreditNoteId).Distinct().ToArray();
             var creditNotes = await _db.ArCreditNotes.Where(x => x.CompanyId == companyId &&
                 creditIds.Contains(x.Id)).Select(x => new { x.Id, x.ArInvoiceId, x.Status,
-                    x.JournalEntryId, x.CreditNoteNo, x.Amount }).ToListAsync(ct);
+                    x.JournalEntryId, x.CreditNoteNo, x.Amount, x.ArControlAccountId,
+                    x.VatOutputAccountId }).ToListAsync(ct);
             var creditJournalIds = creditNotes.Where(x => x.JournalEntryId.HasValue)
                 .Select(x => x.JournalEntryId!.Value).ToArray();
-            var validCreditJournals = (await _db.JournalEntries.Where(x =>
+            var validCreditJournals = (await _db.JournalEntries.Include(x => x.Lines).Where(x =>
                 x.CompanyId == companyId && creditJournalIds.Contains(x.Id) &&
                 x.Status == JournalStatus.Posted && x.Source == JournalSource.AR && x.ReversalOfId == null &&
                 !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
                     reversal.ReversalOfId == x.Id && reversal.Status == JournalStatus.Posted))
-                .Select(x => new { x.Id, x.Reference }).ToListAsync(ct)).ToDictionary(x => x.Id);
+                .ToListAsync(ct)).ToDictionary(x => x.Id);
             var invalidCredits = milestoneCredits.Where(c =>
             {
                 var note = creditNotes.FirstOrDefault(x => x.Id == c.CreditNoteId);
@@ -1183,10 +1184,37 @@ namespace ApexERP.Application.Services
                 if (note == null || billing == null || invoice == null ||
                     billing.ProjectMilestoneId != c.ProjectMilestoneId || billing.InvoiceId != c.InvoiceId ||
                     note.ArInvoiceId != c.InvoiceId || note.Status != "Posted" ||
-                    !note.JournalEntryId.HasValue || !validCreditJournals.TryGetValue(note.JournalEntryId.Value, out var journal) ||
-                    journal.Reference != note.CreditNoteNo)
+                    !note.JournalEntryId.HasValue ||
+                    !validCreditJournals.TryGetValue(note.JournalEntryId.Value, out var journal) ||
+                    journal.Reference != note.CreditNoteNo || !note.ArControlAccountId.HasValue ||
+                    journal.Lines.Count == 0 || journal.Lines.Any(line =>
+                        line.Debit < 0m || line.Credit < 0m || (line.Debit > 0m && line.Credit > 0m) ||
+                        !string.Equals(line.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        Math.Abs(line.ExchangeRate - invoice.ExchangeRate) > 0.0000001m))
                     return true;
-                return c.Amount <= 0m || c.Amount > note.Amount + 0.01m;
+
+                var journalNetRevenue = journal.Lines.Where(line => line.Debit > 0m &&
+                    (!note.VatOutputAccountId.HasValue || line.GlAccountId != note.VatOutputAccountId.Value))
+                    .Sum(line => line.Debit);
+                var journalVat = note.VatOutputAccountId.HasValue
+                    ? journal.Lines.Where(line => line.GlAccountId == note.VatOutputAccountId.Value && line.Debit > 0m)
+                        .Sum(line => line.Debit)
+                    : 0m;
+                var journalArCredit = journal.Lines.Where(line =>
+                    line.GlAccountId == note.ArControlAccountId.Value && line.Credit > 0m)
+                    .Sum(line => line.Credit);
+                var journalDebitTotal = journal.Lines.Sum(line => line.Debit);
+                var journalCreditTotal = journal.Lines.Sum(line => line.Credit);
+                var unexpectedCredit = journal.Lines.Any(line => line.Credit > 0m &&
+                    line.GlAccountId != note.ArControlAccountId.Value);
+                var unexpectedArDebit = journal.Lines.Any(line => line.Debit > 0m &&
+                    line.GlAccountId == note.ArControlAccountId.Value);
+                return c.Amount <= 0m || note.Amount <= 0m ||
+                    Math.Abs(c.Amount - journalNetRevenue) > 0.01m ||
+                    Math.Abs(journalNetRevenue + journalVat - note.Amount) > 0.01m ||
+                    Math.Abs(journalArCredit - note.Amount) > 0.01m ||
+                    Math.Abs(journalDebitTotal - journalCreditTotal) > 0.01m ||
+                    unexpectedCredit || unexpectedArDebit;
             }).Select(x => x.Id).ToList();
             var inconsistentCreditTotals = await _db.ProjectMilestones.Where(x =>
                 x.CompanyId == companyId && x.ProjectId == projectId)
