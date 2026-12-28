@@ -3320,9 +3320,18 @@ public sealed class ProcurementLifecycleService
 
             var accepted = await (from receiptLine in _db.GoodsReceiptLines
                 join receipt in _db.GoodsReceipts on receiptLine.GoodsReceiptId equals receipt.Id
+                join movement in _db.InventoryMovements on receiptLine.InventoryMovementId equals (Guid?)movement.Id
+                join journal in _db.JournalEntries on movement.JournalEntryId equals (Guid?)journal.Id
                 join acceptance in _db.PublicSectorGoodsReceiptAcceptances on receiptLine.Id equals acceptance.GoodsReceiptLineId
                 where receipt.CompanyId == companyId && receipt.PurchaseOrderId == po.Id &&
-                    acceptance.CompanyId == companyId
+                    acceptance.CompanyId == companyId &&
+                    movement.CompanyId == companyId && movement.InventoryItemId == receiptLine.InventoryItemId &&
+                    movement.WarehouseId == receipt.WarehouseId && movement.MovementType == MovementType.GRN &&
+                    movement.Reference == receipt.GrnNo && movement.MovementDate.Date == receipt.ReceiptDate.Date &&
+                    movement.Quantity == receiptLine.QuantityReceived && movement.UnitCost == receiptLine.UnitCost &&
+                    journal.CompanyId == companyId && journal.Source == JournalSource.Inventory &&
+                    journal.Reference == receipt.GrnNo && journal.EntryDate.Date == receipt.ReceiptDate.Date &&
+                    journal.Status == JournalStatus.Posted
                 select new { receiptLine.PurchaseOrderLineId, receiptLine.InventoryItemId, acceptance.AcceptedQuantity }).ToListAsync(token);
             var acceptedByPoLine = accepted.GroupBy(x => x.PurchaseOrderLineId)
                 .ToDictionary(x => x.Key, x => x.Sum(v => v.AcceptedQuantity));
