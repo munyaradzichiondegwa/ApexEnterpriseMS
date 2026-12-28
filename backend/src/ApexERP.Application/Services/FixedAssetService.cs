@@ -382,8 +382,10 @@ namespace ApexERP.Application.Services
                     var source = await (from line in _db.JournalLines
                         join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
                         where line.Id == sourceId && journal.CompanyId == companyId
-                        select new { line.GlAccountId, line.BaseDebit, line.BaseCredit, journal.Status,
-                            journal.ReversalOfId, journal.EntryDate, JournalId = journal.Id }).SingleOrDefaultAsync(token);
+                        select new { line.GlAccountId, line.Debit, line.Credit, line.Currency, line.ExchangeRate,
+                            line.BaseDebit, line.BaseCredit, journal.Status, journal.ReversalOfId,
+                            journal.EntryDate, journal.Source, journal.Reference, JournalId = journal.Id })
+                        .SingleOrDefaultAsync(token);
                     if (source == null || source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
                         source.Source is not (JournalSource.AP or JournalSource.Assets) ||
                         (source.Source == JournalSource.Assets &&

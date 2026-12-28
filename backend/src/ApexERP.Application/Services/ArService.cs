@@ -417,8 +417,7 @@ namespace ApexERP.Application.Services
                     creditNote.Status == "Posted" && creditNote.JournalEntryId.HasValue &&
                     journal.CompanyId == companyId && journal.Status == JournalStatus.Posted &&
                     journal.Source == JournalSource.AR && !journal.ReversalOfId.HasValue &&
-                    journal.Reference == creditNote.CreditNoteNo &&
-                    journal.EntryDate.Date == creditNote.CreditNoteDate.Date
+                    journal.Reference == creditNote.CreditNoteNo
                 select new { creditNote.Id, creditNote.ArInvoiceId, creditNote.Amount, journal.EntryDate }
             ).ToListAsync(ct);
             var creditNoteCounts = await _db.ArCreditNotes.IgnoreQueryFilters()
