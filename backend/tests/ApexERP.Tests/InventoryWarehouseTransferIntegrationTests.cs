@@ -655,4 +655,65 @@ public sealed class InventoryWarehouseTransferIntegrationTests
     }
 
 
+
+    [PostgresFact]
+    public async Task Serial_opening_stock_allocation_moves_the_unique_serial_row_instead_of_duplicating_it()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var sourceMovementId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Serial opening allocation",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Warehouses.Add(new Warehouse
+            {
+                Id = warehouseId, CompanyId = companyId, Code = "SERIAL-OPEN", Name = "Serial opening warehouse"
+            });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "OPEN-SERIAL",
+                Name = "Opening serial stock", QuantityOnHand = 1m, AverageCost = 12m,
+                ValuationMethod = ValuationMethod.AVCO, RequiresSerialTracking = true
+            });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                Id = sourceMovementId, CompanyId = companyId, InventoryItemId = itemId,
+                MovementDate = new DateTime(2026, 12, 1), MovementType = MovementType.Adjustment,
+                Quantity = 1m, UnitCost = 12m, Reference = "SERIAL-UNASSIGNED"
+            });
+            seed.InventoryLotBalances.Add(new InventoryLotBalance
+            {
+                CompanyId = companyId, InventoryItemId = itemId, WarehouseId = null,
+                LotNumber = string.Empty, SerialNumber = "SER-OPEN-001", QuantityOnHand = 1m,
+                UnitCost = 12m, SourceMovementId = sourceMovementId
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var service = new InventoryService(ctx,
+                new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            await service.AllocateOpeningStockAsync(companyId, itemId, warehouseId,
+                1m, new DateTime(2026, 12, 1), "SERIAL-OPENING-001", actorId);
+        }
+
+        await using var verify = db.NewContext(companyId);
+        var serial = await verify.InventoryLotBalances.SingleAsync(x =>
+            x.CompanyId == companyId && x.InventoryItemId == itemId &&
+            x.SerialNumber == "SER-OPEN-001");
+        Assert.Equal(warehouseId, serial.WarehouseId);
+        Assert.Equal(1m, serial.QuantityOnHand);
+        Assert.Equal(1, await verify.InventoryLotBalances.CountAsync(x =>
+            x.CompanyId == companyId && x.InventoryItemId == itemId &&
+            x.SerialNumber == "SER-OPEN-001"));
+    }
+
 }
