@@ -1230,7 +1230,7 @@ namespace ApexERP.Application.Services
                     Math.Abs(journalArCredit - note.Amount) > 0.01m ||
                     Math.Abs(journalDebitTotal - journalCreditTotal) > 0.01m ||
                     unexpectedCredit || unexpectedArDebit;
-            }).Select(x => x.Id).ToList();
+            }).Select(x => new { CreditLinkId = x.Id, CreditNoteId = x.CreditNoteId }).ToList();
             var inconsistentCreditTotals = await _db.ProjectMilestones.Where(x =>
                 x.CompanyId == companyId && x.ProjectId == projectId)
                 .Select(x => new { x.Id, x.CreditedAmount }).ToListAsync(ct);
