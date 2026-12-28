@@ -69,6 +69,27 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
         var after = await service.GetLifecycleReconciliationAsync(company);
         Assert.True(after.Reconciled, string.Join("; ", after.Rows.SelectMany(x => x.Exceptions)));
 
+        // A balanced disposal journal cannot hide an earlier depreciation record that
+        // has no posted source journal, even when that record carries no monetary amount.
+        var unpostedDepreciation = new DepreciationEntry
+        {
+            CompanyId = company, FixedAssetId = asset.Id, PeriodDate = date.AddDays(1),
+            Amount = 0m, NbvAfter = 100m, JournalEntryId = null
+        };
+        ctx.DepreciationEntries.Add(unpostedDepreciation);
+        await ctx.SaveChangesAsync();
+        var missingLifecycleJournal = await service.GetLifecycleReconciliationAsync(company);
+        var missingLifecycleRow = Assert.Single(missingLifecycleJournal.Rows);
+        Assert.False(missingLifecycleRow.JournalEvidenceComplete);
+        Assert.False(missingLifecycleRow.DisposalEvidenceComplete);
+        Assert.False(missingLifecycleJournal.Reconciled);
+
+        ctx.DepreciationEntries.Remove(unpostedDepreciation);
+        await ctx.SaveChangesAsync();
+        var restoredLifecycle = await service.GetLifecycleReconciliationAsync(company);
+        Assert.True(restoredLifecycle.Reconciled,
+            string.Join("; ", restoredLifecycle.Rows.SelectMany(x => x.Exceptions)));
+
         // The disposal journal's gross cost must agree with the asset register, not merely
         // balance internally against its accumulated-depreciation and gain/loss lines.
         disposed.AcquisitionCost = 99m;
