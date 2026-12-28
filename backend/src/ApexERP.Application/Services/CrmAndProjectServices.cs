@@ -271,7 +271,7 @@ namespace ApexERP.Application.Services
                 var overlappingResourcePlan = await _db.ProjectResourcePlans.AnyAsync(x =>
                     x.CompanyId == companyId && x.ProjectId == projectId &&
                     (x.Status == "Draft" || x.Status == "Approved" || x.Status == "Completed") &&
-                    x.StartDate.Date <= (endDate ?? DateTime.MaxValue).Date &&
+                    (!endDate.HasValue || x.StartDate.Date <= endDate.Value.Date) &&
                     (!x.EndDate.HasValue || x.EndDate.Value.Date >= startDate.Date) &&
                     ((normalizedType == "Employee" && x.ResourceType == "Employee" && x.EmployeeId == employeeId) ||
                      (normalizedType == "InventoryItem" && x.ResourceType == "InventoryItem" &&
