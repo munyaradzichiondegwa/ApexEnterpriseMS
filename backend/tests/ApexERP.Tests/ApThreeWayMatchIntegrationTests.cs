@@ -350,5 +350,24 @@ namespace ApexERP.Tests
             Assert.True(supplier.PaymentHold);
         }
 
+        [PostgresFact]
+        public async Task AP_payment_rejects_invalid_currency_and_missing_payment_date_before_allocating()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            await using var ctx = db.NewContext(f.CompanyId);
+            var (ap, _) = Services(ctx);
+            var allocations = new Dictionary<Guid, decimal> { [Guid.NewGuid()] = 10m };
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.PayAndAllocateAsync(f.CompanyId, f.SupplierId, new DateTime(2026, 12, 20),
+                    "US", 10m, PaymentMethod.BankTransfer, Guid.NewGuid(), f.ApControlAccountId, allocations));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.PayAndAllocateAsync(f.CompanyId, f.SupplierId, default,
+                    "USD", 10m, PaymentMethod.BankTransfer, Guid.NewGuid(), f.ApControlAccountId, allocations));
+            Assert.Empty(await ctx.ApPayments.ToListAsync());
+            Assert.Empty(await ctx.JournalEntries.ToListAsync());
+        }
+
     }
 }
