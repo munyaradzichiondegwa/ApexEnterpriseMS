@@ -449,11 +449,39 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Supplier credit note not found.");
                 var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == targetInvoiceId, token)
                     ?? throw new InvalidOperationException("Target AP invoice not found.");
-                var noteJournalPosted = note.JournalEntryId.HasValue && await _db.JournalEntries.AnyAsync(x =>
-                    x.CompanyId == companyId && x.Id == note.JournalEntryId.Value && x.Status == JournalStatus.Posted, token);
-                if (noteJournalPosted && await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
-                    x.ReversalOfId == note.JournalEntryId && x.Status == JournalStatus.Posted, token))
-                    noteJournalPosted = false;
+                var noteJournal = note.JournalEntryId.HasValue
+                    ? await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Id == note.JournalEntryId.Value, token)
+                    : null;
+                var noteJournalHasReversal = noteJournal != null && await _db.JournalEntries.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ReversalOfId == noteJournal.Id &&
+                    x.Status == JournalStatus.Posted, token);
+                var noteJournalPosted = noteJournal != null &&
+                    noteJournal.Status == JournalStatus.Posted &&
+                    noteJournal.Source == JournalSource.AP &&
+                    noteJournal.ReversalOfId == null &&
+                    noteJournal.Reference == note.CreditNoteNo &&
+                    !noteJournalHasReversal &&
+                    noteJournal.Lines.Count >= 2 &&
+                    noteJournal.Lines.All(x => x.Debit >= 0m && x.Credit >= 0m &&
+                        !(x.Debit > 0m && x.Credit > 0m) &&
+                        string.Equals(x.Currency, note.Currency, StringComparison.OrdinalIgnoreCase) &&
+                        Math.Abs(x.ExchangeRate - note.ExchangeRate) <= 0.0000001m) &&
+                    Math.Abs(noteJournal.Lines.Sum(x => x.Debit) - note.Total) <= 0.01m &&
+                    Math.Abs(noteJournal.Lines.Sum(x => x.Credit) - note.Total) <= 0.01m &&
+                    Math.Abs(noteJournal.Lines.Sum(x => x.BaseDebit) -
+                        noteJournal.Lines.Sum(x => x.BaseCredit)) <= 0.01m &&
+                    Math.Abs(noteJournal.Lines.Where(x => x.GlAccountId == note.ApControlAccountId)
+                        .Sum(x => x.Debit) - note.SupplierCreditAmount) <= 0.01m &&
+                    noteJournal.Lines.Where(x => x.GlAccountId == note.ApControlAccountId)
+                        .Sum(x => x.Credit) == 0m &&
+                    (note.WhtAmount == 0m
+                        ? !note.WhtPayableAccountId.HasValue || noteJournal.Lines
+                            .Where(x => x.GlAccountId == note.WhtPayableAccountId.Value)
+                            .Sum(x => x.Debit) == 0m
+                        : note.WhtPayableAccountId.HasValue &&
+                            Math.Abs(noteJournal.Lines.Where(x => x.GlAccountId == note.WhtPayableAccountId.Value)
+                                .Sum(x => x.Debit) - note.WhtAmount) <= 0.01m);
                 var activeNoteApplications = await _db.ApSupplierCreditApplications.Where(x =>
                     x.CompanyId == companyId && x.ApSupplierCreditNoteId == note.Id && !x.ReversedAtUtc.HasValue)
                     .SumAsync(x => (decimal?)x.AppliedAmount, token) ?? 0m;
@@ -463,12 +491,29 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The supplier credit must have a posted journal and reconciled unapplied balance.");
                 if (invoice.SupplierId != note.SupplierId || !string.Equals(invoice.Currency, note.Currency, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Supplier credit can only be applied to an invoice for the same supplier and currency.");
-                var targetJournalPosted = invoice.JournalEntryId.HasValue && await _db.JournalEntries.AnyAsync(x =>
-                    x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value && x.Status == JournalStatus.Posted, token);
-                if (targetJournalPosted && await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
-                    x.ReversalOfId == invoice.JournalEntryId && x.Status == JournalStatus.Posted, token))
-                    targetJournalPosted = false;
                 var supplierPayable = invoice.Total - invoice.WhtAmount;
+                var targetJournal = invoice.JournalEntryId.HasValue
+                    ? await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value, token)
+                    : null;
+                var targetJournalHasReversal = targetJournal != null && await _db.JournalEntries.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ReversalOfId == targetJournal.Id &&
+                    x.Status == JournalStatus.Posted, token);
+                var targetJournalPosted = targetJournal != null &&
+                    targetJournal.Status == JournalStatus.Posted &&
+                    targetJournal.Source == JournalSource.AP &&
+                    targetJournal.ReversalOfId == null &&
+                    targetJournal.Reference == invoice.InvoiceNo &&
+                    !targetJournalHasReversal &&
+                    targetJournal.Lines.Count >= 2 &&
+                    targetJournal.Lines.All(x => x.Debit >= 0m && x.Credit >= 0m &&
+                        !(x.Debit > 0m && x.Credit > 0m) &&
+                        string.Equals(x.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) &&
+                        Math.Abs(x.ExchangeRate - invoice.ExchangeRate) <= 0.0000001m) &&
+                    Math.Abs(targetJournal.Lines.Sum(x => x.Debit) - invoice.Total) <= 0.01m &&
+                    Math.Abs(targetJournal.Lines.Sum(x => x.Credit) - invoice.Total) <= 0.01m &&
+                    Math.Abs(targetJournal.Lines.Sum(x => x.BaseDebit) -
+                        targetJournal.Lines.Sum(x => x.BaseCredit)) <= 0.01m;
                 if (!targetJournalPosted || invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial) ||
                     invoice.MatchStatus == "Discrepancy" || invoice.Outstanding <= 0m ||
                     invoice.Outstanding > supplierPayable || invoice.Outstanding < amount)
