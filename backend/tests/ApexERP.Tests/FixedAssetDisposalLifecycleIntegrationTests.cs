@@ -143,8 +143,8 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
         var acquisitionLineId = Guid.NewGuid();
         var disposalJournalId = Guid.NewGuid();
         var assetNo = "FA-DISPOSAL-FX-001";
-        var acquisitionDate = new DateTime(2026, 11, 30);
-        var disposalDate = new DateTime(2026, 12, 1);
+        var acquisitionDate = new DateTime(2026, 12, 1);
+        var disposalDate = new DateTime(2026, 12, 2);
 
         await using (var seed = db.NewContext(null))
         {
