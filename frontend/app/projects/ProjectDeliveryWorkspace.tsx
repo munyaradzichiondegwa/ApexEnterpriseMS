@@ -131,7 +131,17 @@ export default function ProjectDeliveryWorkspace({ projectId }: { projectId: str
   }
   async function prepareCloseout(){await run(async()=>{await api.post("/projects/"+projectId+"/closeouts",{notes:null});},"Project closeout evidence refreshed.");}
   async function closeoutAction(id:string,action:"approve"|"close"){
-    await run(async()=>{await api.post("/projects/closeouts/"+id+"/"+action,{});},action==="approve"?"Closeout evidence revalidated for approval.":"Project closed after independent approval and final reconciliation.");
+    await run(async()=>{
+      const result=(await api.post("/projects/closeouts/"+id+"/"+action,{})).data;
+      if(action==="close" && result.status!=="Closed"){
+        await load();
+        throw new Error("Closeout evidence changed. Review the refreshed evidence and obtain a new independent approval.");
+      }
+      if(action==="approve" && result.status!=="Approved"){
+        await load();
+        throw new Error("Closeout remains blocked. Resolve the outstanding evidence before approval.");
+      }
+    },action==="approve"?"Closeout evidence revalidated for approval.":"Project closed after independent approval and final reconciliation.");
   }
   const byType=(type:string)=>accounts.filter(x=>x.type===type);
   return <div className="space-y-4">
