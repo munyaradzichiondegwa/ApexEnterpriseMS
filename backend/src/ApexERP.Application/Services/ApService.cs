@@ -601,9 +601,13 @@ namespace ApexERP.Application.Services
             if (allocations.Values.Sum() != amount)
                 throw new InvalidOperationException("AP payment amount must equal the total invoice allocations; unapplied supplier cash is not supported.");
 
+            // Serialize payment release with bank-detail requests and verification.
+            // Reload after acquiring the lock so a tracked supplier cannot bypass a new hold.
+            await _db.AcquireTransactionLockAsync($"ap-supplier-bank:{companyId:N}:{supplierId:N}", ct);
             var supplier = await _db.Suppliers.FirstOrDefaultAsync(x =>
                 x.CompanyId == companyId && x.Id == supplierId, ct)
                 ?? throw new InvalidOperationException("Supplier not found.");
+            await _db.Entry(supplier).ReloadAsync(ct);
             if (!supplier.IsActive)
                 throw new InvalidOperationException($"Supplier {supplier.Name} is inactive.");
             if (supplier.PaymentHold)

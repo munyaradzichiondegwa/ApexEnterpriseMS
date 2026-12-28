@@ -277,5 +277,78 @@ namespace ApexERP.Tests
             Assert.Empty(journal.Lines.Where(x => x.GlAccountId == varianceAccountId));
         }
 
+        [PostgresFact]
+        public async Task Supplier_bank_change_serializes_competing_requests_and_decisions()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            var requester = Guid.NewGuid();
+            var verifier = Guid.NewGuid();
+
+            async Task<ApControlsService> Controls(ApexErpDbContext ctx)
+            {
+                var audit = new AuditService(ctx);
+                var settings = new SettingsService(ctx);
+                var gov = new GovernanceService(ctx, audit, settings);
+                return new ApControlsService(ctx, Services(ctx).Ap, gov, settings, audit);
+            }
+
+            async Task<Guid?> Request(string account)
+            {
+                await using var ctx = db.NewContext(f.CompanyId);
+                var controls = await Controls(ctx);
+                try
+                {
+                    return (await controls.RequestBankChangeAsync(f.CompanyId, f.SupplierId,
+                        "Test Bank", account, null, requester)).Id;
+                }
+                catch (InvalidOperationException ex) when (ex.Message.Contains("awaiting verification"))
+                { return null; }
+            }
+
+            var requests = await Task.WhenAll(Request("111111"), Request("222222"));
+            var changeId = Assert.Single(requests.Where(x => x.HasValue))!.Value;
+            await using (var ctx = db.NewContext(f.CompanyId))
+            {
+                var controls = await Controls(ctx);
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    controls.VerifyBankChangeAsync(f.CompanyId, changeId, requester, "self review", true));
+                Assert.True((await ctx.Suppliers.SingleAsync(x => x.Id == f.SupplierId)).PaymentHold);
+            }
+
+            async Task<bool> Decide(bool approve)
+            {
+                await using var ctx = db.NewContext(f.CompanyId);
+                var controls = await Controls(ctx);
+                try
+                {
+                    await controls.VerifyBankChangeAsync(f.CompanyId, changeId, verifier, "Independent callback", approve);
+                    return true;
+                }
+                catch (InvalidOperationException ex) when (ex.Message.Contains("already been decided"))
+                { return false; }
+            }
+
+            var decisions = await Task.WhenAll(Decide(true), Decide(false));
+            Assert.Single(decisions.Where(x => x));
+            await using var verify = db.NewContext(f.CompanyId);
+            var change = await verify.SupplierBankChanges.SingleAsync(x => x.Id == changeId);
+            var supplier = await verify.Suppliers.SingleAsync(x => x.Id == f.SupplierId);
+            Assert.False(supplier.PaymentHold);
+            Assert.Equal(verifier, change.VerifiedBy);
+            if (change.Status == "Verified") Assert.Equal(change.NewBankAccountNo, supplier.BankAccountNo);
+            else Assert.Equal("Rejected", change.Status);
+
+            // A bank-change request must not clear an unrelated pre-existing hold.
+            supplier.PaymentHold = true;
+            await verify.SaveChangesAsync();
+            var heldControls = await Controls(verify);
+            var held = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                heldControls.RequestBankChangeAsync(f.CompanyId, f.SupplierId, "Other Bank", "333333", null, requester));
+            Assert.Contains("already on payment hold", held.Message);
+            await verify.Entry(supplier).ReloadAsync();
+            Assert.True(supplier.PaymentHold);
+        }
+
     }
 }

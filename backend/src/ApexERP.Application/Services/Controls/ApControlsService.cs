@@ -384,30 +384,54 @@ namespace ApexERP.Application.Services
             await _db.ApPaymentRuns.Include(r => r.Items).FirstOrDefaultAsync(r => r.Id == id && r.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Payment run not found.");
 
         // ---- supplier bank-detail change control ----
-        public async Task<SupplierBankChange> RequestBankChangeAsync(Guid companyId, Guid supplierId, string bankName, string accountNo, string? branch, Guid userId, CancellationToken ct = default)
+        public Task<SupplierBankChange> RequestBankChangeAsync(Guid companyId, Guid supplierId, string bankName, string accountNo, string? branch, Guid userId, CancellationToken ct = default)
         {
-            var s = await _db.Suppliers.FirstOrDefaultAsync(x => x.Id == supplierId && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Supplier not found.");
-            if (string.IsNullOrWhiteSpace(bankName) || string.IsNullOrWhiteSpace(accountNo)) throw new InvalidOperationException("Bank name and account number are required.");
-            if (await _db.SupplierBankChanges.AnyAsync(c => c.CompanyId == companyId && c.SupplierId == supplierId && c.Status == "Pending", ct)) throw new InvalidOperationException("A change is already awaiting verification for this supplier.");
-            var c = new SupplierBankChange { CompanyId = companyId, SupplierId = supplierId, NewBankName = bankName.Trim(), NewBankAccountNo = accountNo.Trim(), NewBankBranch = branch, RequestedBy = userId, CreatedBy = userId };
-            s.PaymentHold = true;     // no payments until someone else verifies the new details
-            _db.SupplierBankChanges.Add(c);
-            _audit.Record(companyId, userId, "SupplierBank.ChangeRequested", "AP", nameof(Supplier), s.Id, new { s.BankName, MaskedAccount = Mask(s.BankAccountNo) }, new { bankName, MaskedAccount = Mask(accountNo) });
-            await _db.SaveChangesAsync(ct); return c;
+            if (userId == Guid.Empty || string.IsNullOrWhiteSpace(bankName) || string.IsNullOrWhiteSpace(accountNo))
+                throw new InvalidOperationException("An authenticated requester, bank name and account number are required.");
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"ap-supplier-bank:{companyId:N}:{supplierId:N}", token);
+                var s = await _db.Suppliers.FirstOrDefaultAsync(x => x.Id == supplierId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Supplier not found.");
+                await _db.Entry(s).ReloadAsync(token);
+                if (await _db.SupplierBankChanges.AnyAsync(c => c.CompanyId == companyId && c.SupplierId == supplierId && c.Status == "Pending", token))
+                    throw new InvalidOperationException("A change is already awaiting verification for this supplier.");
+                if (s.PaymentHold)
+                    throw new InvalidOperationException("The supplier is already on payment hold; resolve the existing hold before requesting a bank change.");
+                var c = new SupplierBankChange { CompanyId = companyId, SupplierId = supplierId, NewBankName = bankName.Trim(), NewBankAccountNo = accountNo.Trim(), NewBankBranch = branch, RequestedBy = userId, CreatedBy = userId };
+                s.PaymentHold = true;
+                _db.SupplierBankChanges.Add(c);
+                _audit.Record(companyId, userId, "SupplierBank.ChangeRequested", "AP", nameof(Supplier), s.Id, new { s.BankName, MaskedAccount = Mask(s.BankAccountNo) }, new { bankName, MaskedAccount = Mask(accountNo) });
+                await _db.SaveChangesAsync(token);
+                return c;
+            }, ct);
         }
 
-        public async Task<SupplierBankChange> VerifyBankChangeAsync(Guid companyId, Guid changeId, Guid verifier, string note, bool approve, CancellationToken ct = default)
+        public Task<SupplierBankChange> VerifyBankChangeAsync(Guid companyId, Guid changeId, Guid verifier, string note, bool approve, CancellationToken ct = default)
         {
-            var c = await _db.SupplierBankChanges.FirstOrDefaultAsync(x => x.Id == changeId && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Change request not found.");
-            if (c.Status != "Pending") throw new InvalidOperationException("This request has already been decided.");
-            if (c.RequestedBy == verifier) throw new InvalidOperationException("The person who requested the change cannot verify it.");
-            if (string.IsNullOrWhiteSpace(note)) throw new InvalidOperationException("Record how the details were verified (e.g. call-back to the number on file).");
-            var s = await _db.Suppliers.FirstAsync(x => x.Id == c.SupplierId && x.CompanyId == companyId, ct);
-            c.VerifiedBy = verifier; c.VerificationNote = note; c.Status = approve ? "Verified" : "Rejected";
-            if (approve) { s.BankName = c.NewBankName; s.BankAccountNo = c.NewBankAccountNo; s.BankBranch = c.NewBankBranch; }
-            s.PaymentHold = false;
-            _audit.Record(companyId, verifier, approve ? "SupplierBank.ChangeVerified" : "SupplierBank.ChangeRejected", "AP", nameof(Supplier), s.Id, null, new { note });
-            await _db.SaveChangesAsync(ct); return c;
+            if (verifier == Guid.Empty || string.IsNullOrWhiteSpace(note))
+                throw new InvalidOperationException("An authenticated verifier and verification note are required.");
+            return _db.InTransactionAsync(async token =>
+            {
+                var supplierId = await _db.SupplierBankChanges.AsNoTracking()
+                    .Where(x => x.Id == changeId && x.CompanyId == companyId)
+                    .Select(x => (Guid?)x.SupplierId).FirstOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("Change request not found.");
+                await _db.AcquireTransactionLockAsync($"ap-supplier-bank:{companyId:N}:{supplierId:N}", token);
+                var c = await _db.SupplierBankChanges.FirstOrDefaultAsync(x => x.Id == changeId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Change request not found.");
+                await _db.Entry(c).ReloadAsync(token);
+                if (c.Status != "Pending") throw new InvalidOperationException("This request has already been decided.");
+                if (c.RequestedBy == verifier) throw new InvalidOperationException("The person who requested the change cannot verify it.");
+                var s = await _db.Suppliers.FirstAsync(x => x.Id == c.SupplierId && x.CompanyId == companyId, token);
+                await _db.Entry(s).ReloadAsync(token);
+                c.VerifiedBy = verifier; c.VerificationNote = note.Trim(); c.Status = approve ? "Verified" : "Rejected";
+                if (approve) { s.BankName = c.NewBankName; s.BankAccountNo = c.NewBankAccountNo; s.BankBranch = c.NewBankBranch; }
+                s.PaymentHold = false;
+                _audit.Record(companyId, verifier, approve ? "SupplierBank.ChangeVerified" : "SupplierBank.ChangeRejected", "AP", nameof(Supplier), s.Id, null, new { note });
+                await _db.SaveChangesAsync(token);
+                return c;
+            }, ct);
         }
 
         public Task<List<SupplierBankChange>> ListBankChangesAsync(Guid companyId, CancellationToken ct = default) =>
