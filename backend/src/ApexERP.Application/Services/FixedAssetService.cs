@@ -889,6 +889,8 @@ namespace ApexERP.Application.Services
                     .Concat(assetRevaluations.Select(x => x.RevaluationDate))
                     .Concat(assetImpairments.Where(x => x.Status == "Posted").Select(x => x.AssessmentDate))
                     .Concat(assetAllocations.Where(x => x.Status == "Posted").Select(x => x.AllocationDate))
+                    .Concat(asset.DisposalDate.HasValue
+                        ? new[] { asset.DisposalDate.Value } : Array.Empty<DateTime>())
                     .Concat(assets.Where(x => x.ParentAssetId == asset.Id && x.DisposalDate.HasValue)
                         .Select(x => x.DisposalDate!.Value))
                     .ToList();
