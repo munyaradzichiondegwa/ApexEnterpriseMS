@@ -65,6 +65,9 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
                 IndirectCostRatePct = 10m, RestrictionsJson = "{}", EnforceRestriction = true,
                 Status = GrantStatus.Active
             });
+            seed.GrantBudgetLines.AddRange(
+                new GrantBudgetLine { GrantId = grantId, GlAccountId = expenseId, PeriodYear = 2026, PeriodMonth = 11, BudgetAmount = 50m },
+                new GrantBudgetLine { GrantId = grantId, GlAccountId = expenseId, PeriodYear = 2026, PeriodMonth = 12, BudgetAmount = 200m });
             seed.JournalEntries.Add(new JournalEntry
             {
                 Id = sourceJournalId, CompanyId = companyId, EntryNo = "GRANT-DIRECT-COST-001",
@@ -109,6 +112,14 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
         Assert.Equal($"GRANT-RECOVERY-{grantId:N}-202611", recovery.Reference);
         Assert.Equal(JournalSource.Manual, recovery.Source);
         Assert.Equal(JournalStatus.Posted, recovery.Status);
+
+        var donorReport = await grants.GenerateDonorReportAsync(
+            companyId, grantId, new DateTime(2026, 11, 1), recoveryDate);
+        Assert.Equal(50m, donorReport.TotalBudget);
+        Assert.Equal(110m, donorReport.TotalActual);
+        Assert.Equal(10m, donorReport.IndirectCostRecovered);
+        Assert.Equal(new DateTime(2026, 11, 1), donorReport.PeriodStart);
+        Assert.Equal(recoveryDate, donorReport.PeriodEnd);
 
         var retry = await grants.CalculateAndPostIndirectCostRecoveryAsync(
             companyId, grantId, recoveryDate, expenseId, incomeId);
