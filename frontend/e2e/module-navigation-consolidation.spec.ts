@@ -104,9 +104,12 @@ test("sidebar groups modules, pins Dashboard, and supports Ctrl+K quick-jump", a
 });
 
 test("sector navigation is hidden when the tenant plan does not license those modules", async ({ page }) => {
-  await installNavigationSession(page, ["gl", "reports"]);
+  await installNavigationSession(page, ["gl", "reports"], "NON_PROFIT");
   await page.setViewportSize({ width: 1440, height: 900 });
+  const subscriptionLoaded = page.waitForResponse((response) => response.url().includes("/organisation/subscription"));
+  const profileLoaded = page.waitForResponse((response) => response.url().includes("/organisation/deployment-profiles"));
   await page.goto("/dashboard");
+  await Promise.all([subscriptionLoaded, profileLoaded]);
 
   const nav = page.getByRole("navigation", { name: "Primary navigation" });
   await expect(nav.getByRole("button", { name: "Specialized / Sector" })).toHaveCount(0);
