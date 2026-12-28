@@ -41,6 +41,7 @@ export default function InventoryPage() {
   const [movements, setMovements] = useState<Movement[]>([]);
   const [warehouseBalances, setWarehouseBalances] = useState<WarehouseBalance[]>([]);
   const [transferForm, setTransferForm] = useState({ itemId: "", sourceWarehouseId: "", destinationWarehouseId: "", quantity: 1, transferDate: today() });
+  const [openingForm, setOpeningForm] = useState({ itemId: "", warehouseId: "", quantity: 1, openingDate: today(), evidenceReference: "", fifoUnitCost: "" });
   const [tab, setTab] = useState<"items" | "movements" | "transfers" | "warehouses" | "reorder" | "accounting" | "counts" | "expiry" | "quarantine" | "reconciliation">("items");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -69,6 +70,7 @@ export default function InventoryPage() {
       setSelected(v => v || i.data[0]?.id || "");
       setMoveForm(v => ({ ...v, itemId: v.itemId || i.data[0]?.id || "" }));
       setTransferForm(v => ({ ...v, itemId: v.itemId || i.data[0]?.id || "", sourceWarehouseId: v.sourceWarehouseId || w.data[0]?.id || "", destinationWarehouseId: v.destinationWarehouseId || w.data.find((x: Warehouse) => x.id !== w.data[0]?.id)?.id || "" }));
+      setOpeningForm(v => ({ ...v, itemId: v.itemId || i.data[0]?.id || "", warehouseId: v.warehouseId || w.data[0]?.id || "" }));
     } catch (e) { setError(extractErrorMessage(e)); }
   }
   async function quarantineLot(balanceId: string, reason: string) {
@@ -156,6 +158,24 @@ export default function InventoryPage() {
       setSelected(transferForm.itemId);
       setTransferForm(v => ({ ...v, quantity: 1 }));
     }, "Warehouse transfer posted. Company-wide quantity and GL value are unchanged.");
+  }
+
+  async function allocateOpeningStock(e: React.FormEvent) {
+    e.preventDefault();
+    const item = items.find(x => x.id === openingForm.itemId);
+    await submit(async () => {
+      await api.post("/inventory/movements/allocate-opening", {
+        itemId: openingForm.itemId,
+        warehouseId: openingForm.warehouseId,
+        quantity: Number(openingForm.quantity),
+        openingDate: openingForm.openingDate,
+        evidenceReference: openingForm.evidenceReference.trim(),
+        fifoUnitCost: item?.valuationMethod === "FIFO" && openingForm.fifoUnitCost !== ""
+          ? Number(openingForm.fifoUnitCost) : null
+      });
+      setSelected(openingForm.itemId);
+      setOpeningForm(v => ({ ...v, quantity: 1, evidenceReference: "", fifoUnitCost: "" }));
+    }, "Opening stock allocated. Company-wide quantity and GL value are unchanged.");
   }
   const selectedItem = items.find(i => i.id === selected);
   const bookValue = items.reduce((sum, i) => sum + i.quantityOnHand * i.averageCost, 0);
@@ -277,16 +297,29 @@ export default function InventoryPage() {
         {!warehouseBalances.length&&<p className="text-sm text-slate-500 py-4">No warehouse balances are recorded for this item.</p>}
         <p className="text-xs text-slate-500 mt-3">Balances are derived from warehouse-tagged movements. Unassigned opening movements are not allocated to a warehouse. FIFO values use remaining cost layers; AVCO values use the item average cost.</p>
       </section>
-      <form onSubmit={transferStock} className="card space-y-3 h-fit">
-        <h2 className="font-semibold">Transfer stock</h2>
-        <p className="text-sm text-slate-500">Moves stock between active warehouses without changing company-wide stock quantity or posting an artificial expense or receipt.</p>
-        <div><label className="label">Item</label><select className="input" required value={transferForm.itemId} onChange={e=>setTransferForm({...transferForm,itemId:e.target.value})}><option value="">Select item</option>{items.filter(i=>i.isActive).map(i=><option key={i.id} value={i.id}>{i.sku} — {i.name}</option>)}</select></div>
-        <div><label className="label">From warehouse</label><select className="input" required value={transferForm.sourceWarehouseId} onChange={e=>setTransferForm({...transferForm,sourceWarehouseId:e.target.value})}><option value="">Select source</option>{warehouses.filter(w=>w.isActive).map(w=><option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select></div>
-        <div><label className="label">To warehouse</label><select className="input" required value={transferForm.destinationWarehouseId} onChange={e=>setTransferForm({...transferForm,destinationWarehouseId:e.target.value})}><option value="">Select destination</option>{warehouses.filter(w=>w.isActive&&w.id!==transferForm.sourceWarehouseId).map(w=><option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select></div>
-        <div><label className="label">Quantity</label><input className="input" type="number" min="0.000001" step="0.000001" required value={transferForm.quantity} onChange={e=>setTransferForm({...transferForm,quantity:Number(e.target.value)})}/></div>
-        <div><label className="label">Transfer date</label><input className="input" type="date" required value={transferForm.transferDate} onChange={e=>setTransferForm({...transferForm,transferDate:e.target.value})}/></div>
-        <button className="btn-primary w-full" disabled={busy||!transferForm.itemId||!transferForm.sourceWarehouseId||!transferForm.destinationWarehouseId||transferForm.sourceWarehouseId===transferForm.destinationWarehouseId}>Post transfer</button>
-      </form>
+      <div className="space-y-5">
+        <form onSubmit={transferStock} className="card space-y-3 h-fit">
+          <h2 className="font-semibold">Transfer stock</h2>
+          <p className="text-sm text-slate-500">Moves stock between active warehouses without changing company-wide stock quantity or posting an artificial expense or receipt.</p>
+          <div><label className="label">Item</label><select className="input" required value={transferForm.itemId} onChange={e=>setTransferForm({...transferForm,itemId:e.target.value})}><option value="">Select item</option>{items.filter(i=>i.isActive).map(i=><option key={i.id} value={i.id}>{i.sku} — {i.name}</option>)}</select></div>
+          <div><label className="label">From warehouse</label><select className="input" required value={transferForm.sourceWarehouseId} onChange={e=>setTransferForm({...transferForm,sourceWarehouseId:e.target.value})}><option value="">Select source</option>{warehouses.filter(w=>w.isActive).map(w=><option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select></div>
+          <div><label className="label">To warehouse</label><select className="input" required value={transferForm.destinationWarehouseId} onChange={e=>setTransferForm({...transferForm,destinationWarehouseId:e.target.value})}><option value="">Select destination</option>{warehouses.filter(w=>w.isActive&&w.id!==transferForm.sourceWarehouseId).map(w=><option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select></div>
+          <div><label className="label">Quantity</label><input className="input" type="number" min="0.000001" step="0.000001" required value={transferForm.quantity} onChange={e=>setTransferForm({...transferForm,quantity:Number(e.target.value)})}/></div>
+          <div><label className="label">Transfer date</label><input className="input" type="date" required value={transferForm.transferDate} onChange={e=>setTransferForm({...transferForm,transferDate:e.target.value})}/></div>
+          <button className="btn-primary w-full" disabled={busy||!transferForm.itemId||!transferForm.sourceWarehouseId||!transferForm.destinationWarehouseId||transferForm.sourceWarehouseId===transferForm.destinationWarehouseId}>Post transfer</button>
+        </form>
+        <form onSubmit={allocateOpeningStock} className="card space-y-3 h-fit">
+          <h2 className="font-semibold">Allocate unassigned opening stock</h2>
+          <p className="text-sm text-slate-500">Assigns existing company stock to a warehouse. It does not increase company quantity or post a duplicate GL entry. Existing traceability and quarantine identities move with the stock.</p>
+          <div><label className="label">Item</label><select className="input" required value={openingForm.itemId} onChange={e=>setOpeningForm({...openingForm,itemId:e.target.value})}><option value="">Select item</option>{items.filter(i=>i.isActive).map(i=><option key={i.id} value={i.id}>{i.sku} — {i.name}</option>)}</select></div>
+          <div><label className="label">Warehouse</label><select className="input" required value={openingForm.warehouseId} onChange={e=>setOpeningForm({...openingForm,warehouseId:e.target.value})}><option value="">Select warehouse</option>{warehouses.filter(w=>w.isActive).map(w=><option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select></div>
+          <div><label className="label">Quantity to allocate</label><input className="input" type="number" min="0.000001" step="0.000001" required value={openingForm.quantity} onChange={e=>setOpeningForm({...openingForm,quantity:Number(e.target.value)})}/></div>
+          <div><label className="label">Effective opening date</label><input className="input" type="date" required value={openingForm.openingDate} onChange={e=>setOpeningForm({...openingForm,openingDate:e.target.value})}/></div>
+          <div><label className="label">Source evidence reference</label><input className="input" maxLength={100} required value={openingForm.evidenceReference} onChange={e=>setOpeningForm({...openingForm,evidenceReference:e.target.value})} placeholder="Opening count / migration reference"/></div>
+          {items.find(i=>i.id===openingForm.itemId)?.valuationMethod==="FIFO"&&<div><label className="label">FIFO unit cost for unlayered quantity (optional)</label><input className="input" type="number" min="0" step="0.000001" value={openingForm.fifoUnitCost} onChange={e=>setOpeningForm({...openingForm,fifoUnitCost:e.target.value})}/><p className="text-xs text-slate-500 mt-1">Required only when the unassigned balance contains quantity without an existing FIFO cost layer.</p></div>}
+          <button className="btn-primary w-full" disabled={busy||!openingForm.itemId||!openingForm.warehouseId||!openingForm.evidenceReference.trim()}>Allocate opening stock</button>
+        </form>
+      </div>
     </div>}
 
     {tab === "warehouses" && <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
