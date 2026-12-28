@@ -1882,12 +1882,19 @@ public sealed class SupplyChainIntegrationTests
             Assert.Equal(ApSupplierCreditNoteStatus.Posted,
                 (await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == creditNoteId)).Status);
 
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.ReverseSupplierCreditNoteAsync(companyId, creditNoteId,
+                    UtcDate(5), Guid.NewGuid(), "Reject reversal before allocation reversal"));
+
             await ap.ReverseSupplierCreditNoteAsync(companyId, creditNoteId,
                 UtcDate(7), Guid.NewGuid(), "Correct the original credit note");
             Assert.Equal(ApSupplierCreditNoteStatus.Reversed,
                 (await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == creditNoteId)).Status);
             var ageingAfterNoteReversal = await ap.GetAgeingAsync(companyId, new DateTime(2026, 12, 31));
             Assert.Equal(20m, Assert.Single(ageingAfterNoteReversal).Total);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.CreateSupplierCreditNotesFromReturnAsync(companyId, returnId, UtcDate(6)));
 
             var replacement = Assert.Single(await ap.CreateSupplierCreditNotesFromReturnAsync(
                 companyId, returnId, UtcDate(8)));

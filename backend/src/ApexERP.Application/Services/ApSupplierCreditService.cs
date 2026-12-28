@@ -53,6 +53,12 @@ namespace ApexERP.Application.Services
                 if (allPriorNotes.Any(x => x.SupplierReturnId == supplierReturnId &&
                     x.Status != ApSupplierCreditNoteStatus.Reversed))
                     throw new InvalidOperationException("An active supplier credit note already exists for this return and source invoice.");
+                // A replacement must not overlap the historical life of a reversed
+                // credit for the same return, even when the current balance is clear.
+                if (allPriorNotes.Any(x => x.SupplierReturnId == supplierReturnId &&
+                    x.Status == ApSupplierCreditNoteStatus.Reversed &&
+                    (!x.ReversedAtUtc.HasValue || creditNoteDate.Date < x.ReversedAtUtc.Value.Date)))
+                    throw new InvalidOperationException("A replacement credit note cannot precede the reversal of an earlier credit for this return.");
                 var priorNotes = allPriorNotes.Where(x => x.Status != ApSupplierCreditNoteStatus.Reversed).ToList();
                 var taxComponents = await _db.InvoiceTaxComponents.Where(x => x.CompanyId == companyId &&
                     x.InvoiceKind == "AP" && invoiceIds.Contains(x.InvoiceId)).ToListAsync(token);
@@ -562,6 +568,12 @@ namespace ApexERP.Application.Services
                     .SumAsync(x => (decimal?)x.AppliedAmount, token) ?? 0m;
                 if (note.CreditBalance != note.SupplierCreditAmount || Math.Abs(activeApplications) > 0.01m)
                     throw new InvalidOperationException("All credit applications must be reversed before the credit note.");
+                // A note cannot be reversed historically before an application was
+                // reversed: that would leave an allocation against a non-existent credit.
+                if (await _db.ApSupplierCreditApplications.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ApSupplierCreditNoteId == note.Id &&
+                    x.ReversedAtUtc.HasValue && x.ReversedAtUtc.Value.Date > reversalDate.Date, token))
+                    throw new InvalidOperationException("A credit note reversal cannot precede the reversal of its applications.");
                 var originalJournalPosted = await _db.JournalEntries.AnyAsync(x =>
                     x.CompanyId == companyId && x.Id == note.JournalEntryId.Value && x.Status == JournalStatus.Posted, token);
                 if (!originalJournalPosted || await _db.JournalEntries.AnyAsync(x =>
