@@ -66,7 +66,7 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
             });
             seed.JournalEntries.Add(new JournalEntry
             {
-                CompanyId = companyId, EntryNo = "MANUAL-UNRELATED-ASSET",
+                Id = Guid.NewGuid(), CompanyId = companyId, EntryNo = "MANUAL-UNRELATED-ASSET",
                 EntryDate = acquisitionDate, PeriodId = periodId, Source = JournalSource.Manual,
                 Reference = "FA-UNRELATED-001", Status = JournalStatus.Posted,
                 Lines = new List<JournalLine>
