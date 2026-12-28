@@ -948,7 +948,23 @@ namespace ApexERP.Application.Services
                             .Where(x => x != null)
                             .Sum(x => x!.Lines.Where(line => line.GlAccountId == category?.AssetAccountId)
                                 .Sum(line => line.BaseDebit - line.BaseCredit));
-                        var expectedDisposedGrossCost = asset.AcquisitionCost + revaluationCostMovement;
+                        var incomingComponentSurplus = assetAllocations
+                            .Where(x => x.ComponentAssetId == asset.Id && x.Status == "Posted")
+                            .Sum(x => x.AllocatedRevaluationSurplus);
+                        var outgoingComponentSurplus = assetAllocations
+                            .Where(x => x.ParentAssetId == asset.Id && x.Status == "Posted")
+                            .Sum(x => x.AllocatedRevaluationSurplus);
+                        var expectedDisposedGrossCost = asset.AcquisitionCost + revaluationCostMovement +
+                            incomingComponentSurplus - outgoingComponentSurplus;
+                        var incomingComponentDepreciation = assetAllocations
+                            .Where(x => x.ComponentAssetId == asset.Id && x.Status == "Posted")
+                            .Sum(x => x.AllocatedAccumulatedDepreciation);
+                        var outgoingComponentDepreciation = assetAllocations
+                            .Where(x => x.ParentAssetId == asset.Id && x.Status == "Posted")
+                            .Sum(x => x.AllocatedAccumulatedDepreciation);
+                        var expectedDisposedAccumulatedDepreciation = assetDepreciation.Sum(x => x.Amount) +
+                            assetImpairments.Where(x => x.Status == "Posted").Sum(x => x.ImpairmentLoss) +
+                            incomingComponentDepreciation - outgoingComponentDepreciation;
                         var disposedAccumulatedDepreciation = accumulatedDebits.Sum(x => x.BaseDebit);
                         var disposedNbv = disposedGrossCost - disposedAccumulatedDepreciation;
                         var expectedGainLoss = asset.DisposalProceeds!.Value - disposedNbv;
@@ -972,6 +988,7 @@ namespace ApexERP.Application.Services
                             accumulatedDebits.Count == 1 && proceedsMatch && expectedGainLossLine &&
                             onlyExpectedAccounts && lines.Sum(x => x.BaseDebit) == lines.Sum(x => x.BaseCredit) &&
                             disposedGrossCost > 0m && disposedGrossCost == expectedDisposedGrossCost &&
+                            disposedAccumulatedDepreciation == expectedDisposedAccumulatedDepreciation &&
                             disposedAccumulatedDepreciation <= disposedGrossCost;
                     }
                 }
