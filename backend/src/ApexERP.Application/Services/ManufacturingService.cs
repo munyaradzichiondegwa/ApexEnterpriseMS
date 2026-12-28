@@ -563,6 +563,8 @@ namespace ApexERP.Application.Services
                 var finalInspection = await _db.ManufacturingInspections.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.WorkOrderId == wo.Id && x.InspectionType == "Final", token)
                     ?? throw new InvalidOperationException("A final inspection is required before scrap can be posted.");
+                if (postingDate.Date < finalInspection.InspectionDate.Date)
+                    throw new InvalidOperationException("Scrap cannot be posted before its source final inspection date.");
                 if (operations.Count == 0 || operations.Any(x => x.Status != "Completed") ||
                     await _db.ManufacturingReworkRecords.AnyAsync(x => x.CompanyId == companyId &&
                         x.WorkOrderId == wo.Id && (x.Status == "Draft" || x.Status == "Approved"), token))
