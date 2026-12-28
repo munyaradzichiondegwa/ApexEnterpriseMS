@@ -80,13 +80,12 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
 
         disposed.DisposalDate = date.AddDays(2);
         await ctx.SaveChangesAsync();
-        // Simulate out-of-band database corruption without weakening the EF ledger guard.
-        // ExecuteUpdate bypasses SaveChanges interceptors while preserving the posted journal state.
-        await ctx.JournalEntries.Where(x => x.Id == disposal.Id)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.EntryDate, date.AddDays(3)));
-        await ctx.Entry(disposal).ReloadAsync();
-        var mismatchedJournalDate = await service.GetLifecycleReconciliationAsync(company);
-        Assert.False(mismatchedJournalDate.Rows.Single(x => x.AssetId == asset.Id).DisposalEvidenceComplete);
+        // The database's append-only journal guard rejects direct edits to posted entries.
+        await Assert.ThrowsAsync<PostgresException>(() => ctx.JournalEntries
+            .Where(x => x.Id == disposal.Id)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.EntryDate, date.AddDays(3))));
+        var protectedJournal = await service.GetLifecycleReconciliationAsync(company);
+        Assert.True(protectedJournal.Reconciled, string.Join("; ", protectedJournal.Rows.SelectMany(x => x.Exceptions)));
     }
 
 }
