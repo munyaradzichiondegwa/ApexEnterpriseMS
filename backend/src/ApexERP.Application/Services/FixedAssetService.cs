@@ -583,6 +583,18 @@ namespace ApexERP.Application.Services
                     .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("Company functional currency is not configured.");
+                var categoryAccounts = await _db.GlAccounts.Where(a =>
+                    a.CompanyId == companyId &&
+                    (a.Id == category.AssetAccountId || a.Id == category.AccumulatedDepreciationAccountId))
+                    .ToDictionaryAsync(a => a.Id, token);
+                if (categoryAccounts.Count != 2 ||
+                    categoryAccounts[category.AssetAccountId].Type != GlAccountType.Asset ||
+                    categoryAccounts[category.AssetAccountId].IsActive == false ||
+                    categoryAccounts[category.AssetAccountId].IsPostable == false ||
+                    categoryAccounts[category.AccumulatedDepreciationAccountId].Type != GlAccountType.Asset ||
+                    categoryAccounts[category.AccumulatedDepreciationAccountId].IsActive == false ||
+                    categoryAccounts[category.AccumulatedDepreciationAccountId].IsPostable == false)
+                    throw new InvalidOperationException("Fixed-asset disposal requires active, postable same-company asset-cost and accumulated-depreciation control accounts.");
                 var gainLoss = proceeds - asset.CurrentNbv;
                 if (proceeds > 0m && !await _db.GlAccounts.AnyAsync(a =>
                     a.Id == bankOrReceivableAccountId && a.CompanyId == companyId &&
@@ -1120,7 +1132,8 @@ namespace ApexERP.Application.Services
                         asset.DisposalDate.Value.Date >= asset.AcquisitionDate.Date &&
                         asset.DisposalProceeds.HasValue && JournalIsPosted(asset.DisposalJournalEntryId) &&
                         disposalJournal != null && disposalJournal.EntryDate.Date == asset.DisposalDate.Value.Date &&
-                        disposalJournal.Source == JournalSource.Assets && disposalJournal.Reference == asset.AssetNo;
+                        disposalJournal.Source == JournalSource.Assets && disposalJournal.Reference == asset.AssetNo &&
+                        !disposalJournal.ReversalOfId.HasValue && disposalJournal.PeriodId != Guid.Empty;
                     if (disposalEvidenceComplete && disposalJournal != null)
                     {
                         var category = await _db.AssetCategories.SingleOrDefaultAsync(x =>
