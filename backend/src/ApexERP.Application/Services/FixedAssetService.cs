@@ -719,7 +719,7 @@ namespace ApexERP.Application.Services
             var assetIds = assets.Select(x => x.Id).ToArray();
             var depreciation = await _db.DepreciationEntries.Where(x =>
                 x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
-                .Select(x => new { x.FixedAssetId, x.PeriodDate, x.JournalEntryId }).ToListAsync(ct);
+                .Select(x => new { x.FixedAssetId, x.PeriodDate, x.Amount, x.JournalEntryId }).ToListAsync(ct);
             var revaluations = await _db.AssetRevaluations.Where(x =>
                 x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
                 .Select(x => new { x.FixedAssetId, x.RevaluationDate, x.JournalEntryId }).ToListAsync(ct);
