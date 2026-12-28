@@ -779,10 +779,59 @@ namespace ApexERP.Application.Services
                 {
                     var category = await _db.AssetCategories.FirstOrDefaultAsync(x =>
                         x.CompanyId == companyId && x.Id == asset.CategoryId, ct);
-                    if (!acquisitionSources.TryGetValue(asset.AcquisitionJournalLineId.Value, out var source) ||
-                        category == null || source.GlAccountId != category.AssetAccountId ||
+                    var hasSource = acquisitionSources.TryGetValue(
+                        asset.AcquisitionJournalLineId.Value, out var source);
+                    var transferredComponentCost = allocations
+                        .Where(x => x.ParentAssetId == asset.Id && x.Status == "Posted")
+                        .Sum(x => x.AllocatedCost);
+                    var receivedComponentCost = allocations
+                        .Where(x => x.ComponentAssetId == asset.Id && x.Status == "Posted")
+                        .Sum(x => x.AllocatedCost);
+                    var expectedHistoricalAcquisitionCost = asset.AcquisitionCost -
+                        receivedComponentCost + transferredComponentCost;
+                    var isOpeningSource = hasSource && source!.Source == JournalSource.Assets &&
+                        (source.Reference == asset.AssetNo + "-OPENING" ||
+                            (source.Reference == asset.AssetNo &&
+                                source.EntryDate.Date > asset.AcquisitionDate.Date));
+                    var expectedOpeningRevaluationSurplus = 0m;
+                    if (isOpeningSource)
+                    {
+                        // Opening registers may carry revaluation uplift in the asset-cost
+                        // debit or separately in equity. Reconstruct the opening surplus so
+                        // either evidenced journal presentation reconciles without confusing
+                        // later revaluation movements with historical acquisition cost.
+                        var surplusAccountIds = category?.RevaluationSurplusEquityAccountId is Guid surplusAccountId
+                            ? new HashSet<Guid> { surplusAccountId } : new HashSet<Guid>();
+                        var postOpeningRevaluationMovement = revaluations
+                            .Where(x => x.FixedAssetId == asset.Id && x.JournalEntryId.HasValue &&
+                                x.RevaluationDate.Date >= source!.EntryDate.Date)
+                            .Select(x => journalById.GetValueOrDefault(x.JournalEntryId!.Value))
+                            .Where(x => x != null)
+                            .Sum(x => x!.Lines.Where(line => surplusAccountIds.Contains(line.GlAccountId))
+                                .Sum(line => line.BaseCredit - line.BaseDebit));
+                        var postOpeningImpairmentSurplusMovement = impairments
+                            .Where(x => x.FixedAssetId == asset.Id && x.Status == "Posted" &&
+                                x.JournalEntryId.HasValue && x.AssessmentDate.Date >= source!.EntryDate.Date)
+                            .Select(x => journalById.GetValueOrDefault(x.JournalEntryId!.Value))
+                            .Where(x => x != null)
+                            .Sum(x => x!.Lines.Where(line => surplusAccountIds.Contains(line.GlAccountId))
+                                .Sum(line => line.BaseCredit - line.BaseDebit));
+                        var transferredComponentSurplus = allocations
+                            .Where(x => x.ParentAssetId == asset.Id && x.Status == "Posted")
+                            .Sum(x => x.AllocatedRevaluationSurplus);
+                        var receivedComponentSurplus = allocations
+                            .Where(x => x.ComponentAssetId == asset.Id && x.Status == "Posted")
+                            .Sum(x => x.AllocatedRevaluationSurplus);
+                        expectedOpeningRevaluationSurplus = asset.CumulativeRevaluationSurplus +
+                            transferredComponentSurplus - receivedComponentSurplus -
+                            postOpeningRevaluationMovement - postOpeningImpairmentSurplusMovement;
+                    }
+                    if (!hasSource || category == null || source!.GlAccountId != category.AssetAccountId ||
                         source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
-                        source.BaseCredit != 0m || source.BaseDebit <= 0m ||
+                        source.BaseCredit != 0m ||
+                        (source.BaseDebit != expectedHistoricalAcquisitionCost &&
+                            (!isOpeningSource || source.BaseDebit !=
+                                expectedHistoricalAcquisitionCost + expectedOpeningRevaluationSurplus)) ||
                         (source.EntryDate.Date > asset.AcquisitionDate.Date &&
                             !(source.Source == JournalSource.Assets &&
                                 (source.Reference == asset.AssetNo || source.Reference == asset.AssetNo + "-OPENING"))) ||

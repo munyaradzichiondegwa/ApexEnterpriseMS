@@ -49,6 +49,19 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => gl.ReverseAsync(company, journal, date, "Attempt reversal"));
         var result = await service.GetLifecycleReconciliationAsync(company);
         Assert.True(result.Reconciled, string.Join("; ", result.Rows.SelectMany(x => x.Exceptions)));
+
+        // The linked posted debit must continue to equal the asset's recorded acquisition cost.
+        asset.AcquisitionCost = 99m;
+        await ctx.SaveChangesAsync();
+        var mismatchedCost = await service.GetLifecycleReconciliationAsync(company);
+        var mismatchedCostRow = Assert.Single(mismatchedCost.Rows);
+        Assert.False(mismatchedCostRow.JournalEvidenceComplete);
+        Assert.False(mismatchedCost.Reconciled);
+
+        asset.AcquisitionCost = 100m;
+        await ctx.SaveChangesAsync();
+        var restored = await service.GetLifecycleReconciliationAsync(company);
+        Assert.True(restored.Reconciled, string.Join("; ", restored.Rows.SelectMany(x => x.Exceptions)));
     }
 
     [PostgresFact]
