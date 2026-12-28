@@ -462,11 +462,16 @@ namespace ApexERP.Application.Services
                     reversal.Reference == original.Reference &&
                     HasExactOppositeLines(original, reversal);
                 if (note.Status == ApSupplierCreditNoteStatus.Posted &&
-                    (original.Status != JournalStatus.Posted || hasReversal))
+                    original.Status != JournalStatus.Posted)
                 {
                     if (noteInPeriod)
-                        exceptions.Add($"AP supplier credit note {note.CreditNoteNo} has a lifecycle status that does not agree with its source journal and was excluded from tax returns.");
+                        exceptions.Add($"AP supplier credit note {note.CreditNoteNo} is marked Posted but its original journal is not Posted; it was excluded from tax returns.");
                     continue;
+                }
+                if (note.Status == ApSupplierCreditNoteStatus.Posted && hasReversal && !validReversal)
+                {
+                    if (noteInPeriod)
+                        exceptions.Add($"AP supplier credit note {note.CreditNoteNo} has an invalid reversal link; its still-posted original credit-note movement is retained.");
                 }
                 if (note.Status == ApSupplierCreditNoteStatus.Reversed && !validReversal)
                 {

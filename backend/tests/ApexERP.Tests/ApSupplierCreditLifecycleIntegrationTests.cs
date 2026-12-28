@@ -218,6 +218,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             DueDate = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc), Currency = "USD", ExchangeRate = 1m,
             Subtotal = 110m, VatAmount = 16.5m, WhtAmount = 5.5m, Total = 126.5m,
             Outstanding = sourceOutstanding, Status = InvoiceStatus.Posted, JournalEntryId = sourceJournalId,
+            VatInputAccountId = vatAccountId, WhtPayableAccountId = whtAccountId,
             PurchaseOrderId = purchaseOrderId, MatchStatus = "Matched",
             Lines = new List<ApInvoiceLine>
             {
@@ -396,6 +397,19 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
                 f.CompanyId, new DateTime(2026, 12, 1), new DateTime(2026, 12, 10));
             Assert.Equal(13.2m, creditDateVat.InputVat);
             Assert.Empty(creditDateVat.Exceptions ?? Array.Empty<string>());
+
+            // A stray reversal pointer must not erase an otherwise valid, still-posted
+            // supplier credit note from the tax period. The bad link is reported.
+            note.ReversalJournalEntryId = f.TargetJournalId;
+            await ctx.SaveChangesAsync();
+            var creditDateWithInvalidReversal = await taxCompliance.GenerateVatReturnAsync(
+                f.CompanyId, new DateTime(2026, 12, 1), new DateTime(2026, 12, 10));
+            Assert.Equal(13.2m, creditDateWithInvalidReversal.InputVat);
+            Assert.Contains(creditDateWithInvalidReversal.Exceptions ?? Array.Empty<string>(),
+                x => x.Contains("invalid reversal link", StringComparison.OrdinalIgnoreCase));
+            note.ReversalJournalEntryId = null;
+            await ctx.SaveChangesAsync();
+
             var creditDateWht = await taxCompliance.GenerateWhtReportAsync(
                 f.CompanyId, new DateTime(2026, 12, 1), new DateTime(2026, 12, 10));
             var creditWhtLine = Assert.Single(creditDateWht.Lines.Where(x => x.InvoiceNo == note.CreditNoteNo));
