@@ -475,9 +475,7 @@ public sealed class InventoryCountTraceabilityIntegrationTests
                 WarehouseId = warehouseId, LotNumber = "UNEXPIRED-LOT",
                 ExpiryDate = new DateTime(2026, 12, 31), QuantityOnHand = 1m,
                 UnitCost = 5m, SourceMovementId = sourceMovementId,
-                IsQuarantined = true, QuarantineReason = "Quality review pending",
-                QuarantinedAt = DateTime.SpecifyKind(new DateTime(2026, 12, 27), DateTimeKind.Utc),
-                QuarantinedBy = Guid.NewGuid()
+                IsQuarantined = false
             });
             await seed.SaveChangesAsync();
         }
@@ -485,6 +483,8 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         await using var context = db.NewContext(companyId);
         var service = new InventoryService(context,
             new GlPostingService(context, new AuditService(context), new JournalControlOptions()));
+        await service.SetLotQuarantineAsync(companyId, lotBalanceId, true,
+            "Quality review pending", Guid.NewGuid());
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.IssueAsync(companyId, itemId, warehouseId, 1m, writeOffDate,
                 MovementType.Adjustment, "EXPIRY-WRITEOFF:FORGED",
