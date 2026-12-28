@@ -1173,8 +1173,12 @@ namespace ApexERP.Application.Services
         private async Task<bool> HasPostedGoodsReceiptEvidenceAsync(
             Guid companyId, Guid goodsReceiptId, CancellationToken ct)
         {
-            var sourceLineCount = await _db.GoodsReceiptLines.CountAsync(x =>
-                x.CompanyId == companyId && x.GoodsReceiptId == goodsReceiptId, ct);
+            // GoodsReceiptLine is a child row and has no independent CompanyId;
+            // scope the count through its owning receipt, just like the evidence query.
+            var sourceLineCount = await (from line in _db.GoodsReceiptLines
+                join receipt in _db.GoodsReceipts on line.GoodsReceiptId equals receipt.Id
+                where line.GoodsReceiptId == goodsReceiptId && receipt.CompanyId == companyId
+                select line.Id).CountAsync(ct);
             if (sourceLineCount == 0) return false;
             var evidencedLineCount = await (from line in _db.GoodsReceiptLines
                 join receipt in _db.GoodsReceipts on line.GoodsReceiptId equals receipt.Id
