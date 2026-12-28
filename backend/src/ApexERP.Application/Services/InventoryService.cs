@@ -502,6 +502,9 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException("Expiry-tracked inventory contains a traceability balance without an expiry date; reconcile it before issuing stock.");
                     if (isExplicitExpiryWriteOff && traceBalances.Any(x => !x.IsQuarantined))
                         throw new InvalidOperationException("An expiry write-off must identify a quarantined traceability balance; quarantine the exact lot or serial before posting its write-off.");
+                    if (isExplicitExpiryWriteOff && traceBalances.Any(x =>
+                        !x.ExpiryDate.HasValue || x.ExpiryDate.Value.Date >= date.Date))
+                        throw new InvalidOperationException("An expiry write-off must identify stock that was expired on or before the write-off date; a caller-supplied reference cannot convert unexpired stock into an expiry disposal.");
                     if (autoSelectFefo)
                     {
                         // FEFO governs physical lot selection, not the financial FIFO cost-layer
