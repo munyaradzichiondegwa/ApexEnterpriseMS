@@ -50,12 +50,19 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
                     Id = incomeId, CompanyId = companyId, Code = "4100",
                     Name = "Overhead recovery income", Type = GlAccountType.Income, IsActive = true
                 });
-            seed.AccountingPeriods.Add(new AccountingPeriod
-            {
-                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 11,
-                StartDate = new DateTime(2026, 11, 1), EndDate = recoveryDate,
-                Status = PeriodStatus.Open
-            });
+            seed.AccountingPeriods.AddRange(
+                new AccountingPeriod
+                {
+                    Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 11,
+                    StartDate = new DateTime(2026, 11, 1), EndDate = recoveryDate,
+                    Status = PeriodStatus.Open
+                },
+                new AccountingPeriod
+                {
+                    CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                    StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                    Status = PeriodStatus.Open
+                });
             seed.Grants.Add(new Grant
             {
                 Id = grantId, CompanyId = companyId, GrantNo = "GRANT-ZWG-001",
@@ -120,6 +127,14 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
         Assert.Equal(10m, donorReport.IndirectCostRecovered);
         Assert.Equal(new DateTime(2026, 11, 1), donorReport.PeriodStart);
         Assert.Equal(recoveryDate, donorReport.PeriodEnd);
+
+        await gl.ReverseAsync(companyId, recovery.Id, new DateTime(2026, 12, 5),
+            "Reverse the grant recovery in the following reporting period");
+        var reversalPeriodReport = await grants.GenerateDonorReportAsync(
+            companyId, grantId, new DateTime(2026, 12, 1), new DateTime(2026, 12, 31));
+        Assert.Equal(200m, reversalPeriodReport.TotalBudget);
+        Assert.Equal(-10m, reversalPeriodReport.TotalActual);
+        Assert.Equal(-10m, reversalPeriodReport.IndirectCostRecovered);
 
         var retry = await grants.CalculateAndPostIndirectCostRecoveryAsync(
             companyId, grantId, recoveryDate, expenseId, incomeId);
