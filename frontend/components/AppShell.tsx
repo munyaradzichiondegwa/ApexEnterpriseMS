@@ -250,9 +250,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     <div className="px-4 py-5 border-b border-brand-800">
       <BrandMark />
       <div className="mt-3">
-        <label className="sr-only" htmlFor="apex-module-quick-jump">Find a module</label>
         <input
-          id="apex-module-quick-jump"
+          aria-label="Find a module"
           data-apex-module-search
           type="search"
           value={navQuery}
