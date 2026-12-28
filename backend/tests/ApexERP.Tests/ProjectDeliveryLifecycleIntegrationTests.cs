@@ -700,7 +700,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 ArInvoiceId = firstInvoiceId, CustomerId = customerId, Amount = 10.7m,
                 Reason = "Approved milestone scope reduction", Status = "Posted",
                 JournalEntryId = creditJournal.Id, RevenueReversalAccountId = revenueId,
-                ArControlAccountId = arId, PreparedBy = preparer, ApprovedBy = approver
+                ArControlAccountId = arId, VatOutputAccountId = vatOutputId,
+                PreparedBy = preparer, ApprovedBy = approver
             });
             await ctx.SaveChangesAsync();
             var linkedCredit = await service.LinkMilestoneCreditNoteAsync(
@@ -710,6 +711,32 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             Assert.Equal("PartiallyBilled", afterCredit.Status);
             Assert.Equal(10.5m, afterCredit.BilledAmount);
             Assert.Equal(10m, afterCredit.CreditedAmount);
+
+            // A balanced journal is not sufficient: its exact AR control and gross
+            // credit must reconcile to the credit-note header before it affects milestone revenue.
+            var mismatchedCreditJournal = await gl.PostAsync(companyId, new DateTime(2026, 12, 23),
+                JournalSource.AR, "Mismatched project milestone credit", "CN-MILESTONE-MISMATCH-001",
+                new[]
+                {
+                    new GlLineRequest(revenueId, 0.5m, 0m, "USD", 1m, null, "Revenue reversal"),
+                    new GlLineRequest(vatOutputId, 0.1m, 0m, "USD", 1m, null, "VAT reversal"),
+                    new GlLineRequest(arId, 0m, 0.6m, "USD", 1m, null, "Receivable credit")
+                }, CancellationToken.None, Guid.NewGuid());
+            var mismatchedCreditId = Guid.NewGuid();
+            ctx.ArCreditNotes.Add(new ArCreditNote
+            {
+                Id = mismatchedCreditId, CompanyId = companyId,
+                CreditNoteNo = "CN-MILESTONE-MISMATCH-001", ArInvoiceId = firstInvoiceId,
+                CustomerId = customerId, Amount = 0.5m,
+                Reason = "Journal gross amount exceeds credit-note header",
+                Status = "Posted", JournalEntryId = mismatchedCreditJournal.Id,
+                RevenueReversalAccountId = revenueId, ArControlAccountId = arId,
+                VatOutputAccountId = vatOutputId, PreparedBy = preparer, ApprovedBy = approver
+            });
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.LinkMilestoneCreditNoteAsync(companyId, milestoneId,
+                    mismatchedCreditId, Guid.NewGuid()));
 
             async Task<(bool Success, string? Error)> TryConcurrentBillingAsync()
             {
