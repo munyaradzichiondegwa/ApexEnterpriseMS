@@ -398,26 +398,6 @@ namespace ApexERP.Application.Services
                 var eligiblePeriodEndExclusive = periodEndExclusive < grantEndExclusive
                     ? periodEndExclusive : grantEndExclusive;
 
-                var existing = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
-                    x.CompanyId == companyId && x.Reference == reference, token);
-                if (existing != null)
-                {
-                    var existingLines = existing.Lines.Where(x => x.GrantId == grantId).ToList();
-                    var validExisting = existing.Status == JournalStatus.Posted &&
-                        existing.Source == JournalSource.Manual && existing.Lines.Count == 2 &&
-                        existingLines.Count == 2 &&
-                        existingLines.Any(x => x.GlAccountId == indirectCostExpenseAccountId &&
-                            x.Debit > 0m && x.Credit == 0m) &&
-                        existingLines.Any(x => x.GlAccountId == overheadRecoveryIncomeAccountId &&
-                            x.Credit > 0m && x.Debit == 0m) &&
-                        Math.Abs(existingLines.Sum(x => x.Debit) - existingLines.Sum(x => x.Credit)) <= 0.000001m &&
-                        existingLines.Select(x => x.Currency).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1 &&
-                        existingLines.All(x => x.ExchangeRate > 0m);
-                    if (!validExisting)
-                        throw new InvalidOperationException("A prior grant recovery reference exists but its original posted source journal is missing, reversed or structurally invalid. Resolve it through the controlled GL reversal workflow.");
-                    return existing;
-                }
-
                 var accounts = await _db.GlAccounts.AsNoTracking().Where(x =>
                     x.CompanyId == companyId &&
                     (x.Id == indirectCostExpenseAccountId || x.Id == overheadRecoveryIncomeAccountId))
@@ -436,6 +416,32 @@ namespace ApexERP.Application.Services
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("The company's functional currency must be configured before grant indirect-cost recovery.");
                 functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
+
+                var existing = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Reference == reference, token);
+                if (existing != null)
+                {
+                    var expenseLines = existing.Lines.Where(x => x.GlAccountId == indirectCostExpenseAccountId).ToList();
+                    var incomeLines = existing.Lines.Where(x => x.GlAccountId == overheadRecoveryIncomeAccountId).ToList();
+                    var periodMatches = await _db.AccountingPeriods.AnyAsync(x =>
+                        x.CompanyId == companyId && x.Id == existing.PeriodId &&
+                        x.StartDate.Date <= periodDate.Date && x.EndDate.Date >= periodDate.Date, token);
+                    var validExisting = existing.Status == JournalStatus.Posted &&
+                        existing.Source == JournalSource.Manual &&
+                        existing.EntryDate.Date == periodDate.Date && periodMatches &&
+                        existing.Lines.Count == 2 && expenseLines.Count == 1 && incomeLines.Count == 1 &&
+                        existing.Lines.All(x => x.GrantId == grantId &&
+                            string.Equals(x.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) &&
+                            x.ExchangeRate == 1m &&
+                            x.BaseDebit == x.Debit && x.BaseCredit == x.Credit) &&
+                        expenseLines[0].Debit > 0m && expenseLines[0].Credit == 0m &&
+                        incomeLines[0].Credit == expenseLines[0].Debit && incomeLines[0].Debit == 0m &&
+                        incomeLines[0].BaseCredit == expenseLines[0].BaseDebit &&
+                        existing.Lines.Sum(x => x.Debit) == existing.Lines.Sum(x => x.Credit);
+                    if (!validExisting)
+                        throw new InvalidOperationException("A prior grant recovery reference exists but its posted journal does not match the exact grant, period, functional-currency and recovery-account evidence. Resolve it through the controlled GL reversal workflow.");
+                    return existing;
+                }
 
                 var expenseAccountIds = await _db.GlAccounts.AsNoTracking()
                     .Where(x => x.CompanyId == companyId && x.Type == GlAccountType.Expense)
