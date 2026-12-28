@@ -779,17 +779,44 @@ namespace ApexERP.Application.Services
                 {
                     var category = await _db.AssetCategories.FirstOrDefaultAsync(x =>
                         x.CompanyId == companyId && x.Id == asset.CategoryId, ct);
-                    // Component allocation reduces the parent's current gross cost while the
-                    // original acquisition journal remains unchanged. Reconcile the source to
-                    // the current residual cost plus all posted cost transferred to components.
+                    var hasSource = acquisitionSources.TryGetValue(
+                        asset.AcquisitionJournalLineId.Value, out var source);
                     var transferredComponentCost = assetAllocations
                         .Where(x => x.ParentAssetId == asset.Id && x.Status == "Posted")
                         .Sum(x => x.AllocatedCost);
-                    var expectedAcquisitionCost = asset.AcquisitionCost + transferredComponentCost;
-                    if (!acquisitionSources.TryGetValue(asset.AcquisitionJournalLineId.Value, out var source) ||
-                        category == null || source.GlAccountId != category.AssetAccountId ||
+                    var receivedComponentCost = assetAllocations
+                        .Where(x => x.ComponentAssetId == asset.Id && x.Status == "Posted")
+                        .Sum(x => x.AllocatedCost);
+                    var expectedHistoricalAcquisitionCost = asset.AcquisitionCost -
+                        receivedComponentCost + transferredComponentCost;
+                    var isOpeningSource = hasSource && source!.Source == JournalSource.Assets &&
+                        (source.Reference == asset.AssetNo + "-OPENING" ||
+                            (source.Reference == asset.AssetNo &&
+                                source.EntryDate.Date > asset.AcquisitionDate.Date));
+                    var expectedOpeningRevaluationSurplus = 0m;
+                    if (isOpeningSource && category?.RevaluationSurplusEquityAccountId is Guid surplusAccountId)
+                    {
+                        var postOpeningRevaluationMovement = assetRevaluations
+                            .Where(x => x.JournalEntryId.HasValue &&
+                                x.RevaluationDate.Date >= source!.EntryDate.Date)
+                            .Select(x => journalById.GetValueOrDefault(x.JournalEntryId!.Value))
+                            .Where(x => x != null)
+                            .Sum(x => x!.Lines.Where(line => line.GlAccountId == surplusAccountId)
+                                .Sum(line => line.BaseCredit - line.BaseDebit));
+                        var postOpeningComponentTransfers = assetAllocations
+                            .Where(x => x.Status == "Posted" &&
+                                x.AllocationDate.Date >= source!.EntryDate.Date)
+                            .Sum(x => x.ParentAssetId == asset.Id
+                                ? x.AllocatedRevaluationSurplus
+                                : x.ComponentAssetId == asset.Id ? -x.AllocatedRevaluationSurplus : 0m);
+                        expectedOpeningRevaluationSurplus = asset.CumulativeRevaluationSurplus -
+                            postOpeningRevaluationMovement + postOpeningComponentTransfers;
+                    }
+                    var expectedAcquisitionSourceAmount = expectedHistoricalAcquisitionCost +
+                        expectedOpeningRevaluationSurplus;
+                    if (!hasSource || category == null || source!.GlAccountId != category.AssetAccountId ||
                         source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
-                        source.BaseCredit != 0m || source.BaseDebit != expectedAcquisitionCost ||
+                        source.BaseCredit != 0m || source.BaseDebit != expectedAcquisitionSourceAmount ||
                         (source.EntryDate.Date > asset.AcquisitionDate.Date &&
                             !(source.Source == JournalSource.Assets &&
                                 (source.Reference == asset.AssetNo || source.Reference == asset.AssetNo + "-OPENING"))) ||
