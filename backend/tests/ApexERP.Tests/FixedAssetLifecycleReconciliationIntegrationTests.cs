@@ -31,7 +31,7 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
             seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Fixed asset reconciliation tenant" });
             seed.Companies.Add(new Company
             {
-                Id = companyId, Name = "Fixed asset reconciliation company",
+                Id = companyId, TenantId = tenantId, Name = "Fixed asset reconciliation company",
                 BaseCurrency = "USD", FunctionalCurrency = "USD"
             });
             seed.AccountingPeriods.Add(new AccountingPeriod
