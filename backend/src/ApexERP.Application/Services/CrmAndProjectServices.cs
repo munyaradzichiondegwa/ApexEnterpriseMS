@@ -1144,7 +1144,8 @@ namespace ApexERP.Application.Services
             var billingInvoiceIds = milestoneBillings.Select(x => x.InvoiceId).Distinct().ToArray();
             var billingInvoices = await _db.ArInvoices.Where(x => x.CompanyId == companyId &&
                 billingInvoiceIds.Contains(x.Id)).Select(x => new
-                { x.Id, x.InvoiceNo, x.Subtotal, x.JournalEntryId, x.Status, x.Currency, x.ExchangeRate }).ToListAsync(ct);
+                { x.Id, x.InvoiceNo, x.Subtotal, x.JournalEntryId, x.Status, x.Currency, x.ExchangeRate,
+                    x.VatAmount, x.VatOutputAccountId }).ToListAsync(ct);
             var billingJournalIds = billingInvoices.Where(x => x.JournalEntryId.HasValue)
                 .Select(x => x.JournalEntryId!.Value).ToArray();
             var validBillingJournals = (await _db.JournalEntries.Where(x =>
@@ -1197,6 +1198,8 @@ namespace ApexERP.Application.Services
                     !note.JournalEntryId.HasValue ||
                     !validCreditJournals.TryGetValue(note.JournalEntryId.Value, out var journal) ||
                     journal.Reference != note.CreditNoteNo || !note.ArControlAccountId.HasValue ||
+                    (invoice.VatAmount > 0m && (!invoice.VatOutputAccountId.HasValue ||
+                        note.VatOutputAccountId != invoice.VatOutputAccountId)) ||
                     journal.Lines.Count == 0 || journal.Lines.Any(line =>
                         line.Debit < 0m || line.Credit < 0m || (line.Debit > 0m && line.Credit > 0m) ||
                         !string.Equals(line.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
@@ -1222,6 +1225,7 @@ namespace ApexERP.Application.Services
                 return c.Amount <= 0m || note.Amount <= 0m ||
                     Math.Abs(c.Amount - journalNetRevenue) > 0.01m ||
                     Math.Abs(journalNetRevenue + journalVat - note.Amount) > 0.01m ||
+                    (invoice.VatAmount <= 0m && journalVat > 0m) ||
                     Math.Abs(journalArCredit - note.Amount) > 0.01m ||
                     Math.Abs(journalDebitTotal - journalCreditTotal) > 0.01m ||
                     unexpectedCredit || unexpectedArDebit;
