@@ -900,8 +900,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             await using var ctx = db.NewContext(companyId);
             try
             {
-                await new ProjectService(ctx).CloseProjectAsync(companyId, closeoutId, closedBy);
-                return (true, null);
+                var result = await new ProjectService(ctx).CloseProjectAsync(companyId, closeoutId, closedBy);
+                return (result.Status == "Closed", null);
             }
             catch (InvalidOperationException ex) { return (false, ex.Message); }
         }
@@ -934,7 +934,50 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         {
             Assert.Equal(ProjectStatus.Active, project.Status);
             Assert.Single(tasks);
-            Assert.Equal("Approved", closeout.Status);
+            Assert.Equal("Blocked", closeout.Status);
+            Assert.Null(closeout.ApprovedBy);
+        }
+    }
+
+    [PostgresFact]
+    public async Task Project_closeout_requires_fresh_approval_when_nonblocking_evidence_changes()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var preparer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        var closer = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "Closeout evidence",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Projects.Add(new Project { Id = projectId, CompanyId = companyId,
+                ProjectNo = "PRJ-EVIDENCE", Name = "Evidence", StartDate = new DateTime(2026, 1, 1),
+                EndDate = new DateTime(2027, 12, 31), Budget = 1000m, Status = ProjectStatus.Active });
+            await seed.SaveChangesAsync();
+        }
+        Guid closeoutId;
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var service = new ProjectService(ctx);
+            closeoutId = (await service.PrepareProjectCloseoutAsync(companyId, projectId, preparer)).Id;
+            Assert.Equal("Approved", (await service.ApproveProjectCloseoutAsync(companyId, closeoutId, approver)).Status);
+        }
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var project = await ctx.Projects.SingleAsync(x => x.Id == projectId);
+            project.Budget = 1200m;
+            await ctx.SaveChangesAsync();
+        }
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var service = new ProjectService(ctx);
+            var stale = await service.CloseProjectAsync(companyId, closeoutId, closer);
+            Assert.Equal("Draft", stale.Status);
+            Assert.Null(stale.ApprovedBy);
+            Assert.Equal("Approved", (await service.ApproveProjectCloseoutAsync(companyId, closeoutId, approver)).Status);
+            Assert.Equal("Closed", (await service.CloseProjectAsync(companyId, closeoutId, closer)).Status);
         }
     }
 }
