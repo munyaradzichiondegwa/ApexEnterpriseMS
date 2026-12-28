@@ -292,8 +292,8 @@ namespace ApexERP.Application.Services
                 await _db.AcquireTransactionLockAsync("purchase-order:" + companyId.ToString("N") + ":" + receipt.PurchaseOrderId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("supplier-return-number:" + companyId.ToString("N") + ":" + returnDate.ToString("yyyyMMdd"), token);
                 await _db.Entry(receipt).ReloadAsync(token);
-                if (receipt.Status != "Posted")
-                    throw new InvalidOperationException("Supplier returns can only be prepared from a posted goods receipt.");
+                if (!await HasPostedGoodsReceiptEvidenceAsync(companyId, receipt.Id, token))
+                    throw new InvalidOperationException("Supplier returns require every source GRN line to retain its exact inventory movement and posted journal evidence.");
                 var po = await _db.PurchaseOrders.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.Id == receipt.PurchaseOrderId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The goods receipt purchase order was not found in this company.");
@@ -420,8 +420,8 @@ namespace ApexERP.Application.Services
                 var receipt = await _db.GoodsReceipts.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.Id == header.GoodsReceiptId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The source goods receipt no longer exists.");
-                if (receipt.Status != "Posted")
-                    throw new InvalidOperationException("A supplier return cannot be posted unless its source goods receipt remains posted.");
+                if (!await HasPostedGoodsReceiptEvidenceAsync(companyId, receipt.Id, token))
+                    throw new InvalidOperationException("A supplier return cannot be posted unless every source GRN line retains its exact inventory movement and posted journal evidence.");
                 var po = await _db.PurchaseOrders.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.Id == header.PurchaseOrderId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The source purchase order no longer exists.");
@@ -1168,6 +1168,24 @@ namespace ApexERP.Application.Services
                 receiptVariance, invoiceReceiptVariance, commitmentAmountVariance,
                 commitmentRealisationVariance, paymentAllocationVariance,
                 exceptions.Count == 0, exceptions.OrderBy(x => x, StringComparer.Ordinal).ToArray());
+        }
+
+        private async Task<bool> HasPostedGoodsReceiptEvidenceAsync(
+            Guid companyId, Guid goodsReceiptId, CancellationToken ct)
+        {
+            var sourceLineCount = await _db.GoodsReceiptLines.CountAsync(x =>
+                x.CompanyId == companyId && x.GoodsReceiptId == goodsReceiptId, ct);
+            if (sourceLineCount == 0) return false;
+            var evidencedLineCount = await (from line in _db.GoodsReceiptLines
+                join movement in _db.InventoryMovements on line.InventoryMovementId equals movement.Id
+                join journal in _db.JournalEntries on movement.JournalEntryId equals journal.Id
+                where line.CompanyId == companyId && line.GoodsReceiptId == goodsReceiptId &&
+                    movement.CompanyId == companyId && movement.InventoryItemId == line.InventoryItemId &&
+                    movement.MovementType == MovementType.GRN &&
+                    movement.Quantity == line.QuantityReceived && movement.UnitCost == line.UnitCost &&
+                    journal.CompanyId == companyId && journal.Status == JournalStatus.Posted
+                select line.Id).Distinct().CountAsync(ct);
+            return evidencedLineCount == sourceLineCount;
         }
 
         private async Task<string> GeneratePoNoAsync(Guid companyId, CancellationToken ct)
