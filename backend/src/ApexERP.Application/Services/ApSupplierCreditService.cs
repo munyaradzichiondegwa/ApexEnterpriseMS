@@ -780,10 +780,14 @@ namespace ApexERP.Application.Services
                     returnLine.InventoryItemId == receiptLine.InventoryItemId &&
                     returnLine.UnitCost == receiptLine.UnitCost &&
                     movement.CompanyId == companyId && movement.InventoryItemId == receiptLine.InventoryItemId &&
-                    movement.MovementType == MovementType.GRN &&
+                    movement.MovementType == MovementType.GRN && movement.Reference == sourceReceipt.GrnNo &&
+                    movement.MovementDate.Date == sourceReceipt.ReceiptDate.Date &&
                     movement.Quantity == receiptLine.QuantityReceived && movement.UnitCost == receiptLine.UnitCost &&
                     movement.JournalEntryId.HasValue &&
-                    journal.CompanyId == companyId && journal.Status == JournalStatus.Posted
+                    journal.CompanyId == companyId && journal.Source == JournalSource.Inventory &&
+                    journal.Reference == sourceReceipt.GrnNo &&
+                    journal.EntryDate.Date == sourceReceipt.ReceiptDate.Date &&
+                    journal.Status == JournalStatus.Posted
                 select returnLine.Id).Distinct().CountAsync(ct);
             if (evidenced != supplierReturnLineIds.Distinct().Count())
                 throw new InvalidOperationException("The supplier credit return lines must retain exact source GRN lines, inventory movements and posted GRN journals.");
