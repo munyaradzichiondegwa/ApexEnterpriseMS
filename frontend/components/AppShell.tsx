@@ -93,21 +93,7 @@ function SidebarNavigation({
   }
 
   return (
-    <nav aria-label="Primary navigation" className="flex flex-col gap-1 py-3">
-      <div className="px-3 pb-3">
-        <label className="sr-only" htmlFor="apex-module-quick-jump">Find a module</label>
-        <input
-          id="apex-module-quick-jump"
-          data-apex-module-search
-          type="search"
-          value={query}
-          onChange={(event) => onQueryChange(event.target.value)}
-          onKeyDown={(event) => { if (event.key === "Escape") onQueryChange(""); }}
-          placeholder="Jump to a module…  Ctrl+K"
-          className="w-full rounded-md border border-brand-700 bg-brand-800 px-3 py-2 text-xs text-white placeholder:text-brand-300 outline-none focus:border-brand-400 focus:ring-1 focus:ring-brand-400"
-        />
-      </div>
-
+    <nav aria-label="Primary navigation" className="flex min-h-full flex-col gap-1 py-3">
       {allowed.has(DASHBOARD.href) && (!normalizedQuery || dashboardMatches) && (
         <div className="px-2 pb-2">
           <Link
@@ -263,7 +249,20 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const sidebarHeader = (
     <div className="px-4 py-5 border-b border-brand-800">
       <BrandMark />
-      <div className="text-xs text-brand-300 truncate mt-1">{user.email}</div>
+      <div className="mt-3">
+        <label className="sr-only" htmlFor="apex-module-quick-jump">Find a module</label>
+        <input
+          id="apex-module-quick-jump"
+          data-apex-module-search
+          type="search"
+          value={navQuery}
+          onChange={(event) => setNavQuery(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Escape") setNavQuery(""); }}
+          placeholder="Jump to a module…  Ctrl+K"
+          className="w-full rounded-md border border-brand-700 bg-brand-800 px-3 py-2 text-xs text-white placeholder:text-brand-300 outline-none focus:border-brand-400 focus:ring-1 focus:ring-brand-400"
+        />
+      </div>
+      <div className="text-xs text-brand-300 truncate mt-2">{user.email}</div>
       {companySelector}
     </div>
   );
