@@ -532,35 +532,113 @@ namespace ApexERP.Application.Services
         /// and beneficiary/distribution summary.</summary>
         public async Task<DonorReport> GenerateDonorReportAsync(Guid companyId, Guid grantId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
         {
+            if (periodStart == default || periodEnd == default || periodStart.Date > periodEnd.Date ||
+                (periodEnd.Date - periodStart.Date).TotalDays > 3660)
+                throw new InvalidOperationException("A valid donor-report period of no more than ten years is required.");
+
             var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == grantId && g.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Grant not found.");
+            var start = periodStart.Date;
+            var endExclusive = periodEnd.Date.AddDays(1);
 
-            var budgetLines = await GetBudgetVsActualAsync(companyId, grantId, ct);
-            var totalBudget = budgetLines.Sum(l => l.Budget);
-            var totalActual = budgetLines.Sum(l => l.Actual);
+            // Match the periodised grant budget policy: include selected monthly budgets,
+            // include annual budgets only for complete calendar years, and never prorate them.
+            var budgetSource = await _db.GrantBudgetLines.AsNoTracking()
+                .Where(x => x.GrantId == grantId && x.PeriodYear >= start.Year && x.PeriodYear <= periodEnd.Year)
+                .ToListAsync(ct);
+            var monthlyKeys = budgetSource.Where(x => x.PeriodMonth.HasValue)
+                .Select(x => (x.GlAccountId, x.CostCentreId, x.PeriodYear)).ToHashSet();
+            var selectedBudget = new Dictionary<Guid, decimal>();
+            foreach (var line in budgetSource)
+            {
+                if (line.PeriodMonth.HasValue)
+                {
+                    var monthStart = new DateTime(line.PeriodYear, line.PeriodMonth.Value, 1);
+                    if (monthStart < endExclusive && monthStart.AddMonths(1) > start)
+                        selectedBudget[line.GlAccountId] = selectedBudget.GetValueOrDefault(line.GlAccountId) + line.BudgetAmount;
+                    continue;
+                }
 
-            var indirectRecovered = await _db.JournalLines
-                .Where(l => l.GrantId == grantId && l.JournalEntry!.CompanyId == companyId && (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed)
-                            && l.JournalEntry.Reference == grant.GrantNo && l.JournalEntry.Description!.Contains("Indirect cost recovery"))
-                .SumAsync(l => l.BaseDebit, ct);
+                var yearStart = new DateTime(line.PeriodYear, 1, 1);
+                var yearEndExclusive = yearStart.AddYears(1);
+                if (!monthlyKeys.Contains((line.GlAccountId, line.CostCentreId, line.PeriodYear)) &&
+                    start <= yearStart && endExclusive >= yearEndExclusive)
+                    selectedBudget[line.GlAccountId] = selectedBudget.GetValueOrDefault(line.GlAccountId) + line.BudgetAmount;
+            }
+
+            var actuals = await _db.JournalEntries.AsNoTracking()
+                .Where(j => j.CompanyId == companyId &&
+                    j.EntryDate >= start && j.EntryDate < endExclusive &&
+                    j.Source != JournalSource.YearEnd &&
+                    (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed))
+                .SelectMany(j => j.Lines)
+                .Where(line => line.GrantId == grantId)
+                .GroupBy(line => line.GlAccountId)
+                .Select(group => new
+                {
+                    AccountId = group.Key,
+                    Actual = group.Sum(line => line.BaseDebit - line.BaseCredit)
+                })
+                .ToDictionaryAsync(x => x.AccountId, x => x.Actual, ct);
+
+            var accountIds = selectedBudget.Keys.Concat(actuals.Keys).Distinct().ToList();
+            var accounts = await _db.GlAccounts.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && accountIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+            if (accounts.Count != accountIds.Count)
+                throw new InvalidOperationException("Every donor-report budget and actual GL account must belong to the selected company.");
+
+            var budgetLines = accountIds.Select(accountId =>
+            {
+                var budget = selectedBudget.GetValueOrDefault(accountId);
+                var actual = actuals.GetValueOrDefault(accountId);
+                return new GrantBudgetVsActualLine(accountId, accounts[accountId].Name,
+                    budget, actual, budget - actual,
+                    budget == 0m ? 0m : Math.Round(actual / budget * 100m, 2),
+                    actual > budget);
+            }).OrderBy(x => accounts[x.GlAccountId].Code, StringComparer.Ordinal).ToList();
+
+            var totalBudget = budgetLines.Where(x => accounts[x.GlAccountId].Type == GlAccountType.Expense)
+                .Sum(x => x.Budget);
+            var totalActual = budgetLines.Where(x => accounts[x.GlAccountId].Type == GlAccountType.Expense)
+                .Sum(x => x.Actual);
+
+            // Recovery journals use GRANT-RECOVERY-{grantId}-{yyyyMM}; sum the income
+            // side net of exact posted reversals, rather than matching GrantNo as a reference
+            // or counting the expense debit as recovered income.
+            var recoveryPrefix = $"GRANT-RECOVERY-{grantId:N}-";
+            var indirectRecovered = await (
+                from journal in _db.JournalEntries.AsNoTracking()
+                join line in _db.JournalLines.AsNoTracking() on journal.Id equals line.JournalEntryId
+                join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+                where journal.CompanyId == companyId && journal.EntryDate >= start && journal.EntryDate < endExclusive &&
+                    journal.Source == JournalSource.Manual &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    journal.Reference != null && journal.Reference.StartsWith(recoveryPrefix) &&
+                    line.GrantId == grantId && account.CompanyId == companyId && account.Type == GlAccountType.Income
+                select (decimal?)(line.BaseCredit - line.BaseDebit))
+                .SumAsync(ct) ?? 0m;
 
             var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct);
-            decimal fxVariance = 0;
+            decimal fxVariance = 0m;
             if (company != null && grant.Currency != company.FunctionalCurrency)
             {
-                // Illustrative: real variance requires the rate at budget-set time vs. period-end rate.
                 var periodEndRate = await _db.ExchangeRates
-                    .Where(r => r.CompanyId == companyId && r.FromCurrency == grant.Currency && r.RateDate <= periodEnd)
+                    .Where(r => r.CompanyId == companyId && r.FromCurrency == grant.Currency && r.RateDate < endExclusive)
                     .OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(ct);
                 if (periodEndRate != null)
                     fxVariance = _tax.CalculateRealisedFxGainLoss(totalActual, 1m, periodEndRate.Rate);
             }
 
-            var distributions = await _db.Distributions.Where(d => d.GrantId == grantId && d.DistributionDate >= periodStart && d.DistributionDate <= periodEnd).ToListAsync(ct);
+            var distributions = await _db.Distributions.Where(d =>
+                d.CompanyId == companyId && d.GrantId == grantId &&
+                d.DistributionDate >= start && d.DistributionDate < endExclusive).ToListAsync(ct);
             var beneficiaryCount = distributions.Select(d => d.BeneficiaryId).Distinct().Count();
             var totalDistributed = distributions.Sum(d => d.Quantity);
 
-            return new DonorReport(grant, periodStart, periodEnd, budgetLines, totalBudget, totalActual, indirectRecovered, fxVariance, beneficiaryCount, totalDistributed);
+            return new DonorReport(grant, start, periodEnd.Date, budgetLines,
+                totalBudget, totalActual, indirectRecovered, fxVariance,
+                beneficiaryCount, totalDistributed);
         }
 
         public async Task<GrantCloseoutChecklist> InitiateCloseoutAsync(Guid companyId, Guid grantId, CancellationToken ct = default)
