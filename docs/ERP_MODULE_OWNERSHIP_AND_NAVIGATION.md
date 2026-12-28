@@ -16,13 +16,13 @@ The sidebar groups the existing module routes into seven collapsible departments
 - **Finance & Accounting:** General Ledger, Accounts Receivable, Accounts Payable, Cash & Bank, Fixed Assets, Period Close, Group & Consolidation and ZW Tax Compliance.
 - **Operations & Commercial:** CRM & Sales, Supply Chain, Inventory, Manufacturing and Projects.
 - **People:** Payroll & HR.
-- **Specialized / Sector:** Public Sector and Grants & NGO, shown only when the tenant subscription includes the corresponding `public-sector` or `grants` module entitlement (or the all-modules wildcard).
+- **Specialized / Sector:** Public Sector is shown only for Public Sector or State-Owned deployment profiles when the tenant subscription includes the `public-sector` entitlement (or all-modules wildcard). Grants & NGO is shown only for the Non-Profit profile when the subscription includes the `grants` entitlement (or wildcard).
 - **Governance & Audit:** Exceptions, Governance & Approvals and Audit Workspace.
 - **System & Admin:** Integrations & Jobs, Account Security, Admin & Settings and Organisation & Licensing; this group is last and collapsed by default.
 
 Overview, Finance & Accounting, Operations & Commercial and People start expanded. Specialized / Sector, Governance & Audit and System & Admin start collapsed. The module quick-jump sits beneath the brand and supports Ctrl+K (or Cmd+K). Search expands matching groups and filters destinations without changing permissions. The same groups and behaviour are used in the mobile drawer.
 
-Navigation visibility is the intersection of the signed-in user's existing route permissions and the tenant's sector-module entitlements. If subscription entitlement data cannot be loaded, sector destinations fail closed and remain hidden. The API's subscription middleware and endpoint permission checks remain authoritative; client-side filtering is only a usability layer.
+Navigation visibility is the intersection of the signed-in user's existing route permissions, the tenant's active deployment profile and sector-module subscription entitlements. If subscription or profile data cannot be loaded, sector destinations fail closed and remain hidden. The API's subscription middleware and endpoint permission checks remain authoritative; client-side filtering is only a usability layer.
 
 ## Ownership map
 
