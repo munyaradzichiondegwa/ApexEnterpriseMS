@@ -69,23 +69,148 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
         var after = await service.GetLifecycleReconciliationAsync(company);
         Assert.True(after.Reconciled, string.Join("; ", after.Rows.SelectMany(x => x.Exceptions)));
 
+        // A balanced disposal journal cannot hide an earlier depreciation record that
+        // has no posted source journal, even when that record carries no monetary amount.
+        var unpostedDepreciation = new DepreciationEntry
+        {
+            CompanyId = company, FixedAssetId = asset.Id, PeriodDate = date.AddDays(1),
+            Amount = 0m, NbvAfter = 100m, JournalEntryId = null
+        };
+        ctx.DepreciationEntries.Add(unpostedDepreciation);
+        await ctx.SaveChangesAsync();
+        var missingLifecycleJournal = await service.GetLifecycleReconciliationAsync(company);
+        var missingLifecycleRow = Assert.Single(missingLifecycleJournal.Rows);
+        Assert.False(missingLifecycleRow.JournalEvidenceComplete);
+        Assert.False(missingLifecycleRow.DisposalEvidenceComplete);
+        Assert.False(missingLifecycleJournal.Reconciled);
+
+        ctx.DepreciationEntries.Remove(unpostedDepreciation);
+        await ctx.SaveChangesAsync();
+        var restoredLifecycle = await service.GetLifecycleReconciliationAsync(company);
+        Assert.True(restoredLifecycle.Reconciled,
+            string.Join("; ", restoredLifecycle.Rows.SelectMany(x => x.Exceptions)));
+
+        // The disposal journal's gross cost must agree with the asset register, not merely
+        // balance internally against its accumulated-depreciation and gain/loss lines.
+        disposed.AcquisitionCost = 99m;
+        await ctx.SaveChangesAsync();
+        var mismatchedDisposalCost = await service.GetLifecycleReconciliationAsync(company);
+        var mismatchedDisposalRow = Assert.Single(mismatchedDisposalCost.Rows);
+        Assert.False(mismatchedDisposalRow.DisposalEvidenceComplete);
+        Assert.False(mismatchedDisposalCost.Reconciled);
+
+        disposed.AcquisitionCost = 100m;
+        await ctx.SaveChangesAsync();
+        var restoredDisposal = await service.GetLifecycleReconciliationAsync(company);
+        Assert.True(restoredDisposal.Reconciled,
+            string.Join("; ", restoredDisposal.Rows.SelectMany(x => x.Exceptions)));
+
         // Persisted disposal metadata must remain aligned with both acquisition chronology
         // and the exact posted disposal journal date.
-        disposed.DisposalDate = date.AddDays(-1);
-        await ctx.SaveChangesAsync();
+        await ctx.FixedAssets.Where(x => x.Id == asset.Id)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.DisposalDate, date.AddDays(-1)));
+        ctx.ChangeTracker.Clear();
         var backdatedDisposal = await service.GetLifecycleReconciliationAsync(company);
         var backdatedRow = backdatedDisposal.Rows.Single(x => x.AssetId == asset.Id);
         Assert.False(backdatedRow.ChronologyValid);
         Assert.False(backdatedRow.DisposalEvidenceComplete);
 
-        disposed.DisposalDate = date.AddDays(2);
-        await ctx.SaveChangesAsync();
+        await ctx.FixedAssets.Where(x => x.Id == asset.Id)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.DisposalDate, date.AddDays(2)));
+        ctx.ChangeTracker.Clear();
         // The database's append-only journal guard rejects direct edits to posted entries.
         await Assert.ThrowsAsync<Npgsql.PostgresException>(() => ctx.JournalEntries
             .Where(x => x.Id == disposal.Id)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.EntryDate, date.AddDays(3))));
         var protectedJournal = await service.GetLifecycleReconciliationAsync(company);
         Assert.True(protectedJournal.Reconciled, string.Join("; ", protectedJournal.Rows.SelectMany(x => x.Exceptions)));
+    }
+
+
+    [PostgresFact]
+    public async Task Disposal_reconciles_opening_gross_cost_and_accumulated_depreciation_from_the_original_journal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var accumulatedAccountId = Guid.NewGuid();
+        var surplusAccountId = Guid.NewGuid();
+        var bankAccountId = Guid.NewGuid();
+        var lossAccountId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var acquisitionLineId = Guid.NewGuid();
+        var acquisitionJournalId = Guid.NewGuid();
+        var assetNo = "FA-OPENING-DISPOSAL";
+        var acquisitionDate = new DateTime(2024, 1, 1);
+        var sourceDate = new DateTime(2026, 12, 1);
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Opening disposal reconciliation",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = sourceDate, EndDate = sourceDate.AddDays(30), Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "Asset cost", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = accumulatedAccountId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = surplusAccountId, CompanyId = companyId, Code = "3500", Name = "Revaluation surplus", Type = GlAccountType.Equity, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = bankAccountId, CompanyId = companyId, Code = "1100", Name = "Opening bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = lossAccountId, CompanyId = companyId, Code = "6100", Name = "Disposal loss", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Opening plant",
+                AssetAccountId = assetAccountId, AccumulatedDepreciationAccountId = accumulatedAccountId,
+                DepreciationExpenseAccountId = lossAccountId, RevaluationSurplusEquityAccountId = surplusAccountId,
+                DefaultUsefulLifeMonths = 120
+            });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = acquisitionJournalId, CompanyId = companyId, EntryNo = "OPENING-FA-1",
+                EntryDate = sourceDate, PeriodId = periodId, Source = JournalSource.Assets,
+                Reference = assetNo, Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new() { Id = acquisitionLineId, GlAccountId = assetAccountId, Debit = 1120m, BaseDebit = 1120m, Currency = "USD", ExchangeRate = 1m },
+                    new() { GlAccountId = accumulatedAccountId, Credit = 200m, BaseCredit = 200m, Currency = "USD", ExchangeRate = 1m },
+                    new() { GlAccountId = surplusAccountId, Credit = 120m, BaseCredit = 120m, Currency = "USD", ExchangeRate = 1m },
+                    new() { GlAccountId = bankAccountId, Credit = 800m, BaseCredit = 800m, Currency = "USD", ExchangeRate = 1m }
+                }
+            });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = assetId, CompanyId = companyId, AssetNo = assetNo, Name = "Opening plant asset",
+                CategoryId = categoryId, AcquisitionDate = acquisitionDate, AcquisitionCost = 1000m,
+                AccumulatedDepreciation = 200m, CurrentNbv = 920m, CumulativeRevaluationSurplus = 120m,
+                DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 120,
+                ResidualValue = 0m, Status = AssetStatus.Active, AcquisitionJournalLineId = acquisitionLineId
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var service = new FixedAssetService(ctx,
+            new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+        var disposed = await service.DisposeAsync(companyId, assetId, sourceDate.AddDays(1),
+            900m, bankAccountId, lossAccountId);
+        var disposal = await ctx.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == disposed.DisposalJournalEntryId);
+        Assert.Contains(disposal.Lines, x => x.GlAccountId == assetAccountId && x.BaseCredit == 1120m);
+        Assert.Contains(disposal.Lines, x => x.GlAccountId == accumulatedAccountId && x.BaseDebit == 200m);
+        Assert.Contains(disposal.Lines, x => x.GlAccountId == lossAccountId && x.BaseDebit == 20m);
+
+        var reconciliation = await service.GetLifecycleReconciliationAsync(companyId);
+        var row = Assert.Single(reconciliation.Rows);
+        Assert.True(row.DisposalEvidenceComplete, string.Join("; ", row.Exceptions));
+        Assert.True(reconciliation.Reconciled,
+            string.Join("; ", reconciliation.Rows.SelectMany(x => x.Exceptions)
+                .Concat(reconciliation.ControlAccounts.Where(x => !x.Reconciled).Select(x => x.Exception ?? x.AccountRole))));
     }
 
 }

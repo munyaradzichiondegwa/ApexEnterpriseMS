@@ -719,7 +719,7 @@ namespace ApexERP.Application.Services
             var assetIds = assets.Select(x => x.Id).ToArray();
             var depreciation = await _db.DepreciationEntries.Where(x =>
                 x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
-                .Select(x => new { x.FixedAssetId, x.PeriodDate, x.JournalEntryId }).ToListAsync(ct);
+                .Select(x => new { x.FixedAssetId, x.PeriodDate, x.Amount, x.JournalEntryId }).ToListAsync(ct);
             var revaluations = await _db.AssetRevaluations.Where(x =>
                 x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
                 .Select(x => new { x.FixedAssetId, x.RevaluationDate, x.JournalEntryId }).ToListAsync(ct);
@@ -775,20 +775,24 @@ namespace ApexERP.Application.Services
                     !reversedLifecycleJournalIds.Contains(id.Value);
 
                 var journalEvidenceComplete = true;
+                var acquisitionSourceEvidenceComplete = true;
                 if (asset.AcquisitionJournalLineId.HasValue)
                 {
                     var category = await _db.AssetCategories.FirstOrDefaultAsync(x =>
                         x.CompanyId == companyId && x.Id == asset.CategoryId, ct);
-                    var hasSource = acquisitionSources.TryGetValue(
-                        asset.AcquisitionJournalLineId.Value, out var source);
-                    var transferredComponentCost = allocations
+                    // Component allocations change the register's current gross cost but not
+                    // the original acquisition debit. Restore transferred cost and remove
+                    // incoming component cost to recover this asset's historical source amount.
+                    var transferredComponentCost = assetAllocations
                         .Where(x => x.ParentAssetId == asset.Id && x.Status == "Posted")
                         .Sum(x => x.AllocatedCost);
-                    var receivedComponentCost = allocations
+                    var receivedComponentCost = assetAllocations
                         .Where(x => x.ComponentAssetId == asset.Id && x.Status == "Posted")
                         .Sum(x => x.AllocatedCost);
                     var expectedHistoricalAcquisitionCost = asset.AcquisitionCost -
                         receivedComponentCost + transferredComponentCost;
+                    var hasSource = acquisitionSources.TryGetValue(
+                        asset.AcquisitionJournalLineId.Value, out var source);
                     var isOpeningSource = hasSource && source!.Source == JournalSource.Assets &&
                         (source.Reference == asset.AssetNo + "-OPENING" ||
                             (source.Reference == asset.AssetNo &&
@@ -796,10 +800,6 @@ namespace ApexERP.Application.Services
                     var expectedOpeningRevaluationSurplus = 0m;
                     if (isOpeningSource)
                     {
-                        // Opening registers may carry revaluation uplift in the asset-cost
-                        // debit or separately in equity. Reconstruct the opening surplus so
-                        // either evidenced journal presentation reconciles without confusing
-                        // later revaluation movements with historical acquisition cost.
                         var surplusAccountIds = category?.RevaluationSurplusEquityAccountId is Guid surplusAccountId
                             ? new HashSet<Guid> { surplusAccountId } : new HashSet<Guid>();
                         var postOpeningRevaluationMovement = revaluations
@@ -838,6 +838,7 @@ namespace ApexERP.Application.Services
                         reversedAcquisitions.Contains(source.JournalId))
                     {
                         journalEvidenceComplete = false;
+                        acquisitionSourceEvidenceComplete = false;
                         exceptions.Add("Acquisition source is missing, reversed or inconsistent with the asset category and acquisition date.");
                     }
                 }
@@ -852,6 +853,7 @@ namespace ApexERP.Application.Services
                     if (!allocatedSourceExists)
                     {
                         journalEvidenceComplete = false;
+                        acquisitionSourceEvidenceComplete = false;
                         exceptions.Add("Acquisition source journal line is not linked to this asset and no posted component-allocation source exists.");
                     }
                 }
@@ -920,7 +922,10 @@ namespace ApexERP.Application.Services
                     { journalEvidenceComplete = false; exceptions.Add("Posted component allocation is missing a posted, unreversed journal."); }
                 if (assetImpairments.Any(x => x.Status is "Draft" or "Approved") ||
                     assetAllocations.Any(x => x.Status is "Draft" or "Approved"))
+                {
+                    journalEvidenceComplete = false;
                     exceptions.Add("Asset has an unposted valuation, impairment or component-allocation workflow.");
+                }
 
                 foreach (var allocation in assetAllocations)
                 {
@@ -981,6 +986,48 @@ namespace ApexERP.Application.Services
                             type is GlAccountType.Income or GlAccountType.Expense &&
                             (x.BaseDebit > 0m || x.BaseCredit > 0m)).ToList();
                         var disposedGrossCost = assetCredits.Sum(x => x.BaseCredit);
+                        // The asset register carries acquisition cost after component transfers.
+                        // Revaluation journals adjust the asset-cost control account without
+                        // changing that historical-cost field, so include their net movement.
+                        var revaluationCostMovement = assetRevaluations
+                            .Where(x => x.JournalEntryId.HasValue)
+                            .Select(x => journalById.GetValueOrDefault(x.JournalEntryId!.Value))
+                            .Where(x => x != null)
+                            .Sum(x => x!.Lines.Where(line => line.GlAccountId == category?.AssetAccountId)
+                                .Sum(line => line.BaseDebit - line.BaseCredit));
+                        var acquisitionSourceGross = asset.AcquisitionJournalLineId.HasValue &&
+                            acquisitionSources.TryGetValue(asset.AcquisitionJournalLineId.Value, out var acquisitionSource)
+                                ? acquisitionSource.BaseDebit : 0m;
+                        var incomingComponentGross = assetAllocations
+                            .Where(x => x.ComponentAssetId == asset.Id && x.Status == "Posted")
+                            .Sum(x => x.AllocatedCost + x.AllocatedRevaluationSurplus);
+                        var outgoingComponentGross = assetAllocations
+                            .Where(x => x.ParentAssetId == asset.Id && x.Status == "Posted")
+                            .Sum(x => x.AllocatedCost + x.AllocatedRevaluationSurplus);
+                        // Start from the immutable acquisition debit (or the posted component
+                        // allocation source), then reconcile all later revaluation and component
+                        // transfers against the asset-cost control account.
+                        var expectedDisposedGrossCost = acquisitionSourceGross + revaluationCostMovement +
+                            incomingComponentGross - outgoingComponentGross;
+                        var openingAccumulatedDepreciation = 0m;
+                        if (category != null && asset.AcquisitionJournalLineId.HasValue &&
+                            acquisitionSources.TryGetValue(asset.AcquisitionJournalLineId.Value, out acquisitionSource))
+                        {
+                            openingAccumulatedDepreciation = await _db.JournalLines
+                                .Where(x => x.JournalEntryId == acquisitionSource.JournalId &&
+                                    x.GlAccountId == category.AccumulatedDepreciationAccountId)
+                                .SumAsync(x => x.BaseCredit - x.BaseDebit, ct);
+                        }
+                        var incomingComponentDepreciation = assetAllocations
+                            .Where(x => x.ComponentAssetId == asset.Id && x.Status == "Posted")
+                            .Sum(x => x.AllocatedAccumulatedDepreciation);
+                        var outgoingComponentDepreciation = assetAllocations
+                            .Where(x => x.ParentAssetId == asset.Id && x.Status == "Posted")
+                            .Sum(x => x.AllocatedAccumulatedDepreciation);
+                        var expectedDisposedAccumulatedDepreciation = openingAccumulatedDepreciation +
+                            assetDepreciation.Sum(x => x.Amount) +
+                            assetImpairments.Where(x => x.Status == "Posted").Sum(x => x.ImpairmentLoss) +
+                            incomingComponentDepreciation - outgoingComponentDepreciation;
                         var disposedAccumulatedDepreciation = accumulatedDebits.Sum(x => x.BaseDebit);
                         var disposedNbv = disposedGrossCost - disposedAccumulatedDepreciation;
                         var expectedGainLoss = asset.DisposalProceeds!.Value - disposedNbv;
@@ -1000,10 +1047,14 @@ namespace ApexERP.Application.Services
                             x.GlAccountId == category.AccumulatedDepreciationAccountId ||
                             proceedsLines.Any(p => p.GlAccountId == x.GlAccountId) ||
                             gainLossLines.Any(g => g.GlAccountId == x.GlAccountId));
-                        disposalEvidenceComplete = category != null && assetCredits.Count == 1 &&
-                            accumulatedDebits.Count == 1 && proceedsMatch && expectedGainLossLine &&
-                            onlyExpectedAccounts && lines.Sum(x => x.BaseDebit) == lines.Sum(x => x.BaseCredit) &&
-                            disposedGrossCost > 0m && disposedAccumulatedDepreciation <= disposedGrossCost;
+                        disposalEvidenceComplete = journalEvidenceComplete &&
+                            acquisitionSourceEvidenceComplete && category != null &&
+                            assetCredits.Count == 1 && accumulatedDebits.Count == 1 &&
+                            proceedsMatch && expectedGainLossLine && onlyExpectedAccounts &&
+                            lines.Sum(x => x.BaseDebit) == lines.Sum(x => x.BaseCredit) &&
+                            disposedGrossCost > 0m && disposedGrossCost == expectedDisposedGrossCost &&
+                            disposedAccumulatedDepreciation == expectedDisposedAccumulatedDepreciation &&
+                            disposedAccumulatedDepreciation <= disposedGrossCost;
                     }
                 }
                 else
