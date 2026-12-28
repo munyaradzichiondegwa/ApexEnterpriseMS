@@ -1416,7 +1416,7 @@ namespace ApexERP.Application.Services
                 MilestoneCredits = milestoneCredits,
                 CreditNotes = creditNotes,
                 CostJournals = projectCostJournals,
-                CompletedResourcePlans = completedPlans.Select(x => new { x.Id, x.ResourceType, x.ActualCost, x.EmployeeId, x.InventoryItemId, x.WarehouseId, x.VendorId, x.StartDate, x.EndDate }),
+                CompletedResourcePlans = completedPlans.Select(x => new { x.Id, x.ProjectId, x.ResourceType, x.ResourceName, x.EmployeeId, x.InventoryItemId, x.WarehouseId, x.VendorId, x.UnitOfMeasure, x.PlannedQuantity, x.PlannedUnitCost, x.ActualQuantity, x.ActualCost, x.StartDate, x.EndDate, x.Status, x.PreparedBy, x.ApprovedBy, x.ApprovedAt, x.CompletedBy, x.CompletedAt, x.Notes }),
                 Milestones = billedMilestones,
                 CreditTotals = inconsistentCreditTotals,
                 OpenTasks = openTasks, UnapprovedTimesheets = unapprovedTimesheets,
