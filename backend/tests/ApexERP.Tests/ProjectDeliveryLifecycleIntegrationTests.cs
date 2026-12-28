@@ -416,8 +416,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             // A completed plan's approved commercial basis remains part of closeout evidence.
             // Changing its planned rate after approval must invalidate that approval even
             // when the posted actual-cost journal itself has not changed.
-            var completedPlan = await ctx.ProjectResourcePlans.SingleAsync(x => x.Id == planId);
-            completedPlan.PlannedUnitCost = 25m;
+            var planForCloseout = await ctx.ProjectResourcePlans.SingleAsync(x => x.Id == planId);
+            planForCloseout.PlannedUnitCost = 25m;
             await ctx.SaveChangesAsync();
             var staleCloseout = await service.CloseProjectAsync(companyId, closeoutId, closer);
             Assert.Equal("Blocked", staleCloseout.Status);
