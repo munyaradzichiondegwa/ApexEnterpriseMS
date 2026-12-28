@@ -1373,6 +1373,13 @@ namespace ApexERP.Application.Services
                 if (unassignedMovementQuantity < -0.000001m ||
                     unassignedMovementQuantity > unallocatedQuantity + 0.000001m)
                     throw new InvalidOperationException("The unassigned movement ledger does not reconcile to remaining company stock.");
+                var earliestUnassignedReceipt = await _db.InventoryMovements
+                    .Where(x => x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                        x.WarehouseId == null && x.Quantity > 0m)
+                    .Select(x => (DateTime?)x.MovementDate).MinAsync(token);
+                if (earliestUnassignedReceipt.HasValue &&
+                    openingDate.Date < earliestUnassignedReceipt.Value.Date)
+                    throw new InvalidOperationException("An opening-stock allocation cannot predate the earliest unassigned stock source movement.");
 
                 var traceRequired = item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking;
                 List<InventoryLotBalance> traceBalances = new();
