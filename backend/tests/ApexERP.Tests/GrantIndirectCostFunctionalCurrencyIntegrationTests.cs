@@ -125,6 +125,8 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
         Assert.Equal(50m, donorReport.TotalBudget);
         Assert.Equal(110m, donorReport.TotalActual);
         Assert.Equal(10m, donorReport.IndirectCostRecovered);
+        Assert.Null(donorReport.FxVariance);
+        Assert.Contains("Not calculated", donorReport.FxVarianceStatus, StringComparison.Ordinal);
         Assert.Equal(new DateTime(2026, 11, 1), donorReport.PeriodStart);
         Assert.Equal(recoveryDate, donorReport.PeriodEnd);
 
