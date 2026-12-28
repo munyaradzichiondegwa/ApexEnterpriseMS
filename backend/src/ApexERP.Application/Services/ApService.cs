@@ -557,6 +557,12 @@ namespace ApexERP.Application.Services
                 if (hasActiveSupplierCreditNotes)
                     throw new InvalidOperationException(
                         "An AP invoice with an active supplier credit note cannot be reversed. Reverse or cancel the supplier credit note first.");
+                var hasActiveSupplierCreditApplications = await _db.ApSupplierCreditApplications.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ApInvoiceId == invoice.Id &&
+                    !x.ReversedAtUtc.HasValue, token);
+                if (hasActiveSupplierCreditApplications)
+                    throw new InvalidOperationException(
+                        "An AP invoice with active supplier credit applications cannot be reversed. Reverse the credit applications first.");
                 var reversal = await _gl.ReverseAsync(companyId, invoice.JournalEntryId.Value, reversalDate,
                     $"AP invoice {invoice.InvoiceNo} reversal: {reason.Trim()}", token, actorId);
                 if (invoice.CommitmentId.HasValue)
