@@ -47,4 +47,61 @@ public sealed class PettyCashControlsIntegrationTests
             service.CreateVoucherAsync(companyId, fund.Id, default,
                 20m, expenseId, "Missing voucher date", Guid.NewGuid()));
     }
+    [PostgresFact]
+    public async Task Petty_cash_replenishment_posts_in_company_functional_currency()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var cashControlId = Guid.NewGuid();
+        var bankGlId = Guid.NewGuid();
+        var fundId = Guid.NewGuid();
+        var openingJournalId = Guid.NewGuid();
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "ZWG petty cash company",
+                BaseCurrency = "ZWG", FunctionalCurrency = "ZWG"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = cashControlId, CompanyId = companyId, Code = "1010", Name = "Petty cash", Type = GlAccountType.Asset, Currency = "ZWG", IsActive = true, IsPostable = true },
+                new GlAccount { Id = bankGlId, CompanyId = companyId, Code = "1000", Name = "Operating bank", Type = GlAccountType.Asset, Currency = "ZWG", IsActive = true, IsPostable = true, IsBankAccount = true });
+            seed.PettyCashFunds.Add(new PettyCashFund
+            {
+                Id = fundId, CompanyId = companyId, Name = "Office petty cash",
+                GlAccountId = cashControlId, ImprestAmount = 100m, IsActive = true
+            });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = openingJournalId, CompanyId = companyId, PeriodId = periodId,
+                EntryNo = "OPEN-PC-001", EntryDate = new DateTime(2026, 12, 1),
+                Source = JournalSource.Manual, Status = JournalStatus.Posted
+            });
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = openingJournalId, GlAccountId = cashControlId, Debit = 40m, BaseDebit = 40m, Currency = "ZWG", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = openingJournalId, GlAccountId = bankGlId, Credit = 40m, BaseCredit = 40m, Currency = "ZWG", ExchangeRate = 1m });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var audit = new AuditService(ctx);
+        var settings = new SettingsService(ctx);
+        var governance = new GovernanceService(ctx, audit, settings);
+        var service = new ReconciliationService(ctx,
+            new GlPostingService(ctx, audit, new JournalControlOptions()), governance, settings, audit);
+        var journal = await service.ReplenishFundAsync(companyId, fundId, bankGlId,
+            new DateTime(2026, 12, 15), Guid.NewGuid());
+
+        Assert.Equal(2, journal.Lines.Count);
+        Assert.All(journal.Lines, line => Assert.Equal("ZWG", line.Currency));
+        Assert.Equal(60m, journal.Lines.Single(x => x.GlAccountId == cashControlId).Debit);
+        Assert.Equal(60m, journal.Lines.Single(x => x.GlAccountId == bankGlId).Credit);
+    }
+
 }
