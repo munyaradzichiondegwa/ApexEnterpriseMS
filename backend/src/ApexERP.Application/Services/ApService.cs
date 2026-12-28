@@ -601,9 +601,13 @@ namespace ApexERP.Application.Services
             IReadOnlyCollection<SettlementComponentInput>? componentAllocations = null,
             string? bankReference = null)
         {
-            if (amount <= 0m || string.IsNullOrWhiteSpace(currency) ||
-                allocations.Count == 0 || allocations.Any(x => x.Value <= 0m))
-                throw new InvalidOperationException("An AP payment requires a positive amount, currency and positive allocation for at least one invoice.");
+            var normalisedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
+            if (amount <= 0m || paymentDate == default || normalisedCurrency.Length != 3 ||
+                normalisedCurrency.Any(ch => ch < 'A' || ch > 'Z') ||
+                allocations == null || allocations.Count == 0 ||
+                allocations.Any(x => x.Key == Guid.Empty || x.Value <= 0m))
+                throw new InvalidOperationException("An AP payment requires a valid date, positive amount, ISO currency and positive allocation for at least one invoice.");
+            currency = normalisedCurrency;
             if (allocations.Values.Sum() != amount)
                 throw new InvalidOperationException("AP payment amount must equal the total invoice allocations; unapplied supplier cash is not supported.");
 
