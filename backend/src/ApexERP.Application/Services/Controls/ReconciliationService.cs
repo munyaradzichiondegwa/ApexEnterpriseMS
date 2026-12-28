@@ -2125,34 +2125,77 @@ namespace ApexERP.Application.Services
         /// <summary>
         /// Statement balance must equal the book balance plus statement items not yet in the books (receipts positive, payments negative).
         /// </summary>
-        public async Task<BankReconciliation> PrepareBankReconciliationAsync(Guid companyId, Guid bankAccountId, DateTime statementDate, decimal statementBalance, string? notes, Guid userId, CancellationToken ct = default)
+        public Task<BankReconciliation> PrepareBankReconciliationAsync(Guid companyId, Guid bankAccountId, DateTime statementDate, decimal statementBalance, string? notes, Guid userId, CancellationToken ct = default)
         {
-            var bank = await _db.BankAccounts.FirstOrDefaultAsync(b => b.Id == bankAccountId && b.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Bank account not found.");
-            var book = await GlDebitBalanceAsync(companyId, new[] { bank.GlAccountId }, statementDate.Date, ct);
-            var unmatched = await _db.BankTransactions.Where(t => t.CompanyId == companyId && t.BankAccountId == bankAccountId && !t.IsReconciled && t.TransactionDate <= statementDate).ToListAsync(ct);
-            var unmatchedNet = unmatched.Sum(t => t.Debit - t.Credit);
-            var diff = Math.Round(statementBalance - (book + unmatchedNet), 2);
-            var rec = new BankReconciliation
+            if (statementDate == default || bankAccountId == Guid.Empty)
+                throw new InvalidOperationException("A bank account and valid statement date are required.");
+            return _db.InTransactionAsync(async token =>
             {
-                CompanyId = companyId, BankAccountId = bankAccountId, StatementDate = statementDate.Date, StatementBalance = statementBalance, BookBalance = book,
-                UnreconciledItemsTotal = unmatchedNet, Difference = diff, PreparedBy = userId, CreatedBy = userId, Notes = notes
-            };
-            _db.BankReconciliations.Add(rec);
-            _audit.Record(companyId, userId, "BankRec.Prepared", "Bank", nameof(BankReconciliation), rec.Id, null, new { bankAccountId, diff });
-            await _db.SaveChangesAsync(ct); return rec;
+                await _db.AcquireTransactionLockAsync($"bank-reconciliation:{companyId:N}:{bankAccountId:N}", token);
+                var bank = await _db.BankAccounts.FirstOrDefaultAsync(b =>
+                    b.Id == bankAccountId && b.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Bank account not found.");
+                var book = await GlDebitBalanceAsync(companyId, new[] { bank.GlAccountId }, statementDate.Date, token);
+                var unmatched = await _db.BankTransactions.Where(t => t.CompanyId == companyId &&
+                    t.BankAccountId == bankAccountId && !t.IsReconciled && t.TransactionDate <= statementDate.Date)
+                    .ToListAsync(token);
+                var unmatchedNet = unmatched.Sum(t => t.Debit - t.Credit);
+                var diff = Math.Round(statementBalance - (book + unmatchedNet), 2);
+                var rec = new BankReconciliation
+                {
+                    CompanyId = companyId, BankAccountId = bankAccountId, StatementDate = statementDate.Date,
+                    StatementBalance = statementBalance, BookBalance = book, UnreconciledItemsTotal = unmatchedNet,
+                    Difference = diff, PreparedBy = userId, CreatedBy = userId, Notes = notes
+                };
+                _db.BankReconciliations.Add(rec);
+                _audit.Record(companyId, userId, "BankRec.Prepared", "Bank", nameof(BankReconciliation),
+                    rec.Id, null, new { bankAccountId, diff, unreconciledItemCount = unmatched.Count });
+                await _db.SaveChangesAsync(token);
+                return rec;
+            }, ct);
         }
 
-        public async Task<BankReconciliation> CertifyBankReconciliationAsync(Guid companyId, Guid id, Guid reviewer, string? reviewerNotes, CancellationToken ct = default)
+        public Task<BankReconciliation> CertifyBankReconciliationAsync(Guid companyId, Guid id, Guid reviewer, string? reviewerNotes, CancellationToken ct = default)
         {
-            var rec = await _db.BankReconciliations.FirstOrDefaultAsync(r => r.Id == id && r.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Bank reconciliation not found.");
-            if (rec.Status != "Draft") throw new InvalidOperationException("Only draft reconciliations can be certified.");
-            if (rec.PreparedBy == reviewer) throw new InvalidOperationException("A bank reconciliation must be certified by someone other than its preparer.");
-            if (Math.Abs(rec.Difference) > Tolerance && string.IsNullOrWhiteSpace(reviewerNotes))
-                throw new InvalidOperationException($"The reconciliation has an unexplained difference of {rec.Difference:N2}. Resolve it or record the reviewer's explanation.");
-            rec.Status = "Certified"; rec.ReviewedBy = reviewer; rec.CertifiedAt = DateTime.UtcNow;
-            if (!string.IsNullOrWhiteSpace(reviewerNotes)) rec.Notes = (rec.Notes ?? "") + " | Reviewer: " + reviewerNotes;
-            _audit.Record(companyId, reviewer, "BankRec.Certified", "Bank", nameof(BankReconciliation), rec.Id, null, new { rec.Difference });
-            await _db.SaveChangesAsync(ct); return rec;
+            return _db.InTransactionAsync(async token =>
+            {
+                var rec = await _db.BankReconciliations.FirstOrDefaultAsync(r =>
+                    r.Id == id && r.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Bank reconciliation not found.");
+                await _db.AcquireTransactionLockAsync(
+                    $"bank-reconciliation:{companyId:N}:{rec.BankAccountId:N}", token);
+                await _db.Entry(rec).ReloadAsync(token);
+                if (rec.Status != "Draft")
+                    throw new InvalidOperationException("Only draft reconciliations can be certified.");
+                if (rec.PreparedBy == reviewer)
+                    throw new InvalidOperationException("A bank reconciliation must be certified by someone other than its preparer.");
+
+                var bank = await _db.BankAccounts.FirstOrDefaultAsync(b =>
+                    b.Id == rec.BankAccountId && b.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The bank account no longer belongs to this company.");
+                var book = await GlDebitBalanceAsync(companyId, new[] { bank.GlAccountId }, rec.StatementDate, token);
+                var unmatched = await _db.BankTransactions.Where(t => t.CompanyId == companyId &&
+                    t.BankAccountId == rec.BankAccountId && !t.IsReconciled &&
+                    t.TransactionDate <= rec.StatementDate).ToListAsync(token);
+                var unmatchedNet = unmatched.Sum(t => t.Debit - t.Credit);
+                var currentDifference = Math.Round(rec.StatementBalance - (book + unmatchedNet), 2);
+                if (Math.Abs(book - rec.BookBalance) > Tolerance ||
+                    Math.Abs(unmatchedNet - rec.UnreconciledItemsTotal) > Tolerance ||
+                    Math.Abs(currentDifference - rec.Difference) > Tolerance)
+                    throw new InvalidOperationException("The bank ledger or unreconciled cashbook changed after preparation. Prepare a fresh reconciliation before certification.");
+
+                if (Math.Abs(rec.Difference) > Tolerance && string.IsNullOrWhiteSpace(reviewerNotes))
+                    throw new InvalidOperationException($"The reconciliation has an unexplained difference of {rec.Difference:N2}. Resolve it or record the reviewer's explanation.");
+                rec.Status = "Certified";
+                rec.ReviewedBy = reviewer;
+                rec.CertifiedAt = DateTime.UtcNow;
+                if (!string.IsNullOrWhiteSpace(reviewerNotes))
+                    rec.Notes = (rec.Notes ?? "") + " | Reviewer: " + reviewerNotes;
+                _audit.Record(companyId, reviewer, "BankRec.Certified", "Bank", nameof(BankReconciliation),
+                    rec.Id, null, new { rec.Difference, bookBalance = book, unreconciledItemsTotal = unmatchedNet });
+                await _db.SaveChangesAsync(token);
+                return rec;
+            }, ct);
         }
 
         public Task<List<BankReconciliation>> ListBankReconciliationsAsync(Guid companyId, CancellationToken ct = default) =>
