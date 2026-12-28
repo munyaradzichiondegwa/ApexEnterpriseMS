@@ -237,7 +237,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             {
                 Id = goodsReceiptId, CompanyId = companyId, GrnNo = "GRN-PRJ-001",
                 PurchaseOrderId = purchaseOrderId, ReceiptDate = new DateTime(2026, 12, 10),
-                WarehouseId = warehouseId,
+                WarehouseId = warehouseId, Status = "Posted",
                 Lines = new List<GoodsReceiptLine>
                 {
                     new GoodsReceiptLine
@@ -340,6 +340,13 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             await service.ApproveResourcePlanAsync(companyId, vendorPlan.Id, approvedBy);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CompleteResourcePlanAsync(companyId, vendorPlan.Id, 7m, 210m, completedBy));
+            var sourceReceipt = await ctx.GoodsReceipts.SingleAsync(x => x.Id == goodsReceiptId);
+            sourceReceipt.Status = "Draft";
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CompleteResourcePlanAsync(companyId, vendorPlan.Id, 6m, 180m, completedBy));
+            sourceReceipt.Status = "Posted";
+            await ctx.SaveChangesAsync();
             var completedVendorPlan = await service.CompleteResourcePlanAsync(
                 companyId, vendorPlan.Id, 6m, 180m, completedBy);
             Assert.Equal("Completed", completedVendorPlan.Status);
