@@ -651,7 +651,8 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException("The return-linked credit-note lines do not reconcile to the posted credit-note header.");
                     var sourceInvoiceLineIds = sourceCreditLines.Select(x => x.ArInvoiceLineId).Distinct().ToArray();
                     var sourceInvoiceLines = await _db.ArInvoiceLines.Where(x =>
-                        sourceInvoiceLineIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, token);
+                        sourceInvoiceLineIds.Contains(x.Id) && x.ArInvoiceId == invoice.Id)
+                        .ToDictionaryAsync(x => x.Id, token);
                     if (sourceInvoiceLines.Count != sourceInvoiceLineIds.Length)
                         throw new InvalidOperationException("A source invoice line for the return-linked credit note is missing.");
                     foreach (var group in sourceCreditLines.GroupBy(x => sourceInvoiceLines[x.ArInvoiceLineId].GlAccountId))
