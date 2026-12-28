@@ -339,6 +339,13 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Inspection quantity or date falls outside the released work order.");
                 if (type is ("InProcess" or "Reinspection") && !operationId.HasValue)
                     throw new InvalidOperationException("An in-process inspection must identify the completed routing operation being inspected.");
+                // A final disposition freezes the batch. Later operation inspections would
+                // invalidate the quantities already approved for scrap and completion.
+                if (type != "Final" && await _db.ManufacturingInspections.AnyAsync(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
+                    x.InspectionType == "Final", token))
+                    throw new InvalidOperationException("No further operation inspection is permitted after final disposition.");
+
                 // The current execution model records one controlled inspection disposition per
                 // operation and one final batch inspection. Repeated records would otherwise
                 // allow the same physical units to be counted as accepted/rejected more than once.
@@ -621,6 +628,10 @@ namespace ApexERP.Application.Services
                 var operation = await _db.WorkOrderRoutingOperations.FirstOrDefaultAsync(x =>
                     x.Id == operationId && x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.Status == "Completed", token)
                     ?? throw new InvalidOperationException("Rework must refer to a completed operation in this work order.");
+                if (await _db.ManufacturingInspections.AnyAsync(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
+                    x.InspectionType == "Final", token))
+                    throw new InvalidOperationException("Rework cannot be prepared after final disposition.");
                 var inspection = await _db.ManufacturingInspections.Where(x =>
                     x.CompanyId == companyId && x.WorkOrderId == workOrderId && x.OperationId == operationId &&
                     x.InspectionType == "InProcess")
