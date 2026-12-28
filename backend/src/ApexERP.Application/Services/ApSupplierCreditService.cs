@@ -99,13 +99,21 @@ namespace ApexERP.Application.Services
                         x.Narrative == "VAT input" && x.Debit > 0m).Sum(x => x.Debit);
                     var sourceWhtCredit = sourceJournal.Lines.Where(x =>
                         x.Narrative == "WHT withheld, payable to ZIMRA" && x.Credit > 0m).Sum(x => x.Credit);
+                    // A below-GRNI AP invoice can contain a credit-side purchase-price
+                    // variance. That variance increases both gross journal sides without
+                    // changing the invoice or supplier payable amount.
+                    var sourceNegativePriceVarianceCredit = sourceJournal.Lines.Where(x =>
+                        x.Narrative != null && x.Narrative.StartsWith(
+                            "Purchase price variance for purchase-order line ", StringComparison.Ordinal) &&
+                        x.Credit > 0m).Sum(x => x.Credit);
+                    var expectedJournalGross = invoice.Total + sourceNegativePriceVarianceCredit;
                     if (sourceJournal.Lines.Count < 2 ||
                         sourceJournal.Lines.Any(x => x.Debit < 0m || x.Credit < 0m ||
                             (x.Debit > 0m && x.Credit > 0m) ||
                             !string.Equals(x.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
                             Math.Abs(x.ExchangeRate - invoice.ExchangeRate) > 0.0000001m) ||
-                        Math.Abs(sourceJournal.Lines.Sum(x => x.Debit) - invoice.Total) > 0.01m ||
-                        Math.Abs(sourceJournal.Lines.Sum(x => x.Credit) - invoice.Total) > 0.01m ||
+                        Math.Abs(sourceJournal.Lines.Sum(x => x.Debit) - expectedJournalGross) > 0.01m ||
+                        Math.Abs(sourceJournal.Lines.Sum(x => x.Credit) - expectedJournalGross) > 0.01m ||
                         Math.Abs(sourceJournal.Lines.Sum(x => x.BaseDebit) -
                             sourceJournal.Lines.Sum(x => x.BaseCredit)) > 0.01m ||
                         sourceJournal.Lines.Any(x =>
