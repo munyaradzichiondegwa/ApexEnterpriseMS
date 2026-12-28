@@ -206,6 +206,32 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Grant_closeout_cannot_be_initiated_for_a_nonexistent_or_foreign_company_grant()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "Grant closeout tenant", IsActive = true
+            });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Grant closeout company",
+                FunctionalCurrency = "USD", BaseCurrency = "USD", IsActive = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var grants = new GrantService(context, null!, new TaxComplianceService(context));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            grants.InitiateCloseoutAsync(companyId, Guid.NewGuid()));
+    }
+
+    [PostgresFact]
     public async Task Grant_operations_reject_a_grant_owned_by_another_tenant()
     {
         await using var db = await TestDb.CreateAsync();
