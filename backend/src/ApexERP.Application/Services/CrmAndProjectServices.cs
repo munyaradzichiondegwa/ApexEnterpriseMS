@@ -421,7 +421,7 @@ namespace ApexERP.Application.Services
                         join receipt in _db.GoodsReceipts on supplierReturn.GoodsReceiptId equals receipt.Id
                         join po in _db.PurchaseOrders on supplierReturn.PurchaseOrderId equals po.Id
                         where line.CompanyId == companyId && supplierReturn.CompanyId == companyId &&
-                            receiptLine.CompanyId == companyId && receiptLine.GoodsReceiptId == receipt.Id &&
+                            receiptLine.GoodsReceiptId == receipt.Id &&
                             receiptLine.InventoryMovementId.HasValue &&
                             _db.InventoryMovements.Any(m => m.CompanyId == companyId &&
                                 m.Id == receiptLine.InventoryMovementId.Value &&
