@@ -834,11 +834,9 @@ namespace ApexERP.Application.Services
                             receivedComponentSurplus - postOpeningRevaluationMovement -
                             postOpeningImpairmentSurplusMovement;
                     }
-                    var expectedAcquisitionSourceAmount = expectedHistoricalAcquisitionCost +
-                        expectedOpeningRevaluationSurplus;
                     if (!hasSource || category == null || source!.GlAccountId != category.AssetAccountId ||
                         source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
-                        source.BaseCredit != 0m || source.BaseDebit != expectedAcquisitionSourceAmount ||
+                        source.BaseCredit != 0m || source.BaseDebit != expectedHistoricalAcquisitionCost ||
                         (source.EntryDate.Date > asset.AcquisitionDate.Date &&
                             !(source.Source == JournalSource.Assets &&
                                 (source.Reference == asset.AssetNo || source.Reference == asset.AssetNo + "-OPENING"))) ||
