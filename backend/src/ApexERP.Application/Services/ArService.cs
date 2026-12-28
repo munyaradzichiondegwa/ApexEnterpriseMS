@@ -364,26 +364,43 @@ namespace ApexERP.Application.Services
             GetAgeingAsync(Guid companyId, DateTime asOfDate, CancellationToken ct = default)
         {
             var endExclusive = ReportingDates.EndExclusive(asOfDate);
-            var invoices = await _db.ArInvoices.IgnoreQueryFilters().Include(x => x.Customer)
+            var invoiceCandidates = await _db.ArInvoices.IgnoreQueryFilters().Include(x => x.Customer)
                 .Where(x => x.CompanyId == companyId && x.InvoiceDate < endExclusive &&
-                    x.Status == InvoiceStatus.Posted && x.JournalEntryId.HasValue)
+                    (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
+                     x.Status == InvoiceStatus.Paid) && x.JournalEntryId.HasValue)
                 .ToListAsync(ct);
+            if (invoiceCandidates.Count == 0)
+                return new List<(Guid, string, decimal, decimal, decimal, decimal, decimal)>();
+            var candidateJournalIds = invoiceCandidates.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+            var invoiceJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && candidateJournalIds.Contains(x.Id))
+                .Select(x => new { x.Id, x.Status, x.EntryDate, x.Source, x.Reference, x.ReversalOfId })
+                .ToListAsync(ct);
+            var invoiceJournalById = invoiceJournals.ToDictionary(x => x.Id);
+            var invoices = new List<ArInvoice>();
+            foreach (var invoice in invoiceCandidates)
+            {
+                if (!invoiceJournalById.TryGetValue(invoice.JournalEntryId!.Value, out var sourceJournal))
+                    throw new InvalidOperationException("AR ageing requires every invoice to have a same-company source journal.");
+                if (sourceJournal.EntryDate >= endExclusive)
+                    continue; // The invoice was not posted at the requested historical date.
+                if (sourceJournal.Status != JournalStatus.Posted ||
+                    sourceJournal.Source != JournalSource.AR || sourceJournal.ReversalOfId.HasValue ||
+                    sourceJournal.Reference != invoice.InvoiceNo)
+                    throw new InvalidOperationException("AR ageing requires the exact same-company posted, unreversed source journal for each invoice.");
+                invoices.Add(invoice);
+            }
             if (invoices.Count == 0)
                 return new List<(Guid, string, decimal, decimal, decimal, decimal, decimal)>();
             var invoiceIds = invoices.Select(x => x.Id).ToArray();
-            var journalIds = invoices.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
-            var postedJournalIds = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
-                .Where(x => x.CompanyId == companyId && journalIds.Contains(x.Id) &&
-                    x.Status == JournalStatus.Posted && x.EntryDate < endExclusive)
-                .Select(x => x.Id).ToListAsync(ct);
-            if (invoices.Any(x => !postedJournalIds.Contains(x.JournalEntryId!.Value)))
-                throw new InvalidOperationException("AR ageing requires every invoice to have a same-company posted source journal at the reporting date.");
             var allocationRows = await (
                 from allocation in _db.ArReceiptAllocations.IgnoreQueryFilters()
                 join receipt in _db.ArReceipts.IgnoreQueryFilters() on allocation.ArReceiptId equals receipt.Id
                 join journal in _db.JournalEntries.IgnoreQueryFilters() on receipt.JournalEntryId equals (Guid?)journal.Id
                 where receipt.CompanyId == companyId && receipt.JournalEntryId.HasValue &&
                     journal.CompanyId == companyId && journal.Status == JournalStatus.Posted &&
+                    journal.Source == JournalSource.AR && !journal.ReversalOfId.HasValue &&
+                    journal.Reference == receipt.ReceiptNo && journal.EntryDate.Date == receipt.ReceiptDate.Date &&
                     invoiceIds.Contains(allocation.ArInvoiceId)
                 select new { allocation.ArInvoiceId, receipt.ReceiptDate, journal.EntryDate, allocation.AmountApplied }
             ).ToListAsync(ct);

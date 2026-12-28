@@ -210,4 +210,137 @@ public sealed class ArInvoiceValidationIntegrationTests
         Assert.False(bankTransaction.IsReconciled);
     }
 
+    [PostgresFact]
+    public async Task AR_ageing_reconstructs_partial_and_paid_invoices_from_dated_receipts()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db);
+        var periodId = Guid.NewGuid();
+        var arControlId = Guid.NewGuid();
+        var bankAccountId = Guid.NewGuid();
+        var partialInvoiceId = Guid.NewGuid();
+        var paidInvoiceId = Guid.NewGuid();
+        var partialInvoiceJournalId = Guid.NewGuid();
+        var paidInvoiceJournalId = Guid.NewGuid();
+        var partialReceiptJournalId = Guid.NewGuid();
+        var paidReceiptJournalId = Guid.NewGuid();
+        var partialReceiptId = Guid.NewGuid();
+        var paidReceiptId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(f.CompanyId))
+        {
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = f.CompanyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount
+                {
+                    Id = arControlId, CompanyId = f.CompanyId, Code = "1200",
+                    Name = "Trade receivables", Type = GlAccountType.Asset,
+                    Currency = "USD", IsActive = true, IsPostable = true
+                },
+                new GlAccount
+                {
+                    Id = bankAccountId, CompanyId = f.CompanyId, Code = "1000",
+                    Name = "Operating bank", Type = GlAccountType.Asset,
+                    Currency = "USD", IsActive = true, IsPostable = true
+                });
+            seed.JournalEntries.AddRange(
+                new JournalEntry
+                {
+                    Id = partialInvoiceJournalId, CompanyId = f.CompanyId, EntryNo = "AR-AGE-PARTIAL-JE",
+                    EntryDate = new DateTime(2026, 12, 1), PeriodId = periodId,
+                    Source = JournalSource.AR, Reference = "AR-AGE-PARTIAL", Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { GlAccountId = arControlId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                        new() { GlAccountId = f.IncomeAccountId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m }
+                    }
+                },
+                new JournalEntry
+                {
+                    Id = paidInvoiceJournalId, CompanyId = f.CompanyId, EntryNo = "AR-AGE-PAID-JE",
+                    EntryDate = new DateTime(2026, 12, 1), PeriodId = periodId,
+                    Source = JournalSource.AR, Reference = "AR-AGE-PAID", Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { GlAccountId = arControlId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                        new() { GlAccountId = f.IncomeAccountId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m }
+                    }
+                },
+                new JournalEntry
+                {
+                    Id = partialReceiptJournalId, CompanyId = f.CompanyId, EntryNo = "AR-AGE-PARTIAL-RCT-JE",
+                    EntryDate = new DateTime(2026, 12, 15), PeriodId = periodId,
+                    Source = JournalSource.AR, Reference = "RCT-AR-AGE-PARTIAL", Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { GlAccountId = bankAccountId, Debit = 40m, BaseDebit = 40m, Currency = "USD", ExchangeRate = 1m },
+                        new() { GlAccountId = arControlId, Credit = 40m, BaseCredit = 40m, Currency = "USD", ExchangeRate = 1m }
+                    }
+                },
+                new JournalEntry
+                {
+                    Id = paidReceiptJournalId, CompanyId = f.CompanyId, EntryNo = "AR-AGE-PAID-RCT-JE",
+                    EntryDate = new DateTime(2026, 12, 20), PeriodId = periodId,
+                    Source = JournalSource.AR, Reference = "RCT-AR-AGE-PAID", Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { GlAccountId = bankAccountId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                        new() { GlAccountId = arControlId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m }
+                    }
+                });
+            seed.ArInvoices.AddRange(
+                new ArInvoice
+                {
+                    Id = partialInvoiceId, CompanyId = f.CompanyId, CustomerId = f.CustomerId,
+                    InvoiceNo = "AR-AGE-PARTIAL", InvoiceDate = new DateTime(2026, 12, 1),
+                    DueDate = new DateTime(2026, 12, 31), Currency = "USD", ExchangeRate = 1m,
+                    Subtotal = 100m, Total = 100m, Outstanding = 60m,
+                    Status = InvoiceStatus.Partial, JournalEntryId = partialInvoiceJournalId
+                },
+                new ArInvoice
+                {
+                    Id = paidInvoiceId, CompanyId = f.CompanyId, CustomerId = f.CustomerId,
+                    InvoiceNo = "AR-AGE-PAID", InvoiceDate = new DateTime(2026, 12, 1),
+                    DueDate = new DateTime(2026, 12, 31), Currency = "USD", ExchangeRate = 1m,
+                    Subtotal = 100m, Total = 100m, Outstanding = 0m,
+                    Status = InvoiceStatus.Paid, JournalEntryId = paidInvoiceJournalId
+                });
+            seed.ArReceipts.AddRange(
+                new ArReceipt
+                {
+                    Id = partialReceiptId, CompanyId = f.CompanyId, ReceiptNo = "RCT-AR-AGE-PARTIAL",
+                    CustomerId = f.CustomerId, ReceiptDate = new DateTime(2026, 12, 15),
+                    Currency = "USD", Amount = 40m, PaymentMethod = PaymentMethod.BankTransfer,
+                    JournalEntryId = partialReceiptJournalId
+                },
+                new ArReceipt
+                {
+                    Id = paidReceiptId, CompanyId = f.CompanyId, ReceiptNo = "RCT-AR-AGE-PAID",
+                    CustomerId = f.CustomerId, ReceiptDate = new DateTime(2026, 12, 20),
+                    Currency = "USD", Amount = 100m, PaymentMethod = PaymentMethod.BankTransfer,
+                    JournalEntryId = paidReceiptJournalId
+                });
+            seed.ArReceiptAllocations.AddRange(
+                new ArReceiptAllocation { ArReceiptId = partialReceiptId, ArInvoiceId = partialInvoiceId, AmountApplied = 40m },
+                new ArReceiptAllocation { ArReceiptId = paidReceiptId, ArInvoiceId = paidInvoiceId, AmountApplied = 100m });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(f.CompanyId);
+        var service = CreateService(ctx);
+        var beforeReceipts = await service.GetAgeingAsync(f.CompanyId, new DateTime(2026, 12, 10));
+        var historicalTotal = Assert.Single(beforeReceipts);
+        Assert.Equal(f.CustomerId, historicalTotal.CustomerId);
+        Assert.Equal(200m, historicalTotal.Total);
+
+        var afterReceipts = await service.GetAgeingAsync(f.CompanyId, new DateTime(2026, 12, 29));
+        var currentTotal = Assert.Single(afterReceipts);
+        Assert.Equal(f.CustomerId, currentTotal.CustomerId);
+        Assert.Equal(60m, currentTotal.Total);
+    }
+
 }
