@@ -537,6 +537,17 @@ public sealed class InventoryWarehouseTransferIntegrationTests
         Assert.Equal(6m, layers.Where(x => x.WarehouseId == warehouseId).Sum(x => x.RemainingQuantity));
         Assert.Equal(34m, layers.Where(x => x.WarehouseId == warehouseId)
             .Sum(x => x.RemainingQuantity * x.UnitCost));
+        var openingSource = await verify.InventoryMovements.SingleAsync(x =>
+            x.CompanyId == companyId && x.InventoryItemId == itemId &&
+            x.MovementType == MovementType.OpeningBalance);
+        Assert.Equal(2m, openingSource.Quantity);
+        Assert.Equal(7m, openingSource.UnitCost);
+        Assert.Equal(34m, await verify.InventoryMovements.Where(x =>
+            x.CompanyId == companyId && x.InventoryItemId == itemId && x.WarehouseId == null)
+            .SumAsync(x => x.Quantity * x.UnitCost) +
+            await verify.InventoryMovements.Where(x =>
+                x.CompanyId == companyId && x.InventoryItemId == itemId && x.WarehouseId == warehouseId)
+                .SumAsync(x => x.Quantity * x.UnitCost));
         Assert.Empty(await verify.JournalEntries.ToListAsync());
     }
 
