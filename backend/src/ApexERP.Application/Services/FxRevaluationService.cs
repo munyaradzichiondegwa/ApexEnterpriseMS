@@ -61,6 +61,35 @@ public sealed class FxRevaluationService
         var accounts = await _db.GlAccounts.Where(a => a.CompanyId == companyId && accountIds.Contains(a.Id) &&
             (a.Type == GlAccountType.Asset || a.Type == GlAccountType.Liability) && a.IsMonetary).ToDictionaryAsync(a => a.Id, ct);
 
+        // A prior revaluation changes the functional-currency carrying amount of the
+        // monetary account without changing its foreign-currency quantity. Include those
+        // posted adjustments (and their posted reversals) so the next period posts only
+        // the movement since the last carrying-value measurement.
+        var priorFxJournalIds = await _db.JournalEntries
+            .Where(j => j.CompanyId == companyId && j.Source == JournalSource.FxRevaluation &&
+                (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed) &&
+                j.EntryDate < asOfExclusive)
+            .Select(j => j.Id)
+            .ToListAsync(ct);
+        var priorFxReversalIds = priorFxJournalIds.Count == 0
+            ? new List<Guid>()
+            : await _db.JournalEntries
+                .Where(j => j.CompanyId == companyId && j.ReversalOfId.HasValue &&
+                    priorFxJournalIds.Contains(j.ReversalOfId.Value) &&
+                    j.Status == JournalStatus.Posted && j.EntryDate < asOfExclusive)
+                .Select(j => j.Id)
+                .ToListAsync(ct);
+        var priorFxAdjustmentJournalIds = priorFxJournalIds.Concat(priorFxReversalIds).Distinct().ToList();
+        var priorFxAdjustments = priorFxAdjustmentJournalIds.Count == 0
+            ? new Dictionary<Guid, decimal>()
+            : await _db.JournalLines
+                .Where(l => accountIds.Contains(l.GlAccountId) &&
+                    priorFxAdjustmentJournalIds.Contains(l.JournalEntryId) &&
+                    l.Currency.ToUpper() == functionalCurrency)
+                .GroupBy(l => l.GlAccountId)
+                .Select(g => new { AccountId = g.Key, Amount = g.Sum(x => x.Debit - x.Credit) })
+                .ToDictionaryAsync(x => x.AccountId, x => x.Amount, ct);
+
         var currencies = balances.Select(x => x.Currency.ToUpper()).Distinct().ToList();
         var directRates = await _db.ExchangeRates
             .Where(r => r.CompanyId == companyId && currencies.Contains(r.FromCurrency.ToUpper()) &&
@@ -103,12 +132,16 @@ public sealed class FxRevaluationService
             var rate = selectedRate.Rate;
             var inverse = selectedRate.IsInverse;
             var closingRate = inverse ? 1m / rate.Rate : rate.Rate;
+            var existingFunctionalCarryingAmount = balance.FunctionalBalance +
+                (priorFxAdjustments.TryGetValue(balance.GlAccountId, out var priorFxAdjustment)
+                    ? priorFxAdjustment
+                    : 0m);
             var revalued = decimal.Round(balance.ForeignBalance * closingRate, 2, MidpointRounding.AwayFromZero);
-            var adjustment = decimal.Round(revalued - balance.FunctionalBalance, 2, MidpointRounding.AwayFromZero);
+            var adjustment = decimal.Round(revalued - existingFunctionalCarryingAmount, 2, MidpointRounding.AwayFromZero);
             if (adjustment == 0m) continue;
 
             lines.Add(new FxRevaluationLine(account.Id, account.Code, account.Name, balance.Currency.ToUpperInvariant(),
-                balance.ForeignBalance, balance.FunctionalBalance, closingRate, rate.RateDate.Date,
+                balance.ForeignBalance, existingFunctionalCarryingAmount, closingRate, rate.RateDate.Date,
                 rate.IsManualOverride, rate.RateSource, rate.SourceReference, inverse, revalued, adjustment));
         }
 
