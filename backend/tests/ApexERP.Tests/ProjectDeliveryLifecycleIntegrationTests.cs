@@ -774,6 +774,26 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             Assert.Equal(100m, closeout.TotalBilled);
             Assert.Contains("\"InvalidMilestoneBillings\":[]", closeout.EvidenceJson);
             Assert.Contains("\"InconsistentMilestones\":[]", closeout.EvidenceJson);
+
+            // Closeout must recheck the linked credit journal, not merely trust the
+            // persisted milestone-credit amount and a posted journal reference.
+            var firstBillingId = await ctx.ProjectMilestoneBillings
+                .Where(x => x.CompanyId == companyId && x.InvoiceId == firstInvoiceId)
+                .Select(x => x.Id).SingleAsync();
+            ctx.ProjectMilestoneCredits.Add(new ProjectMilestoneCredit
+            {
+                CompanyId = companyId, ProjectMilestoneId = milestoneId,
+                ProjectMilestoneBillingId = firstBillingId, CreditNoteId = mismatchedCreditId,
+                InvoiceId = firstInvoiceId, Amount = 0.4m,
+                LinkedBy = Guid.NewGuid(), LinkedAt = DateTime.UtcNow
+            });
+            afterCredit.CreditedAmount = 10.4m;
+            await ctx.SaveChangesAsync();
+            var blockedCloseout = await service.ApproveProjectCloseoutAsync(
+                companyId, closeout.Id, Guid.NewGuid());
+            Assert.Equal("Blocked", blockedCloseout.Status);
+            Assert.Contains(mismatchedCreditId.ToString(), blockedCloseout.EvidenceJson);
+            Assert.Contains("\"InvalidMilestoneCredits\":[", blockedCloseout.EvidenceJson);
         }
 
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
@@ -791,7 +811,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         Assert.Equal(new[] { 11.24m, 106.47m }, invoices.Select(x => x.Total).OrderBy(x => x).ToArray());
         Assert.All(invoices, x => Assert.Equal(InvoiceStatus.Posted, x.Status));
         var immutableCredit = await verify.ProjectMilestoneCredits.SingleAsync(x =>
-            x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId);
+            x.CompanyId == companyId && x.CreditNoteId == creditNoteId);
         immutableCredit.Amount = 9m;
         await Assert.ThrowsAsync<DbUpdateException>(() => verify.SaveChangesAsync());
     }
