@@ -466,22 +466,55 @@ namespace ApexERP.Application.Services
                 ReversalEntryDate = receiptReversalsByOriginal.TryGetValue(x.JournalId, out var reversal)
                     ? (DateTime?)reversal[0].EntryDate : null
             }).ToList();
-            var creditNoteRows = await (
+            var rawCreditNoteRows = await (
                 from creditNote in _db.ArCreditNotes.IgnoreQueryFilters()
                 join journal in _db.JournalEntries.IgnoreQueryFilters() on creditNote.JournalEntryId equals (Guid?)journal.Id
                 where creditNote.CompanyId == companyId && invoiceIds.Contains(creditNote.ArInvoiceId) &&
                     creditNote.Status == "Posted" && creditNote.JournalEntryId.HasValue &&
-                    journal.CompanyId == companyId && journal.Status == JournalStatus.Posted &&
-                    journal.Source == JournalSource.AR && !journal.ReversalOfId.HasValue &&
-                    journal.Reference == creditNote.CreditNoteNo
-                select new { creditNote.Id, creditNote.ArInvoiceId, creditNote.Amount, journal.EntryDate }
+                    journal.CompanyId == companyId
+                select new
+                {
+                    creditNote.Id, creditNote.ArInvoiceId, creditNote.Amount, creditNote.CreditNoteNo,
+                    JournalId = journal.Id, journal.EntryDate, JournalStatus = journal.Status,
+                    JournalSource = journal.Source, JournalReference = journal.Reference,
+                    JournalReversalOfId = journal.ReversalOfId
+                }
             ).ToListAsync(ct);
             var creditNoteCounts = await _db.ArCreditNotes.IgnoreQueryFilters()
                 .Where(x => x.CompanyId == companyId && invoiceIds.Contains(x.ArInvoiceId) && x.Status == "Posted")
                 .GroupBy(x => x.ArInvoiceId).Select(group => new { InvoiceId = group.Key, Count = group.Count() })
                 .ToListAsync(ct);
-            if (creditNoteCounts.Any(x => creditNoteRows.Count(row => row.ArInvoiceId == x.InvoiceId) != x.Count))
-                throw new InvalidOperationException("Posted AR credit notes without valid same-company posted source journals prevent historical ageing.");
+            if (creditNoteCounts.Any(x => rawCreditNoteRows.Count(row => row.ArInvoiceId == x.InvoiceId) != x.Count))
+                throw new InvalidOperationException("Posted AR credit notes without valid same-company source journals prevent historical ageing.");
+            var creditNoteJournalIds = rawCreditNoteRows.Select(x => x.JournalId).Distinct().ToArray();
+            var creditNoteReversals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                    creditNoteJournalIds.Contains(x.ReversalOfId.Value))
+                .Select(x => new { OriginalId = x.ReversalOfId!.Value, x.Status, x.EntryDate,
+                    x.Source, x.Reference, x.ReversalOfId })
+                .ToListAsync(ct);
+            var creditNoteReversalsByOriginal = creditNoteReversals.GroupBy(x => x.OriginalId)
+                .ToDictionary(x => x.Key, x => x.ToList());
+            if (creditNoteReversalsByOriginal.Any(x => x.Value.Count != 1) ||
+                rawCreditNoteRows.Any(x =>
+                    x.JournalSource != JournalSource.AR || x.JournalReference != x.CreditNoteNo ||
+                    x.JournalReversalOfId.HasValue ||
+                    (x.JournalStatus != JournalStatus.Posted && x.JournalStatus != JournalStatus.Reversed) ||
+                    (x.JournalStatus == JournalStatus.Reversed &&
+                        (!creditNoteReversalsByOriginal.TryGetValue(x.JournalId, out var reversal) ||
+                         reversal[0].Status != JournalStatus.Posted ||
+                         reversal[0].Source != JournalSource.AR ||
+                         reversal[0].ReversalOfId != x.JournalId ||
+                         reversal[0].Reference != x.CreditNoteNo ||
+                         reversal[0].EntryDate < x.EntryDate)) ||
+                    (x.JournalStatus == JournalStatus.Posted && creditNoteReversalsByOriginal.ContainsKey(x.JournalId))))
+                throw new InvalidOperationException("AR ageing is blocked by credit notes with an invalid or incomplete source-journal reversal history.");
+            var creditNoteRows = rawCreditNoteRows.Select(x => new
+            {
+                x.Id, x.ArInvoiceId, x.Amount, x.EntryDate, x.JournalStatus,
+                ReversalEntryDate = creditNoteReversalsByOriginal.TryGetValue(x.JournalId, out var reversal)
+                    ? (DateTime?)reversal[0].EntryDate : null
+            }).ToList();
             var fxRates = await _db.ExchangeRates.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.CompanyId == companyId && x.RateDate < endExclusive && x.Rate > 0m)
                 .ToListAsync(ct);
@@ -494,7 +527,8 @@ namespace ApexERP.Application.Services
                 var credits = creditNoteRows.Where(x => x.ArInvoiceId == invoice.Id).ToArray();
                 var appliedNow = allocations.Where(x => x.JournalStatus == JournalStatus.Posted)
                     .Sum(x => x.AmountApplied);
-                var creditedNow = credits.Sum(x => x.Amount);
+                var creditedNow = credits.Where(x => x.JournalStatus == JournalStatus.Posted)
+                    .Sum(x => x.Amount);
                 if (allocations.Any(x => x.AmountApplied < 0m) || credits.Any(x => x.Amount < 0m) ||
                     invoice.Total < 0m || appliedNow + creditedNow > invoice.Total ||
                     Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - appliedNow - creditedNow)) > 0.01m)
@@ -502,7 +536,9 @@ namespace ApexERP.Application.Services
                 var appliedAtDate = allocations.Where(x => x.ReceiptDate < endExclusive && x.EntryDate < endExclusive &&
                     (!x.ReversalEntryDate.HasValue || x.ReversalEntryDate.Value >= endExclusive))
                     .Sum(x => x.AmountApplied);
-                var creditedAtDate = credits.Where(x => x.EntryDate < endExclusive).Sum(x => x.Amount);
+                var creditedAtDate = credits.Where(x => x.EntryDate < endExclusive &&
+                    (!x.ReversalEntryDate.HasValue || x.ReversalEntryDate.Value >= endExclusive))
+                    .Sum(x => x.Amount);
                 var outstandingAtDate = Math.Max(0m, invoice.Total - appliedAtDate - creditedAtDate);
                 if (outstandingAtDate <= 0m) continue;
                 var from = invoice.Currency.Trim().ToUpperInvariant();
