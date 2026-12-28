@@ -141,7 +141,7 @@ function DashboardContent() {
         {canReadFinancial && incomeStatementAvailable && <DashboardComparison title="YTD income and expenses" description="Posted income and expenses for the current year." rows={[
           { name: "Income", value: incomeStatement.totalIncome }, { name: "Expense", value: incomeStatement.totalExpense }
         ]} donut />}
-        {lowStockAvailable && lowStock.length > 0 && <DashboardComparison title="Stock below reorder level" description="On-hand quantities versus reorder levels for the first six items." rows={lowStock.slice(0, 6).map(item => ({
+        {lowStockAvailable && lowStock.length > 0 && <DashboardComparison title="Stock below reorder level" description="Quantity shortfall to reorder level for the first six items." rows={lowStock.slice(0, 6).map(item => ({
           name: item.sku || item.name, value: Math.max(0, item.reorderLevel - item.quantityOnHand)
         }))} />}
       </div>
