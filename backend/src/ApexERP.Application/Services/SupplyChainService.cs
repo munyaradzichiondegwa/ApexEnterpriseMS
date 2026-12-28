@@ -291,6 +291,9 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Goods receipt not found in this company.");
                 await _db.AcquireTransactionLockAsync("purchase-order:" + companyId.ToString("N") + ":" + receipt.PurchaseOrderId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("supplier-return-number:" + companyId.ToString("N") + ":" + returnDate.ToString("yyyyMMdd"), token);
+                await _db.Entry(receipt).ReloadAsync(token);
+                if (receipt.Status != "Posted")
+                    throw new InvalidOperationException("Supplier returns can only be prepared from a posted goods receipt.");
                 var po = await _db.PurchaseOrders.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.Id == receipt.PurchaseOrderId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The goods receipt purchase order was not found in this company.");
@@ -417,6 +420,8 @@ namespace ApexERP.Application.Services
                 var receipt = await _db.GoodsReceipts.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.Id == header.GoodsReceiptId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The source goods receipt no longer exists.");
+                if (receipt.Status != "Posted")
+                    throw new InvalidOperationException("A supplier return cannot be posted unless its source goods receipt remains posted.");
                 var po = await _db.PurchaseOrders.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.Id == header.PurchaseOrderId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The source purchase order no longer exists.");
