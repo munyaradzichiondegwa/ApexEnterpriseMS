@@ -11,9 +11,9 @@ namespace ApexERP.Application.Services
         decimal UnitCost, int? DaysToExpiry, string Status, bool IsQuarantined, string? QuarantineReason);
 
     /// <summary>
-    /// Implements real FIFO and Weighted-Average (AVCO) perpetual inventory costing, and posts
-    /// every movement to the GL (Inventory Asset debit / Cost of Sales credit and vice versa)
-    /// as required by PRD Module 6 (Inventory).
+    /// Implements FIFO and Weighted-Average (AVCO) perpetual inventory costing. Financial
+    /// receipts, issues and adjustments post to the GL; warehouse transfers and opening-stock
+    /// location allocations preserve existing company value without duplicate GL postings.
     /// </summary>
     public class InventoryService
     {
@@ -1318,5 +1318,259 @@ namespace ApexERP.Application.Services
                 return (outbound, inbound, unitCost);
             }, ct);
         }
+        /// <summary>
+        /// Assigns existing company-level opening quantity to a warehouse without changing
+        /// company quantity or posting a second GL value. Source evidence and actor are retained
+        /// on the immutable movement legs; FIFO layers and traceability identities move with stock.
+        /// </summary>
+        public Task<InventoryMovement> AllocateOpeningStockAsync(Guid companyId, Guid itemId,
+            Guid warehouseId, decimal quantity, DateTime openingDate, string evidenceReference,
+            Guid allocatedBy, decimal? fifoUnitCost = null, CancellationToken ct = default)
+        {
+            if (companyId == Guid.Empty || itemId == Guid.Empty || warehouseId == Guid.Empty ||
+                allocatedBy == Guid.Empty || quantity <= 0m || openingDate == default ||
+                string.IsNullOrWhiteSpace(evidenceReference) || evidenceReference.Trim().Length > 100 ||
+                (fifoUnitCost.HasValue && fifoUnitCost.Value < 0m))
+                throw new InvalidOperationException("Opening-stock allocation requires an item, warehouse, actor, positive quantity, valid date and source evidence reference.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", token);
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the inventory allocation company.");
+
+                var item = await _db.InventoryItems.FirstOrDefaultAsync(x =>
+                    x.Id == itemId && x.CompanyId == companyId && x.IsActive, token)
+                    ?? throw new InvalidOperationException("Active inventory item not found in this company.");
+                if (!await _db.Warehouses.AnyAsync(x =>
+                    x.Id == warehouseId && x.CompanyId == companyId && x.IsActive, token))
+                    throw new InvalidOperationException("The selected warehouse is not active in this company.");
+                if (openingDate.Date > DateTime.UtcNow.Date)
+                    throw new InvalidOperationException("An opening-stock allocation date cannot be in the future.");
+
+                var reference = evidenceReference.Trim();
+                var sourceReference = "OPENING-ALLOC-SOURCE:" + reference;
+                var destinationReference = "OPENING-ALLOC:" + reference;
+                var openingReference = "OPENING-SOURCE:" + reference;
+                if (await _db.InventoryMovements.AnyAsync(x => x.CompanyId == companyId &&
+                    x.InventoryItemId == itemId &&
+                    (x.Reference == sourceReference || x.Reference == destinationReference ||
+                     x.Reference == openingReference), token))
+                    throw new InvalidOperationException("This opening-stock evidence reference has already been allocated for the item.");
+
+                var warehouseBalances = await _db.InventoryMovements
+                    .Where(x => x.CompanyId == companyId && x.InventoryItemId == itemId && x.WarehouseId != null)
+                    .GroupBy(x => x.WarehouseId)
+                    .Select(x => x.Sum(m => m.Quantity)).ToListAsync(token);
+                if (warehouseBalances.Any(x => x < -0.000001m))
+                    throw new InvalidOperationException("A warehouse already has a negative movement balance; reconcile location stock before allocating opening quantity.");
+                var assignedQuantity = warehouseBalances.Sum();
+                var unallocatedQuantity = item.QuantityOnHand - assignedQuantity;
+                if (unallocatedQuantity < -0.000001m)
+                    throw new InvalidOperationException("Assigned warehouse movements exceed company on-hand quantity; reconcile before allocating stock.");
+                if (unallocatedQuantity + 0.000001m < quantity)
+                    throw new InvalidOperationException($"Opening-stock allocation exceeds unassigned company stock: available {Math.Max(0m, unallocatedQuantity)}, requested {quantity}.");
+
+                var unassignedMovementQuantity = await _db.InventoryMovements
+                    .Where(x => x.CompanyId == companyId && x.InventoryItemId == itemId && x.WarehouseId == null)
+                    .SumAsync(x => (decimal?)x.Quantity, token) ?? 0m;
+                if (unassignedMovementQuantity < -0.000001m ||
+                    unassignedMovementQuantity > unallocatedQuantity + 0.000001m)
+                    throw new InvalidOperationException("The unassigned movement ledger does not reconcile to remaining company stock.");
+                var earliestUnassignedReceipt = await _db.InventoryMovements
+                    .Where(x => x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                        x.WarehouseId == null && x.Quantity > 0m)
+                    .Select(x => (DateTime?)x.MovementDate).MinAsync(token);
+                if (earliestUnassignedReceipt.HasValue &&
+                    openingDate.Date < earliestUnassignedReceipt.Value.Date)
+                    throw new InvalidOperationException("An opening-stock allocation cannot predate the earliest unassigned stock source movement.");
+
+                var traceRequired = item.RequiresLotTracking || item.RequiresSerialTracking || item.RequiresExpiryTracking;
+                List<InventoryLotBalance> traceBalances = new();
+                if (traceRequired)
+                {
+                    if (item.RequiresSerialTracking && quantity != decimal.Truncate(quantity))
+                        throw new InvalidOperationException("Serial-tracked opening-stock allocations require whole units.");
+                    traceBalances = await _db.InventoryLotBalances.Where(x =>
+                        x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                        x.WarehouseId == null && x.QuantityOnHand > 0m)
+                        .OrderBy(x => x.ExpiryDate).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id)
+                        .ToListAsync(token);
+                    if (Math.Abs(traceBalances.Sum(x => x.QuantityOnHand) - unassignedMovementQuantity) > 0.000001m ||
+                        traceBalances.Sum(x => x.QuantityOnHand) + 0.000001m < quantity)
+                        throw new InvalidOperationException("Tracked opening stock must have complete unassigned lot/serial/expiry evidence before warehouse allocation.");
+                    if (item.RequiresSerialTracking && traceBalances.Any(x =>
+                        x.QuantityOnHand != 1m || string.IsNullOrWhiteSpace(x.SerialNumber)))
+                        throw new InvalidOperationException("Every serial-tracked opening unit must have one unique serial identity.");
+                    if (item.RequiresLotTracking && traceBalances.Any(x => string.IsNullOrWhiteSpace(x.LotNumber)))
+                        throw new InvalidOperationException("Lot-tracked opening stock is missing a lot identity.");
+                    if (item.RequiresExpiryTracking && traceBalances.Any(x => !x.ExpiryDate.HasValue))
+                        throw new InvalidOperationException("Expiry-tracked opening stock is missing an expiry date.");
+                }
+
+                var openingQuantity = traceRequired ? 0m : Math.Max(0m, quantity - unassignedMovementQuantity);
+                var openingMovement = openingQuantity > 0m ? new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = null,
+                    MovementDate = openingDate, MovementType = MovementType.OpeningBalance,
+                    Quantity = openingQuantity, Reference = openingReference, CreatedBy = allocatedBy
+                } : null;
+                var sourceMovement = new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = null,
+                    MovementDate = openingDate, MovementType = MovementType.Transfer,
+                    Quantity = -quantity, Reference = sourceReference, CreatedBy = allocatedBy
+                };
+                var destinationMovement = new InventoryMovement
+                {
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                    MovementDate = openingDate, MovementType = MovementType.Transfer,
+                    Quantity = quantity, Reference = destinationReference, CreatedBy = allocatedBy
+                };
+                if (openingMovement != null) _db.InventoryMovements.Add(openingMovement);
+                _db.InventoryMovements.AddRange(sourceMovement, destinationMovement);
+
+                decimal unitCost;
+                if (item.ValuationMethod == ValuationMethod.FIFO)
+                {
+                    var layers = await _db.InventoryCostLayers.Where(x =>
+                        x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                        x.WarehouseId == null && x.RemainingQuantity > 0m)
+                        .OrderBy(x => x.ReceiptDate).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id)
+                        .ToListAsync(token);
+                    if (layers.Sum(x => x.RemainingQuantity) > unassignedMovementQuantity + 0.000001m)
+                        throw new InvalidOperationException("Unassigned FIFO layers exceed the unassigned movement balance.");
+                    var remaining = quantity;
+                    decimal movedValue = 0m;
+                    foreach (var layer in layers)
+                    {
+                        if (remaining <= 0m) break;
+                        var moved = Math.Min(layer.RemainingQuantity, remaining);
+                        layer.RemainingQuantity -= moved;
+                        movedValue += moved * layer.UnitCost;
+                        _db.InventoryCostLayers.Add(new InventoryCostLayer
+                        {
+                            CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                            ReceiptDate = layer.ReceiptDate, OriginalQuantity = moved, RemainingQuantity = moved,
+                            UnitCost = layer.UnitCost, SourceMovementId = destinationMovement.Id,
+                            CreatedBy = allocatedBy
+                        });
+                        remaining -= moved;
+                    }
+                    if (remaining > 0m)
+                    {
+                        if (!fifoUnitCost.HasValue)
+                            throw new InvalidOperationException("The unlayered FIFO opening quantity requires a source-evidenced unit cost.");
+                        movedValue += remaining * fifoUnitCost.Value;
+                        _db.InventoryCostLayers.Add(new InventoryCostLayer
+                        {
+                            CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                            ReceiptDate = openingDate, OriginalQuantity = remaining, RemainingQuantity = remaining,
+                            UnitCost = fifoUnitCost.Value, SourceMovementId = destinationMovement.Id,
+                            CreatedBy = allocatedBy
+                        });
+                    }
+                    unitCost = Math.Round(movedValue / quantity, 6);
+                }
+                else
+                {
+                    if (item.AverageCost <= 0m)
+                        throw new InvalidOperationException("AVCO opening-stock allocation requires a positive existing company moving-average cost.");
+                    unitCost = item.AverageCost;
+                }
+
+                if (traceRequired)
+                {
+                    var remainingTrace = quantity;
+                    foreach (var sourceBalance in traceBalances)
+                    {
+                        if (remainingTrace <= 0m) break;
+                        var moved = Math.Min(sourceBalance.QuantityOnHand, remainingTrace);
+                        if (item.RequiresSerialTracking && moved != 1m)
+                            throw new InvalidOperationException("Serial-tracked opening allocations must move complete serial identities.");
+                        if (!string.IsNullOrWhiteSpace(sourceBalance.SerialNumber) &&
+                            moved != sourceBalance.QuantityOnHand)
+                            throw new InvalidOperationException("A serial-identified opening balance must be allocated as a complete identity.");
+                        if (!string.IsNullOrWhiteSpace(sourceBalance.SerialNumber))
+                        {
+                            var duplicateSerial = await _db.InventoryLotBalances.AnyAsync(x =>
+                                x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                                x.SerialNumber == sourceBalance.SerialNumber && x.Id != sourceBalance.Id &&
+                                x.QuantityOnHand > 0m, token);
+                            if (duplicateSerial)
+                                throw new InvalidOperationException("A serial identity already exists in another balance; reconcile the serial register before allocating it.");
+                            sourceBalance.WarehouseId = warehouseId;
+                            sourceBalance.SourceMovementId = destinationMovement.Id;
+                            sourceBalance.UpdatedBy = allocatedBy;
+                            sourceBalance.UpdatedAt = DateTime.UtcNow;
+                        }
+                        else
+                        {
+                            sourceBalance.QuantityOnHand -= moved;
+                            var destinationBalance = await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
+                                x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                                x.WarehouseId == warehouseId && x.LotNumber == sourceBalance.LotNumber &&
+                                x.SerialNumber == sourceBalance.SerialNumber && x.ExpiryDate == sourceBalance.ExpiryDate &&
+                                x.IsQuarantined == sourceBalance.IsQuarantined &&
+                                x.QuarantineReason == sourceBalance.QuarantineReason &&
+                                x.QuarantinedAt == sourceBalance.QuarantinedAt &&
+                                x.QuarantinedBy == sourceBalance.QuarantinedBy, token);
+                            if (destinationBalance == null)
+                            {
+                                var allocatedBalance = new InventoryLotBalance
+                                {
+                                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                                    LotNumber = sourceBalance.LotNumber, SerialNumber = sourceBalance.SerialNumber,
+                                    ExpiryDate = sourceBalance.ExpiryDate, QuantityOnHand = moved,
+                                    UnitCost = sourceBalance.UnitCost, SourceMovementId = destinationMovement.Id,
+                                    IsQuarantined = sourceBalance.IsQuarantined,
+                                    QuarantineReason = sourceBalance.QuarantineReason,
+                                    QuarantinedAt = sourceBalance.QuarantinedAt,
+                                    QuarantinedBy = sourceBalance.QuarantinedBy, CreatedBy = allocatedBy
+                                };
+                                _db.InventoryLotBalances.Add(allocatedBalance);
+                                if (allocatedBalance.IsQuarantined)
+                                {
+                                    if (string.IsNullOrWhiteSpace(allocatedBalance.QuarantineReason) ||
+                                        !allocatedBalance.QuarantinedAt.HasValue ||
+                                        !allocatedBalance.QuarantinedBy.HasValue)
+                                        throw new InvalidOperationException("A quarantined opening balance is missing its original quarantine actor, date or reason.");
+                                    // The destination balance is a new row, so carry forward the
+                                    // original quarantine decision as append-only evidence for
+                                    // that new identity in the same transaction.
+                                    _db.InventoryLotQuarantineEvents.Add(new InventoryLotQuarantineEvent
+                                    {
+                                        CompanyId = companyId, InventoryLotBalanceId = allocatedBalance.Id,
+                                        Action = "Quarantined", Reason = allocatedBalance.QuarantineReason,
+                                        Notes = "Original quarantine state preserved during opening-stock warehouse allocation.",
+                                        ActorId = allocatedBalance.QuarantinedBy.Value,
+                                        OccurredAt = allocatedBalance.QuarantinedAt.Value
+                                    });
+                                }
+                            }
+                            else
+                            {
+                                var combined = destinationBalance.QuantityOnHand + moved;
+                                destinationBalance.UnitCost = Math.Round((destinationBalance.QuantityOnHand *
+                                    destinationBalance.UnitCost + moved * sourceBalance.UnitCost) / combined, 6);
+                                destinationBalance.QuantityOnHand = combined;
+                            }
+                        }
+                        remainingTrace -= moved;
+                    }
+                    if (remainingTrace > 0m)
+                        throw new InvalidOperationException("Unassigned traceability balances cannot support the requested allocation.");
+                }
+
+                if (openingMovement != null)
+                    openingMovement.UnitCost = item.ValuationMethod == ValuationMethod.FIFO
+                        ? fifoUnitCost!.Value : unitCost;
+                sourceMovement.UnitCost = unitCost;
+                destinationMovement.UnitCost = unitCost;
+                await _db.SaveChangesAsync(token);
+                return destinationMovement;
+            }, ct);
+        }
+
     }
 }

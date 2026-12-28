@@ -118,7 +118,8 @@ namespace ApexERP.Domain.Common
         ProductionIssue,
         ProductionReceipt,
         SupplierReturn,
-        CustomerReturn
+        CustomerReturn,
+        OpeningBalance
     }
 
     public enum DepreciationMethod
