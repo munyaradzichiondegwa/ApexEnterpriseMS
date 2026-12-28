@@ -473,9 +473,7 @@ public sealed class InventoryWarehouseTransferIntegrationTests
         var itemId = Guid.NewGuid();
         var warehouseId = Guid.NewGuid();
         var sourceMovementId = Guid.NewGuid();
-        var lotBalanceId = Guid.NewGuid();
         var actorId = Guid.NewGuid();
-        var quarantinedAt = new DateTime(2026, 12, 1);
         await using (var seed = db.NewContext(companyId))
         {
             seed.Companies.Add(new Company
@@ -610,7 +608,9 @@ public sealed class InventoryWarehouseTransferIntegrationTests
         var itemId = Guid.NewGuid();
         var warehouseId = Guid.NewGuid();
         var sourceMovementId = Guid.NewGuid();
+        var lotBalanceId = Guid.NewGuid();
         var actorId = Guid.NewGuid();
+        var quarantinedAt = new DateTime(2026, 12, 1);
         await using (var seed = db.NewContext(companyId))
         {
             seed.Companies.Add(new Company
