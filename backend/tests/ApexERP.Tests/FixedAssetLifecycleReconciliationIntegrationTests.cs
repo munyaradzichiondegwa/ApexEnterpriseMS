@@ -91,6 +91,48 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         Assert.Equal(100m, reconciled.ControlAccounts.Single(x => x.AccountRole == "Asset cost").SubledgerBalance);
         Assert.Equal(100m, reconciled.ControlAccounts.Single(x => x.AccountRole == "Asset cost").LedgerBalance);
 
+        var depreciationEntries = await service.RunMonthlyDepreciationAsync(companyId, today);
+        var depreciationEntry = Assert.Single(depreciationEntries);
+        var depreciationJournal = await ctx.JournalEntries.SingleAsync(x =>
+            x.Id == depreciationEntry.JournalEntryId);
+        var afterDepreciation = await service.GetLifecycleReconciliationAsync(companyId);
+        Assert.True(afterDepreciation.Reconciled,
+            string.Join("; ", afterDepreciation.Rows.Single().Exceptions));
+
+        // Seed a malformed posted depreciation journal at creation time. Posted ledger
+        // rows are immutable, so a valid test must not mutate the generated journal after posting.
+        var malformedJournalId = Guid.NewGuid();
+        var registeredAsset = await ctx.FixedAssets.SingleAsync(x => x.Id == assetId);
+        var malformedAmount = 1m;
+        registeredAsset.AccumulatedDepreciation += malformedAmount;
+        registeredAsset.CurrentNbv -= malformedAmount;
+        ctx.JournalEntries.Add(new JournalEntry
+        {
+            Id = malformedJournalId, CompanyId = companyId, EntryNo = "FA-DEP-MALFORMED",
+            EntryDate = today, PeriodId = periodId, Source = JournalSource.Assets,
+            Reference = $"DEPR-{today:yyyyMM}-{categoryId.ToString()[..8]}",
+            Status = JournalStatus.Posted,
+            Lines = new List<JournalLine>
+            {
+                new() { Id = Guid.NewGuid(), GlAccountId = expenseAccountId, Debit = malformedAmount, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = malformedAmount, BaseCredit = 0m, Narrative = "Expected depreciation expense" },
+                new() { Id = Guid.NewGuid(), GlAccountId = accumulatedAccountId, Debit = 0m, Credit = malformedAmount, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = malformedAmount, Narrative = "Expected accumulated depreciation" },
+                new() { Id = Guid.NewGuid(), GlAccountId = expenseAccountId, Debit = 1m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 1m, BaseCredit = 0m, Narrative = "Unexpected depreciation expense" },
+                new() { Id = Guid.NewGuid(), GlAccountId = bankAccountId, Debit = 0m, Credit = 1m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = 1m, Narrative = "Offsetting unsupported entry" }
+            }
+        });
+        ctx.DepreciationEntries.Add(new DepreciationEntry
+        {
+            CompanyId = companyId, FixedAssetId = assetId, PeriodDate = today,
+            Amount = malformedAmount, NbvAfter = registeredAsset.CurrentNbv,
+            JournalEntryId = malformedJournalId
+        });
+        await ctx.SaveChangesAsync();
+        var alteredDepreciation = await service.GetLifecycleReconciliationAsync(companyId);
+        var alteredDepreciationRow = alteredDepreciation.Rows.Single(x => x.AssetId == assetId);
+        Assert.False(alteredDepreciationRow.JournalEvidenceComplete);
+        Assert.Contains(alteredDepreciationRow.Exceptions, x =>
+            x.Contains("exact expense and accumulated-depreciation lines by cost centre"));
+
         // A balanced control account is not sufficient if the asset register has no
         // direct acquisition-line link (or posted component-allocation source).
         var registeredAsset = await ctx.FixedAssets.SingleAsync(x => x.Id == assetId);
