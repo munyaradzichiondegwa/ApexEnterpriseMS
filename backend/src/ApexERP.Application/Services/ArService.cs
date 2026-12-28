@@ -28,12 +28,34 @@ namespace ApexERP.Application.Services
         {
             var customer = await _db.Customers.FirstOrDefaultAsync(c => c.Id == customerId && c.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Customer not found.");
-
+            if (!customer.IsActive)
+                throw new InvalidOperationException("An inactive customer cannot be used for a new AR invoice.");
+            if (customer.PaymentTermsDays < 0)
+                throw new InvalidOperationException("Customer payment terms cannot be negative.");
+            if (invoiceDate == default)
+                throw new InvalidOperationException("AR invoice date is required.");
+            var normalisedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
+            if (normalisedCurrency.Length != 3 || normalisedCurrency.Any(ch => ch < 'A' || ch > 'Z'))
+                throw new InvalidOperationException("AR invoice currency must be a valid three-letter ISO currency code.");
+            if (exchangeRate <= 0m)
+                throw new InvalidOperationException("AR invoice exchange rate must be greater than zero.");
+            currency = normalisedCurrency;
+            if (lineRequests == null)
+                throw new ArgumentNullException(nameof(lineRequests));
+            var requestedLines = lineRequests.ToList();
+            if (requestedLines.Count == 0)
+                throw new InvalidOperationException("An AR invoice must contain at least one line.");
+            if (requestedLines.Any(line => string.IsNullOrWhiteSpace(line.Description) ||
+                line.Quantity <= 0m || line.UnitPrice < 0m || line.GlAccountId == Guid.Empty))
+                throw new InvalidOperationException("AR invoice lines require a description, positive quantity, non-negative unit price and income account.");
+            if (requestedLines.Any(line => line.ProjectId.HasValue &&
+                line.ProjectId == Guid.Empty))
+                throw new InvalidOperationException("AR invoice project references must be valid.");
             if (fundCentreId.HasValue && !await _db.FundCentres.AnyAsync(f =>
                 f.Id == fundCentreId.Value && f.CompanyId == companyId && !f.IsClosed, ct))
                 throw new InvalidOperationException("Invoice fund centre is closed or does not belong to this company.");
 
-            var taxCodeIds = lineRequests.Where(l => l.TaxCodeId.HasValue).Select(l => l.TaxCodeId!.Value).Distinct().ToList();
+            var taxCodeIds = requestedLines.Where(l => l.TaxCodeId.HasValue).Select(l => l.TaxCodeId!.Value).Distinct().ToList();
             var taxCodes = await _db.TaxCodes.Where(t => t.CompanyId == companyId && taxCodeIds.Contains(t.Id) &&
                 t.IsActive && t.EffectiveFrom <= invoiceDate && (!t.EffectiveTo.HasValue || t.EffectiveTo >= invoiceDate))
                 .ToDictionaryAsync(t => t.Id, ct);
@@ -42,7 +64,7 @@ namespace ApexERP.Application.Services
 
             var lines = new List<ArInvoiceLine>();
             decimal subtotal = 0, vatTotal = 0;
-            foreach (var lr in lineRequests)
+            foreach (var lr in requestedLines)
             {
                 if (lr.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x =>
                     x.Id == lr.CostCentreId.Value && x.CompanyId == companyId && x.IsActive, ct))
