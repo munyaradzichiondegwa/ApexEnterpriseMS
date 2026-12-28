@@ -355,10 +355,6 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Assert.Equal(2m, journal.Lines.Where(x => x.GlAccountId == f.VarianceAccountId).Sum(x => x.Credit));
             Assert.Equal(3.3m, journal.Lines.Where(x => x.GlAccountId == f.VatAccountId).Sum(x => x.Credit));
 
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                ap.ReverseSupplierCreditNoteAsync(f.CompanyId, note.Id,
-                    new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(), "Applications still active"));
-
             var application = await ap.ApplySupplierCreditAsync(f.CompanyId, note.Id,
                 f.TargetInvoiceId, 12m, new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid());
             Assert.Equal(12m, application.AppliedAmount);
@@ -367,6 +363,10 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Assert.Equal(12.2m, appliedNote.CreditBalance);
             Assert.Equal(38m, appliedInvoice.Outstanding);
             Assert.Equal(InvoiceStatus.Partial, appliedInvoice.Status);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.ReverseSupplierCreditNoteAsync(f.CompanyId, note.Id,
+                    new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(), "Applications still active"));
 
             await ap.ReverseSupplierCreditApplicationAsync(f.CompanyId, application.Id,
                 new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(), "Restore invoice and credit balances");
