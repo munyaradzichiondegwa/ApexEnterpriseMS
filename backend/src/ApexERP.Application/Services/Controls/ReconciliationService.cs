@@ -2206,22 +2206,29 @@ namespace ApexERP.Application.Services
         // ---------------------------------------------------------------------------------------------
         public async Task<PettyCashFund> CreateFundAsync(Guid companyId, string name, Guid glAccountId, decimal imprest, Guid? custodian, Guid userId, CancellationToken ct = default)
         {
-            if (imprest <= 0) throw new InvalidOperationException("The imprest amount must be positive.");
-            if (!await _db.GlAccounts.AnyAsync(a => a.Id == glAccountId && a.CompanyId == companyId && a.IsActive, ct)) throw new InvalidOperationException("Account not found.");
-            var f = new PettyCashFund { CompanyId = companyId, Name = name, GlAccountId = glAccountId, ImprestAmount = imprest, CustodianUserId = custodian, CreatedBy = userId };
+            if (string.IsNullOrWhiteSpace(name) || imprest <= 0)
+                throw new InvalidOperationException("A petty-cash fund name and positive functional-currency imprest are required.");
+            var cashAccount = await _db.GlAccounts.FirstOrDefaultAsync(a =>
+                a.Id == glAccountId && a.CompanyId == companyId && a.IsActive && a.IsPostable, ct);
+            if (cashAccount == null || cashAccount.Type != GlAccountType.Asset)
+                throw new InvalidOperationException("A petty-cash fund must use an active, postable same-company Asset control account.");
+            var f = new PettyCashFund { CompanyId = companyId, Name = name.Trim(), GlAccountId = glAccountId, ImprestAmount = imprest, CustodianUserId = custodian, CreatedBy = userId };
             _db.PettyCashFunds.Add(f);
-            _audit.Record(companyId, userId, "PettyCash.FundCreated", "Bank", nameof(PettyCashFund), f.Id, null, new { name, imprest });
+            _audit.Record(companyId, userId, "PettyCash.FundCreated", "Bank", nameof(PettyCashFund), f.Id, null, new { name = f.Name, imprest });
             await _db.SaveChangesAsync(ct); return f;
         }
 
         public async Task<PettyCashVoucher> CreateVoucherAsync(Guid companyId, Guid fundId, DateTime date, decimal amount, Guid expenseAccountId, string description, Guid userId, CancellationToken ct = default)
         {
             var fund = await _db.PettyCashFunds.FirstOrDefaultAsync(f => f.Id == fundId && f.CompanyId == companyId && f.IsActive, ct) ?? throw new InvalidOperationException("Fund not found.");
-            if (amount <= 0) throw new InvalidOperationException("The amount must be positive.");
+            if (date == default || amount <= 0) throw new InvalidOperationException("A valid voucher date and positive amount are required.");
             if (amount > fund.ImprestAmount) throw new InvalidOperationException("A single voucher cannot exceed the imprest amount.");
             if (string.IsNullOrWhiteSpace(description)) throw new InvalidOperationException("A description is required.");
-            if (!await _db.GlAccounts.AnyAsync(a => a.Id == expenseAccountId && a.CompanyId == companyId && a.IsActive, ct)) throw new InvalidOperationException("Expense account not found.");
-            var v = new PettyCashVoucher { CompanyId = companyId, PettyCashFundId = fundId, VoucherDate = date.Date, Amount = amount, ExpenseAccountId = expenseAccountId, Description = description, PreparedBy = userId, CreatedBy = userId };
+            var expenseAccount = await _db.GlAccounts.FirstOrDefaultAsync(a =>
+                a.Id == expenseAccountId && a.CompanyId == companyId && a.IsActive && a.IsPostable, ct);
+            if (expenseAccount == null || expenseAccount.Type != GlAccountType.Expense)
+                throw new InvalidOperationException("A petty-cash voucher must use an active, postable same-company Expense account.");
+            var v = new PettyCashVoucher { CompanyId = companyId, PettyCashFundId = fundId, VoucherDate = date.Date, Amount = amount, ExpenseAccountId = expenseAccountId, Description = description.Trim(), PreparedBy = userId, CreatedBy = userId };
             _db.PettyCashVouchers.Add(v);
             _audit.Record(companyId, userId, "PettyCash.VoucherCreated", "Bank", nameof(PettyCashVoucher), v.Id, null, new { amount });
             await _db.SaveChangesAsync(ct); return v;
@@ -2234,11 +2241,23 @@ namespace ApexERP.Application.Services
                 if (v.Status != "Draft") throw new InvalidOperationException("Only draft vouchers can be approved.");
                 var decision = await _gov.CheckApprovalAuthorityAsync(companyId, approver, "PettyCash", v.Amount, v.PreparedBy, token);
                 if (!decision.Allowed) throw new InvalidOperationException(decision.Reason ?? "Not authorised.");
-                var fund = await _db.PettyCashFunds.FirstAsync(f => f.Id == v.PettyCashFundId && f.CompanyId == companyId, token);
+                var fund = await _db.PettyCashFunds.FirstAsync(f => f.Id == v.PettyCashFundId && f.CompanyId == companyId && f.IsActive, token);
+                var functionalCurrency = await _db.Companies.Where(c => c.Id == companyId)
+                    .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("Company functional currency is not configured for petty-cash posting.");
+                var fundAccount = await _db.GlAccounts.FirstOrDefaultAsync(a =>
+                    a.Id == fund.GlAccountId && a.CompanyId == companyId && a.IsActive && a.IsPostable &&
+                    a.Type == GlAccountType.Asset, token)
+                    ?? throw new InvalidOperationException("The petty-cash control account is no longer an active postable Asset account.");
+                var expenseAccount = await _db.GlAccounts.FirstOrDefaultAsync(a =>
+                    a.Id == v.ExpenseAccountId && a.CompanyId == companyId && a.IsActive && a.IsPostable &&
+                    a.Type == GlAccountType.Expense, token)
+                    ?? throw new InvalidOperationException("The voucher expense account is no longer an active postable Expense account.");
                 var onHand = await GlDebitBalanceAsync(companyId, new[] { fund.GlAccountId }, DateTime.UtcNow.Date, token);
                 if (onHand < v.Amount) throw new InvalidOperationException($"The fund holds only {onHand:N2}. Replenish it first.");
                 var je = await _gl.PostAsync(companyId, v.VoucherDate, JournalSource.Bank, $"Petty cash: {v.Description}", $"PCV-{v.Id.ToString("N")[..8]}",
-                    new[] { new GlLineRequest(v.ExpenseAccountId, v.Amount, 0, "USD", 1m, null, v.Description), new GlLineRequest(fund.GlAccountId, 0, v.Amount, "USD", 1m, null, "Petty cash paid out") }, token, approver);
+                    new[] { new GlLineRequest(expenseAccount.Id, v.Amount, 0, functionalCurrency, 1m, null, v.Description), new GlLineRequest(fundAccount.Id, 0, v.Amount, functionalCurrency, 1m, null, "Petty cash paid out") }, token, approver);
                 v.Status = "Posted"; v.ApprovedBy = approver; v.JournalEntryId = je.Id;
                 _audit.Record(companyId, approver, "PettyCash.VoucherPosted", "Bank", nameof(PettyCashVoucher), v.Id, null, new { je.EntryNo });
                 await _db.SaveChangesAsync(token); return v;
@@ -2247,12 +2266,28 @@ namespace ApexERP.Application.Services
         public Task<JournalEntry> ReplenishFundAsync(Guid companyId, Guid fundId, Guid bankGlAccountId, DateTime date, Guid userId, CancellationToken ct = default) =>
             _db.InTransactionAsync(async token =>
             {
-                var fund = await _db.PettyCashFunds.FirstOrDefaultAsync(f => f.Id == fundId && f.CompanyId == companyId, token) ?? throw new InvalidOperationException("Fund not found.");
+                if (date == default)
+                    throw new InvalidOperationException("A valid petty-cash replenishment date is required.");
+                var fund = await _db.PettyCashFunds.FirstOrDefaultAsync(f => f.Id == fundId && f.CompanyId == companyId && f.IsActive, token) ?? throw new InvalidOperationException("Fund not found.");
+                var functionalCurrency = await _db.Companies.Where(c => c.Id == companyId)
+                    .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("Company functional currency is not configured for petty-cash replenishment.");
+                var bankAccount = await _db.GlAccounts.FirstOrDefaultAsync(a =>
+                    a.Id == bankGlAccountId && a.CompanyId == companyId && a.IsActive && a.IsPostable &&
+                    a.Type == GlAccountType.Asset, token)
+                    ?? throw new InvalidOperationException("The replenishment source must be an active postable same-company bank Asset account.");
+                if (!bankAccount.IsBankAccount)
+                    throw new InvalidOperationException("The replenishment source must be marked as a bank account in the chart of accounts.");
+                var fundAccount = await _db.GlAccounts.FirstOrDefaultAsync(a =>
+                    a.Id == fund.GlAccountId && a.CompanyId == companyId && a.IsActive && a.IsPostable &&
+                    a.Type == GlAccountType.Asset, token)
+                    ?? throw new InvalidOperationException("The petty-cash control account is no longer an active postable Asset account.");
                 var onHand = await GlDebitBalanceAsync(companyId, new[] { fund.GlAccountId }, date.Date, token);
                 var topUp = fund.ImprestAmount - onHand;
                 if (topUp <= 0) throw new InvalidOperationException("The fund is already at its imprest level.");
                 var je = await _gl.PostAsync(companyId, date, JournalSource.Bank, $"Petty cash replenishment: {fund.Name}", $"PCR-{fund.Id.ToString("N")[..6]}-{date:yyyyMMdd}",
-                    new[] { new GlLineRequest(fund.GlAccountId, topUp, 0, "USD", 1m, null, "Replenish to imprest"), new GlLineRequest(bankGlAccountId, 0, topUp, "USD", 1m, null, "Cash to petty cash") }, token, userId);
+                    new[] { new GlLineRequest(fundAccount.Id, topUp, 0, functionalCurrency, 1m, null, "Replenish to imprest"), new GlLineRequest(bankAccount.Id, 0, topUp, functionalCurrency, 1m, null, "Cash to petty cash") }, token, userId);
                 _audit.Record(companyId, userId, "PettyCash.Replenished", "Bank", nameof(PettyCashFund), fund.Id, null, new { topUp });
                 return je;
             }, ct);
