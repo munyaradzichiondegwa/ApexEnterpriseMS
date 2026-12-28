@@ -145,11 +145,8 @@ public sealed class FiscalYearCloseService
             {
                 if (existing.Status == JournalStatus.Posted)
                 {
-                    var journalAccountIds = existing.Lines.Select(l => l.GlAccountId).ToArray();
-                    var usedAccountId = await _db.GlAccounts.Where(a => a.CompanyId == companyId && a.Type == GlAccountType.Equity &&
-                        journalAccountIds.Contains(a.Id)).Select(a => a.Id).FirstOrDefaultAsync(token);
-                    if (usedAccountId == Guid.Empty)
-                        throw new InvalidOperationException("The existing year-end journal has no identifiable retained-earnings Equity line.");
+                    var usedAccountId = await ValidateExistingYearEndJournalAsync(
+                        companyId, company, start, end, reference, existing, token);
                     return new FiscalYearCloseResult(start, end, usedAccountId, existing, true);
                 }
                 throw new InvalidOperationException("A year-end closing journal exists but is not in Posted status. Resolve its reversal or status history before retrying.");
@@ -259,6 +256,91 @@ public sealed class FiscalYearCloseService
             return new FiscalYearCloseResult(start, end, configuredAccount.Id, journal, false);
         }, ct);
     }
+    private async Task<Guid> ValidateExistingYearEndJournalAsync(
+        Guid companyId, Company company, DateTime start, DateTime end, string reference,
+        JournalEntry journal, CancellationToken ct)
+    {
+        if (journal.CompanyId != companyId || journal.Source != JournalSource.YearEnd ||
+            journal.Reference != reference || journal.EntryDate.Date != end.Date ||
+            journal.ReversalOfId.HasValue)
+            throw new InvalidOperationException("The existing year-end journal does not match the exact company, fiscal-year reference, date and original-posting identity.");
+
+        var finalPeriod = await _db.AccountingPeriods.FirstOrDefaultAsync(p =>
+            p.CompanyId == companyId && p.StartDate.Date == end.AddDays(1).AddMonths(-1).Date &&
+            p.EndDate.Date == end.Date, ct);
+        if (finalPeriod == null || journal.PeriodId != finalPeriod.Id)
+            throw new InvalidOperationException("The existing year-end journal is not assigned to the fiscal year's final accounting period.");
+
+        if (journal.Lines.Count < 2 ||
+            Math.Abs(journal.Lines.Sum(x => x.Debit) - journal.Lines.Sum(x => x.Credit)) > 0.005m ||
+            Math.Abs(journal.Lines.Sum(x => x.BaseDebit) - journal.Lines.Sum(x => x.BaseCredit)) > 0.005m)
+            throw new InvalidOperationException("The existing year-end journal is incomplete or unbalanced.");
+
+        var journalAccountIds = journal.Lines.Select(x => x.GlAccountId).Distinct().ToArray();
+        var accounts = await _db.GlAccounts.Where(a => a.CompanyId == companyId &&
+            journalAccountIds.Contains(a.Id)).ToDictionaryAsync(a => a.Id, ct);
+        if (accounts.Count != journalAccountIds.Length ||
+            journal.Lines.Any(line => !accounts.TryGetValue(line.GlAccountId, out var account) ||
+                !account.IsActive || !account.IsPostable ||
+                line.Debit < 0m || line.Credit < 0m ||
+                (line.Debit > 0m && line.Credit > 0m) ||
+                !string.Equals(line.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                line.ExchangeRate != 1m ||
+                Math.Abs(line.BaseDebit - line.Debit) > 0.005m ||
+                Math.Abs(line.BaseCredit - line.Credit) > 0.005m))
+            throw new InvalidOperationException("The existing year-end journal contains invalid accounts or non-functional-currency line evidence.");
+
+        var equityLines = journal.Lines.Where(x => accounts[x.GlAccountId].Type == GlAccountType.Equity).ToList();
+        if (equityLines.Count != 1)
+            throw new InvalidOperationException("The existing year-end journal must contain exactly one retained-earnings Equity line.");
+        var retainedEarningsAccountId = equityLines[0].GlAccountId;
+
+        var sourceActivity = await (from line in _db.JournalLines
+                                    join sourceJournal in _db.JournalEntries on line.JournalEntryId equals sourceJournal.Id
+                                    join account in _db.GlAccounts on line.GlAccountId equals account.Id
+                                    where sourceJournal.CompanyId == companyId && sourceJournal.Id != journal.Id &&
+                                        account.CompanyId == companyId && sourceJournal.EntryDate >= start &&
+                                        sourceJournal.EntryDate < end.AddDays(1) &&
+                                        (sourceJournal.Status == JournalStatus.Posted || sourceJournal.Status == JournalStatus.Reversed) &&
+                                        (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
+                                    group line by line.GlAccountId into g
+                                    select new { AccountId = g.Key, NetDebit = g.Sum(x => x.BaseDebit - x.BaseCredit) })
+            .ToListAsync(ct);
+
+        var expected = sourceActivity.Where(x => x.NetDebit != 0m).ToDictionary(
+            x => x.AccountId,
+            x => (Debit: Math.Max(0m, -x.NetDebit), Credit: Math.Max(0m, x.NetDebit)));
+        if (expected.Count == 0)
+            throw new InvalidOperationException("The existing year-end journal has no source P&L activity to close.");
+
+        var closingDebit = expected.Values.Sum(x => x.Debit);
+        var closingCredit = expected.Values.Sum(x => x.Credit);
+        var retainedMovement = closingDebit - closingCredit;
+        var expectedRetainedDebit = retainedMovement < 0m ? -retainedMovement : 0m;
+        var expectedRetainedCredit = retainedMovement > 0m ? retainedMovement : 0m;
+        var actualPnlLines = journal.Lines.Where(x =>
+            accounts[x.GlAccountId].Type == GlAccountType.Income ||
+            accounts[x.GlAccountId].Type == GlAccountType.Expense).ToList();
+
+        if (actualPnlLines.Count != expected.Count ||
+            actualPnlLines.Select(x => x.GlAccountId).Distinct().Count() != actualPnlLines.Count)
+            throw new InvalidOperationException("The existing year-end journal does not contain exactly one closing line for each active P&L balance.");
+
+        foreach (var line in actualPnlLines)
+        {
+            if (!expected.TryGetValue(line.GlAccountId, out var amount) ||
+                Math.Abs(line.Debit - amount.Debit) > 0.005m ||
+                Math.Abs(line.Credit - amount.Credit) > 0.005m)
+                throw new InvalidOperationException("The existing year-end journal's P&L closing lines do not reconcile to the posted fiscal-year ledger balances.");
+        }
+
+        if (Math.Abs(equityLines[0].Debit - expectedRetainedDebit) > 0.005m ||
+            Math.Abs(equityLines[0].Credit - expectedRetainedCredit) > 0.005m)
+            throw new InvalidOperationException("The existing year-end retained-earnings movement does not reconcile to the fiscal-year P&L result.");
+
+        return retainedEarningsAccountId;
+    }
+
     /// <summary>Reconstructs the opening balance-sheet balances from posted ledger history immediately before fiscal-year start.</summary>
     public async Task<FiscalYearOpeningBalanceResult> GetOpeningBalanceContinuityAsync(Guid companyId, DateTime asOfDate, CancellationToken ct = default)
     {
