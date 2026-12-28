@@ -1180,7 +1180,7 @@ namespace ApexERP.Application.Services
                 join receipt in _db.GoodsReceipts on line.GoodsReceiptId equals receipt.Id
                 join movement in _db.InventoryMovements on line.InventoryMovementId equals movement.Id
                 join journal in _db.JournalEntries on movement.JournalEntryId equals journal.Id
-                where line.CompanyId == companyId && line.GoodsReceiptId == goodsReceiptId &&
+                where line.GoodsReceiptId == goodsReceiptId &&
                     receipt.CompanyId == companyId && receipt.Id == goodsReceiptId &&
                     movement.CompanyId == companyId && movement.InventoryItemId == line.InventoryItemId &&
                     movement.MovementType == MovementType.GRN && movement.Reference == receipt.GrnNo &&
