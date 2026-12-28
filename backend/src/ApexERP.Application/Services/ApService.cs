@@ -526,7 +526,7 @@ namespace ApexERP.Application.Services
             return _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireTransactionLockAsync($"ap-invoice-reversal:{companyId:N}:{invoiceId:N}", token);
-                await _db.TryAcquireTransactionLockAsync($"ap-settlement:{companyId:N}:{invoiceId:N}", token);
+                await _db.AcquireTransactionLockAsync($"ap-settlement:{companyId:N}:{invoiceId:N}", token);
                 var invoice = await _db.ApInvoices.Include(x => x.Lines).FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == invoiceId, token)
                     ?? throw new InvalidOperationException("AP invoice not found.");
                 if (invoice.Status == InvoiceStatus.Cancelled || invoice.ReversalJournalEntryId.HasValue)
@@ -627,7 +627,7 @@ namespace ApexERP.Application.Services
             // settlements and serialises payment release against procurement PO/commitment changes.
             var allocationInvoiceIds = allocations.Keys.ToArray();
             foreach (var invoiceId in allocationInvoiceIds.OrderBy(x => x))
-                await _db.TryAcquireTransactionLockAsync($"ap-settlement:{companyId:N}:{invoiceId:N}", ct);
+                await _db.AcquireTransactionLockAsync($"ap-settlement:{companyId:N}:{invoiceId:N}", ct);
 
             var paymentPurchaseOrderIds = await _db.ApInvoices
                 .Where(x => x.CompanyId == companyId && allocationInvoiceIds.Contains(x.Id) && x.PurchaseOrderId.HasValue)
@@ -1030,7 +1030,7 @@ namespace ApexERP.Application.Services
         {
             var yearPrefix = $"{prefix}-{DateTime.UtcNow:yyyy}-";
             // Serialise concurrent number generation (the lock lasts until the request's transaction ends).
-            await _db.TryAcquireTransactionLockAsync($"docno:{companyId:N}:AP", ct);
+            await _db.AcquireTransactionLockAsync($"docno:{companyId:N}:AP", ct);
             var count = await _db.ApInvoices.IgnoreQueryFilters().CountAsync(i => i.CompanyId == companyId, ct)
                         + await _db.ApPayments.IgnoreQueryFilters().CountAsync(p => p.CompanyId == companyId, ct)
                         + await _db.ApSupplierCreditNotes.IgnoreQueryFilters().CountAsync(x => x.CompanyId == companyId, ct);
