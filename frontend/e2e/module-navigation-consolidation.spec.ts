@@ -66,6 +66,11 @@ test("sidebar groups modules, pins Dashboard, and supports Ctrl+K quick-jump", a
 
   const nav = page.getByRole("navigation", { name: "Primary navigation" });
   await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).toBeVisible();
+  await expect(nav.getByRole("link").first()).toHaveAttribute("href", "/dashboard");
+  await expect(nav.locator("section > button").allTextContents()).resolves.toEqual([
+    "Overview", "Finance & Accounting", "Operations & Commercial", "People",
+    "Specialized / Sector", "Governance & Audit", "System & Admin",
+  ]);
   await expect(nav.getByRole("link", { name: "Reporting & BI", exact: true })).toBeVisible();
 
   for (const name of [
