@@ -366,6 +366,8 @@ public sealed class ManufacturingExecutionIntegrationTests
                 service.PostScrapAsync(companyId, scrap.Id, scrapPoster, date.AddDays(1)));
             workOrderBeforeScrapPosting.TotalReworkCost -= 1m;
             await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PostScrapAsync(companyId, scrap.Id, scrapPoster, date));
             await service.PostScrapAsync(companyId, scrap.Id, scrapPoster, date.AddDays(1));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.PostScrapAsync(companyId, scrap.Id, Guid.NewGuid(), date.AddDays(1)));
