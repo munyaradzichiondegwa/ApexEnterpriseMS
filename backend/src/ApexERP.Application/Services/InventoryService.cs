@@ -1533,7 +1533,9 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException("Unassigned traceability balances cannot support the requested allocation.");
                 }
 
-                if (openingMovement != null) openingMovement.UnitCost = unitCost;
+                if (openingMovement != null)
+                    openingMovement.UnitCost = item.ValuationMethod == ValuationMethod.FIFO
+                        ? fifoUnitCost!.Value : unitCost;
                 sourceMovement.UnitCost = unitCost;
                 destinationMovement.UnitCost = unitCost;
                 await _db.SaveChangesAsync(token);
