@@ -551,14 +551,19 @@ namespace ApexERP.Application.Services
                         !string.Equals(payment.Currency, subAward.Currency, StringComparison.OrdinalIgnoreCase) ||
                         date.Date < payment.PaymentDate.Date || !payment.JournalEntryId.HasValue)
                         throw new InvalidOperationException("The linked AP payment must match the sub-award vendor crosswalk, currency and disbursement date, and retain a posted source journal.");
-                    var paymentJournalValid = await _db.JournalEntries.AnyAsync(x =>
+                    var paymentJournal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
                         x.Id == payment.JournalEntryId.Value && x.CompanyId == companyId &&
                         x.Source == JournalSource.AP && x.Status == JournalStatus.Posted &&
                         x.Reference == payment.PaymentNo && x.ReversalOfId == null &&
                         !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
                             reversal.ReversalOfId == x.Id && reversal.Status == JournalStatus.Posted), token);
-                    if (!paymentJournalValid)
-                        throw new InvalidOperationException("The linked AP payment journal must remain posted, unreversed and reference the exact payment number.");
+                    if (paymentJournal == null || payment.Amount <= 0m || paymentJournal.Lines.Count < 2 ||
+                        Math.Abs(paymentJournal.Lines.Sum(x => x.Debit) - payment.Amount) > 0.01m ||
+                        Math.Abs(paymentJournal.Lines.Sum(x => x.Credit) - payment.Amount) > 0.01m ||
+                        paymentJournal.Lines.Any(x =>
+                            !string.Equals(x.Currency, payment.Currency, StringComparison.OrdinalIgnoreCase) ||
+                            Math.Abs(x.ExchangeRate - 1m) > 0.0000001m))
+                        throw new InvalidOperationException("The linked AP payment journal must remain posted, unreversed, reference the exact payment number and reconcile to its currency and amount.");
                     var alreadyLinkedToPayment = await (from disbursement in _db.SubAwardDisbursements
                         join award in _db.SubAwards on disbursement.SubAwardId equals award.Id
                         where award.CompanyId == companyId && disbursement.ApPaymentId == payment.Id
