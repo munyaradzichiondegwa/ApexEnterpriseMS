@@ -633,6 +633,10 @@ namespace ApexERP.Application.Services
 
                 if (!creditNote.ArControlAccountId.HasValue)
                     throw new InvalidOperationException("The credit note must retain its exact AR control account.");
+                if (invoice.VatAmount > 0m &&
+                    (!invoice.VatOutputAccountId.HasValue ||
+                     creditNote.VatOutputAccountId != invoice.VatOutputAccountId))
+                    throw new InvalidOperationException("A VAT-bearing milestone invoice requires the exact VAT output account from its posted source.");
                 var expectedDebits = new Dictionary<Guid, decimal>();
                 decimal netCreditAmount;
                 decimal vatCreditAmount;
