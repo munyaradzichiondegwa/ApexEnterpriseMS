@@ -902,9 +902,16 @@ namespace ApexERP.Application.Services
                 {
                     application.ApInvoiceId, application.AppliedAmount, application.ApplicationDate,
                     application.ReversedAtUtc, NoteReversedAt = note.ReversedAtUtc,
-                    NoteStatus = note.Status, JournalStatus = journal.Status, JournalDate = journal.EntryDate
+                    NoteStatus = note.Status, JournalStatus = journal.Status, JournalDate = journal.EntryDate,
+                    CreditNoteNo = note.CreditNoteNo, CreditNoteDate = note.CreditNoteDate,
+                    JournalSource = journal.Source, JournalReference = journal.Reference,
+                    JournalReversalOfId = journal.ReversalOfId
                 }
             ).ToListAsync(ct);
+            if (creditApplicationRows.Any(x => x.JournalSource != JournalSource.AP ||
+                x.JournalReference != x.CreditNoteNo || x.JournalReversalOfId.HasValue ||
+                x.JournalDate.Date != x.CreditNoteDate.Date))
+                throw new InvalidOperationException("AP ageing is blocked by supplier-credit applications without exact same-company AP source-journal evidence.");
             var activeCreditApplications = creditApplicationRows.Where(x =>
                 !x.ReversedAtUtc.HasValue && !x.NoteReversedAt.HasValue &&
                 x.NoteStatus == ApSupplierCreditNoteStatus.Posted && x.JournalStatus == JournalStatus.Posted).ToList();
@@ -923,7 +930,7 @@ namespace ApexERP.Application.Services
             var creditJournalIds = creditNotes.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
             var creditJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.CompanyId == companyId && creditJournalIds.Contains(x.Id) && x.EntryDate < endExclusive)
-                .Select(x => new { x.Id, x.Status, x.EntryDate }).ToListAsync(ct);
+                .Select(x => new { x.Id, x.Status, x.EntryDate, x.Source, x.Reference, x.ReversalOfId }).ToListAsync(ct);
             var supplierIds = invoices.Select(x => x.SupplierId).Concat(creditNotes.Select(x => x.SupplierId)).Distinct().ToArray();
             var suppliers = await _db.Suppliers.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.CompanyId == companyId && supplierIds.Contains(x.Id))
@@ -1001,6 +1008,10 @@ namespace ApexERP.Application.Services
             foreach (var note in creditNotes)
             {
                 var journal = creditJournals.FirstOrDefault(x => x.Id == note.JournalEntryId);
+                if (journal != null && (journal.Source != JournalSource.AP ||
+                    journal.Reference != note.CreditNoteNo || journal.ReversalOfId.HasValue ||
+                    journal.EntryDate.Date != note.CreditNoteDate.Date))
+                    throw new InvalidOperationException("AP ageing requires the exact same-company AP supplier-credit journal, credit-note reference and credit-note date.");
                 var wasPostedAtDate = journal != null && journal.EntryDate < endExclusive &&
                     (journal.Status == JournalStatus.Posted ||
                      (note.ReversedAtUtc.HasValue && note.ReversedAtUtc.Value >= endExclusive));

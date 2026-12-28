@@ -386,7 +386,8 @@ namespace ApexERP.Application.Services
                     continue; // The invoice was not posted at the requested historical date.
                 if (sourceJournal.Status != JournalStatus.Posted ||
                     sourceJournal.Source != JournalSource.AR || sourceJournal.ReversalOfId.HasValue ||
-                    sourceJournal.Reference != invoice.InvoiceNo)
+                    sourceJournal.Reference != invoice.InvoiceNo ||
+                    sourceJournal.EntryDate.Date != invoice.InvoiceDate.Date)
                     throw new InvalidOperationException("AR ageing requires the exact same-company posted, unreversed source journal for each invoice.");
                 invoices.Add(invoice);
             }
@@ -414,7 +415,10 @@ namespace ApexERP.Application.Services
                 join journal in _db.JournalEntries.IgnoreQueryFilters() on creditNote.JournalEntryId equals (Guid?)journal.Id
                 where creditNote.CompanyId == companyId && invoiceIds.Contains(creditNote.ArInvoiceId) &&
                     creditNote.Status == "Posted" && creditNote.JournalEntryId.HasValue &&
-                    journal.CompanyId == companyId && journal.Status == JournalStatus.Posted
+                    journal.CompanyId == companyId && journal.Status == JournalStatus.Posted &&
+                    journal.Source == JournalSource.AR && !journal.ReversalOfId.HasValue &&
+                    journal.Reference == creditNote.CreditNoteNo &&
+                    journal.EntryDate.Date == creditNote.CreditNoteDate.Date
                 select new { creditNote.Id, creditNote.ArInvoiceId, creditNote.Amount, journal.EntryDate }
             ).ToListAsync(ct);
             var creditNoteCounts = await _db.ArCreditNotes.IgnoreQueryFilters()
