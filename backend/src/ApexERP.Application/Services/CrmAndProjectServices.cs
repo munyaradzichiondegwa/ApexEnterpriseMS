@@ -771,6 +771,9 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Project not found in this company.");
                 if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
                     throw new InvalidOperationException("Project costs cannot be prepared for a closed project.");
+                if (project.GrantId.HasValue && !await _db.Grants.AnyAsync(x =>
+                    x.Id == project.GrantId.Value && x.CompanyId == companyId && x.Status == GrantStatus.Active, token))
+                    throw new InvalidOperationException("The project's linked grant must remain active before project costs can be prepared.");
                 if (normalizedSource == "InventoryMovement")
                 {
                     var movement = await _db.InventoryMovements.FirstOrDefaultAsync(x =>
@@ -790,8 +793,9 @@ namespace ApexERP.Application.Services
                         ? await _db.PurchaseOrders.FirstOrDefaultAsync(x => x.Id == invoice.PurchaseOrderId.Value &&
                             x.CompanyId == companyId && x.ProjectId == projectId, token)
                         : null;
-                    if (linkedPo == null || Math.Abs(invoice.Total - amount) > 0.01m)
-                        throw new InvalidOperationException("The AP invoice must belong to a purchase order for this project and match its posted amount.");
+                    if (linkedPo == null || invoice.ProjectId != projectId ||
+                        invoice.GrantId != project.GrantId || Math.Abs(invoice.Total - amount) > 0.01m)
+                        throw new InvalidOperationException("The AP invoice must belong to this project, retain its linked grant dimension and match its posted amount.");
                     await _db.AcquireTransactionLockAsync("project-vendor-cost:" + companyId.ToString("N") + ":" +
                         projectId.ToString("N") + ":" + linkedPo.VendorId.ToString("N"), token);
                     var vendorPlanIds = await _db.ProjectResourcePlans.Where(x =>
@@ -884,6 +888,9 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Project not found.");
                 if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
                     throw new InvalidOperationException("Project costs cannot be posted after project closure.");
+                if (project.GrantId.HasValue && !await _db.Grants.AnyAsync(x =>
+                    x.Id == project.GrantId.Value && x.CompanyId == companyId && x.Status == GrantStatus.Active, token))
+                    throw new InvalidOperationException("The project's linked grant must remain active before project costs can be posted.");
                 if (record.SourceType == "InventoryMovement")
                 {
                     var source = await _db.InventoryMovements.FirstOrDefaultAsync(x =>
@@ -901,8 +908,9 @@ namespace ApexERP.Application.Services
                         ? await _db.PurchaseOrders.FirstOrDefaultAsync(x => x.Id == source.PurchaseOrderId.Value &&
                             x.CompanyId == companyId && x.ProjectId == project.Id, token)
                         : null;
-                    if (source == null || linkedPo == null || Math.Abs(source.Total - record.Amount) > 0.01m)
-                        throw new InvalidOperationException("The project AP invoice source changed after cost-journal preparation.");
+                    if (source == null || linkedPo == null || source.ProjectId != project.Id ||
+                        source.GrantId != project.GrantId || Math.Abs(source.Total - record.Amount) > 0.01m)
+                        throw new InvalidOperationException("The project AP invoice source or its linked grant dimension changed after cost-journal preparation.");
                     await _db.AcquireTransactionLockAsync("project-vendor-cost:" + companyId.ToString("N") + ":" +
                         project.Id.ToString("N") + ":" + linkedPo.VendorId.ToString("N"), token);
                     var vendorPlanIds = await _db.ProjectResourcePlans.Where(x =>
@@ -955,9 +963,11 @@ namespace ApexERP.Application.Services
                     new[]
                     {
                         new GlLineRequest(record.DebitAccountId, record.Amount, 0m, company.FunctionalCurrency,
-                            1m, project.CostCentreId, "Project cost debit", ProjectId: project.Id),
+                            1m, project.CostCentreId, "Project cost debit", GrantId: project.GrantId,
+                            ProjectId: project.Id),
                         new GlLineRequest(record.CreditAccountId, 0m, record.Amount, company.FunctionalCurrency,
-                            1m, project.CostCentreId, "Project cost credit", ProjectId: project.Id)
+                            1m, project.CostCentreId, "Project cost credit", GrantId: project.GrantId,
+                            ProjectId: project.Id)
                     }, token);
                 record.JournalEntryId = journal.Id;
                 record.Status = "Posted";
