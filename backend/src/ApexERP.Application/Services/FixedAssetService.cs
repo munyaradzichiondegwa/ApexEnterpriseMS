@@ -789,6 +789,11 @@ namespace ApexERP.Application.Services
         public async Task<FixedAssetLifecycleReconciliation> GetLifecycleReconciliationAsync(
             Guid companyId, CancellationToken ct = default)
         {
+            var functionalCurrency = await _db.Companies.Where(x => x.Id == companyId)
+                .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(ct);
+            if (string.IsNullOrWhiteSpace(functionalCurrency))
+                throw new InvalidOperationException("Company functional currency is not configured for fixed-asset reconciliation.");
+
             var assets = await _db.FixedAssets.Where(x => x.CompanyId == companyId)
                 .OrderBy(x => x.AssetNo).ToListAsync(ct);
             var assetIds = assets.Select(x => x.Id).ToArray();
@@ -956,7 +961,10 @@ namespace ApexERP.Application.Services
                         .Where(x => assetById.ContainsKey(x.FixedAssetId))
                         .GroupBy(x => assetById[x.FixedAssetId].CostCentreId ?? Guid.Empty)
                         .ToDictionary(x => x.Key, x => x.Sum(y => y.Amount));
-                    var exactLines = category != null && linkedEntries.Count > 0 &&
+                    var journalPeriodMatches = await _db.AccountingPeriods.AnyAsync(x =>
+                        x.CompanyId == companyId && x.Id == depreciationJournal.PeriodId &&
+                        x.StartDate.Date <= entry.PeriodDate.Date && x.EndDate.Date >= entry.PeriodDate.Date, ct);
+                    var exactLines = category != null && journalPeriodMatches && linkedEntries.Count > 0 &&
                         linkedAssets.Count == linkedEntries.Count &&
                         linkedAssets.All(x => x.CategoryId == category.Id) &&
                         linkedEntries.All(x => x.PeriodDate.Year == entry.PeriodDate.Year &&
@@ -980,8 +988,10 @@ namespace ApexERP.Application.Services
                             if (expenseLines.Count != 1 || accumulatedLines.Count != 1 ||
                                 expenseLines[0].Debit != amount || expenseLines[0].Credit != 0m ||
                                 expenseLines[0].BaseDebit != amount || expenseLines[0].BaseCredit != 0m ||
+                                expenseLines[0].Currency != functionalCurrency || expenseLines[0].ExchangeRate != 1m ||
                                 accumulatedLines[0].Debit != 0m || accumulatedLines[0].Credit != amount ||
-                                accumulatedLines[0].BaseDebit != 0m || accumulatedLines[0].BaseCredit != amount)
+                                accumulatedLines[0].BaseDebit != 0m || accumulatedLines[0].BaseCredit != amount ||
+                                accumulatedLines[0].Currency != functionalCurrency || accumulatedLines[0].ExchangeRate != 1m)
                             {
                                 exactLines = false;
                                 break;
