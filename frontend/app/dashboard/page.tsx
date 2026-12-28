@@ -8,6 +8,7 @@ import { Stat, Section, DataTable, Badge } from "@/components/ui";
 import { fmtMoney, fmtDate } from "@/lib/format";
 import FinancialTrendPanel from "@/components/FinancialTrendPanel";
 import DashboardCharts from "@/components/DashboardCharts";
+import { DashboardComparison } from "@/components/DashboardComparison";
 import { useAuth } from "@/lib/auth";
 
 export default function DashboardPage() {
@@ -136,6 +137,14 @@ function DashboardContent() {
         </div>
       </div>
 
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 mt-4 mb-8">
+        {canReadFinancial && incomeStatementAvailable && <DashboardComparison title="YTD income and expenses" description="Posted income and expenses for the current year." rows={[
+          { name: "Income", value: incomeStatement.totalIncome }, { name: "Expense", value: incomeStatement.totalExpense }
+        ]} donut />}
+        {lowStockAvailable && lowStock.length > 0 && <DashboardComparison title="Stock below reorder level" description="Quantity shortfall to reorder level for the first six items." rows={lowStock.slice(0, 6).map(item => ({
+          name: item.sku || item.name, value: Math.max(0, item.reorderLevel - item.quantityOnHand)
+        }))} />}
+      </div>
       <ExecutiveDashboard exec={canReadFinancial ? exec : null} error={execError} controlsOnly={controlsExec} can={can} />
     </>
   );
@@ -154,6 +163,14 @@ function ControlsOnlyDashboard({ exec, can }: { exec: any; can: (permission: str
         <Stat label="Integrity tests failing" value={c.selfTestsFailing} tone={c.selfTestsFailing ? "bad" : "good"} />
         <Stat label="Sub-ledgers unreconciled" value={c.unreconciledAreas} tone={c.unreconciledAreas ? "bad" : "good"} />
         <Stat label="Approvals waiting" value={c.pendingJournalApprovals + c.paymentRunsAwaitingAuthorisation + c.supplierBankChangesPending} hint={`${c.pendingJournalApprovals} journals, ${c.paymentRunsAwaitingAuthorisation} payment runs, ${c.supplierBankChangesPending} bank changes`} />
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+        <DashboardComparison title="Exception severity" description="Open control exceptions by severity and overdue count (overdue may overlap)." rows={[
+          { name: "Critical", value: c.critical }, { name: "High", value: c.high }, { name: "Overdue", value: c.overdue }
+        ]} />
+        <DashboardComparison title="Approval queue" description="Pending approvals by workflow." rows={[
+          { name: "Journals", value: c.pendingJournalApprovals }, { name: "Payment runs", value: c.paymentRunsAwaitingAuthorisation }, { name: "Bank changes", value: c.supplierBankChangesPending }
+        ]} donut />
       </div>
       <div className="flex flex-wrap gap-4 text-sm mb-6">
         {can("controls.read") && <Link className="text-brand-700 underline" href="/audit">Audit workspace</Link>}
@@ -208,6 +225,14 @@ function ExecutiveDashboard({ exec, error, controlsOnly, can }: { exec: any; err
         <Stat label="Sub-ledgers unreconciled" value={c.unreconciledAreas} tone={c.unreconciledAreas ? "bad" : "good"} />
         <Stat label="Approvals waiting" value={c.pendingJournalApprovals + c.paymentRunsAwaitingAuthorisation + c.supplierBankChangesPending} hint={`${c.pendingJournalApprovals} journals, ${c.paymentRunsAwaitingAuthorisation} payment runs, ${c.supplierBankChangesPending} bank changes`} />
       </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+        <DashboardComparison title="Exception indicators" description="Critical, high and overdue counts; overdue may overlap severity." rows={[
+          { name: "Critical", value: c.critical }, { name: "High", value: c.high }, { name: "Overdue", value: c.overdue }
+        ]} />
+        <DashboardComparison title="Approval queue" description="Pending approvals by workflow." rows={[
+          { name: "Journals", value: c.pendingJournalApprovals }, { name: "Payment runs", value: c.paymentRunsAwaitingAuthorisation }, { name: "Bank changes", value: c.supplierBankChangesPending }
+        ]} donut />
+      </div>
       <div className="flex flex-wrap gap-4 text-sm mb-8">
         {can("controls.read") && <Link className="text-brand-700 underline" href="/audit">Audit workspace</Link>}
         {can("cashbank.read") && <Link className="text-brand-700 underline" href="/cash-bank">Cash &amp; Bank</Link>}
@@ -216,6 +241,16 @@ function ExecutiveDashboard({ exec, error, controlsOnly, can }: { exec: any; err
         {c.emergencyAccessUnreviewed > 0 && <span className="text-red-700 font-medium">{c.emergencyAccessUnreviewed} emergency access grant(s) not yet reviewed</span>}
       </div>
 
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+        <DashboardComparison title="Integration and job queue" description="Current integration message states and background job failures over the last seven days." rows={[
+          { name: "Pending", value: o.integrationPending }, { name: "Processing", value: o.integrationProcessing ?? 0 },
+          { name: "Dead-letter", value: o.integrationDeadLetter }, { name: "Job failures (7d)", value: o.backgroundJobFailures7d }
+        ]} />
+        <DashboardComparison title="Monthly tax indicators" description="Posted invoice-derived tax amounts for the current calendar month, in functional currency." rows={[
+          { name: "VAT output", value: k.vatOutputThisMonth }, { name: "VAT input", value: k.vatInputThisMonth },
+          { name: "Withholding", value: k.withholdingThisMonth }
+        ]} />
+      </div>
       <div className="grid md:grid-cols-2 gap-4">
         <Section title="Period close">
           {close ? <p className="text-sm">Period {close.period} ends {fmtDate(close.endDate)}: {close.done} of {close.tasks} checklist steps done{close.blocked ? `, ${close.blocked} blocked` : ""}. {(can("controls.read") || can("gl.read")) && <Link className="text-brand-700 underline" href="/period-close">Open checklist</Link>}</p> : <p className="text-sm text-slate-500">No open period.</p>}

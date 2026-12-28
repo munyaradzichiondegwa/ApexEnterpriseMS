@@ -92,7 +92,7 @@ ApexERP's operational modules post to a shared double-entry ledger, so finance, 
 ### Reporting and group
 
 - Ledger-derived trial balance, statement of financial position, profit or loss/OCI, changes in equity and cash-flow statements, with notes and reconciliation checks.
-- Comparative reporting, dimension drill-down, operational/subledger reconciliation, budget performance, management dashboards and scenario analysis.
+- Comparative reporting, dimension drill-down, operational/subledger reconciliation, budget performance, management dashboards and scenario analysis; graphical financial and operational dashboard views for income/expense composition, reorder shortfalls, control-exception severity, approval queues, integration/job states and monthly tax indicators, alongside existing financial trends, working-capital and receivables/payables ageing charts.
 - IFRS 18 presentation controls, including operating-expense analysis, management performance measures, main-business-activity assessments and transition/disclosure evidence.
 - Effective-dated reporting-framework profiles and policy registers for IFRS, IFRS for SMEs, US GAAP and IPSAS; selected executable accounting treatments, advanced engines and source schedules are implemented and tested. Coverage is topic-specific, not a complete implementation or certification of any framework; transition, recognition, measurement, tax and disclosure treatments require independent accounting validation.
 - Intercompany transaction mirroring, elimination/netting, functional-currency translation and group financial statement packs, including controlled group snapshots.
