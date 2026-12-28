@@ -674,6 +674,15 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} belongs to a different supplier.");
                 if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial))
                     throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} is not in a payable posted state.");
+                if (!invoice.JournalEntryId.HasValue)
+                    throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} has no posted source journal and cannot receive settlement.");
+                var sourceJournal = await _db.JournalEntries.FirstOrDefaultAsync(j =>
+                    j.Id == invoice.JournalEntryId.Value && j.CompanyId == companyId, ct);
+                if (sourceJournal == null || sourceJournal.Source != JournalSource.AP ||
+                    sourceJournal.Status != JournalStatus.Posted || sourceJournal.ReversalOfId.HasValue ||
+                    sourceJournal.Reference != invoice.InvoiceNo ||
+                    sourceJournal.EntryDate.Date != invoice.InvoiceDate.Date)
+                    throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} no longer has its exact posted, unreversed source journal.");
                 if (!string.Equals(invoice.Currency, currency, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} currency does not match the AP payment currency.");
                 if (invoice.MatchStatus == "Discrepancy")
