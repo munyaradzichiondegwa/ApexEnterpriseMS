@@ -1488,7 +1488,7 @@ namespace ApexERP.Application.Services
                         var moved = Math.Min(sourceBalance.QuantityOnHand, remainingTrace);
                         if (item.RequiresSerialTracking && moved != 1m)
                             throw new InvalidOperationException("Serial-tracked opening allocations must move complete serial identities.");
-                        if (item.RequiresSerialTracking)
+                        if (!string.IsNullOrWhiteSpace(sourceBalance.SerialNumber))
                         {
                             var duplicateSerial = await _db.InventoryLotBalances.AnyAsync(x =>
                                 x.CompanyId == companyId && x.InventoryItemId == itemId &&
