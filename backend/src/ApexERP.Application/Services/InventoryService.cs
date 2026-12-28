@@ -1508,7 +1508,10 @@ namespace ApexERP.Application.Services
                                 x.CompanyId == companyId && x.InventoryItemId == itemId &&
                                 x.WarehouseId == warehouseId && x.LotNumber == sourceBalance.LotNumber &&
                                 x.SerialNumber == sourceBalance.SerialNumber && x.ExpiryDate == sourceBalance.ExpiryDate &&
-                                x.IsQuarantined == sourceBalance.IsQuarantined, token);
+                                x.IsQuarantined == sourceBalance.IsQuarantined &&
+                                x.QuarantineReason == sourceBalance.QuarantineReason &&
+                                x.QuarantinedAt == sourceBalance.QuarantinedAt &&
+                                x.QuarantinedBy == sourceBalance.QuarantinedBy, token);
                             if (destinationBalance == null)
                             {
                                 var allocatedBalance = new InventoryLotBalance
