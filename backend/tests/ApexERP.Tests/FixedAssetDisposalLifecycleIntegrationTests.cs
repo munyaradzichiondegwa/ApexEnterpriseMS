@@ -68,6 +68,22 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
             service.DisposeAsync(company, asset.Id, date.AddDays(3), 80m, bank, expense));
         var after = await service.GetLifecycleReconciliationAsync(company);
         Assert.True(after.Reconciled, string.Join("; ", after.Rows.SelectMany(x => x.Exceptions)));
+
+        // Persisted disposal metadata must remain aligned with both acquisition chronology
+        // and the exact posted disposal journal date.
+        disposed.DisposalDate = date.AddDays(-1);
+        await ctx.SaveChangesAsync();
+        var backdatedDisposal = await service.GetLifecycleReconciliationAsync(company);
+        var backdatedRow = backdatedDisposal.Rows.Single(x => x.AssetId == asset.Id);
+        Assert.False(backdatedRow.ChronologyValid);
+        Assert.False(backdatedRow.DisposalEvidenceComplete);
+
+        disposed.DisposalDate = date.AddDays(2);
+        await ctx.SaveChangesAsync();
+        disposal.EntryDate = date.AddDays(3);
+        await ctx.SaveChangesAsync();
+        var mismatchedJournalDate = await service.GetLifecycleReconciliationAsync(company);
+        Assert.False(mismatchedJournalDate.Rows.Single(x => x.AssetId == asset.Id).DisposalEvidenceComplete);
     }
 
 }
