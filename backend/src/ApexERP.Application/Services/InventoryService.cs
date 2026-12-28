@@ -11,9 +11,9 @@ namespace ApexERP.Application.Services
         decimal UnitCost, int? DaysToExpiry, string Status, bool IsQuarantined, string? QuarantineReason);
 
     /// <summary>
-    /// Implements real FIFO and Weighted-Average (AVCO) perpetual inventory costing, and posts
-    /// every movement to the GL (Inventory Asset debit / Cost of Sales credit and vice versa)
-    /// as required by PRD Module 6 (Inventory).
+    /// Implements FIFO and Weighted-Average (AVCO) perpetual inventory costing. Financial
+    /// receipts, issues and adjustments post to the GL; warehouse transfers and opening-stock
+    /// location allocations preserve existing company value without duplicate GL postings.
     /// </summary>
     public class InventoryService
     {
