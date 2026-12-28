@@ -402,6 +402,7 @@ namespace ApexERP.Application.Services
                             _db.InventoryMovements.Any(m => m.CompanyId == companyId &&
                                 m.Id == line.InventoryMovementId.Value &&
                                 m.InventoryItemId == line.InventoryItemId &&
+                                m.WarehouseId == receipt.WarehouseId &&
                                 m.MovementType == MovementType.GRN && m.Reference == receipt.GrnNo &&
                                 m.MovementDate.Date == receipt.ReceiptDate.Date &&
                                 m.Quantity == line.QuantityReceived && m.UnitCost == line.UnitCost &&
