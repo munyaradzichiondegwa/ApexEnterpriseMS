@@ -11,7 +11,7 @@ import LoadingState from "@/components/LoadingState";
 import clsx from "clsx";
 import BrandMark from "@/components/BrandMark";
 
-type NavItem = { href: string; label: string; entitlement?: string };
+type NavItem = { href: string; label: string; entitlement?: string; locked?: boolean };
 type NavGroup = { id: string; label: string; items: NavItem[]; bottom?: boolean };
 
 const DASHBOARD: NavItem = { href: "/dashboard", label: "Dashboard" };
@@ -126,7 +126,11 @@ function SidebarNavigation({
             </button>
             {isExpanded && (
               <div className="space-y-0.5 px-2 pb-2">
-                {group.items.map((item) => (
+                {group.items.map((item) => item.locked ? (
+                  <span key={item.href} aria-disabled="true" className="block rounded-md px-3 py-2 text-sm text-brand-300">
+                    {item.label} <span className="text-xs">(Locked)</span>
+                  </span>
+                ) : (
                   <Link
                     key={item.href}
                     href={item.href}
@@ -256,12 +260,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const visibleNav = [
     DASHBOARD,
     ...NAV_GROUPS.flatMap((group) => group.items),
-  ].filter((item) => {
-    if (!canView(item.href, user.permissions)) return false;
-    if (!item.entitlement) return true;
+  ].flatMap((item): NavItem[] => {
+    const permitted = canView(item.href, user.permissions);
+    if (!item.entitlement) return permitted ? [item] : [];
     const licensedForModule = hasAllModules || licensed.includes(item.entitlement);
     const activeForProfile = item.entitlement === "public-sector" ? publicSectorProfile : nonProfitProfile;
-    return licensedForModule && activeForProfile;
+    return [{ ...item, locked: !(permitted && licensedForModule && activeForProfile) }];
   });
 
   const allowed = canView(pathname, user.permissions);
