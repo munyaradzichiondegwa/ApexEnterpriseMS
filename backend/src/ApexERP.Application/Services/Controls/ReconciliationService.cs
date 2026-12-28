@@ -2241,6 +2241,8 @@ namespace ApexERP.Application.Services
                 if (v.Status != "Draft") throw new InvalidOperationException("Only draft vouchers can be approved.");
                 var decision = await _gov.CheckApprovalAuthorityAsync(companyId, approver, "PettyCash", v.Amount, v.PreparedBy, token);
                 if (!decision.Allowed) throw new InvalidOperationException(decision.Reason ?? "Not authorised.");
+                await _db.AcquireTransactionLockAsync(
+                    $"petty-cash-fund:{companyId:N}:{v.PettyCashFundId:N}", token);
                 var fund = await _db.PettyCashFunds.FirstAsync(f => f.Id == v.PettyCashFundId && f.CompanyId == companyId && f.IsActive, token);
                 var functionalCurrency = await _db.Companies.Where(c => c.Id == companyId)
                     .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
@@ -2268,6 +2270,8 @@ namespace ApexERP.Application.Services
             {
                 if (date == default)
                     throw new InvalidOperationException("A valid petty-cash replenishment date is required.");
+                await _db.AcquireTransactionLockAsync(
+                    $"petty-cash-fund:{companyId:N}:{fundId:N}", token);
                 var fund = await _db.PettyCashFunds.FirstOrDefaultAsync(f => f.Id == fundId && f.CompanyId == companyId && f.IsActive, token) ?? throw new InvalidOperationException("Fund not found.");
                 var functionalCurrency = await _db.Companies.Where(c => c.Id == companyId)
                     .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
