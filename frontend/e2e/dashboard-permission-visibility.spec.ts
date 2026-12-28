@@ -58,6 +58,10 @@ test("financial-report readers see the executive dashboard while inaccessible in
   await expect(page.getByText("Total Assets")).toBeVisible();
   await expect(page.getByText("$500.00")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Financial performance trend" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Exception indicators" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Approval queue" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Integration and job queue" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Monthly tax indicators" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Open controls" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Cash & Bank" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "General Ledger" })).toHaveCount(0);
@@ -109,6 +113,8 @@ test("users without financial-report access receive an explicit permission expla
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
   await expect(page.getByText("Some financial summary values are hidden because your role does not have reports.financial.read access.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Control health" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Exception severity" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Approval queue" })).toBeVisible();
   await expect(page.getByText("2", { exact: true }).first()).toBeVisible();
   await expect(page.getByRole("heading", { name: "Cash, working capital and control health" })).toHaveCount(0);
   await expect(page.getByText("Could not reach the ApexERP API. Make sure the backend is running.")).toHaveCount(0);
