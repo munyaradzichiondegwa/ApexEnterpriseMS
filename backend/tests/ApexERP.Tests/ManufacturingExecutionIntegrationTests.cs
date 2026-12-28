@@ -347,6 +347,10 @@ public sealed class ManufacturingExecutionIntegrationTests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordInspectionAsync(companyId, workOrderId, null,
                     "Final", 1m, 1m, 0m, 0m, date.AddDays(1), finalInspector, "QC-FINAL-IGNORE-REJECTS"));
+            // A final disposition cannot predate the reinspection it relies on.
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordInspectionAsync(companyId, workOrderId, null,
+                    "Final", 1m, 0.8m, 0.2m, 0m, date, finalInspector, "QC-FINAL-BACKDATED"));
             await service.RecordInspectionAsync(companyId, workOrderId, null,
                 "Final", 1m, 0.8m, 0.2m, 0m, date.AddDays(1), finalInspector, "QC-FINAL-001");
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
