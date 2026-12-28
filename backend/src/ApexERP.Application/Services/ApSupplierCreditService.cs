@@ -102,10 +102,40 @@ namespace ApexERP.Application.Services
                     // A below-GRNI AP invoice can contain a credit-side purchase-price
                     // variance. That variance increases both gross journal sides without
                     // changing the invoice or supplier payable amount.
-                    var sourceNegativePriceVarianceCredit = sourceJournal.Lines.Where(x =>
+                    var sourceInvoiceLines = await _db.ApInvoiceLines.Where(x =>
+                        x.ApInvoiceId == invoice.Id).ToListAsync(token);
+                    if (sourceInvoiceLines.Count == 0)
+                        throw new InvalidOperationException("The source AP invoice has no persisted invoice lines.");
+                    var expectedVarianceByPoLine = new Dictionary<Guid, decimal>();
+                    if (invoice.PurchaseOrderId.HasValue)
+                    {
+                        foreach (var group in sourceInvoiceLines.GroupBy(x => x.PurchaseOrderLineId))
+                        {
+                            if (!group.Key.HasValue || !poLineById.TryGetValue(group.Key.Value, out var sourcePoLine))
+                                throw new InvalidOperationException("Every source PO invoice line must retain its exact purchase-order line for credit-note reconciliation.");
+                            expectedVarianceByPoLine[group.Key.Value] = decimal.Round(
+                                group.Sum(x => x.LineSubtotal) -
+                                group.Sum(x => x.Quantity) * sourcePoLine.UnitCost, 6,
+                                MidpointRounding.AwayFromZero);
+                        }
+                    }
+                    var varianceJournalLines = sourceJournal.Lines.Where(x =>
                         x.Narrative != null && x.Narrative.StartsWith(
-                            "Purchase price variance for purchase-order line ", StringComparison.Ordinal) &&
-                        x.Credit > 0m).Sum(x => x.Credit);
+                            "Purchase price variance for purchase-order line ", StringComparison.Ordinal)).ToList();
+                    if (varianceJournalLines.Any(x =>
+                        !Guid.TryParseExact(x.Narrative!["Purchase price variance for purchase-order line ".Length..],
+                            "N", out var poLineId) || !expectedVarianceByPoLine.TryGetValue(poLineId, out var expectedVariance) ||
+                        Math.Abs(x.Debit - Math.Max(0m, expectedVariance)) > 0.01m ||
+                        Math.Abs(x.Credit - Math.Max(0m, -expectedVariance)) > 0.01m) ||
+                        expectedVarianceByPoLine.Any(pair =>
+                            Math.Abs(pair.Value) > 0.0001m &&
+                            varianceJournalLines.Count(x => x.Narrative ==
+                                "Purchase price variance for purchase-order line " + pair.Key.ToString("N")) != 1) ||
+                        varianceJournalLines.Any(x => !expectedVarianceByPoLine.Keys.Any(id =>
+                            x.Narrative == "Purchase price variance for purchase-order line " + id.ToString("N"))))
+                        throw new InvalidOperationException("The source AP journal purchase-price variance does not reconcile to its exact PO invoice lines.");
+                    var sourceNegativePriceVarianceCredit = expectedVarianceByPoLine.Values
+                        .Where(x => x < 0m).Sum(x => -x);
                     var expectedJournalGross = invoice.Total + sourceNegativePriceVarianceCredit;
                     if (sourceJournal.Lines.Count < 2 ||
                         sourceJournal.Lines.Any(x => x.Debit < 0m || x.Credit < 0m ||
