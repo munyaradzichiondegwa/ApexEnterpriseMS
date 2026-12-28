@@ -62,7 +62,11 @@ async function installNavigationSession(page: Page, moduleCodes: string[], activ
 test("sidebar groups modules, pins Dashboard, and supports Ctrl+K quick-jump", async ({ page }) => {
   await installNavigationSession(page, ["*"]);
   await page.setViewportSize({ width: 1440, height: 900 });
+  const subscriptionLoaded = page.waitForResponse((response) => response.url().includes("/organisation/subscription"));
+  const onboardingLoaded = page.waitForResponse((response) => response.url().includes("/organisation/onboarding"));
+  const profileLoaded = page.waitForResponse((response) => response.url().includes("/organisation/deployment-profiles"));
   await page.goto("/dashboard");
+  await Promise.all([subscriptionLoaded, onboardingLoaded, profileLoaded]);
 
   const nav = page.getByRole("navigation", { name: "Primary navigation" });
   await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).toBeVisible();
