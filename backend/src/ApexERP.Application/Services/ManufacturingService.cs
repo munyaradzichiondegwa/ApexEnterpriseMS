@@ -947,8 +947,10 @@ namespace ApexERP.Application.Services
                         ?? throw new InvalidOperationException("A final inspection is required before routed production can complete.");
                     var scrapRecords = await _db.ManufacturingScrapRecords.Where(x =>
                         x.CompanyId == companyId && x.WorkOrderId == wo.Id).ToListAsync(token);
-                    if (date < inspection.InspectionDate)
-                        throw new InvalidOperationException("Production completion cannot precede final inspection.");
+                    // Manufacturing completion is a posting-date event; inspection timestamps may be
+                    // more precise, but same-day completion is valid after final disposition.
+                    if (date.Date < inspection.InspectionDate.Date)
+                        throw new InvalidOperationException("Production completion cannot precede the final inspection date.");
                     var postedScrap = scrapRecords.Where(x => x.Status == "Posted").ToList();
                     var scrapQuantity = postedScrap.Sum(x => x.Quantity);
                     var scrapCost = postedScrap.Sum(x => x.ScrapCost);
