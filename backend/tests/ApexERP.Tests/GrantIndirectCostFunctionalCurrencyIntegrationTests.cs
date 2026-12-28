@@ -380,6 +380,9 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 invalidDateService.RecordDisbursementAsync(scenario.CompanyId, subAwardId,
                     10m, new DateTime(2025, 12, 31), null));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                invalidDateService.RecordDisbursementAsync(scenario.CompanyId, subAwardId,
+                    10m, new DateTime(2026, 12, 20), Guid.NewGuid()));
         }
 
         async Task<(bool Success, string? Error)> TryDisburseAsync()
