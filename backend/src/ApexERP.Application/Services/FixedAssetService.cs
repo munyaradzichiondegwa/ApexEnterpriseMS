@@ -950,9 +950,11 @@ namespace ApexERP.Application.Services
                         .Select(x => assetById[x.FixedAssetId]).ToList();
                     var expectedReference = category == null ? string.Empty :
                         $"DEPR-{entry.PeriodDate:yyyyMM}-{category.Id.ToString()[..8]}";
+                    // Guid.Empty represents the null cost-centre group because
+                    // Dictionary<TKey, TValue> cannot accept a nullable key with no value.
                     var expectedByCostCentre = linkedEntries
                         .Where(x => assetById.ContainsKey(x.FixedAssetId))
-                        .GroupBy(x => assetById[x.FixedAssetId].CostCentreId)
+                        .GroupBy(x => assetById[x.FixedAssetId].CostCentreId ?? Guid.Empty)
                         .ToDictionary(x => x.Key, x => x.Sum(y => y.Amount));
                     var exactLines = category != null && linkedEntries.Count > 0 &&
                         linkedAssets.Count == linkedEntries.Count &&
@@ -966,8 +968,9 @@ namespace ApexERP.Application.Services
 
                     if (exactLines)
                     {
-                        foreach (var (costCentreId, amount) in expectedByCostCentre)
+                        foreach (var (costCentreKey, amount) in expectedByCostCentre)
                         {
+                            var costCentreId = costCentreKey == Guid.Empty ? (Guid?)null : costCentreKey;
                             var expenseLines = depreciationJournal.Lines.Where(x =>
                                 x.GlAccountId == category!.DepreciationExpenseAccountId &&
                                 x.CostCentreId == costCentreId).ToList();
