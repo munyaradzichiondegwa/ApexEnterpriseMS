@@ -83,15 +83,45 @@ namespace ApexERP.Application.Services
                         sourceSupplier.ProcurementVendorId != sourcePurchaseOrder.VendorId ||
                         !await _db.Vendors.AnyAsync(x => x.Id == sourcePurchaseOrder.VendorId && x.CompanyId == companyId, token))
                         throw new InvalidOperationException("The source AP invoice must link to the exact supplier-return purchase order, and its AP supplier must have an explicit, same-company procurement vendor crosswalk to that PO vendor.");
-                    if (await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
-                        x.ReversalOfId == sourceJournal.Id && x.Status == JournalStatus.Posted, token))
-                        throw new InvalidOperationException("The source AP invoice journal has already been reversed.");
+                    if (sourceJournal.Source != JournalSource.AP || sourceJournal.ReversalOfId.HasValue ||
+                        sourceJournal.Reference != invoice.InvoiceNo ||
+                        await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                            x.ReversalOfId == sourceJournal.Id && x.Status == JournalStatus.Posted, token))
+                        throw new InvalidOperationException("The source AP invoice journal must be the exact, unreversed AP journal for this invoice.");
                     if (creditNoteDate.Date < invoice.InvoiceDate.Date || invoice.Subtotal <= 0m ||
                         invoice.PurchaseOrderId != supplierReturn.PurchaseOrderId)
                         throw new InvalidOperationException("The credit-note date, source invoice subtotal and source purchase order must agree with the posted supplier return.");
                     var apControlLine = sourceJournal.Lines.SingleOrDefault(x =>
                         x.Narrative == "AP: " + invoice.InvoiceNo && x.Credit > 0m)
                         ?? throw new InvalidOperationException("The source AP control journal line cannot be identified.");
+                    var expectedPayable = invoice.Total - invoice.WhtAmount;
+                    var sourceVatDebit = sourceJournal.Lines.Where(x =>
+                        x.Narrative == "VAT input" && x.Debit > 0m).Sum(x => x.Debit);
+                    var sourceWhtCredit = sourceJournal.Lines.Where(x =>
+                        x.Narrative == "WHT withheld, payable to ZIMRA" && x.Credit > 0m).Sum(x => x.Credit);
+                    if (sourceJournal.Lines.Count < 2 ||
+                        sourceJournal.Lines.Any(x => x.Debit < 0m || x.Credit < 0m ||
+                            (x.Debit > 0m && x.Credit > 0m) ||
+                            !string.Equals(x.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
+                            Math.Abs(x.ExchangeRate - invoice.ExchangeRate) > 0.0000001m) ||
+                        Math.Abs(sourceJournal.Lines.Sum(x => x.Debit) - invoice.Total) > 0.01m ||
+                        Math.Abs(sourceJournal.Lines.Sum(x => x.Credit) - invoice.Total) > 0.01m ||
+                        Math.Abs(sourceJournal.Lines.Sum(x => x.BaseDebit) -
+                            sourceJournal.Lines.Sum(x => x.BaseCredit)) > 0.01m ||
+                        sourceJournal.Lines.Any(x =>
+                            Math.Abs(x.BaseDebit - Math.Round(x.Debit * invoice.ExchangeRate, 2,
+                                MidpointRounding.AwayFromZero)) > 0.01m ||
+                            Math.Abs(x.BaseCredit - Math.Round(x.Credit * invoice.ExchangeRate, 2,
+                                MidpointRounding.AwayFromZero)) > 0.01m) ||
+                        Math.Abs(apControlLine.Credit - expectedPayable) > 0.01m ||
+                        sourceJournal.Lines.Where(x => x.Narrative == "AP: " + invoice.InvoiceNo)
+                            .Sum(x => x.Debit) != 0m ||
+                        Math.Abs(sourceVatDebit - invoice.VatAmount) > 0.01m ||
+                        Math.Abs(sourceWhtCredit - invoice.WhtAmount) > 0.01m ||
+                        (invoice.VatAmount == 0m && sourceJournal.Lines.Any(x => x.Narrative == "VAT input")) ||
+                        (invoice.WhtAmount == 0m && sourceJournal.Lines.Any(x =>
+                            x.Narrative == "WHT withheld, payable to ZIMRA")))
+                        throw new InvalidOperationException("The source AP invoice journal does not reconcile to its exact invoice, VAT, WHT, currency or functional-currency amounts.");
                     var sourceWht = taxComponents.SingleOrDefault(x => x.InvoiceId == invoice.Id && x.TaxType == TaxType.WHT);
                     if (invoice.WhtAmount > 0m && (sourceWht == null || sourceWht.Amount != invoice.WhtAmount))
                         throw new InvalidOperationException("The source WHT tax component does not reconcile to the AP invoice.");
