@@ -31,7 +31,10 @@ namespace ApexERP.Application.Services
             var apTax = await LoadApTaxInvoicesAsync(companyId, start, endExclusive, ct);
             var inputVat = apTax.Movements.Sum(x =>
                 (x.IncludeOriginal ? x.Invoice.VatAmount : 0m) -
-                (x.IncludeReversal ? x.Invoice.VatAmount : 0m));
+                (x.IncludeReversal ? x.Invoice.VatAmount : 0m)) +
+                apTax.SupplierCredits.Sum(x =>
+                    (x.IncludeReversal ? x.CreditNote.VatAmount : 0m) -
+                    (x.IncludeOriginal ? x.CreditNote.VatAmount : 0m));
             var exceptions = arInvoices.Exceptions.Concat(arCredits.Exceptions).Concat(apTax.Exceptions).ToList();
             return new VatReturnResult(outputVat, inputVat, outputVat - inputVat,
                 start, endExclusive.AddTicks(-1), exceptions);
@@ -55,6 +58,17 @@ namespace ApexERP.Application.Services
                     result.Add(new WhtReportLine(supplierName, invoice.InvoiceNo, -invoice.Subtotal,
                         invoice.Subtotal > 0m ? Math.Round(invoice.WhtAmount / invoice.Subtotal, 6) : 0m,
                         -invoice.WhtAmount, true));
+            }
+            foreach (var item in apTax.SupplierCredits)
+            {
+                var note = item.CreditNote;
+                var rate = note.Subtotal > 0m ? Math.Round(note.WhtAmount / note.Subtotal, 6) : 0m;
+                if (item.IncludeOriginal && note.WhtAmount > 0m)
+                    result.Add(new WhtReportLine(item.SupplierName, note.CreditNoteNo,
+                        -note.Subtotal, rate, -note.WhtAmount));
+                if (item.IncludeReversal && note.WhtAmount > 0m)
+                    result.Add(new WhtReportLine(item.SupplierName, note.CreditNoteNo,
+                        note.Subtotal, rate, note.WhtAmount, true));
             }
             return new WhtReportResult(result.OrderBy(x => x.InvoiceNo, StringComparer.Ordinal)
                 .ThenBy(x => x.IsReversal).ToList(), apTax.Exceptions);
@@ -273,7 +287,12 @@ namespace ApexERP.Application.Services
         }
 
         private sealed record ApTaxMovement(ApInvoice Invoice, bool IncludeOriginal, bool IncludeReversal);
-        private sealed record ApTaxLoadResult(List<ApTaxMovement> Movements, List<string> Exceptions);
+        private sealed record ApSupplierCreditTaxMovement(
+            ApSupplierCreditNote CreditNote, string SupplierName, bool IncludeOriginal, bool IncludeReversal);
+        private sealed record ApTaxLoadResult(
+            List<ApTaxMovement> Movements,
+            List<ApSupplierCreditTaxMovement> SupplierCredits,
+            List<string> Exceptions);
 
         private async Task<ApTaxLoadResult> LoadApTaxInvoicesAsync(
             Guid companyId, DateTime start, DateTime endExclusive, CancellationToken ct)
@@ -283,7 +302,33 @@ namespace ApexERP.Application.Services
                     (x.InvoiceDate >= start && x.InvoiceDate < endExclusive ||
                      x.ReversalJournalEntryId.HasValue))
                 .ToListAsync(ct);
+            var creditNotes = await _db.ApSupplierCreditNotes.AsNoTracking().Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId &&
+                    (x.CreditNoteDate >= start && x.CreditNoteDate < endExclusive ||
+                     x.ReversalJournalEntryId.HasValue))
+                .ToListAsync(ct);
+            var invoiceIds = creditNotes.Select(x => x.ApInvoiceId).Distinct().ToArray();
+            var sourceInvoices = invoiceIds.Length == 0
+                ? new Dictionary<Guid, ApInvoice>()
+                : await _db.ApInvoices.AsNoTracking().Where(x =>
+                    x.CompanyId == companyId && invoiceIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
+            var supplierIds = creditNotes.Select(x => x.SupplierId).Distinct().ToArray();
+            var suppliers = supplierIds.Length == 0
+                ? new Dictionary<Guid, string>()
+                : await _db.Suppliers.AsNoTracking().Where(x =>
+                    x.CompanyId == companyId && supplierIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+            var creditSourceTaxComponents = invoiceIds.Length == 0
+                ? new List<InvoiceTaxComponent>()
+                : await _db.InvoiceTaxComponents.AsNoTracking().Where(x =>
+                    x.CompanyId == companyId && x.InvoiceKind == "AP" &&
+                    invoiceIds.Contains(x.InvoiceId) &&
+                    (x.TaxType == TaxType.VAT || x.TaxType == TaxType.WHT))
+                    .ToListAsync(ct);
             var journalIds = invoices.SelectMany(x => new[] { x.JournalEntryId, x.ReversalJournalEntryId })
+                .Concat(creditNotes.SelectMany(x => new[] { x.JournalEntryId, x.ReversalJournalEntryId }))
+                .Concat(sourceInvoices.Values.SelectMany(x => new[] { x.JournalEntryId, x.ReversalJournalEntryId }))
                 .Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
             var journals = journalIds.Count == 0
                 ? new Dictionary<Guid, JournalEntry>()
@@ -292,6 +337,7 @@ namespace ApexERP.Application.Services
                     .ToDictionaryAsync(x => x.Id, ct);
 
             var result = new List<ApTaxMovement>();
+            var supplierCreditMovements = new List<ApSupplierCreditTaxMovement>();
             var exceptions = new List<string>();
             foreach (var invoice in invoices)
             {
@@ -348,7 +394,150 @@ namespace ApexERP.Application.Services
                 if (includeOriginal || includeReversal)
                     result.Add(new ApTaxMovement(invoice, includeOriginal, includeReversal));
             }
-            return new ApTaxLoadResult(result, exceptions);
+
+            foreach (var note in creditNotes)
+            {
+                var noteInPeriod = note.CreditNoteDate >= start && note.CreditNoteDate < endExclusive;
+                var sourceInvoiceValid = sourceInvoices.TryGetValue(note.ApInvoiceId, out var sourceInvoice) &&
+                    sourceInvoice.CompanyId == companyId && sourceInvoice.SupplierId == note.SupplierId &&
+                    sourceInvoice.Currency == note.Currency && sourceInvoice.ExchangeRate == note.ExchangeRate &&
+                    sourceInvoice.JournalEntryId.HasValue &&
+                    journals.TryGetValue(sourceInvoice.JournalEntryId.Value, out var sourceInvoiceJournal) &&
+                    sourceInvoiceJournal.Source == JournalSource.AP &&
+                    sourceInvoiceJournal.Reference == sourceInvoice.InvoiceNo &&
+                    sourceInvoiceJournal.EntryDate.Date == sourceInvoice.InvoiceDate.Date &&
+                    sourceInvoiceJournal.Status is JournalStatus.Posted or JournalStatus.Reversed;
+                if (!sourceInvoiceValid || !note.JournalEntryId.HasValue ||
+                    !journals.TryGetValue(note.JournalEntryId.Value, out var original) ||
+                    note.Status == ApSupplierCreditNoteStatus.Draft ||
+                    original.Source != JournalSource.AP || original.Reference != note.CreditNoteNo ||
+                    original.EntryDate.Date != note.CreditNoteDate.Date ||
+                    original.ReversalOfId.HasValue ||
+                    original.Status is not (JournalStatus.Posted or JournalStatus.Reversed) ||
+                    note.Subtotal < 0m || note.VatAmount < 0m || note.WhtAmount < 0m ||
+                    note.Total != note.Subtotal + note.VatAmount ||
+                    note.SupplierCreditAmount != note.Total - note.WhtAmount ||
+                    note.Lines.Sum(x => x.Subtotal) != note.Subtotal ||
+                    note.Lines.Sum(x => x.VatAmount) != note.VatAmount ||
+                    note.Lines.Sum(x => x.WhtAmount) != note.WhtAmount ||
+                    !HasExactApSupplierCreditTaxLines(note, original))
+                {
+                    if (noteInPeriod)
+                        exceptions.Add($"AP supplier credit note {note.CreditNoteNo} has missing or non-matching source invoice, VAT/WHT or posted journal evidence and was excluded from tax returns.");
+                    continue;
+                }
+
+                var sourceVatById = creditSourceTaxComponents.Where(x =>
+                    x.InvoiceId == note.ApInvoiceId && x.TaxType == TaxType.VAT).ToDictionary(x => x.Id);
+                var sourceWht = note.SourceWhtTaxComponentId.HasValue
+                    ? creditSourceTaxComponents.SingleOrDefault(x =>
+                        x.Id == note.SourceWhtTaxComponentId.Value && x.InvoiceId == note.ApInvoiceId &&
+                        x.TaxType == TaxType.WHT)
+                    : null;
+                var sourceTaxValid = note.Lines.Where(x => x.VatAmount > 0m).All(line =>
+                    line.SourceVatTaxComponentId.HasValue &&
+                    sourceVatById.TryGetValue(line.SourceVatTaxComponentId.Value, out var component) &&
+                    component.InvoiceLineId == line.ApInvoiceLineId &&
+                    component.GlAccountId == line.VatInputAccountId &&
+                    component.TaxCodeId == line.TaxCodeId &&
+                    component.Amount >= line.VatAmount) &&
+                    (note.WhtAmount == 0m ||
+                     sourceWht != null && sourceWht.Amount >= note.WhtAmount &&
+                     sourceWht.GlAccountId == note.WhtPayableAccountId);
+                if (!sourceTaxValid)
+                {
+                    if (noteInPeriod)
+                        exceptions.Add($"AP supplier credit note {note.CreditNoteNo} has VAT/WHT amounts not supported by its exact source invoice tax components and was excluded from tax returns.");
+                    continue;
+                }
+
+                var hasReversal = note.ReversalJournalEntryId.HasValue;
+                JournalEntry? reversal = null;
+                var validReversal = hasReversal &&
+                    journals.TryGetValue(note.ReversalJournalEntryId!.Value, out reversal) &&
+                    original.Status == JournalStatus.Reversed &&
+                    reversal != null && reversal.Source == JournalSource.AP &&
+                    reversal.Status == JournalStatus.Posted &&
+                    reversal.ReversalOfId == original.Id &&
+                    reversal.Reference == original.Reference &&
+                    HasExactOppositeLines(original, reversal);
+                if (note.Status == ApSupplierCreditNoteStatus.Posted &&
+                    (original.Status != JournalStatus.Posted || hasReversal))
+                {
+                    if (noteInPeriod)
+                        exceptions.Add($"AP supplier credit note {note.CreditNoteNo} has a lifecycle status that does not agree with its source journal and was excluded from tax returns.");
+                    continue;
+                }
+                if (note.Status == ApSupplierCreditNoteStatus.Reversed && !validReversal)
+                {
+                    var reversalInPeriod = reversal != null &&
+                        reversal.EntryDate >= start && reversal.EntryDate < endExclusive;
+                    if (noteInPeriod || reversalInPeriod)
+                        exceptions.Add($"AP supplier credit note {note.CreditNoteNo} has missing or non-exact posted reversal evidence; only its original credit-note-date movement is included.");
+                }
+                else if (note.Status is not (ApSupplierCreditNoteStatus.Posted or ApSupplierCreditNoteStatus.Reversed))
+                {
+                    if (noteInPeriod)
+                        exceptions.Add($"AP supplier credit note {note.CreditNoteNo} has an unsupported lifecycle status and was excluded from tax returns.");
+                    continue;
+                }
+
+                var includeOriginalCredit = noteInPeriod;
+                var includeCreditReversal = validReversal && reversal != null &&
+                    reversal.EntryDate >= start && reversal.EntryDate < endExclusive;
+                if (includeOriginalCredit || includeCreditReversal)
+                    supplierCreditMovements.Add(new ApSupplierCreditTaxMovement(
+                        note, suppliers.GetValueOrDefault(note.SupplierId) ?? "Unknown",
+                        includeOriginalCredit, includeCreditReversal));
+            }
+            return new ApTaxLoadResult(result, supplierCreditMovements, exceptions);
+        }
+
+        private static bool HasExactApSupplierCreditTaxLines(ApSupplierCreditNote note, JournalEntry journal)
+        {
+            if (journal.Lines.Count < 2 ||
+                Math.Abs(journal.Lines.Sum(x => x.Debit) - journal.Lines.Sum(x => x.Credit)) > 0.005m ||
+                Math.Abs(journal.Lines.Sum(x => x.BaseDebit) - journal.Lines.Sum(x => x.BaseCredit)) > 0.005m)
+                return false;
+
+            bool ExactLine(JournalLine line, decimal debit, decimal credit) =>
+                line.Debit == debit && line.Credit == credit &&
+                string.Equals(line.Currency, note.Currency, StringComparison.OrdinalIgnoreCase) &&
+                line.ExchangeRate == note.ExchangeRate &&
+                Math.Abs(line.BaseDebit - debit * note.ExchangeRate) <= 0.005m &&
+                Math.Abs(line.BaseCredit - credit * note.ExchangeRate) <= 0.005m;
+
+            var apControlLines = journal.Lines.Where(x =>
+                x.GlAccountId == note.ApControlAccountId &&
+                x.Narrative == "Supplier credit " + note.CreditNoteNo).ToList();
+            if (apControlLines.Count != 1 ||
+                !ExactLine(apControlLines[0], note.SupplierCreditAmount, 0m))
+                return false;
+
+            if (note.WhtAmount > 0m)
+            {
+                if (!note.WhtPayableAccountId.HasValue) return false;
+                var whtLines = journal.Lines.Where(x =>
+                    x.GlAccountId == note.WhtPayableAccountId.Value &&
+                    x.Narrative == "WHT reversal for " + note.CreditNoteNo).ToList();
+                if (whtLines.Count != 1 || !ExactLine(whtLines[0], note.WhtAmount, 0m))
+                    return false;
+            }
+
+            foreach (var group in note.Lines.Where(x => x.VatAmount > 0m)
+                .GroupBy(x => new { x.VatInputAccountId, x.TaxCodeId }))
+            {
+                if (!group.Key.VatInputAccountId.HasValue) return false;
+                var expectedVat = group.Sum(x => x.VatAmount);
+                var vatLines = journal.Lines.Where(x =>
+                    x.GlAccountId == group.Key.VatInputAccountId.Value &&
+                    x.TaxCodeId == group.Key.TaxCodeId &&
+                    x.Narrative == "VAT input reversal").ToList();
+                if (vatLines.Count != 1 || !ExactLine(vatLines[0], 0m, expectedVat))
+                    return false;
+            }
+
+            return true;
         }
 
         private async Task<bool> HasExactApTaxComponentsAsync(

@@ -391,6 +391,17 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Assert.Equal(2m, journal.Lines.Where(x => x.GlAccountId == f.VarianceAccountId).Sum(x => x.Credit));
             Assert.Equal(3.3m, journal.Lines.Where(x => x.GlAccountId == f.VatAccountId).Sum(x => x.Credit));
 
+            var taxCompliance = new TaxComplianceService(ctx);
+            var creditDateVat = await taxCompliance.GenerateVatReturnAsync(
+                f.CompanyId, new DateTime(2026, 12, 1), new DateTime(2026, 12, 10));
+            Assert.Equal(13.2m, creditDateVat.InputVat);
+            Assert.Empty(creditDateVat.Exceptions ?? Array.Empty<string>());
+            var creditDateWht = await taxCompliance.GenerateWhtReportAsync(
+                f.CompanyId, new DateTime(2026, 12, 1), new DateTime(2026, 12, 10));
+            var creditWhtLine = Assert.Single(creditDateWht.Lines.Where(x => x.InvoiceNo == note.CreditNoteNo));
+            Assert.Equal(-22m, creditWhtLine.GrossAmount);
+            Assert.Equal(-1.1m, creditWhtLine.WhtAmount);
+
             // A posted AP invoice journal is not proof that it belongs to a supplier
             // credit note. A forged note linked to the source invoice journal must not
             // create an AP subledger credit or reduce the target invoice balance.
@@ -443,6 +454,17 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Assert.Equal(ApSupplierCreditNoteStatus.Reversed, reversed.Status);
             Assert.Equal(0m, reversed.CreditBalance);
             Assert.True(reversed.ReversalJournalEntryId.HasValue);
+
+            var reversalDateVat = await taxCompliance.GenerateVatReturnAsync(
+                f.CompanyId, new DateTime(2026, 12, 13), new DateTime(2026, 12, 13));
+            Assert.Equal(3.3m, reversalDateVat.InputVat);
+            Assert.Empty(reversalDateVat.Exceptions ?? Array.Empty<string>());
+            var reversalDateWht = await taxCompliance.GenerateWhtReportAsync(
+                f.CompanyId, new DateTime(2026, 12, 13), new DateTime(2026, 12, 13));
+            var creditWhtReversal = Assert.Single(reversalDateWht.Lines.Where(x =>
+                x.InvoiceNo == note.CreditNoteNo && x.IsReversal));
+            Assert.Equal(22m, creditWhtReversal.GrossAmount);
+            Assert.Equal(1.1m, creditWhtReversal.WhtAmount);
         }
 
         await using var verify = db.NewContext(f.CompanyId);

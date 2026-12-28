@@ -102,7 +102,7 @@ ApexERP's operational modules post to a shared double-entry ledger, so finance, 
 ### Zimbabwe compliance
 
 - Effective-dated payroll statutory calculations and reconciliation for PAYE, NSSA and AIDS Levy.
-- VAT and withholding-tax registers/reports and AP/AR tax-component reconciliation.
+- VAT and withholding-tax registers/reports and AP/AR tax-component reconciliation; posted AP supplier-return credit notes reduce input VAT and WHT in the credit-note period, with restoration only in the period of an exact posted reversal.
 - Electronic Commerce Operators' Tax and Digital Services Withholding Tax registers, calculations and filing records.
 - FDMS fiscal-device signing and submission/retry queue capability. Live ZIMRA connectivity and authority acceptance require provider credentials, integration testing and acceptance; a local queue or configured signing key alone does not establish either.
 
