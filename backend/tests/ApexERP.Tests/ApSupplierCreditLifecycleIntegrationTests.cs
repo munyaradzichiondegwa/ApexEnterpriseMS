@@ -389,6 +389,10 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 ap.ReverseSupplierCreditNoteAsync(f.CompanyId, note.Id,
                     new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(), "Applications still active"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.ReverseInvoiceAsync(f.CompanyId, f.TargetInvoiceId,
+                    new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc),
+                    "Target invoice still has an active supplier credit application", Guid.NewGuid()));
 
             await ap.ReverseSupplierCreditApplicationAsync(f.CompanyId, application.Id,
                 new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(), "Restore invoice and credit balances");
