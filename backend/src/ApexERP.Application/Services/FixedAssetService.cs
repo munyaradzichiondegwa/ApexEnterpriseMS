@@ -385,9 +385,14 @@ namespace ApexERP.Application.Services
                         select new { line.GlAccountId, line.BaseDebit, line.BaseCredit, journal.Status,
                             journal.ReversalOfId, journal.EntryDate, JournalId = journal.Id }).SingleOrDefaultAsync(token);
                     if (source == null || source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
-                        source.GlAccountId != category.AssetAccountId || source.BaseCredit != 0m ||
-                        source.BaseDebit != acquisitionCost || source.EntryDate.Date > acquisitionDate.Date)
-                        throw new InvalidOperationException("Acquisition source must be a posted asset-cost debit in this company matching the functional-currency cost and date.");
+                        source.Source is not (JournalSource.AP or JournalSource.Assets) ||
+                        (source.Source == JournalSource.Assets &&
+                            source.Reference != assetNo.Trim() && source.Reference != assetNo.Trim() + "-OPENING") ||
+                        source.GlAccountId != category.AssetAccountId || source.Debit <= 0m ||
+                        source.Credit != 0m || source.BaseCredit != 0m ||
+                        source.BaseDebit != acquisitionCost || string.IsNullOrWhiteSpace(source.Currency) ||
+                        source.ExchangeRate <= 0m || source.EntryDate.Date > acquisitionDate.Date)
+                        throw new InvalidOperationException("Acquisition source must be a posted AP invoice or asset-specific opening journal debit in this company, matching the asset-cost account, functional-currency cost and acquisition date.");
                     await _db.AcquireTransactionLockAsync($"journal:{source.JournalId:N}", token);
                     if (!await _db.JournalEntries.AnyAsync(j => j.Id == source.JournalId && j.CompanyId == companyId && j.Status == JournalStatus.Posted, token) ||
                         await _db.JournalEntries.AnyAsync(j => j.CompanyId == companyId &&
@@ -880,6 +885,9 @@ namespace ApexERP.Application.Services
                         (source.Reference == asset.AssetNo + "-OPENING" ||
                             (source.Reference == asset.AssetNo &&
                                 source.EntryDate.Date > asset.AcquisitionDate.Date));
+                    var isValidAcquisitionSource = hasSource &&
+                        (source!.Source == JournalSource.AP || isOpeningSource ||
+                            (source.Source == JournalSource.Assets && source.Reference == asset.AssetNo));
                     var expectedOpeningRevaluationSurplus = 0m;
                     if (isOpeningSource)
                     {
@@ -909,9 +917,8 @@ namespace ApexERP.Application.Services
                             transferredComponentSurplus - receivedComponentSurplus -
                             postOpeningRevaluationMovement - postOpeningImpairmentSurplusMovement;
                     }
-                    if (!hasSource || category == null || source!.GlAccountId != category.AssetAccountId ||
-                        source.Source != JournalSource.Assets ||
-                        (source.Reference != asset.AssetNo && source.Reference != asset.AssetNo + "-OPENING") ||
+                    if (!hasSource || category == null || !isValidAcquisitionSource ||
+                        source!.GlAccountId != category.AssetAccountId ||
                         source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
                         source.Debit <= 0m || source.Credit != 0m ||
                         string.IsNullOrWhiteSpace(source.Currency) || source.ExchangeRate <= 0m ||
@@ -919,8 +926,7 @@ namespace ApexERP.Application.Services
                         (source.BaseDebit != expectedHistoricalAcquisitionCost &&
                             (!isOpeningSource || source.BaseDebit !=
                                 expectedHistoricalAcquisitionCost + expectedOpeningRevaluationSurplus)) ||
-                        (source.EntryDate.Date > asset.AcquisitionDate.Date &&
-                            source.Reference != asset.AssetNo && source.Reference != asset.AssetNo + "-OPENING") ||
+                        (!isOpeningSource && source.EntryDate.Date > asset.AcquisitionDate.Date) ||
                         reversedAcquisitions.Contains(source.JournalId))
                     {
                         journalEvidenceComplete = false;

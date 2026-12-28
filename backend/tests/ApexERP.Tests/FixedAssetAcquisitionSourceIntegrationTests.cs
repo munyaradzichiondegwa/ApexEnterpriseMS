@@ -20,6 +20,8 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
         var bank = Guid.NewGuid();
         var line = Guid.NewGuid();
         var journal = Guid.NewGuid();
+        var apLine = Guid.NewGuid();
+        var apJournal = Guid.NewGuid();
         var period = Guid.NewGuid();
         var date = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
         await using (var seed = db.NewContext(null))
@@ -32,11 +34,17 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
                 new GlAccount { Id = expense, CompanyId = company, Code = "6100", Name = "Expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = bank, CompanyId = company, Code = "1100", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
             seed.AssetCategories.Add(new AssetCategory { Id = category, CompanyId = company, Name = "Plant", AssetAccountId = cost, AccumulatedDepreciationAccountId = accumulated, DepreciationExpenseAccountId = expense, DefaultUsefulLifeMonths = 60 });
-            seed.JournalEntries.Add(new JournalEntry { Id = journal, CompanyId = company, EntryNo = "ACQ-1", EntryDate = date, PeriodId = period, Source = JournalSource.Assets, Reference = "FA-1", Status = JournalStatus.Posted,
-                Lines = new List<JournalLine> {
-                    new() { Id = line, GlAccountId = cost, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
-                    new() { Id = Guid.NewGuid(), GlAccountId = bank, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m }
-                } });
+            seed.JournalEntries.AddRange(
+                new JournalEntry { Id = journal, CompanyId = company, EntryNo = "ACQ-1", EntryDate = date, PeriodId = period, Source = JournalSource.Assets, Reference = "FA-1", Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine> {
+                        new() { Id = line, GlAccountId = cost, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                        new() { Id = Guid.NewGuid(), GlAccountId = bank, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m }
+                    } },
+                new JournalEntry { Id = apJournal, CompanyId = company, EntryNo = "AP-FA-1", EntryDate = date, PeriodId = period, Source = JournalSource.AP, Reference = "PINV-FA-001", Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine> {
+                        new() { Id = apLine, GlAccountId = cost, Debit = 200m, BaseDebit = 200m, Currency = "USD", ExchangeRate = 1m },
+                        new() { Id = Guid.NewGuid(), GlAccountId = bank, Credit = 200m, BaseCredit = 200m, Currency = "USD", ExchangeRate = 1m }
+                    } });
             await seed.SaveChangesAsync();
         }
         await using var ctx = db.NewContext(company);
@@ -45,6 +53,9 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.RegisterAssetAsync(company, "BAD", "Bad", category, date, 99m, DepreciationMethod.StraightLine, 60, 0m, null, acquisitionJournalLineId: line));
         var asset = await service.RegisterAssetAsync(company, "FA-1", "Plant", category, date, 100m, DepreciationMethod.StraightLine, 60, 0m, null, acquisitionJournalLineId: line);
         Assert.Equal(line, asset.AcquisitionJournalLineId);
+        var apAcquiredAsset = await service.RegisterAssetAsync(company, "FA-AP-1", "AP-invoiced plant", category,
+            date, 200m, DepreciationMethod.StraightLine, 60, 0m, null, acquisitionJournalLineId: apLine);
+        Assert.Equal(apLine, apAcquiredAsset.AcquisitionJournalLineId);
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.RegisterAssetAsync(company, "FA-2", "Duplicate", category, date, 100m, DepreciationMethod.StraightLine, 60, 0m, null, acquisitionJournalLineId: line));
         await Assert.ThrowsAsync<InvalidOperationException>(() => gl.ReverseAsync(company, journal, date, "Attempt reversal"));
         var result = await service.GetLifecycleReconciliationAsync(company);
@@ -54,7 +65,7 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
         asset.AcquisitionCost = 99m;
         await ctx.SaveChangesAsync();
         var mismatchedCost = await service.GetLifecycleReconciliationAsync(company);
-        var mismatchedCostRow = Assert.Single(mismatchedCost.Rows);
+        var mismatchedCostRow = Assert.Single(mismatchedCost.Rows.Where(x => x.AssetNo == "FA-1"));
         Assert.False(mismatchedCostRow.JournalEvidenceComplete);
         Assert.False(mismatchedCost.Reconciled);
 
