@@ -774,6 +774,92 @@ public sealed class ProcurementChangeOrderIntegrationTests
 
 
     [PostgresFact]
+    public async Task Payment_milestone_rejects_repeated_item_short_acceptance_on_an_exact_po_line()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, addPartialReceipt: true, receiptQuantity: 7m);
+        var receiptLine = await scenario.Context.GoodsReceiptLines.SingleAsync();
+        var receipt = await scenario.Context.GoodsReceipts.SingleAsync(x => x.Id == receiptLine.GoodsReceiptId);
+        var firstPoLine = await scenario.Context.PurchaseOrderLines.SingleAsync(x =>
+            x.Id == scenario.PurchaseOrderLineId);
+        var secondPoLine = new PurchaseOrderLine
+        {
+            PurchaseOrderId = scenario.PurchaseOrderId, InventoryItemId = scenario.InventoryItemId,
+            QuantityOrdered = 10m, QuantityReceived = 3m, UnitCost = firstPoLine.UnitCost,
+            LineTotal = 100m
+        };
+        scenario.Context.PurchaseOrderLines.Add(secondPoLine);
+        scenario.Context.GoodsReceiptLines.Add(new GoodsReceiptLine
+        {
+            GoodsReceiptId = receipt.Id, PurchaseOrderLineId = secondPoLine.Id,
+            InventoryItemId = scenario.InventoryItemId, QuantityReceived = 3m,
+            UnitCost = firstPoLine.UnitCost
+        });
+        await scenario.Context.SaveChangesAsync();
+        var receiptLines = await scenario.Context.GoodsReceiptLines
+            .Where(x => x.GoodsReceiptId == receipt.Id).OrderBy(x => x.Id).ToListAsync();
+        var acceptances = new ModifiedCashGoodsReceiptAcceptanceService(
+            scenario.Context, new AuditService(scenario.Context));
+        await acceptances.AcceptAsync(scenario.CompanyId, receiptLines.Single(x =>
+            x.PurchaseOrderLineId == firstPoLine.Id).Id, 7m, 0m,
+            "ACCEPT-PO-LINE-ONE", Guid.NewGuid());
+        await acceptances.AcceptAsync(scenario.CompanyId, receiptLines.Single(x =>
+            x.PurchaseOrderLineId == secondPoLine.Id).Id, 3m, 0m,
+            "ACCEPT-PO-LINE-TWO", Guid.NewGuid());
+
+        var supplier = new Supplier
+        {
+            CompanyId = scenario.CompanyId, Code = "MILESTONE-LINE-SUP",
+            Name = "Line-level acceptance supplier", Currency = "USD", IsActive = true
+        };
+        scenario.Context.Suppliers.Add(supplier);
+        var expenseAccountId = await scenario.Context.GlAccounts.Select(x => x.Id).FirstAsync();
+        var invoice = new ApInvoice
+        {
+            CompanyId = scenario.CompanyId, InvoiceNo = "PINV-LINE-ACCEPTANCE",
+            SupplierId = supplier.Id, InvoiceDate = new DateTime(2026, 12, 12),
+            DueDate = new DateTime(2027, 1, 11), Currency = "USD", ExchangeRate = 1m,
+            Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted,
+            PurchaseOrderId = scenario.PurchaseOrderId, MatchStatus = "Matched",
+            CreatedBy = Guid.NewGuid()
+        };
+        scenario.Context.ApInvoices.Add(invoice);
+        scenario.Context.ApInvoiceLines.AddRange(
+            new ApInvoiceLine
+            {
+                ApInvoiceId = invoice.Id, Description = "Overclaimed first repeated-item PO line",
+                InventoryItemId = scenario.InventoryItemId, PurchaseOrderLineId = firstPoLine.Id,
+                Quantity = 8m, UnitCost = 10m, LineSubtotal = 80m, LineTotal = 80m,
+                GlAccountId = expenseAccountId
+            },
+            new ApInvoiceLine
+            {
+                ApInvoiceId = invoice.Id, Description = "Underclaimed second repeated-item PO line",
+                InventoryItemId = scenario.InventoryItemId, PurchaseOrderLineId = secondPoLine.Id,
+                Quantity = 2m, UnitCost = 10m, LineSubtotal = 20m, LineTotal = 20m,
+                GlAccountId = expenseAccountId
+            });
+        await scenario.Context.SaveChangesAsync();
+
+        var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
+            scenario.LinkProposalEventId, "MILESTONE-EXACT-LINE", "Repeated-item exact line acceptance",
+            100m, "USD", new DateOnly(2027, 1, 15), Guid.NewGuid(), "milestone-exact-line-propose");
+        await scenario.Lifecycle.ReviewPaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, true,
+            "Review exact PO-line acceptance", "AUTH-MILESTONE-EXACT-LINE",
+            Guid.NewGuid(), "milestone-exact-line-review");
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.CertifyPaymentMilestoneAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, invoice.Id,
+                "EXACT-LINE-ACCEPTANCE-EVIDENCE", Guid.NewGuid(), "milestone-exact-line-certify"));
+        Assert.Contains("exceeds independently accepted quantity", error.Message);
+        Assert.Contains(firstPoLine.Id.ToString(), error.Message);
+    }
+
+    [PostgresFact]
     public async Task Accepted_payment_milestone_certifies_only_a_posted_three_way_matched_invoice_with_independent_receipt_acceptance()
     {
         await using var db = await TestDb.CreateAsync();
