@@ -3,7 +3,8 @@ import { expect, test, type Page } from "@playwright/test";
 const companyId = "d1480000-0000-4000-8000-000000000001";
 const userId = "d1480000-0000-4000-8000-000000000002";
 
-async function installNavigationSession(page: Page, moduleCodes: string[]) {
+async function installNavigationSession(page: Page, moduleCodes: string[], activeSector = "PUBLIC_SECTOR") {
+  const profileId = "d1480000-0000-4000-8000-000000000003";
   const permissions = ["*"];
   await page.addInitScript(({ companyId, userId, permissions }) => {
     localStorage.setItem("apexerp_user", JSON.stringify({
@@ -43,6 +44,12 @@ async function installNavigationSession(page: Page, moduleCodes: string[]) {
       status: "Active",
       plan: { code: "NAV-TEST", name: "Navigation Test", moduleCodesJson: JSON.stringify(moduleCodes) },
     }});
+    if (path === "/organisation/onboarding") return route.fulfill({ json: {
+      status: "Complete", deploymentProfileId: profileId,
+    }});
+    if (path === "/organisation/deployment-profiles") return route.fulfill({ json: [
+      { id: profileId, code: "NAV-TEST-PROFILE", name: "Navigation Test Profile", sector: activeSector },
+    ]});
     if (path === "/reports/dashboard") return route.fulfill({ json: dashboard });
     if (path === "/reports/balance-sheet") return route.fulfill({ json: { totalAssets: 500, totalLiabilities: 200 } });
     if (path === "/reports/income-statement") return route.fulfill({ json: { totalIncome: 150, totalExpense: 90, netProfit: 60 } });
@@ -73,7 +80,7 @@ test("sidebar groups modules, pins Dashboard, and supports Ctrl+K quick-jump", a
   await expect(nav.getByRole("link", { name: "Grants & NGO", exact: true })).toHaveCount(0);
   await nav.getByRole("button", { name: "Specialized / Sector" }).click();
   await expect(nav.getByRole("link", { name: "Public Sector", exact: true })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "Grants & NGO", exact: true })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Grants & NGO", exact: true })).toHaveCount(0);
 
   await expect(nav.getByRole("link", { name: "Exceptions", exact: true })).toHaveCount(0);
   await nav.getByRole("button", { name: "Governance & Audit" }).click();
@@ -113,4 +120,15 @@ test("sector navigation is hidden when the tenant plan does not license those mo
   await expect(mobileNav.getByRole("link", { name: "General Ledger", exact: true })).toBeVisible();
   await expect(mobileNav.getByRole("button", { name: "Specialized / Sector" })).toHaveCount(0);
   await expect(page.locator("aside").getByRole("searchbox", { name: "Find a module" })).toBeVisible();
+});
+
+test("NGO deployment profile exposes Grants & NGO only when its tenant plan licenses it", async ({ page }) => {
+  await installNavigationSession(page, ["grants"], "NON_PROFIT");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/dashboard");
+
+  const nav = page.getByRole("navigation", { name: "Primary navigation" });
+  await nav.getByRole("button", { name: "Specialized / Sector" }).click();
+  await expect(nav.getByRole("link", { name: "Grants & NGO", exact: true })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Public Sector", exact: true })).toHaveCount(0);
 });
