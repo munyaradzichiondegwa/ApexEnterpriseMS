@@ -442,18 +442,31 @@ namespace ApexERP.Application.Services
         // ---- supplier statement reconciliation ----
         public async Task<object> ReconcileStatementAsync(Guid companyId, Guid supplierId, IReadOnlyList<StatementLine> statement, DateTime asOf, CancellationToken ct = default)
         {
-            var open = await _db.ApInvoices.Where(i => i.CompanyId == companyId && i.SupplierId == supplierId && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).ToListAsync(ct);
-            var matched = new List<object>(); var onlyOnStatement = new List<object>(); var usedIds = new HashSet<Guid>();
+            // Statement amounts are in company functional currency, consistent with AP ageing.
+            // Reconstruct from dated source journals, payments and credit applications, not today's balance.
+            var documents = new List<(string Number, string? SupplierNumber, decimal Amount)>();
+            await _ap.GetAgeingAsync(companyId, asOf, ct, supplierId,
+                (number, supplierNumber, amount) => documents.Add((number, supplierNumber, amount)));
+            var matched = new List<object>(); var onlyOnStatement = new List<object>();
+            var used = new HashSet<int>();
             foreach (var line in statement)
             {
                 var key = ValuationRules.NormaliseInvoiceNo(line.Reference);
-                var inv = open.FirstOrDefault(i => !usedIds.Contains(i.Id) && (ValuationRules.NormaliseInvoiceNo(i.SupplierInvoiceNo) == key || ValuationRules.NormaliseInvoiceNo(i.InvoiceNo) == key));
-                if (inv == null) { onlyOnStatement.Add(new { line.Reference, line.Amount }); continue; }
-                usedIds.Add(inv.Id);
-                matched.Add(new { line.Reference, StatementAmount = line.Amount, LedgerAmount = inv.Outstanding, Difference = line.Amount - inv.Outstanding, inv.InvoiceNo });
+                var candidates = documents.Select((document, index) => (document, index))
+                    .Where(x => !used.Contains(x.index) && !string.IsNullOrEmpty(key) &&
+                        (ValuationRules.NormaliseInvoiceNo(x.document.Number) == key ||
+                         (!string.IsNullOrWhiteSpace(x.document.SupplierNumber) &&
+                          ValuationRules.NormaliseInvoiceNo(x.document.SupplierNumber) == key))).ToList();
+                if (candidates.Count > 1)
+                    throw new InvalidOperationException("Ambiguous supplier statement reference: " + line.Reference);
+                if (candidates.Count == 0) { onlyOnStatement.Add(new { line.Reference, line.Amount }); continue; }
+                var match = candidates[0]; used.Add(match.index);
+                matched.Add(new { line.Reference, StatementAmount = line.Amount, LedgerAmount = match.document.Amount,
+                    Difference = line.Amount - match.document.Amount, InvoiceNo = match.document.Number });
             }
-            var onlyInLedger = open.Where(i => !usedIds.Contains(i.Id)).Select(i => new { i.InvoiceNo, i.SupplierInvoiceNo, i.Outstanding }).ToList();
-            var statementTotal = statement.Sum(s => s.Amount); var ledgerTotal = open.Sum(i => i.Outstanding);
+            var onlyInLedger = documents.Where((_, index) => !used.Contains(index))
+                .Select(d => new { InvoiceNo = d.Number, SupplierInvoiceNo = d.SupplierNumber, Outstanding = d.Amount }).ToList();
+            var statementTotal = statement.Sum(s => s.Amount); var ledgerTotal = documents.Sum(d => d.Amount);
             return new { AsOf = asOf.Date, StatementTotal = statementTotal, LedgerTotal = ledgerTotal, Difference = statementTotal - ledgerTotal, Matched = matched, OnlyOnStatement = onlyOnStatement, OnlyInLedger = onlyInLedger };
         }
 
