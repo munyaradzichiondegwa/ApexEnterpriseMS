@@ -488,6 +488,9 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("The selected vendor must belong to this company.");
             var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == grantId && g.CompanyId == companyId && g.Status == GrantStatus.Active, ct)
                 ?? throw new InvalidOperationException("The grant must be active and belong to this company.");
+            currency = currency.Trim().ToUpperInvariant();
+            if (!string.Equals(currency, grant.Currency.Trim(), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Sub-award commitments must use the grant award currency; cross-currency commitments require a separately approved conversion and cannot be compared at face value.");
             var alreadyCommitted = await _db.SubAwards.Where(s => s.GrantId == grantId && s.CompanyId == companyId && s.Status == SubAwardStatus.Active)
                 .SumAsync(s => s.Amount, ct);
             if (alreadyCommitted + amount > grant.AwardAmount)
@@ -512,19 +515,39 @@ namespace ApexERP.Application.Services
 
         public async Task<SubAwardDisbursement> RecordDisbursementAsync(Guid companyId, Guid subAwardId, decimal amount, DateTime date, Guid? apPaymentId, CancellationToken ct = default)
         {
-            if (amount <= 0m || date == default) throw new InvalidOperationException("A positive disbursement amount and valid date are required.");
-            var subAward = await _db.SubAwards.FirstOrDefaultAsync(s => s.Id == subAwardId && s.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Sub-award not found.");
-            if (subAward.Status != SubAwardStatus.Active)
-                throw new InvalidOperationException("Only active sub-awards can receive disbursements.");
-            if (subAward.TotalDisbursed + amount > subAward.Amount)
-                throw new InvalidOperationException("Disbursement would exceed the sub-award's total amount.");
+            if (amount <= 0m || date == default)
+                throw new InvalidOperationException("A positive disbursement amount and valid date are required.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                var grantId = await _db.SubAwards.Where(s => s.Id == subAwardId && s.CompanyId == companyId)
+                    .Select(s => (Guid?)s.GrantId).FirstOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("Sub-award not found.");
+                await _db.AcquireTransactionLockAsync(
+                    $"grant-subaward-disbursement:{companyId:N}:{subAwardId:N}", token);
+                var subAward = await _db.SubAwards.FirstOrDefaultAsync(s =>
+                    s.Id == subAwardId && s.CompanyId == companyId && s.GrantId == grantId.Value, token)
+                    ?? throw new InvalidOperationException("Sub-award not found.");
+                if (subAward.Status != SubAwardStatus.Active)
+                    throw new InvalidOperationException("Only active sub-awards can receive disbursements.");
 
-            var disbursement = new SubAwardDisbursement { SubAwardId = subAwardId, Amount = amount, DisbursementDate = date, ApPaymentId = apPaymentId };
-            _db.SubAwardDisbursements.Add(disbursement);
-            subAward.TotalDisbursed += amount;
-            await _db.SaveChangesAsync(ct);
-            return disbursement;
+                var persistedDisbursements = await _db.SubAwardDisbursements
+                    .Where(x => x.SubAwardId == subAwardId)
+                    .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
+                if (Math.Abs(subAward.TotalDisbursed - persistedDisbursements) > 0.01m)
+                    throw new InvalidOperationException("The sub-award's stored disbursed total does not reconcile to its immutable disbursement records.");
+                if (persistedDisbursements + amount > subAward.Amount)
+                    throw new InvalidOperationException("Disbursement would exceed the sub-award's total amount.");
+
+                var disbursement = new SubAwardDisbursement
+                {
+                    SubAwardId = subAwardId, Amount = amount,
+                    DisbursementDate = date, ApPaymentId = apPaymentId
+                };
+                _db.SubAwardDisbursements.Add(disbursement);
+                subAward.TotalDisbursed = persistedDisbursements + amount;
+                await _db.SaveChangesAsync(token);
+                return disbursement;
+            }, ct);
         }
 
         /// <summary>Compiles a donor financial report: budget vs actual by GL category, indirect
