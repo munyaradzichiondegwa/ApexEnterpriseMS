@@ -397,14 +397,14 @@ public sealed class SupplyChainIntegrationTests
                     new SupplierReturnLineRequest(receipt.Lines.Single().Id, 3m)
                 }, Guid.NewGuid());
             Assert.Equal("Draft", supplierReturn.Status);
-            var sourceReceiptLine = await ctx.GoodsReceiptLines.SingleAsync(x =>
+            var returnSourceReceiptLine = await ctx.GoodsReceiptLines.SingleAsync(x =>
                 x.Id == receipt.Lines.Single().Id);
-            var sourceMovementId = sourceReceiptLine.InventoryMovementId;
-            sourceReceiptLine.InventoryMovementId = null;
+            var returnSourceMovementId = returnSourceReceiptLine.InventoryMovementId;
+            returnSourceReceiptLine.InventoryMovementId = null;
             await ctx.SaveChangesAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.PostSupplierReturnAsync(companyId, supplierReturn.Id, Guid.NewGuid()));
-            sourceReceiptLine.InventoryMovementId = sourceMovementId;
+            returnSourceReceiptLine.InventoryMovementId = returnSourceMovementId;
             await ctx.SaveChangesAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.PostSupplierReturnAsync(companyId, supplierReturn.Id, supplierReturn.PreparedBy));
