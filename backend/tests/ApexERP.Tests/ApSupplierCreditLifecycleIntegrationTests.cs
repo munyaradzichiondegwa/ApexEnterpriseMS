@@ -370,10 +370,10 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
                 ApControlAccountId = f.ApControlAccountId,
                 JournalEntryId = f.SourceJournalId, Status = ApSupplierCreditNoteStatus.Posted
             });
-            await ctx.SaveChangesAsync();
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                ap.ApplySupplierCreditAsync(f.CompanyId, forgedCreditId, f.TargetInvoiceId,
-                    1m, new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid()));
+            // The database also prevents a second active credit for the same return/invoice.
+            // Preserve that guard rather than bypassing it to construct an impossible fixture.
+            await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
+            ctx.Entry(ctx.ApSupplierCreditNotes.Local.Single(x => x.Id == forgedCreditId)).State = EntityState.Detached;
             Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x =>
                 x.Id == f.TargetInvoiceId)).Outstanding);
 
