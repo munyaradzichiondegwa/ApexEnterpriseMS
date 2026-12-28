@@ -55,7 +55,7 @@ ApexERP's operational modules post to a shared double-entry ledger, so finance, 
 |---|---|
 | **Businesses** | Accounting, receivables, payables, inventory, manufacturing, payroll, CRM, fixed assets and group reporting |
 | **NGOs** | Grants and donors, restricted funds, indirect cost recovery, grant-level serialised sub-award commitments and disbursements, closeout reconciliation, beneficiaries and donor reporting |
-| **Public sector** | Fund hierarchy, appropriations, append-only PO commitments and authorised adjustments, IPSAS cash-budget execution actuals from reconciled bank, AR/AP and authenticated external-cashbook sources, source allocations and independent certification, reversal evidence, budget comparison and procurement/asset verification. Cash actual allocation and certification are serialised against the same source to prevent a split receipt/payment being certified before all allocations are captured. |
+| **Public sector** | Fund hierarchy, appropriations, append-only PO commitments and authorised adjustments, IPSAS cash-budget execution actuals from reconciled bank, AR/AP and authenticated external-cashbook sources, source allocations and independent certification, reversal evidence, budget comparison and procurement/asset verification. Payment-milestone certification requires independently accepted quantities tied to the exact PO line and its original GRN inventory movement and posted journal; a detached or altered GRN source cannot support a certified cash claim. Cash actual allocation and certification are serialised against the same source to prevent a split receipt/payment being certified before all allocations are captured. |
 
 ## Features
 
