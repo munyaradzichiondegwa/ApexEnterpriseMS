@@ -721,12 +721,12 @@ namespace ApexERP.Application.Services
                         x.Key == "fixed-assets.revaluationLossAccountId")
                         .Select(x => x.Value).FirstOrDefaultAsync(token);
                     if (!Guid.TryParse(configured, out var accountId))
-                        throw new InvalidOperationException("Configure the fixed-assets revaluation loss/reversal expense account before posting a revaluation movement that affects profit or loss.");
+                        throw new InvalidOperationException("Configure fixed-assets.revaluationLossAccountId with an active, postable same-company Expense account before posting a revaluation movement that affects profit or loss.");
                     var pnlAccount = await _db.GlAccounts.FirstOrDefaultAsync(x => x.Id == accountId &&
                         x.CompanyId == companyId && x.IsActive && x.IsPostable &&
                         x.Type == GlAccountType.Expense, token);
                     if (pnlAccount == null)
-                        throw new InvalidOperationException("The fixed-assets revaluation loss/reversal mapping must reference an active, postable same-company Expense account.");
+                        throw new InvalidOperationException("fixed-assets.revaluationLossAccountId must reference an active, postable same-company Expense account.");
                     pnlAccountId = pnlAccount.Id;
                 }
 
