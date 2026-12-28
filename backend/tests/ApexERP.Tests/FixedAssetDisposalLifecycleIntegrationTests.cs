@@ -81,7 +81,7 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
         disposed.DisposalDate = date.AddDays(2);
         await ctx.SaveChangesAsync();
         // The database's append-only journal guard rejects direct edits to posted entries.
-        await Assert.ThrowsAsync<PostgresException>(() => ctx.JournalEntries
+        await Assert.ThrowsAsync<Npgsql.PostgresException>(() => ctx.JournalEntries
             .Where(x => x.Id == disposal.Id)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.EntryDate, date.AddDays(3))));
         var protectedJournal = await service.GetLifecycleReconciliationAsync(company);
