@@ -386,7 +386,7 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
             {
                 Id = journalId, CompanyId = f.CompanyA, EntryNo = "ECL-JE-001",
                 EntryDate = new DateTime(2026, 10, 1), PeriodId = periodId,
-                Source = JournalSource.Manual, Status = JournalStatus.Posted
+                Source = JournalSource.AR, Reference = "ECL-POSTED", Status = JournalStatus.Posted
             });
             seed.AccountingPeriods.Add(new AccountingPeriod
             {
@@ -399,13 +399,13 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
                 {
                     Id = receiptJournalId, CompanyId = f.CompanyA, EntryNo = "ECL-JE-002",
                     EntryDate = new DateTime(2026, 12, 15), PeriodId = receiptPeriodId,
-                    Source = JournalSource.AR, Status = JournalStatus.Posted
+                    Source = JournalSource.AR, Reference = "ECL-RCPT-001", Status = JournalStatus.Posted
                 },
                 new JournalEntry
                 {
                     Id = creditNoteJournalId, CompanyId = f.CompanyA, EntryNo = "ECL-JE-003",
                     EntryDate = new DateTime(2026, 12, 20), PeriodId = receiptPeriodId,
-                    Source = JournalSource.AR, Status = JournalStatus.Posted
+                    Source = JournalSource.AR, Reference = "ECL-CN-001", Status = JournalStatus.Posted
                 });
             seed.JournalLines.AddRange(
                 new JournalLine { JournalEntryId = journalId, GlAccountId = f.GlA,

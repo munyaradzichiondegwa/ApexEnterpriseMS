@@ -51,6 +51,7 @@ public sealed class PettyCashControlsIntegrationTests
     public async Task Petty_cash_replenishment_posts_in_company_functional_currency()
     {
         await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
         var companyId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
         var cashControlId = Guid.NewGuid();
@@ -59,9 +60,13 @@ public sealed class PettyCashControlsIntegrationTests
         var openingJournalId = Guid.NewGuid();
         await using (var seed = db.NewContext(companyId))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "ZWG petty cash tenant"
+            });
             seed.Companies.Add(new Company
             {
-                Id = companyId, Name = "ZWG petty cash company",
+                Id = companyId, TenantId = tenantId, Name = "ZWG petty cash company",
                 BaseCurrency = "ZWG", FunctionalCurrency = "ZWG"
             });
             seed.AccountingPeriods.Add(new AccountingPeriod
@@ -89,7 +94,7 @@ public sealed class PettyCashControlsIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var ctx = db.NewContext(companyId);
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
         var audit = new AuditService(ctx);
         var settings = new SettingsService(ctx);
         var governance = new GovernanceService(ctx, audit, settings);

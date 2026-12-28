@@ -640,14 +640,26 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         var group = await SeedGroupAsync(db, 100m);
         await using (var seed = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
         {
-            var journal = await seed.JournalEntries.SingleAsync(j => j.EntryNo == "JE-IC-SELL");
+            var journal = await seed.JournalEntries.Include(x => x.Lines)
+                .SingleAsync(j => j.EntryNo == "JE-IC-SELL");
+            var invoiceJournal = new JournalEntry
+            {
+                CompanyId = group.CompanyAId, EntryNo = "ALLOC-INVOICE-JE",
+                EntryDate = new DateTime(2026, 1, 10), PeriodId = journal.PeriodId,
+                Source = JournalSource.AR, Reference = "ALLOC-INVOICE", Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new() { GlAccountId = journal.Lines.First().GlAccountId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                    new() { GlAccountId = journal.Lines.Last().GlAccountId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m }
+                }
+            };
             var customer = new Customer { CompanyId = group.CompanyAId, Code = "ALLOC-CUST", Name = "Allocation customer", Currency = "USD" };
             var invoice = new ArInvoice
             {
                 CompanyId = group.CompanyAId, CustomerId = customer.Id, InvoiceNo = "ALLOC-INVOICE",
                 InvoiceDate = new DateTime(2026, 1, 10), DueDate = new DateTime(2026, 1, 31),
                 Currency = "USD", Status = InvoiceStatus.Posted, Subtotal = 100m, Total = 100m,
-                Outstanding = 100m, JournalEntryId = journal.Id
+                Outstanding = 100m, JournalEntryId = invoiceJournal.Id
             };
             var receipt = new ArReceipt
             {
@@ -655,6 +667,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
                 ReceiptDate = new DateTime(2026, 1, 20), Currency = "USD", Amount = 10m
             };
             seed.Customers.Add(customer);
+            seed.JournalEntries.Add(invoiceJournal);
             seed.ArInvoices.Add(invoice);
             seed.ArReceipts.Add(receipt);
             seed.ArReceiptAllocations.Add(new ArReceiptAllocation

@@ -13,6 +13,7 @@ public sealed class FxRevaluationCarryingValueIntegrationTests
     public async Task Subsequent_revaluation_uses_prior_posted_adjustments_and_nets_their_reversals()
     {
         await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
         var companyId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
         var monetaryAccountId = Guid.NewGuid();
@@ -21,11 +22,16 @@ public sealed class FxRevaluationCarryingValueIntegrationTests
         var priorRevaluationId = Guid.NewGuid();
         var asOfDate = new DateTime(2026, 12, 29);
 
-        await using (var seed = db.NewContext(companyId))
+        await using (var seed = db.NewContext(companyId, tenantId: tenantId))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "FX carrying value integration tenant"
+            });
             seed.Companies.Add(new Company
             {
                 Id = companyId,
+                TenantId = tenantId,
                 Name = "FX carrying value integration company",
                 BaseCurrency = "USD",
                 FunctionalCurrency = "USD"
@@ -107,7 +113,7 @@ public sealed class FxRevaluationCarryingValueIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using (var previewContext = db.NewContext(companyId))
+        await using (var previewContext = db.NewContext(companyId, tenantId: tenantId))
         {
             var service = new FxRevaluationService(previewContext,
                 new GlPostingService(previewContext, new AuditService(previewContext), new JournalControlOptions()));
@@ -120,7 +126,7 @@ public sealed class FxRevaluationCarryingValueIntegrationTests
             Assert.Equal(10m, line.Adjustment);
         }
 
-        await using (var reversalContext = db.NewContext(companyId))
+        await using (var reversalContext = db.NewContext(companyId, tenantId: tenantId))
         {
             var gl = new GlPostingService(reversalContext,
                 new AuditService(reversalContext), new JournalControlOptions());
@@ -128,7 +134,7 @@ public sealed class FxRevaluationCarryingValueIntegrationTests
                 new DateTime(2026, 12, 20), "Reverse prior FX revaluation for carrying-value regression");
         }
 
-        await using (var afterReversalContext = db.NewContext(companyId))
+        await using (var afterReversalContext = db.NewContext(companyId, tenantId: tenantId))
         {
             var service = new FxRevaluationService(afterReversalContext,
                 new GlPostingService(afterReversalContext,
