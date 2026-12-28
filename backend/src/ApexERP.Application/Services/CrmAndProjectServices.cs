@@ -402,11 +402,14 @@ namespace ApexERP.Application.Services
                             _db.InventoryMovements.Any(m => m.CompanyId == companyId &&
                                 m.Id == line.InventoryMovementId.Value &&
                                 m.InventoryItemId == line.InventoryItemId &&
-                                m.MovementType == MovementType.GRN &&
+                                m.MovementType == MovementType.GRN && m.Reference == receipt.GrnNo &&
+                                m.MovementDate.Date == receipt.ReceiptDate.Date &&
                                 m.Quantity == line.QuantityReceived && m.UnitCost == line.UnitCost &&
                                 m.JournalEntryId.HasValue &&
                                 _db.JournalEntries.Any(j => j.CompanyId == companyId &&
-                                    j.Id == m.JournalEntryId.Value && j.Status == JournalStatus.Posted)) &&
+                                    j.Id == m.JournalEntryId.Value && j.Source == JournalSource.Inventory &&
+                                    j.Reference == receipt.GrnNo && j.EntryDate.Date == receipt.ReceiptDate.Date &&
+                                    j.Status == JournalStatus.Posted)) &&
                             po.ProjectId == project.Id && po.VendorId == plan.VendorId &&
                             receipt.WarehouseId == plan.WarehouseId &&
                             receipt.ReceiptDate >= plan.StartDate &&
@@ -423,11 +426,14 @@ namespace ApexERP.Application.Services
                             _db.InventoryMovements.Any(m => m.CompanyId == companyId &&
                                 m.Id == receiptLine.InventoryMovementId.Value &&
                                 m.InventoryItemId == receiptLine.InventoryItemId &&
-                                m.MovementType == MovementType.GRN &&
+                                m.MovementType == MovementType.GRN && m.Reference == receipt.GrnNo &&
+                                m.MovementDate.Date == receipt.ReceiptDate.Date &&
                                 m.Quantity == receiptLine.QuantityReceived && m.UnitCost == receiptLine.UnitCost &&
                                 m.JournalEntryId.HasValue &&
                                 _db.JournalEntries.Any(j => j.CompanyId == companyId &&
-                                    j.Id == m.JournalEntryId.Value && j.Status == JournalStatus.Posted)) &&
+                                    j.Id == m.JournalEntryId.Value && j.Source == JournalSource.Inventory &&
+                                    j.Reference == receipt.GrnNo && j.EntryDate.Date == receipt.ReceiptDate.Date &&
+                                    j.Status == JournalStatus.Posted)) &&
                             po.CompanyId == companyId && receipt.CompanyId == companyId &&
                             supplierReturn.Status == "Posted" &&
                             po.ProjectId == project.Id &&
