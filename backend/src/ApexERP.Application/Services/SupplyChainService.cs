@@ -1187,7 +1187,7 @@ namespace ApexERP.Application.Services
                 where line.GoodsReceiptId == goodsReceiptId &&
                     receipt.CompanyId == companyId && receipt.Id == goodsReceiptId &&
                     movement.CompanyId == companyId && movement.InventoryItemId == line.InventoryItemId &&
-                    movement.MovementType == MovementType.GRN && movement.Reference == receipt.GrnNo &&
+                    movement.WarehouseId == receipt.WarehouseId && movement.MovementType == MovementType.GRN && movement.Reference == receipt.GrnNo &&
                     movement.MovementDate.Date == receipt.ReceiptDate.Date &&
                     movement.Quantity == line.QuantityReceived && movement.UnitCost == line.UnitCost &&
                     journal.CompanyId == companyId && journal.Source == JournalSource.Inventory &&
