@@ -102,10 +102,10 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         // Seed a malformed posted depreciation journal at creation time. Posted ledger
         // rows are immutable, so a valid test must not mutate the generated journal after posting.
         var malformedJournalId = Guid.NewGuid();
-        var registeredAsset = await ctx.FixedAssets.SingleAsync(x => x.Id == assetId);
+        var assetForMalformedJournal = await ctx.FixedAssets.SingleAsync(x => x.Id == assetId);
         var malformedAmount = 1m;
-        registeredAsset.AccumulatedDepreciation += malformedAmount;
-        registeredAsset.CurrentNbv -= malformedAmount;
+        assetForMalformedJournal.AccumulatedDepreciation += malformedAmount;
+        assetForMalformedJournal.CurrentNbv -= malformedAmount;
         ctx.JournalEntries.Add(new JournalEntry
         {
             Id = malformedJournalId, CompanyId = companyId, EntryNo = "FA-DEP-MALFORMED",
@@ -123,7 +123,7 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         ctx.DepreciationEntries.Add(new DepreciationEntry
         {
             CompanyId = companyId, FixedAssetId = assetId, PeriodDate = today,
-            Amount = malformedAmount, NbvAfter = registeredAsset.CurrentNbv,
+            Amount = malformedAmount, NbvAfter = assetForMalformedJournal.CurrentNbv,
             JournalEntryId = malformedJournalId
         });
         await ctx.SaveChangesAsync();
