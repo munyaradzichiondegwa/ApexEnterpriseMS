@@ -617,23 +617,97 @@ namespace ApexERP.Application.Services
                     x.Status == JournalStatus.Posted &&
                     (x.ReversalOfId == invoice.JournalEntryId || x.ReversalOfId == creditNote.JournalEntryId), token))
                     throw new InvalidOperationException("A reversed invoice or credit journal cannot support milestone credit linkage.");
-                var vatCreditAmount = invoice.VatAmount > 0m && invoice.Total > 0m
-                    ? Math.Round(creditNote.Amount * invoice.VatAmount / invoice.Total, 2, MidpointRounding.ToEven)
-                    : 0m;
-                var netCreditAmount = Math.Round(creditNote.Amount - vatCreditAmount, 6);
-                var alreadyCreditedOnBilling = await _db.ProjectMilestoneCredits.Where(x =>
-                    x.CompanyId == companyId && x.ProjectMilestoneBillingId == billing.Id)
-                    .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
-                if (creditNote.Amount <= 0m || netCreditAmount <= 0m ||
-                    netCreditAmount > billing.Amount - alreadyCreditedOnBilling + 0.000001m)
-                    throw new InvalidOperationException("The net revenue portion of the credit note cannot exceed the uncredited value of its specific milestone invoice.");
                 var creditJournalId = creditNote.JournalEntryId ??
                     throw new InvalidOperationException("The credit note does not have a linked posted AR journal.");
-                var journal = await _db.JournalEntries.FirstOrDefaultAsync(x =>
+                var journal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
                     x.Id == creditJournalId && x.CompanyId == companyId &&
                     x.Status == JournalStatus.Posted && x.Source == JournalSource.AR &&
                     x.Reference == creditNote.CreditNoteNo && x.ReversalOfId == null, token)
                     ?? throw new InvalidOperationException("The credit note does not have a valid posted AR journal.");
+                var journalLines = journal.Lines.ToList();
+                if (journalLines.Count == 0 || journalLines.Any(x =>
+                    x.Debit < 0m || x.Credit < 0m || (x.Debit > 0m && x.Credit > 0m) ||
+                    !string.Equals(x.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    Math.Abs(x.ExchangeRate - invoice.ExchangeRate) > 0.0000001m))
+                    throw new InvalidOperationException("The credit-note journal has missing, invalid or foreign-currency posting lines.");
+
+                if (!creditNote.ArControlAccountId.HasValue)
+                    throw new InvalidOperationException("The credit note must retain its exact AR control account.");
+                var expectedDebits = new Dictionary<Guid, decimal>();
+                decimal netCreditAmount;
+                decimal vatCreditAmount;
+                var sourceCreditLines = await _db.ArCreditNoteLines.Where(x =>
+                    x.CompanyId == companyId && x.ArCreditNoteId == creditNote.Id).ToListAsync(token);
+                if (creditNote.CustomerReturnId.HasValue)
+                {
+                    if (sourceCreditLines.Count == 0 ||
+                        sourceCreditLines.Any(x => x.Quantity <= 0m || x.NetAmount < 0m ||
+                            x.VatAmount < 0m || Math.Abs(x.TotalAmount - x.NetAmount - x.VatAmount) > 0.01m) ||
+                        Math.Abs(sourceCreditLines.Sum(x => x.TotalAmount) - creditNote.Amount) > 0.01m)
+                        throw new InvalidOperationException("The return-linked credit-note lines do not reconcile to the posted credit-note header.");
+                    var sourceInvoiceLineIds = sourceCreditLines.Select(x => x.ArInvoiceLineId).Distinct().ToArray();
+                    var sourceInvoiceLines = await _db.ArInvoiceLines.Where(x =>
+                        sourceInvoiceLineIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, token);
+                    if (sourceInvoiceLines.Count != sourceInvoiceLineIds.Length)
+                        throw new InvalidOperationException("A source invoice line for the return-linked credit note is missing.");
+                    foreach (var group in sourceCreditLines.GroupBy(x => sourceInvoiceLines[x.ArInvoiceLineId].GlAccountId))
+                        expectedDebits[group.Key] = group.Sum(x => x.NetAmount);
+                    netCreditAmount = sourceCreditLines.Sum(x => x.NetAmount);
+                    vatCreditAmount = sourceCreditLines.Sum(x => x.VatAmount);
+                    if (vatCreditAmount > 0m &&
+                        (!creditNote.VatOutputAccountId.HasValue ||
+                         creditNote.VatOutputAccountId != invoice.VatOutputAccountId))
+                        throw new InvalidOperationException("The return credit VAT account must match the original posted invoice.");
+                }
+                else
+                {
+                    if (!creditNote.RevenueReversalAccountId.HasValue ||
+                        creditNote.RevenueReversalAccountId == creditNote.ArControlAccountId ||
+                        creditNote.RevenueReversalAccountId == creditNote.VatOutputAccountId ||
+                        creditNote.ArControlAccountId == creditNote.VatOutputAccountId)
+                        throw new InvalidOperationException("The aggregate credit note must retain distinct revenue, VAT and AR control accounts.");
+                    netCreditAmount = journalLines.Where(x =>
+                        x.GlAccountId == creditNote.RevenueReversalAccountId.Value && x.Debit > 0m)
+                        .Sum(x => x.Debit);
+                    vatCreditAmount = creditNote.VatOutputAccountId.HasValue
+                        ? journalLines.Where(x => x.GlAccountId == creditNote.VatOutputAccountId.Value && x.Debit > 0m)
+                            .Sum(x => x.Debit)
+                        : 0m;
+                    expectedDebits[creditNote.RevenueReversalAccountId.Value] = netCreditAmount;
+                }
+
+                if (netCreditAmount <= 0m || vatCreditAmount < 0m ||
+                    Math.Abs(netCreditAmount + vatCreditAmount - creditNote.Amount) > 0.01m)
+                    throw new InvalidOperationException("The posted credit-note revenue and VAT legs do not reconcile to its gross header amount.");
+                if (vatCreditAmount > 0m)
+                {
+                    if (!creditNote.VatOutputAccountId.HasValue)
+                        throw new InvalidOperationException("The posted credit note requires its exact VAT output account.");
+                    expectedDebits[creditNote.VatOutputAccountId.Value] =
+                        expectedDebits.GetValueOrDefault(creditNote.VatOutputAccountId.Value) + vatCreditAmount;
+                }
+
+                var expectedCredits = new Dictionary<Guid, decimal>
+                {
+                    [creditNote.ArControlAccountId.Value] = creditNote.Amount
+                };
+                var actualDebits = journalLines.Where(x => x.Debit > 0m)
+                    .GroupBy(x => x.GlAccountId).ToDictionary(x => x.Key, x => x.Sum(y => y.Debit));
+                var actualCredits = journalLines.Where(x => x.Credit > 0m)
+                    .GroupBy(x => x.GlAccountId).ToDictionary(x => x.Key, x => x.Sum(y => y.Credit));
+                bool AmountsMatch(IReadOnlyDictionary<Guid, decimal> actual,
+                    IReadOnlyDictionary<Guid, decimal> expected) =>
+                    actual.Count == expected.Count && expected.All(x =>
+                        actual.TryGetValue(x.Key, out var amount) && Math.Abs(amount - x.Value) <= 0.01m);
+                if (!AmountsMatch(actualDebits, expectedDebits) ||
+                    !AmountsMatch(actualCredits, expectedCredits))
+                    throw new InvalidOperationException("The posted credit-note journal does not reconcile by exact revenue, VAT and AR control account to the credit-note header.");
+
+                var alreadyCreditedOnBilling = await _db.ProjectMilestoneCredits.Where(x =>
+                    x.CompanyId == companyId && x.ProjectMilestoneBillingId == billing.Id)
+                    .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
+                if (creditNote.Amount <= 0m || netCreditAmount > billing.Amount - alreadyCreditedOnBilling + 0.000001m)
+                    throw new InvalidOperationException("The net revenue portion of the credit note cannot exceed the uncredited value of its specific milestone invoice.");
                 var recordedCredits = await _db.ProjectMilestoneCredits.Where(x =>
                     x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId)
                     .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
