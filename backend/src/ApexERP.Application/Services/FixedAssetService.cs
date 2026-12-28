@@ -781,9 +781,6 @@ namespace ApexERP.Application.Services
                         x.CompanyId == companyId && x.Id == asset.CategoryId, ct);
                     var hasSource = acquisitionSources.TryGetValue(
                         asset.AcquisitionJournalLineId.Value, out var source);
-                    var componentAssetIds = assets
-                        .Where(x => x.Id == asset.Id || x.ParentAssetId == asset.Id)
-                        .Select(x => x.Id).ToHashSet();
                     var transferredComponentCost = allocations
                         .Where(x => x.ParentAssetId == asset.Id && x.Status == "Posted")
                         .Sum(x => x.AllocatedCost);
@@ -803,37 +800,31 @@ namespace ApexERP.Application.Services
                         // debit or separately in equity. Reconstruct the opening surplus so
                         // either evidenced journal presentation reconciles without confusing
                         // later revaluation movements with historical acquisition cost.
-                        var currentTreeRevaluationSurplus = assets
-                            .Where(x => componentAssetIds.Contains(x.Id))
-                            .Sum(x => x.CumulativeRevaluationSurplus);
-                        var treeCategoryIds = assets.Where(x => componentAssetIds.Contains(x.Id))
-                            .Select(x => x.CategoryId).Distinct().ToArray();
-                        var treeSurplusAccountIds = (await _db.AssetCategories
-                            .Where(x => x.CompanyId == companyId && treeCategoryIds.Contains(x.Id) &&
-                                x.RevaluationSurplusEquityAccountId.HasValue)
-                            .Select(x => x.RevaluationSurplusEquityAccountId!.Value)
-                            .Distinct().ToListAsync(ct)).ToHashSet();
+                        var surplusAccountIds = category?.RevaluationSurplusEquityAccountId is Guid surplusAccountId
+                            ? new HashSet<Guid> { surplusAccountId } : new HashSet<Guid>();
                         var postOpeningRevaluationMovement = revaluations
-                            .Where(x => componentAssetIds.Contains(x.FixedAssetId) &&
-                                x.JournalEntryId.HasValue && x.RevaluationDate.Date >= source!.EntryDate.Date)
+                            .Where(x => x.FixedAssetId == asset.Id && x.JournalEntryId.HasValue &&
+                                x.RevaluationDate.Date >= source!.EntryDate.Date)
                             .Select(x => journalById.GetValueOrDefault(x.JournalEntryId!.Value))
                             .Where(x => x != null)
-                            .Sum(x => x!.Lines.Where(line => treeSurplusAccountIds.Contains(line.GlAccountId))
+                            .Sum(x => x!.Lines.Where(line => surplusAccountIds.Contains(line.GlAccountId))
                                 .Sum(line => line.BaseCredit - line.BaseDebit));
                         var postOpeningImpairmentSurplusMovement = impairments
-                            .Where(x => componentAssetIds.Contains(x.FixedAssetId) &&
-                                x.Status == "Posted" && x.JournalEntryId.HasValue &&
-                                x.AssessmentDate.Date >= source!.EntryDate.Date)
+                            .Where(x => x.FixedAssetId == asset.Id && x.Status == "Posted" &&
+                                x.JournalEntryId.HasValue && x.AssessmentDate.Date >= source!.EntryDate.Date)
                             .Select(x => journalById.GetValueOrDefault(x.JournalEntryId!.Value))
                             .Where(x => x != null)
-                            .Sum(x => x!.Lines.Where(line => treeSurplusAccountIds.Contains(line.GlAccountId))
+                            .Sum(x => x!.Lines.Where(line => surplusAccountIds.Contains(line.GlAccountId))
                                 .Sum(line => line.BaseCredit - line.BaseDebit));
+                        var transferredComponentSurplus = allocations
+                            .Where(x => x.ParentAssetId == asset.Id && x.Status == "Posted")
+                            .Sum(x => x.AllocatedRevaluationSurplus);
                         var receivedComponentSurplus = allocations
                             .Where(x => x.ComponentAssetId == asset.Id && x.Status == "Posted")
                             .Sum(x => x.AllocatedRevaluationSurplus);
-                        expectedOpeningRevaluationSurplus = currentTreeRevaluationSurplus -
-                            receivedComponentSurplus - postOpeningRevaluationMovement -
-                            postOpeningImpairmentSurplusMovement;
+                        expectedOpeningRevaluationSurplus = asset.CumulativeRevaluationSurplus +
+                            transferredComponentSurplus - receivedComponentSurplus -
+                            postOpeningRevaluationMovement - postOpeningImpairmentSurplusMovement;
                     }
                     if (!hasSource || category == null || source!.GlAccountId != category.AssetAccountId ||
                         source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
