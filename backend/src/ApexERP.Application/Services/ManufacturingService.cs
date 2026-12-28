@@ -971,14 +971,54 @@ namespace ApexERP.Application.Services
                         .Select(x => x.JournalEntryId!.Value)
                         .Concat(reworkRecords.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
                         .Distinct().ToList();
-                    var dispositionJournals = await _db.JournalEntries.AsNoTracking().Where(x =>
-                        x.CompanyId == companyId && dispositionJournalIds.Contains(x.Id)).ToListAsync(token);
+                    var dispositionJournals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                        .Where(x => x.CompanyId == companyId && dispositionJournalIds.Contains(x.Id))
+                        .ToListAsync(token);
                     if (postedScrap.Any(x => !x.JournalEntryId.HasValue) ||
                         reworkRecords.Any(x => !x.JournalEntryId.HasValue) ||
                         dispositionJournals.Count != dispositionJournalIds.Count ||
                         dispositionJournals.Any(x => x.Status != JournalStatus.Posted ||
                             x.Source != JournalSource.Manufacturing || x.EntryDate.Date > date.Date))
                         throw new InvalidOperationException("Production completion requires posted disposition journals dated no later than completion.");
+
+                    var dispositionJournalById = dispositionJournals.ToDictionary(x => x.Id);
+                    var dispositionAccountIds = dispositionJournals.SelectMany(x => x.Lines)
+                        .Select(x => x.GlAccountId).Distinct().ToArray();
+                    var dispositionAccountTypes = await _db.GlAccounts.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && dispositionAccountIds.Contains(x.Id))
+                        .ToDictionaryAsync(x => x.Id, x => x.Type, token);
+
+                    bool HasDispositionLine(JournalLine line, GlAccountType accountType,
+                        decimal debit, decimal credit) =>
+                        dispositionAccountTypes.TryGetValue(line.GlAccountId, out var actualType) &&
+                        actualType == accountType && line.Debit == debit && line.Credit == credit &&
+                        line.BaseDebit == debit && line.BaseCredit == credit &&
+                        string.Equals(line.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase) &&
+                        Math.Abs(line.ExchangeRate - 1m) <= 0.0000001m &&
+                        line.CostCentreId == wo.CostCentreId && line.ProjectId == wo.ProjectId &&
+                        line.GrantId == completionGrantId;
+
+                    foreach (var scrap in postedScrap)
+                    {
+                        var journal = dispositionJournalById[scrap.JournalEntryId!.Value];
+                        var lines = journal.Lines.ToList();
+                        if (journal.Reference != "MFG-SCRAP-" + scrap.Id.ToString("N") ||
+                            lines.Count != 2 ||
+                            lines.Count(x => HasDispositionLine(x, GlAccountType.Expense, scrap.ScrapCost, 0m)) != 1 ||
+                            lines.Count(x => HasDispositionLine(x, GlAccountType.Asset, 0m, scrap.ScrapCost)) != 1)
+                            throw new InvalidOperationException("Each posted scrap record must reconcile to its exact source-linked manufacturing journal, expense and WIP accounts, amount, currency and project dimensions.");
+                    }
+
+                    foreach (var rework in reworkRecords)
+                    {
+                        var journal = dispositionJournalById[rework.JournalEntryId!.Value];
+                        var lines = journal.Lines.ToList();
+                        if (journal.Reference != "MFG-REWORK-" + rework.Id.ToString("N") ||
+                            lines.Count != 2 ||
+                            lines.Count(x => HasDispositionLine(x, GlAccountType.Asset, rework.ReworkCost, 0m)) != 1 ||
+                            lines.Count(x => HasDispositionLine(x, GlAccountType.Expense, 0m, rework.ReworkCost)) != 1)
+                            throw new InvalidOperationException("Each posted rework record must reconcile to its exact source-linked manufacturing journal, WIP and absorption accounts, amount, currency and project dimensions.");
+                    }
                     var inProcessInspections = await _db.ManufacturingInspections.Where(x =>
                         x.CompanyId == companyId && x.WorkOrderId == wo.Id && x.InspectionType == "InProcess")
                         .ToListAsync(token);
