@@ -398,6 +398,7 @@ namespace ApexERP.Application.Services
                         join receipt in _db.GoodsReceipts on line.GoodsReceiptId equals receipt.Id
                         join po in _db.PurchaseOrders on receipt.PurchaseOrderId equals po.Id
                         where receipt.CompanyId == companyId && po.CompanyId == companyId &&
+                            receipt.Status == "Posted" &&
                             po.ProjectId == project.Id && po.VendorId == plan.VendorId &&
                             receipt.WarehouseId == plan.WarehouseId &&
                             receipt.ReceiptDate >= plan.StartDate &&
