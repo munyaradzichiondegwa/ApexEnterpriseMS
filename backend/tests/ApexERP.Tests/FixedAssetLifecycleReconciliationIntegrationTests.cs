@@ -10,6 +10,86 @@ namespace ApexERP.Tests;
 public sealed class FixedAssetLifecycleReconciliationIntegrationTests
 {
     [PostgresFact]
+    public async Task Lifecycle_reconciliation_rejects_asset_cost_linked_to_unrelated_manual_journal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var accumulatedAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var bankAccountId = Guid.NewGuid();
+        var acquisitionLineId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var acquisitionDate = new DateTime(2026, 6, 1);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "Asset source identity tenant", IsActive = true
+            });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Asset source identity company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 6,
+                StartDate = new DateTime(2026, 6, 1), EndDate = new DateTime(2026, 6, 30),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "Asset cost", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = accumulatedAccountId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = bankAccountId, CompanyId = companyId, Code = "1000", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Asset source identity",
+                DefaultMethod = DepreciationMethod.StraightLine, DefaultUsefulLifeMonths = 60,
+                AssetAccountId = assetAccountId, DepreciationExpenseAccountId = expenseAccountId,
+                AccumulatedDepreciationAccountId = accumulatedAccountId
+            });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = assetId, CompanyId = companyId, AssetNo = "FA-UNRELATED-001",
+                Name = "Asset with unrelated journal", CategoryId = categoryId,
+                AcquisitionDate = acquisitionDate, AcquisitionCost = 100m,
+                DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 60,
+                ResidualValue = 0m, AccumulatedDepreciation = 0m, CurrentNbv = 100m,
+                CumulativeRevaluationSurplus = 0m, Status = AssetStatus.Active,
+                AcquisitionJournalLineId = acquisitionLineId
+            });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                CompanyId = companyId, EntryNo = "MANUAL-UNRELATED-ASSET",
+                EntryDate = acquisitionDate, PeriodId = periodId, Source = JournalSource.Manual,
+                Reference = "FA-UNRELATED-001", Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new() { Id = acquisitionLineId, GlAccountId = assetAccountId, Debit = 100m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 100m, BaseCredit = 0m, Narrative = "Unrelated manual debit" },
+                    new() { Id = Guid.NewGuid(), GlAccountId = bankAccountId, Debit = 0m, Credit = 100m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = 100m, Narrative = "Unrelated manual credit" }
+                }
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var audit = new AuditService(context);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var service = new FixedAssetService(context, gl);
+        var result = await service.GetLifecycleReconciliationAsync(companyId);
+
+        var row = Assert.Single(result.Rows);
+        Assert.False(row.JournalEvidenceComplete);
+        Assert.Contains(row.Exceptions, x => x.Contains("Acquisition source is missing, reversed or inconsistent"));
+    }
+
+    [PostgresFact]
     public async Task Lifecycle_reconciliation_compares_asset_control_accounts_to_functional_currency_ledger_balances()
     {
         await using var db = await TestDb.CreateAsync();
