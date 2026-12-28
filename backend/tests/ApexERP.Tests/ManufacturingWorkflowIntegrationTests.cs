@@ -504,6 +504,15 @@ public sealed class ManufacturingWorkflowIntegrationTests
                 null, "Final", 1m, 0.5m, 0.5m, 0m,
                 new DateTime(2026, 12, 15, 15, 3, 0), Guid.NewGuid(), "inspection://final/01");
             Assert.Equal("Rejected", finalInspection.Result);
+            var lateInspection = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordInspectionAsync(scenario.CompanyId, scenario.WorkOrderId,
+                    operationId, "InProcess", 1m, 1m, 0m, 0m,
+                    new DateTime(2026, 12, 15, 15, 4, 0), Guid.NewGuid(), "inspection://late"));
+            Assert.Contains("after final disposition", lateInspection.Message);
+            var lateRework = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PrepareReworkAsync(scenario.CompanyId, scenario.WorkOrderId,
+                    operationId, 0.1m, 1m, "Late rework", reworkPreparer));
+            Assert.Contains("after final disposition", lateRework.Message);
             var scrap = await service.PrepareScrapAsync(scenario.CompanyId, scenario.WorkOrderId,
                 0.5m, "FINAL-QUALITY-REJECT", scrapPreparer);
             await service.ApproveScrapAsync(scenario.CompanyId, scrap.Id, scrapApprover);
