@@ -128,6 +128,12 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
         Assert.Equal(new DateTime(2026, 11, 1), donorReport.PeriodStart);
         Assert.Equal(recoveryDate, donorReport.PeriodEnd);
 
+        var retry = await grants.CalculateAndPostIndirectCostRecoveryAsync(
+            companyId, grantId, recoveryDate, expenseId, incomeId);
+        Assert.Equal(recovery.Id, retry.Id);
+        Assert.Single(await context.JournalEntries.Where(x =>
+            x.CompanyId == companyId && x.Reference == recovery.Reference).ToListAsync());
+
         await gl.ReverseAsync(companyId, recovery.Id, new DateTime(2026, 12, 5),
             "Reverse the grant recovery in the following reporting period");
         var reversalPeriodReport = await grants.GenerateDonorReportAsync(
@@ -135,12 +141,6 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
         Assert.Equal(200m, reversalPeriodReport.TotalBudget);
         Assert.Equal(-10m, reversalPeriodReport.TotalActual);
         Assert.Equal(-10m, reversalPeriodReport.IndirectCostRecovered);
-
-        var retry = await grants.CalculateAndPostIndirectCostRecoveryAsync(
-            companyId, grantId, recoveryDate, expenseId, incomeId);
-        Assert.Equal(recovery.Id, retry.Id);
-        Assert.Single(await context.JournalEntries.Where(x =>
-            x.CompanyId == companyId && x.Reference == recovery.Reference).ToListAsync());
 
         // A matching reference is not sufficient for idempotency: reject an otherwise
         // balanced prior journal whose source lines use a non-functional currency.
