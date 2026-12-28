@@ -87,7 +87,7 @@ test("sidebar groups modules, pins Dashboard, and supports Ctrl+K quick-jump", a
   await expect(nav.getByRole("link", { name: "Organisation & Licensing", exact: true })).toBeVisible();
 
   await page.keyboard.press("Control+k");
-  const quickJump = nav.getByRole("searchbox", { name: "Find a module" });
+  const quickJump = page.getByRole("searchbox", { name: "Find a module" });
   await expect(quickJump).toBeFocused();
   await quickJump.fill("audit");
   await expect(nav.getByRole("link", { name: "Audit Workspace", exact: true })).toBeVisible();
@@ -112,5 +112,5 @@ test("sector navigation is hidden when the tenant plan does not license those mo
   await expect(mobileNav.getByRole("link", { name: "Dashboard", exact: true })).toBeVisible();
   await expect(mobileNav.getByRole("link", { name: "General Ledger", exact: true })).toBeVisible();
   await expect(mobileNav.getByRole("button", { name: "Specialized / Sector" })).toHaveCount(0);
-  await expect(mobileNav.getByRole("searchbox", { name: "Find a module" })).toBeVisible();
+  await expect(page.locator("aside").getByRole("searchbox", { name: "Find a module" })).toBeVisible();
 });
