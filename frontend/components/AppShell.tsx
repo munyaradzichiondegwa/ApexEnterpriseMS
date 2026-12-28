@@ -159,6 +159,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [switchingCompany, setSwitchingCompany] = useState(false);
   const [companyError, setCompanyError] = useState<string | null>(null);
   const [licensedModules, setLicensedModules] = useState<string[] | null>(null);
+  const [activeSector, setActiveSector] = useState<string | null>(null);
   const [navQuery, setNavQuery] = useState("");
   const router = useRouter();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -173,17 +174,30 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     api.get("/auth/companies")
       .then((response) => { if (active) setCompanies(response.data); })
       .catch(() => { if (active) setCompanyError("Company list is currently unavailable."); });
-    api.get("/organisation/subscription")
-      .then((response) => {
-        if (!active) return;
+    Promise.allSettled([
+      api.get("/organisation/subscription"),
+      api.get("/organisation/onboarding"),
+      api.get("/organisation/deployment-profiles"),
+    ]).then(([subscriptionResult, onboardingResult, profilesResult]) => {
+      if (!active) return;
+      if (subscriptionResult.status === "fulfilled") {
         try {
-          const codes = JSON.parse(response.data?.plan?.moduleCodesJson ?? "[]");
+          const codes = JSON.parse(subscriptionResult.value.data?.plan?.moduleCodesJson ?? "[]");
           setLicensedModules(Array.isArray(codes) ? codes.map((code: unknown) => String(code).toLowerCase()) : []);
         } catch {
           setLicensedModules([]);
         }
-      })
-      .catch(() => { if (active) setLicensedModules([]); });
+      } else {
+        setLicensedModules([]);
+      }
+      if (onboardingResult.status === "fulfilled" && profilesResult.status === "fulfilled") {
+        const profileId = onboardingResult.value.data?.deploymentProfileId;
+        const profile = profilesResult.value.data?.find((item: { id: string; sector?: string }) => item.id === profileId);
+        setActiveSector(profile?.sector ? String(profile.sector).toUpperCase() : null);
+      } else {
+        setActiveSector(null);
+      }
+    });
     return () => { active = false; };
   }, [user?.userId]);
 
@@ -237,11 +251,18 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   const licensed = licensedModules ?? [];
   const hasAllModules = licensed.includes("*");
+  const publicSectorProfile = activeSector === "PUBLIC_SECTOR" || activeSector === "STATE_OWNED";
+  const nonProfitProfile = activeSector === "NON_PROFIT";
   const visibleNav = [
     DASHBOARD,
     ...NAV_GROUPS.flatMap((group) => group.items),
-  ].filter((item) => canView(item.href, user.permissions) &&
-    (!item.entitlement || hasAllModules || licensed.includes(item.entitlement)));
+  ].filter((item) => {
+    if (!canView(item.href, user.permissions)) return false;
+    if (!item.entitlement) return true;
+    const licensedForModule = hasAllModules || licensed.includes(item.entitlement);
+    const activeForProfile = item.entitlement === "public-sector" ? publicSectorProfile : nonProfitProfile;
+    return licensedForModule && activeForProfile;
+  });
 
   const allowed = canView(pathname, user.permissions);
 
