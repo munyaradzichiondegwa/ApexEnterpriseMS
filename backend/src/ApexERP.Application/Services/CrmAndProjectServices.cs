@@ -1369,10 +1369,20 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.ProjectId == projectId && x.EmployeeId == plan.EmployeeId &&
                     x.IsApproved && x.Date >= plan.StartDate && (!plan.EndDate.HasValue || x.Date <= plan.EndDate.Value))
                     .Select(x => x.Id).ToListAsync(ct);
+                var planTimesheets = await _db.Timesheets.Where(x =>
+                    x.CompanyId == companyId && x.ProjectId == projectId && x.EmployeeId == plan.EmployeeId &&
+                    x.IsApproved && x.Date >= plan.StartDate &&
+                    (!plan.EndDate.HasValue || x.Date <= plan.EndDate.Value))
+                    .Select(x => new { x.Id, x.Hours }).ToListAsync(ct);
                 var timesheetCost = postedSources.Where(x => x.SourceType == "Timesheet" &&
                     planTimesheetIds.Contains(x.SourceId)).Sum(x => x.Amount);
+                var approvedHours = planTimesheets.Sum(x => x.Hours);
+                var evidencedCost = Math.Round(approvedHours * plan.PlannedUnitCost, 2,
+                    MidpointRounding.AwayFromZero);
                 if (planTimesheetIds.Count == 0 || planTimesheetIds.Any(x => !postedTimesheetIds.Contains(x)) ||
-                    Math.Abs(timesheetCost - plan.ActualCost) > 0.01m)
+                    Math.Abs(timesheetCost - plan.ActualCost) > 0.01m ||
+                    Math.Abs(approvedHours - plan.ActualQuantity) > 0.000001m ||
+                    Math.Abs(evidencedCost - plan.ActualCost) > 0.01m)
                     unjournaledResourcePlans.Add(plan.Id);
             }
             var unjournaledMovements = await _db.InventoryMovements.Where(x => x.CompanyId == companyId &&
