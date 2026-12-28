@@ -410,7 +410,8 @@ namespace ApexERP.Application.Services
                         join receipt in _db.GoodsReceipts on supplierReturn.GoodsReceiptId equals receipt.Id
                         where line.CompanyId == companyId && supplierReturn.CompanyId == companyId &&
                             po.CompanyId == companyId && receipt.CompanyId == companyId &&
-                            supplierReturn.Status == "Posted" && po.ProjectId == project.Id &&
+                            receipt.Status == "Posted" && supplierReturn.Status == "Posted" &&
+                            po.ProjectId == project.Id &&
                             po.VendorId == plan.VendorId && receipt.WarehouseId == plan.WarehouseId &&
                             supplierReturn.ReturnDate >= plan.StartDate &&
                             (!plan.EndDate.HasValue || supplierReturn.ReturnDate <= plan.EndDate.Value)
