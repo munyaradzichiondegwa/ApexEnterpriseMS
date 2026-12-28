@@ -1177,13 +1177,18 @@ namespace ApexERP.Application.Services
                 x.CompanyId == companyId && x.GoodsReceiptId == goodsReceiptId, ct);
             if (sourceLineCount == 0) return false;
             var evidencedLineCount = await (from line in _db.GoodsReceiptLines
+                join receipt in _db.GoodsReceipts on line.GoodsReceiptId equals receipt.Id
                 join movement in _db.InventoryMovements on line.InventoryMovementId equals movement.Id
                 join journal in _db.JournalEntries on movement.JournalEntryId equals journal.Id
                 where line.CompanyId == companyId && line.GoodsReceiptId == goodsReceiptId &&
+                    receipt.CompanyId == companyId && receipt.Id == goodsReceiptId &&
                     movement.CompanyId == companyId && movement.InventoryItemId == line.InventoryItemId &&
-                    movement.MovementType == MovementType.GRN &&
+                    movement.MovementType == MovementType.GRN && movement.Reference == receipt.GrnNo &&
+                    movement.MovementDate.Date == receipt.ReceiptDate.Date &&
                     movement.Quantity == line.QuantityReceived && movement.UnitCost == line.UnitCost &&
-                    journal.CompanyId == companyId && journal.Status == JournalStatus.Posted
+                    journal.CompanyId == companyId && journal.Source == JournalSource.Inventory &&
+                    journal.Reference == receipt.GrnNo && journal.EntryDate.Date == receipt.ReceiptDate.Date &&
+                    journal.Status == JournalStatus.Posted
                 select line.Id).Distinct().CountAsync(ct);
             return evidencedLineCount == sourceLineCount;
         }
