@@ -2,6 +2,7 @@ using ApexERP.Application.Services;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Controls;
 using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
