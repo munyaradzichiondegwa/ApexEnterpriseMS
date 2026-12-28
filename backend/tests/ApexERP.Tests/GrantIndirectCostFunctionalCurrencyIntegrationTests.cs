@@ -412,6 +412,45 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Concurrent_grant_creation_cannot_duplicate_a_company_grant_number()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedSubAwardScenarioAsync(db, 100m);
+        Guid donorId;
+        await using (var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+            donorId = await context.Grants.Where(x => x.Id == scenario.GrantId)
+                .Select(x => x.DonorCustomerId).SingleAsync();
+
+        async Task<(bool Success, string? Error)> TryCreateAsync()
+        {
+            await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+            var service = new GrantService(context, null!, new TaxComplianceService(context));
+            try
+            {
+                await service.CreateGrantAsync(scenario.CompanyId, "GRANT-CONCURRENT-001",
+                    "Concurrent grant creation", donorId, 50m, "USD",
+                    new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), 0m,
+                    "{}", true);
+                return (true, null);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return (false, ex.Message);
+            }
+        }
+
+        var results = await Task.WhenAll(TryCreateAsync(), TryCreateAsync());
+        Assert.Single(results.Where(x => x.Success));
+        Assert.Single(results.Where(x => !x.Success));
+        Assert.Contains("grant number already exists", results.Single(x => !x.Success).Error!,
+            StringComparison.OrdinalIgnoreCase);
+
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        Assert.Equal(1, await verify.Grants.CountAsync(x =>
+            x.CompanyId == scenario.CompanyId && x.GrantNo == "GRANT-CONCURRENT-001"));
+    }
+
+    [PostgresFact]
     public async Task Concurrent_sub_award_creation_cannot_commit_more_than_the_grant_award()
     {
         await using var db = await TestDb.CreateAsync();
