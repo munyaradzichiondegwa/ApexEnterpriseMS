@@ -802,24 +802,28 @@ namespace ApexERP.Application.Services
                         var currentTreeRevaluationSurplus = assets
                             .Where(x => componentAssetIds.Contains(x.Id))
                             .Sum(x => x.CumulativeRevaluationSurplus);
-                        var surplusAccountId = category?.RevaluationSurplusEquityAccountId;
-                        var postOpeningRevaluationMovement = surplusAccountId.HasValue
-                            ? revaluations.Where(x => componentAssetIds.Contains(x.FixedAssetId) &&
+                        var treeCategoryIds = assets.Where(x => componentAssetIds.Contains(x.Id))
+                            .Select(x => x.CategoryId).Distinct().ToArray();
+                        var treeSurplusAccountIds = (await _db.AssetCategories
+                            .Where(x => x.CompanyId == companyId && treeCategoryIds.Contains(x.Id) &&
+                                x.RevaluationSurplusEquityAccountId.HasValue)
+                            .Select(x => x.RevaluationSurplusEquityAccountId!.Value)
+                            .Distinct().ToListAsync(ct)).ToHashSet();
+                        var postOpeningRevaluationMovement = revaluations
+                            .Where(x => componentAssetIds.Contains(x.FixedAssetId) &&
                                 x.JournalEntryId.HasValue && x.RevaluationDate.Date >= source!.EntryDate.Date)
-                                .Select(x => journalById.GetValueOrDefault(x.JournalEntryId!.Value))
-                                .Where(x => x != null)
-                                .Sum(x => x!.Lines.Where(line => line.GlAccountId == surplusAccountId.Value)
-                                    .Sum(line => line.BaseCredit - line.BaseDebit))
-                            : 0m;
-                        var postOpeningImpairmentSurplusMovement = surplusAccountId.HasValue
-                            ? impairments.Where(x => componentAssetIds.Contains(x.FixedAssetId) &&
+                            .Select(x => journalById.GetValueOrDefault(x.JournalEntryId!.Value))
+                            .Where(x => x != null)
+                            .Sum(x => x!.Lines.Where(line => treeSurplusAccountIds.Contains(line.GlAccountId))
+                                .Sum(line => line.BaseCredit - line.BaseDebit));
+                        var postOpeningImpairmentSurplusMovement = impairments
+                            .Where(x => componentAssetIds.Contains(x.FixedAssetId) &&
                                 x.Status == "Posted" && x.JournalEntryId.HasValue &&
                                 x.AssessmentDate.Date >= source!.EntryDate.Date)
-                                .Select(x => journalById.GetValueOrDefault(x.JournalEntryId!.Value))
-                                .Where(x => x != null)
-                                .Sum(x => x!.Lines.Where(line => line.GlAccountId == surplusAccountId.Value)
-                                    .Sum(line => line.BaseCredit - line.BaseDebit))
-                            : 0m;
+                            .Select(x => journalById.GetValueOrDefault(x.JournalEntryId!.Value))
+                            .Where(x => x != null)
+                            .Sum(x => x!.Lines.Where(line => treeSurplusAccountIds.Contains(line.GlAccountId))
+                                .Sum(line => line.BaseCredit - line.BaseDebit));
                         expectedOpeningRevaluationSurplus = currentTreeRevaluationSurplus -
                             postOpeningRevaluationMovement - postOpeningImpairmentSurplusMovement;
                     }
