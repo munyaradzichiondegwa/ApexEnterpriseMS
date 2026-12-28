@@ -4879,9 +4879,8 @@ namespace ApexERP.Application.Services
                     actual.ExchangeRateApprovedBy, actual.ExchangeRateApprovedAt, actual.CashFlowSection });
             await _db.SaveChangesAsync(token);
             return actual;
-        
             }, ct);
-        
+        }
 
         private async Task<(ExternalCashbookImportedTransaction Original, ExternalCashbookImportBatch OriginalBatch,
             ExternalCashbookImportedTransaction Reversal, ExternalCashbookImportBatch ReversalBatch)>
