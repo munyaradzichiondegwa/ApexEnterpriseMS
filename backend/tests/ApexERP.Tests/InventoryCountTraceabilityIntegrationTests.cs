@@ -425,4 +425,68 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         Assert.NotNull(writeOff.JournalEntryId);
         Assert.Equal(1, await verify.JournalEntries.CountAsync(x => x.CompanyId == companyId));
     }
+
+    [PostgresFact]
+    public async Task Caller_cannot_force_an_unexpired_quarantined_lot_through_expiry_writeoff_reference()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var warehouseId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var sourceMovementId = Guid.NewGuid();
+        var lotBalanceId = Guid.NewGuid();
+        var writeOffDate = new DateTime(2026, 12, 28);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Expiry write-off boundary company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Warehouses.Add(new Warehouse
+            {
+                Id = warehouseId, CompanyId = companyId, Code = "EXP-BOUNDARY",
+                Name = "Expiry boundary warehouse", IsActive = true
+            });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "EXP-BOUNDARY",
+                Name = "Unexpired quarantined stock", QuantityOnHand = 1m,
+                AverageCost = 5m, ValuationMethod = ValuationMethod.AVCO,
+                IsActive = true, RequiresLotTracking = true, RequiresExpiryTracking = true
+            });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                Id = sourceMovementId, CompanyId = companyId, InventoryItemId = itemId,
+                WarehouseId = warehouseId, MovementDate = new DateTime(2026, 12, 1),
+                MovementType = MovementType.GRN, Quantity = 1m, UnitCost = 5m,
+                Reference = "UNEXPIRED-QUARANTINE-GRN"
+            });
+            seed.InventoryLotBalances.Add(new InventoryLotBalance
+            {
+                Id = lotBalanceId, CompanyId = companyId, InventoryItemId = itemId,
+                WarehouseId = warehouseId, LotNumber = "UNEXPIRED-LOT",
+                ExpiryDate = new DateTime(2026, 12, 31), QuantityOnHand = 1m,
+                UnitCost = 5m, SourceMovementId = sourceMovementId,
+                IsQuarantined = true, QuarantineReason = "Quality review pending",
+                QuarantinedAt = DateTime.SpecifyKind(new DateTime(2026, 12, 27), DateTimeKind.Utc),
+                QuarantinedBy = Guid.NewGuid()
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var service = new InventoryService(context,
+            new GlPostingService(context, new AuditService(context), new JournalControlOptions()));
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.IssueAsync(companyId, itemId, warehouseId, 1m, writeOffDate,
+                MovementType.Adjustment, "EXPIRY-WRITEOFF:FORGED",
+                traceBalanceId: lotBalanceId, sourceMovementId: sourceMovementId));
+        Assert.Contains("expired on or before the write-off date", exception.Message);
+        Assert.Single(await context.InventoryMovements.Where(x =>
+            x.CompanyId == companyId && x.Id == sourceMovementId).ToListAsync());
+        Assert.Equal(1m, (await context.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+        Assert.Equal(1m, (await context.InventoryLotBalances.SingleAsync(x => x.Id == lotBalanceId)).QuantityOnHand);
+    }
 }
