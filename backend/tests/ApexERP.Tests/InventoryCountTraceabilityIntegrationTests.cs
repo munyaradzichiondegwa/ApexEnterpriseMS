@@ -488,7 +488,7 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.IssueAsync(companyId, itemId, warehouseId, 1m, writeOffDate,
                 MovementType.Adjustment, "EXPIRY-WRITEOFF:FORGED",
-                traceBalanceId: lotBalanceId, sourceMovementId: sourceMovementId));
+                lotNumber: "UNEXPIRED-LOT", traceBalanceId: lotBalanceId, sourceMovementId: sourceMovementId));
         Assert.Contains("expired on or before the write-off date", exception.Message);
         Assert.Single(await context.InventoryMovements.Where(x =>
             x.CompanyId == companyId && x.Id == sourceMovementId).ToListAsync());
