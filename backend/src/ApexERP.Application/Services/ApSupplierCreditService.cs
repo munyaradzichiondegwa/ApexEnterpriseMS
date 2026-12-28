@@ -122,18 +122,21 @@ namespace ApexERP.Application.Services
                     var varianceJournalLines = sourceJournal.Lines.Where(x =>
                         x.Narrative != null && x.Narrative.StartsWith(
                             "Purchase price variance for purchase-order line ", StringComparison.Ordinal)).ToList();
-                    if (varianceJournalLines.Any(x =>
-                        !Guid.TryParseExact(x.Narrative!["Purchase price variance for purchase-order line ".Length..],
-                            "N", out var poLineId) || !expectedVarianceByPoLine.TryGetValue(poLineId, out var expectedVariance) ||
-                        Math.Abs(x.Debit - Math.Max(0m, expectedVariance)) > 0.01m ||
-                        Math.Abs(x.Credit - Math.Max(0m, -expectedVariance)) > 0.01m) ||
-                        expectedVarianceByPoLine.Any(pair =>
-                            Math.Abs(pair.Value) > 0.0001m &&
-                            varianceJournalLines.Count(x => x.Narrative ==
-                                "Purchase price variance for purchase-order line " + pair.Key.ToString("N")) != 1) ||
-                        varianceJournalLines.Any(x => !expectedVarianceByPoLine.Keys.Any(id =>
-                            x.Narrative == "Purchase price variance for purchase-order line " + id.ToString("N"))))
-                        throw new InvalidOperationException("The source AP journal purchase-price variance does not reconcile to its exact PO invoice lines.");
+                    var varianceByPoLine = new Dictionary<Guid, (decimal Debit, decimal Credit)>();
+                    foreach (var group in varianceJournalLines.GroupBy(x =>
+                        x.Narrative!["Purchase price variance for purchase-order line ".Length..]))
+                    {
+                        if (!Guid.TryParseExact(group.Key, "N", out var poLineId) ||
+                            !expectedVarianceByPoLine.TryGetValue(poLineId, out var expectedVariance))
+                            throw new InvalidOperationException("The source AP journal contains a purchase-price variance for an unrelated PO line.");
+                        varianceByPoLine[poLineId] = (group.Sum(x => x.Debit), group.Sum(x => x.Credit));
+                        if (Math.Abs(varianceByPoLine[poLineId].Debit - Math.Max(0m, expectedVariance)) > 0.01m ||
+                            Math.Abs(varianceByPoLine[poLineId].Credit - Math.Max(0m, -expectedVariance)) > 0.01m)
+                            throw new InvalidOperationException("The source AP journal purchase-price variance does not reconcile to its exact PO invoice lines.");
+                    }
+                    if (expectedVarianceByPoLine.Any(pair =>
+                        Math.Abs(pair.Value) > 0.0001m && !varianceByPoLine.ContainsKey(pair.Key)))
+                        throw new InvalidOperationException("The source AP journal is missing a purchase-price variance for an exact PO invoice line.");
                     var sourceNegativePriceVarianceCredit = expectedVarianceByPoLine.Values
                         .Where(x => x < 0m).Sum(x => -x);
                     var expectedJournalGross = invoice.Total + sourceNegativePriceVarianceCredit;
