@@ -376,6 +376,26 @@ public sealed class ManufacturingExecutionIntegrationTests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.PostScrapAsync(companyId, scrap.Id, Guid.NewGuid(), date.AddDays(1)));
 
+            var scrapJournal = await ctx.JournalEntries.SingleAsync(x => x.Id == scrap.JournalEntryId);
+            var exactScrapReference = scrapJournal.Reference;
+            scrapJournal.Reference = "MFG-SCRAP-FORGED";
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CompleteAsync(companyId, workOrderId, 0.8m, 10m, 5m, date.AddDays(1),
+                    completedBy: Guid.NewGuid()));
+            scrapJournal.Reference = exactScrapReference;
+            await ctx.SaveChangesAsync();
+
+            var reworkJournal = await ctx.JournalEntries.SingleAsync(x => x.Id == rework.JournalEntryId);
+            var exactReworkReference = reworkJournal.Reference;
+            reworkJournal.Reference = "MFG-REWORK-FORGED";
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CompleteAsync(companyId, workOrderId, 0.8m, 10m, 5m, date.AddDays(1),
+                    completedBy: Guid.NewGuid()));
+            reworkJournal.Reference = exactReworkReference;
+            await ctx.SaveChangesAsync();
+
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CompleteAsync(companyId, workOrderId, 0.8m, 11m, 5m, date.AddDays(1),
                     completedBy: Guid.NewGuid()));
