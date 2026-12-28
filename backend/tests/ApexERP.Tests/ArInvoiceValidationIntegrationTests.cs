@@ -123,12 +123,14 @@ public sealed class ArInvoiceValidationIntegrationTests
         var bankGlId = Guid.NewGuid();
         var arControlId = Guid.NewGuid();
         var invoiceId = Guid.NewGuid();
+        var invoiceJournalId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
         var bankAccountId = Guid.NewGuid();
         await using (var seed = db.NewContext(f.CompanyId))
         {
             seed.AccountingPeriods.Add(new AccountingPeriod
             {
-                CompanyId = f.CompanyId, Year = 2026, PeriodNo = 12,
+                Id = periodId, CompanyId = f.CompanyId, Year = 2026, PeriodNo = 12,
                 StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
             });
             seed.GlAccounts.AddRange(
@@ -140,12 +142,22 @@ public sealed class ArInvoiceValidationIntegrationTests
                 AccountNo = "AR-RECEIPT-001", BankName = "Test Bank", Currency = "USD",
                 GlAccountId = bankGlId
             });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = invoiceJournalId, CompanyId = f.CompanyId, PeriodId = periodId,
+                EntryNo = "AR-RECEIPT-SOURCE-001", EntryDate = new DateTime(2026, 12, 1),
+                Source = JournalSource.AR, Status = JournalStatus.Posted, Reference = "AR-RECEIPT-001"
+            });
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = invoiceJournalId, GlAccountId = arControlId, Debit = 25m, BaseDebit = 25m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = invoiceJournalId, GlAccountId = f.IncomeAccountId, Credit = 25m, BaseCredit = 25m, Currency = "USD", ExchangeRate = 1m });
             seed.ArInvoices.Add(new ArInvoice
             {
                 Id = invoiceId, CompanyId = f.CompanyId, CustomerId = f.CustomerId,
                 InvoiceNo = "AR-RECEIPT-001", InvoiceDate = new DateTime(2026, 12, 1),
                 DueDate = new DateTime(2026, 12, 31), Currency = "USD", ExchangeRate = 1m,
                 Subtotal = 25m, Total = 25m, Outstanding = 25m, Status = InvoiceStatus.Posted,
+                JournalEntryId = invoiceJournalId,
                 Lines = new List<ArInvoiceLine>
                 {
                     new()
