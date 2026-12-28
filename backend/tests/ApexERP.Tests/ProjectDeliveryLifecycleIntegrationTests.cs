@@ -95,6 +95,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         await using var db = await TestDb.CreateAsync();
         var tenantId = Guid.NewGuid();
         var companyId = Guid.NewGuid();
+        var grantId = Guid.NewGuid();
+        var donorId = Guid.NewGuid();
         var managerId = Guid.NewGuid();
         var employeeId = Guid.NewGuid();
         var roleId = Guid.NewGuid();
@@ -149,12 +151,26 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 FirstName = "Project", LastName = "Engineer", StartDate = new DateTime(2026, 1, 1),
                 BasicSalary = 1000m
             });
+            seed.Customers.Add(new Customer
+            {
+                Id = donorId, CompanyId = companyId, Code = "DONOR-PROJ",
+                Name = "Project donor", Currency = "USD", IsActive = true
+            });
+            seed.Grants.Add(new Grant
+            {
+                Id = grantId, CompanyId = companyId, GrantNo = "GRANT-PROJ-001",
+                Title = "Grant-funded project", DonorCustomerId = donorId,
+                AwardAmount = 1000m, Currency = "USD",
+                StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31),
+                IndirectCostRatePct = 0m, RestrictionsJson = "{}", EnforceRestriction = true,
+                Status = GrantStatus.Active
+            });
             seed.Projects.Add(new Project
             {
                 Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-DELIVERY",
                 Name = "Project delivery lifecycle", ManagerId = managerId,
                 StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31),
-                Budget = 1000m, Status = ProjectStatus.Active
+                Budget = 1000m, Status = ProjectStatus.Active, GrantId = grantId
             });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = debitAccountId, CompanyId = companyId, Code = "6200", Name = "Project labour cost", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
@@ -205,7 +221,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             seed.PurchaseOrders.Add(new PurchaseOrder
             {
                 Id = purchaseOrderId, CompanyId = companyId, PoNo = "PO-PRJ-001",
-                VendorId = vendorId, ProjectId = projectId, IssueDate = new DateTime(2026, 12, 1),
+                VendorId = vendorId, ProjectId = projectId, GrantId = grantId,
+                IssueDate = new DateTime(2026, 12, 1),
                 Status = PurchaseOrderStatus.Partial, Currency = "USD", Total = 240m,
                 Lines = new List<PurchaseOrderLine>
                 {
@@ -275,6 +292,14 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             var postedCost = await service.PostProjectCostJournalAsync(companyId, costJournalId, journalPoster);
             Assert.Equal("Posted", postedCost.Status);
             Assert.NotNull(postedCost.JournalEntryId);
+            var postedCostLines = await ctx.JournalLines.Where(x =>
+                x.JournalEntryId == postedCost.JournalEntryId).ToListAsync();
+            Assert.Equal(2, postedCostLines.Count);
+            Assert.All(postedCostLines, line =>
+            {
+                Assert.Equal(grantId, line.GrantId);
+                Assert.Equal(projectId, line.ProjectId);
+            });
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.PrepareProjectCostJournalAsync(companyId, projectId,
                     "Timesheet", timesheetId, new DateTime(2026, 12, 10), 200m,
@@ -320,6 +345,22 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 debitAccountId, creditAccountId, preparedBy);
             await service.PostProjectCostJournalAsync(companyId, vendorCost.Id, journalPoster);
 
+            var costJournalIds = await ctx.ProjectCostJournals.Where(x =>
+                x.CompanyId == companyId && x.ProjectId == projectId && x.Status == "Posted")
+                .Select(x => x.JournalEntryId!.Value).ToListAsync();
+            var allProjectCostLines = await ctx.JournalLines.Where(x =>
+                costJournalIds.Contains(x.JournalEntryId)).ToListAsync();
+            Assert.Equal(6, allProjectCostLines.Count);
+            Assert.All(allProjectCostLines, line =>
+            {
+                Assert.Equal(grantId, line.GrantId);
+                Assert.Equal(projectId, line.ProjectId);
+            });
+            var donorReport = await new GrantService(ctx, gl, new TaxComplianceService(ctx))
+                .GenerateDonorReportAsync(companyId, grantId,
+                    new DateTime(2026, 1, 1), new DateTime(2026, 12, 31));
+            Assert.Equal(440m, donorReport.TotalActual);
+
             // A later AP invoice for the same vendor/project delivery must not create a second
             // cost journal after the completed vendor plan has already been costed.
             ctx.ApInvoices.Add(new ApInvoice
@@ -329,7 +370,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 DueDate = new DateTime(2027, 1, 11), Currency = "USD", ExchangeRate = 1m,
                 Subtotal = 180m, Total = 180m, Outstanding = 180m,
                 Status = InvoiceStatus.Posted, PurchaseOrderId = purchaseOrderId,
-                ProjectId = projectId, MatchStatus = "Matched"
+                ProjectId = projectId, GrantId = grantId, MatchStatus = "Matched"
             });
             await ctx.SaveChangesAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
