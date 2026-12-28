@@ -38,6 +38,8 @@ namespace ApexERP.Application.Services
                 var returnedLines = supplierReturn.Lines.Where(x => x.ApInvoiceLineId.HasValue).ToList();
                 if (returnedLines.Count == 0)
                     throw new InvalidOperationException("This supplier return contains no invoiced goods requiring an AP credit note.");
+                await EnsurePostedSourceGrnEvidenceAsync(companyId, supplierReturn,
+                    returnedLines.Select(x => x.Id).ToArray(), token);
                 var sourceLineIds = returnedLines.Select(x => x.ApInvoiceLineId!.Value).Distinct().ToArray();
                 var sourceLines = await _db.ApInvoiceLines.Where(x => sourceLineIds.Contains(x.Id)).ToListAsync(token);
                 if (sourceLines.Count != sourceLineIds.Length)
@@ -356,6 +358,8 @@ namespace ApexERP.Application.Services
                 var sourcePurchaseOrder = await _db.PurchaseOrders.Include(x => x.Lines).FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == supplierReturn.PurchaseOrderId, token)
                     ?? throw new InvalidOperationException("The supplier return's source purchase order no longer exists.");
+                await EnsurePostedSourceGrnEvidenceAsync(companyId, supplierReturn,
+                    note.Lines.Select(x => x.SupplierReturnLineId).Distinct().ToArray(), token);
                 var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == note.ApInvoiceId, token)
                     ?? throw new InvalidOperationException("The source AP invoice no longer exists.");
@@ -756,6 +760,33 @@ namespace ApexERP.Application.Services
                 await _db.SaveChangesAsync(token);
                 return note;
             }, ct);
+        }
+
+        private async Task EnsurePostedSourceGrnEvidenceAsync(
+            Guid companyId, SupplierReturn supplierReturn, Guid[] supplierReturnLineIds,
+            CancellationToken ct)
+        {
+            if (supplierReturnLineIds.Length == 0)
+                throw new InvalidOperationException("A supplier credit requires source return lines.");
+            var evidenced = await (from returnLine in _db.SupplierReturnLines
+                join receiptLine in _db.GoodsReceiptLines on returnLine.GoodsReceiptLineId equals receiptLine.Id
+                join movement in _db.InventoryMovements on receiptLine.InventoryMovementId equals movement.Id
+                join journal in _db.JournalEntries on movement.JournalEntryId equals journal.Id
+                where returnLine.CompanyId == companyId &&
+                    returnLine.SupplierReturnId == supplierReturn.Id &&
+                    supplierReturnLineIds.Contains(returnLine.Id) &&
+                    receiptLine.CompanyId == companyId &&
+                    receiptLine.GoodsReceiptId == supplierReturn.GoodsReceiptId &&
+                    returnLine.InventoryItemId == receiptLine.InventoryItemId &&
+                    returnLine.UnitCost == receiptLine.UnitCost &&
+                    movement.CompanyId == companyId && movement.InventoryItemId == receiptLine.InventoryItemId &&
+                    movement.MovementType == MovementType.GRN &&
+                    movement.Quantity == receiptLine.QuantityReceived && movement.UnitCost == receiptLine.UnitCost &&
+                    movement.JournalEntryId.HasValue &&
+                    journal.CompanyId == companyId && journal.Status == JournalStatus.Posted
+                select returnLine.Id).Distinct().CountAsync(ct);
+            if (evidenced != supplierReturnLineIds.Distinct().Count())
+                throw new InvalidOperationException("The supplier credit return lines must retain exact source GRN lines, inventory movements and posted GRN journals.");
         }
     }
 }
