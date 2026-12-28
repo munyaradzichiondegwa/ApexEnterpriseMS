@@ -435,6 +435,8 @@ namespace ApexERP.Application.Services
                     var rework = await _db.ManufacturingReworkRecords.Where(x =>
                         x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
                         x.Status != "Rejected").ToListAsync(token);
+                    if (inProcess.Any(x => x.InspectionDate > inspectionDate))
+                        throw new InvalidOperationException("Final inspection cannot precede an in-process inspection.");
                     if (rework.Any(x => x.Status != "Posted") ||
                         inProcess.Any(x => Math.Abs(rework.Where(r => r.OperationId == x.OperationId)
                             .Sum(r => r.Quantity) - x.ReworkQuantity) > 0.000001m))
@@ -442,6 +444,8 @@ namespace ApexERP.Application.Services
                     var reinspections = await _db.ManufacturingInspections.Where(x =>
                         x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
                         x.InspectionType == "Reinspection").ToListAsync(token);
+                    if (reinspections.Any(x => x.InspectionDate > inspectionDate))
+                        throw new InvalidOperationException("Final inspection cannot precede a reinspection.");
                     if (inProcess.Any(x => x.ReworkQuantity > 0m && !reinspections.Any(r =>
                         r.OperationId == x.OperationId && r.InspectionDate <= inspectionDate &&
                         Math.Abs(r.InspectedQuantity - x.ReworkQuantity) <= 0.000001m)))
@@ -510,7 +514,7 @@ namespace ApexERP.Application.Services
                 var record = new ManufacturingScrapRecord
                 {
                     CompanyId = companyId, WorkOrderId = workOrderId, Quantity = quantity,
-                    UnitCost = unitCost, ScrapCost = Math.Round(quantity * unitCost, 6),
+                    UnitCost = unitCost, ScrapCost = Math.Round(quantity * currentCost / wo.QtyToProduce, 6, MidpointRounding.AwayFromZero),
                     ReasonCode = reasonCode.Trim(), Status = "Draft", PreparedBy = preparedBy
                 };
                 _db.ManufacturingScrapRecords.Add(record);
@@ -943,6 +947,8 @@ namespace ApexERP.Application.Services
                         ?? throw new InvalidOperationException("A final inspection is required before routed production can complete.");
                     var scrapRecords = await _db.ManufacturingScrapRecords.Where(x =>
                         x.CompanyId == companyId && x.WorkOrderId == wo.Id).ToListAsync(token);
+                    if (date < inspection.InspectionDate)
+                        throw new InvalidOperationException("Production completion cannot precede final inspection.");
                     var postedScrap = scrapRecords.Where(x => x.Status == "Posted").ToList();
                     var scrapQuantity = postedScrap.Sum(x => x.Quantity);
                     var scrapCost = postedScrap.Sum(x => x.ScrapCost);
@@ -961,6 +967,18 @@ namespace ApexERP.Application.Services
                     if (reworkRecords.Any(x => x.Status != "Posted") ||
                         Math.Abs(reworkRecords.Sum(x => x.ReworkCost) - wo.TotalReworkCost) > 0.01m)
                         throw new InvalidOperationException("All rework must be approved and posted before work-order completion.");
+                    var dispositionJournalIds = postedScrap.Where(x => x.JournalEntryId.HasValue)
+                        .Select(x => x.JournalEntryId!.Value)
+                        .Concat(reworkRecords.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                        .Distinct().ToList();
+                    var dispositionJournals = await _db.JournalEntries.AsNoTracking().Where(x =>
+                        x.CompanyId == companyId && dispositionJournalIds.Contains(x.Id)).ToListAsync(token);
+                    if (postedScrap.Any(x => !x.JournalEntryId.HasValue) ||
+                        reworkRecords.Any(x => !x.JournalEntryId.HasValue) ||
+                        dispositionJournals.Count != dispositionJournalIds.Count ||
+                        dispositionJournals.Any(x => x.Status != JournalStatus.Posted ||
+                            x.Source != JournalSource.Manufacturing || x.EntryDate.Date > date.Date))
+                        throw new InvalidOperationException("Production completion requires posted disposition journals dated no later than completion.");
                     var inProcessInspections = await _db.ManufacturingInspections.Where(x =>
                         x.CompanyId == companyId && x.WorkOrderId == wo.Id && x.InspectionType == "InProcess")
                         .ToListAsync(token);

@@ -519,7 +519,7 @@ public sealed class ManufacturingWorkflowIntegrationTests
             await service.PostScrapAsync(scenario.CompanyId, scrap.Id, scrapPoster, new DateTime(2026, 12, 15));
 
             await service.CompleteAsync(scenario.CompanyId, scenario.WorkOrderId, 0.5m, 30m, 15m,
-                new DateTime(2026, 12, 15), CancellationToken.None, completionUserId);
+                new DateTime(2026, 12, 15, 15, 4, 0), CancellationToken.None, completionUserId);
             var reconciliation = await service.GetWipReconciliationAsync(scenario.CompanyId, scenario.WorkOrderId);
             Assert.True(reconciliation.Reconciled, string.Join(" | ", reconciliation.Exceptions));
             Assert.Equal(0m, reconciliation.ExpectedWip);
