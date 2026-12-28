@@ -369,5 +369,51 @@ namespace ApexERP.Tests
             Assert.Empty(await ctx.JournalEntries.ToListAsync());
         }
 
+        [PostgresFact]
+        public async Task AP_settlement_rejects_an_invoice_whose_source_journal_is_reversed()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            Guid invoiceId;
+            Guid journalId;
+            decimal outstanding;
+            await using (var ctx = db.NewContext(f.CompanyId))
+            {
+                ctx.AccountingPeriods.Add(new AccountingPeriod
+                {
+                    CompanyId = f.CompanyId, Year = 2026, PeriodNo = 12,
+                    StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
+                });
+                await ctx.SaveChangesAsync();
+                var (ap, _) = Services(ctx);
+                var invoice = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                    new DateTime(2026, 12, 10), "USD", 1m,
+                    new[] { new ApInvoiceLineRequest("Consulting", 1m, 10m, null, f.ExpenseAccountId) });
+                var posted = await ap.PostInvoiceAsync(f.CompanyId, invoice.Id,
+                    f.ApControlAccountId, f.VatAccountId, f.WhtAccountId);
+                Assert.Equal(InvoiceStatus.Posted, posted.Status);
+                invoiceId = posted.Id;
+                journalId = posted.JournalEntryId!.Value;
+                outstanding = posted.Outstanding;
+            }
+
+            await using (var tamper = db.NewContext(f.CompanyId))
+            {
+                var source = await tamper.JournalEntries.SingleAsync(x => x.Id == journalId);
+                source.Status = JournalStatus.Reversed;
+                await tamper.SaveChangesAsync();
+            }
+
+            await using var settlement = db.NewContext(f.CompanyId);
+            var (apService, _) = Services(settlement);
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                apService.PayAndAllocateAsync(f.CompanyId, f.SupplierId,
+                    new DateTime(2026, 12, 20), "USD", outstanding,
+                    PaymentMethod.BankTransfer, Guid.NewGuid(), f.ApControlAccountId,
+                    new Dictionary<Guid, decimal> { [invoiceId] = outstanding }));
+            Assert.Contains("posted, unreversed source journal", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(await settlement.ApPayments.ToListAsync());
+        }
+
     }
 }
