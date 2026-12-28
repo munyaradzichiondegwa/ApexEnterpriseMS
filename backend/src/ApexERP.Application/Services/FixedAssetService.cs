@@ -787,8 +787,14 @@ namespace ApexERP.Application.Services
                     var transferredComponentCost = allocations
                         .Where(x => x.ParentAssetId == asset.Id && x.Status == "Posted")
                         .Sum(x => x.AllocatedCost);
-                    var expectedHistoricalAcquisitionCost = asset.AcquisitionCost +
-                        transferredComponentCost;
+                    var receivedComponentCost = allocations
+                        .Where(x => x.ComponentAssetId == asset.Id && x.Status == "Posted")
+                        .Sum(x => x.AllocatedCost);
+                    var expectedHistoricalAcquisitionCost = asset.AcquisitionCost -
+                        receivedComponentCost + transferredComponentCost;
+                    var receivedComponentSurplus = allocations
+                        .Where(x => x.ComponentAssetId == asset.Id && x.Status == "Posted")
+                        .Sum(x => x.AllocatedRevaluationSurplus);
                     var isOpeningSource = hasSource && source!.Source == JournalSource.Assets &&
                         (source.Reference == asset.AssetNo + "-OPENING" ||
                             (source.Reference == asset.AssetNo &&
@@ -825,7 +831,8 @@ namespace ApexERP.Application.Services
                             .Sum(x => x!.Lines.Where(line => treeSurplusAccountIds.Contains(line.GlAccountId))
                                 .Sum(line => line.BaseCredit - line.BaseDebit));
                         expectedOpeningRevaluationSurplus = currentTreeRevaluationSurplus -
-                            postOpeningRevaluationMovement - postOpeningImpairmentSurplusMovement;
+                            receivedComponentSurplus - postOpeningRevaluationMovement -
+                            postOpeningImpairmentSurplusMovement;
                     }
                     var expectedAcquisitionSourceAmount = expectedHistoricalAcquisitionCost +
                         expectedOpeningRevaluationSurplus;
