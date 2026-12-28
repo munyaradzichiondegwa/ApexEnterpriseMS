@@ -780,17 +780,67 @@ namespace ApexERP.Application.Services
                 {
                     var category = await _db.AssetCategories.FirstOrDefaultAsync(x =>
                         x.CompanyId == companyId && x.Id == asset.CategoryId, ct);
-                    // Component allocation reduces the parent's current gross cost while the
-                    // original acquisition journal remains unchanged. Reconcile the source to
-                    // the current residual cost plus all posted cost transferred to components.
+                    // Component allocations change the register's current gross cost but not
+                    // the original acquisition debit. Restore transferred cost and remove
+                    // incoming component cost to recover this asset's historical source amount.
+                    var componentAssetIds = assets
+                        .Where(x => x.Id == asset.Id || x.ParentAssetId == asset.Id)
+                        .Select(x => x.Id).ToHashSet();
                     var transferredComponentCost = assetAllocations
                         .Where(x => x.ParentAssetId == asset.Id && x.Status == "Posted")
                         .Sum(x => x.AllocatedCost);
-                    var expectedAcquisitionCost = asset.AcquisitionCost + transferredComponentCost;
-                    if (!acquisitionSources.TryGetValue(asset.AcquisitionJournalLineId.Value, out var source) ||
-                        category == null || source.GlAccountId != category.AssetAccountId ||
+                    var receivedComponentCost = assetAllocations
+                        .Where(x => x.ComponentAssetId == asset.Id && x.Status == "Posted")
+                        .Sum(x => x.AllocatedCost);
+                    var expectedHistoricalAcquisitionCost = asset.AcquisitionCost -
+                        receivedComponentCost + transferredComponentCost;
+                    var hasSource = acquisitionSources.TryGetValue(
+                        asset.AcquisitionJournalLineId.Value, out var source);
+                    var isOpeningSource = hasSource && source!.Source == JournalSource.Assets &&
+                        (source.Reference == asset.AssetNo + "-OPENING" ||
+                            (source.Reference == asset.AssetNo &&
+                                source.EntryDate.Date > asset.AcquisitionDate.Date));
+                    var expectedOpeningRevaluationSurplus = 0m;
+                    if (isOpeningSource)
+                    {
+                        var currentTreeRevaluationSurplus = assets
+                            .Where(x => componentAssetIds.Contains(x.Id))
+                            .Sum(x => x.CumulativeRevaluationSurplus);
+                        var treeCategoryIds = assets.Where(x => componentAssetIds.Contains(x.Id))
+                            .Select(x => x.CategoryId).Distinct().ToArray();
+                        var treeSurplusAccountIds = (await _db.AssetCategories
+                            .Where(x => x.CompanyId == companyId && treeCategoryIds.Contains(x.Id) &&
+                                x.RevaluationSurplusEquityAccountId.HasValue)
+                            .Select(x => x.RevaluationSurplusEquityAccountId!.Value)
+                            .Distinct().ToListAsync(ct)).ToHashSet();
+                        var postOpeningRevaluationMovement = revaluations
+                            .Where(x => componentAssetIds.Contains(x.FixedAssetId) &&
+                                x.JournalEntryId.HasValue && x.RevaluationDate.Date >= source!.EntryDate.Date)
+                            .Select(x => journalById.GetValueOrDefault(x.JournalEntryId!.Value))
+                            .Where(x => x != null)
+                            .Sum(x => x!.Lines.Where(line => treeSurplusAccountIds.Contains(line.GlAccountId))
+                                .Sum(line => line.BaseCredit - line.BaseDebit));
+                        var postOpeningImpairmentSurplusMovement = impairments
+                            .Where(x => componentAssetIds.Contains(x.FixedAssetId) &&
+                                x.Status == "Posted" && x.JournalEntryId.HasValue &&
+                                x.AssessmentDate.Date >= source!.EntryDate.Date)
+                            .Select(x => journalById.GetValueOrDefault(x.JournalEntryId!.Value))
+                            .Where(x => x != null)
+                            .Sum(x => x!.Lines.Where(line => treeSurplusAccountIds.Contains(line.GlAccountId))
+                                .Sum(line => line.BaseCredit - line.BaseDebit));
+                        var receivedComponentSurplus = allocations
+                            .Where(x => x.ComponentAssetId == asset.Id && x.Status == "Posted")
+                            .Sum(x => x.AllocatedRevaluationSurplus);
+                        expectedOpeningRevaluationSurplus = currentTreeRevaluationSurplus -
+                            receivedComponentSurplus - postOpeningRevaluationMovement -
+                            postOpeningImpairmentSurplusMovement;
+                    }
+                    if (!hasSource || category == null || source!.GlAccountId != category.AssetAccountId ||
                         source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
-                        source.BaseCredit != 0m || source.BaseDebit != expectedAcquisitionCost ||
+                        source.BaseCredit != 0m ||
+                        (source.BaseDebit != expectedHistoricalAcquisitionCost &&
+                            (!isOpeningSource || source.BaseDebit !=
+                                expectedHistoricalAcquisitionCost + expectedOpeningRevaluationSurplus)) ||
                         (source.EntryDate.Date > asset.AcquisitionDate.Date &&
                             !(source.Source == JournalSource.Assets &&
                                 (source.Reference == asset.AssetNo || source.Reference == asset.AssetNo + "-OPENING"))) ||
