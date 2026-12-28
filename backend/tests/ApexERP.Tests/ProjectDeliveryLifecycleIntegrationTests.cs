@@ -412,6 +412,20 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 service.ApproveProjectCloseoutAsync(companyId, closeoutId, closeoutPreparer));
             var approvedCloseout = await service.ApproveProjectCloseoutAsync(companyId, closeoutId, closeoutApprover);
             Assert.Equal("Approved", approvedCloseout.Status);
+
+            // A completed plan's approved commercial basis remains part of closeout evidence.
+            // Changing its planned rate after approval must invalidate that approval even
+            // when the posted actual-cost journal itself has not changed.
+            var completedPlan = await ctx.ProjectResourcePlans.SingleAsync(x => x.Id == planId);
+            completedPlan.PlannedUnitCost = 25m;
+            await ctx.SaveChangesAsync();
+            var staleCloseout = await service.CloseProjectAsync(companyId, closeoutId, closer);
+            Assert.Equal("Draft", staleCloseout.Status);
+            Assert.Null(staleCloseout.ApprovedBy);
+            Assert.Contains("\"PlannedUnitCost\":25", staleCloseout.EvidenceJson);
+            Assert.Equal("Approved", (await service.ApproveProjectCloseoutAsync(
+                companyId, closeoutId, closeoutApprover)).Status);
+
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CloseProjectAsync(companyId, closeoutId, closeoutApprover));
             var closed = await service.CloseProjectAsync(companyId, closeoutId, closer);
