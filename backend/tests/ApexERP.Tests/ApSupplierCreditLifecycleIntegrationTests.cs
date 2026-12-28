@@ -202,7 +202,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             SupplierId = supplierId, InvoiceDate = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
             DueDate = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc), Currency = "USD", ExchangeRate = 1m,
             Subtotal = 110m, VatAmount = 16.5m, WhtAmount = 5.5m, Total = 126.5m,
-            Outstanding = sourceOutstanding, Status = sourceStatus, JournalEntryId = sourceJournalId,
+            Outstanding = sourceOutstanding, Status = InvoiceStatus.Posted, JournalEntryId = sourceJournalId,
             PurchaseOrderId = purchaseOrderId, MatchStatus = "Matched",
             Lines = new List<ApInvoiceLine>
             {
@@ -290,6 +290,12 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Status = InvoiceStatus.Partial, JournalEntryId = targetJournalId,
             MatchStatus = "NotRequired"
         });
+        // The tax-allocation constraint validates against a posted source invoice at
+        // commit time. Persist the invoice and its immutable tax components first,
+        // then apply the settlement state in a separate transaction.
+        await seed.SaveChangesAsync();
+        var seededSourceInvoice = await seed.ApInvoices.SingleAsync(x => x.Id == apInvoiceId);
+        seededSourceInvoice.Status = sourceStatus;
         await seed.SaveChangesAsync();
 
         return new Fixture(companyId, supplierId, vendorId, itemId,
