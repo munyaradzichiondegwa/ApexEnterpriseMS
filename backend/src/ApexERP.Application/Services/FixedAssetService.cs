@@ -1032,8 +1032,83 @@ namespace ApexERP.Application.Services
                     }
                 }
                 foreach (var entry in assetRevaluations)
-                    if (!JournalIsPosted(entry.JournalEntryId))
-                    { journalEvidenceComplete = false; exceptions.Add("Posted revaluation is missing a posted, unreversed journal."); }
+                {
+                    var revaluationJournal = journalById.GetValueOrDefault(entry.JournalEntryId ?? Guid.Empty);
+                    var category = await _db.AssetCategories.SingleOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Id == asset.CategoryId, ct);
+                    var movement = entry.FairValue - entry.NbvBeforeRevaluation;
+                    var revaluationLines = revaluationJournal?.Lines.ToList() ?? new List<JournalLine>();
+                    var assetLines = category == null ? new List<JournalLine>() : revaluationLines
+                        .Where(x => x.GlAccountId == category.AssetAccountId).ToList();
+                    var reserveLines = category?.RevaluationSurplusEquityAccountId is Guid reserveId
+                        ? revaluationLines.Where(x => x.GlAccountId == reserveId).ToList()
+                        : new List<JournalLine>();
+                    var expenseLines = revaluationLines.Where(x => x.GlAccountId != category?.AssetAccountId &&
+                        x.GlAccountId != category?.RevaluationSurplusEquityAccountId).ToList();
+                    var configuredLossAccount = await _db.CompanySettings.Where(x =>
+                        x.CompanyId == companyId && x.Key == "fixed-assets.revaluationLossAccountId")
+                        .Select(x => x.Value).FirstOrDefaultAsync(ct);
+                    var configuredLossAccountId = Guid.TryParse(configuredLossAccount, out var parsedLossAccountId)
+                        ? parsedLossAccountId : Guid.Empty;
+                    var periodMatches = revaluationJournal != null &&
+                        await _db.AccountingPeriods.AnyAsync(x => x.CompanyId == companyId &&
+                            x.Id == revaluationJournal.PeriodId &&
+                            x.StartDate.Date <= entry.RevaluationDate.Date &&
+                            x.EndDate.Date >= entry.RevaluationDate.Date, ct);
+                    var permittedAccounts = category == null
+                        ? new HashSet<Guid>()
+                        : new HashSet<Guid> { category.AssetAccountId }
+                            .Concat(category.RevaluationSurplusEquityAccountId.HasValue
+                                ? new[] { category.RevaluationSurplusEquityAccountId.Value } : Array.Empty<Guid>())
+                            .Concat(configuredLossAccountId != Guid.Empty
+                                ? new[] { configuredLossAccountId } : Array.Empty<Guid>()).ToHashSet();
+                    var exactAssetMovement = movement > 0m
+                        ? assetLines.Count == 1 && assetLines[0].Debit == movement &&
+                            assetLines[0].Credit == 0m && assetLines[0].BaseDebit == movement &&
+                            assetLines[0].BaseCredit == 0m
+                        : movement < 0m
+                            ? assetLines.Count == 1 && assetLines[0].Debit == 0m &&
+                                assetLines[0].Credit == -movement && assetLines[0].BaseDebit == 0m &&
+                                assetLines[0].BaseCredit == -movement
+                            : assetLines.Count == 0;
+                    var reserveAccountValid = reserveLines.Count == 0 ||
+                        (category?.RevaluationSurplusEquityAccountId is Guid configuredReserveId &&
+                            await _db.GlAccounts.AnyAsync(x => x.Id == configuredReserveId &&
+                                x.CompanyId == companyId && x.IsActive && x.IsPostable &&
+                                x.Type == GlAccountType.Equity, ct));
+                    var expenseAccountValid = expenseLines.Count == 0 ||
+                        (expenseLines.Count == 1 && expenseLines[0].GlAccountId == configuredLossAccountId &&
+                            await _db.GlAccounts.AnyAsync(x => x.Id == configuredLossAccountId &&
+                                x.CompanyId == companyId && x.IsActive && x.IsPostable &&
+                                x.Type == GlAccountType.Expense, ct));
+                    var nonAssetMovement = revaluationLines
+                        .Where(x => x.GlAccountId != category?.AssetAccountId)
+                        .Sum(x => x.BaseCredit - x.BaseDebit);
+                    var exactRevaluationJournal = entry.JournalEntryId.HasValue
+                        ? JournalIsPosted(entry.JournalEntryId) && revaluationJournal != null &&
+                            revaluationJournal.Source == JournalSource.Assets &&
+                            revaluationJournal.Reference == asset.AssetNo &&
+                            revaluationJournal.EntryDate.Date == entry.RevaluationDate.Date &&
+                            periodMatches && exactAssetMovement && entry.SurplusAmount == movement &&
+                            entry.NbvBeforeRevaluation >= 0m && entry.FairValue >= 0m &&
+                            reserveLines.Count <= 1 && reserveAccountValid &&
+                            expenseAccountValid && nonAssetMovement == movement &&
+                            revaluationLines.Count <= 3 &&
+                            revaluationLines.All(x => permittedAccounts.Contains(x.GlAccountId) &&
+                                x.Currency.Equals(functionalCurrency, StringComparison.OrdinalIgnoreCase) &&
+                                Math.Abs(x.ExchangeRate - 1m) <= 0.0000001m &&
+                                x.BaseDebit == x.Debit && x.BaseCredit == x.Credit &&
+                                x.Debit >= 0m && x.Credit >= 0m &&
+                                !(x.Debit > 0m && x.Credit > 0m) &&
+                                x.CostCentreId == asset.CostCentreId) &&
+                            revaluationLines.Sum(x => x.BaseDebit) == revaluationLines.Sum(x => x.BaseCredit)
+                        : movement == 0m && entry.SurplusAmount == 0m;
+                    if (!exactRevaluationJournal)
+                    {
+                        journalEvidenceComplete = false;
+                        exceptions.Add("Revaluation does not reconcile to its exact asset-cost movement, configured reserve/profit-or-loss accounts, functional currency, posting date and accounting period.");
+                    }
+                }
                 foreach (var entry in assetImpairments.Where(x => x.Status == "Posted"))
                 {
                     if (entry.ImpairmentLoss <= 0m)

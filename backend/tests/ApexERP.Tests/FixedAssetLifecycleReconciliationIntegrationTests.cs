@@ -179,6 +179,37 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         Assert.True(afterDepreciation.Reconciled,
             string.Join("; ", afterDepreciation.Rows.Single().Exceptions));
 
+        var assetBeforeRevaluation = await ctx.FixedAssets.SingleAsync(x => x.Id == assetId);
+        var fairValue = assetBeforeRevaluation.CurrentNbv + 20m;
+        await service.RevalueAsync(companyId, assetId, today, fairValue, "Independent valuation");
+        var afterValidRevaluation = await service.GetLifecycleReconciliationAsync(companyId);
+        Assert.True(afterValidRevaluation.Rows.Single().JournalEvidenceComplete,
+            string.Join("; ", afterValidRevaluation.Rows.Single().Exceptions));
+
+        var forgedRevaluationJournalId = Guid.NewGuid();
+        ctx.JournalEntries.Add(new JournalEntry
+        {
+            Id = forgedRevaluationJournalId, CompanyId = companyId, EntryNo = "FA-REVAL-FORGED",
+            EntryDate = today, PeriodId = periodId, Source = JournalSource.Assets,
+            Reference = "WRONG-ASSET-REFERENCE", Status = JournalStatus.Posted,
+            Lines = new List<JournalLine>
+            {
+                new() { Id = Guid.NewGuid(), GlAccountId = assetAccountId, Debit = 5m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 5m, BaseCredit = 0m, CostCentreId = null },
+                new() { Id = Guid.NewGuid(), GlAccountId = surplusAccountId, Debit = 0m, Credit = 5m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = 5m, CostCentreId = null }
+            }
+        });
+        ctx.AssetRevaluations.Add(new AssetRevaluation
+        {
+            CompanyId = companyId, FixedAssetId = assetId, RevaluationDate = today,
+            NbvBeforeRevaluation = fairValue, FairValue = fairValue + 5m,
+            SurplusAmount = 5m, JournalEntryId = forgedRevaluationJournalId
+        });
+        await ctx.SaveChangesAsync();
+        var forgedRevaluation = await service.GetLifecycleReconciliationAsync(companyId);
+        Assert.False(forgedRevaluation.Rows.Single().JournalEvidenceComplete);
+        Assert.Contains(forgedRevaluation.Rows.Single().Exceptions, x =>
+            x.Contains("Revaluation does not reconcile to its exact asset-cost movement"));
+
         // Seed a malformed posted depreciation journal at creation time. Posted ledger
         // rows are immutable, so a valid test must not mutate the generated journal after posting.
         var malformedJournalId = Guid.NewGuid();
