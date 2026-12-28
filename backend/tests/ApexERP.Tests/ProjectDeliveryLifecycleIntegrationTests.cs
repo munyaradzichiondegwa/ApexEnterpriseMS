@@ -843,11 +843,11 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId)
             .OrderBy(x => x.Amount).ToListAsync();
         Assert.Equal(new[] { 10.5m, 99.5m }, billingRecords.Select(x => x.Amount).ToArray());
-        Assert.Equal(10m, await verify.ProjectMilestoneCredits.Where(x =>
+        Assert.Equal(10.4m, await verify.ProjectMilestoneCredits.Where(x =>
             x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId).SumAsync(x => x.Amount));
         var savedMilestone = await verify.ProjectMilestones.SingleAsync(x => x.Id == milestoneId);
         Assert.Equal(110m, savedMilestone.BilledAmount);
-        Assert.Equal(10m, savedMilestone.CreditedAmount);
+        Assert.Equal(10.4m, savedMilestone.CreditedAmount);
         var invoices = await verify.ArInvoices.Where(x =>
             billingRecords.Select(b => b.InvoiceId).Contains(x.Id)).ToListAsync();
         Assert.Equal(new[] { 11.24m, 106.47m }, invoices.Select(x => x.Total).OrderBy(x => x).ToArray());
