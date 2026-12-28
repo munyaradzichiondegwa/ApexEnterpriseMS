@@ -1,0 +1,433 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Controls;
+using ApexERP.Domain.Entities;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class ApSupplierCreditLifecycleIntegrationTests
+{
+    private sealed record Fixture(
+        Guid CompanyId, Guid SupplierId, Guid VendorId, Guid ItemId,
+        Guid InventoryAccountId, Guid ExpenseAccountId, Guid GrniAccountId,
+        Guid VarianceAccountId, Guid VatAccountId, Guid WhtAccountId,
+        Guid ApControlAccountId, Guid PurchaseOrderId, Guid PurchaseOrderLineId,
+        Guid GoodsReceiptId, Guid GoodsReceiptLineId, Guid SupplierReturnId,
+        Guid OverCreditReturnId, Guid ApInvoiceId, Guid ApInvoiceLineId,
+        Guid SourceJournalId, Guid TargetInvoiceId, Guid TargetJournalId);
+
+    private static GlPostingService Gl(ApexErpDbContext db) =>
+        new(db, new AuditService(db), new JournalControlOptions());
+
+    private static ApService Ap(ApexErpDbContext db) => new(db, Gl(db));
+
+    private static JournalLine Line(Guid accountId, decimal debit, decimal credit, string narrative,
+        Guid? taxCodeId = null) => new()
+    {
+        GlAccountId = accountId,
+        Debit = debit,
+        Credit = credit,
+        BaseDebit = debit,
+        BaseCredit = credit,
+        Currency = "USD",
+        ExchangeRate = 1m,
+        Narrative = narrative,
+        TaxCodeId = taxCodeId
+    };
+
+    private static async Task<Fixture> SeedAsync(TestDb db, InvoiceStatus sourceStatus)
+    {
+        var companyId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var vendorId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var inventoryAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var grniAccountId = Guid.NewGuid();
+        var varianceAccountId = Guid.NewGuid();
+        var vatAccountId = Guid.NewGuid();
+        var whtAccountId = Guid.NewGuid();
+        var apControlAccountId = Guid.NewGuid();
+        var purchaseOrderId = Guid.NewGuid();
+        var purchaseOrderLineId = Guid.NewGuid();
+        var goodsReceiptId = Guid.NewGuid();
+        var goodsReceiptLineId = Guid.NewGuid();
+        var supplierReturnId = Guid.NewGuid();
+        var overCreditReturnId = Guid.NewGuid();
+        var apInvoiceId = Guid.NewGuid();
+        var apInvoiceLineId = Guid.NewGuid();
+        var sourceJournalId = Guid.NewGuid();
+        var sourceGrniLineId = Guid.NewGuid();
+        var sourceVarianceLineId = Guid.NewGuid();
+        var sourceVatLineId = Guid.NewGuid();
+        var sourceWhtLineId = Guid.NewGuid();
+        var sourceApLineId = Guid.NewGuid();
+        var targetInvoiceId = Guid.NewGuid();
+        var targetJournalId = Guid.NewGuid();
+        var targetExpenseLineId = Guid.NewGuid();
+        var targetApLineId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var vatCodeId = Guid.NewGuid();
+        var vatMappingId = Guid.NewGuid();
+        var whtMappingId = Guid.NewGuid();
+        var sourceOutstanding = sourceStatus == InvoiceStatus.Paid ? 0m : 40m;
+        var sourceInvoiceNo = "AP-SOURCE-" + companyId.ToString("N")[..8];
+
+        await using var seed = db.NewContext(companyId);
+        seed.Companies.Add(new Company
+        {
+            Id = companyId,
+            Name = "Supplier credit lifecycle company",
+            BaseCurrency = "USD",
+            FunctionalCurrency = "USD"
+        });
+        seed.AccountingPeriods.Add(new AccountingPeriod
+        {
+            Id = periodId,
+            CompanyId = companyId,
+            Year = 2026,
+            PeriodNo = 12,
+            StartDate = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc),
+            Status = PeriodStatus.Open
+        });
+        seed.GlAccounts.AddRange(
+            new GlAccount { Id = inventoryAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+            new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6100", Name = "Purchases", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+            new GlAccount { Id = grniAccountId, CompanyId = companyId, Code = "2105", Name = "Goods received not invoiced", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
+            new GlAccount { Id = varianceAccountId, CompanyId = companyId, Code = "5105", Name = "Purchase price variance", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+            new GlAccount { Id = vatAccountId, CompanyId = companyId, Code = "1400", Name = "VAT input", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+            new GlAccount { Id = whtAccountId, CompanyId = companyId, Code = "2200", Name = "WHT payable", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
+            new GlAccount { Id = apControlAccountId, CompanyId = companyId, Code = "2100", Name = "Accounts payable control", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
+        seed.Suppliers.Add(new Supplier
+        {
+            Id = supplierId, CompanyId = companyId, Code = "SUP-CREDIT",
+            Name = "Supplier credit test", Currency = "USD", IsActive = true,
+            WhtApplicable = true, WhtRate = 0.05m, PaymentTermsDays = 30,
+            ProcurementVendorId = vendorId,
+            ProcurementVendorLinkedAtUtc = new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc),
+            ProcurementVendorLinkedBy = Guid.NewGuid(),
+            ProcurementVendorLinkReason = "Same legal counterparty verified for integration test.",
+            ProcurementVendorLinkEvidenceReference = "TEST-SUPPLIER-CREDIT-001"
+        });
+        seed.Vendors.Add(new Vendor
+        {
+            Id = vendorId, CompanyId = companyId, Code = "VEN-CREDIT",
+            Name = "Supplier credit procurement vendor", Currency = "USD", IsApproved = true
+        });
+        seed.InventoryItems.Add(new InventoryItem
+        {
+            Id = itemId, CompanyId = companyId, Sku = "CREDIT-ITEM",
+            Name = "Returned inventory", UnitOfMeasure = "EA",
+            AssetAccountId = inventoryAccountId, CogsAccountId = expenseAccountId,
+            IsActive = true, ValuationMethod = ValuationMethod.FIFO
+        });
+        seed.PurchaseOrders.Add(new PurchaseOrder
+        {
+            Id = purchaseOrderId, CompanyId = companyId, VendorId = vendorId,
+            PoNo = "PO-CREDIT-001", IssueDate = new DateTime(2026, 12, 1),
+            Status = PurchaseOrderStatus.Fulfilled, Currency = "USD", Total = 100m,
+            Lines = new List<PurchaseOrderLine>
+            {
+                new()
+                {
+                    Id = purchaseOrderLineId, PurchaseOrderId = purchaseOrderId,
+                    InventoryItemId = itemId, QuantityOrdered = 10m,
+                    QuantityReceived = 10m, UnitCost = 10m, LineTotal = 100m
+                }
+            }
+        });
+        seed.GoodsReceipts.Add(new GoodsReceipt
+        {
+            Id = goodsReceiptId, CompanyId = companyId, GrnNo = "GRN-CREDIT-001",
+            PurchaseOrderId = purchaseOrderId, ReceiptDate = new DateTime(2026, 12, 8),
+            Lines = new List<GoodsReceiptLine>
+            {
+                new()
+                {
+                    Id = goodsReceiptLineId, GoodsReceiptId = goodsReceiptId,
+                    PurchaseOrderLineId = purchaseOrderLineId, InventoryItemId = itemId,
+                    QuantityReceived = 10m, UnitCost = 10m
+                }
+            }
+        });
+        seed.TaxCodes.Add(new TaxCode
+        {
+            Id = vatCodeId, CompanyId = companyId, Code = "VAT15",
+            Name = "VAT 15 percent", Rate = 0.15m, Type = TaxType.VAT,
+            IsActive = true, EffectiveFrom = new DateTime(2026, 1, 1)
+        });
+        seed.TaxAccountMappings.AddRange(
+            new TaxAccountMapping
+            {
+                Id = vatMappingId, CompanyId = companyId, TaxType = TaxType.VAT,
+                Purpose = "AP-VAT-INPUT", TaxCodeId = vatCodeId, GlAccountId = vatAccountId,
+                VersionNumber = 1, EffectiveFrom = new DateTime(2026, 1, 1),
+                Status = TaxConfigurationStatus.Approved
+            },
+            new TaxAccountMapping
+            {
+                Id = whtMappingId, CompanyId = companyId, TaxType = TaxType.WHT,
+                Purpose = "AP-WHT-PAYABLE", GlAccountId = whtAccountId,
+                VersionNumber = 1, EffectiveFrom = new DateTime(2026, 1, 1),
+                Status = TaxConfigurationStatus.Approved
+            });
+
+        var sourceJournal = new JournalEntry
+        {
+            Id = sourceJournalId, CompanyId = companyId, EntryNo = "JE-AP-SOURCE-001",
+            Description = "Original AP invoice posting", EntryDate = new DateTime(2026, 12, 1),
+            PeriodId = periodId, Source = JournalSource.AP, Reference = sourceInvoiceNo,
+            Status = JournalStatus.Posted,
+            Lines = new List<JournalLine>
+            {
+                new() { Id = sourceGrniLineId, GlAccountId = grniAccountId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m, Narrative = "GRNI clearing for purchase-order line " + purchaseOrderLineId.ToString("N") },
+                new() { Id = sourceVarianceLineId, GlAccountId = varianceAccountId, Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m, Narrative = "Purchase price variance for purchase-order line " + purchaseOrderLineId.ToString("N") },
+                new() { Id = sourceVatLineId, GlAccountId = vatAccountId, Debit = 16.5m, BaseDebit = 16.5m, Currency = "USD", ExchangeRate = 1m, Narrative = "VAT input", TaxCodeId = vatCodeId },
+                new() { Id = sourceWhtLineId, GlAccountId = whtAccountId, Credit = 5.5m, BaseCredit = 5.5m, Currency = "USD", ExchangeRate = 1m, Narrative = "WHT withheld, payable to ZIMRA" },
+                new() { Id = sourceApLineId, GlAccountId = apControlAccountId, Credit = 121m, BaseCredit = 121m, Currency = "USD", ExchangeRate = 1m, Narrative = "AP: " + sourceInvoiceNo }
+            }
+        };
+        seed.JournalEntries.Add(sourceJournal);
+        seed.ApInvoices.Add(new ApInvoice
+        {
+            Id = apInvoiceId, CompanyId = companyId, InvoiceNo = sourceInvoiceNo,
+            SupplierId = supplierId, InvoiceDate = new DateTime(2026, 12, 1),
+            DueDate = new DateTime(2026, 12, 31), Currency = "USD", ExchangeRate = 1m,
+            Subtotal = 110m, VatAmount = 16.5m, WhtAmount = 5.5m, Total = 126.5m,
+            Outstanding = sourceOutstanding, Status = sourceStatus, JournalEntryId = sourceJournalId,
+            PurchaseOrderId = purchaseOrderId, MatchStatus = "Matched",
+            Lines = new List<ApInvoiceLine>
+            {
+                new()
+                {
+                    Id = apInvoiceLineId, Description = "Inventory invoice line",
+                    InventoryItemId = itemId, PurchaseOrderLineId = purchaseOrderLineId,
+                    Quantity = 10m, UnitCost = 11m, TaxCodeId = vatCodeId,
+                    LineSubtotal = 110m, LineVat = 16.5m, LineTotal = 126.5m,
+                    GlAccountId = inventoryAccountId
+                }
+            }
+        });
+        seed.InvoiceTaxComponents.AddRange(
+            new InvoiceTaxComponent
+            {
+                CompanyId = companyId, InvoiceKind = "AP", InvoiceId = apInvoiceId,
+                InvoiceLineId = apInvoiceLineId, TaxCodeId = vatCodeId, TaxType = TaxType.VAT,
+                TaxableBase = 110m, Rate = 0.15m, Amount = 16.5m, GlAccountId = vatAccountId,
+                TaxAccountMappingId = vatMappingId, MappingVersionNumber = 1,
+                JournalEntryId = sourceJournalId, JournalLineId = sourceVatLineId
+            },
+            new InvoiceTaxComponent
+            {
+                CompanyId = companyId, InvoiceKind = "AP", InvoiceId = apInvoiceId,
+                TaxType = TaxType.WHT, TaxableBase = 110m, Rate = 0.05m, Amount = 5.5m,
+                GlAccountId = whtAccountId, TaxAccountMappingId = whtMappingId,
+                MappingVersionNumber = 1, JournalEntryId = sourceJournalId,
+                JournalLineId = sourceWhtLineId
+            });
+        seed.SupplierReturns.AddRange(
+            new SupplierReturn
+            {
+                Id = supplierReturnId, CompanyId = companyId, ReturnNumber = "SR-CREDIT-001",
+                GoodsReceiptId = goodsReceiptId, PurchaseOrderId = purchaseOrderId,
+                ReturnDate = new DateTime(2026, 12, 10), Reason = "Damaged invoiced stock",
+                Status = "Posted", PreparedBy = Guid.NewGuid(), PostedBy = Guid.NewGuid(),
+                PostedAt = new DateTime(2026, 12, 10),
+                Lines = new List<SupplierReturnLine>
+                {
+                    new()
+                    {
+                        CompanyId = companyId, GoodsReceiptLineId = goodsReceiptLineId,
+                        InventoryItemId = itemId, Quantity = 2m, UnitCost = 10m,
+                        ApInvoiceLineId = apInvoiceLineId
+                    }
+                }
+            },
+            new SupplierReturn
+            {
+                Id = overCreditReturnId, CompanyId = companyId, ReturnNumber = "SR-CREDIT-OVER",
+                GoodsReceiptId = goodsReceiptId, PurchaseOrderId = purchaseOrderId,
+                ReturnDate = new DateTime(2026, 12, 11), Reason = "Over-credit attempt",
+                Status = "Posted", PreparedBy = Guid.NewGuid(), PostedBy = Guid.NewGuid(),
+                PostedAt = new DateTime(2026, 12, 11),
+                Lines = new List<SupplierReturnLine>
+                {
+                    new()
+                    {
+                        CompanyId = companyId, GoodsReceiptLineId = goodsReceiptLineId,
+                        InventoryItemId = itemId, Quantity = 9m, UnitCost = 10m,
+                        ApInvoiceLineId = apInvoiceLineId
+                    }
+                }
+            });
+        var targetJournal = new JournalEntry
+        {
+            Id = targetJournalId, CompanyId = companyId, EntryNo = "JE-AP-TARGET-001",
+            Description = "Target AP invoice posting", EntryDate = new DateTime(2026, 12, 5),
+            PeriodId = periodId, Source = JournalSource.AP, Reference = "AP-TARGET-001",
+            Status = JournalStatus.Posted,
+            Lines = new List<JournalLine>
+            {
+                new() { Id = targetExpenseLineId, GlAccountId = expenseAccountId, Debit = 60m, BaseDebit = 60m, Currency = "USD", ExchangeRate = 1m, Narrative = "Purchase expense" },
+                new() { Id = targetApLineId, GlAccountId = apControlAccountId, Credit = 60m, BaseCredit = 60m, Currency = "USD", ExchangeRate = 1m, Narrative = "AP: AP-TARGET-001" }
+            }
+        };
+        seed.JournalEntries.Add(targetJournal);
+        seed.ApInvoices.Add(new ApInvoice
+        {
+            Id = targetInvoiceId, CompanyId = companyId, InvoiceNo = "AP-TARGET-001",
+            SupplierId = supplierId, InvoiceDate = new DateTime(2026, 12, 5),
+            DueDate = new DateTime(2026, 12, 31), Currency = "USD", ExchangeRate = 1m,
+            Subtotal = 60m, Total = 60m, Outstanding = 50m,
+            Status = InvoiceStatus.Partial, JournalEntryId = targetJournalId,
+            MatchStatus = "NotRequired"
+        });
+        await seed.SaveChangesAsync();
+
+        return new Fixture(companyId, supplierId, vendorId, itemId,
+            inventoryAccountId, expenseAccountId, grniAccountId, varianceAccountId,
+            vatAccountId, whtAccountId, apControlAccountId, purchaseOrderId,
+            purchaseOrderLineId, goodsReceiptId, goodsReceiptLineId,
+            supplierReturnId, overCreditReturnId, apInvoiceId, apInvoiceLineId,
+            sourceJournalId, targetInvoiceId, targetJournalId);
+    }
+
+    [PostgresFact]
+    public async Task Supplier_credit_posts_exact_vat_wht_grni_and_price_variance_then_applies_and_reverses()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db, InvoiceStatus.Paid);
+        var creditNoteId = Guid.Empty;
+
+        await using (var ctx = db.NewContext(f.CompanyId))
+        {
+            var ap = Ap(ctx);
+            var notes = await ap.CreateSupplierCreditNotesFromReturnAsync(
+                f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 10));
+            var note = Assert.Single(notes);
+            creditNoteId = note.Id;
+
+            Assert.Equal(22m, note.Subtotal);
+            Assert.Equal(3.3m, note.VatAmount);
+            Assert.Equal(1.1m, note.WhtAmount);
+            Assert.Equal(25.3m, note.Total);
+            Assert.Equal(24.2m, note.SupplierCreditAmount);
+            Assert.Equal(24.2m, note.CreditBalance);
+            Assert.Equal(20m, Assert.Single(note.Lines).GrniAmount);
+            Assert.Equal(2m, Assert.Single(note.Lines).PriceVarianceAmount);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.CreateSupplierCreditNotesFromReturnAsync(
+                    f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 10)));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.CreateSupplierCreditNotesFromReturnAsync(
+                    f.CompanyId, f.OverCreditReturnId, new DateTime(2026, 12, 11)));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.CreateSupplierCreditNotesFromReturnAsync(
+                    Guid.NewGuid(), f.SupplierReturnId, new DateTime(2026, 12, 10)));
+
+            note = await ap.PostSupplierCreditNoteAsync(f.CompanyId, note.Id, Guid.NewGuid());
+            Assert.Equal(ApSupplierCreditNoteStatus.Posted, note.Status);
+            Assert.True(note.JournalEntryId.HasValue);
+
+            var journal = await ctx.JournalEntries.Include(x => x.Lines)
+                .SingleAsync(x => x.Id == note.JournalEntryId.Value);
+            Assert.Equal(JournalStatus.Posted, journal.Status);
+            Assert.Equal(25.3m, journal.Lines.Sum(x => x.Debit));
+            Assert.Equal(25.3m, journal.Lines.Sum(x => x.Credit));
+            Assert.Equal(24.2m, journal.Lines.Where(x => x.GlAccountId == f.ApControlAccountId).Sum(x => x.Debit));
+            Assert.Equal(1.1m, journal.Lines.Where(x => x.GlAccountId == f.WhtAccountId).Sum(x => x.Debit));
+            Assert.Equal(20m, journal.Lines.Where(x => x.GlAccountId == f.GrniAccountId).Sum(x => x.Credit));
+            Assert.Equal(2m, journal.Lines.Where(x => x.GlAccountId == f.VarianceAccountId).Sum(x => x.Credit));
+            Assert.Equal(3.3m, journal.Lines.Where(x => x.GlAccountId == f.VatAccountId).Sum(x => x.Credit));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.ReverseSupplierCreditNoteAsync(f.CompanyId, note.Id,
+                    new DateTime(2026, 12, 12), Guid.NewGuid(), "Applications still active"));
+
+            var application = await ap.ApplySupplierCreditAsync(f.CompanyId, note.Id,
+                f.TargetInvoiceId, 12m, new DateTime(2026, 12, 11));
+            Assert.Equal(12m, application.AppliedAmount);
+            var appliedNote = await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == note.Id);
+            var appliedInvoice = await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId);
+            Assert.Equal(12.2m, appliedNote.CreditBalance);
+            Assert.Equal(38m, appliedInvoice.Outstanding);
+            Assert.Equal(InvoiceStatus.Partial, appliedInvoice.Status);
+
+            await ap.ReverseSupplierCreditApplicationAsync(f.CompanyId, application.Id,
+                new DateTime(2026, 12, 12), Guid.NewGuid(), "Restore invoice and credit balances");
+            var restoredNote = await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == note.Id);
+            var restoredInvoice = await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId);
+            Assert.Equal(24.2m, restoredNote.CreditBalance);
+            Assert.Equal(50m, restoredInvoice.Outstanding);
+            Assert.Equal(InvoiceStatus.Partial, restoredInvoice.Status);
+
+            var reversed = await ap.ReverseSupplierCreditNoteAsync(f.CompanyId, note.Id,
+                new DateTime(2026, 12, 13), Guid.NewGuid(), "Return credit was entered in error");
+            Assert.Equal(ApSupplierCreditNoteStatus.Reversed, reversed.Status);
+            Assert.Equal(0m, reversed.CreditBalance);
+            Assert.True(reversed.ReversalJournalEntryId.HasValue);
+        }
+
+        await using var verify = db.NewContext(f.CompanyId);
+        var source = await verify.ApInvoices.SingleAsync(x => x.Id == f.ApInvoiceId);
+        Assert.Equal(InvoiceStatus.Paid, source.Status);
+        Assert.Equal(0m, source.Outstanding);
+        Assert.Equal(f.SourceJournalId, source.JournalEntryId);
+        Assert.Equal(0, await verify.JournalEntries.CountAsync(x =>
+            x.CompanyId == f.CompanyId && x.ReversalOfId == f.SourceJournalId));
+        var credit = await verify.ApSupplierCreditNotes.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == creditNoteId);
+        Assert.Equal(ApSupplierCreditNoteStatus.Reversed, credit.Status);
+        var original = await verify.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == credit.JournalEntryId);
+        var reversal = await verify.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == credit.ReversalJournalEntryId);
+        Assert.Equal(original.Id, reversal.ReversalOfId);
+        Assert.Equal(original.Lines.Sum(x => x.Debit), reversal.Lines.Sum(x => x.Credit));
+        Assert.Equal(original.Lines.Sum(x => x.Credit), reversal.Lines.Sum(x => x.Debit));
+    }
+
+    [PostgresFact]
+    public async Task Supplier_credit_creation_accepts_partially_settled_source_invoice()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db, InvoiceStatus.Partial);
+        await using var ctx = db.NewContext(f.CompanyId);
+        var note = Assert.Single(await Ap(ctx).CreateSupplierCreditNotesFromReturnAsync(
+            f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 10)));
+        Assert.Equal(24.2m, note.SupplierCreditAmount);
+        Assert.Equal(InvoiceStatus.Partial,
+            (await ctx.ApInvoices.SingleAsync(x => x.Id == f.ApInvoiceId)).Status);
+    }
+
+    [PostgresFact]
+    public async Task Concurrent_creation_for_one_supplier_return_creates_only_one_active_credit_note()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db, InvoiceStatus.Paid);
+        var results = await Task.WhenAll(Enumerable.Range(0, 2).Select(async _ =>
+        {
+            await using var ctx = db.NewContext(f.CompanyId);
+            try
+            {
+                var notes = await Ap(ctx).CreateSupplierCreditNotesFromReturnAsync(
+                    f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 10));
+                return notes.Count == 1;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }));
+        Assert.Single(results.Where(x => x));
+        Assert.Single(results.Where(x => !x));
+        await using var verify = db.NewContext(f.CompanyId);
+        Assert.Equal(1, await verify.ApSupplierCreditNotes.CountAsync(x =>
+            x.CompanyId == f.CompanyId && x.SupplierReturnId == f.SupplierReturnId &&
+            x.Status != ApSupplierCreditNoteStatus.Reversed));
+    }
+}
