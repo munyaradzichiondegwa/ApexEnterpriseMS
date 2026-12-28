@@ -414,9 +414,20 @@ namespace ApexERP.Application.Services
                         select new { line.QuantityReceived, line.UnitCost }).ToListAsync(token);
                     var returned = await (from line in _db.SupplierReturnLines
                         join supplierReturn in _db.SupplierReturns on line.SupplierReturnId equals supplierReturn.Id
-                        join po in _db.PurchaseOrders on supplierReturn.PurchaseOrderId equals po.Id
+                        join receiptLine in _db.GoodsReceiptLines on line.GoodsReceiptLineId equals receiptLine.Id
                         join receipt in _db.GoodsReceipts on supplierReturn.GoodsReceiptId equals receipt.Id
+                        join po in _db.PurchaseOrders on supplierReturn.PurchaseOrderId equals po.Id
                         where line.CompanyId == companyId && supplierReturn.CompanyId == companyId &&
+                            receiptLine.CompanyId == companyId && receiptLine.GoodsReceiptId == receipt.Id &&
+                            receiptLine.InventoryMovementId.HasValue &&
+                            _db.InventoryMovements.Any(m => m.CompanyId == companyId &&
+                                m.Id == receiptLine.InventoryMovementId.Value &&
+                                m.InventoryItemId == receiptLine.InventoryItemId &&
+                                m.MovementType == MovementType.GRN &&
+                                m.Quantity == receiptLine.QuantityReceived && m.UnitCost == receiptLine.UnitCost &&
+                                m.JournalEntryId.HasValue &&
+                                _db.JournalEntries.Any(j => j.CompanyId == companyId &&
+                                    j.Id == m.JournalEntryId.Value && j.Status == JournalStatus.Posted)) &&
                             po.CompanyId == companyId && receipt.CompanyId == companyId &&
                             supplierReturn.Status == "Posted" &&
                             po.ProjectId == project.Id &&
