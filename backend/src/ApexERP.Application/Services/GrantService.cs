@@ -603,21 +603,128 @@ namespace ApexERP.Application.Services
             var totalActual = budgetLines.Where(x => accounts[x.GlAccountId].Type == GlAccountType.Expense)
                 .Sum(x => x.Actual);
 
-            // Recovery journals use GRANT-RECOVERY-{grantId}-{yyyyMM}; sum the income
-            // side net of exact posted reversals, rather than matching GrantNo as a reference
-            // or counting the expense debit as recovered income.
+            // Recovery journals use an exact GRANT-RECOVERY-{grantId}-{yyyyMM}
+            // reference. Validate the two-sided grant-tagged journal before including its
+            // income leg; a forged prefix or a balanced but misclassified journal is not
+            // donor-report evidence. Load the full recovery history so reversals can be
+            // checked against their original, even when the two entries fall in different
+            // reporting periods.
             var recoveryPrefix = $"GRANT-RECOVERY-{grantId:N}-";
-            var indirectRecovered = await (
-                from journal in _db.JournalEntries.AsNoTracking()
-                join line in _db.JournalLines.AsNoTracking() on journal.Id equals line.JournalEntryId
-                join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
-                where journal.CompanyId == companyId && journal.EntryDate >= start && journal.EntryDate < endExclusive &&
-                    journal.Source == JournalSource.Manual &&
-                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
-                    journal.Reference != null && journal.Reference.StartsWith(recoveryPrefix) &&
-                    line.GrantId == grantId && account.CompanyId == companyId && account.Type == GlAccountType.Income
-                select (decimal?)(line.BaseCredit - line.BaseDebit))
-                .SumAsync(ct) ?? 0m;
+            var recoveryEntries = await _db.JournalEntries.AsNoTracking()
+                .Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && x.Source == JournalSource.Manual &&
+                    (x.Status == JournalStatus.Posted || x.Status == JournalStatus.Reversed) &&
+                    x.Reference != null && x.Reference.StartsWith(recoveryPrefix))
+                .ToListAsync(ct);
+            var recoveryAccountIds = recoveryEntries.SelectMany(x => x.Lines)
+                .Select(x => x.GlAccountId).Distinct().ToArray();
+            var recoveryAccounts = await _db.GlAccounts.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && recoveryAccountIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+            var recoveryById = recoveryEntries.ToDictionary(x => x.Id);
+            decimal indirectRecovered = 0m;
+
+            bool ValidRecoveryStructure(JournalEntry journal, out JournalLine expenseLine, out JournalLine incomeLine)
+            {
+                expenseLine = null!;
+                incomeLine = null!;
+                var suffix = journal.Reference!.Substring(recoveryPrefix.Length);
+                if (suffix.Length != 6 || !int.TryParse(suffix[..4], out var year) ||
+                    !int.TryParse(suffix[4..], out var month) || year < 1 || month is < 1 or > 12 ||
+                    journal.Lines.Count != 2 ||
+                    journal.Lines.Any(x => x.GrantId != grantId || !recoveryAccounts.ContainsKey(x.GlAccountId)))
+                    return false;
+
+                expenseLine = journal.Lines.SingleOrDefault(x =>
+                    recoveryAccounts[x.GlAccountId].Type == GlAccountType.Expense)!;
+                incomeLine = journal.Lines.SingleOrDefault(x =>
+                    recoveryAccounts[x.GlAccountId].Type == GlAccountType.Income)!;
+                if (expenseLine == null || incomeLine == null ||
+                    expenseLine.GlAccountId == incomeLine.GlAccountId ||
+                    string.IsNullOrWhiteSpace(expenseLine.Currency) ||
+                    !string.Equals(expenseLine.Currency, incomeLine.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    expenseLine.ExchangeRate <= 0m || expenseLine.ExchangeRate != incomeLine.ExchangeRate)
+                    return false;
+
+                var originalDirection = expenseLine.Debit > 0m && expenseLine.Credit == 0m &&
+                    incomeLine.Credit > 0m && incomeLine.Debit == 0m;
+                var reversalDirection = expenseLine.Credit > 0m && expenseLine.Debit == 0m &&
+                    incomeLine.Debit > 0m && incomeLine.Credit == 0m;
+                var expenseAmount = expenseLine.Debit - expenseLine.Credit;
+                var incomeAmount = incomeLine.Credit - incomeLine.Debit;
+                var expenseBase = expenseLine.BaseDebit - expenseLine.BaseCredit;
+                var incomeBase = incomeLine.BaseCredit - incomeLine.BaseDebit;
+                if ((!originalDirection && !reversalDirection) ||
+                    expenseAmount != incomeAmount || expenseBase != incomeBase ||
+                    Math.Abs(expenseLine.BaseDebit - expenseLine.Debit * expenseLine.ExchangeRate) > 0.005m ||
+                    Math.Abs(expenseLine.BaseCredit - expenseLine.Credit * expenseLine.ExchangeRate) > 0.005m ||
+                    Math.Abs(incomeLine.BaseDebit - incomeLine.Debit * incomeLine.ExchangeRate) > 0.005m ||
+                    Math.Abs(incomeLine.BaseCredit - incomeLine.Credit * incomeLine.ExchangeRate) > 0.005m)
+                    return false;
+
+                if (journal.ReversalOfId == null)
+                    return journal.EntryDate.Year == year && journal.EntryDate.Month == month &&
+                        originalDirection && journal.Status is JournalStatus.Posted or JournalStatus.Reversed;
+
+                if (!recoveryById.TryGetValue(journal.ReversalOfId.Value, out var original) ||
+                    original.ReversalOfId != null || original.Status != JournalStatus.Reversed ||
+                    original.CompanyId != journal.CompanyId || original.Source != journal.Source ||
+                    !string.Equals(original.Reference, journal.Reference, StringComparison.Ordinal) ||
+                    journal.EntryDate.Date < original.EntryDate.Date ||
+                    !ValidRecoveryStructureWithoutRecursion(original, out var originalExpense, out var originalIncome))
+                    return false;
+
+                return reversalDirection &&
+                    expenseLine.GlAccountId == originalExpense.GlAccountId &&
+                    incomeLine.GlAccountId == originalIncome.GlAccountId &&
+                    expenseLine.Debit == originalExpense.Credit &&
+                    expenseLine.Credit == originalExpense.Debit &&
+                    incomeLine.Debit == originalIncome.Credit &&
+                    incomeLine.Credit == originalIncome.Debit &&
+                    expenseLine.BaseDebit == originalExpense.BaseCredit &&
+                    expenseLine.BaseCredit == originalExpense.BaseDebit &&
+                    incomeLine.BaseDebit == originalIncome.BaseCredit &&
+                    incomeLine.BaseCredit == originalIncome.BaseDebit &&
+                    string.Equals(expenseLine.Currency, originalExpense.Currency, StringComparison.OrdinalIgnoreCase) &&
+                    expenseLine.ExchangeRate == originalExpense.ExchangeRate;
+            }
+
+            bool ValidRecoveryStructureWithoutRecursion(JournalEntry journal, out JournalLine expenseLine, out JournalLine incomeLine)
+            {
+                expenseLine = null!;
+                incomeLine = null!;
+                if (journal.Reference == null) return false;
+                var suffix = journal.Reference.Substring(recoveryPrefix.Length);
+                if (suffix.Length != 6 || !int.TryParse(suffix[..4], out var year) ||
+                    !int.TryParse(suffix[4..], out var month) || year < 1 || month is < 1 or > 12 ||
+                    journal.EntryDate.Year != year || journal.EntryDate.Month != month ||
+                    journal.Lines.Count != 2 ||
+                    journal.Lines.Any(x => x.GrantId != grantId || !recoveryAccounts.ContainsKey(x.GlAccountId)))
+                    return false;
+                expenseLine = journal.Lines.SingleOrDefault(x =>
+                    recoveryAccounts[x.GlAccountId].Type == GlAccountType.Expense)!;
+                incomeLine = journal.Lines.SingleOrDefault(x =>
+                    recoveryAccounts[x.GlAccountId].Type == GlAccountType.Income)!;
+                if (expenseLine == null || incomeLine == null ||
+                    !string.Equals(expenseLine.Currency, incomeLine.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    expenseLine.ExchangeRate <= 0m || expenseLine.ExchangeRate != incomeLine.ExchangeRate)
+                    return false;
+                return expenseLine.Debit > 0m && expenseLine.Credit == 0m &&
+                    incomeLine.Credit > 0m && incomeLine.Debit == 0m &&
+                    expenseLine.Debit == incomeLine.Credit &&
+                    expenseLine.BaseDebit == incomeLine.BaseCredit &&
+                    Math.Abs(expenseLine.BaseDebit - expenseLine.Debit * expenseLine.ExchangeRate) <= 0.005m;
+            }
+
+            foreach (var journal in recoveryEntries.Where(x => x.EntryDate >= start && x.EntryDate < endExclusive))
+            {
+                if (!ValidRecoveryStructure(journal, out _, out var incomeLine))
+                    throw new InvalidOperationException($"Grant recovery journal {journal.EntryNo} has an invalid reference, account classification, currency, amount, grant tag or reversal link; it is excluded from donor reporting.");
+                if (journal.ReversalOfId == null && journal.Status == JournalStatus.Reversed &&
+                    !recoveryEntries.Any(x => x.ReversalOfId == journal.Id && x.Status == JournalStatus.Posted))
+                    throw new InvalidOperationException($"Grant recovery journal {journal.EntryNo} is marked reversed but its posted reversal evidence is missing.");
+                indirectRecovered += incomeLine.BaseCredit - incomeLine.BaseDebit;
+            }
 
             var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct);
             decimal fxVariance = 0m;
