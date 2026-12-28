@@ -91,6 +91,41 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         Assert.Equal(100m, reconciled.ControlAccounts.Single(x => x.AccountRole == "Asset cost").SubledgerBalance);
         Assert.Equal(100m, reconciled.ControlAccounts.Single(x => x.AccountRole == "Asset cost").LedgerBalance);
 
+        var depreciationEntries = await service.RunMonthlyDepreciationAsync(companyId, today);
+        var depreciationEntry = Assert.Single(depreciationEntries);
+        var depreciationJournal = await ctx.JournalEntries.SingleAsync(x =>
+            x.Id == depreciationEntry.JournalEntryId);
+        var afterDepreciation = await service.GetLifecycleReconciliationAsync(companyId);
+        Assert.True(afterDepreciation.Reconciled,
+            string.Join("; ", afterDepreciation.Rows.Single().Exceptions));
+
+        // A balanced, posted journal is not enough: unexpected balanced lines must not
+        // be allowed to hide a misstatement in the depreciation source evidence.
+        var extraExpenseLine = new JournalLine
+        {
+            Id = Guid.NewGuid(), JournalEntryId = depreciationJournal.Id,
+            GlAccountId = expenseAccountId, Debit = 1m, Credit = 0m,
+            BaseDebit = 1m, BaseCredit = 0m, Currency = "USD", ExchangeRate = 1m,
+            Narrative = "Unexpected depreciation expense"
+        };
+        var extraBankLine = new JournalLine
+        {
+            Id = Guid.NewGuid(), JournalEntryId = depreciationJournal.Id,
+            GlAccountId = bankAccountId, Debit = 0m, Credit = 1m,
+            BaseDebit = 0m, BaseCredit = 1m, Currency = "USD", ExchangeRate = 1m,
+            Narrative = "Offsetting unsupported entry"
+        };
+        ctx.JournalLines.AddRange(extraExpenseLine, extraBankLine);
+        await ctx.SaveChangesAsync();
+        var alteredDepreciation = await service.GetLifecycleReconciliationAsync(companyId);
+        var alteredDepreciationRow = alteredDepreciation.Rows.Single(x => x.AssetId == assetId);
+        Assert.False(alteredDepreciationRow.JournalEvidenceComplete);
+        Assert.Contains(alteredDepreciationRow.Exceptions, x =>
+            x.Contains("exact expense and accumulated-depreciation lines by cost centre"));
+        ctx.JournalLines.RemoveRange(extraExpenseLine, extraBankLine);
+        await ctx.SaveChangesAsync();
+        Assert.True((await service.GetLifecycleReconciliationAsync(companyId)).Reconciled);
+
         // A balanced control account is not sufficient if the asset register has no
         // direct acquisition-line link (or posted component-allocation source).
         var registeredAsset = await ctx.FixedAssets.SingleAsync(x => x.Id == assetId);
