@@ -789,7 +789,8 @@ namespace ApexERP.Application.Services
         public async Task<FixedAssetLifecycleReconciliation> GetLifecycleReconciliationAsync(
             Guid companyId, CancellationToken ct = default)
         {
-            var functionalCurrency = await _db.Companies.Where(x => x.Id == companyId)
+            var functionalCurrency = await _db.Companies.IgnoreQueryFilters()
+                .Where(x => x.Id == companyId && x.TenantId == _db.CurrentTenantId)
                 .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(ct);
             if (string.IsNullOrWhiteSpace(functionalCurrency))
                 throw new InvalidOperationException("Company functional currency is not configured for fixed-asset reconciliation.");
