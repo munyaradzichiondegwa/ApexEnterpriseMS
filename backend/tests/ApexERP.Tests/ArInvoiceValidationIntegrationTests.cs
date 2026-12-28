@@ -115,4 +115,56 @@ public sealed class ArInvoiceValidationIntegrationTests
         Assert.Empty(await ctx.ArInvoices.ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task AR_receipt_is_linked_to_the_originating_bank_account_and_cashbook_transaction()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db);
+        var bankGlId = Guid.NewGuid();
+        var arControlId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+        var bankAccountId = Guid.NewGuid();
+        await using (var seed = db.NewContext(f.CompanyId))
+        {
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = f.CompanyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = bankGlId, CompanyId = f.CompanyId, Code = "1000", Name = "Operating bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true },
+                new GlAccount { Id = arControlId, CompanyId = f.CompanyId, Code = "1200", Name = "Trade receivables", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.BankAccounts.Add(new BankAccount
+            {
+                Id = bankAccountId, CompanyId = f.CompanyId, Name = "Operating bank",
+                AccountNo = "AR-RECEIPT-001", BankName = "Test Bank", Currency = "USD",
+                GlAccountId = bankGlId
+            });
+            seed.ArInvoices.Add(new ArInvoice
+            {
+                Id = invoiceId, CompanyId = f.CompanyId, CustomerId = f.CustomerId,
+                InvoiceNo = "AR-RECEIPT-001", InvoiceDate = new DateTime(2026, 12, 1),
+                DueDate = new DateTime(2026, 12, 31), Currency = "USD", ExchangeRate = 1m,
+                Subtotal = 25m, Total = 25m, Outstanding = 25m, Status = InvoiceStatus.Posted
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(f.CompanyId);
+        var service = CreateService(ctx);
+        var receipt = await service.ReceiveAndAllocateAsync(f.CompanyId, f.CustomerId,
+            new DateTime(2026, 12, 10), "USD", 25m, PaymentMethod.BankTransfer,
+            "BANK-AR-RECEIPT-001", bankGlId, arControlId,
+            new Dictionary<Guid, decimal> { [invoiceId] = 25m });
+
+        Assert.Equal(bankAccountId, receipt.BankAccountId);
+        var bankTransaction = await ctx.BankTransactions.SingleAsync(x =>
+            x.CompanyId == f.CompanyId && x.JournalEntryId == receipt.JournalEntryId);
+        Assert.Equal(bankAccountId, bankTransaction.BankAccountId);
+        Assert.Equal(0m, bankTransaction.Debit);
+        Assert.Equal(25m, bankTransaction.Credit);
+        Assert.Equal("BANK-AR-RECEIPT-001", bankTransaction.Reference);
+        Assert.False(bankTransaction.IsReconciled);
+    }
+
 }
