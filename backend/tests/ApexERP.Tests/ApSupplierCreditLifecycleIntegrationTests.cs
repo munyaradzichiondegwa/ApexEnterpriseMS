@@ -353,7 +353,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
                     new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(), "Applications still active"));
 
             var application = await ap.ApplySupplierCreditAsync(f.CompanyId, note.Id,
-                f.TargetInvoiceId, 12m, new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc));
+                f.TargetInvoiceId, 12m, new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid());
             Assert.Equal(12m, application.AppliedAmount);
             var appliedNote = await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == note.Id);
             var appliedInvoice = await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId);
