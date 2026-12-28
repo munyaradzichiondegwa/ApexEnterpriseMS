@@ -68,13 +68,16 @@ function SidebarNavigation({
   const [expanded, setExpanded] = useState<Set<string>>(
     () => new Set(["overview", "finance", "operations", "people"])
   );
-  const allowed = new Set(items.map((item) => item.href));
+  const allowed = new Map(items.map((item) => [item.href, item]));
   const normalizedQuery = query.trim().toLowerCase();
   const dashboardMatches = DASHBOARD.label.toLowerCase().includes(normalizedQuery);
   const groups = NAV_GROUPS.map((group) => ({
     ...group,
-    items: group.items.filter((item) => allowed.has(item.href) &&
-      (!normalizedQuery || item.label.toLowerCase().includes(normalizedQuery))),
+    items: group.items.flatMap((item) => {
+      const visibleItem = allowed.get(item.href);
+      return visibleItem && (!normalizedQuery || item.label.toLowerCase().includes(normalizedQuery))
+        ? [visibleItem] : [];
+    }),
   })).filter((group) => group.items.length > 0);
 
   useEffect(() => {
