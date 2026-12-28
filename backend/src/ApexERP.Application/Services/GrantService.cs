@@ -491,6 +491,8 @@ namespace ApexERP.Application.Services
             currency = currency.Trim().ToUpperInvariant();
             if (!string.Equals(currency, grant.Currency.Trim(), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Sub-award commitments must use the grant award currency; cross-currency commitments require a separately approved conversion and cannot be compared at face value.");
+            if (startDate.Date < grant.StartDate.Date || endDate.Date > grant.EndDate.Date)
+                throw new InvalidOperationException("A sub-award's effective dates must fall entirely within the grant award period.");
             var alreadyCommitted = await _db.SubAwards.Where(s => s.GrantId == grantId && s.CompanyId == companyId && s.Status == SubAwardStatus.Active)
                 .SumAsync(s => s.Amount, ct);
             if (alreadyCommitted + amount > grant.AwardAmount)
@@ -531,6 +533,8 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Sub-award not found.");
                 if (subAward.Status != SubAwardStatus.Active)
                     throw new InvalidOperationException("Only active sub-awards can receive disbursements.");
+                if (date.Date < subAward.StartDate.Date || date.Date > subAward.EndDate.Date)
+                    throw new InvalidOperationException("A sub-award disbursement date must fall within the approved sub-award period.");
 
                 var persistedDisbursements = await _db.SubAwardDisbursements
                     .Where(x => x.SubAwardId == subAwardId)
