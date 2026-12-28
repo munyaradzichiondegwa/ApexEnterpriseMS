@@ -523,6 +523,8 @@ namespace ApexERP.Application.Services
                     .Select(s => (Guid?)s.GrantId).FirstOrDefaultAsync(token)
                     ?? throw new InvalidOperationException("Sub-award not found.");
                 await _db.AcquireTransactionLockAsync(
+                    $"grant-subaward:{companyId:N}:{grantId:N}", token);
+                await _db.AcquireTransactionLockAsync(
                     $"grant-subaward-disbursement:{companyId:N}:{subAwardId:N}", token);
                 var subAward = await _db.SubAwards.FirstOrDefaultAsync(s =>
                     s.Id == subAwardId && s.CompanyId == companyId && s.GrantId == grantId, token)
