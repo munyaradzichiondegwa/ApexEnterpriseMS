@@ -58,12 +58,11 @@ const NAV_GROUPS: NavGroup[] = [
 ];
 
 function SidebarNavigation({
-  pathname, items, query, onQueryChange, onNavigate,
+  pathname, items, query, onNavigate,
 }: {
   pathname: string;
   items: NavItem[];
   query: string;
-  onQueryChange: (value: string) => void;
   onNavigate?: () => void;
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(
@@ -271,7 +270,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       pathname={pathname}
       items={visibleNav}
       query={navQuery}
-      onQueryChange={setNavQuery}
       onNavigate={onNavigate}
     />
   );
