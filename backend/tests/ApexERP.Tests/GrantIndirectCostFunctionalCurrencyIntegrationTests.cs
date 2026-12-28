@@ -166,7 +166,7 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
         var malformedReport = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             grants.GenerateDonorReportAsync(companyId, grantId,
                 new DateTime(2026, 12, 1), new DateTime(2026, 12, 31)));
-        Assert.Contains("invalid reference, account classification, currency, amount or reversal link",
+        Assert.Contains("grant tag or reversal link",
             malformedReport.Message, StringComparison.OrdinalIgnoreCase);
 
         // A matching reference is not sufficient for idempotency: reject an otherwise
