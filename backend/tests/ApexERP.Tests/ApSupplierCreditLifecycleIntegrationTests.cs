@@ -127,7 +127,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         seed.PurchaseOrders.Add(new PurchaseOrder
         {
             Id = purchaseOrderId, CompanyId = companyId, VendorId = vendorId,
-            PoNo = "PO-CREDIT-001", IssueDate = new DateTime(2026, 12, 1),
+            PoNo = "PO-CREDIT-001", IssueDate = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
             Status = PurchaseOrderStatus.Fulfilled, Currency = "USD", Total = 100m,
             Lines = new List<PurchaseOrderLine>
             {
@@ -142,7 +142,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         seed.GoodsReceipts.Add(new GoodsReceipt
         {
             Id = goodsReceiptId, CompanyId = companyId, GrnNo = "GRN-CREDIT-001",
-            PurchaseOrderId = purchaseOrderId, ReceiptDate = new DateTime(2026, 12, 8),
+            PurchaseOrderId = purchaseOrderId, ReceiptDate = new DateTime(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc),
             Lines = new List<GoodsReceiptLine>
             {
                 new()
@@ -157,28 +157,32 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         {
             Id = vatCodeId, CompanyId = companyId, Code = "VAT15",
             Name = "VAT 15 percent", Rate = 0.15m, Type = TaxType.VAT,
-            IsActive = true, EffectiveFrom = new DateTime(2026, 1, 1)
+            IsActive = true, EffectiveFrom = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
         });
         seed.TaxAccountMappings.AddRange(
             new TaxAccountMapping
             {
                 Id = vatMappingId, CompanyId = companyId, TaxType = TaxType.VAT,
                 Purpose = "AP-VAT-INPUT", TaxCodeId = vatCodeId, GlAccountId = vatAccountId,
-                VersionNumber = 1, EffectiveFrom = new DateTime(2026, 1, 1),
-                Status = TaxConfigurationStatus.Approved
+                VersionNumber = 1, EffectiveFrom = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                Status = TaxConfigurationStatus.Approved,
+                SubmittedBy = Guid.NewGuid(), SubmittedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
             },
             new TaxAccountMapping
             {
                 Id = whtMappingId, CompanyId = companyId, TaxType = TaxType.WHT,
                 Purpose = "AP-WHT-PAYABLE", GlAccountId = whtAccountId,
-                VersionNumber = 1, EffectiveFrom = new DateTime(2026, 1, 1),
-                Status = TaxConfigurationStatus.Approved
+                VersionNumber = 1, EffectiveFrom = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                Status = TaxConfigurationStatus.Approved,
+                SubmittedBy = Guid.NewGuid(), SubmittedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
             });
 
         var sourceJournal = new JournalEntry
         {
             Id = sourceJournalId, CompanyId = companyId, EntryNo = "JE-AP-SOURCE-001",
-            Description = "Original AP invoice posting", EntryDate = new DateTime(2026, 12, 1),
+            Description = "Original AP invoice posting", EntryDate = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
             PeriodId = periodId, Source = JournalSource.AP, Reference = sourceInvoiceNo,
             Status = JournalStatus.Posted,
             Lines = new List<JournalLine>
@@ -194,8 +198,8 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         seed.ApInvoices.Add(new ApInvoice
         {
             Id = apInvoiceId, CompanyId = companyId, InvoiceNo = sourceInvoiceNo,
-            SupplierId = supplierId, InvoiceDate = new DateTime(2026, 12, 1),
-            DueDate = new DateTime(2026, 12, 31), Currency = "USD", ExchangeRate = 1m,
+            SupplierId = supplierId, InvoiceDate = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+            DueDate = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc), Currency = "USD", ExchangeRate = 1m,
             Subtotal = 110m, VatAmount = 16.5m, WhtAmount = 5.5m, Total = 126.5m,
             Outstanding = sourceOutstanding, Status = sourceStatus, JournalEntryId = sourceJournalId,
             PurchaseOrderId = purchaseOrderId, MatchStatus = "Matched",
@@ -233,9 +237,9 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             {
                 Id = supplierReturnId, CompanyId = companyId, ReturnNumber = "SR-CREDIT-001",
                 GoodsReceiptId = goodsReceiptId, PurchaseOrderId = purchaseOrderId,
-                ReturnDate = new DateTime(2026, 12, 10), Reason = "Damaged invoiced stock",
+                ReturnDate = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc), Reason = "Damaged invoiced stock",
                 Status = "Posted", PreparedBy = Guid.NewGuid(), PostedBy = Guid.NewGuid(),
-                PostedAt = new DateTime(2026, 12, 10),
+                PostedAt = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc),
                 Lines = new List<SupplierReturnLine>
                 {
                     new()
@@ -250,9 +254,9 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             {
                 Id = overCreditReturnId, CompanyId = companyId, ReturnNumber = "SR-CREDIT-OVER",
                 GoodsReceiptId = goodsReceiptId, PurchaseOrderId = purchaseOrderId,
-                ReturnDate = new DateTime(2026, 12, 11), Reason = "Over-credit attempt",
+                ReturnDate = new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc), Reason = "Over-credit attempt",
                 Status = "Posted", PreparedBy = Guid.NewGuid(), PostedBy = Guid.NewGuid(),
-                PostedAt = new DateTime(2026, 12, 11),
+                PostedAt = new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc),
                 Lines = new List<SupplierReturnLine>
                 {
                     new()
@@ -266,7 +270,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         var targetJournal = new JournalEntry
         {
             Id = targetJournalId, CompanyId = companyId, EntryNo = "JE-AP-TARGET-001",
-            Description = "Target AP invoice posting", EntryDate = new DateTime(2026, 12, 5),
+            Description = "Target AP invoice posting", EntryDate = new DateTime(2026, 12, 5, 0, 0, 0, DateTimeKind.Utc),
             PeriodId = periodId, Source = JournalSource.AP, Reference = "AP-TARGET-001",
             Status = JournalStatus.Posted,
             Lines = new List<JournalLine>
@@ -279,8 +283,8 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         seed.ApInvoices.Add(new ApInvoice
         {
             Id = targetInvoiceId, CompanyId = companyId, InvoiceNo = "AP-TARGET-001",
-            SupplierId = supplierId, InvoiceDate = new DateTime(2026, 12, 5),
-            DueDate = new DateTime(2026, 12, 31), Currency = "USD", ExchangeRate = 1m,
+            SupplierId = supplierId, InvoiceDate = new DateTime(2026, 12, 5, 0, 0, 0, DateTimeKind.Utc),
+            DueDate = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc), Currency = "USD", ExchangeRate = 1m,
             Subtotal = 60m, Total = 60m, Outstanding = 50m,
             Status = InvoiceStatus.Partial, JournalEntryId = targetJournalId,
             MatchStatus = "NotRequired"
@@ -306,7 +310,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         {
             var ap = Ap(ctx);
             var notes = await ap.CreateSupplierCreditNotesFromReturnAsync(
-                f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 10));
+                f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc));
             var note = Assert.Single(notes);
             creditNoteId = note.Id;
 
@@ -321,13 +325,13 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 ap.CreateSupplierCreditNotesFromReturnAsync(
-                    f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 10)));
+                    f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc)));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 ap.CreateSupplierCreditNotesFromReturnAsync(
-                    f.CompanyId, f.OverCreditReturnId, new DateTime(2026, 12, 11)));
+                    f.CompanyId, f.OverCreditReturnId, new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc)));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 ap.CreateSupplierCreditNotesFromReturnAsync(
-                    Guid.NewGuid(), f.SupplierReturnId, new DateTime(2026, 12, 10)));
+                    Guid.NewGuid(), f.SupplierReturnId, new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc)));
 
             note = await ap.PostSupplierCreditNoteAsync(f.CompanyId, note.Id, Guid.NewGuid());
             Assert.Equal(ApSupplierCreditNoteStatus.Posted, note.Status);
@@ -346,10 +350,10 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 ap.ReverseSupplierCreditNoteAsync(f.CompanyId, note.Id,
-                    new DateTime(2026, 12, 12), Guid.NewGuid(), "Applications still active"));
+                    new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(), "Applications still active"));
 
             var application = await ap.ApplySupplierCreditAsync(f.CompanyId, note.Id,
-                f.TargetInvoiceId, 12m, new DateTime(2026, 12, 11));
+                f.TargetInvoiceId, 12m, new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc));
             Assert.Equal(12m, application.AppliedAmount);
             var appliedNote = await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == note.Id);
             var appliedInvoice = await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId);
@@ -358,7 +362,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Assert.Equal(InvoiceStatus.Partial, appliedInvoice.Status);
 
             await ap.ReverseSupplierCreditApplicationAsync(f.CompanyId, application.Id,
-                new DateTime(2026, 12, 12), Guid.NewGuid(), "Restore invoice and credit balances");
+                new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(), "Restore invoice and credit balances");
             var restoredNote = await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == note.Id);
             var restoredInvoice = await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId);
             Assert.Equal(24.2m, restoredNote.CreditBalance);
@@ -366,7 +370,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Assert.Equal(InvoiceStatus.Partial, restoredInvoice.Status);
 
             var reversed = await ap.ReverseSupplierCreditNoteAsync(f.CompanyId, note.Id,
-                new DateTime(2026, 12, 13), Guid.NewGuid(), "Return credit was entered in error");
+                new DateTime(2026, 12, 13, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(), "Return credit was entered in error");
             Assert.Equal(ApSupplierCreditNoteStatus.Reversed, reversed.Status);
             Assert.Equal(0m, reversed.CreditBalance);
             Assert.True(reversed.ReversalJournalEntryId.HasValue);
@@ -398,7 +402,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         var f = await SeedAsync(db, InvoiceStatus.Partial);
         await using var ctx = db.NewContext(f.CompanyId);
         var note = Assert.Single(await Ap(ctx).CreateSupplierCreditNotesFromReturnAsync(
-            f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 10)));
+            f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc)));
         Assert.Equal(24.2m, note.SupplierCreditAmount);
         Assert.Equal(InvoiceStatus.Partial,
             (await ctx.ApInvoices.SingleAsync(x => x.Id == f.ApInvoiceId)).Status);
@@ -415,7 +419,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             try
             {
                 var notes = await Ap(ctx).CreateSupplierCreditNotesFromReturnAsync(
-                    f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 10));
+                    f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc));
                 return notes.Count == 1;
             }
             catch (InvalidOperationException)
