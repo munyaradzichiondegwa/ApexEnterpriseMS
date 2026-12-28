@@ -775,7 +775,6 @@ namespace ApexERP.Application.Services
                 where returnLine.CompanyId == companyId &&
                     returnLine.SupplierReturnId == supplierReturn.Id &&
                     supplierReturnLineIds.Contains(returnLine.Id) &&
-                    receiptLine.CompanyId == companyId &&
                     receiptLine.GoodsReceiptId == supplierReturn.GoodsReceiptId &&
                     returnLine.InventoryItemId == receiptLine.InventoryItemId &&
                     returnLine.UnitCost == receiptLine.UnitCost &&
