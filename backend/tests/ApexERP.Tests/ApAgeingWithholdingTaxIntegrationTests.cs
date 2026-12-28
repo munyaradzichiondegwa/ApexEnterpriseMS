@@ -16,6 +16,8 @@ public sealed class ApAgeingWithholdingTaxIntegrationTests
         var supplierId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
         var journalId = Guid.NewGuid();
+        var partialJournalId = Guid.NewGuid();
+        var paidInvoiceJournalId = Guid.NewGuid();
         var invoiceId = Guid.NewGuid();
         var partialInvoiceId = Guid.NewGuid();
         var paymentId = Guid.NewGuid();
@@ -58,8 +60,21 @@ public sealed class ApAgeingWithholdingTaxIntegrationTests
                 Id = journalId, CompanyId = companyId, PeriodId = periodId,
                 EntryNo = "AP-WHT-AGE-1", EntryDate = invoiceDate,
                 Source = JournalSource.AP, Status = JournalStatus.Posted,
-                Reference = "WHT supplier invoice"
+                Reference = "PINV-WHT-AGE-1"
             });
+            seed.JournalEntries.AddRange(
+                new JournalEntry
+                {
+                    Id = partialJournalId, CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "AP-WHT-AGE-2", EntryDate = invoiceDate,
+                    Source = JournalSource.AP, Status = JournalStatus.Posted, Reference = "PINV-WHT-AGE-2"
+                },
+                new JournalEntry
+                {
+                    Id = paidInvoiceJournalId, CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "AP-WHT-AGE-3", EntryDate = invoiceDate,
+                    Source = JournalSource.AP, Status = JournalStatus.Posted, Reference = "PINV-WHT-AGE-3"
+                });
             seed.ApInvoices.Add(new ApInvoice
             {
                 Id = invoiceId, CompanyId = companyId, SupplierId = supplierId,
@@ -74,7 +89,7 @@ public sealed class ApAgeingWithholdingTaxIntegrationTests
                 Id = paymentJournalId, CompanyId = companyId, PeriodId = periodId,
                 EntryNo = "AP-WHT-AGE-PAY-1", EntryDate = new DateTime(2026, 12, 15),
                 Source = JournalSource.AP, Status = JournalStatus.Posted,
-                Reference = "Partial supplier payment"
+                Reference = "PAY-WHT-AGE-1"
             });
             seed.ApInvoices.Add(new ApInvoice
             {
@@ -83,7 +98,7 @@ public sealed class ApAgeingWithholdingTaxIntegrationTests
                 DueDate = asOfDate, Currency = "USD", ExchangeRate = 1m,
                 Subtotal = 100m, VatAmount = 0m, WhtAmount = 10m,
                 Total = 100m, Outstanding = 70m, Status = InvoiceStatus.Partial,
-                JournalEntryId = journalId
+                JournalEntryId = partialJournalId
             });
             seed.ApPayments.Add(new ApPayment
             {
@@ -103,7 +118,7 @@ public sealed class ApAgeingWithholdingTaxIntegrationTests
                 Id = paidPaymentJournalId, CompanyId = companyId, PeriodId = nextPeriodId,
                 EntryNo = "AP-WHT-AGE-PAY-2", EntryDate = new DateTime(2027, 1, 15),
                 Source = JournalSource.AP, Status = JournalStatus.Posted,
-                Reference = "Payment after ageing date"
+                Reference = "PAY-WHT-AGE-2"
             });
             seed.ApInvoices.Add(new ApInvoice
             {
@@ -199,33 +214,33 @@ public sealed class ApAgeingWithholdingTaxIntegrationTests
                 {
                     Id = reversedInvoiceJournalId, CompanyId = companyId, PeriodId = decemberPeriodId,
                     EntryNo = "AP-REV-AGE-INV-1", EntryDate = new DateTime(2026, 12, 1),
-                    Source = JournalSource.AP, Status = JournalStatus.Reversed, Reference = "Invoice reversed after year end"
+                    Source = JournalSource.AP, Status = JournalStatus.Reversed, Reference = "AP-REV-AGE-001"
                 },
                 new JournalEntry
                 {
                     Id = invoiceReversalJournalId, CompanyId = companyId, PeriodId = januaryPeriodId,
                     EntryNo = "AP-REV-AGE-INV-1-R", EntryDate = reversalDate,
                     Source = JournalSource.AP, Status = JournalStatus.Posted,
-                    ReversalOfId = reversedInvoiceJournalId, Reference = "Invoice reversal"
+                    ReversalOfId = reversedInvoiceJournalId, Reference = "AP-REV-AGE-001"
                 },
                 new JournalEntry
                 {
                     Id = activeInvoiceJournalId, CompanyId = companyId, PeriodId = decemberPeriodId,
                     EntryNo = "AP-REV-AGE-INV-2", EntryDate = new DateTime(2026, 12, 2),
-                    Source = JournalSource.AP, Status = JournalStatus.Posted, Reference = "Open invoice"
+                    Source = JournalSource.AP, Status = JournalStatus.Posted, Reference = "AP-REV-AGE-002"
                 },
                 new JournalEntry
                 {
                     Id = reversedPaymentJournalId, CompanyId = companyId, PeriodId = decemberPeriodId,
                     EntryNo = "AP-REV-AGE-PAY-1", EntryDate = new DateTime(2026, 12, 15),
-                    Source = JournalSource.AP, Status = JournalStatus.Reversed, Reference = "Payment later reversed"
+                    Source = JournalSource.AP, Status = JournalStatus.Reversed, Reference = "AP-REV-AGE-PAY-1"
                 },
                 new JournalEntry
                 {
                     Id = paymentReversalJournalId, CompanyId = companyId, PeriodId = januaryPeriodId,
                     EntryNo = "AP-REV-AGE-PAY-1-R", EntryDate = reversalDate,
                     Source = JournalSource.AP, Status = JournalStatus.Posted,
-                    ReversalOfId = reversedPaymentJournalId, Reference = "Payment reversal"
+                    ReversalOfId = reversedPaymentJournalId, Reference = "AP-REV-AGE-PAY-1"
                 });
             seed.ApInvoices.AddRange(
                 new ApInvoice

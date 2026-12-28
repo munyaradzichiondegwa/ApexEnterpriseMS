@@ -802,14 +802,14 @@ namespace ApexERP.Application.Services
             var candidateJournalIds = invoiceCandidates.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
             var invoiceJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.CompanyId == companyId && candidateJournalIds.Contains(x.Id))
-                .Select(x => new { x.Id, x.Status, x.EntryDate })
+                .Select(x => new { x.Id, x.Status, x.EntryDate, x.Source, x.Reference, x.ReversalOfId })
                 .ToListAsync(ct);
             var invoiceJournalById = invoiceJournals.ToDictionary(x => x.Id);
             var invoiceReversalIds = invoiceCandidates.Where(x => x.Status == InvoiceStatus.Cancelled &&
                 x.ReversalJournalEntryId.HasValue).Select(x => x.ReversalJournalEntryId!.Value).Distinct().ToArray();
             var invoiceReversalJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.CompanyId == companyId && invoiceReversalIds.Contains(x.Id))
-                .Select(x => new { x.Id, x.Status, x.EntryDate })
+                .Select(x => new { x.Id, x.Status, x.EntryDate, x.Source, x.Reference, x.ReversalOfId })
                 .ToListAsync(ct);
             var invoiceReversalById = invoiceReversalJournals.ToDictionary(x => x.Id);
             var invoices = new List<ApInvoice>();
@@ -817,14 +817,19 @@ namespace ApexERP.Application.Services
             {
                 if (!invoiceJournalById.TryGetValue(invoice.JournalEntryId!.Value, out var sourceJournal))
                     throw new InvalidOperationException("AP ageing requires every invoice to have a same-company source journal.");
+                if (sourceJournal.Source != JournalSource.AP || sourceJournal.Reference != invoice.InvoiceNo ||
+                    sourceJournal.ReversalOfId.HasValue || sourceJournal.EntryDate.Date != invoice.InvoiceDate.Date)
+                    throw new InvalidOperationException("AP ageing requires the exact same-company AP source journal, invoice reference and invoice date.");
                 if (sourceJournal.EntryDate >= endExclusive)
                     continue; // The invoice had not yet posted at the requested reporting date.
                 if (invoice.Status == InvoiceStatus.Cancelled)
                 {
                     if (!invoice.ReversalJournalEntryId.HasValue ||
                         !invoiceReversalById.TryGetValue(invoice.ReversalJournalEntryId.Value, out var reversalJournal) ||
-                        sourceJournal.Status != JournalStatus.Reversed || reversalJournal.Status != JournalStatus.Posted)
-                        throw new InvalidOperationException("A cancelled AP invoice requires its original reversed journal and same-company posted reversal journal.");
+                        sourceJournal.Status != JournalStatus.Reversed || reversalJournal.Status != JournalStatus.Posted ||
+                        reversalJournal.Source != JournalSource.AP || reversalJournal.ReversalOfId != sourceJournal.Id ||
+                        reversalJournal.Reference != sourceJournal.Reference || reversalJournal.EntryDate < sourceJournal.EntryDate)
+                        throw new InvalidOperationException("A cancelled AP invoice requires its original reversed journal and exact same-company posted AP reversal journal.");
                     if (reversalJournal.EntryDate < endExclusive)
                         continue; // Its liability had already been reversed at the reporting date.
                 }
@@ -845,8 +850,9 @@ namespace ApexERP.Application.Services
                     journal.CompanyId == companyId && invoiceIds.Contains(allocation.ApInvoiceId)
                 select new
                 {
-                    allocation.ApInvoiceId, payment.PaymentDate, journal.Id, journal.EntryDate,
-                    JournalStatus = journal.Status, allocation.AmountApplied
+                    allocation.ApInvoiceId, payment.PaymentDate, payment.PaymentNo, journal.Id, journal.EntryDate,
+                    JournalStatus = journal.Status, JournalSource = journal.Source, JournalReference = journal.Reference,
+                    JournalReversalOfId = journal.ReversalOfId, allocation.AmountApplied
                 }
             ).ToListAsync(ct);
             var allocationCounts = await _db.ApPaymentAllocations.IgnoreQueryFilters()
@@ -858,16 +864,23 @@ namespace ApexERP.Application.Services
             var paymentReversals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
                     paymentJournalIds.Contains(x.ReversalOfId.Value))
-                .Select(x => new { OriginalId = x.ReversalOfId!.Value, x.Status, x.EntryDate })
+                .Select(x => new { OriginalId = x.ReversalOfId!.Value, x.Status, x.EntryDate,
+                    x.Source, x.Reference, x.ReversalOfId })
                 .ToListAsync(ct);
             var paymentReversalsByOriginal = paymentReversals.GroupBy(x => x.OriginalId)
                 .ToDictionary(x => x.Key, x => x.ToList());
             if (paymentReversalsByOriginal.Any(x => x.Value.Count != 1) ||
                 rawAllocationRows.Any(x =>
+                    x.JournalSource != JournalSource.AP || x.JournalReference != x.PaymentNo ||
+                    x.JournalReversalOfId.HasValue || x.EntryDate.Date != x.PaymentDate.Date ||
                     (x.JournalStatus != JournalStatus.Posted && x.JournalStatus != JournalStatus.Reversed) ||
                     (x.JournalStatus == JournalStatus.Reversed &&
                         (!paymentReversalsByOriginal.TryGetValue(x.Id, out var reversal) ||
-                         reversal[0].Status != JournalStatus.Posted)) ||
+                         reversal[0].Status != JournalStatus.Posted ||
+                         reversal[0].Source != JournalSource.AP ||
+                         reversal[0].ReversalOfId != x.Id ||
+                         reversal[0].Reference != x.PaymentNo ||
+                         reversal[0].EntryDate < x.EntryDate)) ||
                     (x.JournalStatus == JournalStatus.Posted && paymentReversalsByOriginal.ContainsKey(x.Id))))
                 throw new InvalidOperationException("AP ageing is blocked by payment allocations with an invalid or incomplete payment-reversal journal history.");
             var allocationRows = rawAllocationRows.Select(x => new
