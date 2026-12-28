@@ -433,6 +433,8 @@ public sealed class InventoryCountTraceabilityIntegrationTests
         var companyId = Guid.NewGuid();
         var warehouseId = Guid.NewGuid();
         var itemId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var cogsAccountId = Guid.NewGuid();
         var sourceMovementId = Guid.NewGuid();
         var lotBalanceId = Guid.NewGuid();
         var writeOffDate = new DateTime(2026, 12, 28);
@@ -449,10 +451,14 @@ public sealed class InventoryCountTraceabilityIntegrationTests
                 Id = warehouseId, CompanyId = companyId, Code = "EXP-BOUNDARY",
                 Name = "Expiry boundary warehouse", IsActive = true
             });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, IsActive = true, IsPostable = true },
+                new GlAccount { Id = cogsAccountId, CompanyId = companyId, Code = "5100", Name = "Inventory loss", Type = GlAccountType.Expense, IsActive = true, IsPostable = true });
             seed.InventoryItems.Add(new InventoryItem
             {
                 Id = itemId, CompanyId = companyId, Sku = "EXP-BOUNDARY",
-                Name = "Unexpired quarantined stock", QuantityOnHand = 1m,
+                Name = "Unexpired quarantined stock", AssetAccountId = assetAccountId,
+                CogsAccountId = cogsAccountId, QuantityOnHand = 1m,
                 AverageCost = 5m, ValuationMethod = ValuationMethod.AVCO,
                 IsActive = true, RequiresLotTracking = true, RequiresExpiryTracking = true
             });
