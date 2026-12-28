@@ -1484,34 +1484,48 @@ namespace ApexERP.Application.Services
                         var moved = Math.Min(sourceBalance.QuantityOnHand, remainingTrace);
                         if (item.RequiresSerialTracking && moved != 1m)
                             throw new InvalidOperationException("Serial-tracked opening allocations must move complete serial identities.");
-                        sourceBalance.QuantityOnHand -= moved;
-                        var destinationBalance = await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
-                            x.CompanyId == companyId && x.InventoryItemId == itemId &&
-                            x.WarehouseId == warehouseId && x.LotNumber == sourceBalance.LotNumber &&
-                            x.SerialNumber == sourceBalance.SerialNumber && x.ExpiryDate == sourceBalance.ExpiryDate &&
-                            x.IsQuarantined == sourceBalance.IsQuarantined, token);
-                        if (destinationBalance == null)
+                        if (item.RequiresSerialTracking)
                         {
-                            _db.InventoryLotBalances.Add(new InventoryLotBalance
-                            {
-                                CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
-                                LotNumber = sourceBalance.LotNumber, SerialNumber = sourceBalance.SerialNumber,
-                                ExpiryDate = sourceBalance.ExpiryDate, QuantityOnHand = moved,
-                                UnitCost = sourceBalance.UnitCost, SourceMovementId = destinationMovement.Id,
-                                IsQuarantined = sourceBalance.IsQuarantined,
-                                QuarantineReason = sourceBalance.QuarantineReason,
-                                QuarantinedAt = sourceBalance.QuarantinedAt,
-                                QuarantinedBy = sourceBalance.QuarantinedBy, CreatedBy = allocatedBy
-                            });
+                            var duplicateSerial = await _db.InventoryLotBalances.AnyAsync(x =>
+                                x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                                x.SerialNumber == sourceBalance.SerialNumber && x.Id != sourceBalance.Id &&
+                                x.QuantityOnHand > 0m, token);
+                            if (duplicateSerial)
+                                throw new InvalidOperationException("A serial identity already exists in another balance; reconcile the serial register before allocating it.");
+                            sourceBalance.WarehouseId = warehouseId;
+                            sourceBalance.SourceMovementId = destinationMovement.Id;
+                            sourceBalance.UpdatedBy = allocatedBy;
+                            sourceBalance.UpdatedAt = DateTime.UtcNow;
                         }
                         else
                         {
-                            if (item.RequiresSerialTracking)
-                                throw new InvalidOperationException("A serial identity already exists in the destination warehouse.");
-                            var combined = destinationBalance.QuantityOnHand + moved;
-                            destinationBalance.UnitCost = Math.Round((destinationBalance.QuantityOnHand *
-                                destinationBalance.UnitCost + moved * sourceBalance.UnitCost) / combined, 6);
-                            destinationBalance.QuantityOnHand = combined;
+                            sourceBalance.QuantityOnHand -= moved;
+                            var destinationBalance = await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
+                                x.CompanyId == companyId && x.InventoryItemId == itemId &&
+                                x.WarehouseId == warehouseId && x.LotNumber == sourceBalance.LotNumber &&
+                                x.SerialNumber == sourceBalance.SerialNumber && x.ExpiryDate == sourceBalance.ExpiryDate &&
+                                x.IsQuarantined == sourceBalance.IsQuarantined, token);
+                            if (destinationBalance == null)
+                            {
+                                _db.InventoryLotBalances.Add(new InventoryLotBalance
+                                {
+                                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                                    LotNumber = sourceBalance.LotNumber, SerialNumber = sourceBalance.SerialNumber,
+                                    ExpiryDate = sourceBalance.ExpiryDate, QuantityOnHand = moved,
+                                    UnitCost = sourceBalance.UnitCost, SourceMovementId = destinationMovement.Id,
+                                    IsQuarantined = sourceBalance.IsQuarantined,
+                                    QuarantineReason = sourceBalance.QuarantineReason,
+                                    QuarantinedAt = sourceBalance.QuarantinedAt,
+                                    QuarantinedBy = sourceBalance.QuarantinedBy, CreatedBy = allocatedBy
+                                });
+                            }
+                            else
+                            {
+                                var combined = destinationBalance.QuantityOnHand + moved;
+                                destinationBalance.UnitCost = Math.Round((destinationBalance.QuantityOnHand *
+                                    destinationBalance.UnitCost + moved * sourceBalance.UnitCost) / combined, 6);
+                                destinationBalance.QuantityOnHand = combined;
+                            }
                         }
                         remainingTrace -= moved;
                     }
