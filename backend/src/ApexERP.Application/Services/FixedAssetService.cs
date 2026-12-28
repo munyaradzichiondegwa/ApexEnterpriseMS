@@ -948,21 +948,37 @@ namespace ApexERP.Application.Services
                             .Where(x => x != null)
                             .Sum(x => x!.Lines.Where(line => line.GlAccountId == category?.AssetAccountId)
                                 .Sum(line => line.BaseDebit - line.BaseCredit));
-                        var incomingComponentSurplus = assetAllocations
+                        var acquisitionSourceGross = asset.AcquisitionJournalLineId.HasValue &&
+                            acquisitionSources.TryGetValue(asset.AcquisitionJournalLineId.Value, out var acquisitionSource)
+                                ? acquisitionSource.BaseDebit : 0m;
+                        var incomingComponentGross = assetAllocations
                             .Where(x => x.ComponentAssetId == asset.Id && x.Status == "Posted")
-                            .Sum(x => x.AllocatedRevaluationSurplus);
-                        var outgoingComponentSurplus = assetAllocations
+                            .Sum(x => x.AllocatedCost + x.AllocatedRevaluationSurplus);
+                        var outgoingComponentGross = assetAllocations
                             .Where(x => x.ParentAssetId == asset.Id && x.Status == "Posted")
-                            .Sum(x => x.AllocatedRevaluationSurplus);
-                        var expectedDisposedGrossCost = asset.AcquisitionCost + revaluationCostMovement +
-                            incomingComponentSurplus - outgoingComponentSurplus;
+                            .Sum(x => x.AllocatedCost + x.AllocatedRevaluationSurplus);
+                        // Start from the immutable acquisition debit (or the posted component
+                        // allocation source), then reconcile all later revaluation and component
+                        // transfers against the asset-cost control account.
+                        var expectedDisposedGrossCost = acquisitionSourceGross + revaluationCostMovement +
+                            incomingComponentGross - outgoingComponentGross;
+                        var openingAccumulatedDepreciation = 0m;
+                        if (asset.AcquisitionJournalLineId.HasValue &&
+                            acquisitionSources.TryGetValue(asset.AcquisitionJournalLineId.Value, out acquisitionSource))
+                        {
+                            openingAccumulatedDepreciation = await _db.JournalLines
+                                .Where(x => x.JournalEntryId == acquisitionSource.JournalId &&
+                                    x.GlAccountId == category!.AccumulatedDepreciationAccountId)
+                                .SumAsync(x => x.BaseCredit - x.BaseDebit, ct);
+                        }
                         var incomingComponentDepreciation = assetAllocations
                             .Where(x => x.ComponentAssetId == asset.Id && x.Status == "Posted")
                             .Sum(x => x.AllocatedAccumulatedDepreciation);
                         var outgoingComponentDepreciation = assetAllocations
                             .Where(x => x.ParentAssetId == asset.Id && x.Status == "Posted")
                             .Sum(x => x.AllocatedAccumulatedDepreciation);
-                        var expectedDisposedAccumulatedDepreciation = assetDepreciation.Sum(x => x.Amount) +
+                        var expectedDisposedAccumulatedDepreciation = openingAccumulatedDepreciation +
+                            assetDepreciation.Sum(x => x.Amount) +
                             assetImpairments.Where(x => x.Status == "Posted").Sum(x => x.ImpairmentLoss) +
                             incomingComponentDepreciation - outgoingComponentDepreciation;
                         var disposedAccumulatedDepreciation = accumulatedDebits.Sum(x => x.BaseDebit);
