@@ -55,6 +55,8 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         var purchaseOrderLineId = Guid.NewGuid();
         var goodsReceiptId = Guid.NewGuid();
         var goodsReceiptLineId = Guid.NewGuid();
+        var goodsReceiptMovementId = Guid.NewGuid();
+        var goodsReceiptJournalId = Guid.NewGuid();
         var supplierReturnId = Guid.NewGuid();
         var overCreditReturnId = Guid.NewGuid();
         var apInvoiceId = Guid.NewGuid();
@@ -140,6 +142,19 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
                 }
             }
         });
+        seed.JournalEntries.Add(new JournalEntry
+        {
+            Id = goodsReceiptJournalId, CompanyId = companyId, EntryNo = "GRN-CREDIT-JE-001",
+            EntryDate = new DateTime(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc), PeriodId = periodId,
+            Source = JournalSource.Inventory, Reference = "GRN-CREDIT-001", Status = JournalStatus.Posted
+        });
+        seed.InventoryMovements.Add(new InventoryMovement
+        {
+            Id = goodsReceiptMovementId, CompanyId = companyId, InventoryItemId = itemId,
+            MovementDate = new DateTime(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc),
+            MovementType = MovementType.GRN, Quantity = 10m, UnitCost = 10m,
+            Reference = "GRN-CREDIT-001", JournalEntryId = goodsReceiptJournalId
+        });
         seed.GoodsReceipts.Add(new GoodsReceipt
         {
             Id = goodsReceiptId, CompanyId = companyId, GrnNo = "GRN-CREDIT-001",
@@ -150,7 +165,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
                 {
                     Id = goodsReceiptLineId, GoodsReceiptId = goodsReceiptId,
                     PurchaseOrderLineId = purchaseOrderLineId, InventoryItemId = itemId,
-                    QuantityReceived = 10m, UnitCost = 10m
+                    QuantityReceived = 10m, UnitCost = 10m, InventoryMovementId = goodsReceiptMovementId
                 }
             }
         });
