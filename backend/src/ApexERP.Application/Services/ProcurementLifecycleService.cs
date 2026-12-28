@@ -3323,25 +3323,36 @@ public sealed class ProcurementLifecycleService
                 join acceptance in _db.PublicSectorGoodsReceiptAcceptances on receiptLine.Id equals acceptance.GoodsReceiptLineId
                 where receipt.CompanyId == companyId && receipt.PurchaseOrderId == po.Id &&
                     acceptance.CompanyId == companyId
-                select new { receiptLine.InventoryItemId, acceptance.AcceptedQuantity }).ToListAsync(token);
-            var acceptedByItem = accepted.GroupBy(x => x.InventoryItemId)
+                select new { receiptLine.PurchaseOrderLineId, receiptLine.InventoryItemId, acceptance.AcceptedQuantity }).ToListAsync(token);
+            var acceptedByPoLine = accepted.GroupBy(x => x.PurchaseOrderLineId)
                 .ToDictionary(x => x.Key, x => x.Sum(v => v.AcceptedQuantity));
+            var poLines = await _db.PurchaseOrderLines.Where(x => x.PurchaseOrderId == po.Id).ToListAsync(token);
+            Guid? ResolvePoLine(ApInvoiceLine line)
+            {
+                if (!line.InventoryItemId.HasValue) return null;
+                if (line.PurchaseOrderLineId.HasValue)
+                    return poLines.Any(x => x.Id == line.PurchaseOrderLineId.Value &&
+                        x.InventoryItemId == line.InventoryItemId.Value)
+                        ? line.PurchaseOrderLineId.Value : null;
+                var candidates = poLines.Where(x => x.InventoryItemId == line.InventoryItemId.Value).ToList();
+                return candidates.Count == 1 ? candidates[0].Id : null;
+            }
             var postedInvoices = await _db.ApInvoices.Include(x => x.Lines).Where(x =>
                 x.CompanyId == companyId && x.PurchaseOrderId == po.Id &&
                 x.Status == InvoiceStatus.Posted).ToListAsync(token);
-            foreach (var itemGroup in postedInvoices.SelectMany(x => x.Lines)
-                .Where(x => x.InventoryItemId.HasValue).GroupBy(x => x.InventoryItemId!.Value))
+            foreach (var postedLine in postedInvoices.SelectMany(x => x.Lines))
             {
-                var invoicedQuantity = itemGroup.Sum(x => x.Quantity);
-                var acceptedQuantity = acceptedByItem.GetValueOrDefault(itemGroup.Key);
-                if (acceptedQuantity < invoicedQuantity)
-                    throw new InvalidOperationException($"Posted invoices for item {itemGroup.Key} exceed independently accepted goods-receipt quantity ({acceptedQuantity:0.####} accepted; {invoicedQuantity:0.####} invoiced).");
+                var poLineId = ResolvePoLine(postedLine);
+                if (!poLineId.HasValue)
+                    throw new InvalidOperationException($"Posted invoice line {postedLine.Id} has no unambiguous exact purchase-order-line attribution.");
+                if (postedLine.Quantity > acceptedByPoLine.GetValueOrDefault(poLineId.Value))
+                    throw new InvalidOperationException($"Posted invoice line {postedLine.Id} exceeds independently accepted quantity on PO line {poLineId.Value}.");
             }
             foreach (var line in invoice.Lines)
             {
-                var itemId = line.InventoryItemId!.Value;
-                if (!acceptedByItem.ContainsKey(itemId))
-                    throw new InvalidOperationException($"No independently accepted goods receipt exists for invoice item {itemId}.");
+                var poLineId = ResolvePoLine(line);
+                if (!poLineId.HasValue || !acceptedByPoLine.ContainsKey(poLineId.Value))
+                    throw new InvalidOperationException($"No independently accepted goods receipt exists for exact invoice PO line {line.PurchaseOrderLineId?.ToString() ?? line.InventoryItemId?.ToString() ?? "unknown"}.");
             }
             if (certifierId == invoice.CreatedBy)
                 throw new InvalidOperationException("The AP invoice preparer cannot certify its payment milestone claim.");
