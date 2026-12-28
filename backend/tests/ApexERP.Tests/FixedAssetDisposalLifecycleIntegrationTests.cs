@@ -69,6 +69,21 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
         var after = await service.GetLifecycleReconciliationAsync(company);
         Assert.True(after.Reconciled, string.Join("; ", after.Rows.SelectMany(x => x.Exceptions)));
 
+        // The disposal journal's gross cost must agree with the asset register, not merely
+        // balance internally against its accumulated-depreciation and gain/loss lines.
+        disposed.AcquisitionCost = 99m;
+        await ctx.SaveChangesAsync();
+        var mismatchedDisposalCost = await service.GetLifecycleReconciliationAsync(company);
+        var mismatchedDisposalRow = Assert.Single(mismatchedDisposalCost.Rows);
+        Assert.False(mismatchedDisposalRow.DisposalEvidenceComplete);
+        Assert.False(mismatchedDisposalCost.Reconciled);
+
+        disposed.AcquisitionCost = 100m;
+        await ctx.SaveChangesAsync();
+        var restoredDisposal = await service.GetLifecycleReconciliationAsync(company);
+        Assert.True(restoredDisposal.Reconciled,
+            string.Join("; ", restoredDisposal.Rows.SelectMany(x => x.Exceptions)));
+
         // Persisted disposal metadata must remain aligned with both acquisition chronology
         // and the exact posted disposal journal date.
         disposed.DisposalDate = date.AddDays(-1);

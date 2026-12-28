@@ -939,6 +939,16 @@ namespace ApexERP.Application.Services
                             type is GlAccountType.Income or GlAccountType.Expense &&
                             (x.BaseDebit > 0m || x.BaseCredit > 0m)).ToList();
                         var disposedGrossCost = assetCredits.Sum(x => x.BaseCredit);
+                        // The asset register carries acquisition cost after component transfers.
+                        // Revaluation journals adjust the asset-cost control account without
+                        // changing that historical-cost field, so include their net movement.
+                        var revaluationCostMovement = assetRevaluations
+                            .Where(x => x.JournalEntryId.HasValue)
+                            .Select(x => journalById.GetValueOrDefault(x.JournalEntryId!.Value))
+                            .Where(x => x != null)
+                            .Sum(x => x!.Lines.Where(line => line.GlAccountId == category?.AssetAccountId)
+                                .Sum(line => line.BaseDebit - line.BaseCredit));
+                        var expectedDisposedGrossCost = asset.AcquisitionCost + revaluationCostMovement;
                         var disposedAccumulatedDepreciation = accumulatedDebits.Sum(x => x.BaseDebit);
                         var disposedNbv = disposedGrossCost - disposedAccumulatedDepreciation;
                         var expectedGainLoss = asset.DisposalProceeds!.Value - disposedNbv;
@@ -961,7 +971,8 @@ namespace ApexERP.Application.Services
                         disposalEvidenceComplete = category != null && assetCredits.Count == 1 &&
                             accumulatedDebits.Count == 1 && proceedsMatch && expectedGainLossLine &&
                             onlyExpectedAccounts && lines.Sum(x => x.BaseDebit) == lines.Sum(x => x.BaseCredit) &&
-                            disposedGrossCost > 0m && disposedAccumulatedDepreciation <= disposedGrossCost;
+                            disposedGrossCost > 0m && disposedGrossCost == expectedDisposedGrossCost &&
+                            disposedAccumulatedDepreciation <= disposedGrossCost;
                     }
                 }
                 else
