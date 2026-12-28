@@ -142,6 +142,31 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
         Assert.Equal(-10m, reversalPeriodReport.TotalActual);
         Assert.Equal(-10m, reversalPeriodReport.IndirectCostRecovered);
 
+        // Donor reporting must not trust a reference prefix on a malformed journal.
+        var decemberPeriodId = await context.AccountingPeriods
+            .Where(x => x.CompanyId == companyId && x.Year == 2026 && x.PeriodNo == 12)
+            .Select(x => x.Id).SingleAsync();
+        context.JournalEntries.Add(new JournalEntry
+        {
+            CompanyId = companyId, EntryNo = "GRANT-RECOVERY-FORGED",
+            Description = "Malformed recovery report evidence",
+            EntryDate = new DateTime(2026, 12, 10), PeriodId = decemberPeriodId,
+            Source = JournalSource.Manual, Status = JournalStatus.Posted,
+            Reference = $"GRANT-RECOVERY-{grantId:N}-202612",
+            Lines = new List<JournalLine>
+            {
+                new() { Id = Guid.NewGuid(), GlAccountId = incomeId, GrantId = grantId,
+                    Debit = 0m, Credit = 99m, Currency = "ZWG", ExchangeRate = 1m,
+                    BaseDebit = 0m, BaseCredit = 99m }
+            }
+        });
+        await context.SaveChangesAsync();
+        var malformedReport = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            grants.GenerateDonorReportAsync(companyId, grantId,
+                new DateTime(2026, 12, 1), new DateTime(2026, 12, 31)));
+        Assert.Contains("invalid reference, account classification, currency, amount or reversal link",
+            malformedReport.Message, StringComparison.OrdinalIgnoreCase);
+
         // A matching reference is not sufficient for idempotency: reject an otherwise
         // balanced prior journal whose source lines use a non-functional currency.
         var malformedGrantId = Guid.NewGuid();
