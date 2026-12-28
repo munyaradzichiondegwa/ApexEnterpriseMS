@@ -1511,7 +1511,7 @@ namespace ApexERP.Application.Services
                                 x.IsQuarantined == sourceBalance.IsQuarantined, token);
                             if (destinationBalance == null)
                             {
-                                _db.InventoryLotBalances.Add(new InventoryLotBalance
+                                var allocatedBalance = new InventoryLotBalance
                                 {
                                     CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
                                     LotNumber = sourceBalance.LotNumber, SerialNumber = sourceBalance.SerialNumber,
@@ -1521,7 +1521,26 @@ namespace ApexERP.Application.Services
                                     QuarantineReason = sourceBalance.QuarantineReason,
                                     QuarantinedAt = sourceBalance.QuarantinedAt,
                                     QuarantinedBy = sourceBalance.QuarantinedBy, CreatedBy = allocatedBy
-                                });
+                                };
+                                _db.InventoryLotBalances.Add(allocatedBalance);
+                                if (allocatedBalance.IsQuarantined)
+                                {
+                                    if (string.IsNullOrWhiteSpace(allocatedBalance.QuarantineReason) ||
+                                        !allocatedBalance.QuarantinedAt.HasValue ||
+                                        !allocatedBalance.QuarantinedBy.HasValue)
+                                        throw new InvalidOperationException("A quarantined opening balance is missing its original quarantine actor, date or reason.");
+                                    // The destination balance is a new row, so carry forward the
+                                    // original quarantine decision as append-only evidence for
+                                    // that new identity in the same transaction.
+                                    _db.InventoryLotQuarantineEvents.Add(new InventoryLotQuarantineEvent
+                                    {
+                                        CompanyId = companyId, InventoryLotBalanceId = allocatedBalance.Id,
+                                        Action = "Quarantined", Reason = allocatedBalance.QuarantineReason,
+                                        Notes = "Original quarantine state preserved during opening-stock warehouse allocation.",
+                                        ActorId = allocatedBalance.QuarantinedBy.Value,
+                                        OccurredAt = allocatedBalance.QuarantinedAt.Value
+                                    });
+                                }
                             }
                             else
                             {
