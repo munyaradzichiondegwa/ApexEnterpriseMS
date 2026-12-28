@@ -791,55 +791,67 @@ namespace ApexERP.Application.Services
             bool allExpendituresPosted, bool subAwardsClosed, bool indirectCostCalculated, bool finalReportGenerated,
             decimal? surplusAmount, string? surplusDisposition, Guid acknowledgedBy, CancellationToken ct = default)
         {
-            if (surplusAmount < 0m || (surplusAmount > 0m && string.IsNullOrWhiteSpace(surplusDisposition)))
-                throw new InvalidOperationException("A non-negative surplus amount is required; any positive surplus must have a documented disposition.");
-            var checklist = await _db.GrantCloseoutChecklists.FirstOrDefaultAsync(c => c.Id == checklistId && c.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Closeout checklist not found.");
-            if (checklist.AcknowledgedAt.HasValue)
-                throw new InvalidOperationException("An acknowledged grant closeout is immutable. Reopening requires a separately governed process.");
-            var grant = await _db.Grants.FirstOrDefaultAsync(g =>
-                g.Id == checklist.GrantId && g.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("The grant linked to this closeout checklist no longer exists in the selected company.");
-
-            if (subAwardsClosed)
+            return await _db.InTransactionAsync(async token =>
             {
-                var subAwards = await _db.SubAwards.Where(x =>
-                    x.CompanyId == companyId && x.GrantId == grant.Id)
-                    .Select(x => new { x.Id, x.Status, x.Amount, x.TotalDisbursed })
-                    .ToListAsync(ct);
-                if (subAwards.Any(x => x.Status == SubAwardStatus.Active))
-                    throw new InvalidOperationException("Active sub-awards must be formally closed before the grant closeout can attest that all sub-awards are closed.");
-                var subAwardIds = subAwards.Select(x => x.Id).ToArray();
-                var disbursements = subAwardIds.Length == 0
-                    ? new Dictionary<Guid, decimal>()
-                    : await _db.SubAwardDisbursements.Where(x => subAwardIds.Contains(x.SubAwardId))
-                        .GroupBy(x => x.SubAwardId)
-                        .Select(group => new { SubAwardId = group.Key, Amount = group.Sum(x => x.Amount) })
-                        .ToDictionaryAsync(x => x.SubAwardId, x => x.Amount, ct);
-                if (subAwards.Any(x => x.TotalDisbursed > x.Amount ||
-                    Math.Abs(x.TotalDisbursed - disbursements.GetValueOrDefault(x.Id)) > 0.01m))
-                    throw new InvalidOperationException("Sub-award disbursement totals must reconcile to their immutable disbursement records and remain within each award before grant closeout.");
-            }
+                if (surplusAmount < 0m || (surplusAmount > 0m && string.IsNullOrWhiteSpace(surplusDisposition)))
+                    throw new InvalidOperationException("A non-negative surplus amount is required; any positive surplus must have a documented disposition.");
+                var checklist = await _db.GrantCloseoutChecklists.FirstOrDefaultAsync(c =>
+                    c.Id == checklistId && c.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Closeout checklist not found.");
+                if (checklist.AcknowledgedAt.HasValue)
+                    throw new InvalidOperationException("An acknowledged grant closeout is immutable. Reopening requires a separately governed process.");
+                var grant = await _db.Grants.FirstOrDefaultAsync(g =>
+                    g.Id == checklist.GrantId && g.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The grant linked to this closeout checklist no longer exists in the selected company.");
 
-            checklist.AllExpendituresPosted = allExpendituresPosted;
-            checklist.SubAwardsClosed = subAwardsClosed;
-            checklist.IndirectCostCalculated = indirectCostCalculated;
-            checklist.FinalDonorReportGenerated = finalReportGenerated;
-            checklist.SurplusIdentified = surplusAmount.HasValue && surplusAmount > 0;
-            checklist.SurplusAmount = surplusAmount;
-            checklist.SurplusDisposition = surplusDisposition;
+                if (subAwardsClosed)
+                {
+                    // Use the same grant-level lock as sub-award creation and disbursement.
+                    // This prevents a disbursement from racing the final closeout attestation.
+                    await _db.AcquireTransactionLockAsync($"grant-subaward:{companyId:N}:{grant.Id:N}", token);
+                    await _db.Entry(checklist).ReloadAsync(token);
+                    await _db.Entry(grant).ReloadAsync(token);
+                    if (checklist.AcknowledgedAt.HasValue)
+                        throw new InvalidOperationException("An acknowledged grant closeout is immutable. Reopening requires a separately governed process.");
 
-            if (allExpendituresPosted && subAwardsClosed && indirectCostCalculated && finalReportGenerated)
-            {
-                if (checklist.CreatedBy == acknowledgedBy)
-                    throw new InvalidOperationException("The user who initiated the closeout checklist cannot independently acknowledge and close the grant.");
-                checklist.AcknowledgedBy = acknowledgedBy;
-                checklist.AcknowledgedAt = DateTime.UtcNow;
-                grant.Status = GrantStatus.Closed;
-            }
+                    var subAwards = await _db.SubAwards.Where(x =>
+                        x.CompanyId == companyId && x.GrantId == grant.Id)
+                        .Select(x => new { x.Id, x.Status, x.Amount, x.TotalDisbursed })
+                        .ToListAsync(token);
+                    if (subAwards.Any(x => x.Status == SubAwardStatus.Active))
+                        throw new InvalidOperationException("Active sub-awards must be formally closed before the grant closeout can attest that all sub-awards are closed.");
+                    var subAwardIds = subAwards.Select(x => x.Id).ToArray();
+                    var disbursements = subAwardIds.Length == 0
+                        ? new Dictionary<Guid, decimal>()
+                        : await _db.SubAwardDisbursements.Where(x => subAwardIds.Contains(x.SubAwardId))
+                            .GroupBy(x => x.SubAwardId)
+                            .Select(group => new { SubAwardId = group.Key, Amount = group.Sum(x => x.Amount) })
+                            .ToDictionaryAsync(x => x.SubAwardId, x => x.Amount, token);
+                    if (subAwards.Any(x => x.TotalDisbursed > x.Amount ||
+                        Math.Abs(x.TotalDisbursed - disbursements.GetValueOrDefault(x.Id)) > 0.01m))
+                        throw new InvalidOperationException("Sub-award disbursement totals must reconcile to their immutable disbursement records and remain within each award before grant closeout.");
+                }
 
-            await _db.SaveChangesAsync(ct);
-            return checklist;
+                checklist.AllExpendituresPosted = allExpendituresPosted;
+                checklist.SubAwardsClosed = subAwardsClosed;
+                checklist.IndirectCostCalculated = indirectCostCalculated;
+                checklist.FinalDonorReportGenerated = finalReportGenerated;
+                checklist.SurplusIdentified = surplusAmount.HasValue && surplusAmount > 0;
+                checklist.SurplusAmount = surplusAmount;
+                checklist.SurplusDisposition = surplusDisposition;
+
+                if (allExpendituresPosted && subAwardsClosed && indirectCostCalculated && finalReportGenerated)
+                {
+                    if (checklist.CreatedBy == acknowledgedBy)
+                        throw new InvalidOperationException("The user who initiated the closeout checklist cannot independently acknowledge and close the grant.");
+                    checklist.AcknowledgedBy = acknowledgedBy;
+                    checklist.AcknowledgedAt = DateTime.UtcNow;
+                    grant.Status = GrantStatus.Closed;
+                }
+
+                await _db.SaveChangesAsync(token);
+                return checklist;
+            }, ct);
         }
     }
 }
