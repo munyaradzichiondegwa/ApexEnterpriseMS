@@ -921,6 +921,19 @@ public sealed class ProcurementChangeOrderIntegrationTests
             "Delivery evidence and AP claim reconciled", "AUTH-MILESTONE-CERT-REVIEW",
             milestoneReviewer, "milestone-cert-review");
 
+        // An acceptance record alone is not enough: certification must retain the
+        // exact GRN movement and its posted inventory journal as the source evidence.
+        var sourceMovementId = receiptLine.InventoryMovementId;
+        receiptLine.InventoryMovementId = null;
+        await scenario.Context.SaveChangesAsync();
+        var brokenGrn = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.CertifyPaymentMilestoneAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, invoice.Id,
+                "PAYMENT-CERTIFICATE-BROKEN-GRN", certifier, "milestone-certify-broken-grn"));
+        Assert.Contains("No independently accepted goods receipt", brokenGrn.Message);
+        receiptLine.InventoryMovementId = sourceMovementId;
+        await scenario.Context.SaveChangesAsync();
+
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             apControls.ValidatePaymentAsync(scenario.CompanyId, supplier.Id,
                 new Dictionary<Guid, decimal> { [invoice.Id] = 1m }));
