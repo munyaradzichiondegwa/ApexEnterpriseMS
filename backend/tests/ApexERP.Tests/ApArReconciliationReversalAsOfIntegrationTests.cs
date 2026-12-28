@@ -179,6 +179,12 @@ public sealed class ApArReconciliationReversalAsOfIntegrationTests
         var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
         var service = new ReconciliationService(ctx, gl, governance, settings, audit);
 
+        var arSubledger = new ArService(ctx, gl);
+        var arAgeingBefore = await arSubledger.GetAgeingAsync(companyId, beforeReversal);
+        Assert.Equal(90m, arAgeingBefore.Sum(x => x.Total));
+        var arAgeingAfter = await arSubledger.GetAgeingAsync(companyId, afterReversal);
+        Assert.Equal(100m, arAgeingAfter.Sum(x => x.Total));
+
         var apBefore = await service.RunAsync(companyId, "AP", beforeReversal, Guid.NewGuid());
         var arBefore = await service.RunAsync(companyId, "AR", beforeReversal, Guid.NewGuid());
         Assert.Equal(110m, apBefore.SubledgerTotal);

@@ -377,6 +377,16 @@ namespace ApexERP.Application.Services
                 .Select(x => new { x.Id, x.Status, x.EntryDate, x.Source, x.Reference, x.ReversalOfId })
                 .ToListAsync(ct);
             var invoiceJournalById = invoiceJournals.ToDictionary(x => x.Id);
+            var invoiceReversals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                    candidateJournalIds.Contains(x.ReversalOfId.Value))
+                .Select(x => new { OriginalId = x.ReversalOfId!.Value, x.Id, x.Status, x.EntryDate,
+                    x.Source, x.Reference, x.ReversalOfId })
+                .ToListAsync(ct);
+            var invoiceReversalsByOriginal = invoiceReversals.GroupBy(x => x.OriginalId)
+                .ToDictionary(x => x.Key, x => x.ToList());
+            if (invoiceReversalsByOriginal.Any(x => x.Value.Count != 1))
+                throw new InvalidOperationException("AR ageing is blocked by duplicate invoice reversal journals.");
             var invoices = new List<ArInvoice>();
             foreach (var invoice in invoiceCandidates)
             {
@@ -384,32 +394,78 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("AR ageing requires every invoice to have a same-company source journal.");
                 if (sourceJournal.EntryDate >= endExclusive)
                     continue; // The invoice was not posted at the requested historical date.
-                if (sourceJournal.Status != JournalStatus.Posted ||
-                    sourceJournal.Source != JournalSource.AR || sourceJournal.ReversalOfId.HasValue ||
+                if (sourceJournal.Source != JournalSource.AR || sourceJournal.ReversalOfId.HasValue ||
                     sourceJournal.Reference != invoice.InvoiceNo ||
                     sourceJournal.EntryDate.Date != invoice.InvoiceDate.Date)
-                    throw new InvalidOperationException("AR ageing requires the exact same-company posted, unreversed source journal for each invoice.");
+                    throw new InvalidOperationException("AR ageing requires the exact same-company AR source journal, invoice reference and invoice date.");
+                if (sourceJournal.Status == JournalStatus.Reversed)
+                {
+                    if (!invoiceReversalsByOriginal.TryGetValue(sourceJournal.Id, out var reversalRows) ||
+                        reversalRows[0].Status != JournalStatus.Posted ||
+                        reversalRows[0].Source != JournalSource.AR ||
+                        reversalRows[0].ReversalOfId != sourceJournal.Id ||
+                        reversalRows[0].Reference != sourceJournal.Reference ||
+                        reversalRows[0].EntryDate < sourceJournal.EntryDate)
+                        throw new InvalidOperationException("A reversed AR invoice requires its exact same-company posted reversal journal.");
+                    if (reversalRows[0].EntryDate < endExclusive)
+                        continue; // The receivable had already been reversed at the reporting date.
+                }
+                else if (sourceJournal.Status != JournalStatus.Posted ||
+                    invoiceReversalsByOriginal.ContainsKey(sourceJournal.Id))
+                    throw new InvalidOperationException("AR ageing requires a posted invoice journal with no inconsistent reversal history.");
                 invoices.Add(invoice);
             }
             if (invoices.Count == 0)
                 return new List<(Guid, string, decimal, decimal, decimal, decimal, decimal)>();
             var invoiceIds = invoices.Select(x => x.Id).ToArray();
-            var allocationRows = await (
+            var rawAllocationRows = await (
                 from allocation in _db.ArReceiptAllocations.IgnoreQueryFilters()
                 join receipt in _db.ArReceipts.IgnoreQueryFilters() on allocation.ArReceiptId equals receipt.Id
                 join journal in _db.JournalEntries.IgnoreQueryFilters() on receipt.JournalEntryId equals (Guid?)journal.Id
                 where receipt.CompanyId == companyId && receipt.JournalEntryId.HasValue &&
-                    journal.CompanyId == companyId && journal.Status == JournalStatus.Posted &&
-                    journal.Source == JournalSource.AR && !journal.ReversalOfId.HasValue &&
-                    journal.Reference == receipt.ReceiptNo && journal.EntryDate.Date == receipt.ReceiptDate.Date &&
-                    invoiceIds.Contains(allocation.ArInvoiceId)
-                select new { allocation.ArInvoiceId, receipt.ReceiptDate, journal.EntryDate, allocation.AmountApplied }
+                    journal.CompanyId == companyId && invoiceIds.Contains(allocation.ArInvoiceId)
+                select new
+                {
+                    allocation.ArInvoiceId, receipt.ReceiptDate, receipt.ReceiptNo,
+                    JournalId = journal.Id, journal.EntryDate, JournalStatus = journal.Status,
+                    JournalSource = journal.Source, JournalReference = journal.Reference,
+                    JournalReversalOfId = journal.ReversalOfId, allocation.AmountApplied
+                }
             ).ToListAsync(ct);
             var allocationCounts = await _db.ArReceiptAllocations.IgnoreQueryFilters()
                 .Where(x => invoiceIds.Contains(x.ArInvoiceId)).GroupBy(x => x.ArInvoiceId)
                 .Select(group => new { InvoiceId = group.Key, Count = group.Count() }).ToListAsync(ct);
-            if (allocationCounts.Any(x => allocationRows.Count(row => row.ArInvoiceId == x.InvoiceId) != x.Count))
-                throw new InvalidOperationException("AR ageing is blocked by receipt allocations without valid same-company posted receipt journals.");
+            if (allocationCounts.Any(x => rawAllocationRows.Count(row => row.ArInvoiceId == x.InvoiceId) != x.Count))
+                throw new InvalidOperationException("AR ageing is blocked by receipt allocations without valid same-company receipt journals.");
+            var receiptJournalIds = rawAllocationRows.Select(x => x.JournalId).Distinct().ToArray();
+            var receiptReversals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                    receiptJournalIds.Contains(x.ReversalOfId.Value))
+                .Select(x => new { OriginalId = x.ReversalOfId!.Value, x.Status, x.EntryDate,
+                    x.Source, x.Reference, x.ReversalOfId })
+                .ToListAsync(ct);
+            var receiptReversalsByOriginal = receiptReversals.GroupBy(x => x.OriginalId)
+                .ToDictionary(x => x.Key, x => x.ToList());
+            if (receiptReversalsByOriginal.Any(x => x.Value.Count != 1) ||
+                rawAllocationRows.Any(x =>
+                    x.JournalSource != JournalSource.AR || x.JournalReference != x.ReceiptNo ||
+                    x.JournalReversalOfId.HasValue || x.EntryDate.Date != x.ReceiptDate.Date ||
+                    (x.JournalStatus != JournalStatus.Posted && x.JournalStatus != JournalStatus.Reversed) ||
+                    (x.JournalStatus == JournalStatus.Reversed &&
+                        (!receiptReversalsByOriginal.TryGetValue(x.JournalId, out var reversal) ||
+                         reversal[0].Status != JournalStatus.Posted ||
+                         reversal[0].Source != JournalSource.AR ||
+                         reversal[0].ReversalOfId != x.JournalId ||
+                         reversal[0].Reference != x.ReceiptNo ||
+                         reversal[0].EntryDate < x.EntryDate)) ||
+                    (x.JournalStatus == JournalStatus.Posted && receiptReversalsByOriginal.ContainsKey(x.JournalId))))
+                throw new InvalidOperationException("AR ageing is blocked by receipt allocations with an invalid or incomplete receipt-reversal journal history.");
+            var allocationRows = rawAllocationRows.Select(x => new
+            {
+                x.ArInvoiceId, x.ReceiptDate, x.EntryDate, x.AmountApplied, x.JournalStatus,
+                ReversalEntryDate = receiptReversalsByOriginal.TryGetValue(x.JournalId, out var reversal)
+                    ? (DateTime?)reversal[0].EntryDate : null
+            }).ToList();
             var creditNoteRows = await (
                 from creditNote in _db.ArCreditNotes.IgnoreQueryFilters()
                 join journal in _db.JournalEntries.IgnoreQueryFilters() on creditNote.JournalEntryId equals (Guid?)journal.Id
@@ -442,7 +498,8 @@ namespace ApexERP.Application.Services
                     invoice.Total < 0m || appliedNow + creditedNow > invoice.Total ||
                     Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - appliedNow - creditedNow)) > 0.01m)
                     throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} does not reconcile to its posted receipt-allocation and credit-note history.");
-                var appliedAtDate = allocations.Where(x => x.ReceiptDate < endExclusive && x.EntryDate < endExclusive)
+                var appliedAtDate = allocations.Where(x => x.ReceiptDate < endExclusive && x.EntryDate < endExclusive &&
+                    (!x.ReversalEntryDate.HasValue || x.ReversalEntryDate.Value >= endExclusive))
                     .Sum(x => x.AmountApplied);
                 var creditedAtDate = credits.Where(x => x.EntryDate < endExclusive).Sum(x => x.Amount);
                 var outstandingAtDate = Math.Max(0m, invoice.Total - appliedAtDate - creditedAtDate);
