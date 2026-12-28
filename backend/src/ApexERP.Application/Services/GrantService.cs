@@ -7,8 +7,8 @@ namespace ApexERP.Application.Services
 {
     public record GrantBudgetVsActualLine(Guid GlAccountId, string AccountName, decimal Budget, decimal Actual, decimal Variance, decimal PercentConsumed, bool OverBudget);
     public record DonorReport(Grant Grant, DateTime PeriodStart, DateTime PeriodEnd, List<GrantBudgetVsActualLine> BudgetLines,
-        decimal TotalBudget, decimal TotalActual, decimal IndirectCostRecovered, decimal FxVariance,
-        int BeneficiaryCount, decimal TotalDistributed);
+        decimal TotalBudget, decimal TotalActual, decimal IndirectCostRecovered, decimal? FxVariance,
+        string FxVarianceStatus, int BeneficiaryCount, decimal TotalDistributed);
 
     /// <summary>PRD Module 15 (Grants, Donors & NGO Management): grant master, GL-account-level
     /// budgets with real-time restriction enforcement, indirect cost recovery posting, sub-award
@@ -528,8 +528,7 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>Compiles a donor financial report: budget vs actual by GL category, indirect
-        /// cost recovery, FX variance (if the grant currency differs from the functional currency),
-        /// and beneficiary/distribution summary.</summary>
+        /// cost recovery, source-supported FX variance when available, and beneficiary/distribution summary.</summary>
         public async Task<DonorReport> GenerateDonorReportAsync(Guid companyId, Guid grantId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
         {
             if (periodStart == default || periodEnd == default || periodStart.Date > periodEnd.Date ||
@@ -726,16 +725,18 @@ namespace ApexERP.Application.Services
                 indirectRecovered += incomeLine.BaseCredit - incomeLine.BaseDebit;
             }
 
-            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct);
-            decimal fxVariance = 0m;
-            if (company != null && grant.Currency != company.FunctionalCurrency)
-            {
-                var periodEndRate = await _db.ExchangeRates
-                    .Where(r => r.CompanyId == companyId && r.FromCurrency == grant.Currency && r.RateDate < endExclusive)
-                    .OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(ct);
-                if (periodEndRate != null)
-                    fxVariance = _tax.CalculateRealisedFxGainLoss(totalActual, 1m, periodEndRate.Rate);
-            }
+            var company = await _db.Companies.AsNoTracking()
+                .Where(c => c.Id == companyId)
+                .Select(c => new { c.FunctionalCurrency })
+                .SingleAsync(ct);
+            decimal? fxVariance = null;
+            var fxVarianceStatus = string.Equals(grant.Currency, company.FunctionalCurrency,
+                StringComparison.OrdinalIgnoreCase)
+                ? "Not applicable: grant and company functional currencies are the same."
+                : "Not calculated: donor-report actuals are already functional-currency ledger values. Grant-level FX variance requires source-linked transaction-currency balances and realised or unrealised FX evidence; applying a period-end rate to functional-currency totals would be misleading.";
+            if (string.Equals(grant.Currency, company.FunctionalCurrency,
+                StringComparison.OrdinalIgnoreCase))
+                fxVariance = 0m;
 
             var distributions = await _db.Distributions.Where(d =>
                 d.CompanyId == companyId && d.GrantId == grantId &&
@@ -744,7 +745,7 @@ namespace ApexERP.Application.Services
             var totalDistributed = distributions.Sum(d => d.Quantity);
 
             return new DonorReport(grant, start, periodEnd.Date, budgetLines,
-                totalBudget, totalActual, indirectRecovered, fxVariance,
+                totalBudget, totalActual, indirectRecovered, fxVariance, fxVarianceStatus,
                 beneficiaryCount, totalDistributed);
         }
 
