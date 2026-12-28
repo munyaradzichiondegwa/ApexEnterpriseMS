@@ -1128,12 +1128,17 @@ namespace ApexERP.Application.Services
                 if (asset.Status == AssetStatus.Disposed)
                 {
                     var disposalJournal = journalById.GetValueOrDefault(asset.DisposalJournalEntryId ?? Guid.Empty);
+                    var disposalPeriodMatches = disposalJournal != null &&
+                        await _db.AccountingPeriods.AnyAsync(x =>
+                            x.CompanyId == companyId && x.Id == disposalJournal.PeriodId &&
+                            x.StartDate.Date <= asset.DisposalDate!.Value.Date &&
+                            x.EndDate.Date >= asset.DisposalDate.Value.Date, ct);
                     disposalEvidenceComplete = asset.DisposalDate.HasValue &&
                         asset.DisposalDate.Value.Date >= asset.AcquisitionDate.Date &&
                         asset.DisposalProceeds.HasValue && JournalIsPosted(asset.DisposalJournalEntryId) &&
                         disposalJournal != null && disposalJournal.EntryDate.Date == asset.DisposalDate.Value.Date &&
                         disposalJournal.Source == JournalSource.Assets && disposalJournal.Reference == asset.AssetNo &&
-                        !disposalJournal.ReversalOfId.HasValue && disposalJournal.PeriodId != Guid.Empty;
+                        !disposalJournal.ReversalOfId.HasValue && disposalPeriodMatches;
                     if (disposalEvidenceComplete && disposalJournal != null)
                     {
                         var category = await _db.AssetCategories.SingleOrDefaultAsync(x =>
