@@ -128,6 +128,99 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
 
 
     [PostgresFact]
+    public async Task Lifecycle_reconciliation_rejects_disposal_journal_with_foreign_currency_lines()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var accumulatedAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var bankAccountId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var acquisitionJournalId = Guid.NewGuid();
+        var acquisitionLineId = Guid.NewGuid();
+        var disposalJournalId = Guid.NewGuid();
+        var assetNo = "FA-DISPOSAL-FX-001";
+        var acquisitionDate = new DateTime(2026, 11, 30);
+        var disposalDate = new DateTime(2026, 12, 1);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Disposal currency evidence",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "Asset cost", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = accumulatedAccountId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6100", Name = "Disposal loss", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = bankAccountId, CompanyId = companyId, Code = "1100", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Disposal currency",
+                AssetAccountId = assetAccountId, AccumulatedDepreciationAccountId = accumulatedAccountId,
+                DepreciationExpenseAccountId = expenseAccountId, DefaultUsefulLifeMonths = 60
+            });
+            seed.JournalEntries.AddRange(
+                new JournalEntry
+                {
+                    Id = acquisitionJournalId, CompanyId = companyId, EntryNo = "FA-FX-ACQ",
+                    EntryDate = acquisitionDate, PeriodId = periodId, Source = JournalSource.Assets,
+                    Reference = assetNo, Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { Id = acquisitionLineId, GlAccountId = assetAccountId, Debit = 100m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 100m, BaseCredit = 0m },
+                        new() { GlAccountId = bankAccountId, Debit = 0m, Credit = 100m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = 100m }
+                    }
+                },
+                new JournalEntry
+                {
+                    Id = disposalJournalId, CompanyId = companyId, EntryNo = "FA-FX-DISPOSAL",
+                    EntryDate = disposalDate, PeriodId = periodId, Source = JournalSource.Assets,
+                    Reference = assetNo, Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { GlAccountId = accumulatedAccountId, Debit = 0m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = 0m },
+                        new() { GlAccountId = assetAccountId, Debit = 0m, Credit = 100m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = 100m },
+                        new() { GlAccountId = bankAccountId, Debit = 80m, Credit = 0m, Currency = "EUR", ExchangeRate = 1m, BaseDebit = 80m, BaseCredit = 0m },
+                        new() { GlAccountId = expenseAccountId, Debit = 20m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 20m, BaseCredit = 0m }
+                    }
+                });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = assetId, CompanyId = companyId, AssetNo = assetNo, Name = "Disposed asset",
+                CategoryId = categoryId, AcquisitionDate = acquisitionDate, AcquisitionCost = 100m,
+                DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 60,
+                ResidualValue = 0m, AccumulatedDepreciation = 0m, CurrentNbv = 0m,
+                CumulativeRevaluationSurplus = 0m, Status = AssetStatus.Disposed,
+                AcquisitionJournalLineId = acquisitionLineId, DisposalJournalEntryId = disposalJournalId,
+                DisposalDate = disposalDate, DisposalProceeds = 80m
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var audit = new AuditService(context);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var service = new FixedAssetService(context, gl);
+        var result = await service.GetLifecycleReconciliationAsync(companyId);
+
+        var row = Assert.Single(result.Rows);
+        Assert.False(row.DisposalEvidenceComplete);
+        Assert.Contains(row.Exceptions, x => x.Contains("Disposal status, date, proceeds and posted disposal journal lines"));
+        Assert.False(result.Reconciled);
+    }
+
+    [PostgresFact]
     public async Task Disposal_reconciles_opening_gross_cost_and_accumulated_depreciation_from_the_original_journal()
     {
         await using var db = await TestDb.CreateAsync();
