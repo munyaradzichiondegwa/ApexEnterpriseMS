@@ -770,22 +770,24 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A supplier credit requires source return lines.");
             var evidenced = await (from returnLine in _db.SupplierReturnLines
                 join receiptLine in _db.GoodsReceiptLines on returnLine.GoodsReceiptLineId equals receiptLine.Id
+                join receipt in _db.GoodsReceipts on receiptLine.GoodsReceiptId equals receipt.Id
                 join movement in _db.InventoryMovements on receiptLine.InventoryMovementId equals movement.Id
                 join journal in _db.JournalEntries on movement.JournalEntryId equals journal.Id
                 where returnLine.CompanyId == companyId &&
                     returnLine.SupplierReturnId == supplierReturn.Id &&
                     supplierReturnLineIds.Contains(returnLine.Id) &&
-                    receiptLine.GoodsReceiptId == supplierReturn.GoodsReceiptId &&
+                    receipt.CompanyId == companyId && receipt.Id == supplierReturn.GoodsReceiptId &&
+                    receipt.PurchaseOrderId == supplierReturn.PurchaseOrderId &&
                     returnLine.InventoryItemId == receiptLine.InventoryItemId &&
                     returnLine.UnitCost == receiptLine.UnitCost &&
                     movement.CompanyId == companyId && movement.InventoryItemId == receiptLine.InventoryItemId &&
-                    movement.MovementType == MovementType.GRN && movement.Reference == sourceReceipt.GrnNo &&
-                    movement.MovementDate.Date == sourceReceipt.ReceiptDate.Date &&
+                    movement.MovementType == MovementType.GRN && movement.Reference == receipt.GrnNo &&
+                    movement.MovementDate.Date == receipt.ReceiptDate.Date &&
                     movement.Quantity == receiptLine.QuantityReceived && movement.UnitCost == receiptLine.UnitCost &&
                     movement.JournalEntryId.HasValue &&
                     journal.CompanyId == companyId && journal.Source == JournalSource.Inventory &&
-                    journal.Reference == sourceReceipt.GrnNo &&
-                    journal.EntryDate.Date == sourceReceipt.ReceiptDate.Date &&
+                    journal.Reference == receipt.GrnNo &&
+                    journal.EntryDate.Date == receipt.ReceiptDate.Date &&
                     journal.Status == JournalStatus.Posted
                 select returnLine.Id).Distinct().CountAsync(ct);
             if (evidenced != supplierReturnLineIds.Distinct().Count())
