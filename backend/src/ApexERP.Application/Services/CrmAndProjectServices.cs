@@ -398,7 +398,15 @@ namespace ApexERP.Application.Services
                         join receipt in _db.GoodsReceipts on line.GoodsReceiptId equals receipt.Id
                         join po in _db.PurchaseOrders on receipt.PurchaseOrderId equals po.Id
                         where receipt.CompanyId == companyId && po.CompanyId == companyId &&
-                            receipt.Status == "Posted" &&
+                            line.InventoryMovementId.HasValue &&
+                            _db.InventoryMovements.Any(m => m.CompanyId == companyId &&
+                                m.Id == line.InventoryMovementId.Value &&
+                                m.InventoryItemId == line.InventoryItemId &&
+                                m.MovementType == MovementType.GRN &&
+                                m.Quantity == line.QuantityReceived && m.UnitCost == line.UnitCost &&
+                                m.JournalEntryId.HasValue &&
+                                _db.JournalEntries.Any(j => j.CompanyId == companyId &&
+                                    j.Id == m.JournalEntryId.Value && j.Status == JournalStatus.Posted)) &&
                             po.ProjectId == project.Id && po.VendorId == plan.VendorId &&
                             receipt.WarehouseId == plan.WarehouseId &&
                             receipt.ReceiptDate >= plan.StartDate &&
@@ -410,7 +418,7 @@ namespace ApexERP.Application.Services
                         join receipt in _db.GoodsReceipts on supplierReturn.GoodsReceiptId equals receipt.Id
                         where line.CompanyId == companyId && supplierReturn.CompanyId == companyId &&
                             po.CompanyId == companyId && receipt.CompanyId == companyId &&
-                            receipt.Status == "Posted" && supplierReturn.Status == "Posted" &&
+                            supplierReturn.Status == "Posted" &&
                             po.ProjectId == project.Id &&
                             po.VendorId == plan.VendorId && receipt.WarehouseId == plan.WarehouseId &&
                             supplierReturn.ReturnDate >= plan.StartDate &&
