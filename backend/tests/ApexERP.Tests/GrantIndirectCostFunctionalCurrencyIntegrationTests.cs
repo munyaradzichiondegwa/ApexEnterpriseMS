@@ -115,6 +115,41 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
         Assert.Equal(recovery.Id, retry.Id);
         Assert.Single(await context.JournalEntries.Where(x =>
             x.CompanyId == companyId && x.Reference == recovery.Reference).ToListAsync());
+
+        // A matching reference is not sufficient for idempotency: reject an otherwise
+        // balanced prior journal whose source lines use a non-functional currency.
+        var malformedGrantId = Guid.NewGuid();
+        var malformedJournalId = Guid.NewGuid();
+        var malformedReference = $"GRANT-RECOVERY-{malformedGrantId:N}-202611";
+        context.Grants.Add(new Grant
+        {
+            Id = malformedGrantId, CompanyId = companyId, GrantNo = "GRANT-ZWG-002",
+            Title = "Malformed recovery evidence", DonorCustomerId = donorId,
+            AwardAmount = 1000m, Currency = "USD",
+            StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31),
+            IndirectCostRatePct = 10m, RestrictionsJson = "{}", EnforceRestriction = true,
+            Status = GrantStatus.Active
+        });
+        context.JournalEntries.Add(new JournalEntry
+        {
+            Id = malformedJournalId, CompanyId = companyId, EntryNo = "GRANT-RECOVERY-MALFORMED",
+            Description = "Malformed grant recovery", EntryDate = recoveryDate, PeriodId = periodId,
+            Source = JournalSource.Manual, Reference = malformedReference, Status = JournalStatus.Posted,
+            Lines = new List<JournalLine>
+            {
+                new() { Id = Guid.NewGuid(), GlAccountId = expenseId, GrantId = malformedGrantId,
+                    Debit = 10m, Credit = 0m, Currency = "USD", ExchangeRate = 1m,
+                    BaseDebit = 10m, BaseCredit = 0m },
+                new() { Id = Guid.NewGuid(), GlAccountId = incomeId, GrantId = malformedGrantId,
+                    Debit = 0m, Credit = 10m, Currency = "USD", ExchangeRate = 1m,
+                    BaseDebit = 0m, BaseCredit = 10m }
+            }
+        });
+        await context.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            grants.CalculateAndPostIndirectCostRecoveryAsync(
+                companyId, malformedGrantId, recoveryDate, expenseId, incomeId));
     }
 
     [PostgresFact]
