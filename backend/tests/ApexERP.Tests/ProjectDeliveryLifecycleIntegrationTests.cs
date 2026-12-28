@@ -699,6 +699,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         }
 
         Guid milestoneId;
+        Guid creditNoteId;
         await using (var ctx = db.NewContext(companyId, tenantId: tenantId))
         {
             var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
@@ -722,7 +723,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId));
 
             var firstInvoiceId = first.InvoiceId!.Value;
-            var creditNoteId = Guid.NewGuid();
+            creditNoteId = Guid.NewGuid();
             var creditJournal = await gl.PostAsync(companyId, new DateTime(2026, 12, 22),
                 JournalSource.AR, "Project milestone credit note", "CN-MILESTONE-001",
                 new[]
