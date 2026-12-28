@@ -338,6 +338,16 @@ namespace ApexERP.Tests
             Assert.Equal(verifier, change.VerifiedBy);
             if (change.Status == "Verified") Assert.Equal(change.NewBankAccountNo, supplier.BankAccountNo);
             else Assert.Equal("Rejected", change.Status);
+
+            // A bank-change request must not clear an unrelated pre-existing hold.
+            supplier.PaymentHold = true;
+            await verify.SaveChangesAsync();
+            var heldControls = await Controls(verify);
+            var held = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                heldControls.RequestBankChangeAsync(f.CompanyId, f.SupplierId, "Other Bank", "333333", null, requester));
+            Assert.Contains("already on payment hold", held.Message);
+            await verify.Entry(supplier).ReloadAsync();
+            Assert.True(supplier.PaymentHold);
         }
 
     }
