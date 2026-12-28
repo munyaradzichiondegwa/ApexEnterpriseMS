@@ -420,9 +420,14 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             completedPlan.PlannedUnitCost = 25m;
             await ctx.SaveChangesAsync();
             var staleCloseout = await service.CloseProjectAsync(companyId, closeoutId, closer);
-            Assert.Equal("Draft", staleCloseout.Status);
+            Assert.Equal("Blocked", staleCloseout.Status);
             Assert.Null(staleCloseout.ApprovedBy);
             Assert.Contains("\"PlannedUnitCost\":25", staleCloseout.EvidenceJson);
+            Assert.True(staleCloseout.UnreconciledCostCount > 0);
+
+            // Restore the approved plan rate; closeout must still require a fresh review.
+            completedPlan.PlannedUnitCost = 20m;
+            await ctx.SaveChangesAsync();
             Assert.Equal("Approved", (await service.ApproveProjectCloseoutAsync(
                 companyId, closeoutId, closeoutApprover)).Status);
 
