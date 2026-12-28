@@ -48,9 +48,22 @@ namespace ApexERP.Application.Services
             if (requestedLines.Any(line => string.IsNullOrWhiteSpace(line.Description) ||
                 line.Quantity <= 0m || line.UnitPrice < 0m || line.GlAccountId == Guid.Empty))
                 throw new InvalidOperationException("AR invoice lines require a description, positive quantity, non-negative unit price and income account.");
-            if (requestedLines.Any(line => line.ProjectId.HasValue &&
-                line.ProjectId == Guid.Empty))
-                throw new InvalidOperationException("AR invoice project references must be valid.");
+            var incomeAccountIds = requestedLines.Select(line => line.GlAccountId).Distinct().ToArray();
+            var validIncomeAccounts = await _db.GlAccounts.CountAsync(account =>
+                account.CompanyId == companyId && incomeAccountIds.Contains(account.Id) &&
+                account.IsActive && account.IsPostable && account.Type == GlAccountType.Income, ct);
+            if (validIncomeAccounts != incomeAccountIds.Length)
+                throw new InvalidOperationException("Every AR invoice line must use an active, postable income account belonging to this company.");
+            var projectIds = requestedLines.Where(line => line.ProjectId.HasValue)
+                .Select(line => line.ProjectId!.Value).Distinct().ToArray();
+            if (projectIds.Length > 0 && await _db.Projects.CountAsync(project =>
+                project.CompanyId == companyId && projectIds.Contains(project.Id), ct) != projectIds.Length)
+                throw new InvalidOperationException("Every AR invoice project dimension must belong to this company.");
+            var inventoryItemIds = requestedLines.Where(line => line.InventoryItemId.HasValue)
+                .Select(line => line.InventoryItemId!.Value).Distinct().ToArray();
+            if (inventoryItemIds.Length > 0 && await _db.InventoryItems.CountAsync(item =>
+                item.CompanyId == companyId && inventoryItemIds.Contains(item.Id), ct) != inventoryItemIds.Length)
+                throw new InvalidOperationException("Every AR invoice inventory item must belong to this company.");
             if (fundCentreId.HasValue && !await _db.FundCentres.AnyAsync(f =>
                 f.Id == fundCentreId.Value && f.CompanyId == companyId && !f.IsClosed, ct))
                 throw new InvalidOperationException("Invoice fund centre is closed or does not belong to this company.");
@@ -127,6 +140,11 @@ namespace ApexERP.Application.Services
                 ?? throw new InvalidOperationException("Invoice not found.");
             if (invoice.Status != InvoiceStatus.Draft)
                 throw new InvalidOperationException("Only draft invoices can be posted.");
+            var customer = await _db.Customers.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == invoice.CustomerId, ct)
+                ?? throw new InvalidOperationException("The AR invoice customer no longer belongs to this company.");
+            if (!customer.IsActive)
+                throw new InvalidOperationException("An AR invoice cannot be posted while its customer is inactive.");
             var approvedVatMappings = new List<TaxAccountMapping>();
             var approvedVatRates = new Dictionary<Guid, decimal>();
 
