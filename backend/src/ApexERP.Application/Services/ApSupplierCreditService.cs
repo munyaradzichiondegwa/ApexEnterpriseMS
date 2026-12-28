@@ -565,13 +565,52 @@ namespace ApexERP.Application.Services
                 // Refresh tracked balances after acquiring both settlement locks.
                 await _db.Entry(note).ReloadAsync(token);
                 await _db.Entry(invoice).ReloadAsync(token);
-                var noteJournalPosted = note.JournalEntryId.HasValue && await _db.JournalEntries.AnyAsync(x =>
-                    x.CompanyId == companyId && x.Id == note.JournalEntryId.Value && x.Status == JournalStatus.Posted, token);
-                if (noteJournalPosted && await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
-                    x.ReversalOfId == note.JournalEntryId && x.Status == JournalStatus.Posted, token))
-                    noteJournalPosted = false;
+                var noteJournal = note.JournalEntryId.HasValue
+                    ? await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Id == note.JournalEntryId.Value, token)
+                    : null;
+                var noteJournalHasReversal = noteJournal != null && await _db.JournalEntries.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ReversalOfId == noteJournal.Id &&
+                    x.Status == JournalStatus.Posted, token);
+                var noteJournalPosted = noteJournal != null &&
+                    noteJournal.Status == JournalStatus.Posted && noteJournal.Source == JournalSource.AP &&
+                    noteJournal.ReversalOfId == null && noteJournal.Reference == note.CreditNoteNo &&
+                    !noteJournalHasReversal && noteJournal.Lines.Count >= 2 &&
+                    noteJournal.Lines.All(x => x.Debit >= 0m && x.Credit >= 0m &&
+                        !(x.Debit > 0m && x.Credit > 0m) &&
+                        string.Equals(x.Currency, note.Currency, StringComparison.OrdinalIgnoreCase) &&
+                        Math.Abs(x.ExchangeRate - note.ExchangeRate) <= 0.0000001m) &&
+                    Math.Abs(noteJournal.Lines.Sum(x => x.Debit) - note.Total) <= 0.01m &&
+                    Math.Abs(noteJournal.Lines.Sum(x => x.Credit) - note.Total) <= 0.01m &&
+                    Math.Abs(noteJournal.Lines.Sum(x => x.BaseDebit) - note.Total * note.ExchangeRate) <= 0.01m &&
+                    Math.Abs(noteJournal.Lines.Sum(x => x.BaseCredit) - note.Total * note.ExchangeRate) <= 0.01m &&
+                    Math.Abs(noteJournal.Lines.Where(x => x.GlAccountId == note.ApControlAccountId)
+                        .Sum(x => x.Debit) - note.SupplierCreditAmount) <= 0.01m &&
+                    noteJournal.Lines.Where(x => x.GlAccountId == note.ApControlAccountId)
+                        .Sum(x => x.Credit) == 0m;
                 if (note.Status != ApSupplierCreditNoteStatus.Posted || !noteJournalPosted)
-                    throw new InvalidOperationException("A supplier credit application can only be reversed while its source credit note journal remains posted.");
+                    throw new InvalidOperationException("A supplier credit application can only be reversed while its exact source credit note journal remains posted and unreversed.");
+                var targetJournal = invoice.JournalEntryId.HasValue
+                    ? await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value, token)
+                    : null;
+                var targetJournalHasReversal = targetJournal != null && await _db.JournalEntries.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ReversalOfId == targetJournal.Id &&
+                    x.Status == JournalStatus.Posted, token);
+                var targetJournalPosted = targetJournal != null &&
+                    targetJournal.Status == JournalStatus.Posted && targetJournal.Source == JournalSource.AP &&
+                    targetJournal.ReversalOfId == null && targetJournal.Reference == invoice.InvoiceNo &&
+                    !targetJournalHasReversal && targetJournal.Lines.Count >= 2 &&
+                    targetJournal.Lines.All(x => x.Debit >= 0m && x.Credit >= 0m &&
+                        !(x.Debit > 0m && x.Credit > 0m) &&
+                        string.Equals(x.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) &&
+                        Math.Abs(x.ExchangeRate - invoice.ExchangeRate) <= 0.0000001m) &&
+                    Math.Abs(targetJournal.Lines.Sum(x => x.Debit) - invoice.Total) <= 0.01m &&
+                    Math.Abs(targetJournal.Lines.Sum(x => x.Credit) - invoice.Total) <= 0.01m &&
+                    Math.Abs(targetJournal.Lines.Sum(x => x.BaseDebit) - invoice.Total * invoice.ExchangeRate) <= 0.01m &&
+                    Math.Abs(targetJournal.Lines.Sum(x => x.BaseCredit) - invoice.Total * invoice.ExchangeRate) <= 0.01m;
+                if (!targetJournalPosted || invoice.Status is InvoiceStatus.Cancelled or InvoiceStatus.Draft)
+                    throw new InvalidOperationException("A supplier credit application can only be reversed while its target AP invoice journal remains posted and unreversed.");
                 var activeAppliedBeforeReversal = await _db.ApSupplierCreditApplications.Where(x =>
                     x.CompanyId == companyId && x.ApSupplierCreditNoteId == note.Id && !x.ReversedAtUtc.HasValue)
                     .SumAsync(x => (decimal?)x.AppliedAmount, token) ?? 0m;
