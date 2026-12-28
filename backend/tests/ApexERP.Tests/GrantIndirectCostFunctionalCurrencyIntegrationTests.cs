@@ -458,6 +458,21 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
                 indirectCostCalculated: false, finalReportGenerated: false,
                 surplusAmount: null, surplusDisposition: null, acknowledgedBy: Guid.NewGuid()));
 
+        subAward.TotalDisbursed = 1m;
+        var unsupportedPaymentLink = new SubAwardDisbursement
+        {
+            SubAwardId = subAward.Id, Amount = 1m,
+            DisbursementDate = new DateTime(2026, 6, 30), ApPaymentId = Guid.NewGuid()
+        };
+        context.SubAwardDisbursements.Add(unsupportedPaymentLink);
+        await context.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.UpdateCloseoutChecklistAsync(scenario.CompanyId, checklist.Id,
+                allExpendituresPosted: false, subAwardsClosed: true,
+                indirectCostCalculated: false, finalReportGenerated: false,
+                surplusAmount: null, surplusDisposition: null, acknowledgedBy: Guid.NewGuid()));
+
+        context.SubAwardDisbursements.Remove(unsupportedPaymentLink);
         subAward.TotalDisbursed = 0m;
         await context.SaveChangesAsync();
         var updated = await service.UpdateCloseoutChecklistAsync(scenario.CompanyId, checklist.Id,
