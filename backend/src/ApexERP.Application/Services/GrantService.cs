@@ -801,6 +801,26 @@ namespace ApexERP.Application.Services
                 g.Id == checklist.GrantId && g.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("The grant linked to this closeout checklist no longer exists in the selected company.");
 
+            if (subAwardsClosed)
+            {
+                var subAwards = await _db.SubAwards.Where(x =>
+                    x.CompanyId == companyId && x.GrantId == grant.Id)
+                    .Select(x => new { x.Id, x.Status, x.Amount, x.TotalDisbursed })
+                    .ToListAsync(ct);
+                if (subAwards.Any(x => x.Status == SubAwardStatus.Active))
+                    throw new InvalidOperationException("Active sub-awards must be formally closed before the grant closeout can attest that all sub-awards are closed.");
+                var subAwardIds = subAwards.Select(x => x.Id).ToArray();
+                var disbursements = subAwardIds.Length == 0
+                    ? new Dictionary<Guid, decimal>()
+                    : await _db.SubAwardDisbursements.Where(x => subAwardIds.Contains(x.SubAwardId))
+                        .GroupBy(x => x.SubAwardId)
+                        .Select(group => new { SubAwardId = group.Key, Amount = group.Sum(x => x.Amount) })
+                        .ToDictionaryAsync(x => x.SubAwardId, x => x.Amount, ct);
+                if (subAwards.Any(x => x.TotalDisbursed > x.Amount ||
+                    Math.Abs(x.TotalDisbursed - disbursements.GetValueOrDefault(x.Id)) > 0.01m))
+                    throw new InvalidOperationException("Sub-award disbursement totals must reconcile to their immutable disbursement records and remain within each award before grant closeout.");
+            }
+
             checklist.AllExpendituresPosted = allExpendituresPosted;
             checklist.SubAwardsClosed = subAwardsClosed;
             checklist.IndirectCostCalculated = indirectCostCalculated;
