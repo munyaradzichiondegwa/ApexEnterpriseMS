@@ -803,6 +803,13 @@ namespace ApexERP.Application.Services
                             .Where(x => x != null)
                             .Sum(x => x!.Lines.Where(line => line.GlAccountId == surplusAccountId)
                                 .Sum(line => line.BaseCredit - line.BaseDebit));
+                        var postOpeningImpairmentSurplusMovement = assetImpairments
+                            .Where(x => x.Status == "Posted" && x.JournalEntryId.HasValue &&
+                                x.AssessmentDate.Date >= source!.EntryDate.Date)
+                            .Select(x => journalById.GetValueOrDefault(x.JournalEntryId!.Value))
+                            .Where(x => x != null)
+                            .Sum(x => x!.Lines.Where(line => line.GlAccountId == surplusAccountId)
+                                .Sum(line => line.BaseCredit - line.BaseDebit));
                         var postOpeningComponentTransfers = assetAllocations
                             .Where(x => x.Status == "Posted" &&
                                 x.AllocationDate.Date >= source!.EntryDate.Date)
@@ -810,7 +817,8 @@ namespace ApexERP.Application.Services
                                 ? x.AllocatedRevaluationSurplus
                                 : x.ComponentAssetId == asset.Id ? -x.AllocatedRevaluationSurplus : 0m);
                         expectedOpeningRevaluationSurplus = asset.CumulativeRevaluationSurplus -
-                            postOpeningRevaluationMovement + postOpeningComponentTransfers;
+                            postOpeningRevaluationMovement - postOpeningImpairmentSurplusMovement +
+                            postOpeningComponentTransfers;
                     }
                     var expectedAcquisitionSourceAmount = expectedHistoricalAcquisitionCost +
                         expectedOpeningRevaluationSurplus;
