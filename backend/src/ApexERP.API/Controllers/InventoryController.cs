@@ -10,6 +10,8 @@ namespace ApexERP.API.Controllers
     public record ReceiveStockRequest(Guid ItemId, Guid? WarehouseId, decimal Quantity, decimal UnitCost, DateTime Date, string? Reference, Guid? CostCentreId, string? LotNumber = null, string? SerialNumber = null, DateTime? ExpiryDate = null);
     public record IssueStockRequest(Guid ItemId, Guid? WarehouseId, decimal Quantity, DateTime Date, string? Reference, Guid? CostCentreId, string? LotNumber = null, string? SerialNumber = null);
     public record TransferStockRequest(Guid ItemId, Guid SourceWarehouseId, Guid DestinationWarehouseId, decimal Quantity, DateTime TransferDate);
+    public record AllocateOpeningStockRequest(Guid ItemId, Guid WarehouseId, decimal Quantity,
+        DateTime OpeningDate, string EvidenceReference, decimal? FifoUnitCost = null);
     public record InventoryAccountingSettingsRequest(Guid GrniAccountId, Guid WipAccountId, Guid AdjustmentGainAccountId, Guid AdjustmentLossAccountId, Guid PurchasePriceVarianceAccountId);
     public record CreateInventoryCountRequest(Guid? WarehouseId, DateTime CountDate);
     public record AddInventoryCountLineRequest(Guid InventoryItemId, string? LotNumber = null, string? SerialNumber = null, DateTime? ExpiryDate = null);
@@ -664,6 +666,20 @@ namespace ApexERP.API.Controllers
                     result.UnitCost,
                     transferredValue = Math.Round(req.Quantity * result.UnitCost, 6)
                 });
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("movements/allocate-opening")]
+        [HasPermission(Permissions.InventoryWrite)]
+        public async Task<IActionResult> AllocateOpeningStock(AllocateOpeningStockRequest req, CancellationToken ct)
+        {
+            try
+            {
+                var movement = await _inventory.AllocateOpeningStockAsync(CompanyId, req.ItemId,
+                    req.WarehouseId, req.Quantity, req.OpeningDate, req.EvidenceReference,
+                    UserId, req.FifoUnitCost, ct);
+                return Ok(movement);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
