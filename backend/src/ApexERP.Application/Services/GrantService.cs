@@ -879,6 +879,46 @@ namespace ApexERP.Application.Services
                     if (subAwards.Any(x => x.TotalDisbursed > x.Amount ||
                         Math.Abs(x.TotalDisbursed - disbursements.GetValueOrDefault(x.Id)) > 0.01m))
                         throw new InvalidOperationException("Sub-award disbursement totals must reconcile to their immutable disbursement records and remain within each award before grant closeout.");
+
+                    // A previously accepted disbursement cannot remain valid merely because
+                    // its AP payment was later cancelled, reversed, or detached from its vendor.
+                    // Recheck the source payment and its exact posted journal at closeout.
+                    var linkedDisbursements = await _db.SubAwardDisbursements
+                        .Where(x => subAwardIds.Contains(x.SubAwardId) && x.ApPaymentId.HasValue)
+                        .ToListAsync(token);
+                    foreach (var disbursement in linkedDisbursements)
+                    {
+                        var award = await _db.SubAwards.FirstOrDefaultAsync(x =>
+                            x.Id == disbursement.SubAwardId && x.CompanyId == companyId &&
+                            x.GrantId == grant.Id, token);
+                        var payment = await _db.ApPayments.FirstOrDefaultAsync(x =>
+                            x.Id == disbursement.ApPaymentId!.Value && x.CompanyId == companyId, token);
+                        if (award == null || payment == null || !award.SubAwardeeVendorId.HasValue ||
+                            !payment.JournalEntryId.HasValue ||
+                            !string.Equals(payment.Currency, award.Currency, StringComparison.OrdinalIgnoreCase) ||
+                            disbursement.DisbursementDate.Date < payment.PaymentDate.Date ||
+                            payment.Amount <= 0m || disbursement.Amount <= 0m)
+                            throw new InvalidOperationException("Every AP-linked sub-award disbursement must retain its same-company payment, vendor, currency, date and source-journal linkage through grant closeout.");
+
+                        var supplier = await _db.Suppliers.FirstOrDefaultAsync(x =>
+                            x.Id == payment.SupplierId && x.CompanyId == companyId, token);
+                        if (supplier == null || supplier.ProcurementVendorId != award.SubAwardeeVendorId)
+                            throw new InvalidOperationException("An AP-linked sub-award disbursement no longer matches its approved supplier/vendor crosswalk.");
+
+                        var paymentJournal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                            x.Id == payment.JournalEntryId.Value && x.CompanyId == companyId &&
+                            x.Source == JournalSource.AP && x.Status == JournalStatus.Posted &&
+                            x.Reference == payment.PaymentNo && x.ReversalOfId == null &&
+                            !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                                reversal.ReversalOfId == x.Id && reversal.Status == JournalStatus.Posted), token);
+                        if (paymentJournal == null || paymentJournal.Lines.Count < 2 ||
+                            Math.Abs(paymentJournal.Lines.Sum(x => x.Debit) - payment.Amount) > 0.01m ||
+                            Math.Abs(paymentJournal.Lines.Sum(x => x.Credit) - payment.Amount) > 0.01m ||
+                            paymentJournal.Lines.Any(x =>
+                                !string.Equals(x.Currency, payment.Currency, StringComparison.OrdinalIgnoreCase) ||
+                                Math.Abs(x.ExchangeRate - 1m) > 0.0000001m))
+                            throw new InvalidOperationException("An AP-linked sub-award disbursement no longer has an exact posted, unreversed AP payment journal matching its payment amount and currency.");
+                    }
                 }
 
                 checklist.AllExpendituresPosted = allExpendituresPosted;
