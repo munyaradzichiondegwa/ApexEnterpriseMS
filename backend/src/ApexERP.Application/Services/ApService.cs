@@ -770,11 +770,12 @@ namespace ApexERP.Application.Services
 
         /// <summary>Historical AP ageing reconstructed from dated payments and supplier-credit applications, including unapplied supplier credit balances.</summary>
         public async Task<List<(Guid SupplierId, string SupplierName, decimal Current, decimal Days30, decimal Days60, decimal Days90Plus, decimal Total)>>
-            GetAgeingAsync(Guid companyId, DateTime asOfDate, CancellationToken ct = default)
+            GetAgeingAsync(Guid companyId, DateTime asOfDate, CancellationToken ct = default,
+                Guid? supplierFilter = null, Action<string, string?, decimal>? onDocument = null)
         {
             var endExclusive = ReportingDates.EndExclusive(asOfDate);
             var invoiceCandidates = await _db.ApInvoices.IgnoreQueryFilters().Include(x => x.Supplier)
-                .Where(x => x.CompanyId == companyId && x.InvoiceDate < endExclusive &&
+                .Where(x => x.CompanyId == companyId && (!supplierFilter.HasValue || x.SupplierId == supplierFilter.Value) && x.InvoiceDate < endExclusive &&
                     (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
                      x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Cancelled) &&
                     x.JournalEntryId.HasValue)
@@ -877,7 +878,7 @@ namespace ApexERP.Application.Services
                 x.NoteStatus == ApSupplierCreditNoteStatus.Posted && x.JournalStatus == JournalStatus.Posted).ToList();
 
             var creditNotes = await _db.ApSupplierCreditNotes.IgnoreQueryFilters()
-                .Where(x => x.CompanyId == companyId && x.CreditNoteDate < endExclusive && x.JournalEntryId.HasValue)
+                .Where(x => x.CompanyId == companyId && (!supplierFilter.HasValue || x.SupplierId == supplierFilter.Value) && x.CreditNoteDate < endExclusive && x.JournalEntryId.HasValue)
                 .ToListAsync(ct);
             var creditNoteIds = creditNotes.Select(x => x.Id).ToArray();
             var allCreditNoteApplications = creditNoteIds.Length == 0
@@ -959,6 +960,7 @@ namespace ApexERP.Application.Services
                 var outstandingAtDate = Math.Max(0m, supplierPayable - paidAtDate - creditedAtDate);
                 if (outstandingAtDate <= 0m) continue;
                 var functionalOutstanding = ToFunctionalCurrency(invoice.Currency, outstandingAtDate, invoice.InvoiceNo);
+                onDocument?.Invoke(invoice.InvoiceNo, invoice.SupplierInvoiceNo, functionalOutstanding);
                 var daysOverdue = (asOfDate.Date - invoice.DueDate.Date).Days;
                 AddSupplierBalance(invoice.SupplierId, invoice.Supplier?.Name ?? suppliers.GetValueOrDefault(invoice.SupplierId, "Unknown"),
                     functionalOutstanding, daysOverdue);
@@ -983,6 +985,7 @@ namespace ApexERP.Application.Services
                 var unappliedAtDate = Math.Max(0m, note.SupplierCreditAmount - appliedAtDate);
                 if (unappliedAtDate <= 0m) continue;
                 var amount = -ToFunctionalCurrency(note.Currency, unappliedAtDate, note.CreditNoteNo);
+                onDocument?.Invoke(note.CreditNoteNo, null, amount);
                 var ageDays = (asOfDate.Date - note.CreditNoteDate.Date).Days;
                 AddSupplierBalance(note.SupplierId, suppliers.GetValueOrDefault(note.SupplierId, "Unknown"), amount, ageDays);
             }
