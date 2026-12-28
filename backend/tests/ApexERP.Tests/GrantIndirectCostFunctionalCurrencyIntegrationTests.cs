@@ -396,6 +396,43 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
             .Where(x => x.SubAwardId == subAwardId).SumAsync(x => x.Amount));
     }
 
+    [PostgresFact]
+    public async Task Grant_closeout_requires_closed_sub_awards_and_reconciled_disbursement_totals()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedSubAwardScenarioAsync(db, 100m);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var service = new GrantService(context, null!, new TaxComplianceService(context));
+        var subAward = await service.CreateSubAwardAsync(scenario.CompanyId, scenario.GrantId,
+            "Closeout sub-award", null, 100m, "USD",
+            new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), "Final narrative report");
+        var checklist = await service.InitiateCloseoutAsync(scenario.CompanyId, scenario.GrantId);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.UpdateCloseoutChecklistAsync(scenario.CompanyId, checklist.Id,
+                allExpendituresPosted: false, subAwardsClosed: true,
+                indirectCostCalculated: false, finalReportGenerated: false,
+                surplusAmount: null, surplusDisposition: null, acknowledgedBy: Guid.NewGuid()));
+
+        subAward.Status = SubAwardStatus.Closed;
+        subAward.TotalDisbursed = 10m;
+        await context.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.UpdateCloseoutChecklistAsync(scenario.CompanyId, checklist.Id,
+                allExpendituresPosted: false, subAwardsClosed: true,
+                indirectCostCalculated: false, finalReportGenerated: false,
+                surplusAmount: null, surplusDisposition: null, acknowledgedBy: Guid.NewGuid()));
+
+        subAward.TotalDisbursed = 0m;
+        await context.SaveChangesAsync();
+        var updated = await service.UpdateCloseoutChecklistAsync(scenario.CompanyId, checklist.Id,
+            allExpendituresPosted: false, subAwardsClosed: true,
+            indirectCostCalculated: false, finalReportGenerated: false,
+            surplusAmount: null, surplusDisposition: null, acknowledgedBy: Guid.NewGuid());
+        Assert.True(updated.SubAwardsClosed);
+        Assert.Null(updated.AcknowledgedAt);
+    }
+
     private static async Task<SubAwardScenario> SeedSubAwardScenarioAsync(TestDb db, decimal awardAmount)
     {
         var tenantId = Guid.NewGuid();
