@@ -779,10 +779,17 @@ namespace ApexERP.Application.Services
                 {
                     var category = await _db.AssetCategories.FirstOrDefaultAsync(x =>
                         x.CompanyId == companyId && x.Id == asset.CategoryId, ct);
+                    // Component allocation reduces the parent's current gross cost while the
+                    // original acquisition journal remains unchanged. Reconcile the source to
+                    // the current residual cost plus all posted cost transferred to components.
+                    var transferredComponentCost = assetAllocations
+                        .Where(x => x.ParentAssetId == asset.Id && x.Status == "Posted")
+                        .Sum(x => x.AllocatedCost);
+                    var expectedAcquisitionCost = asset.AcquisitionCost + transferredComponentCost;
                     if (!acquisitionSources.TryGetValue(asset.AcquisitionJournalLineId.Value, out var source) ||
                         category == null || source.GlAccountId != category.AssetAccountId ||
                         source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
-                        source.BaseCredit != 0m || source.BaseDebit <= 0m ||
+                        source.BaseCredit != 0m || source.BaseDebit != expectedAcquisitionCost ||
                         (source.EntryDate.Date > asset.AcquisitionDate.Date &&
                             !(source.Source == JournalSource.Assets &&
                                 (source.Reference == asset.AssetNo || source.Reference == asset.AssetNo + "-OPENING"))) ||
