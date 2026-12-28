@@ -4421,9 +4421,19 @@ namespace ApexERP.Application.Services
             Guid sourceRecordId, DateTime effectiveDate, CashFlowCategory cashFlowSection,
             Guid actorId, CancellationToken ct = default)
         {
+            return await _db.InTransactionAsync(async token =>
+            {
+                if (companyId == Guid.Empty || sourceRecordId == Guid.Empty || actorId == Guid.Empty)
+                    throw new InvalidOperationException("A company, source record and capturing actor are required.");
+                // Creation and certification share this source lock. This prevents a
+                // split AR/AP receipt allocation from being certified while another
+                // allocation is being added to the same cash source.
+                await _db.AcquireTransactionLockAsync(
+                    $"public-sector-budget-actual-source:{companyId:N}:{sourceKind}:{sourceRecordId:N}", token);
+
             var version = await _db.PublicSectorBudgetVersions.FirstOrDefaultAsync(x =>
                 x.Id == budgetVersionId && x.CompanyId == companyId &&
-                x.Status == PublicSectorBudgetVersionStatus.Approved, ct)
+                x.Status == PublicSectorBudgetVersionStatus.Approved, token)
                 ?? throw new InvalidOperationException("An approved budget version is required.");
             if (version.AccountingBasis != AccountingBasis.Cash)
                 throw new InvalidOperationException("This capture endpoint is restricted to approved cash-basis budgets. Modified-cash treatment must be explicitly configured before it can be enabled.");
@@ -4431,19 +4441,19 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.FinancialYear == version.FinancialYear &&
                     x.Status == PublicSectorBudgetVersionStatus.Approved && x.AccountingBasis == AccountingBasis.Cash)
                 .OrderByDescending(x => x.Kind).ThenByDescending(x => x.VersionNumber)
-                .Select(x => x.Id).FirstAsync(ct);
+                .Select(x => x.Id).FirstAsync(token);
             if (latestApprovedVersionId != version.Id)
                 throw new InvalidOperationException("Cash actuals must be mapped to the latest approved budget version. Complete and approve the final revision before capturing execution actuals.");
             var line = await _db.PublicSectorBudgetVersionLines.FirstOrDefaultAsync(x =>
                 x.Id == budgetVersionLineId && x.BudgetVersionId == version.Id &&
-                x.CompanyId == companyId, ct)
+                x.CompanyId == companyId, token)
                 ?? throw new InvalidOperationException("The budget line does not belong to the selected approved budget version.");
             if (effectiveDate < version.PeriodStart || effectiveDate >= version.PeriodEnd)
                 throw new InvalidOperationException("The effective date falls outside the approved budget reporting period.");
             if (cashFlowSection is not (CashFlowCategory.Operating or CashFlowCategory.Investing or CashFlowCategory.Financing))
                 throw new InvalidOperationException("A valid operating, investing or financing cash-flow classification is required.");
             var account = await _db.GlAccounts.FirstOrDefaultAsync(x =>
-                x.Id == line.GlAccountId && x.CompanyId == companyId && x.IsActive, ct)
+                x.Id == line.GlAccountId && x.CompanyId == companyId && x.IsActive, token)
                 ?? throw new InvalidOperationException("The budget line GL account is unavailable.");
             if (account.CashFlowCategory != cashFlowSection)
                 throw new InvalidOperationException("The selected cash-flow section does not match the budget line GL account's configured cash-flow classification.");
@@ -4451,7 +4461,7 @@ namespace ApexERP.Application.Services
             var existingSourceAllocations = await _db.PublicSectorBudgetExecutionActuals.Where(x =>
                 x.CompanyId == companyId && x.SourceKind == sourceKind &&
                 x.SourceRecordId == sourceRecordId && !x.ReversalOfId.HasValue &&
-                x.Status != PublicSectorBudgetActualStatus.Reversed).ToListAsync(ct);
+                x.Status != PublicSectorBudgetActualStatus.Reversed).ToListAsync(token);
             if (await _db.PublicSectorCashSourceReconciliationLines.AnyAsync(line =>
                 line.CompanyId == companyId && line.SourceRecordId == sourceRecordId &&
                 _db.PublicSectorCashSourceSubmissions.Any(submission =>
@@ -4461,11 +4471,11 @@ namespace ApexERP.Application.Services
                     submission.SubmissionRevision == _db.PublicSectorCashSourceSubmissions
                         .Where(latest => latest.CompanyId == companyId &&
                             latest.ExpectedCashSourceId == submission.ExpectedCashSourceId)
-                        .Max(latest => latest.SubmissionRevision)), ct))
+                        .Max(latest => latest.SubmissionRevision)), token))
                 throw new InvalidOperationException("This source record has already been reconciled or excluded in the latest active source revision. Complete a replacement source revision before creating a new actual.");
             if (sourceKind == PublicSectorBudgetActualSourceKind.BankTransaction && existingSourceAllocations.Count > 0 &&
                 !await _db.SettlementComponentAllocations.AnyAsync(x => x.CompanyId == companyId &&
-                    x.SettlementKind == "TX" && x.SettlementAllocationId == sourceRecordId, ct))
+                    x.SettlementKind == "TX" && x.SettlementAllocationId == sourceRecordId, token))
                 throw new InvalidOperationException("A bank transaction is captured once unless it is an explicitly allocated WHT remittance.");
             if (existingSourceAllocations.Any(x => x.BudgetVersionLineId == line.Id))
                 throw new InvalidOperationException("This source transaction has already been allocated to the selected budget line.");
@@ -4483,7 +4493,7 @@ namespace ApexERP.Application.Services
 
             if (sourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction)
             {
-                var evidence = await GetAuthenticatedExternalCashbookActualSourceAsync(companyId, version.Id, sourceRecordId, ct);
+                var evidence = await GetAuthenticatedExternalCashbookActualSourceAsync(companyId, version.Id, sourceRecordId, token);
                 var row = evidence.Transaction;
                 var batch = evidence.Batch;
                 if (row.IsReversal)
@@ -4493,10 +4503,10 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The cash receipt/payment event does not agree with the approved external cashbook debit/credit balance convention.");
                 var mappedGlCode = await _db.GlAccounts.Where(x =>
                     x.Id == line.GlAccountId && x.CompanyId == companyId && x.IsActive)
-                    .Select(x => x.Code).SingleOrDefaultAsync(ct);
+                    .Select(x => x.Code).SingleOrDefaultAsync(token);
                 var matchingBudgetLines = await _db.PublicSectorBudgetVersionLines.Where(x =>
                     x.CompanyId == companyId && x.BudgetVersionId == version.Id &&
-                    x.GlAccountId == line.GlAccountId).Select(x => x.Id).ToListAsync(ct);
+                    x.GlAccountId == line.GlAccountId).Select(x => x.Id).ToListAsync(token);
                 if (string.IsNullOrWhiteSpace(mappedGlCode) ||
                     !string.Equals(row.ExternalAccountCode, mappedGlCode, StringComparison.Ordinal) ||
                     matchingBudgetLines.Count != 1 || matchingBudgetLines[0] != line.Id)
@@ -4509,13 +4519,13 @@ namespace ApexERP.Application.Services
             else if (sourceKind == PublicSectorBudgetActualSourceKind.BankTransaction)
             {
                 var source = await _db.BankTransactions.FirstOrDefaultAsync(x =>
-                    x.Id == sourceRecordId && x.CompanyId == companyId && x.IsReconciled, ct)
+                    x.Id == sourceRecordId && x.CompanyId == companyId && x.IsReconciled, token)
                     ?? throw new InvalidOperationException("A reconciled bank transaction is required as cash evidence.");
                 if (!source.JournalEntryId.HasValue || !await _db.JournalEntries.AnyAsync(x =>
-                    x.Id == source.JournalEntryId.Value && x.CompanyId == companyId && x.Status == JournalStatus.Posted, ct))
+                    x.Id == source.JournalEntryId.Value && x.CompanyId == companyId && x.Status == JournalStatus.Posted, token))
                     throw new InvalidOperationException("The reconciled bank transaction must be linked to a posted journal entry.");
                 var whtRemittanceAmount = await CalculateWhtRemittanceBudgetAmountAsync(companyId, source,
-                    line.GlAccountId, line.FundCentreId, line.CostCentreId, ct);
+                    line.GlAccountId, line.FundCentreId, line.CostCentreId, token);
                 if (whtRemittanceAmount.HasValue)
                 {
                     if (isReceipt || source.Debit <= 0m || source.Credit != 0m || whtRemittanceAmount.Value <= 0m)
@@ -4530,12 +4540,12 @@ namespace ApexERP.Application.Services
                     var mappedJournalAmount = await _db.JournalLines.Where(x =>
                         x.JournalEntryId == source.JournalEntryId.Value && x.GlAccountId == line.GlAccountId &&
                         x.FundCentreId == line.FundCentreId && x.CostCentreId == line.CostCentreId)
-                        .SumAsync(x => isReceipt ? x.Credit - x.Debit : x.Debit - x.Credit, ct);
+                        .SumAsync(x => isReceipt ? x.Credit - x.Debit : x.Debit - x.Credit, token);
                     if (mappedJournalAmount != amount)
                         throw new InvalidOperationException("The posted journal does not contain an exact matching amount for this budget line, Fund Centre and cost centre.");
                 }
                 var bank = await _db.BankAccounts.FirstOrDefaultAsync(x =>
-                    x.Id == source.BankAccountId && x.CompanyId == companyId, ct)
+                    x.Id == source.BankAccountId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The source bank account is not available to this company.");
                 currency = bank.Currency;
                 sourceDate = source.TransactionDate;
@@ -4544,20 +4554,20 @@ namespace ApexERP.Application.Services
             else if (sourceKind == PublicSectorBudgetActualSourceKind.ArReceipt && isReceipt)
             {
                 var receipt = await _db.ArReceipts.FirstOrDefaultAsync(x =>
-                    x.Id == sourceRecordId && x.CompanyId == companyId, ct)
+                    x.Id == sourceRecordId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The AR receipt was not found in this company.");
                 if (!receipt.JournalEntryId.HasValue ||
                     !await _db.JournalEntries.AnyAsync(x => x.Id == receipt.JournalEntryId.Value &&
-                        x.CompanyId == companyId && x.Status == JournalStatus.Posted, ct))
+                        x.CompanyId == companyId && x.Status == JournalStatus.Posted, token))
                     throw new InvalidOperationException("The AR receipt must be posted to the general ledger before budget capture.");
-                var allocations = await _db.ArReceiptAllocations.Where(x => x.ArReceiptId == receipt.Id).ToListAsync(ct);
+                var allocations = await _db.ArReceiptAllocations.Where(x => x.ArReceiptId == receipt.Id).ToListAsync(token);
                 if (allocations.Count == 0 || allocations.Any(x => x.AmountApplied <= 0m) ||
                     allocations.Select(x => x.ArInvoiceId).Distinct().Count() != allocations.Count ||
                     allocations.Sum(x => x.AmountApplied) != receipt.Amount)
                     throw new InvalidOperationException("The AR receipt must be fully allocated across its invoice settlements before IPSAS 24 capture.");
                 var invoiceIds = allocations.Select(x => x.ArInvoiceId).Distinct().ToArray();
                 var invoices = await _db.ArInvoices.Where(x =>
-                    x.CompanyId == companyId && invoiceIds.Contains(x.Id)).ToListAsync(ct);
+                    x.CompanyId == companyId && invoiceIds.Contains(x.Id)).ToListAsync(token);
                 if (invoices.Count != invoiceIds.Length)
                     throw new InvalidOperationException("Every AR receipt allocation must reference an invoice belonging to this company.");
                 amount = 0m;
@@ -4572,11 +4582,11 @@ namespace ApexERP.Application.Services
                         (invoice.Status == InvoiceStatus.Partial && invoice.Outstanding <= 0m) ||
                         !invoice.JournalEntryId.HasValue ||
                         !await _db.JournalEntries.AnyAsync(x => x.Id == invoice.JournalEntryId.Value &&
-                            x.CompanyId == companyId && x.Status == JournalStatus.Posted, ct))
+                            x.CompanyId == companyId && x.Status == JournalStatus.Posted, token))
                         throw new InvalidOperationException("AR capture requires a posted invoice, valid customer settlement and explicit Fund Centre.");
-                    var invoiceLines = await _db.ArInvoiceLines.Where(x => x.ArInvoiceId == invoice.Id).ToListAsync(ct);
+                    var invoiceLines = await _db.ArInvoiceLines.Where(x => x.ArInvoiceId == invoice.Id).ToListAsync(token);
                     var taxComponents = await _db.InvoiceTaxComponents.Where(x => x.CompanyId == companyId &&
-                        x.InvoiceKind == "AR" && x.InvoiceId == invoice.Id).ToListAsync(ct);
+                        x.InvoiceKind == "AR" && x.InvoiceId == invoice.Id).ToListAsync(token);
                     if (invoiceLines.Count == 0 || invoiceLines.Sum(x => x.LineTotal) != invoice.Total ||
                         taxComponents.Sum(x => x.Amount) != invoice.VatAmount)
                         throw new InvalidOperationException("AR invoice lines and immutable tax-component snapshots must reconcile to the posted invoice.");
@@ -4584,13 +4594,13 @@ namespace ApexERP.Application.Services
                     {
                         var taxJournalLine = await _db.JournalLines.SingleOrDefaultAsync(x =>
                             x.Id == taxGroup.Key && x.JournalEntryId == invoice.JournalEntryId.Value &&
-                            x.TaxCodeId == taxGroup.First().TaxCodeId && x.GlAccountId == taxGroup.First().GlAccountId, ct);
+                            x.TaxCodeId == taxGroup.First().TaxCodeId && x.GlAccountId == taxGroup.First().GlAccountId, token);
                         if (taxJournalLine == null || taxJournalLine.Credit - taxJournalLine.Debit != taxGroup.Sum(x => x.Amount))
                             throw new InvalidOperationException("AR tax components do not reconcile to their exact posted journal line.");
                     }
                     var componentAllocations = await _db.SettlementComponentAllocations.Where(x =>
                         x.CompanyId == companyId && x.SettlementKind == "AR" &&
-                        x.SettlementAllocationId == allocation.Id && x.InvoiceId == invoice.Id).ToListAsync(ct);
+                        x.SettlementAllocationId == allocation.Id && x.InvoiceId == invoice.Id).ToListAsync(token);
                     if (componentAllocations.Count == 0 || componentAllocations.Sum(x => x.AmountApplied) != allocation.AmountApplied)
                         throw new InvalidOperationException("AR receipt settlement must be explicitly allocated to invoice lines and tax components.");
                     foreach (var componentAllocation in componentAllocations)
@@ -4608,7 +4618,7 @@ namespace ApexERP.Application.Services
                             var postedRevenue = await _db.JournalLines.Where(x =>
                                 x.JournalEntryId == invoice.JournalEntryId.Value && x.GlAccountId == componentGl &&
                                 x.FundCentreId == componentFund && x.CostCentreId == componentCost)
-                                .SumAsync(x => x.Credit - x.Debit, ct);
+                                .SumAsync(x => x.Credit - x.Debit, token);
                             if (postedRevenue != invoiceLines.Where(x => x.GlAccountId == componentGl &&
                                 x.CostCentreId == componentCost).Sum(x => x.LineSubtotal))
                                 throw new InvalidOperationException("The AR invoice revenue journal does not support the selected invoice-line dimensions.");
@@ -4617,7 +4627,7 @@ namespace ApexERP.Application.Services
                         {
                             var tax = taxComponents.SingleOrDefault(x => x.Id == componentAllocation.TaxComponentId)
                                 ?? throw new InvalidOperationException("AR settlement references a tax component outside its invoice.");
-                            var policy = await GetApprovedTaxBudgetPolicyAsync(companyId, tax, receipt.ReceiptDate, ct);
+                            var policy = await GetApprovedTaxBudgetPolicyAsync(companyId, tax, receipt.ReceiptDate, token);
                             if (policy.Treatment == TaxBudgetTreatment.ExcludeFromBudgetActual) continue;
                             if (policy.Treatment == TaxBudgetTreatment.SeparateClassification)
                             {
@@ -4643,13 +4653,13 @@ namespace ApexERP.Application.Services
                 var receiptBankCandidates = await _db.BankAccounts.Where(x =>
                     x.CompanyId == companyId && x.Currency == receipt.Currency &&
                     _db.JournalLines.Any(j => j.JournalEntryId == receipt.JournalEntryId.Value &&
-                        j.GlAccountId == x.GlAccountId && j.Debit - j.Credit == receipt.Amount)).ToListAsync(ct);
+                        j.GlAccountId == x.GlAccountId && j.Debit - j.Credit == receipt.Amount)).ToListAsync(token);
                 var bank = receiptBankCandidates.Count == 1 ? receiptBankCandidates[0] : null;
                 if (bank == null)
                     throw new InvalidOperationException("The posted AR receipt must identify exactly one company bank account through its bank GL journal leg and currency.");
                 var bankLeg = await _db.JournalLines.Where(x =>
                     x.JournalEntryId == receipt.JournalEntryId.Value && x.GlAccountId == bank.GlAccountId)
-                    .SumAsync(x => x.Debit - x.Credit, ct);
+                    .SumAsync(x => x.Debit - x.Credit, token);
                 if (bankLeg != receipt.Amount)
                     throw new InvalidOperationException("The posted AR receipt journal does not contain the exact bank debit for the receipt amount.");
                 currency = receipt.Currency;
@@ -4659,23 +4669,23 @@ namespace ApexERP.Application.Services
             else if (sourceKind == PublicSectorBudgetActualSourceKind.ApPayment && !isReceipt)
             {
                 var payment = await _db.ApPayments.FirstOrDefaultAsync(x =>
-                    x.Id == sourceRecordId && x.CompanyId == companyId, ct)
+                    x.Id == sourceRecordId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The AP payment was not found in this company.");
                 if (!payment.JournalEntryId.HasValue ||
                     !await _db.JournalEntries.AnyAsync(x => x.Id == payment.JournalEntryId.Value &&
-                        x.CompanyId == companyId && x.Status == JournalStatus.Posted, ct))
+                        x.CompanyId == companyId && x.Status == JournalStatus.Posted, token))
                     throw new InvalidOperationException("The AP payment must be posted to the general ledger before budget capture.");
                 if (!payment.PreparedBy.HasValue || !payment.AuthorisedBy.HasValue ||
                     payment.PreparedBy == payment.AuthorisedBy || !payment.AuthorisedAt.HasValue)
                     throw new InvalidOperationException("The AP payment requires a recorded independent authorisation before budget capture.");
-                var allocations = await _db.ApPaymentAllocations.Where(x => x.ApPaymentId == payment.Id).ToListAsync(ct);
+                var allocations = await _db.ApPaymentAllocations.Where(x => x.ApPaymentId == payment.Id).ToListAsync(token);
                 if (allocations.Count == 0 || allocations.Any(x => x.AmountApplied <= 0m) ||
                     allocations.Select(x => x.ApInvoiceId).Distinct().Count() != allocations.Count ||
                     allocations.Sum(x => x.AmountApplied) != payment.Amount)
                     throw new InvalidOperationException("The AP payment must be fully allocated across its invoice settlements before IPSAS 24 capture.");
                 var invoiceIds = allocations.Select(x => x.ApInvoiceId).Distinct().ToArray();
                 var invoices = await _db.ApInvoices.Where(x =>
-                    x.CompanyId == companyId && invoiceIds.Contains(x.Id)).ToListAsync(ct);
+                    x.CompanyId == companyId && invoiceIds.Contains(x.Id)).ToListAsync(token);
                 if (invoices.Count != invoiceIds.Length)
                     throw new InvalidOperationException("Every AP payment allocation must reference an invoice belonging to this company.");
                 amount = 0m;
@@ -4690,11 +4700,11 @@ namespace ApexERP.Application.Services
                         (invoice.Status == InvoiceStatus.Partial && invoice.Outstanding <= 0m) ||
                         !invoice.JournalEntryId.HasValue ||
                         !await _db.JournalEntries.AnyAsync(x => x.Id == invoice.JournalEntryId.Value &&
-                            x.CompanyId == companyId && x.Status == JournalStatus.Posted, ct))
+                            x.CompanyId == companyId && x.Status == JournalStatus.Posted, token))
                         throw new InvalidOperationException("AP capture requires a posted invoice, valid supplier cash settlement and explicit Fund Centre.");
-                    var invoiceLines = await _db.ApInvoiceLines.Where(x => x.ApInvoiceId == invoice.Id).ToListAsync(ct);
+                    var invoiceLines = await _db.ApInvoiceLines.Where(x => x.ApInvoiceId == invoice.Id).ToListAsync(token);
                     var taxComponents = await _db.InvoiceTaxComponents.Where(x => x.CompanyId == companyId &&
-                        x.InvoiceKind == "AP" && x.InvoiceId == invoice.Id).ToListAsync(ct);
+                        x.InvoiceKind == "AP" && x.InvoiceId == invoice.Id).ToListAsync(token);
                     if (invoiceLines.Count == 0 || invoiceLines.Sum(x => x.LineTotal) != invoice.Total ||
                         taxComponents.Where(x => x.TaxType == TaxType.VAT).Sum(x => x.Amount) != invoice.VatAmount ||
                         taxComponents.Where(x => x.TaxType == TaxType.WHT).Sum(x => x.Amount) != invoice.WhtAmount)
@@ -4703,7 +4713,7 @@ namespace ApexERP.Application.Services
                     {
                         var taxJournalLine = await _db.JournalLines.SingleOrDefaultAsync(x =>
                             x.Id == taxGroup.Key && x.JournalEntryId == invoice.JournalEntryId.Value &&
-                            x.GlAccountId == taxGroup.First().GlAccountId, ct);
+                            x.GlAccountId == taxGroup.First().GlAccountId, token);
                         var postedTaxAmount = taxGroup.First().TaxType == TaxType.WHT
                             ? taxJournalLine == null ? 0m : taxJournalLine.Credit - taxJournalLine.Debit
                             : taxJournalLine == null ? 0m : taxJournalLine.Debit - taxJournalLine.Credit;
@@ -4711,10 +4721,10 @@ namespace ApexERP.Application.Services
                             throw new InvalidOperationException("AP tax components do not reconcile to their exact posted journal line.");
                     }
                     foreach (var whtComponent in taxComponents.Where(x => x.TaxType == TaxType.WHT))
-                        await GetApprovedTaxBudgetPolicyAsync(companyId, whtComponent, payment.PaymentDate, ct);
+                        await GetApprovedTaxBudgetPolicyAsync(companyId, whtComponent, payment.PaymentDate, token);
                     var componentAllocations = await _db.SettlementComponentAllocations.Where(x =>
                         x.CompanyId == companyId && x.SettlementKind == "AP" &&
-                        x.SettlementAllocationId == allocation.Id && x.InvoiceId == invoice.Id).ToListAsync(ct);
+                        x.SettlementAllocationId == allocation.Id && x.InvoiceId == invoice.Id).ToListAsync(token);
                     if (componentAllocations.Count == 0 || componentAllocations.Sum(x => x.AmountApplied) != allocation.AmountApplied)
                         throw new InvalidOperationException("AP payment settlement must be explicitly allocated to invoice lines and VAT components. WHT is excluded from supplier cash.");
                     foreach (var componentAllocation in componentAllocations)
@@ -4732,7 +4742,7 @@ namespace ApexERP.Application.Services
                             var postedExpense = await _db.JournalLines.Where(x =>
                                 x.JournalEntryId == invoice.JournalEntryId.Value && x.GlAccountId == componentGl &&
                                 x.FundCentreId == componentFund && x.CostCentreId == componentCost)
-                                .SumAsync(x => x.Debit - x.Credit, ct);
+                                .SumAsync(x => x.Debit - x.Credit, token);
                             if (postedExpense != invoiceLines.Where(x => x.GlAccountId == componentGl &&
                                 x.CostCentreId == componentCost).Sum(x => x.LineSubtotal))
                                 throw new InvalidOperationException("The AP invoice expense journal does not support the selected invoice-line dimensions.");
@@ -4743,7 +4753,7 @@ namespace ApexERP.Application.Services
                                 ?? throw new InvalidOperationException("AP settlement references a tax component outside its invoice.");
                             if (tax.TaxType != TaxType.VAT)
                                 throw new InvalidOperationException("WHT is not supplier cash and must be remitted using separate bank/payment evidence.");
-                            var policy = await GetApprovedTaxBudgetPolicyAsync(companyId, tax, payment.PaymentDate, ct);
+                            var policy = await GetApprovedTaxBudgetPolicyAsync(companyId, tax, payment.PaymentDate, token);
                             if (policy.Treatment == TaxBudgetTreatment.ExcludeFromBudgetActual) continue;
                             if (policy.Treatment == TaxBudgetTreatment.SeparateClassification)
                             {
@@ -4769,13 +4779,13 @@ namespace ApexERP.Application.Services
                 var paymentBankCandidates = await _db.BankAccounts.Where(x =>
                     x.CompanyId == companyId && x.Currency == payment.Currency &&
                     _db.JournalLines.Any(j => j.JournalEntryId == payment.JournalEntryId.Value &&
-                        j.GlAccountId == x.GlAccountId && j.Credit - j.Debit == payment.Amount)).ToListAsync(ct);
+                        j.GlAccountId == x.GlAccountId && j.Credit - j.Debit == payment.Amount)).ToListAsync(token);
                 var bank = paymentBankCandidates.Count == 1 ? paymentBankCandidates[0] : null;
                 if (bank == null)
                     throw new InvalidOperationException("The posted AP payment must identify exactly one company bank account through its bank GL journal leg and currency.");
                 var bankLeg = await _db.JournalLines.Where(x =>
                     x.JournalEntryId == payment.JournalEntryId.Value && x.GlAccountId == bank.GlAccountId)
-                    .SumAsync(x => x.Credit - x.Debit, ct);
+                    .SumAsync(x => x.Credit - x.Debit, token);
                 if (bankLeg != payment.Amount)
                     throw new InvalidOperationException("The posted AP payment journal does not contain the exact bank credit for the payment amount.");
                 currency = payment.Currency;
@@ -4810,14 +4820,14 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.FromCurrency.ToUpper() == sourceCurrency &&
                     x.ToCurrency.ToUpper() == budgetCurrency && x.RateDate <= sourceDate && x.RateDate >= sourceDate.Date.AddDays(-7) && x.Rate > 0m &&
                     x.CreatedBy.HasValue && x.ApprovedBy.HasValue && x.ApprovedAt.HasValue && x.CreatedBy != x.ApprovedBy)
-                    .ToListAsync(ct);
+                    .ToListAsync(token);
                 var inverseRates = await _db.ExchangeRates.Where(x =>
                     x.CompanyId == companyId && x.FromCurrency.ToUpper() == budgetCurrency &&
                     x.ToCurrency.ToUpper() == sourceCurrency && x.RateDate <= sourceDate &&
                     x.RateDate >= sourceDate.Date.AddDays(-7) && x.Rate > 0m &&
                     x.CreatedBy.HasValue && x.ApprovedBy.HasValue && x.ApprovedAt.HasValue &&
                     x.CreatedBy != x.ApprovedBy)
-                    .ToListAsync(ct);
+                    .ToListAsync(token);
                 var selected = ExchangeRateResolver.SelectEffectiveRate(directRates, inverseRates, sourceDate);
                 if (selected == null)
                     throw new InvalidOperationException($"No effective exchange rate exists for {sourceCurrency}/{budgetCurrency} on {sourceDate:yyyy-MM-dd}.");
@@ -4836,7 +4846,7 @@ namespace ApexERP.Application.Services
                 exchangeRateApprovedAt = selected.Rate.ApprovedAt;
             }
             if (line.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x =>
-                x.Id == line.CostCentreId.Value && x.CompanyId == companyId && x.IsActive, ct))
+                x.Id == line.CostCentreId.Value && x.CompanyId == companyId && x.IsActive, token))
                 throw new InvalidOperationException("The budget line cost centre is not active in this company.");
             var budgetAmount = decimal.Round(amount * rateToBudget, 6, MidpointRounding.AwayFromZero);
             if (budgetAmount <= 0m)
@@ -4867,9 +4877,11 @@ namespace ApexERP.Application.Services
                     actual.ExchangeRateToBudgetCurrency, actual.ExchangeRateDate, actual.ExchangeRateSource,
                     actual.ExchangeRateSourceReference, actual.ExchangeRateIsInverse,
                     actual.ExchangeRateApprovedBy, actual.ExchangeRateApprovedAt, actual.CashFlowSection });
-            await _db.SaveChangesAsync(ct);
+            await _db.SaveChangesAsync(token);
             return actual;
-        }
+        
+            }, ct);
+        
 
         private async Task<(ExternalCashbookImportedTransaction Original, ExternalCashbookImportBatch OriginalBatch,
             ExternalCashbookImportedTransaction Reversal, ExternalCashbookImportBatch ReversalBatch)>
@@ -5106,6 +5118,9 @@ namespace ApexERP.Application.Services
                 var actual = await _db.PublicSectorBudgetExecutionActuals.FirstOrDefaultAsync(x =>
                     x.Id == actualId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Budget execution actual not found.");
+                await _db.AcquireTransactionLockAsync(
+                    $"public-sector-budget-actual-source:{companyId:N}:{actual.SourceKind}:{actual.SourceRecordId:N}", token);
+                await _db.Entry(actual).ReloadAsync(token);
                 if (actual.Status != PublicSectorBudgetActualStatus.PendingCertification)
                     throw new InvalidOperationException("Only a pending budget actual can be certified.");
                 if (actual.CreatedBy == certifierId)
