@@ -3340,13 +3340,17 @@ public sealed class ProcurementLifecycleService
             var postedInvoices = await _db.ApInvoices.Include(x => x.Lines).Where(x =>
                 x.CompanyId == companyId && x.PurchaseOrderId == po.Id &&
                 x.Status == InvoiceStatus.Posted).ToListAsync(token);
-            foreach (var postedLine in postedInvoices.SelectMany(x => x.Lines))
+            var postedLineAttributions = postedInvoices.SelectMany(x => x.Lines)
+                .Select(line => (Line: line, PoLineId: ResolvePoLine(line))).ToList();
+            var unattributedLine = postedLineAttributions.FirstOrDefault(x => !x.PoLineId.HasValue);
+            if (unattributedLine.Line != null)
+                throw new InvalidOperationException($"Posted invoice line {unattributedLine.Line.Id} has no unambiguous exact purchase-order-line attribution.");
+            foreach (var lineGroup in postedLineAttributions.GroupBy(x => x.PoLineId!.Value))
             {
-                var poLineId = ResolvePoLine(postedLine);
-                if (!poLineId.HasValue)
-                    throw new InvalidOperationException($"Posted invoice line {postedLine.Id} has no unambiguous exact purchase-order-line attribution.");
-                if (postedLine.Quantity > acceptedByPoLine.GetValueOrDefault(poLineId.Value))
-                    throw new InvalidOperationException($"Posted invoice line {postedLine.Id} exceeds independently accepted quantity on PO line {poLineId.Value}.");
+                var invoicedQuantity = lineGroup.Sum(x => x.Line.Quantity);
+                var acceptedQuantity = acceptedByPoLine.GetValueOrDefault(lineGroup.Key);
+                if (invoicedQuantity > acceptedQuantity)
+                    throw new InvalidOperationException($"Posted invoice quantity {invoicedQuantity:0.####} exceeds independently accepted quantity {acceptedQuantity:0.####} on PO line {lineGroup.Key}.");
             }
             foreach (var line in invoice.Lines)
             {
