@@ -322,6 +322,27 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Supplier_credit_creation_rejects_a_return_with_a_broken_source_grn_movement_link()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var fixture = await SeedAsync(db, InvoiceStatus.Posted);
+        await using var ctx = db.NewContext(fixture.CompanyId);
+        var receiptLine = await ctx.GoodsReceiptLines.SingleAsync(x => x.Id == fixture.GoodsReceiptLineId);
+        var movementId = receiptLine.InventoryMovementId;
+        receiptLine.InventoryMovementId = null;
+        await ctx.SaveChangesAsync();
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Ap(ctx).CreateSupplierCreditNotesFromReturnAsync(
+                fixture.CompanyId, fixture.SupplierReturnId, new DateTime(2026, 12, 20)));
+        Assert.Contains("source GRN lines", error.Message);
+        Assert.Empty(await ctx.ApSupplierCreditNotes.Where(x =>
+            x.CompanyId == fixture.CompanyId && x.SupplierReturnId == fixture.SupplierReturnId).ToListAsync());
+        receiptLine.InventoryMovementId = movementId;
+        await ctx.SaveChangesAsync();
+    }
+
+    [PostgresFact]
     public async Task Supplier_credit_posts_exact_vat_wht_grni_and_price_variance_then_applies_and_reverses()
     {
         await using var db = await TestDb.CreateAsync();
