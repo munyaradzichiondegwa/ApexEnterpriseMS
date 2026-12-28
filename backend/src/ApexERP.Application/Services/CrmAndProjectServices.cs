@@ -1096,8 +1096,24 @@ namespace ApexERP.Application.Services
                 if (closeout.Status != "Approved" || closeout.PreparedBy == closedBy || closeout.ApprovedBy == closedBy)
                     throw new InvalidOperationException("Only an approved closeout may be closed by a third, independent user.");
                 var evidence = await BuildProjectCloseoutEvidenceAsync(companyId, closeout.ProjectId, token);
-                if (evidence.BlockerCount > 0)
-                    throw new InvalidOperationException("Project closeout blockers reappeared after approval; refresh the closeout evidence and resolve them before closing.");
+                // Approval applies to the exact evidence reviewed, not merely to a zero-blocker count.
+                // Invalidate it durably so the batch can be reviewed and approved again.
+                if (evidence.BlockerCount > 0 || !SameCloseoutEvidence(closeout.EvidenceJson, evidence.Json))
+                {
+                    closeout.Status = evidence.BlockerCount > 0 ? "Blocked" : "Draft";
+                    closeout.ApprovedBy = null;
+                    closeout.ApprovedAt = null;
+                    closeout.OpenTaskCount = evidence.OpenTaskCount;
+                    closeout.UnapprovedTimesheetCount = evidence.UnapprovedTimesheetCount;
+                    closeout.OpenResourcePlanCount = evidence.OpenResourcePlanCount;
+                    closeout.UnbilledMilestoneCount = evidence.UnbilledMilestoneCount;
+                    closeout.UnreconciledCostCount = evidence.UnreconciledCostCount;
+                    closeout.TotalActualCost = evidence.TotalActualCost;
+                    closeout.TotalBilled = evidence.TotalBilled;
+                    closeout.EvidenceJson = evidence.Json;
+                    await _db.SaveChangesAsync(token);
+                    return closeout;
+                }
                 var project = await _db.Projects.FirstOrDefaultAsync(x =>
                     x.Id == closeout.ProjectId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project not found.");
@@ -1117,6 +1133,33 @@ namespace ApexERP.Application.Services
                 await _db.SaveChangesAsync(token);
                 return closeout;
             }, ct);
+        }
+
+        // Evidence collections are sets; database enumeration order and generation time
+        // must not invalidate an otherwise unchanged approval.
+        private static bool SameCloseoutEvidence(string? approved, string current)
+        {
+            if (string.IsNullOrWhiteSpace(approved)) return false;
+            try
+            {
+                var a = System.Text.Json.Nodes.JsonNode.Parse(approved) as System.Text.Json.Nodes.JsonObject;
+                var b = System.Text.Json.Nodes.JsonNode.Parse(current) as System.Text.Json.Nodes.JsonObject;
+                if (a == null || b == null) return false;
+                a.Remove("GeneratedAt");
+                b.Remove("GeneratedAt");
+                return CanonicalEvidence(a) == CanonicalEvidence(b);
+            }
+            catch (System.Text.Json.JsonException) { return false; }
+        }
+
+        private static string CanonicalEvidence(System.Text.Json.Nodes.JsonNode? node)
+        {
+            if (node is System.Text.Json.Nodes.JsonObject obj)
+                return "{" + string.Join(",", obj.OrderBy(x => x.Key, StringComparer.Ordinal)
+                    .Select(x => System.Text.Json.JsonSerializer.Serialize(x.Key) + ":" + CanonicalEvidence(x.Value))) + "}";
+            if (node is System.Text.Json.Nodes.JsonArray arr)
+                return "[" + string.Join(",", arr.Select(CanonicalEvidence).OrderBy(x => x, StringComparer.Ordinal)) + "]";
+            return node?.ToJsonString() ?? "null";
         }
 
         private async Task<(int OpenTaskCount, int UnapprovedTimesheetCount, int OpenResourcePlanCount,
@@ -1366,6 +1409,16 @@ namespace ApexERP.Application.Services
             var payload = new
             {
                 ProjectId = projectId, GeneratedAt = DateTime.UtcNow,
+                Project = await _db.Projects.Where(x => x.CompanyId == companyId && x.Id == projectId)
+                    .Select(x => new { x.Id, x.Budget, x.StartDate, x.EndDate }).SingleAsync(ct),
+                MilestoneBillings = milestoneBillings,
+                BillingInvoices = billingInvoices,
+                MilestoneCredits = milestoneCredits,
+                CreditNotes = creditNotes,
+                CostJournals = projectCostJournals,
+                CompletedResourcePlans = completedPlans.Select(x => new { x.Id, x.ResourceType, x.ActualCost, x.EmployeeId, x.InventoryItemId, x.WarehouseId, x.VendorId, x.StartDate, x.EndDate }),
+                Milestones = billedMilestones,
+                CreditTotals = inconsistentCreditTotals,
                 OpenTasks = openTasks, UnapprovedTimesheets = unapprovedTimesheets,
                 OpenResourcePlans = openPlans, UnbilledMilestones = unbilledMilestones,
                 UnreconciledCostJournals = unreconciledCostJournals,
