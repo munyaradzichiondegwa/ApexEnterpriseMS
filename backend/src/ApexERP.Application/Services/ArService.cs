@@ -492,7 +492,8 @@ namespace ApexERP.Application.Services
             {
                 var allocations = allocationRows.Where(x => x.ArInvoiceId == invoice.Id).ToArray();
                 var credits = creditNoteRows.Where(x => x.ArInvoiceId == invoice.Id).ToArray();
-                var appliedNow = allocations.Sum(x => x.AmountApplied);
+                var appliedNow = allocations.Where(x => x.JournalStatus == JournalStatus.Posted)
+                    .Sum(x => x.AmountApplied);
                 var creditedNow = credits.Sum(x => x.Amount);
                 if (allocations.Any(x => x.AmountApplied < 0m) || credits.Any(x => x.Amount < 0m) ||
                     invoice.Total < 0m || appliedNow + creditedNow > invoice.Total ||

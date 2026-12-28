@@ -145,7 +145,7 @@ public sealed class ApArReconciliationReversalAsOfIntegrationTests
                 Id = arInvoiceId, CompanyId = companyId, CustomerId = customerId,
                 InvoiceNo = "AR-INV-1", InvoiceDate = new DateTime(2026, 12, 1),
                 DueDate = new DateTime(2026, 12, 31), Currency = "USD", ExchangeRate = 1m,
-                Subtotal = 100m, Total = 100m, Outstanding = 60m, Status = InvoiceStatus.Posted,
+                Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted,
                 JournalEntryId = arInvoiceJournalId
             },
                 new ArInvoice
