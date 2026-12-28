@@ -347,6 +347,10 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
             service.CreateSubAwardAsync(scenario.CompanyId, scenario.GrantId,
                 "Foreign-currency sub-award", null, 50m, "ZWG",
                 new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), "Quarterly reports"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateSubAwardAsync(scenario.CompanyId, scenario.GrantId,
+                "Out-of-period sub-award", null, 50m, "USD",
+                new DateTime(2025, 12, 31), new DateTime(2026, 12, 31), "Quarterly reports"));
 
         var accepted = await service.CreateSubAwardAsync(scenario.CompanyId, scenario.GrantId,
             "USD sub-award", null, 80m, " usd ",
@@ -368,6 +372,14 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
                 "Concurrent sub-award", null, 100m, "USD",
                 new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), "Quarterly reports");
             subAwardId = subAward.Id;
+        }
+
+        await using (var invalidDateContext = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var invalidDateService = new GrantService(invalidDateContext, null!, new TaxComplianceService(invalidDateContext));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                invalidDateService.RecordDisbursementAsync(scenario.CompanyId, subAwardId,
+                    10m, new DateTime(2025, 12, 31), null));
         }
 
         async Task<(bool Success, string? Error)> TryDisburseAsync()
