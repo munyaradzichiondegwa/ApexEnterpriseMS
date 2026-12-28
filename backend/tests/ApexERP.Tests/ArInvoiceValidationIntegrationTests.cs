@@ -100,4 +100,19 @@ public sealed class ArInvoiceValidationIntegrationTests
                 Guid.NewGuid()));
         Assert.Empty(await ctx.ArInvoices.ToListAsync());
     }
+    [PostgresFact]
+    public async Task AR_invoice_creation_rejects_foreign_or_non_income_ledger_dimensions()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db);
+        await using var ctx = db.NewContext(f.CompanyId);
+        var service = CreateService(ctx);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateInvoiceAsync(f.CompanyId, f.CustomerId,
+                new DateTime(2026, 12, 10), "USD", 1m,
+                new[] { ValidLine(Guid.NewGuid()) }, Guid.NewGuid()));
+        Assert.Empty(await ctx.ArInvoices.ToListAsync());
+    }
+
 }
