@@ -338,13 +338,16 @@ public sealed class SupplyChainIntegrationTests
             receipt = await service.ReceiveGoodsAsync(companyId, po.Id, receiptDate, null,
                 new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 10m, 5m, "LOT-DAMAGED") });
             Assert.NotNull(receipt.Lines.Single().InventoryMovementId);
-            receipt.Status = "Draft";
+            var sourceMovement = await ctx.InventoryMovements.SingleAsync(x =>
+                x.Id == receipt.Lines.Single().InventoryMovementId);
+            var sourceJournalId = sourceMovement.JournalEntryId;
+            sourceMovement.JournalEntryId = null;
             await ctx.SaveChangesAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CreateSupplierReturnAsync(companyId, receipt.Id, new DateTime(2026, 11, 29),
-                    "Reject return against unposted GRN",
+                    "Reject return without posted GRN journal evidence",
                     new[] { new SupplierReturnLineRequest(receipt.Lines.Single().Id, 1m) }, Guid.NewGuid()));
-            receipt.Status = "Posted";
+            sourceMovement.JournalEntryId = sourceJournalId;
             await ctx.SaveChangesAsync();
             var lot = await ctx.InventoryLotBalances.SingleAsync(x =>
                 x.CompanyId == companyId && x.InventoryItemId == seeded.ItemId && x.LotNumber == "LOT-DAMAGED");
@@ -384,11 +387,14 @@ public sealed class SupplyChainIntegrationTests
                     new SupplierReturnLineRequest(receipt.Lines.Single().Id, 3m)
                 }, Guid.NewGuid());
             Assert.Equal("Draft", supplierReturn.Status);
-            receipt.Status = "Draft";
+            var sourceMovement = await ctx.InventoryMovements.SingleAsync(x =>
+                x.Id == receipt.Lines.Single().InventoryMovementId);
+            var sourceJournalId = sourceMovement.JournalEntryId;
+            sourceMovement.JournalEntryId = null;
             await ctx.SaveChangesAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.PostSupplierReturnAsync(companyId, supplierReturn.Id, Guid.NewGuid()));
-            receipt.Status = "Posted";
+            sourceMovement.JournalEntryId = sourceJournalId;
             await ctx.SaveChangesAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.PostSupplierReturnAsync(companyId, supplierReturn.Id, supplierReturn.PreparedBy));
