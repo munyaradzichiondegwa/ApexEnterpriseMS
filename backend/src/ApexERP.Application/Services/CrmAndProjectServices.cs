@@ -262,6 +262,25 @@ namespace ApexERP.Application.Services
                     x.Id == warehouseId.Value && x.CompanyId == companyId && x.IsActive, token))
                     throw new InvalidOperationException("The resource warehouse is not active in this company.");
 
+                // Actuals are reconciled from employee timesheets, project stock issues or
+                // vendor receipts/returns. Those source records do not carry a resource-plan
+                // identifier, so overlapping plans for the same source identity would claim
+                // the same actual activity twice. Serialize on the project plan lock above and
+                // reject overlapping active/completed allocations until source-level splitting
+                // is explicitly supported.
+                var overlappingResourcePlan = await _db.ProjectResourcePlans.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ProjectId == projectId &&
+                    (x.Status == "Draft" || x.Status == "Approved" || x.Status == "Completed") &&
+                    x.StartDate.Date <= (endDate ?? DateTime.MaxValue).Date &&
+                    (!x.EndDate.HasValue || x.EndDate.Value.Date >= startDate.Date) &&
+                    ((normalizedType == "Employee" && x.ResourceType == "Employee" && x.EmployeeId == employeeId) ||
+                     (normalizedType == "InventoryItem" && x.ResourceType == "InventoryItem" &&
+                        x.InventoryItemId == inventoryItemId && x.WarehouseId == warehouseId) ||
+                     (normalizedType == "Vendor" && x.ResourceType == "Vendor" &&
+                        x.VendorId == vendorId && x.WarehouseId == warehouseId)), token);
+                if (overlappingResourcePlan)
+                    throw new InvalidOperationException("This employee, inventory item/warehouse or vendor/warehouse already has a resource plan whose delivery dates overlap; split source activity by non-overlapping periods so actuals cannot be claimed twice.");
+
                 var existingPlans = await _db.ProjectResourcePlans.Where(x =>
                     x.CompanyId == companyId && x.ProjectId == projectId &&
                     (x.Status == "Draft" || x.Status == "Approved"))
