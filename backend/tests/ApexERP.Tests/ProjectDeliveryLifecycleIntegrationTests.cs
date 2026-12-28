@@ -113,6 +113,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         var purchaseOrderLineId = Guid.NewGuid();
         var goodsReceiptId = Guid.NewGuid();
         var goodsReceiptLineId = Guid.NewGuid();
+        var goodsReceiptMovementId = Guid.NewGuid();
+        var goodsReceiptJournalId = Guid.NewGuid();
         var supplierReturnId = Guid.NewGuid();
         var supplierReturnLineId = Guid.NewGuid();
         var debitAccountId = Guid.NewGuid();
@@ -233,17 +235,31 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                     }
                 }
             });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = goodsReceiptJournalId, CompanyId = companyId, EntryNo = "TEST-GRN-PRJ-001",
+                EntryDate = new DateTime(2026, 12, 10), PeriodId = seed.AccountingPeriods.Local.Single().Id,
+                Source = JournalSource.Inventory, Reference = "GRN-PRJ-001", Status = JournalStatus.Posted
+            });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                Id = goodsReceiptMovementId, CompanyId = companyId, InventoryItemId = materialItemId,
+                WarehouseId = warehouseId, MovementDate = new DateTime(2026, 12, 10),
+                MovementType = MovementType.GRN, Quantity = 8m, UnitCost = 30m,
+                Reference = "GRN-PRJ-001", JournalEntryId = goodsReceiptJournalId
+            });
             seed.GoodsReceipts.Add(new GoodsReceipt
             {
                 Id = goodsReceiptId, CompanyId = companyId, GrnNo = "GRN-PRJ-001",
                 PurchaseOrderId = purchaseOrderId, ReceiptDate = new DateTime(2026, 12, 10),
-                WarehouseId = warehouseId, Status = "Posted",
+                WarehouseId = warehouseId,
                 Lines = new List<GoodsReceiptLine>
                 {
                     new GoodsReceiptLine
                     {
                         Id = goodsReceiptLineId, PurchaseOrderLineId = purchaseOrderLineId,
-                        InventoryItemId = materialItemId, QuantityReceived = 8m, UnitCost = 30m
+                        InventoryItemId = materialItemId, QuantityReceived = 8m, UnitCost = 30m,
+                        InventoryMovementId = goodsReceiptMovementId
                     }
                 }
             });
@@ -340,12 +356,13 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             await service.ApproveResourcePlanAsync(companyId, vendorPlan.Id, approvedBy);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CompleteResourcePlanAsync(companyId, vendorPlan.Id, 7m, 210m, completedBy));
-            var sourceReceipt = await ctx.GoodsReceipts.SingleAsync(x => x.Id == goodsReceiptId);
-            sourceReceipt.Status = "Draft";
+            var sourceMovement = await ctx.InventoryMovements.SingleAsync(x => x.Id == goodsReceiptMovementId);
+            var sourceJournalId = sourceMovement.JournalEntryId;
+            sourceMovement.JournalEntryId = null;
             await ctx.SaveChangesAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CompleteResourcePlanAsync(companyId, vendorPlan.Id, 6m, 180m, completedBy));
-            sourceReceipt.Status = "Posted";
+            sourceMovement.JournalEntryId = sourceJournalId;
             await ctx.SaveChangesAsync();
             var completedVendorPlan = await service.CompleteResourcePlanAsync(
                 companyId, vendorPlan.Id, 6m, 180m, completedBy);
