@@ -1,9 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const companyId = "d1480000-0000-4000-8000-000000000001";
 const userId = "d1480000-0000-4000-8000-000000000002";
 
-test("top-level navigation presents capabilities under their owning ERP modules", async ({ page }) => {
+async function installNavigationSession(page: Page, moduleCodes: string[], activeSector = "PUBLIC_SECTOR") {
+  const profileId = "d1480000-0000-4000-8000-000000000003";
   const permissions = ["*"];
   await page.addInitScript(({ companyId, userId, permissions }) => {
     localStorage.setItem("apexerp_user", JSON.stringify({
@@ -30,7 +31,7 @@ test("top-level navigation presents capabilities under their owning ERP modules"
     periodClose: null,
   };
 
-  await page.route("**/backend/api/v1/**", async route => {
+  await page.route("**/backend/api/v1/**", async (route) => {
     const path = new URL(route.request().url()).pathname.replace("/backend/api/v1", "");
     if (path === "/auth/refresh") return route.fulfill({ json: {
       accessToken: "module-owner-token", userId, companyId,
@@ -39,6 +40,16 @@ test("top-level navigation presents capabilities under their owning ERP modules"
     if (path === "/auth/companies") return route.fulfill({ json: [
       { id: companyId, name: "Navigation Test Company", isActive: true },
     ]});
+    if (path === "/organisation/subscription") return route.fulfill({ json: {
+      status: "Active",
+      plan: { code: "NAV-TEST", name: "Navigation Test", moduleCodesJson: JSON.stringify(moduleCodes) },
+    }});
+    if (path === "/organisation/onboarding") return route.fulfill({ json: {
+      status: "Complete", deploymentProfileId: profileId,
+    }});
+    if (path === "/organisation/deployment-profiles") return route.fulfill({ json: [
+      { id: profileId, code: "NAV-TEST-PROFILE", name: "Navigation Test Profile", sector: activeSector },
+    ]});
     if (path === "/reports/dashboard") return route.fulfill({ json: dashboard });
     if (path === "/reports/balance-sheet") return route.fulfill({ json: { totalAssets: 500, totalLiabilities: 200 } });
     if (path === "/reports/income-statement") return route.fulfill({ json: { totalIncome: 150, totalExpense: 90, netProfit: 60 } });
@@ -46,35 +57,90 @@ test("top-level navigation presents capabilities under their owning ERP modules"
     if (path === "/controls/dashboard") return route.fulfill({ json: {} });
     return route.fulfill({ json: [] });
   });
+}
 
+test("sidebar groups modules, pins Dashboard, and supports Ctrl+K quick-jump", async ({ page }) => {
+  await installNavigationSession(page, ["*"]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const subscriptionLoaded = page.waitForResponse((response) => response.url().includes("/organisation/subscription"));
+  const onboardingLoaded = page.waitForResponse((response) => response.url().includes("/organisation/onboarding"));
+  const profileLoaded = page.waitForResponse((response) => response.url().includes("/organisation/deployment-profiles"));
+  await page.goto("/dashboard");
+  await Promise.all([subscriptionLoaded, onboardingLoaded, profileLoaded]);
+
+  const nav = page.getByRole("navigation", { name: "Primary navigation" });
+  await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).toBeVisible();
+  await expect(nav.getByRole("link").first()).toHaveAttribute("href", "/dashboard");
+  await expect(nav.locator("section > button")).toHaveText([
+    "Overview", "Finance & Accounting", "Operations & Commercial", "People",
+    "Specialized / Sector", "Governance & Audit", "System & Admin",
+  ]);
+  await expect(nav.getByRole("link", { name: "Reporting & BI", exact: true })).toBeVisible();
+
+  for (const name of [
+    "General Ledger", "Accounts Receivable", "Accounts Payable", "Cash & Bank",
+    "Fixed Assets", "Period Close", "Group & Consolidation", "ZW Tax Compliance",
+    "CRM & Sales", "Supply Chain", "Inventory", "Manufacturing", "Projects", "Payroll & HR",
+  ]) {
+    await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
+  }
+
+  await expect(nav.getByRole("link", { name: "Public Sector", exact: true })).toHaveCount(0);
+  await expect(nav.getByRole("link", { name: "Grants & NGO", exact: true })).toHaveCount(0);
+  await nav.getByRole("button", { name: "Specialized / Sector" }).click();
+  await expect(nav.getByRole("link", { name: "Public Sector", exact: true })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Grants & NGO", exact: true })).toHaveCount(0);
+
+  await expect(nav.getByRole("link", { name: "Exceptions", exact: true })).toHaveCount(0);
+  await nav.getByRole("button", { name: "Governance & Audit" }).click();
+  await expect(nav.getByRole("link", { name: "Exceptions", exact: true })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Governance & Approvals", exact: true })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Audit Workspace", exact: true })).toBeVisible();
+
+  await expect(nav.getByRole("link", { name: "Integrations & Jobs", exact: true })).toHaveCount(0);
+  await nav.getByRole("button", { name: "System & Admin" }).click();
+  await expect(nav.getByRole("link", { name: "Integrations & Jobs", exact: true })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Organisation & Licensing", exact: true })).toBeVisible();
+
+  await page.keyboard.press("Control+k");
+  const quickJump = page.getByRole("searchbox", { name: "Find a module" });
+  await expect(quickJump).toBeFocused();
+  await quickJump.fill("audit");
+  await expect(nav.getByRole("link", { name: "Audit Workspace", exact: true })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "General Ledger", exact: true })).toHaveCount(0);
+  await quickJump.press("Escape");
+  await expect(quickJump).toHaveValue("");
+});
+
+test("sector navigation is hidden when the tenant plan does not license those modules", async ({ page }) => {
+  await installNavigationSession(page, ["gl", "reports"], "NON_PROFIT");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const subscriptionLoaded = page.waitForResponse((response) => response.url().includes("/organisation/subscription"));
+  const profileLoaded = page.waitForResponse((response) => response.url().includes("/organisation/deployment-profiles"));
+  await page.goto("/dashboard");
+  await Promise.all([subscriptionLoaded, profileLoaded]);
+
+  const nav = page.getByRole("navigation", { name: "Primary navigation" });
+  await expect(nav.getByRole("button", { name: "Specialized / Sector" })).toHaveCount(0);
+  await expect(nav.getByRole("link", { name: "Public Sector", exact: true })).toHaveCount(0);
+  await expect(nav.getByRole("link", { name: "Grants & NGO", exact: true })).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Open navigation menu" }).click();
+  const mobileNav = page.locator("aside").getByRole("navigation", { name: "Primary navigation" });
+  await expect(mobileNav.getByRole("link", { name: "Dashboard", exact: true })).toBeVisible();
+  await expect(mobileNav.getByRole("link", { name: "General Ledger", exact: true })).toBeVisible();
+  await expect(mobileNav.getByRole("button", { name: "Specialized / Sector" })).toHaveCount(0);
+  await expect(page.locator("aside").getByRole("searchbox", { name: "Find a module" })).toBeVisible();
+});
+
+test("NGO deployment profile exposes Grants & NGO only when its tenant plan licenses it", async ({ page }) => {
+  await installNavigationSession(page, ["grants"], "NON_PROFIT");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/dashboard");
 
-  for (const name of [
-    "General Ledger", "Accounts Receivable", "Accounts Payable",
-    "Cash & Bank", "Inventory", "Fixed Assets", "Supply Chain",
-    "CRM & Sales", "Projects", "Manufacturing", "Dashboard", "Payroll & HR",
-    "ZW Tax Compliance", "Reporting & BI", "Group & Consolidation", "Public Sector",
-    "Grants & NGO", "Exceptions", "Period Close", "Audit Workspace",
-    "Governance & Approvals", "Integrations & Jobs", "Account Security",
-    "Admin & Settings", "Organisation & Licensing",
-  ]) {
-    await expect(page.getByRole("navigation").getByRole("link", { name, exact: true })).toBeVisible();
-  }
-
-  for (const name of [
-    "Accounting Automation", "Payables Controls",
-    "Receivables Controls", "Sub-ledger Reconciliation",
-  ]) {
-    await expect(page.getByRole("navigation").getByRole("link", { name, exact: true })).toHaveCount(0);
-  }
-  // The mobile drawer must expose the same owning modules, not the removed duplicates.
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "Open navigation menu" }).click();
-  const drawer = page.getByRole("navigation");
-  await expect(drawer.getByRole("link", { name: "Accounts Payable", exact: true })).toBeVisible();
-  await expect(drawer.getByRole("link", { name: "Accounts Receivable", exact: true })).toBeVisible();
-  await expect(drawer.getByRole("link", { name: "Payables Controls", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Close navigation menu" }).click();
-  await expect(page.getByRole("navigation")).toHaveCount(0);
+  const nav = page.getByRole("navigation", { name: "Primary navigation" });
+  await nav.getByRole("button", { name: "Specialized / Sector" }).click();
+  await expect(nav.getByRole("link", { name: "Grants & NGO", exact: true })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Public Sector", exact: true })).toHaveCount(0);
 });

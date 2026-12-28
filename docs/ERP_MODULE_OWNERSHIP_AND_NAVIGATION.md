@@ -1,12 +1,28 @@
 # ERP module ownership and navigation review
 
-**Status:** Navigation consolidation implemented on the feature branch; deeper permission and workflow ownership review remains in progress.
+**Status:** Capability ownership consolidation is implemented; grouped sidebar navigation and tenant-entitlement visibility are under acceptance testing.
 
 ## Design decision
 
 ApexERP should expose business capabilities through the module that owns the business process. A control is not automatically a separate ERP module. The underlying services, APIs, data entities, approval permissions and audit records may remain distinct where separation of duties or governance requires it.
 
 The navigation should minimise context switching without weakening authorisation or control independence.
+
+## Sidebar information architecture
+
+The sidebar groups the existing module routes into seven collapsible departments; it does not create new modules or change route ownership:
+
+- **Overview:** Dashboard (pinned as the first destination) and Reporting & BI.
+- **Finance & Accounting:** General Ledger, Accounts Receivable, Accounts Payable, Cash & Bank, Fixed Assets, Period Close, Group & Consolidation and ZW Tax Compliance.
+- **Operations & Commercial:** CRM & Sales, Supply Chain, Inventory, Manufacturing and Projects.
+- **People:** Payroll & HR.
+- **Specialized / Sector:** Public Sector is shown only for Public Sector or State-Owned deployment profiles when the tenant subscription includes the `public-sector` entitlement (or all-modules wildcard). Grants & NGO is shown only for the Non-Profit profile when the subscription includes the `grants` entitlement (or wildcard).
+- **Governance & Audit:** Exceptions, Governance & Approvals and Audit Workspace.
+- **System & Admin:** Integrations & Jobs, Account Security, Admin & Settings and Organisation & Licensing; this group is last and collapsed by default.
+
+Overview, Finance & Accounting, Operations & Commercial and People start expanded. Specialized / Sector, Governance & Audit and System & Admin start collapsed. The module quick-jump sits beneath the brand and supports Ctrl+K (or Cmd+K). Search expands matching groups and filters destinations without changing permissions. The same groups and behaviour are used in the mobile drawer.
+
+Navigation visibility is the intersection of the signed-in user's existing route permissions, the tenant's active deployment profile and sector-module subscription entitlements. If subscription or profile data cannot be loaded, sector destinations fail closed and remain hidden. The API's subscription middleware and endpoint permission checks remain authoritative; client-side filtering is only a usability layer.
 
 ## Ownership map
 
