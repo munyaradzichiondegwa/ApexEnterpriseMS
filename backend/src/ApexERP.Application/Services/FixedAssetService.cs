@@ -933,8 +933,68 @@ namespace ApexERP.Application.Services
                     }
                 }
                 foreach (var entry in assetDepreciation)
+                {
                     if (!JournalIsPosted(entry.JournalEntryId))
-                    { journalEvidenceComplete = false; exceptions.Add("Depreciation entry is missing a posted, unreversed journal."); }
+                    {
+                        journalEvidenceComplete = false;
+                        exceptions.Add("Depreciation entry is missing a posted, unreversed journal.");
+                        continue;
+                    }
+
+                    var depreciationJournal = journalById[entry.JournalEntryId!.Value];
+                    var category = await _db.AssetCategories.SingleOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Id == asset.CategoryId, ct);
+                    var linkedEntries = depreciation.Where(x =>
+                        x.JournalEntryId == entry.JournalEntryId).ToList();
+                    var linkedAssets = linkedEntries.Where(x => assetById.ContainsKey(x.FixedAssetId))
+                        .Select(x => assetById[x.FixedAssetId]).ToList();
+                    var expectedReference = category == null ? string.Empty :
+                        $"DEPR-{entry.PeriodDate:yyyyMM}-{category.Id.ToString()[..8]}";
+                    // Guid.Empty represents the null cost-centre group because
+                    // Dictionary<TKey, TValue> cannot accept a nullable key with no value.
+                    var expectedByCostCentre = linkedEntries
+                        .Where(x => assetById.ContainsKey(x.FixedAssetId))
+                        .GroupBy(x => assetById[x.FixedAssetId].CostCentreId ?? Guid.Empty)
+                        .ToDictionary(x => x.Key, x => x.Sum(y => y.Amount));
+                    var exactLines = category != null && linkedEntries.Count > 0 &&
+                        linkedAssets.Count == linkedEntries.Count &&
+                        linkedAssets.All(x => x.CategoryId == category.Id) &&
+                        linkedEntries.All(x => x.PeriodDate.Year == entry.PeriodDate.Year &&
+                            x.PeriodDate.Month == entry.PeriodDate.Month) &&
+                        depreciationJournal.Source == JournalSource.Assets &&
+                        depreciationJournal.Reference == expectedReference &&
+                        depreciationJournal.EntryDate.Date == entry.PeriodDate.Date &&
+                        depreciationJournal.Lines.Count == expectedByCostCentre.Count * 2;
+
+                    if (exactLines)
+                    {
+                        foreach (var (costCentreKey, amount) in expectedByCostCentre)
+                        {
+                            var costCentreId = costCentreKey == Guid.Empty ? (Guid?)null : costCentreKey;
+                            var expenseLines = depreciationJournal.Lines.Where(x =>
+                                x.GlAccountId == category!.DepreciationExpenseAccountId &&
+                                x.CostCentreId == costCentreId).ToList();
+                            var accumulatedLines = depreciationJournal.Lines.Where(x =>
+                                x.GlAccountId == category!.AccumulatedDepreciationAccountId &&
+                                x.CostCentreId == costCentreId).ToList();
+                            if (expenseLines.Count != 1 || accumulatedLines.Count != 1 ||
+                                expenseLines[0].Debit != amount || expenseLines[0].Credit != 0m ||
+                                expenseLines[0].BaseDebit != amount || expenseLines[0].BaseCredit != 0m ||
+                                accumulatedLines[0].Debit != 0m || accumulatedLines[0].Credit != amount ||
+                                accumulatedLines[0].BaseDebit != 0m || accumulatedLines[0].BaseCredit != amount)
+                            {
+                                exactLines = false;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!exactLines)
+                    {
+                        journalEvidenceComplete = false;
+                        exceptions.Add("Depreciation journal does not reconcile to the exact expense and accumulated-depreciation lines by cost centre.");
+                    }
+                }
                 foreach (var entry in assetRevaluations)
                     if (!JournalIsPosted(entry.JournalEntryId))
                     { journalEvidenceComplete = false; exceptions.Add("Posted revaluation is missing a posted, unreversed journal."); }
