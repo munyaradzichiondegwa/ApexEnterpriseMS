@@ -263,6 +263,19 @@ public sealed class ApAgeingWithholdingTaxIntegrationTests
         var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
         var service = new ApService(context, gl);
 
+        var audit = new AuditService(context);
+        var settings = new SettingsService(context);
+        var controls = new ApControlsService(context, service, new GovernanceService(context, audit, settings), settings, audit);
+        var statement = new[] { new StatementLine("AP-REV-AGE-001", 40m), new StatementLine("AP-REV-AGE-002", 70m) };
+        var historical = System.Text.Json.JsonSerializer.SerializeToElement(
+            await controls.ReconcileStatementAsync(companyId, supplierId, statement, beforeReversal));
+        Assert.Equal(110m, historical.GetProperty("LedgerTotal").GetDecimal());
+        Assert.Equal(0m, historical.GetProperty("Difference").GetDecimal());
+        var current = System.Text.Json.JsonSerializer.SerializeToElement(
+            await controls.ReconcileStatementAsync(companyId, supplierId, statement, afterReversal));
+        Assert.Equal(100m, current.GetProperty("LedgerTotal").GetDecimal());
+        Assert.Equal(10m, current.GetProperty("Difference").GetDecimal());
+        Assert.Single(current.GetProperty("OnlyOnStatement").EnumerateArray());
         var before = await service.GetAgeingAsync(companyId, beforeReversal);
         Assert.Equal(110m, Assert.Single(before).Total);
 
