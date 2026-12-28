@@ -822,7 +822,8 @@ namespace ApexERP.Application.Services
                 .Select(x => new { x.FixedAssetId, x.PeriodDate, x.Amount, x.JournalEntryId }).ToListAsync(ct);
             var revaluations = await _db.AssetRevaluations.Where(x =>
                 x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
-                .Select(x => new { x.FixedAssetId, x.RevaluationDate, x.JournalEntryId }).ToListAsync(ct);
+                .Select(x => new { x.FixedAssetId, x.RevaluationDate, x.JournalEntryId,
+                    x.NbvBeforeRevaluation, x.FairValue, x.SurplusAmount }).ToListAsync(ct);
             var impairments = await _db.ImpairmentAssessments.Where(x =>
                 x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
                 .Select(x => new { x.Id, x.FixedAssetId, x.AssessmentDate, x.JournalEntryId,
