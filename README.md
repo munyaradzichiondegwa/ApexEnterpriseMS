@@ -85,7 +85,7 @@ ApexERP's operational modules post to a shared double-entry ledger, so finance, 
 
 | Area | Current implementation |
 |---|---|
-| **Grants and donors** | Grant master and restricted-budget controls, GL-account-level budgets, budget-versus-actual and periodised reporting, indirect-cost recovery with exact, idempotent posted-journal retry validation (grant tags, reporting period, recovery accounts, functional currency and base amounts), sub-award tracking, beneficiary/distribution records and donor financial reporting/closeout. |
+| **Grants and donors** | Grant master and restricted-budget controls, GL-account-level budgets, budget-versus-actual and periodised reporting, period-aligned donor budget/actual reports and net indirect-cost recovery reporting; indirect-cost recovery with exact, idempotent posted-journal retry validation (grant tags, reporting period, recovery accounts, functional currency and base amounts); sub-award tracking, beneficiary/distribution records and donor financial reporting/closeout. |
 | **Public sector finance** | Fund-centre hierarchy, appropriations and budget versions, commitments and append-only commitment-ledger events for creation, realisation, release and reversal; budget execution and variance reporting; cash-source registers/reconciliation and IPSAS 24-related reporting controls. |
 | **Procurement** | Procurement-method catalogue and calendars, prequalification, tender/bid evaluation, awards, standstill, vendor portal, contract/procurement lifecycle controls, Section 69 evidence-file register, retention, legal hold and controlled disposal. PRAZ/e-GP publication requires provider access, adapter validation and acceptance. |
 
