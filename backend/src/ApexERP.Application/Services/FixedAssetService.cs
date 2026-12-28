@@ -963,12 +963,12 @@ namespace ApexERP.Application.Services
                         var expectedDisposedGrossCost = acquisitionSourceGross + revaluationCostMovement +
                             incomingComponentGross - outgoingComponentGross;
                         var openingAccumulatedDepreciation = 0m;
-                        if (asset.AcquisitionJournalLineId.HasValue &&
+                        if (category != null && asset.AcquisitionJournalLineId.HasValue &&
                             acquisitionSources.TryGetValue(asset.AcquisitionJournalLineId.Value, out acquisitionSource))
                         {
                             openingAccumulatedDepreciation = await _db.JournalLines
                                 .Where(x => x.JournalEntryId == acquisitionSource.JournalId &&
-                                    x.GlAccountId == category!.AccumulatedDepreciationAccountId)
+                                    x.GlAccountId == category.AccumulatedDepreciationAccountId)
                                 .SumAsync(x => x.BaseCredit - x.BaseDebit, ct);
                         }
                         var incomingComponentDepreciation = assetAllocations
