@@ -127,7 +127,7 @@ public sealed class ApAgeingWithholdingTaxIntegrationTests
                 DueDate = asOfDate, Currency = "USD", ExchangeRate = 1m,
                 Subtotal = 100m, VatAmount = 0m, WhtAmount = 10m,
                 Total = 100m, Outstanding = 0m, Status = InvoiceStatus.Paid,
-                JournalEntryId = journalId
+                JournalEntryId = paidInvoiceJournalId
             });
             seed.ApPayments.Add(new ApPayment
             {
