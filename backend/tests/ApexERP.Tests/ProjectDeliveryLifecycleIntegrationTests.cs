@@ -356,13 +356,13 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             await service.ApproveResourcePlanAsync(companyId, vendorPlan.Id, approvedBy);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CompleteResourcePlanAsync(companyId, vendorPlan.Id, 7m, 210m, completedBy));
-            var sourceMovement = await ctx.InventoryMovements.SingleAsync(x => x.Id == goodsReceiptMovementId);
-            var sourceJournalId = sourceMovement.JournalEntryId;
-            sourceMovement.JournalEntryId = null;
+            var sourceReceiptLine = await ctx.GoodsReceiptLines.SingleAsync(x => x.Id == goodsReceiptLineId);
+            var sourceMovementId = sourceReceiptLine.InventoryMovementId;
+            sourceReceiptLine.InventoryMovementId = null;
             await ctx.SaveChangesAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CompleteResourcePlanAsync(companyId, vendorPlan.Id, 6m, 180m, completedBy));
-            sourceMovement.JournalEntryId = sourceJournalId;
+            sourceReceiptLine.InventoryMovementId = sourceMovementId;
             await ctx.SaveChangesAsync();
             var completedVendorPlan = await service.CompleteResourcePlanAsync(
                 companyId, vendorPlan.Id, 6m, 180m, completedBy);
