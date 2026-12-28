@@ -280,6 +280,10 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             planId = plan.Id;
             Assert.Equal("Draft", plan.Status);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateResourcePlanAsync(companyId, projectId, "Employee",
+                    "Duplicate overlapping engineer allocation", employeeId, null, null, null, "Hours", 2m, 20m,
+                    new DateTime(2026, 12, 15), new DateTime(2026, 12, 20), preparedBy));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.ApproveResourcePlanAsync(companyId, planId, preparedBy));
             await service.ApproveResourcePlanAsync(companyId, planId, approvedBy);
 
