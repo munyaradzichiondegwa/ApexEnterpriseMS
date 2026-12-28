@@ -564,10 +564,10 @@ namespace ApexERP.Application.Services
                             !string.Equals(x.Currency, payment.Currency, StringComparison.OrdinalIgnoreCase) ||
                             Math.Abs(x.ExchangeRate - 1m) > 0.0000001m))
                         throw new InvalidOperationException("The linked AP payment journal must remain posted, unreversed, reference the exact payment number and reconcile to its currency and amount.");
-                    var alreadyLinkedToPayment = await (from disbursement in _db.SubAwardDisbursements
-                        join award in _db.SubAwards on disbursement.SubAwardId equals award.Id
-                        where award.CompanyId == companyId && disbursement.ApPaymentId == payment.Id
-                        select disbursement.Amount).SumAsync(token);
+                    var alreadyLinkedToPayment = await (from linkedDisbursement in _db.SubAwardDisbursements
+                        join award in _db.SubAwards on linkedDisbursement.SubAwardId equals award.Id
+                        where award.CompanyId == companyId && linkedDisbursement.ApPaymentId == payment.Id
+                        select linkedDisbursement.Amount).SumAsync(token);
                     if (alreadyLinkedToPayment + amount > payment.Amount)
                         throw new InvalidOperationException("Linked sub-award disbursements cannot exceed the exact AP payment amount.");
                 }
