@@ -816,17 +816,24 @@ namespace ApexERP.Application.Services
 
         public async Task<GrantCloseoutChecklist> InitiateCloseoutAsync(Guid companyId, Guid grantId, CancellationToken ct = default)
         {
-            var grantExists = await _db.Grants.AnyAsync(g => g.Id == grantId && g.CompanyId == companyId, ct);
-            if (!grantExists)
-                throw new InvalidOperationException("Grant not found for closeout in the selected company.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                // Checklist creation shares the grant-level lock used by sub-award creation,
+                // disbursement and closeout attestation. Concurrent callers therefore return
+                // the same persisted checklist instead of racing to create duplicate records.
+                await _db.AcquireTransactionLockAsync($"grant-subaward:{companyId:N}:{grantId:N}", token);
+                if (!await _db.Grants.AnyAsync(g => g.Id == grantId && g.CompanyId == companyId, token))
+                    throw new InvalidOperationException("Grant not found for closeout in the selected company.");
 
-            var existing = await _db.GrantCloseoutChecklists.FirstOrDefaultAsync(c => c.GrantId == grantId && c.CompanyId == companyId, ct);
-            if (existing != null) return existing;
+                var existing = await _db.GrantCloseoutChecklists.FirstOrDefaultAsync(c =>
+                    c.GrantId == grantId && c.CompanyId == companyId, token);
+                if (existing != null) return existing;
 
-            var checklist = new GrantCloseoutChecklist { CompanyId = companyId, GrantId = grantId };
-            _db.GrantCloseoutChecklists.Add(checklist);
-            await _db.SaveChangesAsync(ct);
-            return checklist;
+                var checklist = new GrantCloseoutChecklist { CompanyId = companyId, GrantId = grantId };
+                _db.GrantCloseoutChecklists.Add(checklist);
+                await _db.SaveChangesAsync(token);
+                return checklist;
+            }, ct);
         }
 
         public async Task<GrantCloseoutChecklist> UpdateCloseoutChecklistAsync(Guid companyId, Guid checklistId,
