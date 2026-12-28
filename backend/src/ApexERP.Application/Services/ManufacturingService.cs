@@ -366,6 +366,15 @@ namespace ApexERP.Application.Services
                     var records = await _db.ManufacturingReworkRecords.Where(x =>
                         x.CompanyId == companyId && x.WorkOrderId == workOrderId &&
                         x.OperationId == operationId && x.Status != "Rejected").ToListAsync(token);
+                    var journalIds = records.Where(x => x.JournalEntryId.HasValue)
+                        .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+                    var journals = await _db.JournalEntries.AsNoTracking().Where(x =>
+                        x.CompanyId == companyId && journalIds.Contains(x.Id)).ToListAsync(token);
+                    if (records.Any(x => !x.JournalEntryId.HasValue) ||
+                        journals.Count != journalIds.Count ||
+                        journals.Any(x => x.Status != JournalStatus.Posted || x.Source != JournalSource.Manufacturing ||
+                            x.EntryDate.Date > inspectionDate.Date))
+                        throw new InvalidOperationException("Reinspection cannot precede the posted manufacturing rework journals.");
                     if (original.ReworkQuantity <= 0m || records.Count == 0 ||
                         records.Any(x => x.Status != "Posted" || !x.PostedAt.HasValue ||
                             x.PreparedBy == inspectorId || x.ApprovedBy == inspectorId || x.PostedBy == inspectorId) ||
@@ -688,6 +697,12 @@ namespace ApexERP.Application.Services
                 var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
                     x.Id == record.WorkOrderId && x.CompanyId == companyId && x.Status == WorkOrderStatus.InProgress, token)
                     ?? throw new InvalidOperationException("Rework can only be posted while its work order is in progress.");
+                var originalInspection = await _db.ManufacturingInspections.AsNoTracking().FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.WorkOrderId == record.WorkOrderId &&
+                    x.OperationId == record.OperationId && x.InspectionType == "InProcess", token)
+                    ?? throw new InvalidOperationException("The source in-process inspection is missing.");
+                if (postingDate.Date < originalInspection.InspectionDate.Date)
+                    throw new InvalidOperationException("Rework cannot be posted before its source inspection date.");
                 Guid? projectGrantId = null;
                 if (wo.ProjectId.HasValue)
                 {
