@@ -123,6 +123,7 @@ public sealed class ArInvoiceValidationIntegrationTests
         var bankGlId = Guid.NewGuid();
         var arControlId = Guid.NewGuid();
         var invoiceId = Guid.NewGuid();
+        var invalidInvoiceId = Guid.NewGuid();
         var invoiceJournalId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
         var bankAccountId = Guid.NewGuid();
@@ -168,11 +169,32 @@ public sealed class ArInvoiceValidationIntegrationTests
                     }
                 }
             });
+            seed.ArInvoices.Add(new ArInvoice
+            {
+                Id = invalidInvoiceId, CompanyId = f.CompanyId, CustomerId = f.CustomerId,
+                InvoiceNo = "AR-RECEIPT-NO-JOURNAL", InvoiceDate = new DateTime(2026, 12, 1),
+                DueDate = new DateTime(2026, 12, 31), Currency = "USD", ExchangeRate = 1m,
+                Subtotal = 25m, Total = 25m, Outstanding = 25m, Status = InvoiceStatus.Posted,
+                Lines = new List<ArInvoiceLine>
+                {
+                    new()
+                    {
+                        Description = "Unjournaled service", Quantity = 1m, UnitPrice = 25m,
+                        LineSubtotal = 25m, LineVat = 0m, LineTotal = 25m,
+                        GlAccountId = f.IncomeAccountId
+                    }
+                }
+            });
             await seed.SaveChangesAsync();
         }
 
         await using var ctx = db.NewContext(f.CompanyId);
         var service = CreateService(ctx);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ReceiveAndAllocateAsync(f.CompanyId, f.CustomerId,
+                new DateTime(2026, 12, 10), "USD", 25m, PaymentMethod.BankTransfer,
+                "BANK-AR-RECEIPT-INVALID", bankGlId, arControlId,
+                new Dictionary<Guid, decimal> { [invalidInvoiceId] = 25m }));
         var receipt = await service.ReceiveAndAllocateAsync(f.CompanyId, f.CustomerId,
             new DateTime(2026, 12, 10), "USD", 25m, PaymentMethod.BankTransfer,
             "BANK-AR-RECEIPT-001", bankGlId, arControlId,
