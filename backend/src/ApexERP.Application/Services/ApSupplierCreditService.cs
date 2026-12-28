@@ -469,8 +469,8 @@ namespace ApexERP.Application.Services
                         Math.Abs(x.ExchangeRate - note.ExchangeRate) <= 0.0000001m) &&
                     Math.Abs(noteJournal.Lines.Sum(x => x.Debit) - note.Total) <= 0.01m &&
                     Math.Abs(noteJournal.Lines.Sum(x => x.Credit) - note.Total) <= 0.01m &&
-                    Math.Abs(noteJournal.Lines.Sum(x => x.BaseDebit) -
-                        noteJournal.Lines.Sum(x => x.BaseCredit)) <= 0.01m &&
+                    Math.Abs(noteJournal.Lines.Sum(x => x.BaseDebit) - note.Total * note.ExchangeRate) <= 0.01m &&
+                    Math.Abs(noteJournal.Lines.Sum(x => x.BaseCredit) - note.Total * note.ExchangeRate) <= 0.01m &&
                     Math.Abs(noteJournal.Lines.Where(x => x.GlAccountId == note.ApControlAccountId)
                         .Sum(x => x.Debit) - note.SupplierCreditAmount) <= 0.01m &&
                     noteJournal.Lines.Where(x => x.GlAccountId == note.ApControlAccountId)
@@ -512,8 +512,8 @@ namespace ApexERP.Application.Services
                         Math.Abs(x.ExchangeRate - invoice.ExchangeRate) <= 0.0000001m) &&
                     Math.Abs(targetJournal.Lines.Sum(x => x.Debit) - invoice.Total) <= 0.01m &&
                     Math.Abs(targetJournal.Lines.Sum(x => x.Credit) - invoice.Total) <= 0.01m &&
-                    Math.Abs(targetJournal.Lines.Sum(x => x.BaseDebit) -
-                        targetJournal.Lines.Sum(x => x.BaseCredit)) <= 0.01m;
+                    Math.Abs(targetJournal.Lines.Sum(x => x.BaseDebit) - invoice.Total * invoice.ExchangeRate) <= 0.01m &&
+                    Math.Abs(targetJournal.Lines.Sum(x => x.BaseCredit) - invoice.Total * invoice.ExchangeRate) <= 0.01m;
                 if (!targetJournalPosted || invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial) ||
                     invoice.MatchStatus == "Discrepancy" || invoice.Outstanding <= 0m ||
                     invoice.Outstanding > supplierPayable || invoice.Outstanding < amount)
