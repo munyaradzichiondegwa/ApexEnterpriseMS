@@ -349,6 +349,16 @@ public sealed class SupplyChainIntegrationTests
                     new[] { new SupplierReturnLineRequest(receipt.Lines.Single().Id, 1m) }, Guid.NewGuid()));
             sourceReceiptLine.InventoryMovementId = sourceMovementId;
             await ctx.SaveChangesAsync();
+            var sourceMovement = await ctx.InventoryMovements.SingleAsync(x => x.Id == sourceMovementId!.Value);
+            var sourceWarehouseId = sourceMovement.WarehouseId;
+            sourceMovement.WarehouseId = null;
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateSupplierReturnAsync(companyId, receipt.Id, new DateTime(2026, 11, 29),
+                    "Reject return when GRN movement warehouse no longer matches its receipt",
+                    new[] { new SupplierReturnLineRequest(receipt.Lines.Single().Id, 1m) }, Guid.NewGuid()));
+            sourceMovement.WarehouseId = sourceWarehouseId;
+            await ctx.SaveChangesAsync();
             var lot = await ctx.InventoryLotBalances.SingleAsync(x =>
                 x.CompanyId == companyId && x.InventoryItemId == seeded.ItemId && x.LotNumber == "LOT-DAMAGED");
             quarantinedLotId = lot.Id;
