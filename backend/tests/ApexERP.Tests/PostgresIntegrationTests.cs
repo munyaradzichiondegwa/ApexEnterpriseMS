@@ -2610,7 +2610,12 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
                 new[] { new GlLineRequest(cashId, 20m, 0m, "USD", 1m), new GlLineRequest(incomeId, 0m, 20m, "USD", 1m) }, postedBy: userId);
 
             await gl.PostAsync(companyId, new DateTime(2026, 4, 15, 12, 0, 0, DateTimeKind.Utc), JournalSource.Manual, "Sales receipt", "FY-TEST-SALES",
-                new[] { new GlLineRequest(cashId, 100m, 0m, "USD", 1m), new GlLineRequest(incomeId, 0m, 100m, "USD", 1m) }, postedBy: userId);
+                new[] { new GlLineRequest(cashId, 100m, 0m, "USD", 1m), new GlLineRequest(incomeId, 0m, 100m, "USD", 1m) });
+            var attributedJournal = await context.JournalEntries.SingleAsync(x => x.Reference == "FY-TEST-SALES");
+            Assert.Equal(userId, attributedJournal.CreatedBy);
+            var attributedAudit = await context.AuditLogs.SingleAsync(x =>
+                x.EntityId == attributedJournal.Id && x.Action == "Journal.Posted");
+            Assert.Equal(userId, attributedAudit.UserId);
             await gl.PostAsync(companyId, new DateTime(2026, 4, 16, 12, 0, 0, DateTimeKind.Utc), JournalSource.Manual, "Rent payment", "FY-TEST-RENT",
                 new[] { new GlLineRequest(expenseId, 30m, 0m, "USD", 1m), new GlLineRequest(cashId, 0m, 30m, "USD", 1m) }, postedBy: userId);
 
