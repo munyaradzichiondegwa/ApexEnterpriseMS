@@ -138,7 +138,10 @@ public sealed class GroupCashFlowStatementService
             var categories = counterpart.Select(x => x.CashFlowCategory)
                 .Where(x => x is CashFlowCategory.Operating or CashFlowCategory.Investing or CashFlowCategory.Financing)
                 .Distinct().ToList();
-            CashFlowCategory? category = categories.Count == 1 ? categories[0] : null;
+            // A mixed classified/unclassified journal cannot safely be assigned one category.
+            var hasUnclassifiedCounterpart = counterpart.Any(x =>
+                x.CashFlowCategory is not (CashFlowCategory.Operating or CashFlowCategory.Investing or CashFlowCategory.Financing));
+            CashFlowCategory? category = categories.Count == 1 && !hasUnclassifiedCounterpart ? categories[0] : null;
             var nonCash = counterpart.Where(x => x.CashFlowCategory is CashFlowCategory.Investing or CashFlowCategory.Financing)
                 .Sum(x => Math.Abs(x.BaseDebit - x.BaseCredit));
             if (cash != 0m || nonCash != 0m)
@@ -154,7 +157,12 @@ public sealed class GroupCashFlowStatementService
         void TryEliminate(Guid? firstId, Guid? secondId, string source,
             Guid? expectedFirstCompanyId = null, Guid? expectedSecondCompanyId = null)
         {
-            if (!firstId.HasValue || !secondId.HasValue) return;
+            if (!firstId.HasValue || !secondId.HasValue)
+            {
+                if (firstId.HasValue || secondId.HasValue)
+                    exceptions.Add($"{source}: incomplete journal pair; neither side was eliminated.");
+                return;
+            }
             var hasFirst = journals.TryGetValue(firstId.Value, out var first);
             var hasSecond = journals.TryGetValue(secondId.Value, out var second);
             if (!hasFirst && !hasSecond) return; // Non-cash source/mirror journals do not affect IAS 7.
