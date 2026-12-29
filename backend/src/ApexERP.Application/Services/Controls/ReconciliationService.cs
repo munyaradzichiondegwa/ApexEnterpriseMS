@@ -989,10 +989,11 @@ namespace ApexERP.Application.Services
                     }
 
                     var accts = await ControlAccountsAsync(companyId, "ap", JournalSource.AP, true, GlAccountType.Liability, ct);
-                    var functionalCurrency = await _db.Companies.AsNoTracking()
-                        .Where(company => company.Id == companyId)
+                    var functionalCurrency = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
+                        .Where(company => company.Id == companyId && _db.CurrentCompanyId == companyId)
                         .Select(company => company.FunctionalCurrency ?? company.BaseCurrency)
-                        .SingleAsync(ct);
+                        .SingleOrDefaultAsync(ct)
+                        ?? throw new InvalidOperationException("The authenticated company functional currency is not configured.");
                     var invalidFxRevaluationCount = 0;
                     var invoiceCarryingTotal = 0m;
                     foreach (var invoice in invoices)
@@ -1292,10 +1293,11 @@ namespace ApexERP.Application.Services
                     }
 
                     var accts = await ControlAccountsAsync(companyId, "ar", JournalSource.AR, false, GlAccountType.Asset, ct);
-                    var functionalCurrency = await _db.Companies.AsNoTracking()
-                        .Where(company => company.Id == companyId)
+                    var functionalCurrency = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
+                        .Where(company => company.Id == companyId && _db.CurrentCompanyId == companyId)
                         .Select(company => company.FunctionalCurrency ?? company.BaseCurrency)
-                        .SingleAsync(ct);
+                        .SingleOrDefaultAsync(ct)
+                        ?? throw new InvalidOperationException("The authenticated company functional currency is not configured.");
                     var invalidFxRevaluationCount = 0;
                     var invoiceCarryingTotal = 0m;
                     foreach (var invoice in invoices)
