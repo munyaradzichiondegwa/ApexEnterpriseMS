@@ -259,7 +259,32 @@ public sealed class FxRevaluationService
             throw new InvalidOperationException($"FX revaluation account {line.AccountCode} contains both AR and AP invoice sources; subledger allocation is ambiguous.");
         var invoices = ar.Count > 0 ? ar : ap;
         if (invoices.Count == 0)
+        {
+            var asOfExclusiveForHistory = ReportingDates.EndExclusive(asOfDate.Date);
+            var hasHistoricalArInvoice = await (from invoice in _db.ArInvoices
+                join sourceLine in _db.JournalLines on invoice.JournalEntryId equals (Guid?)sourceLine.JournalEntryId
+                where invoice.CompanyId == companyId && invoice.Currency.ToUpper() == line.Currency.ToUpper() &&
+                    sourceLine.GlAccountId == line.GlAccountId && sourceLine.Debit > 0m &&
+                    sourceLine.JournalEntry!.CompanyId == companyId &&
+                    sourceLine.JournalEntry.Source == JournalSource.AR &&
+                    (sourceLine.JournalEntry.Status == JournalStatus.Posted ||
+                     sourceLine.JournalEntry.Status == JournalStatus.Reversed) &&
+                    sourceLine.JournalEntry.EntryDate < asOfExclusiveForHistory
+                select invoice.Id).AnyAsync(ct);
+            var hasHistoricalApInvoice = await (from invoice in _db.ApInvoices
+                join sourceLine in _db.JournalLines on invoice.JournalEntryId equals (Guid?)sourceLine.JournalEntryId
+                where invoice.CompanyId == companyId && invoice.Currency.ToUpper() == line.Currency.ToUpper() &&
+                    sourceLine.GlAccountId == line.GlAccountId && sourceLine.Credit > 0m &&
+                    sourceLine.JournalEntry!.CompanyId == companyId &&
+                    sourceLine.JournalEntry.Source == JournalSource.AP &&
+                    (sourceLine.JournalEntry.Status == JournalStatus.Posted ||
+                     sourceLine.JournalEntry.Status == JournalStatus.Reversed) &&
+                    sourceLine.JournalEntry.EntryDate < asOfExclusiveForHistory
+                select invoice.Id).AnyAsync(ct);
+            if (hasHistoricalArInvoice || hasHistoricalApInvoice)
+                throw new InvalidOperationException($"FX revaluation account {line.AccountCode}/{line.Currency} has historical invoice sources but no current open-invoice allocation; reconstruct the reporting-date subledger or clear subsequent settlement chronology before posting.");
             return new[] { new InvoiceRevaluationAllocation(null, line.Adjustment, line.ForeignCurrencyBalance) };
+        }
 
         var totalOpen = invoices.Sum(x => x.Outstanding);
         if (totalOpen <= 0m)
