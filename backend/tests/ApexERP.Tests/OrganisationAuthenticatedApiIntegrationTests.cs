@@ -56,13 +56,6 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
         var periodId = Guid.NewGuid();
         var journalId = Guid.NewGuid();
         const string permissions = "[\"*\"]";
-        var plan = new SubscriptionPlan
-        {
-            Code = "ORG-JURISDICTION-LOCK", Name = "Jurisdiction lock test",
-            MaxSeats = 10, MaxCompanies = 5, ModuleCodesJson = permissions,
-            Currency = "USD", IsActive = true
-        };
-
         await using (var seed = db.NewContext(null))
         {
             seed.CustomerOrganisations.Add(new CustomerOrganisation
@@ -85,7 +78,6 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
                 PasswordHash = "not-used-by-this-API-test", FirstName = "Tenant", LastName = "Administrator",
                 RoleId = roleId, IsActive = true
             });
-            seed.SubscriptionPlans.Add(plan);
             seed.JurisdictionProfiles.Add(new JurisdictionProfile
             {
                 CountryCode = "ZW", CountryName = "Zimbabwe", DefaultCurrency = "ZWG",
