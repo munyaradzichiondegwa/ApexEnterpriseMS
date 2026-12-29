@@ -247,6 +247,33 @@ public sealed class BankStatementImportIntegrationTests
                     TransactionDate = date.AddHours(4), Description = "Correct bank GL journal", Debit = 20m,
                     Reference = "REF-VALID", JournalEntryId = validJournalId
                 });
+            var externalCashbookBatchId = Guid.NewGuid();
+            seed.ExternalCashbookImportBatches.Add(new ExternalCashbookImportBatch
+            {
+                Id = externalCashbookBatchId, CompanyId = companyId,
+                SourceSystemCode = "IFMIS", SourceSystemName = "IFMIS",
+                SourceLedgerIdentifier = "LEDGER-01", SourceAccountCode = "CASH-01",
+                StatementReference = "IFMIS-EXACT-001", Currency = "USD",
+                CreditsIncreaseBalance = true, PeriodStart = periodStart, PeriodEnd = periodEnd,
+                OpeningBalance = 0m, ClosingBalance = -10m, TotalDebits = 10m,
+                TotalCredits = 0m, TransactionCount = 1, OriginalFileName = "ifmis.csv",
+                MediaType = "text/csv", ParserVersion = "apex-ipsas24-cashbook-v1",
+                Sha256 = new string('a', 64), ByteLength = 1, OriginalBytes = new byte[] { 1 },
+                UploadedBy = uploader, UploadedAt = periodStart,
+                IndependentlyReviewedBy = authenticator, IndependentlyReviewedAt = periodStart.AddDays(1),
+                Status = ExternalCashbookImportStatus.Authenticated, CreatedBy = uploader
+            });
+            seed.ExternalCashbookImportedTransactions.Add(new ExternalCashbookImportedTransaction
+            {
+                Id = Guid.NewGuid(), CompanyId = companyId, ImportBatchId = externalCashbookBatchId,
+                ExternalTransactionId = "IFMIS-ALLOCATED-001", TransactionDate = date,
+                SourceDocumentReference = "REF-WRONG", Description = "Already allocated external cashbook row",
+                Debit = 10m, Credit = 0m, Currency = "USD", ExternalAccountCode = "CASH-01",
+                SourceLineNumber = 1, TransactionFingerprint = new string('b', 64),
+                Status = ExternalCashbookTransactionStatus.MatchedToBank,
+                MatchedBankTransactionId = wrongBankTransactionId, MatchedBy = matcher,
+                MatchedAt = date, CreatedBy = uploader
+            });
             await seed.SaveChangesAsync();
         }
 
@@ -267,7 +294,10 @@ public sealed class BankStatementImportIntegrationTests
 
         var rejected = await controller.MatchTransaction(batchId, wrongImportedId,
             new MatchBankStatementTransactionRequest(wrongBankTransactionId), CancellationToken.None);
-        Assert.IsType<BadRequestObjectResult>(rejected);
+        var rejectedResult = Assert.IsType<BadRequestObjectResult>(rejected);
+        var rejectionMessage = rejectedResult.Value!.GetType().GetProperty("error")!
+            .GetValue(rejectedResult.Value)!.ToString();
+        Assert.Contains("external cashbook", rejectionMessage!, StringComparison.OrdinalIgnoreCase);
         var matched = await controller.MatchTransaction(batchId, validImportedId,
             new MatchBankStatementTransactionRequest(validBankTransactionId), CancellationToken.None);
         Assert.IsType<OkObjectResult>(matched);
