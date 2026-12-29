@@ -306,27 +306,51 @@ namespace ApexERP.Application.Services
                 depreciationJournals,
                 periodStart,
                 periodEnd);
-            var depreciationCharge = depreciationResolution.Amount;
+            var depreciationJournalIdsInPeriod = depreciationJournalRows
+                .Where(j => j.CompanyId == companyId && j.Source == JournalSource.Assets &&
+                    (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed) &&
+                    j.EntryDate >= start && j.EntryDate < endExclusive &&
+                    (depreciationJournalIds.Contains(j.Id) ||
+                     (j.ReversalOfId.HasValue && depreciationJournalIds.Contains(j.ReversalOfId.Value))))
+                .Select(j => j.Id).ToHashSet();
+            var depreciationExpenseLines = pnlLines.Where(line =>
+                depreciationJournalIdsInPeriod.Contains(line.JournalEntryId) &&
+                line.Source == JournalSource.Assets && line.AccountType == GlAccountType.Expense).ToList();
+            var journalDepreciationTotal = depreciationExpenseLines.Sum(line => line.BaseDebit - line.BaseCredit);
+            var depreciationEvidenceMatches =
+                Math.Abs(journalDepreciationTotal - depreciationResolution.Amount) <= 0.01m;
             var unsupportedDepreciationCount = depreciationResolution.UnsupportedCount;
+            if (!depreciationEvidenceMatches) unsupportedDepreciationCount++;
+            var depreciationCharge = !depreciationEvidenceMatches ? 0m :
+                ifrs18StartingPoint.IsApplicable && ifrs18StartingPoint.IsComplete
+                    ? depreciationExpenseLines
+                        .Where(line => string.Equals(line.Ifrs18Category,
+                            Ifrs18PresentationCategories.Operating, StringComparison.Ordinal))
+                        .Sum(line => line.BaseDebit - line.BaseCredit)
+                    : journalDepreciationTotal;
             if (unsupportedDepreciationCount > 0)
-                classificationExceptions.Add($"{unsupportedDepreciationCount} depreciation subledger row(s) lack an exact same-company Assets journal dated to the depreciation period; no add-back was recognised for those rows.");
+                classificationExceptions.Add($"{unsupportedDepreciationCount} depreciation subledger row(s) or source-journal totals lack exact same-company Assets evidence; unsupported add-backs were not recognised.");
             if (depreciationCharge != 0m)
-                operatingAdjustments.Add(new CashFlowLine("Depreciation (non-cash add-back)", depreciationCharge));
+                operatingAdjustments.Add(new CashFlowLine(
+                    ifrs18StartingPoint.IsApplicable && ifrs18StartingPoint.IsComplete
+                        ? "Operating-category depreciation (non-cash add-back)"
+                        : "Depreciation (non-cash add-back)", depreciationCharge));
 
-            // Impairment journals may split the loss between OCI and profit or loss.
-            // Add back only the net expense actually recognised in profit or loss; OCI
-            // reversals are not part of net profit and must not be added back.
-            var impairmentExpenseEffect = await (
-                from line in _db.JournalLines
-                join account in _db.GlAccounts on line.GlAccountId equals account.Id
-                join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
-                where journal.CompanyId == companyId && journal.Source == JournalSource.Impairment
-                    && (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
-                    && journal.EntryDate >= start && journal.EntryDate < endExclusive
-                    && account.Type == GlAccountType.Expense
-                select line.BaseDebit - line.BaseCredit).SumAsync(ct);
+            // Only the profit-or-loss impairment component classified as operating is an
+            // operating cash-flow add-back under IFRS 18. OCI and investing/financing
+            // impairment components are not reintroduced into operating profit.
+            var impairmentExpenseLines = pnlLines.Where(line =>
+                line.Source == JournalSource.Impairment && line.AccountType == GlAccountType.Expense);
+            var impairmentExpenseEffect = ifrs18StartingPoint.IsApplicable && ifrs18StartingPoint.IsComplete
+                ? impairmentExpenseLines.Where(line => string.Equals(line.Ifrs18Category,
+                    Ifrs18PresentationCategories.Operating, StringComparison.Ordinal))
+                    .Sum(line => line.BaseDebit - line.BaseCredit)
+                : impairmentExpenseLines.Sum(line => line.BaseDebit - line.BaseCredit);
             if (impairmentExpenseEffect != 0m)
-                operatingAdjustments.Add(new CashFlowLine("Impairment losses / reversals (non-cash)", impairmentExpenseEffect));
+                operatingAdjustments.Add(new CashFlowLine(
+                    ifrs18StartingPoint.IsApplicable && ifrs18StartingPoint.IsComplete
+                        ? "Operating-category impairment losses / reversals (non-cash)"
+                        : "Impairment losses / reversals (non-cash)", impairmentExpenseEffect));
 
             // These source journals are already accounted for as non-cash adjustments or
             // separately translated FX/closing movements. Do not mislabel their balance-sheet
@@ -361,29 +385,28 @@ namespace ApexERP.Application.Services
                 select account.Id).Distinct().ToListAsync(ct);
             var unexplainedUnclassifiedAccountSet = unexplainedUnclassifiedAccountIds.ToHashSet();
 
-            // P&L gains and expenses assigned to investing or financing must be removed
-            // from indirect operating profit; the corresponding cash component is presented
-            // in its own activity category. Already-adjusted non-cash sources are excluded.
+            // IAS 7 (as amended by IFRS 18) requires adjustments where the P&L category
+            // and the associated cash-flow activity differ in either direction.
             var nonOperatingProfitLossAdjustment = 0m;
-            if (!ifrs18StartingPoint.IsApplicable || !ifrs18StartingPoint.IsComplete)
+            var nonCashJournalFilteredPnlLines = pnlLines.Where(line =>
+                !knownNonCashJournalIds.Contains(line.JournalEntryId)).ToList();
+            if (ifrs18StartingPoint.IsApplicable && ifrs18StartingPoint.IsComplete)
             {
-                var nonOperatingProfitLossEffect = await (
-                    from line in _db.JournalLines
-                    join account in _db.GlAccounts on line.GlAccountId equals account.Id
-                    join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
-                    where journal.CompanyId == companyId &&
-                        (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
-                        journal.EntryDate >= start && journal.EntryDate < endExclusive &&
-                        !knownNonCashJournalIds.Contains(journal.Id) &&
-                        (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense) &&
-                        (account.CashFlowCategory == CashFlowCategory.Investing ||
-                         account.CashFlowCategory == CashFlowCategory.Financing)
-                    select line.BaseCredit - line.BaseDebit).SumAsync(ct);
-                nonOperatingProfitLossAdjustment = -nonOperatingProfitLossEffect;
+                nonOperatingProfitLossAdjustment = CalculateIfrs18CashFlowPnlAdjustment(
+                    nonCashJournalFilteredPnlLines.Select(line =>
+                        (line.Ifrs18Category, line.CashFlowCategory, line.BaseDebit, line.BaseCredit)));
+            }
+            else
+            {
+                nonOperatingProfitLossAdjustment = -nonCashJournalFilteredPnlLines
+                    .Where(line => line.CashFlowCategory is CashFlowCategory.Investing or CashFlowCategory.Financing)
+                    .Sum(line => line.BaseCredit - line.BaseDebit);
             }
             if (nonOperatingProfitLossAdjustment != 0m)
                 operatingAdjustments.Add(new CashFlowLine(
-                    "Remove investing/financing income and expenses from operating profit",
+                    ifrs18StartingPoint.IsApplicable && ifrs18StartingPoint.IsComplete
+                        ? "Align IFRS 18 profit-or-loss categories with IAS 7 cash-flow activities"
+                        : "Remove investing/financing income and expenses from operating profit",
                     nonOperatingProfitLossAdjustment));
 
             var operatingMovements = await _db.JournalLines
@@ -396,15 +419,12 @@ namespace ApexERP.Application.Services
                 .Select(group => new { AccountId = group.Key, Movement = group.Sum(line => line.BaseDebit - line.BaseCredit) })
                 .ToDictionaryAsync(x => x.AccountId, x => x.Movement, ct);
 
-            var fxProfitLossEffect = await (
-                from line in _db.JournalLines
-                join account in _db.GlAccounts on line.GlAccountId equals account.Id
-                join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
-                where journal.CompanyId == companyId && journal.Source == JournalSource.FxRevaluation
-                    && (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
-                    && journal.EntryDate >= start && journal.EntryDate < endExclusive
-                    && (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
-                select line.BaseCredit - line.BaseDebit).SumAsync(ct);
+            var fxProfitLossLines = pnlLines.Where(line => line.Source == JournalSource.FxRevaluation);
+            var fxProfitLossEffect = ifrs18StartingPoint.IsApplicable && ifrs18StartingPoint.IsComplete
+                ? fxProfitLossLines.Where(line => string.Equals(line.Ifrs18Category,
+                    Ifrs18PresentationCategories.Operating, StringComparison.Ordinal))
+                    .Sum(line => line.BaseCredit - line.BaseDebit)
+                : fxProfitLossLines.Sum(line => line.BaseCredit - line.BaseDebit);
 
             decimal workingCapitalMovement = 0m;
             foreach (var account in accounts.Where(a => (a.Type == GlAccountType.Asset || a.Type == GlAccountType.Liability) && a.CashFlowCategory == CashFlowCategory.Operating && !cashAccountIds.Contains(a.Id)))
