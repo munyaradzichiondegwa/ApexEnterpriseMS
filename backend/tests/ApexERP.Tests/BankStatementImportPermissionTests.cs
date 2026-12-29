@@ -35,7 +35,8 @@ public sealed class BankStatementImportPermissionTests
             var method = controllerType.GetMethod(methodName);
             Assert.NotNull(method);
             var attribute = method!.GetCustomAttribute<HasPermissionAttribute>();
-            Assert.Equal(permission, attribute?.Permission);
+            Assert.True(attribute != null && attribute.Permission == permission,
+                $"{controllerType.Name}.{methodName} must require {permission}; actual: {attribute?.Permission ?? "<missing>"}.");
         }
     }
 }
