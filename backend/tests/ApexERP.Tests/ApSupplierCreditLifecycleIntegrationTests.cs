@@ -439,7 +439,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
                 }
             }
         });
-        ctx.ApPayments.Add(new ApPayment
+        var priorPayment = new ApPayment
         {
             CompanyId = f.CompanyId, PaymentNo = paymentNo, SupplierId = f.SupplierId,
             PaymentDate = new DateTime(2026, 12, 19), Currency = "USD", Amount = 10m,
@@ -448,7 +448,8 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             {
                 new() { ApInvoiceId = f.TargetInvoiceId, AmountApplied = 10m }
             }
-        });
+        };
+        ctx.ApPayments.Add(priorPayment);
         await ctx.SaveChangesAsync();
 
         var note = Assert.Single(await ap.CreateSupplierCreditNotesFromReturnAsync(
@@ -492,6 +493,41 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             "Reverse supplier return credit");
         Assert.Equal(ApSupplierCreditNoteStatus.Reversed, reversedNote.Status);
         Assert.Equal(0m, reversedNote.CreditBalance);
+
+        // Reversing a previously settled AP payment restores the invoice balance. A later
+        // foreign-currency payment must accept that exact reversed settlement as history.
+        await ap.ReversePaymentAsync(f.CompanyId, priorPayment.Id,
+            new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Utc),
+            "Prior supplier payment reversed", Guid.NewGuid());
+        Assert.Equal(60m, (await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId)).Outstanding);
+        ctx.ExchangeRates.Add(new ExchangeRate
+        {
+            CompanyId = f.CompanyId, FromCurrency = "USD", ToCurrency = "ZWL",
+            RateDate = new DateTime(2026, 12, 23), Rate = 1.25m,
+            IsManualOverride = true, RateSource = "IntegrationTest",
+            SourceReference = "AP-payment-reversal-prior-settlement",
+            ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 12, 23)
+        });
+        ctx.BankAccounts.Add(new BankAccount
+        {
+            CompanyId = f.CompanyId, Name = "Cross-rate settlement bank",
+            AccountNo = "TEST-CROSS-NEW", BankName = "Test Bank", Currency = "USD",
+            GlAccountId = bankGlAccountId
+        });
+        await ctx.SaveChangesAsync();
+        var laterPayment = await ap.PayAndAllocateAsync(f.CompanyId, f.SupplierId,
+            new DateTime(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc), "USD", 10m,
+            PaymentMethod.BankTransfer, bankGlAccountId, f.ApControlAccountId,
+            new Dictionary<Guid, decimal> { [f.TargetInvoiceId] = 10m },
+            bankReference: "BANK-AP-CROSS-RATE-NEW");
+        var laterJournal = await ctx.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == laterPayment.JournalEntryId);
+        var laterFxLoss = Assert.Single(laterJournal.Lines.Where(x =>
+            x.Narrative == $"Realised FX gain/loss AP settlement invoice {f.TargetInvoiceId:N}"));
+        Assert.Equal(0.5m, laterFxLoss.Debit);
+        Assert.Equal(0m, laterFxLoss.Credit);
+        Assert.Equal("ZWL", laterFxLoss.Currency);
+        Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId)).Outstanding);
     }
 
     [PostgresFact]
