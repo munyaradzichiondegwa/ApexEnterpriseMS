@@ -90,7 +90,7 @@ namespace ApexERP.Application.Services
                     _db, toCompanyId, invoice.Currency, targetFunctionalCurrency, invoice.InvoiceDate, token);
                 var supplierApAccount = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
                     x.Id == mirrorSupplier.ApAccountId.Value && x.CompanyId == toCompanyId &&
-                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Liability, token)
+                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Liability && x.Currency == proposal.Currency, token)
                     ?? throw new InvalidOperationException("The linked inter-company supplier AP account must be an active, postable same-company liability.");
                 var receiverExpenseAccount = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
                     x.Id == rule.DefaultReceiverApAccountId && x.CompanyId == toCompanyId &&
@@ -316,7 +316,7 @@ namespace ApexERP.Application.Services
 
                 var payerBank = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
                     x.Id == payerBankAccountId && x.CompanyId == payerCompanyId && x.IsActive && x.IsPostable &&
-                    x.Type == GlAccountType.Asset && x.IsBankAccount, token)
+                    x.Type == GlAccountType.Asset && x.IsBankAccount && x.Currency == proposal.Currency, token)
                     ?? throw new InvalidOperationException("The payer settlement account must be an active, postable bank asset in the payer company.");
                 var payeeBank = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
                     x.Id == payeeBankAccountId && x.CompanyId == payeeCompanyId && x.IsActive && x.IsPostable &&
@@ -333,7 +333,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The payer linked-supplier AP control must be an active, postable same-company liability account.");
                 var payeeControl = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
                     x.Id == payeeRule.DefaultSenderArAccountId && x.CompanyId == payeeCompanyId &&
-                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Asset, token)
+                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Asset && x.Currency == proposal.Currency, token)
                     ?? throw new InvalidOperationException("The payee inter-company AR control must be an active, postable same-company asset account.");
 
                 var payerJe = await _gl.PostAsync(payerCompanyId, settlementDate, JournalSource.AP,
