@@ -375,7 +375,7 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         var result = await CreateReconciliationService(context).RunAsync(
             scenario.CompanyId, "Project", new DateTime(2026, 12, 31), scenario.ActorId);
 
-        Assert.Equal("Reconciled", result.Status, result.Explanation);
+        Assert.Equal("Reconciled", result.Status);
         Assert.Equal(0m, result.Difference);
     }
 
