@@ -605,7 +605,9 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var reversal = await posting.ReverseAsync(companyId, allocatedJournal.Id,
             allocatedJournal.EntryDate.Date, "Correct approved labour allocation", userId: allocatorId);
         Assert.Equal(allocatedJournal.Id, reversal.ReversalOfId);
-        var reversedWipLine = Assert.Single(reversal.Lines.Where(x => x.GlAccountId == wipAccountId));
+        var persistedReversal = await ctx.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == reversal.Id);
+        var reversedWipLine = Assert.Single(persistedReversal.Lines.Where(x => x.GlAccountId == wipAccountId));
         Assert.Equal(projectId, reversedWipLine.ProjectId);
         var correctedAllocation = await service.AllocateApprovedTimesheetLabourAsync(
             companyId, winningTimesheetId, payrollRunId, 600m, allocatorId);
