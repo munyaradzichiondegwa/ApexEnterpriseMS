@@ -33,7 +33,7 @@ namespace ApexERP.Application.Services
     /// </summary>
     public class CashFlowStatementService
     {
-        internal sealed record DepreciationJournalEvidence(DateTime EntryDate, JournalSource Source, JournalStatus Status, DateTime? ReversalDate);
+        internal sealed record DepreciationJournalEvidence(DateTime EntryDate, JournalSource Source, JournalStatus Status, DateTime? ReversalDate, bool ReversalEvidenceValid);
 
         internal static (decimal Amount, int UnsupportedCount) ResolveDepreciationAddBack(
             IReadOnlyList<(decimal Amount, DateTime PeriodDate, Guid? JournalEntryId)> entries,
@@ -87,7 +87,7 @@ namespace ApexERP.Application.Services
 
                 if (journal.Status == JournalStatus.Reversed)
                 {
-                    if (!journal.ReversalDate.HasValue ||
+                    if (!journal.ReversalDate.HasValue || !journal.ReversalEvidenceValid ||
                         journal.ReversalDate.Value.Date < journal.EntryDate.Date)
                     {
                         if (relevantInPeriod) unsupported++;
@@ -165,11 +165,17 @@ namespace ApexERP.Application.Services
                     .ToListAsync(ct);
             var depreciationJournals = depreciationJournalRows
                 .Where(j => depreciationJournalIds.Contains(j.Id))
-                .ToDictionary(j => j.Id, j => new DepreciationJournalEvidence(
-                    j.EntryDate.Date, j.Source, j.Status,
-                    depreciationJournalRows.Where(reversal => reversal.ReversalOfId == j.Id &&
-                            reversal.CompanyId == companyId && reversal.Status == JournalStatus.Posted)
-                        .Select(reversal => (DateTime?)reversal.EntryDate.Date).OrderBy(date => date).FirstOrDefault()));
+                .ToDictionary(j => j.Id, j =>
+                {
+                    var reversalRows = depreciationJournalRows.Where(reversal =>
+                        reversal.ReversalOfId == j.Id && reversal.CompanyId == companyId &&
+                        reversal.Status == JournalStatus.Posted).ToList();
+                    var reversal = reversalRows.Count == 1 ? reversalRows[0] : null;
+                    var validReversal = reversal != null && reversal.Source == JournalSource.Assets &&
+                        reversal.EntryDate.Date >= j.EntryDate.Date;
+                    return new DepreciationJournalEvidence(j.EntryDate.Date, j.Source, j.Status,
+                        reversal?.EntryDate.Date, validReversal);
+                });
 
             var depreciationResolution = ResolveDepreciationAddBack(
                 depreciationEntries.Select(x => (x.Amount, x.PeriodDate, x.JournalEntryId)).ToList(),
