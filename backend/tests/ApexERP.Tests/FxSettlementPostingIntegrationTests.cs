@@ -78,11 +78,15 @@ public sealed class FxSettlementPostingIntegrationTests
                 new ArInvoice { Id = firstInvoice, CompanyId = company, CustomerId = customer,
                     InvoiceNo = "AR-FX-1", InvoiceDate = invoiceDate, DueDate = invoiceDate.AddDays(30),
                     Currency = "EUR", ExchangeRate = 1m, Subtotal = 100m, Total = 100m,
-                    Outstanding = 100m, Status = InvoiceStatus.Posted, JournalEntryId = firstJournal },
+                    Outstanding = 100m, Status = InvoiceStatus.Posted, JournalEntryId = firstJournal,
+                    Lines = new List<ArInvoiceLine> { new() { Description = "first sale", Quantity = 1m,
+                        UnitPrice = 100m, LineSubtotal = 100m, LineTotal = 100m, GlAccountId = income } } },
                 new ArInvoice { Id = secondInvoice, CompanyId = company, CustomerId = customer,
                     InvoiceNo = "AR-FX-2", InvoiceDate = invoiceDate, DueDate = invoiceDate.AddDays(30),
                     Currency = "EUR", ExchangeRate = 1m, Subtotal = 100m, Total = 100m,
-                    Outstanding = 100m, Status = InvoiceStatus.Posted, JournalEntryId = secondJournal });
+                    Outstanding = 100m, Status = InvoiceStatus.Posted, JournalEntryId = secondJournal,
+                    Lines = new List<ArInvoiceLine> { new() { Description = "second sale", Quantity = 1m,
+                        UnitPrice = 100m, LineSubtotal = 100m, LineTotal = 100m, GlAccountId = income } } });
             await seed.SaveChangesAsync();
         }
 
@@ -100,8 +104,16 @@ public sealed class FxSettlementPostingIntegrationTests
             firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(1), 100m, 50m, default);
         Assert.Equal(60m, firstRelease);
 
-        // A subsequent partial settlement/credit-adjusted open balance consumes only
-        // the proportional remainder of the invoice's allocated revaluation.
+        var arService = new ArService(ctx, gl);
+        var receipt = await arService.ReceiveAndAllocateAsync(company, customer, revaluationDate.AddDays(1),
+            "EUR", 100m, PaymentMethod.BankTransfer, "shared-control-settlement", Guid.NewGuid(), ar,
+            new Dictionary<Guid, decimal> { [firstInvoice] = 50m, [secondInvoice] = 50m });
+        Assert.NotNull(receipt.JournalEntryId);
+        Assert.Equal(50m, (await ctx.ArInvoices.SingleAsync(x => x.Id == firstInvoice)).Outstanding);
+        Assert.Equal(50m, (await ctx.ArInvoices.SingleAsync(x => x.Id == secondInvoice)).Outstanding);
+
+        // A later partial settlement consumes only the proportional remainder of the
+        // first invoice's allocated revaluation, not the original full adjustment.
         var residualRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar,
             firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(2), 50m, 50m, default);
         Assert.Equal(60m, residualRelease);
