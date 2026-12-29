@@ -447,9 +447,13 @@ public sealed class BankStatementImportController : ApiControllerBase
                     ?? throw new InvalidOperationException("Bank transaction not found for the statement bank account.");
                 if (bankTransaction.MatchedStatementLineHash.HasValue || !bankTransaction.JournalEntryId.HasValue)
                     throw new InvalidOperationException("The bank transaction is already linked to another statement row or lacks a posted journal.");
-                var journalPosted = await _db.JournalEntries.AnyAsync(x =>
-                    x.Id == bankTransaction.JournalEntryId.Value && x.CompanyId == CompanyId &&
+                var journal = await _db.JournalEntries.SingleAsync(x =>
+                    x.Id == bankTransaction.JournalEntryId.Value && x.CompanyId == CompanyId, token);
+                var journalHasReversal = await _db.JournalEntries.AnyAsync(x =>
+                    x.CompanyId == CompanyId && x.ReversalOfId == journal.Id &&
                     x.Status == JournalStatus.Posted, token);
+                var journalPosted = journal.Status == JournalStatus.Posted &&
+                    !journal.ReversalOfId.HasValue && !journalHasReversal;
                 var account = await _db.BankAccounts.SingleAsync(x =>
                     x.Id == batch.BankAccountId && x.CompanyId == CompanyId, token);
                 var bankJournalLines = await _db.JournalLines.Where(x =>
@@ -466,8 +470,6 @@ public sealed class BankStatementImportController : ApiControllerBase
                         bankJournalLines[0].Debit * bankJournalLines[0].ExchangeRate) <= 0.005m &&
                     Math.Abs(bankJournalLines[0].BaseCredit -
                         bankJournalLines[0].Credit * bankJournalLines[0].ExchangeRate) <= 0.005m;
-                var journal = await _db.JournalEntries.SingleAsync(x =>
-                    x.Id == bankTransaction.JournalEntryId.Value && x.CompanyId == CompanyId, token);
                 if (!journalPosted || journal.EntryDate.Date != bankTransaction.TransactionDate.Date ||
                     !bankJournalLineIsExact ||
                     bankTransaction.TransactionDate != statementLine.TransactionDate ||
