@@ -3677,11 +3677,14 @@ namespace ApexERP.Application.Services
                 var company = await _db.Companies.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
                     x.Id == companyId && x.TenantId == _db.CurrentTenantId, token)
                     ?? throw new InvalidOperationException("Company not found.");
-                var baseCurrency = company.BaseCurrency?.Trim().ToUpperInvariant();
+                var functionalCurrency = company.FunctionalCurrency?.Trim().ToUpperInvariant();
+                if (string.IsNullOrWhiteSpace(functionalCurrency) ||
+                    JournalValidator.NormaliseCurrency(functionalCurrency) is null)
+                    throw new InvalidOperationException("The company's functional currency is not configured for public-sector commitments.");
                 if (string.IsNullOrWhiteSpace(purchaseOrder.Currency) ||
-                    purchaseOrder.Currency != baseCurrency)
+                    !string.Equals(purchaseOrder.Currency.Trim(), functionalCurrency, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException(
-                        "The commitment ledger is denominated in company base currency. The purchase order must have that currency until an approved PO-to-base FX snapshot and provenance are implemented.");
+                        "The commitment ledger is denominated in company functional currency. The purchase order must have that currency until an approved PO-to-functional-currency FX snapshot and provenance are implemented.");
                 if (purchaseOrder.Total != amount)
                     throw new InvalidOperationException("The commitment amount must equal the approved purchase order total.");
                 if (allowOverride)

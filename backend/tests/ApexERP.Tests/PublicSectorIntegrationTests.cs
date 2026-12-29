@@ -179,7 +179,7 @@ namespace ApexERP.Tests
                     Id = companyId,
                     Name = "Public Entity",
                     BaseCurrency = "USD",
-                    FunctionalCurrency = "USD"
+                    FunctionalCurrency = "ZWG"
                 });
                 seed.Vendors.Add(new Vendor { Id = vendorId, CompanyId = companyId, Code = "V-001", Name = "Test Supplier" });
                 seed.FundCentres.Add(new FundCentre
@@ -202,7 +202,7 @@ namespace ApexERP.Tests
                         IssueDate = new DateTime(2026, 1, 1),
                         Status = PurchaseOrderStatus.Draft,
                         Total = 125m,
-                        Currency = "USD",
+                        Currency = "ZWG",
                         FundCentreId = fundCentreId
                     },
                     new PurchaseOrder
