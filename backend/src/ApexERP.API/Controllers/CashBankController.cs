@@ -1,4 +1,5 @@
 using ApexERP.Application.Services;
+using ApexERP.API.Authorization;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
