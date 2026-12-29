@@ -660,8 +660,20 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             StringComparison.OrdinalIgnoreCase);
     }
 
+    [PostgresFact]
+    public async Task Project_labour_reconciliation_rejects_payroll_from_another_period_reference()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedProjectLabourReconciliationAsync(db, JournalSource.Payroll, "PAYROLL-202611-USD");
+        await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var reconciliation = new ReconciliationService(ctx, null!, null!, null!, new AuditService(ctx));
+        var run = await reconciliation.RunAsync(scenario.CompanyId, "Project",
+            new DateTime(2026, 12, 31), Guid.NewGuid());
+        Assert.Equal("Unreconciled", run.Status);
+    }
+
     private static async Task<ProjectLabourScenario> SeedProjectLabourReconciliationAsync(
-        TestDb db, JournalSource allocationSource)
+        TestDb db, JournalSource allocationSource, string payrollReference = "PAYROLL-202612-USD")
     {
         var tenantId = Guid.NewGuid();
         var companyId = Guid.NewGuid();
@@ -740,7 +752,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             Id = payrollJournalId, CompanyId = companyId, EntryNo = "JE-PAYROLL-RECON",
             Description = "Original posted payroll source", EntryDate = new DateTime(2026, 12, 31),
             PeriodId = periodId, Source = JournalSource.Payroll, Status = JournalStatus.Posted,
-            Reference = "PAYROLL-202612-USD",
+            Reference = payrollReference,
             Lines = new List<JournalLine>
             {
                 new JournalLine { GlAccountId = salaryAccountId, Debit = 1000m, Currency = "USD",
