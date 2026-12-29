@@ -449,8 +449,6 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
                 new() { ApInvoiceId = f.TargetInvoiceId, AmountApplied = 10m }
             }
         });
-        var targetInvoice = await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId);
-        targetInvoice.Outstanding = 40m;
         await ctx.SaveChangesAsync();
 
         var note = Assert.Single(await ap.CreateSupplierCreditNotesFromReturnAsync(
