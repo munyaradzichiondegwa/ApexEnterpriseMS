@@ -116,12 +116,13 @@ public static class FxSettlementPosting
                 select new { journal.Id, line.Narrative, Amount = line.BaseDebit - line.BaseCredit }).ToListAsync(ct);
             var originalIds = originalRows.Select(x => x.Id).ToArray();
             var reversals = originalIds.Length == 0 ? new List<RevaluationReversalRow>() :
-                await (from reversal in db.JournalEntries.AsNoTracking()
+                (await (from reversal in db.JournalEntries.AsNoTracking()
                     join line in db.JournalLines.AsNoTracking() on reversal.Id equals line.JournalEntryId
                     where reversal.CompanyId == companyId && reversal.ReversalOfId.HasValue &&
                         originalIds.Contains(reversal.ReversalOfId.Value) && reversal.Status == JournalStatus.Posted &&
                         reversal.EntryDate < end && line.GlAccountId == control
-                    select new RevaluationReversalRow(reversal.ReversalOfId.Value, line.BaseDebit - line.BaseCredit)).ToListAsync(ct);
+                    select new { OriginalId = reversal.ReversalOfId.Value, Amount = line.BaseDebit - line.BaseCredit }).ToListAsync(ct))
+                    .Select(x => new RevaluationReversalRow(x.OriginalId, x.Amount)).ToList();
             var allocationRows = originalRows.Select(x => new RevaluationAllocationRow(x.Narrative, x.Amount))
                 .Concat(reversals.Select(x => new RevaluationAllocationRow(
                     originalRows.Single(o => o.Id == x.OriginalId).Narrative, x.Amount))).ToList();
@@ -143,12 +144,13 @@ public static class FxSettlementPosting
                 select new { journal.Id, line.Narrative, Amount = line.BaseCredit - line.BaseDebit }).ToListAsync(ct);
             var originalIds = originalRows.Select(x => x.Id).ToArray();
             var reversals = originalIds.Length == 0 ? new List<RevaluationReversalRow>() :
-                await (from reversal in db.JournalEntries.AsNoTracking()
+                (await (from reversal in db.JournalEntries.AsNoTracking()
                     join line in db.JournalLines.AsNoTracking() on reversal.Id equals line.JournalEntryId
                     where reversal.CompanyId == companyId && reversal.ReversalOfId.HasValue &&
                         originalIds.Contains(reversal.ReversalOfId.Value) && reversal.Status == JournalStatus.Posted &&
                         reversal.EntryDate < end && line.GlAccountId == control
-                    select new RevaluationReversalRow(reversal.ReversalOfId.Value, line.BaseCredit - line.BaseDebit)).ToListAsync(ct);
+                    select new { OriginalId = reversal.ReversalOfId.Value, Amount = line.BaseCredit - line.BaseDebit }).ToListAsync(ct))
+                    .Select(x => new RevaluationReversalRow(x.OriginalId, x.Amount)).ToList();
             var allocationRows = originalRows.Select(x => new RevaluationAllocationRow(x.Narrative, x.Amount))
                 .Concat(reversals.Select(x => new RevaluationAllocationRow(
                     originalRows.Single(o => o.Id == x.OriginalId).Narrative, x.Amount))).ToList();
