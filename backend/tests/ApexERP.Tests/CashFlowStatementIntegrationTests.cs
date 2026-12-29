@@ -131,7 +131,7 @@ public sealed class CashFlowStatementIntegrationTests
             [wrongSourceId] = new(date, JournalSource.Manual, JournalStatus.Posted, null)
         };
 
-        var result = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals, date);
+        var result = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals, date, date);
 
         Assert.Equal(120m, result.Amount);
         Assert.Equal(3, result.UnsupportedCount);
@@ -175,12 +175,15 @@ public sealed class CashFlowStatementIntegrationTests
             [sourceId] = new(date, JournalSource.Assets, JournalStatus.Reversed, reversalDate)
         };
 
-        var historical = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals, new DateTime(2026, 3, 31));
-        var periodIncludingReversal = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals, new DateTime(2026, 4, 30));
+        var historical = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals, new DateTime(2026, 3, 1), new DateTime(2026, 3, 31));
+        var reversalPeriod = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals, new DateTime(2026, 4, 1), new DateTime(2026, 4, 30));
+        var combinedPeriod = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals, new DateTime(2026, 3, 1), new DateTime(2026, 4, 30));
 
         Assert.Equal(75m, historical.Amount);
         Assert.Equal(0, historical.UnsupportedCount);
-        Assert.Equal(0m, periodIncludingReversal.Amount);
-        Assert.Equal(0, periodIncludingReversal.UnsupportedCount);
+        Assert.Equal(-75m, reversalPeriod.Amount);
+        Assert.Equal(0, reversalPeriod.UnsupportedCount);
+        Assert.Equal(0m, combinedPeriod.Amount);
+        Assert.Equal(0, combinedPeriod.UnsupportedCount);
     }
 }
