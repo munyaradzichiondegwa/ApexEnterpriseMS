@@ -456,6 +456,33 @@ public sealed class BankStatementImportController : ApiControllerBase
                     !journal.ReversalOfId.HasValue && !journalHasReversal;
                 var account = await _db.BankAccounts.SingleAsync(x =>
                     x.Id == batch.BankAccountId && x.CompanyId == CompanyId, token);
+                if (journal.Source == JournalSource.AP)
+                {
+                    var payment = await _db.ApPayments.SingleOrDefaultAsync(x =>
+                        x.CompanyId == CompanyId && x.JournalEntryId == journal.Id, token);
+                    if (payment == null || journal.Reference != payment.PaymentNo ||
+                        payment.BankAccountId != account.Id ||
+                        payment.PaymentDate.Date != bankTransaction.TransactionDate.Date ||
+                        payment.Amount != bankTransaction.Debit || bankTransaction.Credit != 0m ||
+                        !string.Equals(payment.Currency, account.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(payment.BankReference ?? payment.PaymentNo,
+                            bankTransaction.Reference ?? string.Empty, StringComparison.Ordinal))
+                        throw new InvalidOperationException("The AP cashbook transaction is not linked to its exact same-company posted payment source.");
+                }
+                else if (journal.Source == JournalSource.AR)
+                {
+                    var receipt = await _db.ArReceipts.SingleOrDefaultAsync(x =>
+                        x.CompanyId == CompanyId && x.JournalEntryId == journal.Id, token);
+                    var expectedReference = receipt == null || string.IsNullOrWhiteSpace(receipt.Reference)
+                        ? receipt?.ReceiptNo : receipt.Reference.Trim();
+                    if (receipt == null || journal.Reference != receipt.ReceiptNo ||
+                        receipt.BankAccountId != account.Id ||
+                        receipt.ReceiptDate.Date != bankTransaction.TransactionDate.Date ||
+                        receipt.Amount != bankTransaction.Credit || bankTransaction.Debit != 0m ||
+                        !string.Equals(receipt.Currency, account.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(expectedReference, bankTransaction.Reference ?? string.Empty, StringComparison.Ordinal))
+                        throw new InvalidOperationException("The AR cashbook transaction is not linked to its exact same-company posted receipt source.");
+                }
                 var bankJournalLines = await _db.JournalLines.Where(x =>
                     x.JournalEntryId == bankTransaction.JournalEntryId.Value &&
                     x.GlAccountId == account.GlAccountId).ToListAsync(token);
