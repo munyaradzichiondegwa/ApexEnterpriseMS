@@ -423,6 +423,23 @@ public sealed class SupplyChainIntegrationTests
             Assert.Equal("Reconciled", integrated.Status);
             Assert.Equal(0m, integrated.Difference);
             Assert.Contains("supplier credit-note", integrated.Explanation, StringComparison.OrdinalIgnoreCase);
+
+            // Negative acceptance: detach the GRN movement from its immutable receipt reference.
+            // The aggregate must become unreconciled even though the PO and receipt headers remain.
+            var grnMovement = await ctx.InventoryMovements.SingleAsync(x =>
+                x.MovementType == MovementType.GRN && x.Reference == receipt.GrnNo);
+            var originalGrnReference = grnMovement.Reference;
+            grnMovement.Reference = receipt.GrnNo + "-TAMPERED";
+            await ctx.SaveChangesAsync();
+            var blocked = await sourceToLedger.RunAsync(
+                companyId, "Procurement", DateTime.UtcNow.Date, Guid.NewGuid());
+            Assert.Equal("Unreconciled", blocked.Status);
+            Assert.Contains("GRN", blocked.Explanation, StringComparison.OrdinalIgnoreCase);
+            grnMovement.Reference = originalGrnReference;
+            await ctx.SaveChangesAsync();
+            var restored = await sourceToLedger.RunAsync(
+                companyId, "Procurement", DateTime.UtcNow.Date, Guid.NewGuid());
+            Assert.Equal("Reconciled", restored.Status);
         }
 
         await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
