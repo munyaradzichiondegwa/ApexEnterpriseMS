@@ -916,6 +916,35 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
+        private static bool ApJournalReversesExactly(JournalEntry original, JournalEntry reversal)
+        {
+            if (original.CompanyId != reversal.CompanyId ||
+                original.Status != JournalStatus.Reversed ||
+                reversal.Status != JournalStatus.Posted ||
+                reversal.ReversalOfId != original.Id ||
+                original.Source != reversal.Source || original.Reference != reversal.Reference ||
+                original.Lines.Count < 2 || original.Lines.Count != reversal.Lines.Count ||
+                reversal.EntryDate.Date < original.EntryDate.Date)
+                return false;
+            var remaining = reversal.Lines.ToList();
+            foreach (var source in original.Lines)
+            {
+                var matches = remaining.Where(candidate =>
+                    candidate.GlAccountId == source.GlAccountId &&
+                    candidate.Debit == source.Credit && candidate.Credit == source.Debit &&
+                    candidate.BaseDebit == source.BaseCredit && candidate.BaseCredit == source.BaseDebit &&
+                    candidate.Currency == source.Currency && candidate.ExchangeRate == source.ExchangeRate &&
+                    candidate.CostCentreId == source.CostCentreId &&
+                    candidate.FundCentreId == source.FundCentreId &&
+                    candidate.GrantId == source.GrantId &&
+                    candidate.ProjectId == source.ProjectId &&
+                    candidate.TaxCodeId == source.TaxCodeId).ToList();
+                if (matches.Count != 1) return false;
+                remaining.Remove(matches[0]);
+            }
+            return remaining.Count == 0;
+        }
+
         private async Task EnsureInvoiceSettlementEvidenceAsync(
             Guid companyId, ApInvoice invoice, CancellationToken ct)
         {
@@ -943,12 +972,20 @@ namespace ApexERP.Application.Services
                 : await _db.JournalEntries.Include(x => x.Lines).Where(x =>
                     x.CompanyId == companyId && paymentJournalIds.Contains(x.Id)).ToListAsync(ct);
             var paymentJournalsById = paymentJournals.ToDictionary(x => x.Id);
+            var paymentReversals = paymentJournalIds.Length == 0
+                ? new List<JournalEntry>()
+                : await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                    x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                    paymentJournalIds.Contains(x.ReversalOfId.Value) &&
+                    x.Status == JournalStatus.Posted).ToListAsync(ct);
+            var paymentReversalsByOriginal = paymentReversals
+                .GroupBy(x => x.ReversalOfId!.Value).ToDictionary(x => x.Key, x => x.ToList());
+            var activePaymentIds = new HashSet<Guid>();
             foreach (var payment in targetPayments)
             {
                 if (!payment.JournalEntryId.HasValue ||
                     !paymentJournalsById.TryGetValue(payment.JournalEntryId.Value, out var paymentJournal) ||
                     paymentJournal.Source != JournalSource.AP ||
-                    paymentJournal.Status != JournalStatus.Posted ||
                     paymentJournal.ReversalOfId.HasValue ||
                     paymentJournal.Reference != payment.PaymentNo ||
                     paymentJournal.EntryDate.Date != payment.PaymentDate.Date ||
@@ -969,15 +1006,25 @@ namespace ApexERP.Application.Services
                         return settlementLine == null || settlementLine.Debit != allocation.AmountApplied ||
                             settlementLine.Credit != 0m ||
                             allocation.ApInvoiceId == invoice.Id &&
-                                settlementLine.GlAccountId != invoiceControlLine.GlAccountId;
-                    }) ||
-                    await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
-                        x.ReversalOfId == paymentJournal.Id && x.Status == JournalStatus.Posted, ct))
-                    throw new InvalidOperationException("The target invoice has a payment allocation without an exact, posted and unreversed AP payment journal.");
+                                (settlementLine.GlAccountId != invoiceControlLine.GlAccountId ||
+                                 settlementLine.ProjectId != invoice.ProjectId ||
+                                 settlementLine.FundCentreId != invoice.FundCentreId ||
+                                 settlementLine.GrantId != invoice.GrantId);
+                    }))
+                    throw new InvalidOperationException("The target invoice has a payment allocation without an exact AP payment journal and project attribution.");
+
+                var reversals = paymentReversalsByOriginal.GetValueOrDefault(paymentJournal.Id) ??
+                    new List<JournalEntry>();
+                if (paymentJournal.Status == JournalStatus.Posted && reversals.Count == 0)
+                    activePaymentIds.Add(payment.Id);
+                else if (paymentJournal.Status != JournalStatus.Reversed || reversals.Count != 1 ||
+                    !ApJournalReversesExactly(paymentJournal, reversals[0]))
+                    throw new InvalidOperationException("The target invoice has an AP payment with an invalid or incomplete reversal lifecycle.");
             }
 
-            var paymentApplied = targetPayments.SelectMany(x => x.Allocations)
-                .Where(x => x.ApInvoiceId == invoice.Id).Sum(x => x.AmountApplied);
+            var paymentApplied = targetPayments.Where(x => activePaymentIds.Contains(x.Id))
+                .SelectMany(x => x.Allocations).Where(x => x.ApInvoiceId == invoice.Id)
+                .Sum(x => x.AmountApplied);
             var activeInvoiceCredits = await (from application in _db.ApSupplierCreditApplications
                 join credit in _db.ApSupplierCreditNotes on application.ApSupplierCreditNoteId equals credit.Id
                 where application.CompanyId == companyId && application.ApInvoiceId == invoice.Id &&
