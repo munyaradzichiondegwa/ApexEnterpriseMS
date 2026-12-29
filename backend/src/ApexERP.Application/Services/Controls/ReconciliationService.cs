@@ -2447,15 +2447,92 @@ namespace ApexERP.Application.Services
                 }
                 case "Bank":
                 {
-                    var banks = await _db.BankAccounts.Where(b => b.CompanyId == companyId).ToListAsync(ct);
-                    sub = banks.Sum(b => b.CurrentBalance);
-                    gl = await GlDebitBalanceAsync(companyId, banks.Select(b => b.GlAccountId).Distinct().ToList(), asOf, ct);
-                    basis = "Current bank-account register balances against same-company posted GL control accounts.";
-                    if (asOf.Date < DateTime.UtcNow.Date)
+                    var banks = await _db.BankAccounts.AsNoTracking()
+                        .Where(bank => bank.CompanyId == companyId)
+                        .OrderBy(bank => bank.Id)
+                        .ToListAsync(ct);
+                    var duplicateControlAccounts = banks.GroupBy(bank => bank.GlAccountId)
+                        .Where(group => group.Count() > 1).Select(group => group.Key).ToList();
+                    if (duplicateControlAccounts.Count > 0)
                     {
                         hasBlockingExceptions = true;
-                        basis += " Historical bank-account balances are not reconstructed from dated statement/transaction snapshots; current balances cannot support a historical as-of reconciliation.";
                     }
+
+                    var bankIssues = new List<string>();
+                    sub = 0m;
+                    gl = 0m;
+                    foreach (var bank in banks)
+                    {
+                        var certificates = await _db.BankReconciliations.AsNoTracking()
+                            .Where(reconciliation => reconciliation.CompanyId == companyId &&
+                                reconciliation.BankAccountId == bank.Id &&
+                                reconciliation.StatementDate == asOf.Date &&
+                                reconciliation.Status == "Certified")
+                            .OrderByDescending(reconciliation => reconciliation.CertifiedAt)
+                            .ToListAsync(ct);
+                        if (certificates.Count != 1)
+                        {
+                            bankIssues.Add($"{bank.Name}: expected exactly one certified bank reconciliation for {asOf:yyyy-MM-dd}, found {certificates.Count}.");
+                            hasBlockingExceptions = true;
+                        }
+
+                        decimal bookBalance;
+                        try
+                        {
+                            bookBalance = await BankBookBalanceAsync(companyId, bank, asOf, ct);
+                        }
+                        catch (InvalidOperationException exception)
+                        {
+                            bankIssues.Add($"{bank.Name}: {exception.Message}");
+                            hasBlockingExceptions = true;
+                            continue;
+                        }
+
+                        gl += bookBalance;
+                        if (certificates.Count != 1)
+                            continue;
+
+                        var certificate = certificates[0];
+                        sub += certificate.BookBalance;
+                        if (!certificate.PreparedBy.HasValue || !certificate.ReviewedBy.HasValue ||
+                            certificate.PreparedBy == certificate.ReviewedBy ||
+                            !certificate.CertifiedAt.HasValue)
+                        {
+                            bankIssues.Add($"{bank.Name}: certified reconciliation lacks independent preparer/reviewer evidence.");
+                            hasBlockingExceptions = true;
+                        }
+                        if (Math.Abs(certificate.BookBalance - bookBalance) > Tolerance)
+                        {
+                            bankIssues.Add($"{bank.Name}: certified book balance {certificate.BookBalance:N2} no longer agrees with the posted GL balance {bookBalance:N2}.");
+                            hasBlockingExceptions = true;
+                        }
+
+                        var unmatchedCashbook = await _db.BankTransactions.AsNoTracking()
+                            .Where(transaction => transaction.CompanyId == companyId &&
+                                transaction.BankAccountId == bank.Id &&
+                                !transaction.IsReconciled && !transaction.JournalEntryId.HasValue &&
+                                transaction.TransactionDate <= asOf.Date)
+                            .ToListAsync(ct);
+                        var unmatchedNet = unmatchedCashbook.Sum(transaction =>
+                            transaction.Debit - transaction.Credit);
+                        if (Math.Abs(unmatchedNet - certificate.UnreconciledItemsTotal) > Tolerance)
+                        {
+                            bankIssues.Add($"{bank.Name}: unreconciled cashbook items changed after the certified reconciliation.");
+                            hasBlockingExceptions = true;
+                        }
+
+                        var recalculatedDifference = Math.Round(
+                            certificate.StatementBalance - (bookBalance + unmatchedNet), 2);
+                        if (Math.Abs(recalculatedDifference - certificate.Difference) > Tolerance)
+                        {
+                            bankIssues.Add($"{bank.Name}: statement-to-book reconciliation changed after certification.");
+                            hasBlockingExceptions = true;
+                        }
+                    }
+
+                    basis = $"Certified bank reconciliation book balances against independently recomputed same-company posted GL control balances; bank accounts assessed: {banks.Count}; duplicate bank control-account mappings: {duplicateControlAccounts.Count}. Historical dates require a certified reconciliation for the exact as-of date; current register balances are not used as historical evidence.";
+                    if (bankIssues.Count > 0)
+                        basis += " Bank evidence exceptions: " + string.Join(" | ", bankIssues.Take(16));
                     break;
                 }
                 case "Procurement":
