@@ -33,6 +33,39 @@ namespace ApexERP.Application.Services
         public static readonly string[] Areas = { "AP", "AR", "Inventory", "FixedAssets", "Payroll", "PayrollStatutory", "Project", "Grant", "PublicSector", "Procurement", "Manufacturing", "Bank", "Tax" };
 
 
+        internal static bool IsExactProjectCostJournalSource(
+            ProjectCostJournal record, JournalEntry journal, JournalStatus expectedStatus)
+        {
+            if (record.CompanyId != journal.CompanyId || record.ProjectId == Guid.Empty ||
+                record.SourceType != "Timesheet" || record.Amount <= 0m ||
+                !record.JournalEntryId.HasValue || record.JournalEntryId.Value != journal.Id ||
+                record.Status != (expectedStatus == JournalStatus.Posted ? "Posted" : "Reversed") ||
+                (expectedStatus == JournalStatus.Posted && record.ReversalJournalEntryId.HasValue) ||
+                (expectedStatus == JournalStatus.Reversed && !record.ReversalJournalEntryId.HasValue) ||
+                journal.Status != expectedStatus || journal.Source != JournalSource.Manual ||
+                journal.ReversalOfId.HasValue ||
+                journal.Reference != $"PROJECT-COST-{record.Id:N}" ||
+                journal.EntryDate.Date != record.CostDate.Date ||
+                record.DebitAccountId == record.CreditAccountId || journal.Lines.Count != 2)
+                return false;
+
+            var debit = journal.Lines.SingleOrDefault(line =>
+                line.GlAccountId == record.DebitAccountId && line.Debit == record.Amount &&
+                line.Credit == 0m && line.BaseDebit == record.Amount && line.BaseCredit == 0m &&
+                line.ProjectId == record.ProjectId && line.ExchangeRate == 1m);
+            var credit = journal.Lines.SingleOrDefault(line =>
+                line.GlAccountId == record.CreditAccountId && line.Credit == record.Amount &&
+                line.Debit == 0m && line.BaseCredit == record.Amount && line.BaseDebit == 0m &&
+                line.ProjectId == record.ProjectId && line.ExchangeRate == 1m);
+            return debit != null && credit != null &&
+                !string.IsNullOrWhiteSpace(debit.Currency) &&
+                string.Equals(debit.Currency, credit.Currency, StringComparison.OrdinalIgnoreCase) &&
+                Math.Abs(journal.Lines.Sum(line => line.Debit) - record.Amount) <= Tolerance &&
+                Math.Abs(journal.Lines.Sum(line => line.Credit) - record.Amount) <= Tolerance &&
+                Math.Abs(journal.Lines.Sum(line => line.BaseDebit) - record.Amount) <= Tolerance &&
+                Math.Abs(journal.Lines.Sum(line => line.BaseCredit) - record.Amount) <= Tolerance;
+        }
+
         private async Task<string?> ValidateExactProjectPayrollSourceAsync(
             Guid companyId, Timesheet timesheet, JournalEntry allocation, CancellationToken ct)
         {
