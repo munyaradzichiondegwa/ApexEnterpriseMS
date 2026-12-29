@@ -78,7 +78,8 @@ public sealed class CashBankAccountBalanceIntegrationTests
             {
                 User = new ClaimsPrincipal(new ClaimsIdentity(new[]
                 {
-                    new Claim("company_id", companyId.ToString())
+                    new Claim("company_id", companyId.ToString()),
+                    new Claim("sub", Guid.NewGuid().ToString())
                 }, "integration-test"))
             }
         };
