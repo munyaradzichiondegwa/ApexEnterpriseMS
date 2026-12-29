@@ -3812,14 +3812,14 @@ namespace ApexERP.Application.Services
             weeks = Math.Clamp(weeks, 1, 26);
             var company = await _db.Companies
                 .Where(c => c.Id == companyId)
-                .Select(c => new { c.BaseCurrency })
+                .Select(c => new { Currency = c.FunctionalCurrency ?? c.BaseCurrency })
                 .FirstOrDefaultAsync(ct)
                 ?? throw new InvalidOperationException("The forecast company was not found in the current tenant.");
 
             // BankAccount.CurrentBalance is denominated in each account's own currency. Adding
             // USD, EUR, ZWG, etc. directly produces a meaningless total. Use posted GL base
             // amounts across the company's bank-control accounts so every opening balance is
-            // expressed in the same company base currency as invoice ExchangeRate conversions.
+            // expressed in the same company functional currency as invoice ExchangeRate conversions.
             var bankGlAccountIds = await (
                 from bank in _db.BankAccounts
                 join account in _db.GlAccounts on bank.GlAccountId equals account.Id
@@ -3839,7 +3839,7 @@ namespace ApexERP.Application.Services
             var rows = ValuationRules.CashForecast(opening, asOf, rec, pay, weeks);
             return new
             {
-                AsOf = asOf.Date, Currency = company.BaseCurrency, OpeningCash = opening, Basis = "Posted bank-control GL balances and open receivables/payables converted to company base currency by invoice exchange rate; overdue items fall in week 1; excludes payroll, tax and other unscheduled flows.",
+                AsOf = asOf.Date, Currency = company.Currency, OpeningCash = opening, Basis = "Posted bank-control GL balances and open receivables/payables converted to company functional currency by invoice exchange rate; overdue items fall in week 1; excludes payroll, tax and other unscheduled flows.",
                 Weeks = rows.Select(r => new { r.Week, r.Inflow, r.Outflow, r.Net, r.Closing }), LowestClosing = rows.Min(r => r.Closing)
             };
         }
