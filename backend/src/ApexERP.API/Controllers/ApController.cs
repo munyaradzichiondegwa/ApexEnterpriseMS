@@ -311,6 +311,12 @@ namespace ApexERP.API.Controllers
                 if (payment == null) return NotFound(new { error = "AP payment not found." });
                 var reversal = await _ap.ReversePaymentAsync(
                     CompanyId, id, request.ReversalDate, request.Reason, UserId, ct, request.BankReference);
+                _audit.Record(CompanyId, UserId, "ApPayment.Reversed", "Finance",
+                    nameof(ApPayment), payment.Id,
+                    new { payment.PaymentNo, payment.JournalEntryId },
+                    new { ReversalJournalEntryId = reversal.Id, ReversalDate = reversal.EntryDate,
+                        Reason = request.Reason, BankReference = request.BankReference });
+                await _db.SaveChangesAsync(ct);
                 return Ok(new
                 {
                     payment.Id, payment.PaymentNo, payment.JournalEntryId,
