@@ -45,6 +45,14 @@ namespace ApexERP.Application.Services
             var unsupported = 0;
             foreach (var entry in entries)
             {
+                if (entry.Amount <= 0m)
+                {
+                    if (entry.PeriodDate.Date >= reportingPeriodStart.Date &&
+                        entry.PeriodDate.Date <= reportingPeriodEnd.Date)
+                        unsupported++;
+                    continue;
+                }
+
                 var originalInPeriod = entry.PeriodDate.Date >= reportingPeriodStart.Date &&
                     entry.PeriodDate.Date <= reportingPeriodEnd.Date;
                 if (!entry.JournalEntryId.HasValue ||
@@ -68,6 +76,11 @@ namespace ApexERP.Application.Services
 
                 if (journal.Status == JournalStatus.Posted)
                 {
+                    if (journal.ReversalDate.HasValue)
+                    {
+                        if (relevantInPeriod) unsupported++;
+                        continue;
+                    }
                     if (originalInPeriod) amount += entry.Amount;
                     continue;
                 }
