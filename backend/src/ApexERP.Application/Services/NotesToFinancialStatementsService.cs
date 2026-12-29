@@ -51,6 +51,11 @@ namespace ApexERP.Application.Services
 
         public async Task<NotesToFinancialStatementsResult> GetNotesAsync(Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
         {
+            if (companyId == Guid.Empty || periodStart == default || periodEnd == default || periodStart.Date > periodEnd.Date)
+                throw new ArgumentException("A valid company and financial-statement note period are required.");
+            var periodStartInclusive = ReportingDates.StartInclusive(periodStart);
+            var periodEndExclusive = ReportingDates.EndExclusive(periodEnd);
+
             // Group reporting calls this service for each controlled legal entity while the request
             // remains authenticated as the parent company. Scope the subsidiary read explicitly and
             // retain company predicates on every query; PostgreSQL RLS is bypassed only for this
@@ -484,7 +489,7 @@ namespace ApexERP.Application.Services
             var lines = await _db.JournalLines.IgnoreQueryFilters()
                 .Where(l => shareCapitalAccountIds.Contains(l.GlAccountId) && l.JournalEntry!.CompanyId == companyId
                             && (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed)
-                            && l.JournalEntry.EntryDate >= periodStart && l.JournalEntry.EntryDate < periodEndExclusive)
+                            && l.JournalEntry.EntryDate >= ReportingDates.StartInclusive(periodStart) && l.JournalEntry.EntryDate < periodEndExclusive)
                 .Select(l => new ShareCapitalNoteLine(l.JournalEntry!.EntryDate, l.Narrative ?? l.JournalEntry.Description ?? "Share capital movement", l.BaseCredit - l.BaseDebit))
                 .ToListAsync(ct);
             return lines;
@@ -497,7 +502,7 @@ namespace ApexERP.Application.Services
             using var crossTenant = _db.CrossTenantScope();
             var transactions = await _db.IntercompanyTransactions.IgnoreQueryFilters()
                 .Where(t => (t.FromCompanyId == companyId || t.ToCompanyId == companyId)
-                            && t.TransactionDate >= periodStart && t.TransactionDate <= periodEnd)
+                            && t.TransactionDate >= ReportingDates.StartInclusive(periodStart) && t.TransactionDate < ReportingDates.EndExclusive(periodEnd))
                 .ToListAsync(ct);
 
             var companyIds = transactions.Select(t => t.FromCompanyId).Concat(transactions.Select(t => t.ToCompanyId)).Distinct().ToList();
@@ -515,7 +520,7 @@ namespace ApexERP.Application.Services
         private async Task<List<SegmentNoteLine>> BuildSegmentNoteAsync(Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct)
         {
             var periodEndExclusive = ReportingDates.EndExclusive(periodEnd);
-            var segments = await _db.Segments.Where(s => s.CompanyId == companyId && s.IsActive).ToListAsync(ct);
+            var segments = await _db.Segments.Where(s => s.CompanyId == companyId).ToListAsync(ct);
             if (!segments.Any()) return new List<SegmentNoteLine>();
 
             var costCentresBySegment = await _db.CostCentres.Where(c => c.CompanyId == companyId && c.SegmentId != null).ToListAsync(ct);
