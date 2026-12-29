@@ -14,6 +14,8 @@ export default function CashBankPage() {
   const [glAccounts, setGlAccounts] = useState<any[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [transactions, setTransactions] = useState<any[]>([]);
+  const [eligibleJournals, setEligibleJournals] = useState<any[]>([]);
+  const [registerForm, setRegisterForm] = useState({ journalEntryId: "", bankReference: "" });
   const [error, setError] = useState<string | null>(null);
   const [newAccount, setNewAccount] = useState({ name: "", accountNo: "", bankName: "", currency: "USD", glAccountId: "" });
 
@@ -26,8 +28,19 @@ export default function CashBankPage() {
   useEffect(() => { load(); }, [can]);
 
   useEffect(() => {
-    if (selected) api.get(`/cashbank/accounts/${selected}/transactions`).then((r) => setTransactions(r.data)).catch(() => {});
-  }, [selected]);
+    if (!selected) {
+      setTransactions([]);
+      setEligibleJournals([]);
+      return;
+    }
+    setRegisterForm({ journalEntryId: "", bankReference: "" });
+    api.get(`/cashbank/accounts/${selected}/transactions`).then((r) => setTransactions(r.data)).catch(() => {});
+    if (can("cashbank.write")) {
+      api.get(`/cashbank/accounts/${selected}/eligible-journals`)
+        .then((r) => setEligibleJournals(r.data || []))
+        .catch((e) => setError(extractErrorMessage(e)));
+    } else setEligibleJournals([]);
+  }, [selected, can]);
 
   async function createAccount(e: React.FormEvent) {
     e.preventDefault();
@@ -35,6 +48,21 @@ export default function CashBankPage() {
       await api.post("/cashbank/accounts", newAccount);
       setNewAccount({ name: "", accountNo: "", bankName: "", currency: "USD", glAccountId: "" });
       load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function registerManualBankMovement(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selected) return;
+    try {
+      await api.post(`/cashbank/accounts/${selected}/transactions`, registerForm);
+      setRegisterForm({ journalEntryId: "", bankReference: "" });
+      const [transactionResult, journalResult] = await Promise.all([
+        api.get(`/cashbank/accounts/${selected}/transactions`),
+        api.get(`/cashbank/accounts/${selected}/eligible-journals`),
+      ]);
+      setTransactions(transactionResult.data);
+      setEligibleJournals(journalResult.data || []);
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
@@ -84,6 +112,32 @@ export default function CashBankPage() {
                 </tbody>
               </table>
             </div>
+          )}
+          {selected && can("cashbank.write") && (
+            <form onSubmit={registerManualBankMovement} className="card space-y-3">
+              <h2 className="font-semibold">Register posted manual bank journal</h2>
+              <p className="text-xs text-slate-500">Creates an unreconciled cashbook movement from an existing posted GL journal. It does not post another journal or bypass bank-statement authentication.</p>
+              <div>
+                <label className="label">Posted journal</label>
+                <select className="input" required value={registerForm.journalEntryId}
+                  onChange={(e) => setRegisterForm({ ...registerForm, journalEntryId: e.target.value })}>
+                  <option value="">Select a posted bank journal</option>
+                  {eligibleJournals.map((j:any) => <option key={j.journalEntryId} value={j.journalEntryId}>
+                    {new Date(j.entryDate).toLocaleDateString()} · {j.reference || j.entryNo} · Outflow {Number(j.bankDebit).toFixed(2)} / Inflow {Number(j.bankCredit).toFixed(2)} {j.currency}
+                  </option>)}
+                </select>
+                {eligibleJournals.length===0 && <p className="text-xs text-slate-500 mt-1">No unregistered posted manual bank journals are available for this account.</p>}
+              </div>
+              <div>
+                <label className="label">Exact bank-statement reference</label>
+                <input className="input" required maxLength={200} value={registerForm.bankReference}
+                  onChange={(e) => setRegisterForm({ ...registerForm, bankReference: e.target.value })}
+                  placeholder="Reference shown on the bank statement" />
+              </div>
+              <button className="btn-secondary w-full" disabled={!registerForm.journalEntryId || !registerForm.bankReference.trim()}>
+                Register cashbook movement
+              </button>
+            </form>
           )}
         </div>
         {can("cashbank.write") && <form onSubmit={createAccount} className="card space-y-3 h-fit">
