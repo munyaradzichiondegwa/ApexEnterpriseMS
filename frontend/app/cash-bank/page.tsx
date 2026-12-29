@@ -100,11 +100,11 @@ export default function CashBankPage() {
             <div className="card overflow-x-auto">
               <h2 className="font-semibold mb-3">Transactions</h2>
               <table className="table-base">
-                <thead><tr><th>Date</th><th>Description</th><th>Debit</th><th>Credit</th><th>Reconciled</th></tr></thead>
+                <thead><tr><th>Date</th><th>Description</th><th>Reference</th><th>Debit</th><th>Credit</th><th>Reconciled</th></tr></thead>
                 <tbody>
                   {transactions.map((t) => (
                     <tr key={t.id}>
-                      <td>{new Date(t.transactionDate).toLocaleDateString()}</td><td>{t.description}</td>
+                      <td>{new Date(t.transactionDate).toLocaleDateString()}</td><td>{t.description}</td><td>{t.reference || "—"}</td>
                       <td className="text-right">{Number(t.debit).toFixed(2)}</td><td className="text-right">{Number(t.credit).toFixed(2)}</td>
                       <td>{t.isReconciled ? "✓" : "—"}</td>
                     </tr>
