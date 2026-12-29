@@ -88,15 +88,51 @@ public static class FxSettlementPosting
         var label = (receivable ? "AR" : "AP") + " settlement invoice " + invoiceId.ToString("N");
         var adjustmentLabel = "Revalued " + (receivable ? "AR" : "AP") +
             " settlement invoice " + invoiceId.ToString("N");
-        var evidenced = await db.JournalLines.AsNoTracking().Where(line =>
-            ids.Contains(line.JournalEntryId) && line.GlAccountId == control &&
-            line.JournalEntry!.CompanyId == companyId &&
-            line.JournalEntry.Status == JournalStatus.Posted &&
-            line.JournalEntry.EntryDate < settlementDate.Date.AddDays(1) &&
-            (line.Narrative == label || line.Narrative == adjustmentLabel))
-            .Select(line => line.JournalEntryId).Distinct().ToListAsync(ct);
-        if (evidenced.Count != ids.Length)
-            throw new InvalidOperationException("Prior settlement carrying releases cannot be verified against posted control-account journals.");
+        var invoiceEvidence = receivable
+            ? await db.ArInvoices.AsNoTracking().Where(x => x.CompanyId == companyId && x.Id == invoiceId)
+                .Select(x => new { x.Currency, x.ExchangeRate }).SingleOrDefaultAsync(ct)
+            : await db.ApInvoices.AsNoTracking().Where(x => x.CompanyId == companyId && x.Id == invoiceId)
+                .Select(x => new { x.Currency, x.ExchangeRate }).SingleOrDefaultAsync(ct);
+        if (invoiceEvidence == null || invoiceEvidence.ExchangeRate <= 0m)
+            throw new InvalidOperationException("The invoice currency and original exchange rate are unavailable for prior-settlement evidence.");
+
+        var journals = await db.JournalEntries.AsNoTracking().Include(x => x.Lines).Where(x =>
+            ids.Contains(x.Id) && x.CompanyId == companyId).ToListAsync(ct);
+        var reversedIds = await db.JournalEntries.AsNoTracking().Where(x =>
+            x.CompanyId == companyId && x.Status == JournalStatus.Posted &&
+            x.ReversalOfId.HasValue && ids.Contains(x.ReversalOfId.Value))
+            .Select(x => x.ReversalOfId!.Value).Distinct().ToListAsync(ct);
+        var reversed = reversedIds.ToHashSet();
+        var expectedSource = receivable ? JournalSource.AR : JournalSource.AP;
+        foreach (var journal in journals)
+        {
+            var settlementLines = journal.Lines.Where(line =>
+                line.GlAccountId == control && line.Narrative == label).ToList();
+            var adjustmentLines = journal.Lines.Where(line =>
+                line.GlAccountId == control && line.Narrative == adjustmentLabel).ToList();
+            var settlementLine = settlementLines.Count == 1 ? settlementLines[0] : null;
+            var directionIsValid = settlementLine != null &&
+                (receivable
+                    ? settlementLine.Debit == 0m && settlementLine.Credit > 0m
+                    : settlementLine.Credit == 0m && settlementLine.Debit > 0m);
+            if (journal.Status != JournalStatus.Posted || journal.Source != expectedSource ||
+                journal.ReversalOfId.HasValue || reversed.Contains(journal.Id) ||
+                journal.EntryDate >= settlementDate.Date.AddDays(1) ||
+                settlementLine == null || !directionIsValid ||
+                !string.Equals(settlementLine.Currency, invoiceEvidence.Currency, StringComparison.OrdinalIgnoreCase) ||
+                Math.Abs(settlementLine.ExchangeRate - invoiceEvidence.ExchangeRate) > 0.0000001m ||
+                Math.Abs(settlementLine.BaseDebit -
+                    JournalValidator.Round(settlementLine.Debit * settlementLine.ExchangeRate)) > 0.01m ||
+                Math.Abs(settlementLine.BaseCredit -
+                    JournalValidator.Round(settlementLine.Credit * settlementLine.ExchangeRate)) > 0.01m ||
+                adjustmentLines.Count > 1 ||
+                adjustmentLines.Any(line => line.Debit < 0m || line.Credit < 0m ||
+                    (line.Debit > 0m && line.Credit > 0m) ||
+                    line.Currency == invoiceEvidence.Currency))
+                throw new InvalidOperationException("Prior settlement carrying releases cannot be verified against an active, exact posted control-account journal.");
+        }
+        if (journals.Count != ids.Length)
+            throw new InvalidOperationException("A prior settlement journal is missing from the company's posted ledger.");
     }
 
     private sealed record RevaluationAllocationRow(string? Narrative, decimal Amount);
