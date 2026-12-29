@@ -817,10 +817,14 @@ namespace ApexERP.Application.Services
             var usedPaymentBankTransactions = new HashSet<Guid>();
             foreach (var paymentEvent in events.Where(x => x.Action == "PayrollStatutoryReturn.PaymentConfirmed"))
             {
+                // Legacy payment events without bank links are rejected within their own filing below;
+                // they must not block unrelated periods. Non-empty links are still globally unique.
                 if (!TryReadJson(paymentEvent.AfterValueJson, out var paymentEvidence) ||
                     !TryReadGuid(paymentEvidence, "BankTransactionId", out var bankTransactionId) ||
-                    bankTransactionId == Guid.Empty || !usedPaymentBankTransactions.Add(bankTransactionId))
-                    return "A payroll statutory payment is missing its unique reconciled bank-transaction identity or reuses a bank transaction.";
+                    bankTransactionId == Guid.Empty)
+                    continue;
+                if (!usedPaymentBankTransactions.Add(bankTransactionId))
+                    return "A reconciled bank transaction has been reused across payroll statutory payment events.";
             }
             foreach (var filing in prepared)
             {
