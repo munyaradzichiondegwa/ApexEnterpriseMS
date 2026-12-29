@@ -720,6 +720,9 @@ namespace ApexERP.Application.Services
                 decimal carrying = originalCarrying;
                 if (foreignSettlement)
                 {
+                    carrying = await FxSettlementPosting.OriginalCarryingAsync(_db, companyId,
+                        apControlAccountId, invoice.Id, false, invoice.Outstanding,
+                        appliedAmount, controlLines[0].BaseCredit, ct);
                     var revalued = await FxSettlementPosting.RevaluedCarryingAsync(_db, companyId, apControlAccountId,
                         invoice.Id, false, currency, functionalCurrency, paymentDate,
                         invoice.Outstanding, appliedAmount, ct);

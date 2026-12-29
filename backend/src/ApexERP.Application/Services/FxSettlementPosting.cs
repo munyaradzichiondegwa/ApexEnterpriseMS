@@ -33,6 +33,39 @@ public static class FxSettlementPosting
             throw new InvalidOperationException($"Configure an active postable FX account in {key}.");
         return id;
     }
+    /// <summary>Release the exact remaining source carrying amount, including rounding
+    /// from earlier partial settlements. Previous allocations must have their own
+    /// posted journal evidence; credits are rejected by the caller.</summary>
+    public static async Task<decimal> OriginalCarryingAsync(ApexErpDbContext db, Guid companyId,
+        Guid control, Guid invoiceId, bool receivable, decimal outstanding, decimal applied,
+        decimal sourceBase, CancellationToken ct)
+    {
+        var ids = receivable
+            ? await (from a in db.ArReceiptAllocations join p in db.ArReceipts on a.ArReceiptId equals p.Id
+                where a.ArInvoiceId == invoiceId && p.CompanyId == companyId
+                select p.JournalEntryId).ToListAsync(ct)
+            : await (from a in db.ApPaymentAllocations join p in db.ApPayments on a.ApPaymentId equals p.Id
+                where a.ApInvoiceId == invoiceId && p.CompanyId == companyId
+                select p.JournalEntryId).ToListAsync(ct);
+        if (ids.Any(x => !x.HasValue))
+            throw new InvalidOperationException("Prior settlements lack journal evidence.");
+        var journalIds = ids.Select(x => x!.Value).Distinct().ToArray();
+        var label = $"{(receivable ? "AR" : "AP")} settlement invoice {invoiceId:N}";
+        var adjustmentLabel = $"Revalued {(receivable ? "AR" : "AP")} settlement invoice {invoiceId:N}";
+        var rows = await db.JournalLines.AsNoTracking().Where(l => journalIds.Contains(l.JournalEntryId) &&
+            l.GlAccountId == control && l.JournalEntry!.CompanyId == companyId &&
+            l.JournalEntry.Status == JournalStatus.Posted &&
+            (l.Narrative == label || l.Narrative == adjustmentLabel))
+            .Select(l => new { l.JournalEntryId, l.BaseDebit, l.BaseCredit }).ToListAsync(ct);
+        if (rows.Select(x => x.JournalEntryId).Distinct().Count() != journalIds.Length)
+            throw new InvalidOperationException("Prior settlement carrying releases cannot be verified.");
+        var released = rows.Sum(x => receivable ? x.BaseCredit - x.BaseDebit : x.BaseDebit - x.BaseCredit);
+        var remaining = sourceBase - released;
+        if (remaining < 0m)
+            throw new InvalidOperationException("Prior settlements exceed the invoice carrying amount.");
+        return RealisedFxSettlement.Calculate(outstanding, remaining, applied, 1m, receivable).CarryingReleased;
+    }
+
     /// <summary>For an isolated open invoice, reconcile the entire control balance to
     /// the invoice before releasing its share of the revalued carrying amount.
     /// Shared pools require explicit per-invoice revaluation allocations.</summary>
@@ -46,7 +79,7 @@ public static class FxSettlementPosting
         var end = date.Date.AddDays(1);
         var arOther = await (from i in db.ArInvoices
             join l in db.JournalLines on i.JournalEntryId equals (Guid?)l.JournalEntryId
-            where i.CompanyId == companyId && l.GlAccountId == control && i.Outstanding > 0 &&
+            where i.CompanyId == companyId && l.GlAccountId == control && i.Outstanding > 0 && (i.Status == InvoiceStatus.Posted || i.Status == InvoiceStatus.Partial) &&
                 (!receivable || i.Id != invoiceId)
             select i.Id).AnyAsync(ct);
         var apOther = await (from i in db.ApInvoices
