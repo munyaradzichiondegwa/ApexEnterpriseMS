@@ -58,7 +58,7 @@ public sealed class DividendPaymentBankCashbookIntegrationTests
         var declaration = await service.DeclareAsync(companyId, paymentDate, 125m, "USD",
             retainedEarningsId, dividendsPayableId);
         var paid = await service.PayAsync(companyId, declaration.Id, paymentDate,
-            dividendsPayableId, bankGlAccountId);
+            dividendsPayableId, bankAccountId);
 
         Assert.True(paid.IsPaid);
         Assert.Equal(paymentDate, paid.PaymentDate);
