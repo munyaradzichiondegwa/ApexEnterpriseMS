@@ -340,6 +340,8 @@ namespace ApexERP.Application.Services
             if (t.Code == "MANAGER_CERTIFICATION")
             {
                 if (!canCertify) throw new InvalidOperationException("Only a person with period-certification authority can certify the period.");
+                // Never certify against stale cached task statuses or a partial legacy checklist.
+                await EnsureChecklistAsync(companyId, t.PeriodId, ct);
                 var others = await _db.PeriodCloseTasks.Where(x => x.CompanyId == companyId && x.PeriodId == t.PeriodId && x.Id != t.Id && x.Status != "Done" && x.Status != "Waived").CountAsync(ct);
                 if (others > 0) throw new InvalidOperationException("Certification is the last step: other tasks are still open.");
             }
