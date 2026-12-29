@@ -463,7 +463,8 @@ namespace ApexERP.Application.Services
                 var glLines = new List<GlLineRequest>
                 {
                     new(note.ApControlAccountId, note.SupplierCreditAmount, 0m, note.Currency, note.ExchangeRate,
-                        null, "Supplier credit " + note.CreditNoteNo)
+                        null, "Supplier credit " + note.CreditNoteNo,
+                        note.FundCentreId, note.GrantId, ProjectId: note.ProjectId)
                 };
                 if (note.WhtAmount > 0m)
                 {
@@ -606,18 +607,14 @@ namespace ApexERP.Application.Services
                     invoice.MatchStatus == "Discrepancy" || invoice.Outstanding <= 0m ||
                     invoice.Outstanding > invoice.Total - invoice.WhtAmount || invoice.Outstanding < amount)
                     throw new InvalidOperationException("The target invoice must have a posted journal, no unresolved match discrepancy and a reconciled sufficient supplier balance.");
-                // Applying a credit is a subledger-only offset: it cannot move
-                // balances between control accounts or realise an exchange difference.
-                // Those cases require an explicit, journal-backed transfer/FX workflow.
                 var targetControlLines = targetJournal!.Lines.Where(x =>
                     x.Narrative == "AP: " + invoice.InvoiceNo && x.Credit > 0m).ToList();
                 if (targetControlLines.Count != 1 ||
                     targetControlLines[0].GlAccountId != note.ApControlAccountId)
-                    throw new InvalidOperationException("The supplier credit and target invoice must use the same AP control account; a journal-backed transfer is required.");
-                if (Math.Abs(note.ExchangeRate - invoice.ExchangeRate) > 0.0000001m)
-                    throw new InvalidOperationException("Applying supplier credit at a different exchange rate requires a journal-backed realised FX settlement. No credit has been applied.");
+                    throw new InvalidOperationException("The supplier credit and target invoice must use the same AP control account; a journal-backed control-account transfer is required.");
                 if (applicationDate.Date < note.CreditNoteDate.Date || applicationDate.Date < invoice.InvoiceDate.Date)
                     throw new InvalidOperationException("A credit application cannot precede its source credit note or target invoice.");
+
                 note.CreditBalance -= amount;
                 invoice.Outstanding -= amount;
                 invoice.Status = invoice.Outstanding == 0m ? InvoiceStatus.Paid : InvoiceStatus.Partial;
@@ -628,6 +625,40 @@ namespace ApexERP.Application.Services
                 };
                 _db.ApSupplierCreditApplications.Add(application);
                 await _db.SaveChangesAsync(token);
+
+                // Different document rates create a realised exchange difference when the
+                // foreign-currency credit is applied against the target AP liability.
+                var creditCarrying = JournalValidator.Round(amount * note.ExchangeRate);
+                var invoiceCarrying = JournalValidator.Round(amount * invoice.ExchangeRate);
+                var realisedDifference = JournalValidator.Round(creditCarrying - invoiceCarrying);
+                if (realisedDifference != 0m)
+                {
+                    var functionalCurrency = await _db.Companies.IgnoreQueryFilters()
+                        .Where(x => x.Id == companyId && _db.CurrentCompanyId == companyId)
+                        .Select(x => x.FunctionalCurrency ?? x.BaseCurrency)
+                        .SingleOrDefaultAsync(token);
+                    if (string.IsNullOrWhiteSpace(functionalCurrency))
+                        throw new InvalidOperationException("The company's functional currency is required for supplier-credit FX settlement.");
+                    functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
+                    var fxAccount = await FxSettlementPosting.AccountAsync(
+                        _db, companyId, realisedDifference < 0m, token);
+                    var apDebit = realisedDifference < 0m ? -realisedDifference : 0m;
+                    var apCredit = realisedDifference > 0m ? realisedDifference : 0m;
+                    var fxDebit = realisedDifference > 0m ? realisedDifference : 0m;
+                    var fxCredit = realisedDifference < 0m ? -realisedDifference : 0m;
+                    var reference = "AP-SUPPLIER-CREDIT-APPLICATION:" + application.Id.ToString("N");
+                    await _gl.PostAsync(companyId, applicationDate, JournalSource.AP,
+                        "Supplier credit FX settlement " + application.Id.ToString("N"), reference,
+                        new[]
+                        {
+                            new GlLineRequest(note.ApControlAccountId, apDebit, apCredit,
+                                functionalCurrency, 1m, Narrative: "Supplier credit application FX control adjustment",
+                                FundCentreId: invoice.FundCentreId, GrantId: invoice.GrantId, ProjectId: invoice.ProjectId),
+                            new GlLineRequest(fxAccount, fxDebit, fxCredit,
+                                functionalCurrency, 1m, Narrative: "Realised FX gain/loss on supplier credit application",
+                                FundCentreId: invoice.FundCentreId, GrantId: invoice.GrantId, ProjectId: invoice.ProjectId)
+                        }, token, appliedBy);
+                }
                 return application;
             }, ct);
         }
