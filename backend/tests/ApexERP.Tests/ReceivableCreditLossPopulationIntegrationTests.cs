@@ -1,0 +1,143 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class ReceivableCreditLossPopulationIntegrationTests
+{
+    [PostgresFact]
+    public async Task Ecl_population_matches_ar_ageing_for_partial_paid_and_reversed_sources_at_historical_cutoff()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var arControlId = Guid.NewGuid();
+        var revenueId = Guid.NewGuid();
+        var bankId = Guid.NewGuid();
+        var invoiceDate = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var asOf = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc);
+        var beforeCutoff = new DateTime(2026, 12, 5, 0, 0, 0, DateTimeKind.Utc);
+        var afterCutoff = new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc);
+
+        var partialId = Guid.NewGuid(); var partialJournalId = Guid.NewGuid();
+        var paidId = Guid.NewGuid(); var paidJournalId = Guid.NewGuid();
+        var receiptReversalId = Guid.NewGuid(); var receiptReversalJournalId = Guid.NewGuid();
+        var creditReversalId = Guid.NewGuid(); var creditReversalJournalId = Guid.NewGuid();
+        var cancelledAfterId = Guid.NewGuid(); var cancelledAfterJournalId = Guid.NewGuid();
+        var cancelledBeforeId = Guid.NewGuid(); var cancelledBeforeJournalId = Guid.NewGuid();
+
+        JournalEntry MakeJournal(Guid id, string entryNo, string reference, DateTime entryDate,
+            JournalStatus status, Guid? reversalOf, Guid debitAccount, Guid creditAccount, decimal amount)
+        {
+            return new JournalEntry
+            {
+                Id = id, CompanyId = companyId, PeriodId = periodId, EntryNo = entryNo,
+                EntryDate = entryDate, Source = JournalSource.AR, Reference = reference,
+                Status = status, ReversalOfId = reversalOf,
+                Lines = new List<JournalLine>
+                {
+                    new() { Id = Guid.NewGuid(), GlAccountId = debitAccount, Debit = amount, BaseDebit = amount, Currency = "USD", ExchangeRate = 1m },
+                    new() { Id = Guid.NewGuid(), GlAccountId = creditAccount, Credit = amount, BaseCredit = amount, Currency = "USD", ExchangeRate = 1m }
+                }
+            };
+        }
+
+        ArInvoice MakeInvoice(Guid id, string invoiceNo, decimal total, decimal outstanding,
+            InvoiceStatus status, Guid journalId)
+            => new()
+            {
+                Id = id, CompanyId = companyId, CustomerId = customerId, InvoiceNo = invoiceNo,
+                InvoiceDate = invoiceDate, DueDate = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc),
+                Currency = "USD", ExchangeRate = 1m, Subtotal = total, VatAmount = 0m,
+                WhtAmount = 0m, Total = total, Outstanding = outstanding, Status = status,
+                JournalEntryId = journalId
+            };
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "ECL test tenant", IsActive = true });
+            seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "ECL test company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.AccountingPeriods.Add(new AccountingPeriod { Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12, StartDate = invoiceDate, EndDate = invoiceDate.AddDays(30), Status = PeriodStatus.Open });
+            seed.Customers.Add(new Customer { Id = customerId, CompanyId = companyId, Code = "ECL-C-001", Name = "ECL customer", Currency = "USD", IsActive = true });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = arControlId, CompanyId = companyId, Code = "1200", Name = "Trade receivables", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = revenueId, CompanyId = companyId, Code = "4000", Name = "Revenue", Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = bankId, CompanyId = companyId, Code = "1100", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
+
+            seed.ArInvoices.AddRange(
+                MakeInvoice(partialId, "ECL-PARTIAL", 100m, 40m, InvoiceStatus.Partial, partialJournalId),
+                MakeInvoice(paidId, "ECL-PAID-LATER", 80m, 0m, InvoiceStatus.Paid, paidJournalId),
+                MakeInvoice(receiptReversalId, "ECL-RECEIPT-REVERSAL", 120m, 120m, InvoiceStatus.Posted, receiptReversalJournalId),
+                MakeInvoice(creditReversalId, "ECL-CREDIT-REVERSAL", 100m, 100m, InvoiceStatus.Posted, creditReversalJournalId),
+                MakeInvoice(cancelledAfterId, "ECL-CANCELLED-AFTER", 50m, 0m, InvoiceStatus.Cancelled, cancelledAfterJournalId),
+                MakeInvoice(cancelledBeforeId, "ECL-CANCELLED-BEFORE", 70m, 0m, InvoiceStatus.Cancelled, cancelledBeforeJournalId));
+
+            var journals = new List<JournalEntry>
+            {
+                MakeJournal(partialJournalId, "ECL-J-01", "ECL-PARTIAL", invoiceDate, JournalStatus.Posted, null, arControlId, revenueId, 100m),
+                MakeJournal(paidJournalId, "ECL-J-02", "ECL-PAID-LATER", invoiceDate, JournalStatus.Posted, null, arControlId, revenueId, 80m),
+                MakeJournal(receiptReversalJournalId, "ECL-J-03", "ECL-RECEIPT-REVERSAL", invoiceDate, JournalStatus.Posted, null, arControlId, revenueId, 120m),
+                MakeJournal(creditReversalJournalId, "ECL-J-04", "ECL-CREDIT-REVERSAL", invoiceDate, JournalStatus.Posted, null, arControlId, revenueId, 100m),
+                MakeJournal(cancelledAfterJournalId, "ECL-J-05", "ECL-CANCELLED-AFTER", invoiceDate, JournalStatus.Reversed, null, arControlId, revenueId, 50m),
+                MakeJournal(Guid.NewGuid(), "ECL-J-05-R", "ECL-CANCELLED-AFTER", afterCutoff, JournalStatus.Posted, cancelledAfterJournalId, revenueId, arControlId, 50m),
+                MakeJournal(cancelledBeforeJournalId, "ECL-J-06", "ECL-CANCELLED-BEFORE", invoiceDate, JournalStatus.Reversed, null, arControlId, revenueId, 70m),
+                MakeJournal(Guid.NewGuid(), "ECL-J-06-R", "ECL-CANCELLED-BEFORE", beforeCutoff, JournalStatus.Posted, cancelledBeforeJournalId, revenueId, arControlId, 70m)
+            };
+
+            var partialReceiptId = Guid.NewGuid(); var partialReceiptJournalId = Guid.NewGuid();
+            var paidReceiptId = Guid.NewGuid(); var paidReceiptJournalId = Guid.NewGuid();
+            var reversedReceiptId = Guid.NewGuid(); var reversedReceiptJournalId = Guid.NewGuid();
+            journals.Add(MakeJournal(partialReceiptJournalId, "ECL-R-01", "ECL-RCPT-PARTIAL", beforeCutoff,
+                JournalStatus.Posted, null, bankId, arControlId, 60m));
+            journals.Add(MakeJournal(paidReceiptJournalId, "ECL-R-02", "ECL-RCPT-PAID", afterCutoff,
+                JournalStatus.Posted, null, bankId, arControlId, 80m));
+            journals.Add(MakeJournal(reversedReceiptJournalId, "ECL-R-03", "ECL-RCPT-REVERSAL", beforeCutoff,
+                JournalStatus.Reversed, null, bankId, arControlId, 30m));
+            journals.Add(MakeJournal(Guid.NewGuid(), "ECL-R-03-R", "ECL-RCPT-REVERSAL", afterCutoff,
+                JournalStatus.Posted, reversedReceiptJournalId, arControlId, bankId, 30m));
+
+            seed.ArReceipts.AddRange(
+                new ArReceipt { Id = partialReceiptId, CompanyId = companyId, CustomerId = customerId, ReceiptNo = "ECL-RCPT-PARTIAL", ReceiptDate = beforeCutoff, Currency = "USD", Amount = 60m, PaymentMethod = PaymentMethod.BankTransfer, JournalEntryId = partialReceiptJournalId },
+                new ArReceipt { Id = paidReceiptId, CompanyId = companyId, CustomerId = customerId, ReceiptNo = "ECL-RCPT-PAID", ReceiptDate = afterCutoff, Currency = "USD", Amount = 80m, PaymentMethod = PaymentMethod.BankTransfer, JournalEntryId = paidReceiptJournalId },
+                new ArReceipt { Id = reversedReceiptId, CompanyId = companyId, CustomerId = customerId, ReceiptNo = "ECL-RCPT-REVERSAL", ReceiptDate = beforeCutoff, Currency = "USD", Amount = 30m, PaymentMethod = PaymentMethod.BankTransfer, JournalEntryId = reversedReceiptJournalId });
+            seed.ArReceiptAllocations.AddRange(
+                new ArReceiptAllocation { Id = Guid.NewGuid(), ArReceiptId = partialReceiptId, ArInvoiceId = partialId, AmountApplied = 60m },
+                new ArReceiptAllocation { Id = Guid.NewGuid(), ArReceiptId = paidReceiptId, ArInvoiceId = paidId, AmountApplied = 80m },
+                new ArReceiptAllocation { Id = Guid.NewGuid(), ArReceiptId = reversedReceiptId, ArInvoiceId = receiptReversalId, AmountApplied = 30m });
+
+            var creditNoteId = Guid.NewGuid(); var creditNoteJournalId = Guid.NewGuid();
+            seed.ArCreditNotes.Add(new ArCreditNote
+            {
+                Id = creditNoteId, CompanyId = companyId, ArInvoiceId = creditReversalId, CustomerId = customerId,
+                CreditNoteNo = "ECL-CN-REVERSAL", Amount = 20m, Reason = "Historical credit note reversal",
+                Status = "Posted", JournalEntryId = creditNoteJournalId,
+                ArControlAccountId = arControlId, RevenueReversalAccountId = revenueId
+            });
+            journals.Add(MakeJournal(creditNoteJournalId, "ECL-CN-01", "ECL-CN-REVERSAL", beforeCutoff,
+                JournalStatus.Reversed, null, revenueId, arControlId, 20m));
+            journals.Add(MakeJournal(Guid.NewGuid(), "ECL-CN-01-R", "ECL-CN-REVERSAL", afterCutoff,
+                JournalStatus.Posted, creditNoteJournalId, arControlId, revenueId, 20m));
+            seed.JournalEntries.AddRange(journals);
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var audit = new AuditService(ctx);
+        var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+        var ar = new ArService(ctx, gl);
+        var ap = new ApService(ctx, gl);
+        var notes = new NotesToFinancialStatementsService(ctx, ar, ap);
+        var ecl = await notes.GetReceivableCreditLossPopulationAsync(companyId, Guid.NewGuid(), asOf);
+        var ageing = await ar.GetAgeingAsync(companyId, asOf);
+        Assert.Equal(5, ecl.Exposures.Count);
+        Assert.Equal(new[] { 40m, 50m, 80m, 80m, 90m },
+            ecl.Exposures.Select(x => x.Exposure).OrderBy(x => x).ToArray());
+        Assert.Equal(340m, ecl.Exposures.Sum(x => x.Exposure));
+        Assert.Equal(340m, ageing.Sum(x => x.Total));
+    }
+}
