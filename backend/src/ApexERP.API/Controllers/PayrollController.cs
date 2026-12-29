@@ -27,12 +27,12 @@ namespace ApexERP.API.Controllers
     public record PreparePayrollStatutoryReturnRequest(int Year, int Month, string Currency);
     public record SubmitPayrollStatutoryReturnRequest(DateTime SubmittedAt, string SubmissionReference, string EvidenceReference, string Agency = "ZIMRA");
     public record AcknowledgePayrollStatutoryReturnRequest(DateTime AcknowledgedAt, bool Accepted, string AcknowledgementReference, string EvidenceReference, string Agency = "ZIMRA");
-    public record ConfirmPayrollStatutoryPaymentRequest(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference, string Agency = "ZIMRA");
+    public record ConfirmPayrollStatutoryPaymentRequest(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference, Guid BankTransactionId, string Agency = "ZIMRA");
     public record PayrollStatutoryReturnSnapshot(Guid FilingId, Guid CompanyId, string TaxpayerTin, int Year, int Month,
         string Currency, int EmployeeCount, decimal GrossPayroll, decimal Paye, decimal NssaEmployee, decimal NssaEmployer,
         decimal AidsLevy, decimal TotalLiability, decimal YtdGrossPayroll, decimal YtdPaye, decimal YtdNssaEmployee,
         decimal YtdNssaEmployer, decimal YtdAidsLevy, decimal YtdTotalLiability, List<Guid> PayrollRunIds, DateTime PreparedAtUtc, string SnapshotHash);
-    public record PayrollStatutoryPaymentEvidence(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference, string Agency = "ZIMRA");
+    public record PayrollStatutoryPaymentEvidence(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference, string Agency, Guid BankTransactionId, Guid JournalEntryId, Guid StatementLineId);
     public record PayrollStatutorySubmissionEvidence(DateTime SubmittedAt, string SubmissionReference, string EvidenceReference, string Agency);
     public record PayrollStatutoryAcknowledgementEvidence(DateTime AcknowledgedAt, bool Accepted, string AcknowledgementReference, string EvidenceReference, string Agency);
     public record PayrollRunReviewEvidence(Guid RunId, string Fingerprint, int IssueCount, Guid ReviewerId, DateTime ReviewedAtUtc, string Comment);
@@ -642,37 +642,89 @@ namespace ApexERP.API.Controllers
             var agency = (request.Agency ?? string.Empty).Trim().ToUpperInvariant();
             if (agency != "ZIMRA" && agency != "NSSA")
                 return BadRequest(new { error = "Payment agency must be ZIMRA or NSSA." });
-            if (request.PaidAt == default || request.Amount <= 0m || string.IsNullOrWhiteSpace(request.PaymentReference) ||
+            if (request.PaidAt == default || request.PaidAt.Date > DateTime.UtcNow.Date ||
+                request.Amount <= 0m || request.BankTransactionId == Guid.Empty ||
+                string.IsNullOrWhiteSpace(request.PaymentReference) ||
                 string.IsNullOrWhiteSpace(request.EvidenceReference) || request.PaymentReference.Trim().Length > 200 ||
                 request.EvidenceReference.Trim().Length > 1000)
-                return BadRequest(new { error = "Payment date, positive amount, payment reference and evidence reference are required." });
+                return BadRequest(new { error = "A non-future payment date, positive amount, reconciled bank transaction, payment reference and evidence reference are required." });
             try
             {
                 var result = await _db.InTransactionAsync(async token =>
                 {
                     await _db.AcquireTransactionLockAsync($"payroll-statutory-filing:{CompanyId:N}:{id:N}", token);
+                    await _db.AcquireTransactionLockAsync($"payroll-statutory-banktx:{CompanyId:N}:{request.BankTransactionId:N}", token);
                     var prepared = await GetPayrollStatutoryPreparedEventAsync(id, token);
                     if (prepared == null) throw new KeyNotFoundException("Prepared statutory return not found.");
+                    var snapshot = JsonSerializer.Deserialize<PayrollStatutoryReturnSnapshot>(prepared.AfterValueJson ?? string.Empty);
+                    if (snapshot == null || snapshot.FilingId != id || snapshot.CompanyId != CompanyId ||
+                        !VerifyPayrollStatutorySnapshot(snapshot))
+                        throw new InvalidOperationException("The immutable statutory-return snapshot is unreadable, altered or outside the active company.");
                     var prior = await GetPayrollStatutoryEventsAsync(id, token);
                     var acknowledgements = prior.Where(x => x.Action == "PayrollStatutoryReturn.Acknowledged")
                         .Select(x => JsonSerializer.Deserialize<PayrollStatutoryAcknowledgementEvidence>(x.AfterValueJson ?? string.Empty))
                         .Where(x => x != null && x.Agency == agency && x.Accepted).ToList();
                     if (acknowledgements.Count == 0)
                         throw new InvalidOperationException($"Payment evidence can only be recorded after an accepted {agency} acknowledgement.");
-                    var snapshot = JsonSerializer.Deserialize<PayrollStatutoryReturnSnapshot>(prepared.AfterValueJson ?? string.Empty);
-                    if (snapshot == null) throw new InvalidOperationException("The immutable statutory-return snapshot is unreadable.");
-                    var previousPayments = prior.Where(x => x.Action == "PayrollStatutoryReturn.PaymentConfirmed")
+                    var acknowledgedAt = acknowledgements.Max(x => x!.AcknowledgedAt);
+                    if (request.PaidAt < acknowledgedAt)
+                        throw new InvalidOperationException("The statutory payment date cannot precede the accepted agency acknowledgement.");
+                    var priorPayments = prior.Where(x => x.Action == "PayrollStatutoryReturn.PaymentConfirmed")
                         .Select(x => JsonSerializer.Deserialize<PayrollStatutoryPaymentEvidence>(x.AfterValueJson ?? string.Empty))
-                        .Where(x => x != null && x.Agency == agency).Sum(x => x!.Amount);
+                        .Where(x => x != null && x.Agency == agency).ToList();
+                    if (priorPayments.Any(x => x!.BankTransactionId == Guid.Empty ||
+                        x.JournalEntryId == Guid.Empty || x.StatementLineId == Guid.Empty))
+                        throw new InvalidOperationException("A previous statutory payment event lacks bank-statement and posted-journal linkage; resolve that evidence before recording another payment.");
+                    var paymentReferences = priorPayments.Select(x => x!.PaymentReference).ToHashSet(StringComparer.Ordinal);
+                    if (!paymentReferences.Add(request.PaymentReference.Trim()))
+                        throw new InvalidOperationException("This statutory payment reference has already been recorded for the agency.");
+                    foreach (var previous in priorPayments)
+                    {
+                        var previousValidation = await PayrollStatutoryPaymentEvidenceValidator.ValidateAsync(
+                            _db, CompanyId, id, snapshot.PayrollRunIds, snapshot.Currency, agency,
+                            previous!.Amount, previous.PaidAt, previous.PaymentReference,
+                            previous.BankTransactionId, token);
+                        if (!previousValidation.IsValid ||
+                            previousValidation.JournalEntryId != previous.JournalEntryId ||
+                            previousValidation.StatementLineId != previous.StatementLineId)
+                            throw new InvalidOperationException("A previous statutory payment no longer has exact bank, statement and GL evidence.");
+                    }
+                    var companyPaymentEvents = await _db.AuditLogs.Where(x =>
+                        x.CompanyId == CompanyId && x.EntityType == "PayrollStatutoryReturn" &&
+                        x.Action == "PayrollStatutoryReturn.PaymentConfirmed")
+                        .Select(x => x.AfterValueJson).ToListAsync(token);
+                    if (companyPaymentEvents.Any(json =>
+                    {
+                        try
+                        {
+                            var evidence = JsonSerializer.Deserialize<PayrollStatutoryPaymentEvidence>(json ?? string.Empty);
+                            return evidence?.BankTransactionId == request.BankTransactionId;
+                        }
+                        catch (JsonException) { return false; }
+                    }))
+                        throw new InvalidOperationException("This reconciled bank transaction has already been allocated to another statutory payment.");
+                    var validation = await PayrollStatutoryPaymentEvidenceValidator.ValidateAsync(
+                        _db, CompanyId, id, snapshot.PayrollRunIds, snapshot.Currency, agency,
+                        request.Amount, request.PaidAt, request.PaymentReference.Trim(),
+                        request.BankTransactionId, token);
+                    if (!validation.IsValid || !validation.JournalEntryId.HasValue || !validation.StatementLineId.HasValue)
+                        throw new InvalidOperationException(validation.Error ?? "The statutory payment bank/GL evidence is invalid.");
+                    var previousPayments = priorPayments.Sum(x => x!.Amount);
                     var agencyLiability = agency == "ZIMRA" ? snapshot.Paye + snapshot.AidsLevy : snapshot.NssaEmployee + snapshot.NssaEmployer;
                     if (previousPayments + request.Amount > agencyLiability)
                         throw new InvalidOperationException($"Recorded {agency} payments would exceed the agency liability in the prepared snapshot.");
                     var payment = new PayrollStatutoryPaymentEvidence(request.PaidAt, request.Amount,
-                        request.PaymentReference.Trim(), request.EvidenceReference.Trim(), agency);
+                        request.PaymentReference.Trim(), request.EvidenceReference.Trim(), agency,
+                        request.BankTransactionId, validation.JournalEntryId.Value, validation.StatementLineId.Value);
                     _audit.Record(CompanyId, UserId, "PayrollStatutoryReturn.PaymentConfirmed", "Payroll",
-                        "PayrollStatutoryReturn", id, new { Agency = agency, Outstanding = agencyLiability - previousPayments }, payment);
+                        "PayrollStatutoryReturn", id,
+                        new { Agency = agency, Outstanding = agencyLiability - previousPayments,
+                            request.BankTransactionId, JournalEntryId = validation.JournalEntryId,
+                            StatementLineId = validation.StatementLineId }, payment);
                     await _db.SaveChangesAsync(token);
-                    return new { filingId = id, agency, recordedPayments = previousPayments + request.Amount,
+                    return new { filingId = id, agency, bankTransactionId = request.BankTransactionId,
+                        journalEntryId = validation.JournalEntryId, statementLineId = validation.StatementLineId,
+                        recordedPayments = previousPayments + request.Amount,
                         outstanding = agencyLiability - previousPayments - request.Amount };
                 }, ct);
                 return Ok(result);
