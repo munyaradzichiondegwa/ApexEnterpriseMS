@@ -218,7 +218,8 @@ public sealed class FxSettlementPostingIntegrationTests
         ctx.ExchangeRates.Add(new ExchangeRate { CompanyId = company, FromCurrency = "EUR",
             ToCurrency = "USD", RateDate = revaluationDate.AddDays(4), Rate = 1.3m, RateSource = "second-period test rate" });
         await ctx.SaveChangesAsync();
-        journal = await service.PostAsync(company, revaluationDate.AddDays(4), gain, loss, Guid.NewGuid());
+        var secondRevaluationJournal = await service.PostAsync(company, revaluationDate.AddDays(4), gain, loss, Guid.NewGuid());
+        Assert.NotEqual(journal.Id, secondRevaluationJournal.Id);
         var arAfterSecondRevaluation = await FxSettlementPosting.RevaluedCarryingAsync(ctx,
             company, ar, firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(5), 50m, 50m, default);
         var apAfterSecondRevaluation = await FxSettlementPosting.RevaluedCarryingAsync(ctx,
