@@ -85,9 +85,13 @@ public static class FrameworkCreditLossModel
         IReadOnlyList<EclReceivable> posted)
     {
         if (assessed == null || posted == null || assessed.Count != posted.Count ||
-            assessed.Select(x => x.SourceId).Distinct(StringComparer.Ordinal).Count() != assessed.Count ||
-            posted.Select(x => x.SourceId).Distinct(StringComparer.Ordinal).Count() != posted.Count)
-            throw new InvalidOperationException("Credit-loss assessment must cover the complete posted AR population.");
+            assessed.Any(x => x == null || string.IsNullOrWhiteSpace(x.SourceId) ||
+                string.IsNullOrWhiteSpace(x.Currency) || x.GrossCarryingAmount < 0m) ||
+            posted.Any(x => x == null || string.IsNullOrWhiteSpace(x.SourceId) ||
+                string.IsNullOrWhiteSpace(x.CustomerReference) || x.Exposure < 0m) ||
+            assessed.Select(x => x.SourceId.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != assessed.Count ||
+            posted.Select(x => x.SourceId.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != posted.Count)
+            throw new InvalidOperationException("Credit-loss assessment must contain valid unique source rows and cover the complete posted AR population.");
         var byId = posted.ToDictionary(x => x.SourceId, StringComparer.Ordinal);
         foreach (var line in assessed)
             if (!byId.TryGetValue(line.SourceId, out var source) || line.GrossCarryingAmount != source.Exposure)
@@ -114,6 +118,8 @@ public static class FrameworkCreditLossModel
         if (!supported) throw new InvalidOperationException("Unsupported framework credit-loss method.");
         if (exposures.Any(x => x == null || string.IsNullOrWhiteSpace(x.SourceId) ||
             string.IsNullOrWhiteSpace(x.MeasurementEvidence) || string.IsNullOrWhiteSpace(x.Currency) ||
+            x.Currency.Trim().Length != 3 || x.Currency.Trim().Any(c =>
+                !(c is >= 'A' and <= 'Z' or >= 'a' and <= 'z')) ||
             x.GrossCarryingAmount < 0 || x.TwelveMonthLoss < 0 || x.LifetimeLoss < 0 || x.IncurredLoss < 0 ||
             x.TwelveMonthLoss > x.GrossCarryingAmount || x.LifetimeLoss > x.GrossCarryingAmount ||
             x.IncurredLoss > x.GrossCarryingAmount) ||
