@@ -30,6 +30,18 @@ public sealed class Ifrs18CashFlowStartingPointTests
     }
 
     [Fact]
+    public void Approved_early_adoption_uses_ifrs18_starting_point_before_2027()
+    {
+        var result = CashFlowStatementService.ResolveIfrs18CashFlowStartingPoint(
+            80m, true, true, 60m, 100m, 80m, 0m, 80m);
+
+        Assert.True(result.IsApplicable);
+        Assert.True(result.IsComplete);
+        Assert.Equal(80m, result.Amount);
+        Assert.Equal(20m, result.TaxExpenseAddBack);
+    }
+
+    [Fact]
     public void Incomplete_ifrs18_mapping_fails_closed_in_2027()
     {
         var result = CashFlowStatementService.ResolveIfrs18CashFlowStartingPoint(
