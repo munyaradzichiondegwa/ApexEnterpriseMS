@@ -833,45 +833,76 @@ public sealed class OrganisationManagementController : ApiControllerBase
             request.FiscalYearStartMonth is < 1 or > 12 ||
             (!string.IsNullOrEmpty(timezone) && !IsValidTimeZoneId(timezone)))
             return BadRequest(new { error = "Country code, three-letter currency codes, reporting framework, timezone or fiscal year are invalid." });
-        using var scope = _db.SystemAccessScope("tenant configuration: set jurisdiction");
-        var profile = await _db.JurisdictionProfiles.SingleOrDefaultAsync(x => x.CountryCode == countryCode && x.IsActive, ct);
-        if (profile is null) return BadRequest(new { error = "The jurisdiction is not in the configured country catalogue." });
+
         var targetCompanyId = request.CompanyId ?? CompanyId;
-        var targetCompany = await _db.Companies.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == targetCompanyId && x.TenantId == TenantId && x.IsActive, ct);
-        if (targetCompany is null) return BadRequest(new { error = "The jurisdiction must be assigned to an active company in this tenant." });
-        var effectiveBaseCurrency = baseCurrency ?? profile.DefaultCurrency.Trim().ToUpperInvariant();
-        var currencyChanged =
-            !string.Equals(targetCompany.FunctionalCurrency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(targetCompany.BaseCurrency, effectiveBaseCurrency, StringComparison.OrdinalIgnoreCase);
-        var fiscalYearChanged = targetCompany.FiscalYearStartMonth != request.FiscalYearStartMonth;
-        if (currencyChanged || fiscalYearChanged)
+        using var scope = _db.SystemAccessScope("tenant configuration: set jurisdiction");
+        return await _db.InTransactionAsync<IActionResult>(async token =>
         {
-            var hasJournalEntries = await _db.JournalEntries.AnyAsync(j => j.CompanyId == targetCompanyId, ct);
-            if (currencyChanged && hasJournalEntries)
-                return BadRequest(new { error = "The company's base and functional currencies cannot be changed once journal entries exist." });
-            if (fiscalYearChanged && (hasJournalEntries ||
-                await _db.AccountingPeriods.AnyAsync(p => p.CompanyId == targetCompanyId, ct)))
-                return BadRequest(new { error = "The fiscal-year start month cannot be changed once accounting periods or journal entries exist." });
-        }
-        var row = await _db.TenantJurisdictions.SingleOrDefaultAsync(x => x.TenantId == TenantId && x.CompanyId == targetCompanyId && x.CountryCode == profile.CountryCode, ct);
-        if (row is null) { row = new TenantJurisdiction { TenantId = TenantId, CompanyId = targetCompanyId, CountryCode = profile.CountryCode }; _db.TenantJurisdictions.Add(row); }
-        row.FunctionalCurrency = functionalCurrency!;
-        row.FiscalYearStartMonth = request.FiscalYearStartMonth;
-        row.ReportingFramework = reportingFramework!;
-        row.TaxConfigurationJson = "{}"; // Tax packs require verified, effective-dated legal configuration.
-        row.IsPrimary = request.IsPrimary;
-        row.ConfigurationStatus = "PendingStatutoryReview";
-        targetCompany.FunctionalCurrency = row.FunctionalCurrency;
-        targetCompany.BaseCurrency = effectiveBaseCurrency;
-        targetCompany.FiscalYearStartMonth = row.FiscalYearStartMonth;
-        if (!string.IsNullOrEmpty(timezone)) targetCompany.Timezone = timezone;
-        if (request.IsPrimary)
-        {
-            var others = await _db.TenantJurisdictions.Where(x => x.TenantId == TenantId && x.CompanyId == targetCompanyId && x.Id != row.Id).ToListAsync(ct);
-            foreach (var other in others) other.IsPrimary = false;
-        }
-        await _db.SaveChangesAsync(ct);
-        return Ok(row);
+            // The same transaction lock is acquired by GL posting and fiscal-year setup before
+            // those workflows read the company's currency or fiscal-year configuration.
+            await _db.AcquireCompanyAccountingConfigurationLockAsync(targetCompanyId, token);
+            var profile = await _db.JurisdictionProfiles.SingleOrDefaultAsync(
+                x => x.CountryCode == countryCode && x.IsActive, token);
+            if (profile is null) return BadRequest(new { error = "The jurisdiction is not in the configured country catalogue." });
+
+            var targetCompany = await _db.Companies.IgnoreQueryFilters().SingleOrDefaultAsync(
+                x => x.Id == targetCompanyId && x.TenantId == TenantId && x.IsActive, token);
+            if (targetCompany is null) return BadRequest(new { error = "The jurisdiction must be assigned to an active company in this tenant." });
+
+            var effectiveBaseCurrency = baseCurrency ?? profile.DefaultCurrency.Trim().ToUpperInvariant();
+            if (!IsThreeLetterCurrencyCode(effectiveBaseCurrency))
+                return BadRequest(new { error = "The jurisdiction's default base currency is invalid; configure a valid three-letter currency code." });
+            var oldFunctionalCurrency = targetCompany.FunctionalCurrency;
+            var oldBaseCurrency = targetCompany.BaseCurrency;
+            var oldFiscalYearStartMonth = targetCompany.FiscalYearStartMonth;
+            var currencyChanged =
+                !string.Equals(oldFunctionalCurrency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(oldBaseCurrency, effectiveBaseCurrency, StringComparison.OrdinalIgnoreCase);
+            var fiscalYearChanged = oldFiscalYearStartMonth != request.FiscalYearStartMonth;
+            if (currencyChanged || fiscalYearChanged)
+            {
+                var hasJournalEntries = await _db.JournalEntries.AnyAsync(j => j.CompanyId == targetCompanyId, token);
+                if (currencyChanged && hasJournalEntries)
+                    return BadRequest(new { error = "The company's base and functional currencies cannot be changed once journal entries exist." });
+                if (fiscalYearChanged && (hasJournalEntries ||
+                    await _db.AccountingPeriods.AnyAsync(p => p.CompanyId == targetCompanyId, token)))
+                    return BadRequest(new { error = "The fiscal-year start month cannot be changed once accounting periods or journal entries exist." });
+            }
+
+            var row = await _db.TenantJurisdictions.SingleOrDefaultAsync(
+                x => x.TenantId == TenantId && x.CompanyId == targetCompanyId && x.CountryCode == profile.CountryCode, token);
+            if (row is null)
+            {
+                row = new TenantJurisdiction { TenantId = TenantId, CompanyId = targetCompanyId, CountryCode = profile.CountryCode };
+                _db.TenantJurisdictions.Add(row);
+            }
+            row.FunctionalCurrency = functionalCurrency!;
+            row.FiscalYearStartMonth = request.FiscalYearStartMonth;
+            row.ReportingFramework = reportingFramework!;
+            row.TaxConfigurationJson = "{}"; // Tax packs require verified, effective-dated legal configuration.
+            row.IsPrimary = request.IsPrimary;
+            row.ConfigurationStatus = "PendingStatutoryReview";
+            targetCompany.FunctionalCurrency = row.FunctionalCurrency;
+            targetCompany.BaseCurrency = effectiveBaseCurrency;
+            targetCompany.FiscalYearStartMonth = row.FiscalYearStartMonth;
+            if (!string.IsNullOrEmpty(timezone)) targetCompany.Timezone = timezone;
+            if (request.IsPrimary)
+            {
+                var others = await _db.TenantJurisdictions.Where(
+                    x => x.TenantId == TenantId && x.CompanyId == targetCompanyId && x.Id != row.Id).ToListAsync(token);
+                foreach (var other in others) other.IsPrimary = false;
+            }
+
+            _audit.Record(targetCompanyId, UserId, "Company.JurisdictionConfigured", "Organisation",
+                nameof(TenantJurisdiction), row.Id,
+                new { countryCode = row.CountryCode, functionalCurrency = oldFunctionalCurrency,
+                    baseCurrency = oldBaseCurrency, fiscalYearStartMonth = oldFiscalYearStartMonth },
+                new { countryCode = row.CountryCode, functionalCurrency = row.FunctionalCurrency,
+                    baseCurrency = targetCompany.BaseCurrency, fiscalYearStartMonth = row.FiscalYearStartMonth,
+                    row.ReportingFramework, row.ConfigurationStatus, row.IsPrimary });
+            await _db.SaveChangesAsync(token);
+            return Ok(row);
+        }, ct);
     }
 
     [HttpGet("deployment-profiles")]
