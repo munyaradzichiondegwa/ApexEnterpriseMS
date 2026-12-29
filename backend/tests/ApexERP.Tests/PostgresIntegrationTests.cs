@@ -2763,6 +2763,33 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             Assert.Equal(12, tasks.Count);
             Assert.All(tasks.GroupBy(t => t.Code), group => Assert.Single(group));
         }
+
+        [PostgresFact]
+        public async Task Manager_cannot_certify_using_stale_automatic_task_status()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var company = Guid.NewGuid();
+            var user = Guid.NewGuid();
+            var periodId = Guid.NewGuid();
+            await using var context = db.NewContext(company, user);
+            context.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = company, Year = 2026, PeriodNo = 10,
+                StartDate = new DateTime(2026, 10, 1), EndDate = new DateTime(2026, 10, 31),
+                Status = PeriodStatus.Open
+            });
+            var automatic = new PeriodCloseTask { CompanyId = company, PeriodId = periodId,
+                Code = "UNKNOWN_AUTOMATIC", IsAutomatic = true, Status = "Done" };
+            var certification = new PeriodCloseTask { CompanyId = company, PeriodId = periodId,
+                Code = "MANAGER_CERTIFICATION", IsAutomatic = false, Status = "Open" };
+            context.PeriodCloseTasks.AddRange(automatic, certification);
+            await context.SaveChangesAsync();
+            var close = new PeriodCloseService(context, new SettingsService(context), new AuditService(context));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                close.CompleteManualAsync(company, certification.Id, user, "Review complete", true));
+            Assert.Equal("Blocked", automatic.Status);
+            Assert.Equal("Open", certification.Status);
+        }
     }
 }
 
