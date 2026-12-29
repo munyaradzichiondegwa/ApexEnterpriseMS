@@ -338,7 +338,7 @@ namespace ApexERP.Application.Services
                 // GL journal and payroll state commit together. Nested PostAsync joins this transaction.
                 var je = await _gl.PostAsync(companyId, entryDate, JournalSource.Payroll,
                     $"Payroll {run.PeriodMonth}/{run.PeriodYear} {run.Currency}",
-                    $"PAYROLL-{run.PeriodYear}{run.PeriodMonth:D2}-{run.Currency}", glLines, token);
+                    $"PAYROLL-{run.PeriodYear}{run.PeriodMonth:D2}-{run.Currency}", glLines, token, approvedByUserId);
                 run.JournalEntryId = je.Id;
                 run.Status = PayrollRunStatus.Posted;
                 run.ApprovedBy = approvedByUserId;
