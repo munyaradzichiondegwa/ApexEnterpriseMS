@@ -90,12 +90,12 @@ public sealed class FxSettlementPostingIntegrationTests
                     EntryNo = "AP-FX-1", Reference = "AP-FX-1", EntryDate = invoiceDate,
                     Source = JournalSource.AP, Status = JournalStatus.Posted, Lines = new List<JournalLine> {
                         new() { GlAccountId = expense, Debit = 100m, BaseDebit = 100m, Currency = "EUR", ExchangeRate = 1m },
-                        new() { GlAccountId = ap, Credit = 100m, BaseCredit = 100m, Currency = "EUR", ExchangeRate = 1m } } },
+                        new() { GlAccountId = ap, Credit = 100m, BaseCredit = 100m, Currency = "EUR", ExchangeRate = 1m, Narrative = "AP: AP-FX-1" } } },
                 new JournalEntry { Id = secondApJournal, CompanyId = company, PeriodId = period,
                     EntryNo = "AP-FX-2", Reference = "AP-FX-2", EntryDate = invoiceDate,
                     Source = JournalSource.AP, Status = JournalStatus.Posted, Lines = new List<JournalLine> {
                         new() { GlAccountId = expense, Debit = 100m, BaseDebit = 100m, Currency = "EUR", ExchangeRate = 1m },
-                        new() { GlAccountId = ap, Credit = 100m, BaseCredit = 100m, Currency = "EUR", ExchangeRate = 1m } } });
+                        new() { GlAccountId = ap, Credit = 100m, BaseCredit = 100m, Currency = "EUR", ExchangeRate = 1m, Narrative = "AP: AP-FX-2" } } });
             seed.ArInvoices.AddRange(
                 new ArInvoice { Id = firstInvoice, CompanyId = company, CustomerId = customer,
                     InvoiceNo = "AR-FX-1", InvoiceDate = invoiceDate, DueDate = invoiceDate.AddDays(30),
@@ -113,11 +113,15 @@ public sealed class FxSettlementPostingIntegrationTests
                 new ApInvoice { Id = firstApInvoice, CompanyId = company, SupplierId = supplier,
                     InvoiceNo = "AP-FX-1", InvoiceDate = invoiceDate, DueDate = invoiceDate.AddDays(30),
                     Currency = "EUR", ExchangeRate = 1m, Subtotal = 100m, Total = 100m,
-                    Outstanding = 100m, Status = InvoiceStatus.Posted, JournalEntryId = firstApJournal, MatchStatus = "NotRequired" },
+                    Outstanding = 100m, Status = InvoiceStatus.Posted, JournalEntryId = firstApJournal, MatchStatus = "NotRequired",
+                    Lines = new List<ApInvoiceLine> { new() { Description = "first purchase", Quantity = 1m,
+                        UnitCost = 100m, LineSubtotal = 100m, LineTotal = 100m, GlAccountId = expense } } },
                 new ApInvoice { Id = secondApInvoice, CompanyId = company, SupplierId = supplier,
                     InvoiceNo = "AP-FX-2", InvoiceDate = invoiceDate, DueDate = invoiceDate.AddDays(30),
                     Currency = "EUR", ExchangeRate = 1m, Subtotal = 100m, Total = 100m,
-                    Outstanding = 100m, Status = InvoiceStatus.Posted, JournalEntryId = secondApJournal, MatchStatus = "NotRequired" });
+                    Outstanding = 100m, Status = InvoiceStatus.Posted, JournalEntryId = secondApJournal, MatchStatus = "NotRequired",
+                    Lines = new List<ApInvoiceLine> { new() { Description = "second purchase", Quantity = 1m,
+                        UnitCost = 100m, LineSubtotal = 100m, LineTotal = 100m, GlAccountId = expense } } });
             await seed.SaveChangesAsync();
         }
 
@@ -158,6 +162,17 @@ public sealed class FxSettlementPostingIntegrationTests
         Assert.NotNull(receipt.JournalEntryId);
         Assert.Equal(50m, (await ctx.ArInvoices.SingleAsync(x => x.Id == firstInvoice)).Outstanding);
         Assert.Equal(50m, (await ctx.ArInvoices.SingleAsync(x => x.Id == secondInvoice)).Outstanding);
+
+        var apService = new ApService(ctx, gl);
+        var payment = await apService.PayAndAllocateAsync(company, supplier, revaluationDate.AddDays(1),
+            "EUR", 100m, PaymentMethod.BankTransfer, bank, ap,
+            new Dictionary<Guid, decimal> { [firstApInvoice] = 50m, [secondApInvoice] = 50m });
+        Assert.NotNull(payment.JournalEntryId);
+        Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x => x.Id == firstApInvoice)).Outstanding);
+        Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x => x.Id == secondApInvoice)).Outstanding);
+        var apResidualRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ap,
+            firstApInvoice, false, "EUR", "USD", revaluationDate.AddDays(2), 50m, 50m, default);
+        Assert.Equal(60m, apResidualRelease);
 
         // A later partial settlement consumes only the proportional remainder of the
         // first invoice's allocated revaluation, not the original full adjustment.
