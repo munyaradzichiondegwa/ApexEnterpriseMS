@@ -65,7 +65,7 @@ namespace ApexERP.Application.Services
                 ?? throw new InvalidOperationException("Company not found.");
 
             var policies = BuildAccountingPoliciesNote(company);
-            var ppe = await BuildPpeMovementAsync(companyId, periodStart, periodEnd, ct);
+            var ppe = await BuildPpeMovementAsync(companyId, periodStartInclusive, periodEnd.Date, ct);
             var inventoryItems = await _db.InventoryItems.IgnoreQueryFilters()
                 .Where(i => i.CompanyId == companyId)
                 .ToListAsync(ct);
@@ -136,9 +136,9 @@ namespace ApexERP.Application.Services
             var arAgeing = await _ar.GetAgeingAsync(companyId, periodEnd, ct);
             var apAgeing = await _ap.GetAgeingAsync(companyId, periodEnd, ct);
 
-            var shareCapital = await BuildShareCapitalNoteAsync(companyId, periodStart, periodEnd, ct);
-            var relatedParty = await BuildRelatedPartyNoteAsync(companyId, periodStart, periodEnd, ct);
-            var segments = await BuildSegmentNoteAsync(companyId, periodStart, periodEnd, ct);
+            var shareCapital = await BuildShareCapitalNoteAsync(companyId, periodStartInclusive, periodEnd.Date, ct);
+            var relatedParty = await BuildRelatedPartyNoteAsync(companyId, periodStartInclusive, periodEnd.Date, ct);
+            var segments = await BuildSegmentNoteAsync(companyId, periodStartInclusive, periodEnd.Date, ct);
 
             var otherDisclosures = await _db.FinancialStatementNotes
                 .Where(n => n.CompanyId == companyId && n.FinancialYear == periodEnd.Year)
