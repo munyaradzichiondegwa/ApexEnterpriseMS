@@ -5,9 +5,11 @@ import AppShell from "@/components/AppShell";
 import { CashBankReconciliationWorkspace } from "@/components/CashBankReconciliationWorkspace";
 import { BankStatementImportWorkspace } from "@/components/BankStatementImportWorkspace";
 import { api, extractErrorMessage } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 
 export default function CashBankPage() {
-  const [tab, setTab] = useState<"accounts" | "reconciliation" | "statements">("accounts");
+  const { can } = useAuth();
+  const [tab, setTab = useState<"accounts" | "reconciliation" | "statements">("accounts");
   const [accounts, setAccounts] = useState<any[]>([]);
   const [glAccounts, setGlAccounts] = useState<any[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -17,9 +19,11 @@ export default function CashBankPage() {
 
   function load() {
     api.get("/cashbank/accounts").then((r) => setAccounts(r.data)).catch((e) => setError(extractErrorMessage(e)));
-    api.get("/cashbank/eligible-gl-accounts").then((r) => setGlAccounts(r.data || [])).catch((e) => setError(extractErrorMessage(e)));
+    if (can("cashbank.write")) {
+      api.get("/cashbank/eligible-gl-accounts").then((r) => setGlAccounts(r.data || [])).catch((e) => setError(extractErrorMessage(e)));
+    }
   }
-  useEffect(load, []);
+  useEffect(() => { load(); }, [can]);
 
   useEffect(() => {
     if (selected) api.get(`/cashbank/accounts/${selected}/transactions`).then((r) => setTransactions(r.data)).catch(() => {});
@@ -82,14 +86,14 @@ export default function CashBankPage() {
             </div>
           )}
         </div>
-        <form onSubmit={createAccount} className="card space-y-3 h-fit">
+        {can("cashbank.write") && <form onSubmit={createAccount} className="card space-y-3 h-fit">
           <h2 className="font-semibold">New Bank Account</h2>
           <div><label className="label">Name</label><input className="input" required value={newAccount.name} onChange={(e) => setNewAccount({ ...newAccount, name: e.target.value })} /></div>
           <div><label className="label">Bank Name</label><input className="input" required value={newAccount.bankName} onChange={(e) => setNewAccount({ ...newAccount, bankName: e.target.value })} /></div>
           <div><label className="label">Account No</label><input className="input" required value={newAccount.accountNo} onChange={(e) => setNewAccount({ ...newAccount, accountNo: e.target.value })} /></div>
           <div><label className="label">Linked bank GL account</label><select className="input" required value={newAccount.glAccountId} onChange={(e) => { const account = glAccounts.find((a) => a.id === e.target.value); setNewAccount({ ...newAccount, glAccountId: e.target.value, currency: account?.currency || "USD" }); }}><option value="">Select bank-designated asset account</option>{glAccounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name} ({a.currency})</option>)}</select><p className="text-xs text-slate-500 mt-1">The linked GL account must be an active Asset marked as a bank account. Currency is inherited from that account.</p></div>
           <button className="btn-primary w-full">Add Bank Account</button>
-        </form>
+        </form>}
       </div>
       </>
       )}
