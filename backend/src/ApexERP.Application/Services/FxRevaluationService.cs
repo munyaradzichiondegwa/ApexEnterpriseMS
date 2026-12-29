@@ -190,7 +190,7 @@ public sealed class FxRevaluationService
                 {
                     var amount = Math.Abs(allocation.Amount);
                     var narrative = allocation.InvoiceId.HasValue
-                        ? $"{BuildRateEvidenceNarrative(line)}; ApexERP-FX-INV:{allocation.InvoiceId.Value:N}"
+                        ? $"{BuildRateEvidenceNarrative(line)}; ApexERP-FX-INV:{allocation.InvoiceId.Value:N}; ApexERP-FX-FOREIGN:{allocation.ForeignAmount.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
                         : BuildRateEvidenceNarrative(line);
                     if (allocation.Amount > 0m)
                     {
@@ -219,7 +219,7 @@ public sealed class FxRevaluationService
         }, ct);
     }
 
-    private sealed record InvoiceRevaluationAllocation(Guid? InvoiceId, decimal Amount);
+    private sealed record InvoiceRevaluationAllocation(Guid? InvoiceId, decimal Amount, decimal ForeignAmount);
 
     // Persist the allocation in the posted journal-line narrative itself. This keeps
     // the allocation immutable, auditable and available to settlement without a
@@ -248,7 +248,7 @@ public sealed class FxRevaluationService
             throw new InvalidOperationException($"FX revaluation account {line.AccountCode} contains both AR and AP invoice sources; subledger allocation is ambiguous.");
         var invoices = ar.Count > 0 ? ar : ap;
         if (invoices.Count == 0)
-            return new[] { new InvoiceRevaluationAllocation(null, line.Adjustment) };
+            return new[] { new InvoiceRevaluationAllocation(null, line.Adjustment, line.ForeignCurrencyBalance) };
 
         var totalOpen = invoices.Sum(x => x.Outstanding);
         if (totalOpen <= 0m)
@@ -263,7 +263,7 @@ public sealed class FxRevaluationService
                 : decimal.Round(line.Adjustment * invoice.Outstanding / totalOpen, 2, MidpointRounding.AwayFromZero);
             allocated += amount;
             if (amount != 0m)
-                result.Add(new InvoiceRevaluationAllocation(invoice.Id, amount));
+                result.Add(new InvoiceRevaluationAllocation(invoice.Id, amount, invoice.Outstanding));
         }
         if (result.Sum(x => x.Amount) != line.Adjustment)
             throw new InvalidOperationException("Invoice-level FX revaluation allocations do not reconcile to the control-account adjustment.");
