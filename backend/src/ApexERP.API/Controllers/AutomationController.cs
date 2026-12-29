@@ -44,7 +44,7 @@ namespace ApexERP.API.Controllers
         public Task<IActionResult> ApproveAccrual(Guid id) => Run(async () => Ok(await _accruals.ApproveAsync(CompanyId, id, UserId)));
         [HasPermission(Permissions.GlWrite)]
         [HttpPost("accruals/{id:guid}/post")] public Task<IActionResult> PostAccrual(Guid id) => Run(async () => Ok(await _accruals.PostAsync(CompanyId, id, UserId)));
-        [HasPermission(Permissions.GlWrite)]
+        [HasPermission(Permissions.GlJournalsReverse)]
         [HttpPost("accruals/reverse-due")] public Task<IActionResult> ReverseDue([FromQuery] DateTime? asOf) => Run(async () => Ok(await _accruals.ReverseDueAsync(CompanyId, DateOrToday(asOf), UserId)));
         [HasPermission(Permissions.GlWrite)]
         [HttpPost("accruals/{id:guid}/match/{invoiceId:guid}")] public Task<IActionResult> MatchAccrual(Guid id, Guid invoiceId) => Run(async () => Ok(await _accruals.MatchToInvoiceAsync(CompanyId, id, invoiceId, UserId)));
