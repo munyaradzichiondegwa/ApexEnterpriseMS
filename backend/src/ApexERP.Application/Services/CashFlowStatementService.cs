@@ -98,7 +98,7 @@ namespace ApexERP.Application.Services
                 return new Ifrs18CashFlowStartingPoint(netProfit, true, false,
                     "Discontinued-operation cash-flow allocation is not yet supported by the IFRS 18 indirect-method bridge.");
             if (Math.Abs(presentedProfitOrLoss - netProfit) > 0.01m)
-                return new Ifrs18CashFlowStartingPoint(netProfit, 0m, true, false,
+                return new Ifrs18CashFlowStartingPoint(netProfit, true, false,
                     "The IFRS 18 profit-or-loss presentation does not reconcile to the ledger-derived income statement.");
             var expectedTaxExpense = profitOrLossBeforeIncomeTaxes - profitOrLossFromContinuingOperations;
             if (Math.Abs(expectedTaxExpense + totalTaxAccountEffect) > 0.01m)
