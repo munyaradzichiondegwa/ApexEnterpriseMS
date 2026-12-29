@@ -625,44 +625,46 @@ public sealed class BankStatementImportController : ApiControllerBase
                 // this statement, not every cashbook movement in the statement period.
                 var bankAccount = await _db.BankAccounts.SingleAsync(x =>
                     x.CompanyId == CompanyId && x.Id == item.BankAccountId, token);
-                var matchedJournalIds = lines.Select(line =>
-                    bankTransactionsById[line.MatchedBankTransactionId!.Value].JournalEntryId)
-                    .Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToArray();
-                var matchedJournals = matchedJournalIds.Length == 0
-                    ? new List<JournalEntry>()
-                    : await _db.JournalEntries.Include(x => x.Lines).Where(x =>
-                        x.CompanyId == CompanyId && matchedJournalIds.Contains(x.Id)).ToListAsync(token);
-                var matchedJournalsById = matchedJournals.ToDictionary(x => x.Id);
-                var matchedApPayments = await _db.ApPayments.Where(x =>
+                if (bankTransactions.Any(x => !x.JournalEntryId.HasValue))
+                    throw new InvalidOperationException("Every cashbook movement in the statement period must retain its posted source journal; unjournaled legacy or external rows cannot be certified as outstanding reconciling items.");
+                var sourceJournalIds = bankTransactions.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+                var sourceJournals = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                    x.CompanyId == CompanyId && sourceJournalIds.Contains(x.Id)).ToListAsync(token);
+                var sourceJournalsById = sourceJournals.ToDictionary(x => x.Id);
+                var sourceApPayments = await _db.ApPayments.Where(x =>
                     x.CompanyId == CompanyId && x.JournalEntryId.HasValue &&
-                    matchedJournalIds.Contains(x.JournalEntryId.Value))
+                    sourceJournalIds.Contains(x.JournalEntryId.Value))
                     .Select(x => new { x.JournalEntryId, x.PaymentNo, x.PaymentDate, x.Currency,
                         x.Amount, x.BankAccountId, x.BankReference }).ToListAsync(token);
-                var matchedApPaymentsByJournal = matchedApPayments.ToDictionary(x => x.JournalEntryId!.Value);
-                var matchedArReceipts = await _db.ArReceipts.Where(x =>
+                var sourceApPaymentsByJournal = sourceApPayments.ToDictionary(x => x.JournalEntryId!.Value);
+                var sourceArReceipts = await _db.ArReceipts.Where(x =>
                     x.CompanyId == CompanyId && x.JournalEntryId.HasValue &&
-                    matchedJournalIds.Contains(x.JournalEntryId.Value))
+                    sourceJournalIds.Contains(x.JournalEntryId.Value))
                     .Select(x => new { x.JournalEntryId, x.ReceiptNo, x.ReceiptDate, x.Currency,
                         x.Amount, x.BankAccountId, x.Reference }).ToListAsync(token);
-                var matchedArReceiptsByJournal = matchedArReceipts.ToDictionary(x => x.JournalEntryId!.Value);
-                var reversedJournalIds = matchedJournalIds.Length == 0
-                    ? new HashSet<Guid>()
-                    : (await _db.JournalEntries.Where(x => x.CompanyId == CompanyId &&
-                        x.Status == JournalStatus.Posted && x.ReversalOfId.HasValue &&
-                        matchedJournalIds.Contains(x.ReversalOfId.Value))
-                        .Select(x => x.ReversalOfId!.Value).Distinct().ToListAsync(token)).ToHashSet();
-                foreach (var line in lines)
+                var sourceArReceiptsByJournal = sourceArReceipts.ToDictionary(x => x.JournalEntryId!.Value);
+                var reversedJournalIds = await _db.JournalEntries.Where(x => x.CompanyId == CompanyId &&
+                    x.Status == JournalStatus.Posted && x.ReversalOfId.HasValue &&
+                    sourceJournalIds.Contains(x.ReversalOfId.Value))
+                    .Select(x => x.ReversalOfId!.Value).Distinct().ToListAsync(token);
+                var reversed = reversedJournalIds.ToHashSet();
+                var matchedLinesByBankTransaction = lines.ToDictionary(
+                    x => x.MatchedBankTransactionId!.Value);
+
+                // Validate the entire cashbook population, not only rows that cleared the
+                // bank. Unmatched movements are legitimate reconciling items only when their
+                // exact AP/AR source and active posted bank-control journal remain intact.
+                foreach (var bankTransaction in bankTransactions)
                 {
-                    var bankTransaction = bankTransactionsById[line.MatchedBankTransactionId!.Value];
-                    if (!bankTransaction.JournalEntryId.HasValue ||
-                        !matchedJournalsById.TryGetValue(bankTransaction.JournalEntryId.Value, out var journal) ||
-                        journal.Status != JournalStatus.Posted || journal.ReversalOfId.HasValue ||
-                        reversedJournalIds.Contains(journal.Id) ||
+                    if (!sourceJournalsById.TryGetValue(bankTransaction.JournalEntryId!.Value, out var journal) ||
+                        journal.Status != JournalStatus.Posted || journal.Source == JournalSource.YearEnd ||
+                        journal.ReversalOfId.HasValue || reversed.Contains(journal.Id) ||
                         journal.EntryDate.Date != bankTransaction.TransactionDate.Date)
-                        throw new InvalidOperationException("A matched cashbook transaction no longer has an active posted source journal.");
+                        throw new InvalidOperationException("A cashbook movement no longer has an active posted source journal on its transaction date.");
+
                     if (journal.Source == JournalSource.AP)
                     {
-                        if (!matchedApPaymentsByJournal.TryGetValue(journal.Id, out var payment) ||
+                        if (!sourceApPaymentsByJournal.TryGetValue(journal.Id, out var payment) ||
                             journal.Reference != payment.PaymentNo ||
                             payment.BankAccountId != bankAccount.Id ||
                             payment.PaymentDate.Date != bankTransaction.TransactionDate.Date ||
@@ -670,11 +672,11 @@ public sealed class BankStatementImportController : ApiControllerBase
                             !string.Equals(payment.Currency, bankAccount.Currency, StringComparison.OrdinalIgnoreCase) ||
                             !string.Equals(payment.BankReference ?? payment.PaymentNo,
                                 bankTransaction.Reference ?? string.Empty, StringComparison.Ordinal))
-                            throw new InvalidOperationException("A matched AP cashbook movement no longer agrees with its exact same-company payment source.");
+                            throw new InvalidOperationException("A cashbook AP movement no longer agrees with its exact same-company payment source.");
                     }
                     else if (journal.Source == JournalSource.AR)
                     {
-                        if (!matchedArReceiptsByJournal.TryGetValue(journal.Id, out var receipt) ||
+                        if (!sourceArReceiptsByJournal.TryGetValue(journal.Id, out var receipt) ||
                             journal.Reference != receipt.ReceiptNo ||
                             receipt.BankAccountId != bankAccount.Id ||
                             receipt.ReceiptDate.Date != bankTransaction.TransactionDate.Date ||
@@ -683,7 +685,7 @@ public sealed class BankStatementImportController : ApiControllerBase
                             !string.Equals(string.IsNullOrWhiteSpace(receipt.Reference)
                                     ? receipt.ReceiptNo : receipt.Reference.Trim(),
                                 bankTransaction.Reference ?? string.Empty, StringComparison.Ordinal))
-                            throw new InvalidOperationException("A matched AR cashbook movement no longer agrees with its exact same-company receipt source.");
+                            throw new InvalidOperationException("A cashbook AR movement no longer agrees with its exact same-company receipt source.");
                     }
 
                     var bankLines = journal.Lines.Where(x => x.GlAccountId == bankAccount.GlAccountId).ToList();
@@ -695,9 +697,12 @@ public sealed class BankStatementImportController : ApiControllerBase
                         Math.Abs(bankLines[0].BaseDebit -
                             bankLines[0].Debit * bankLines[0].ExchangeRate) > 0.005m ||
                         Math.Abs(bankLines[0].BaseCredit -
-                            bankLines[0].Credit * bankLines[0].ExchangeRate) > 0.005m ||
-                        !string.Equals(bankAccount.Currency, line.Currency, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("A matched statement transaction's bank-control journal movement is no longer exact.");
+                            bankLines[0].Credit * bankLines[0].ExchangeRate) > 0.005m)
+                        throw new InvalidOperationException("A cashbook movement's bank-control journal leg is no longer exact.");
+
+                    if (matchedLinesByBankTransaction.TryGetValue(bankTransaction.Id, out var statementLine) &&
+                        !string.Equals(bankAccount.Currency, statementLine.Currency, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("A matched statement row no longer agrees with the registered bank-account currency.");
                 }
 
                 item.Status = BankStatementImportStatus.Certified;
