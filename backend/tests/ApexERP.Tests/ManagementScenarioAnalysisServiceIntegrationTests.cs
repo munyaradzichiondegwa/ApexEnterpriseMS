@@ -287,6 +287,12 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.RunAsync(requestedCompanyId, request));
+        await using (var unscopedContext = db.NewContext(null, tenantId: tenantId))
+        {
+            var unscopedService = new ManagementScenarioAnalysisService(unscopedContext);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                unscopedService.RunAsync(authenticatedCompanyId, request));
+        }
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.RunAsync(authenticatedCompanyId, request with { GrantId = Guid.NewGuid() }));
         await Assert.ThrowsAsync<ArgumentException>(() =>
