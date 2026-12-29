@@ -91,9 +91,16 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
         var roleId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
         var journalId = Guid.NewGuid();
+        var planId = Guid.NewGuid();
         const string permissions = "[\"*\"]";
         await using (var seed = db.NewContext(null))
         {
+            seed.SubscriptionPlans.Add(new SubscriptionPlan
+            {
+                Id = planId, Code = "JURISDICTION-LOCK-TEST", Name = "Jurisdiction lock test",
+                MaxSeats = 10, MaxCompanies = 5, ModuleCodesJson = permissions,
+                Currency = "USD", IsActive = true
+            });
             seed.CustomerOrganisations.Add(new CustomerOrganisation
             {
                 Id = tenantId, Name = "Jurisdiction lock tenant", IsActive = true
@@ -119,6 +126,12 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
                 Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 1,
                 StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31),
                 Status = PeriodStatus.Open
+            });
+            await seed.SaveChangesAsync();
+            seed.TenantSubscriptions.Add(new TenantSubscription
+            {
+                TenantId = tenantId, PlanId = planId, Status = "Active",
+                StartsAt = DateTime.UtcNow.AddDays(-1), CurrentPeriodEndsAt = DateTime.UtcNow.AddDays(30)
             });
             await seed.SaveChangesAsync();
         }
