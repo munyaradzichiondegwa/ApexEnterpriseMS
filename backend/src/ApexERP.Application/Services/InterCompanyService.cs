@@ -262,6 +262,8 @@ namespace ApexERP.Application.Services
             var mirrorEvidence = await _db.ApInvoices.IgnoreQueryFilters().Where(x =>
                 mirrorInvoiceIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id,
                     x => new { x.CompanyId, x.JournalEntryId, x.Status }, ct);
+            if (sourceEvidence.Count != open.Count || mirrorEvidence.Count != open.Count)
+                throw new InvalidOperationException("An inter-company source or mirror invoice is missing from the matched population.");
             foreach (var transaction in open)
             {
                 var source = sourceEvidence[transaction.SourceArInvoiceId!.Value];
