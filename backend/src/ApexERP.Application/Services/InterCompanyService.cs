@@ -89,7 +89,7 @@ namespace ApexERP.Application.Services
                 var mirrorExchangeRate = await FxSettlementPosting.RateAsync(
                     _db, toCompanyId, invoice.Currency, targetFunctionalCurrency, invoice.InvoiceDate, token);
                 var supplierApAccount = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
-                    x.Id == mirrorSupplier.ApAccountId.Value && x.CompanyId == toCompanyId &&
+                    x.Id == mirrorSupplier.ApAccountId ?? Guid.Empty && x.CompanyId == toCompanyId &&
                     x.IsActive && x.IsPostable && x.Type == GlAccountType.Liability && x.Currency == proposal.Currency, token)
                     ?? throw new InvalidOperationException("The linked inter-company supplier AP account must be an active, postable same-company liability.");
                 var receiverExpenseAccount = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
@@ -360,7 +360,7 @@ namespace ApexERP.Application.Services
                 if (!payerSupplier.ApAccountId.HasValue)
                     throw new InvalidOperationException("The payer's linked supplier must have an explicit AP control account before netting.");
                 var payerControl = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
-                    x.Id == payerSupplier.ApAccountId.Value && x.CompanyId == payerCompanyId &&
+                    x.Id == payerSupplier.ApAccountId ?? Guid.Empty && x.CompanyId == payerCompanyId &&
                     x.IsActive && x.IsPostable && x.Type == GlAccountType.Liability, token)
                     ?? throw new InvalidOperationException("The payer linked-supplier AP control must be an active, postable same-company liability account.");
                 var payeeControl = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
