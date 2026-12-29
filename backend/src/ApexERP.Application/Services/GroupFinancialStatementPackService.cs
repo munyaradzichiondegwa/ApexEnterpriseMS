@@ -1171,7 +1171,7 @@ public sealed class GroupFinancialStatementPackService
         var groupCompanies = group.ToDictionary(x => x.Id);
         var dividendRows = await _db.DividendDeclarations.IgnoreQueryFilters()
             .Where(x => groupIds.Contains(x.CompanyId) &&
-                x.DeclarationDate >= periodStart && x.DeclarationDate <= periodEnd)
+                x.DeclarationDate >= ReportingDates.StartInclusive(periodStart) && x.DeclarationDate < ReportingDates.EndExclusive(periodEnd))
             .OrderBy(x => x.DeclarationDate).ThenBy(x => x.Id)
             .ToListAsync(ct);
         var declarationJournalIds = dividendRows.Where(x => x.DeclarationJournalEntryId.HasValue)
@@ -1193,7 +1193,7 @@ public sealed class GroupFinancialStatementPackService
         }
         var matchedIntercompanyTransactions = await _db.IntercompanyTransactions.IgnoreQueryFilters()
             .Where(x => groupIds.Contains(x.FromCompanyId) && groupIds.Contains(x.ToCompanyId) &&
-                x.TransactionDate >= periodStart && x.TransactionDate <= periodEnd &&
+                x.TransactionDate >= ReportingDates.StartInclusive(periodStart) && x.TransactionDate < ReportingDates.EndExclusive(periodEnd) &&
                 x.Status == IntercompanyStatus.Matched &&
                 x.SourceJournalEntryId.HasValue && x.MirrorJournalEntryId.HasValue)
             .ToListAsync(ct);
