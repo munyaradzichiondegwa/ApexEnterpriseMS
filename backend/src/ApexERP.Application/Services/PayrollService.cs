@@ -86,8 +86,8 @@ namespace ApexERP.Application.Services
         public async Task<RunPayrollResult> RunAsync(Guid companyId, int month, int year,
             Dictionary<Guid, decimal>? allowancesByEmployee = null, string currency = "USD", CancellationToken ct = default)
         {
-            currency = (currency ?? string.Empty).Trim().ToUpperInvariant();
-            if (string.IsNullOrWhiteSpace(currency)) throw new InvalidOperationException("A payroll currency is required.");
+            currency = JournalValidator.NormaliseCurrency(currency)
+                ?? throw new InvalidOperationException("A valid three-letter payroll currency is required.");
             if (month is < 1 or > 12 || year is < 2000 or > 2200)
                 throw new InvalidOperationException("A valid payroll month and year are required.");
             if (allowancesByEmployee?.Any(x => x.Value < 0m) == true)
