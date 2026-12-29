@@ -6366,6 +6366,24 @@ namespace ApexERP.Tests
             var eligibleBid = await tenderService.SubmitBidAsync(companyId, tenderIdValue, vendorId, 100m);
             Assert.False(eligibleBid.IsLateRejected);
 
+            var lateTender = new TenderNotice
+            {
+                CompanyId = companyId,
+                TenderNo = "TND-PREQUAL-LATE-001",
+                Title = "Controlled late-bid test",
+                SubmissionDeadline = new DateTime(2026, 12, 29, 8, 0, 0, DateTimeKind.Utc),
+                Status = TenderStatus.Open,
+                CreatedBy = issuerId
+            };
+            ctx.TenderNotices.Add(lateTender);
+            await ctx.SaveChangesAsync();
+            var afterDeadlineTenderService = new TenderService(ctx, new ApprovalChainService(ctx),
+                new AuditService(ctx), calendar, lifecycle,
+                utcNow: () => new DateTime(2026, 12, 30, 10, 0, 0, DateTimeKind.Utc));
+            var lateBid = await afterDeadlineTenderService.SubmitBidAsync(
+                companyId, lateTender.Id, lateVendorId, 100m);
+            Assert.True(lateBid.IsLateRejected);
+
             var progressedTender = await ctx.TenderNotices.SingleAsync(x => x.Id == tenderIdValue);
             progressedTender.Status = TenderStatus.Evaluation;
             await ctx.SaveChangesAsync();
