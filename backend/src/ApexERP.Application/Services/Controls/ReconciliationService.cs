@@ -122,9 +122,12 @@ namespace ApexERP.Application.Services
                 payrollJournal.Status != JournalStatus.Posted || payrollJournal.ReversalOfId.HasValue ||
                 payrollJournal.EntryDate.Year != payrollRun.PeriodYear ||
                 payrollJournal.EntryDate.Month != payrollRun.PeriodMonth ||
-                string.IsNullOrWhiteSpace(payrollJournal.Reference) ||
+                payrollJournal.Reference != $"PAYROLL-{payrollRun.PeriodYear}{payrollRun.PeriodMonth:D2}-{payrollRun.Currency}" ||
+                payrollJournal.Lines.Count < 2 ||
                 Math.Abs(payrollJournal.Lines.Sum(x => x.Debit) -
-                    payrollJournal.Lines.Sum(x => x.Credit)) > Tolerance)
+                    payrollJournal.Lines.Sum(x => x.Credit)) > Tolerance ||
+                Math.Abs(payrollJournal.Lines.Sum(x => x.BaseDebit) -
+                    payrollJournal.Lines.Sum(x => x.BaseCredit)) > Tolerance)
                 return "the payroll run does not resolve to its exact same-company balanced posted payroll source journal.";
 
             var salaryLines = payrollJournal.Lines.Where(x =>
