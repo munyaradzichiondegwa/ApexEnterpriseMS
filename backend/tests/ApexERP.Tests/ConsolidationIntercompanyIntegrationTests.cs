@@ -174,6 +174,102 @@ public sealed class ConsolidationIntercompanyIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Intercompany_netting_uses_the_payers_supplier_ap_and_payeers_sender_ar_controls_atomically()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyAId = Guid.NewGuid();
+        var companyBId = Guid.NewGuid();
+        var periodAId = Guid.NewGuid();
+        var periodBId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var arAId = Guid.NewGuid();
+        var apBId = Guid.NewGuid();
+        var revenueAId = Guid.NewGuid();
+        var expenseBId = Guid.NewGuid();
+        var bankAId = Guid.NewGuid();
+        var bankBId = Guid.NewGuid();
+        var sourceJournalId = Guid.NewGuid();
+        var mirrorJournalId = Guid.NewGuid();
+        var sourceInvoiceId = Guid.NewGuid();
+        var mirrorInvoiceId = Guid.NewGuid();
+        var transactionId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Intercompany netting tenant" });
+            seed.Companies.AddRange(
+                new Company { Id = companyAId, TenantId = tenantId, Name = "Intercompany seller", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true },
+                new Company { Id = companyBId, TenantId = tenantId, Name = "Intercompany buyer", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
+            seed.AccountingPeriods.AddRange(
+                new AccountingPeriod { Id = periodAId, CompanyId = companyAId, Year = 2026, PeriodNo = 3, StartDate = new DateTime(2026, 3, 1), EndDate = new DateTime(2026, 3, 31), Status = PeriodStatus.Open },
+                new AccountingPeriod { Id = periodBId, CompanyId = companyBId, Year = 2026, PeriodNo = 3, StartDate = new DateTime(2026, 3, 1), EndDate = new DateTime(2026, 3, 31), Status = PeriodStatus.Open });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = arAId, CompanyId = companyAId, Code = "AR-IC", Name = "Intercompany AR", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = apBId, CompanyId = companyBId, Code = "AP-IC", Name = "Intercompany AP", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = revenueAId, CompanyId = companyAId, Code = "REV-IC", Name = "Intercompany revenue", Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseBId, CompanyId = companyBId, Code = "EXP-IC", Name = "Intercompany expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = bankAId, CompanyId = companyAId, Code = "BANK-IC-A", Name = "Seller bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true },
+                new GlAccount { Id = bankBId, CompanyId = companyBId, Code = "BANK-IC-B", Name = "Buyer bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true });
+            seed.Customers.Add(new Customer { Id = customerId, CompanyId = companyAId, Code = "IC-BUYER", Name = "Group buyer", Currency = "USD", LinkedCompanyId = companyBId, IsActive = true });
+            seed.Suppliers.Add(new Supplier { Id = supplierId, CompanyId = companyBId, Code = "IC-SELLER", Name = "Group seller", Currency = "USD", LinkedCompanyId = companyAId, ApAccountId = apBId, IsActive = true });
+            seed.InterCompanyRules.AddRange(
+                new InterCompanyRule { CompanyId = companyAId, FromCompanyId = companyAId, ToCompanyId = companyBId, DefaultSenderArAccountId = arAId, DefaultReceiverApAccountId = expenseBId, IsActive = true },
+                new InterCompanyRule { CompanyId = companyBId, FromCompanyId = companyBId, ToCompanyId = companyAId, DefaultSenderArAccountId = Guid.NewGuid(), DefaultReceiverApAccountId = Guid.NewGuid(), IsActive = true });
+            seed.JournalEntries.AddRange(
+                new JournalEntry { Id = sourceJournalId, CompanyId = companyAId, EntryNo = "IC-SOURCE-01", EntryDate = new DateTime(2026, 3, 15), PeriodId = periodAId, Source = JournalSource.AR, Status = JournalStatus.Posted },
+                new JournalEntry { Id = mirrorJournalId, CompanyId = companyBId, EntryNo = "IC-MIRROR-01", EntryDate = new DateTime(2026, 3, 15), PeriodId = periodBId, Source = JournalSource.AP, Status = JournalStatus.Posted });
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = sourceJournalId, GlAccountId = arAId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = sourceJournalId, GlAccountId = revenueAId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = mirrorJournalId, GlAccountId = expenseBId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = mirrorJournalId, GlAccountId = apBId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m });
+            seed.ArInvoices.Add(new ArInvoice
+            {
+                Id = sourceInvoiceId, CompanyId = companyAId, CustomerId = customerId, InvoiceNo = "AR-IC-001",
+                InvoiceDate = new DateTime(2026, 3, 15), DueDate = new DateTime(2026, 3, 31), Currency = "USD",
+                ExchangeRate = 1m, Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted,
+                JournalEntryId = sourceJournalId
+            });
+            seed.ApInvoices.Add(new ApInvoice
+            {
+                Id = mirrorInvoiceId, CompanyId = companyBId, SupplierId = supplierId, InvoiceNo = "AP-IC-001",
+                InvoiceDate = new DateTime(2026, 3, 15), DueDate = new DateTime(2026, 3, 31), Currency = "USD",
+                ExchangeRate = 1m, Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted,
+                JournalEntryId = mirrorJournalId, IsIntercompanyMirror = true
+            });
+            seed.IntercompanyTransactions.Add(new IntercompanyTransaction
+            {
+                Id = transactionId, CompanyId = companyAId, FromCompanyId = companyAId, ToCompanyId = companyBId,
+                TransactionDate = new DateTime(2026, 3, 15), Amount = 100m, Currency = "USD",
+                Status = IntercompanyStatus.Matched, SourceArInvoiceId = sourceInvoiceId,
+                SourceJournalEntryId = sourceJournalId, MirrorApInvoiceId = mirrorInvoiceId,
+                MirrorJournalEntryId = mirrorJournalId
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyAId, tenantId: tenantId);
+        var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+        var intercompany = new InterCompanyService(context, gl, null!);
+        var batch = await intercompany.ExecuteNettingAsync(companyAId, companyBId, new DateTime(2026, 3, 31), bankAId, bankBId);
+
+        Assert.Equal(companyBId, batch.PayerCompanyId);
+        Assert.Equal(100m, batch.NetAmount);
+        Assert.NotEqual(batch.SettlementJournalEntryIdPayer, batch.SettlementJournalEntryIdPayee);
+        var settled = await context.IntercompanyTransactions.IgnoreQueryFilters().SingleAsync(x => x.Id == transactionId);
+        Assert.Equal(IntercompanyStatus.Settled, settled.Status);
+        Assert.Equal(batch.Id, settled.NettingBatchId);
+        var payerJournal = await context.JournalEntries.IgnoreQueryFilters().Include(x => x.Lines)
+            .SingleAsync(x => x.Id == batch.SettlementJournalEntryIdPayer);
+        var payeeJournal = await context.JournalEntries.IgnoreQueryFilters().Include(x => x.Lines)
+            .SingleAsync(x => x.Id == batch.SettlementJournalEntryIdPayee);
+        Assert.Contains(payerJournal.Lines, x => x.GlAccountId == apBId && x.Debit == 100m);
+        Assert.Contains(payeeJournal.Lines, x => x.GlAccountId == arAId && x.Credit == 100m);
+    }
+
+    [PostgresFact]
     public async Task Unregistered_reciprocal_intercompany_journals_are_reported_and_not_eliminated()
     {
         await using var db = await TestDb.CreateAsync();
