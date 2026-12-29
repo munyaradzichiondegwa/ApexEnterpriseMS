@@ -64,11 +64,24 @@ namespace ApexERP.Application.Services
         {
             var period = await _db.AccountingPeriods.FirstAsync(p => p.Id == periodId && p.CompanyId == companyId, ct);
             var tasks = await _db.PeriodCloseTasks.Where(t => t.CompanyId == companyId && t.PeriodId == periodId).OrderBy(t => t.SortOrder).ToListAsync(ct);
-            foreach (var t in tasks.Where(t => t.IsAutomatic && t.Status != "Waived"))
+            foreach (var t in tasks.Where(t => t.IsAutomatic))
             {
                 var (ok, note) = await CheckAsync(companyId, period, t.Code, ct);
                 t.Status = ok ? "Done" : "Blocked"; t.Note = note;
                 if (ok) { t.CompletedAt ??= DateTime.UtcNow; } else { t.CompletedAt = null; }
+            }
+            // A manager's certification is no longer valid when a live control
+            // becomes blocked. Require a new certification after remediation.
+            if (tasks.Any(t => t.IsAutomatic && t.Status != "Done"))
+            {
+                var certification = tasks.FirstOrDefault(t => t.Code == "MANAGER_CERTIFICATION");
+                if (certification != null && certification.Status == "Done")
+                {
+                    certification.Status = "Open";
+                    certification.CompletedBy = null;
+                    certification.CompletedAt = null;
+                    certification.Note = "Certification invalidated by an outstanding automatic control.";
+                }
             }
             await _db.SaveChangesAsync(ct);
             return tasks;
@@ -251,7 +264,7 @@ namespace ApexERP.Application.Services
         {
             var t = await _db.PeriodCloseTasks.FirstOrDefaultAsync(x => x.Id == taskId && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Task not found.");
             if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 15) throw new InvalidOperationException("A waiver needs a documented reason (at least 15 characters).");
-            if (t.Code is "TRIAL_BALANCE_BALANCES" or "NO_DRAFT_JOURNALS" or "SUBLEDGERS_RECONCILED" or "BANK_RECS_CERTIFIED" or "BANK_STATEMENTS_RESOLVED" or "SUPPLIER_CREDIT_NOTES_POSTED" or "FX_REVALUATION_COMPLETE" or "NO_CRITICAL_EXCEPTIONS" or "YEAR_END_CLOSE_JOURNAL")
+            if (t.IsAutomatic || t.Code is "MANAGER_CERTIFICATION" or "TRIAL_BALANCE_BALANCES" or "NO_DRAFT_JOURNALS" or "SUBLEDGERS_RECONCILED" or "BANK_RECS_CERTIFIED" or "BANK_STATEMENTS_RESOLVED" or "SUPPLIER_CREDIT_NOTES_POSTED" or "FX_REVALUATION_COMPLETE" or "NO_CRITICAL_EXCEPTIONS" or "YEAR_END_CLOSE_JOURNAL")
                 throw new InvalidOperationException("This task protects core ledger, reconciliation or control integrity and cannot be waived.");
             t.Status = "Waived"; t.CompletedBy = userId; t.CompletedAt = DateTime.UtcNow; t.Note = "Waived: " + reason.Trim();
             _audit.Record(companyId, userId, "PeriodClose.TaskWaived", "GL", nameof(PeriodCloseTask), t.Id, null, new { t.Code, reason });

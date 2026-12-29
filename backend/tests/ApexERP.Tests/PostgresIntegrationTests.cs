@@ -2872,6 +2872,44 @@ namespace ApexERP.Tests
                 .Where(x => x.CompanyId == companyId && x.EntityId == exceptionId &&
                     x.Action == "Exception.Resolved").ToListAsync());
         }
+        [PostgresFact]
+        public async Task Close_rechecks_waived_automatic_controls_and_invalidates_stale_certification()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var company = Guid.NewGuid();
+            var periodId = Guid.NewGuid();
+            var user = Guid.NewGuid();
+            await using var context = db.NewContext(company, user);
+            context.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = company, Year = 2026, PeriodNo = 10,
+                StartDate = new DateTime(2026, 10, 1), EndDate = new DateTime(2026, 10, 31),
+                Status = PeriodStatus.Open
+            });
+            var automatic = new PeriodCloseTask
+            {
+                CompanyId = company, PeriodId = periodId, Code = "UNKNOWN_AUTOMATIC",
+                IsAutomatic = true, Status = "Waived"
+            };
+            var certification = new PeriodCloseTask
+            {
+                CompanyId = company, PeriodId = periodId, Code = "MANAGER_CERTIFICATION",
+                IsAutomatic = false, Status = "Done", CompletedBy = user, CompletedAt = DateTime.UtcNow
+            };
+            context.PeriodCloseTasks.AddRange(automatic, certification);
+            await context.SaveChangesAsync();
+            var close = new PeriodCloseService(context, new SettingsService(context), new AuditService(context));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                close.WaiveAsync(company, certification.Id, user, "Manager certification cannot be bypassed."));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                close.WaiveAsync(company, automatic.Id, user, "Automatic controls cannot be bypassed."));
+            await close.EvaluateAsync(company, periodId);
+            Assert.Equal("Blocked", automatic.Status);
+            Assert.Equal("Open", certification.Status);
+            Assert.Null(certification.CompletedBy);
+            Assert.Null(certification.CompletedAt);
+        }
+
     }
 
 }
