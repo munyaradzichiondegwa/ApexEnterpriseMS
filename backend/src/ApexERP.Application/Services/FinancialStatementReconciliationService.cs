@@ -46,6 +46,36 @@ public static class FinancialStatementReconciliationService
             Sum(balanceSheet.TotalAssets - balanceSheet.TotalLiabilities - balanceSheet.TotalEquity),
             "Assets equal liabilities plus equity.");
 
+        var expectedBalanceSheetLines = trialBalance
+            .Where(x => x.Type is GlAccountType.Asset or GlAccountType.Liability or GlAccountType.Equity)
+            .GroupBy(x => x.Code, StringComparer.Ordinal)
+            .ToDictionary(x => x.Key, x => x.ToList(), StringComparer.Ordinal);
+        var presentedBalanceSheetLines = balanceSheet.Assets.Select(x => (Line: x, Section: GlAccountType.Asset))
+            .Concat(balanceSheet.Liabilities.Select(x => (Line: x, Section: GlAccountType.Liability)))
+            .Concat(balanceSheet.Equity.Select(x => (Line: x, Section: GlAccountType.Equity)))
+            .GroupBy(x => x.Line.Code, StringComparer.Ordinal)
+            .ToDictionary(x => x.Key, x => x.ToList(), StringComparer.Ordinal);
+        var balanceSheetCodes = expectedBalanceSheetLines.Keys.Union(
+            presentedBalanceSheetLines.Keys, StringComparer.Ordinal);
+        var accountLineMismatches = balanceSheetCodes.Count(code =>
+        {
+            if (!expectedBalanceSheetLines.TryGetValue(code, out var expected) ||
+                !presentedBalanceSheetLines.TryGetValue(code, out var presented) ||
+                expected.Count != 1 || presented.Count != 1)
+                return true;
+            var source = expected[0];
+            var output = presented[0];
+            return source.Type != output.Section || source.Type != output.Line.Type ||
+                Math.Abs(source.Debit - output.Line.Debit) > 0.000001m ||
+                Math.Abs(source.Credit - output.Line.Credit) > 0.000001m;
+        });
+        checks.Add(new ReportingReconciliationCheck(
+            "BS-005", "Balance-sheet account lines agree to the trial balance",
+            accountLineMismatches, accountLineMismatches == 0,
+            accountLineMismatches == 0
+                ? "Every non-zero asset, liability and equity GL account appears exactly once in its correct statement section with its ledger balance."
+                : $"{accountLineMismatches} GL account line(s) are missing, duplicated, misclassified or differ from their trial-balance balances."));
+
         Add("PL-001", "Income statement income lines cross-cast",
             Sum(incomeStatement.TotalIncome - incomeStatement.IncomeLines.Sum(x => x.Credit - x.Debit)),
             "Income statement lines equal total income.");
