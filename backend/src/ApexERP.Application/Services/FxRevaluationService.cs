@@ -90,6 +90,48 @@ public sealed class FxRevaluationService
                 .Select(g => new { AccountId = g.Key, Amount = g.Sum(x => x.Debit - x.Credit) })
                 .ToDictionaryAsync(x => x.AccountId, x => x.Amount, ct);
 
+        // Prior foreign-currency settlements can post a functional-currency carrying
+        // release directly to the AR/AP control account (for example, the portion of
+        // an invoice-level revaluation consumed by a partial receipt/payment). Those
+        // posted releases are part of the account's carrying amount at the next close.
+        // Include the original release and any posted reversal as-of the requested date.
+        var settlementAdjustmentLines = accountIds.Count == 0
+            ? new List<(Guid AccountId, Guid JournalId, decimal Amount)>()
+            : await _db.JournalLines.AsNoTracking()
+                .Where(line => accountIds.Contains(line.GlAccountId) &&
+                    line.Currency.ToUpper() == functionalCurrency &&
+                    line.Narrative != null &&
+                    (line.Narrative.StartsWith("Revalued AR settlement invoice ") ||
+                     line.Narrative.StartsWith("Revalued AP settlement invoice ")) &&
+                    line.JournalEntry!.CompanyId == companyId &&
+                    (line.JournalEntry.Source == JournalSource.AR || line.JournalEntry.Source == JournalSource.AP) &&
+                    !line.JournalEntry.ReversalOfId.HasValue &&
+                    (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
+                    line.JournalEntry.EntryDate < asOfExclusive)
+                .Select(line => new ValueTuple<Guid, Guid, decimal>(
+                    line.GlAccountId, line.JournalEntryId, line.BaseDebit - line.BaseCredit))
+                .ToListAsync(ct);
+        var settlementJournalIds = settlementAdjustmentLines.Select(line => line.JournalId).Distinct().ToList();
+        var settlementReversalAdjustments = settlementJournalIds.Count == 0
+            ? new List<(Guid AccountId, decimal Amount)>()
+            : await _db.JournalLines.AsNoTracking()
+                .Where(line => accountIds.Contains(line.GlAccountId) &&
+                    line.Currency.ToUpper() == functionalCurrency &&
+                    line.JournalEntry!.CompanyId == companyId &&
+                    (line.JournalEntry.Source == JournalSource.AR || line.JournalEntry.Source == JournalSource.AP) &&
+                    line.JournalEntry.ReversalOfId.HasValue &&
+                    settlementJournalIds.Contains(line.JournalEntry.ReversalOfId.Value) &&
+                    line.JournalEntry.Status == JournalStatus.Posted &&
+                    line.JournalEntry.EntryDate < asOfExclusive)
+                .Select(line => new ValueTuple<Guid, decimal>(
+                    line.GlAccountId, line.BaseDebit - line.BaseCredit))
+                .ToListAsync(ct);
+        var priorSettlementAdjustments = settlementAdjustmentLines
+            .Select(line => (line.AccountId, line.Amount))
+            .Concat(settlementReversalAdjustments)
+            .GroupBy(line => line.AccountId)
+            .ToDictionary(group => group.Key, group => group.Sum(line => line.Amount));
+
         var currencies = balances.Select(x => x.Currency.ToUpper()).Distinct().ToList();
         var directRates = await _db.ExchangeRates
             .Where(r => r.CompanyId == companyId && currencies.Contains(r.FromCurrency.ToUpper()) &&
@@ -135,6 +177,9 @@ public sealed class FxRevaluationService
             var existingFunctionalCarryingAmount = balance.FunctionalBalance +
                 (priorFxAdjustments.TryGetValue(balance.GlAccountId, out var priorFxAdjustment)
                     ? priorFxAdjustment
+                    : 0m) +
+                (priorSettlementAdjustments.TryGetValue(balance.GlAccountId, out var priorSettlementAdjustment)
+                    ? priorSettlementAdjustment
                     : 0m);
             var revalued = decimal.Round(balance.ForeignBalance * closingRate, 2, MidpointRounding.AwayFromZero);
             var adjustment = decimal.Round(revalued - existingFunctionalCarryingAmount, 2, MidpointRounding.AwayFromZero);
