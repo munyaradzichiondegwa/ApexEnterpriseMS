@@ -29,6 +29,7 @@ namespace ApexERP.Application.Services
 
             return Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await Db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{assetId:N}", token);
                 var asset = await Db.FixedAssets.FirstOrDefaultAsync(a =>
                     a.Id == assetId && a.CompanyId == companyId, token)
@@ -91,6 +92,7 @@ namespace ApexERP.Application.Services
         public Task<ImpairmentAssessment> ApproveAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var assessment = await Load(companyId, id, token);
                 if (assessment.Status != "Draft")
                     throw new InvalidOperationException("Only draft assessments can be approved.");
@@ -143,6 +145,7 @@ namespace ApexERP.Application.Services
         public Task<ImpairmentAssessment> PostAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 if (userId == Guid.Empty)
                     throw new InvalidOperationException("An authenticated posting user is required.");
                 var assessment = await Load(companyId, id, token);
@@ -323,6 +326,7 @@ namespace ApexERP.Application.Services
         public Task<InventoryNrvAssessment> PostAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var a = await Load(companyId, id, token);
                 if (a.Status != "Approved") throw new InvalidOperationException("Only approved assessments can be posted.");
                 var item = await Db.InventoryItems.FirstAsync(i => i.Id == a.InventoryItemId && i.CompanyId == companyId, token);
@@ -411,6 +415,7 @@ namespace ApexERP.Application.Services
             Guid? vatOutputAccountId, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
         {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
             await Db.AcquireTransactionLockAsync($"ar-settlement:{companyId:N}:{invoiceId:N}", token);
             var inv = await Db.ArInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, token) ?? throw new InvalidOperationException("Invoice not found.");
             if (inv.Status is InvoiceStatus.Draft or InvoiceStatus.Cancelled) throw new InvalidOperationException("Only posted invoices can be credited.");
@@ -442,6 +447,7 @@ namespace ApexERP.Application.Services
             Guid? vatOutputAccountId, string reason, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 if (customerReturnId == Guid.Empty || userId == Guid.Empty || string.IsNullOrWhiteSpace(reason) ||
                     reason.Trim().Length < 5 || reason.Trim().Length > 1000 ||
                     creditLines == null || creditLines.Count == 0 ||
@@ -591,6 +597,7 @@ namespace ApexERP.Application.Services
         public Task<ArCreditNote> ApproveCreditNoteAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var invoiceId = await Db.ArCreditNotes.AsNoTracking()
                     .Where(x => x.Id == id && x.CompanyId == companyId)
                     .Select(x => (Guid?)x.ArInvoiceId).FirstOrDefaultAsync(token)
@@ -627,6 +634,7 @@ namespace ApexERP.Application.Services
         public Task<ArCreditNote> PostCreditNoteAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 // Read only the immutable source key before taking the shared settlement lock.
                 // Loading a tracked note before waiting would retain stale status after another post.
                 var invoiceId = await Db.ArCreditNotes.AsNoTracking()
@@ -752,6 +760,7 @@ namespace ApexERP.Application.Services
         public Task<EclProvisionRun> PostRunAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var r = await Db.EclProvisionRuns.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, token) ?? throw new InvalidOperationException("Provision run not found.");
                 if (r.Status != "Approved") throw new InvalidOperationException("Only approved runs can be posted.");
                 if (r.Movement != 0m)
