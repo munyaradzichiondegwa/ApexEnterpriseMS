@@ -134,14 +134,29 @@ namespace ApexERP.Application.Services
                 // consumed by statement matching, reconciliation and cash-basis reporting.
                 // The company accounting-configuration lock also serialises this lookup against
                 // creation of a second BankAccount mapping for the same GL account.
-                var bankAccounts = await _db.BankAccounts.Where(x =>
-                    x.CompanyId == companyId && x.GlAccountId == bankAccountId)
-                    .OrderBy(x => x.Id).Take(2).ToListAsync(token);
-                if (bankAccounts.Count != 1)
-                    throw new InvalidOperationException("Dividend payment requires exactly one registered bank account mapped to the selected bank GL account.");
-                var bankAccount = bankAccounts[0];
-                var bankGlAccount = await _db.GlAccounts.FirstOrDefaultAsync(x =>
+                // The public API contract supplies BankAccountId (the register record ID).
+                // Accept the former GL-account-ID shape only as a compatibility fallback;
+                // resolve both forms to one exact register record before posting.
+                var bankAccount = await _db.BankAccounts.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == bankAccountId, token);
+                if (bankAccount == null)
+                {
+                    var legacyMappings = await _db.BankAccounts.Where(x =>
+                        x.CompanyId == companyId && x.GlAccountId == bankAccountId)
+                        .OrderBy(x => x.Id).Take(2).ToListAsync(token);
+                    if (legacyMappings.Count == 1) bankAccount = legacyMappings[0];
+                }
+                if (bankAccount == null)
+                    throw new InvalidOperationException("Dividend payment requires a registered bank account in the active company.");
+
+                var bankMappings = await _db.BankAccounts.Where(x =>
+                    x.CompanyId == companyId && x.GlAccountId == bankAccount.GlAccountId)
+                    .OrderBy(x => x.Id).Take(2).ToListAsync(token);
+                if (bankMappings.Count != 1 || bankMappings[0].Id != bankAccount.Id)
+                    throw new InvalidOperationException("Dividend payment requires exactly one registered bank account mapped to the selected bank GL account.");
+
+                var bankGlAccount = await _db.GlAccounts.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == bankAccount.GlAccountId, token);
                 if (bankGlAccount == null || !bankGlAccount.IsActive ||
                     bankGlAccount.Type != GlAccountType.Asset || !bankGlAccount.IsBankAccount)
                     throw new InvalidOperationException("Dividend settlement requires an active bank-designated Asset GL account.");
@@ -160,7 +175,7 @@ namespace ApexERP.Application.Services
                     paymentReference, new[]
                     {
                         new GlLineRequest(dividendsPayableAccountId, declaration.Amount, 0m, declaration.Currency, 1m, null, "Dividends payable settled"),
-                        new GlLineRequest(bankAccountId, 0m, declaration.Amount, declaration.Currency, 1m, null, "Cash paid to shareholders")
+                        new GlLineRequest(bankGlAccount.Id, 0m, declaration.Amount, declaration.Currency, 1m, null, "Cash paid to shareholders")
                     }, token);
                 declaration.IsPaid = true;
                 declaration.PaymentDate = paymentDate;
