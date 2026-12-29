@@ -85,12 +85,6 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
             seed.CostCentres.AddRange(
                 new CostCentre { Id = costOneId, CompanyId = companyId, Code = "CC-01", Name = "Department one", IsActive = true },
                 new CostCentre { Id = costTwoId, CompanyId = companyId, Code = "CC-02", Name = "Department two", IsActive = true });
-            seed.Employees.Add(new Employee
-            {
-                Id = employeeId, CompanyId = companyId, EmployeeNo = "PAY-CONCURRENT-01",
-                FirstName = "Concurrent", LastName = "Payroll", StartDate = new DateTime(2025, 1, 1),
-                BasicSalary = 1000m, Currency = "USD", IsActive = true
-            });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = salaryId, CompanyId = companyId, Code = "5000", Name = "Salaries", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
                 new GlAccount { Id = employerNssaId, CompanyId = companyId, Code = "5010", Name = "Employer NSSA", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
@@ -154,6 +148,12 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
                 Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 3,
                 StartDate = new DateTime(2026, 3, 1), EndDate = new DateTime(2026, 3, 31),
                 Status = PeriodStatus.Open
+            });
+            seed.Employees.Add(new Employee
+            {
+                Id = employeeId, CompanyId = companyId, EmployeeNo = "PAY-CONCURRENT-01",
+                FirstName = "Concurrent", LastName = "Payroll", StartDate = new DateTime(2025, 1, 1),
+                BasicSalary = 1000m, Currency = "USD", IsActive = true
             });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = salaryId, CompanyId = companyId, Code = "5000", Name = "Salaries", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
