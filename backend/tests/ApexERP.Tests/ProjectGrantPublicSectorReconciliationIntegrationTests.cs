@@ -460,7 +460,7 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         var result = await CreateReconciliationService(context).RunAsync(
             scenario.CompanyId, "Project", new DateTime(2026, 12, 31), scenario.ActorId);
         Assert.Equal("Unreconciled", result.Status);
-        Assert.Contains("exactly one original allocation journal", result.Explanation, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("multiple active journals", result.Explanation, StringComparison.OrdinalIgnoreCase);
     }
 
     [PostgresFact]
