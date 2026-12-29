@@ -688,13 +688,13 @@ namespace ApexERP.API.Controllers
         /// <summary>Necessary Financial Report #4: Statement of Cash Flows (indirect method).</summary>
         [HttpGet("cash-flow-statement")]
         [HasPermission(Permissions.ReportsFinancialRead)]
-        public async Task<IActionResult> GetCashFlowStatement([FromQuery] DateTime from, [FromQuery] DateTime to)
+        public async Task<IActionResult> GetCashFlowStatement(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
         {
             if (!IsValidPeriod(from, to))
                 return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
-            var ifrs18Presentation = await GetIfrs18CashFlowPresentationAsync(from, to, HttpContext.RequestAborted);
-            var result = await _cashFlow.GetStatementAsync(CompanyId, from, to,
-                HttpContext.RequestAborted, ifrs18Presentation);
+            var ifrs18Presentation = await GetIfrs18CashFlowPresentationAsync(from, to, ct);
+            var result = await _cashFlow.GetStatementAsync(CompanyId, from, to, ct, ifrs18Presentation);
             return Ok(result);
         }
 
