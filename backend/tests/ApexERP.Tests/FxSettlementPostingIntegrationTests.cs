@@ -207,6 +207,26 @@ public sealed class FxSettlementPostingIntegrationTests
         Assert.Equal(60m, await FxSettlementPosting.RevaluedCarryingAsync(ctx, company,
             ap, firstApInvoice, false, "EUR", "USD", revaluationDate.AddDays(4), 50m, 50m, default));
 
+        // A still-linked but reversed settlement journal is not valid evidence for
+        // consuming a later invoice-level revaluation allocation.
+        var receiptJournal = await ctx.JournalEntries.SingleAsync(x => x.Id == receipt.JournalEntryId);
+        receiptJournal.Status = JournalStatus.Reversed;
+        await ctx.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar, firstInvoice, true,
+                "EUR", "USD", revaluationDate.AddDays(4), 50m, 25m, default));
+        receiptJournal.Status = JournalStatus.Posted;
+        await ctx.SaveChangesAsync();
+
+        var paymentJournal = await ctx.JournalEntries.SingleAsync(x => x.Id == payment.JournalEntryId);
+        paymentJournal.Status = JournalStatus.Reversed;
+        await ctx.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ap, firstApInvoice, false,
+                "EUR", "USD", revaluationDate.AddDays(4), 50m, 25m, default));
+        paymentJournal.Status = JournalStatus.Posted;
+        await ctx.SaveChangesAsync();
+
         var arAfterSettlement = await reconciliation.RunAsync(company, "AR",
             revaluationDate.AddDays(3), Guid.NewGuid());
         var apAfterSettlement = await reconciliation.RunAsync(company, "AP",
