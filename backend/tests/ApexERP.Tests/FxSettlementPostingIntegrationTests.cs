@@ -196,8 +196,10 @@ public sealed class FxSettlementPostingIntegrationTests
             revaluationDate.AddDays(3), Guid.NewGuid());
         var apAfterSettlement = await reconciliation.RunAsync(company, "AP",
             revaluationDate.AddDays(3), Guid.NewGuid());
-        Assert.Equal("Reconciled", arAfterSettlement.Status);
-        Assert.Equal("Reconciled", apAfterSettlement.Status);
+        Assert.True(arAfterSettlement.Status == "Reconciled",
+            $"AR settlement reconciliation failed: subledger={arAfterSettlement.SubledgerTotal}, GL={arAfterSettlement.GlTotal}, difference={arAfterSettlement.Difference}; {arAfterSettlement.Explanation}");
+        Assert.True(apAfterSettlement.Status == "Reconciled",
+            $"AP settlement reconciliation failed: subledger={apAfterSettlement.SubledgerTotal}, GL={apAfterSettlement.GlTotal}, difference={apAfterSettlement.Difference}; {apAfterSettlement.Explanation}");
         Assert.Equal(120m, arAfterSettlement.SubledgerTotal);
         Assert.Equal(120m, arAfterSettlement.GlTotal);
         Assert.Equal(120m, apAfterSettlement.SubledgerTotal);
