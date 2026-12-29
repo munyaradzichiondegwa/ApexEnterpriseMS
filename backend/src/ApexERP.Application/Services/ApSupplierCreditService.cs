@@ -844,16 +844,7 @@ namespace ApexERP.Application.Services
             }
             else if (journal.Status == JournalStatus.Reversed)
             {
-                if (reversals.Count != 1 || reversals[0].Status != JournalStatus.Posted ||
-                    reversals[0].Source != JournalSource.AP || reversals[0].Reference != journal.Reference ||
-                    reversals[0].EntryDate < journal.EntryDate ||
-                    reversals[0].Lines.Count != journal.Lines.Count ||
-                    journal.Lines.Any(original => !reversals[0].Lines.Any(reversal =>
-                        reversal.GlAccountId == original.GlAccountId &&
-                        reversal.Debit == original.Credit && reversal.Credit == original.Debit &&
-                        reversal.Currency == original.Currency && reversal.ExchangeRate == original.ExchangeRate &&
-                        reversal.ProjectId == original.ProjectId && reversal.GrantId == original.GrantId &&
-                        reversal.FundCentreId == original.FundCentreId)))
+                if (reversals.Count != 1 || !ApJournalReversesExactly(journal, reversals[0]))
                     throw new InvalidOperationException("The supplier-credit FX journal has an invalid or incomplete reversal chain.");
                 if (!application.ReversedAtUtc.HasValue ||
                     reversals[0].EntryDate.Date != application.ReversedAtUtc.Value.Date)
