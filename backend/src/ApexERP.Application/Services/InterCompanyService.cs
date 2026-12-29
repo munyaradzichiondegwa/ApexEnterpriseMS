@@ -302,12 +302,16 @@ namespace ApexERP.Application.Services
                 var payerBankAccountId = payerCompanyId == companyAId ? companyABankAccountId : companyBBankAccountId;
                 var payeeBankAccountId = payeeCompanyId == companyAId ? companyABankAccountId : companyBBankAccountId;
 
+                // The payer's AP control comes from the rule where the payee is sender and
+                // payer is receiver; the payee's AR control comes from the reverse direction.
                 var payerRule = await _db.InterCompanyRules.IgnoreQueryFilters()
-                    .FirstOrDefaultAsync(r => r.CompanyId == payerCompanyId && r.IsActive, token)
-                    ?? throw new InvalidOperationException($"No active inter-company rule configured for payer {payerCompanyId}.");
+                    .FirstOrDefaultAsync(r => r.CompanyId == payeeCompanyId &&
+                        r.FromCompanyId == payeeCompanyId && r.ToCompanyId == payerCompanyId && r.IsActive, token)
+                    ?? throw new InvalidOperationException($"No active inter-company rule configured for {payeeCompanyId} -> {payerCompanyId}.");
                 var payeeRule = await _db.InterCompanyRules.IgnoreQueryFilters()
-                    .FirstOrDefaultAsync(r => r.CompanyId == payeeCompanyId && r.IsActive, token)
-                    ?? throw new InvalidOperationException($"No active inter-company rule configured for payee {payeeCompanyId}.");
+                    .FirstOrDefaultAsync(r => r.CompanyId == payerCompanyId &&
+                        r.FromCompanyId == payerCompanyId && r.ToCompanyId == payeeCompanyId && r.IsActive, token)
+                    ?? throw new InvalidOperationException($"No active inter-company rule configured for {payerCompanyId} -> {payeeCompanyId}.");
 
                 var payerBank = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
                     x.Id == payerBankAccountId && x.CompanyId == payerCompanyId && x.IsActive && x.IsPostable &&
