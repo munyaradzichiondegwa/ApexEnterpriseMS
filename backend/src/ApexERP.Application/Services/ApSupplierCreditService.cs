@@ -15,6 +15,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await EnsureSupplierCreditPeriodOpenAsync(companyId, creditNoteDate, token);
                 var supplierReturn = await _db.SupplierReturns.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == supplierReturnId, token)
                     ?? throw new InvalidOperationException("Supplier return not found.");
@@ -332,7 +333,12 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("An authenticated posting user is required.");
             return _db.InTransactionAsync(async token =>
             {
-                await EnsureSupplierCreditApplicationPeriodOpenAsync(companyId, applicationDate, token);
+                var noteDate = await _db.ApSupplierCreditNotes.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && x.Id == creditNoteId)
+                    .Select(x => (DateTime?)x.CreditNoteDate)
+                    .SingleOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("Supplier credit note not found.");
+                await EnsureSupplierCreditPeriodOpenAsync(companyId, noteDate.Value, token);
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" + creditNoteId.ToString("N"), token);
                 var note = await _db.ApSupplierCreditNotes.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == creditNoteId, token)
@@ -518,6 +524,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A positive amount, non-future application date and authenticated actor are required.");
             return _db.InTransactionAsync(async token =>
             {
+                await EnsureSupplierCreditPeriodOpenAsync(companyId, applicationDate, token);
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" + creditNoteId.ToString("N"), token);
                 if (!await _db.TryAcquireTransactionLockAsync("ap-settlement:" + companyId.ToString("N") + ":" + targetInvoiceId.ToString("N"), token))
                     throw new InvalidOperationException("Another AP settlement is already changing the target invoice; retry this credit application.");
@@ -632,7 +639,7 @@ namespace ApexERP.Application.Services
                 var application = await _db.ApSupplierCreditApplications.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == applicationId, token)
                     ?? throw new InvalidOperationException("Supplier credit application not found.");
-                await EnsureSupplierCreditApplicationPeriodOpenAsync(companyId, reversalDate, token);
+                await EnsureSupplierCreditPeriodOpenAsync(companyId, reversalDate, token);
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" +
                     application.ApSupplierCreditNoteId.ToString("N"), token);
                 if (!await _db.TryAcquireTransactionLockAsync("ap-settlement:" + companyId.ToString("N") + ":" +
@@ -727,6 +734,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A non-future reversal date, authenticated actor and reason are required.");
             return _db.InTransactionAsync(async token =>
             {
+                await EnsureSupplierCreditPeriodOpenAsync(companyId, reversalDate, token);
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" + creditNoteId.ToString("N"), token);
                 var note = await _db.ApSupplierCreditNotes.FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == creditNoteId, token)
                     ?? throw new InvalidOperationException("Supplier credit note not found.");
@@ -769,7 +777,7 @@ namespace ApexERP.Application.Services
         /// journal. They must still obey the accounting-period lock shared with journal posting
         /// and period close, otherwise a closed period could be changed after certification.
         /// </summary>
-        private async Task EnsureSupplierCreditApplicationPeriodOpenAsync(
+        private async Task EnsureSupplierCreditPeriodOpenAsync(
             Guid companyId, DateTime applicationDate, CancellationToken ct)
         {
             var date = applicationDate.Date;
