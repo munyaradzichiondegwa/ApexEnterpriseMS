@@ -314,6 +314,11 @@ public sealed class FxSettlementPostingIntegrationTests
         await ctx.SaveChangesAsync();
         await gl.ReverseAsync(company, legacyEur.Id, revaluationDate.AddDays(5),
             "Reverse legacy aggregate before invoice settlement", default, Guid.NewGuid());
+        // The same reversal must not erase the aggregate adjustment from an
+        // earlier as-of settlement. Its current status is already Reversed.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar, firstInvoice, true,
+                "EUR", "USD", revaluationDate.AddDays(4), 50m, 50m, default));
         var eurAfterReversedLegacyAdjustment = await FxSettlementPosting.RevaluedCarryingAsync(ctx,
             company, ar, firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(6), 50m, 50m, default);
         Assert.Equal(65m, eurAfterReversedLegacyAdjustment);
