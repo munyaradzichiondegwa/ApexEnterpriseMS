@@ -33,7 +33,7 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
                 new GlAccount { Id = accumulated, CompanyId = company, Code = "1590", Name = "Accumulated", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = expense, CompanyId = company, Code = "6100", Name = "Expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = bank, CompanyId = company, Code = "1100", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
-            seed.AssetCategories.Add(new AssetCategory { Id = category, CompanyId = company, TenantId = assetTenantId, Name = "Plant", AssetAccountId = cost, AccumulatedDepreciationAccountId = accumulated, DepreciationExpenseAccountId = expense, DefaultUsefulLifeMonths = 60 });
+            seed.AssetCategories.Add(new AssetCategory { Id = category, CompanyId = company, Name = "Plant", AssetAccountId = cost, AccumulatedDepreciationAccountId = accumulated, DepreciationExpenseAccountId = expense, DefaultUsefulLifeMonths = 60 });
             seed.JournalEntries.Add(new JournalEntry { Id = journal, CompanyId = company, EntryNo = "ACQ-1", EntryDate = date, PeriodId = period, Source = JournalSource.Assets, Reference = "FA-1", Status = JournalStatus.Posted,
                 Lines = new List<JournalLine> {
                     new() { Id = line, GlAccountId = cost, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
@@ -170,7 +170,7 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
                 new GlAccount { Id = bankAccountId, CompanyId = companyId, Code = "1100", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
             seed.AssetCategories.Add(new AssetCategory
             {
-                Id = categoryId, CompanyId = companyId, TenantId = assetTenantId, Name = "Disposal currency",
+                Id = categoryId, CompanyId = companyId, Name = "Disposal currency",
                 AssetAccountId = assetAccountId, AccumulatedDepreciationAccountId = accumulatedAccountId,
                 DepreciationExpenseAccountId = expenseAccountId, DefaultUsefulLifeMonths = 60
             });
@@ -264,7 +264,7 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
                 new GlAccount { Id = lossAccountId, CompanyId = companyId, Code = "6100", Name = "Disposal loss", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
             seed.AssetCategories.Add(new AssetCategory
             {
-                Id = categoryId, CompanyId = companyId, TenantId = assetTenantId, Name = "Opening plant",
+                Id = categoryId, CompanyId = companyId, Name = "Opening plant",
                 AssetAccountId = assetAccountId, AccumulatedDepreciationAccountId = accumulatedAccountId,
                 DepreciationExpenseAccountId = lossAccountId, RevaluationSurplusEquityAccountId = surplusAccountId,
                 DefaultUsefulLifeMonths = 120

@@ -82,8 +82,8 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                 }
             });
             seed.AssetCategories.AddRange(
-                new AssetCategory { Id = parentCategoryId, CompanyId = companyId, TenantId = assetTenantId, Name = "Plant and equipment", AssetAccountId = parentAssetAccountId, AccumulatedDepreciationAccountId = parentAccumulatedDepreciationAccountId, DepreciationExpenseAccountId = expenseAccountId, RevaluationSurplusEquityAccountId = revaluationEquityAccountId, DefaultUsefulLifeMonths = 120 },
-                new AssetCategory { Id = componentCategoryId, CompanyId = companyId, TenantId = assetTenantId, Name = "Plant components", AssetAccountId = componentAssetAccountId, AccumulatedDepreciationAccountId = componentAccumulatedDepreciationAccountId, DepreciationExpenseAccountId = expenseAccountId, RevaluationSurplusEquityAccountId = revaluationEquityAccountId, DefaultUsefulLifeMonths = 60 });
+                new AssetCategory { Id = parentCategoryId, CompanyId = companyId, Name = "Plant and equipment", AssetAccountId = parentAssetAccountId, AccumulatedDepreciationAccountId = parentAccumulatedDepreciationAccountId, DepreciationExpenseAccountId = expenseAccountId, RevaluationSurplusEquityAccountId = revaluationEquityAccountId, DefaultUsefulLifeMonths = 120 },
+                new AssetCategory { Id = componentCategoryId, CompanyId = companyId, Name = "Plant components", AssetAccountId = componentAssetAccountId, AccumulatedDepreciationAccountId = componentAccumulatedDepreciationAccountId, DepreciationExpenseAccountId = expenseAccountId, RevaluationSurplusEquityAccountId = revaluationEquityAccountId, DefaultUsefulLifeMonths = 60 });
             seed.FixedAssets.AddRange(
                 new FixedAsset
                 {

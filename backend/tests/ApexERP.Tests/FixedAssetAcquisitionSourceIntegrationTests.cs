@@ -35,7 +35,7 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
                 new GlAccount { Id = accumulated, CompanyId = company, Code = "1590", Name = "Accumulated", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = expense, CompanyId = company, Code = "6100", Name = "Expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = bank, CompanyId = company, Code = "1100", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
-            seed.AssetCategories.Add(new AssetCategory { Id = category, CompanyId = company, TenantId = assetTenantId, Name = "Plant", AssetAccountId = cost, AccumulatedDepreciationAccountId = accumulated, DepreciationExpenseAccountId = expense, DefaultUsefulLifeMonths = 60 });
+            seed.AssetCategories.Add(new AssetCategory { Id = category, CompanyId = company, Name = "Plant", AssetAccountId = cost, AccumulatedDepreciationAccountId = accumulated, DepreciationExpenseAccountId = expense, DefaultUsefulLifeMonths = 60 });
             seed.JournalEntries.AddRange(
                 new JournalEntry { Id = journal, CompanyId = company, EntryNo = "ACQ-1", EntryDate = date, PeriodId = period, Source = JournalSource.Assets, Reference = "FA-1", Status = JournalStatus.Posted,
                     Lines = new List<JournalLine> {
@@ -119,13 +119,13 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
             seed.AssetCategories.AddRange(
                 new AssetCategory
                 {
-                    Id = sourceCategoryId, CompanyId = sourceCompanyId, TenantId = assetTenantId, Name = "Source plant",
+                    Id = sourceCategoryId, CompanyId = sourceCompanyId, Name = "Source plant",
                     AssetAccountId = sourceAssetAccountId, AccumulatedDepreciationAccountId = sourceAccumulatedAccountId,
                     DepreciationExpenseAccountId = sourceExpenseAccountId, DefaultUsefulLifeMonths = 60
                 },
                 new AssetCategory
                 {
-                    Id = targetCategoryId, CompanyId = targetCompanyId, TenantId = assetTenantId, Name = "Target plant",
+                    Id = targetCategoryId, CompanyId = targetCompanyId, Name = "Target plant",
                     AssetAccountId = targetAssetAccountId, AccumulatedDepreciationAccountId = targetAccumulatedAccountId,
                     DepreciationExpenseAccountId = targetExpenseAccountId, DefaultUsefulLifeMonths = 60
                 });
@@ -181,7 +181,7 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
                 new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
             seed.AssetCategories.Add(new AssetCategory
             {
-                Id = categoryId, CompanyId = companyId, TenantId = assetTenantId, Name = "Tagged equipment",
+                Id = categoryId, CompanyId = companyId, Name = "Tagged equipment",
                 AssetAccountId = assetAccountId, AccumulatedDepreciationAccountId = accumulatedAccountId,
                 DepreciationExpenseAccountId = expenseAccountId, DefaultUsefulLifeMonths = 60
             });
