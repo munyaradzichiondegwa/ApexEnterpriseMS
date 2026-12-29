@@ -958,8 +958,8 @@ namespace ApexERP.Application.Services
                         if (!TryReadJson(paymentEvent.AfterValueJson, out var payment) ||
                             !TryReadDate(payment, "PaidAt", out var paidAt) ||
                             !TryReadDecimal(payment, "Amount", out var amount) || amount <= 0m ||
-                            paidAt < acknowledgedAt || paidAt.Date > asOf.Date ||
-                            (previousPaidAt.HasValue && paidAt < previousPaidAt.Value) ||
+                            paidAt.Date < acknowledgedAt.Date || paidAt.Date > asOf.Date ||
+                            (previousPaidAt.HasValue && paidAt.Date < previousPaidAt.Value.Date) ||
                             !TryReadString(payment, "PaymentReference", out var paymentReference) ||
                             string.IsNullOrWhiteSpace(paymentReference) ||
                             !paymentReferences.Add(paymentReference.Trim()) ||
