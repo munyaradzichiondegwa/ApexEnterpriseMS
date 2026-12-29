@@ -333,8 +333,7 @@ namespace ApexERP.Application.Services
                     var nonCashCategories = categories.Where(c =>
                         c is CashFlowCategory.Investing or CashFlowCategory.Financing).Distinct().ToList();
                     if (nonCashCategories.Count == 0) continue;
-                    if (categories.Any(c => c is not (CashFlowCategory.Investing or CashFlowCategory.Financing)) ||
-                        nonCashCategories.Count > 1)
+                    if (categories.Any(c => c is not (CashFlowCategory.Investing or CashFlowCategory.Financing)))
                     {
                         classificationExceptions.Add($"Journal {journal.EntryNo} ({reference}) has ambiguous non-cash investing/financing classifications.");
                         continue;
