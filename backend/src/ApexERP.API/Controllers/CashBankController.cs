@@ -10,13 +10,19 @@ using Microsoft.EntityFrameworkCore;
 namespace ApexERP.API.Controllers
 {
     public record ImportBankLineRequest(DateTime TransactionDate, string Description, decimal Debit, decimal Credit, string? Reference);
+    public record RegisterBankTransactionFromJournalRequest(Guid JournalEntryId, string BankReference);
 
     [Route("api/v1/cashbank")]
     public class CashBankController : ApiControllerBase
     {
         private readonly ApexErpDbContext _db;
+        private readonly AuditService? _audit;
 
-        public CashBankController(ApexErpDbContext db, GlPostingService gl) => _db = db;
+        public CashBankController(ApexErpDbContext db, GlPostingService gl, AuditService? audit = null)
+        {
+            _db = db;
+            _audit = audit;
+        }
 
         [HttpGet("accounts")]
         [HasPermission(Permissions.CashBankRead)]
@@ -97,6 +103,142 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetTransactions(Guid bankAccountId) =>
             Ok(await _db.BankTransactions.Where(t => t.CompanyId == CompanyId && t.BankAccountId == bankAccountId)
                 .OrderByDescending(t => t.TransactionDate).ToListAsync());
+
+        [HttpGet("accounts/{bankAccountId}/eligible-journals")]
+        [HasPermission(Permissions.CashBankWrite)]
+        public async Task<IActionResult> GetEligibleBankJournals(Guid bankAccountId, CancellationToken ct)
+        {
+            var account = await _db.BankAccounts.AsNoTracking().FirstOrDefaultAsync(x =>
+                x.CompanyId == CompanyId && x.Id == bankAccountId, ct);
+            if (account == null) return NotFound();
+            var glAccount = await _db.GlAccounts.AsNoTracking().FirstOrDefaultAsync(x =>
+                x.CompanyId == CompanyId && x.Id == account.GlAccountId, ct);
+            if (glAccount == null || !glAccount.IsActive || !glAccount.IsPostable ||
+                glAccount.Type != GlAccountType.Asset || !glAccount.IsBankAccount ||
+                !string.Equals(glAccount.Currency, account.Currency, StringComparison.OrdinalIgnoreCase))
+                return Conflict(new { error = "The registered bank account no longer maps to an eligible bank-designated Asset GL account." });
+
+            var candidateJournalIds = await (
+                from line in _db.JournalLines.AsNoTracking()
+                join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                where journal.CompanyId == CompanyId && journal.Status == JournalStatus.Posted &&
+                    !journal.ReversalOfId.HasValue &&
+                    (journal.Source == JournalSource.Manual || journal.Source == JournalSource.Bank) &&
+                    journal.EntryDate.Date <= DateTime.UtcNow.Date &&
+                    line.GlAccountId == account.GlAccountId &&
+                    line.Currency.ToUpper() == account.Currency.ToUpper()
+                group line by line.JournalEntryId into bankLines
+                where bankLines.Count() == 1
+                select bankLines.Key
+            ).ToListAsync(ct);
+
+            var candidates = await (
+                from journal in _db.JournalEntries.AsNoTracking()
+                join line in _db.JournalLines.AsNoTracking() on journal.Id equals line.JournalEntryId
+                where journal.CompanyId == CompanyId && candidateJournalIds.Contains(journal.Id) &&
+                    line.GlAccountId == account.GlAccountId &&
+                    ((line.Debit > 0m && line.Credit == 0m) || (line.Credit > 0m && line.Debit == 0m)) &&
+                    !_db.BankTransactions.Any(x => x.CompanyId == CompanyId &&
+                        x.BankAccountId == bankAccountId && x.JournalEntryId == journal.Id)
+                orderby journal.EntryDate descending, journal.EntryNo descending
+                select new
+                {
+                    JournalEntryId = journal.Id, journal.EntryNo, journal.Reference,
+                    journal.Description, journal.EntryDate, Currency = line.Currency,
+                    BankDebit = line.Credit, BankCredit = line.Debit
+                }).ToListAsync(ct);
+            return Ok(candidates);
+        }
+
+        [HttpPost("accounts/{bankAccountId}/transactions")]
+        [HasPermission(Permissions.CashBankWrite)]
+        public async Task<IActionResult> RegisterTransactionFromJournal(
+            Guid bankAccountId, [FromBody] RegisterBankTransactionFromJournalRequest request,
+            CancellationToken ct)
+        {
+            if (request.JournalEntryId == Guid.Empty || string.IsNullOrWhiteSpace(request.BankReference) ||
+                request.BankReference.Trim().Length > 200)
+                return BadRequest(new { error = "A posted journal and the exact bank-statement reference are required." });
+            try
+            {
+                var transaction = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                    await _db.AcquireTransactionLockAsync(
+                        $"bank-register-journal:{CompanyId:N}:{bankAccountId:N}:{request.JournalEntryId:N}", token);
+
+                    var account = await _db.BankAccounts.SingleOrDefaultAsync(x =>
+                        x.CompanyId == CompanyId && x.Id == bankAccountId, token)
+                        ?? throw new InvalidOperationException("The bank account does not exist in the active company.");
+                    var glAccount = await _db.GlAccounts.SingleOrDefaultAsync(x =>
+                        x.CompanyId == CompanyId && x.Id == account.GlAccountId, token)
+                        ?? throw new InvalidOperationException("The registered bank account's GL mapping is missing.");
+                    if (!glAccount.IsActive || !glAccount.IsPostable || glAccount.Type != GlAccountType.Asset ||
+                        !glAccount.IsBankAccount ||
+                        !string.Equals(glAccount.Currency, account.Currency, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("The registered bank account must map to an active, postable, bank-designated Asset GL account with matching currency.");
+
+                    var journal = await _db.JournalEntries.Include(x => x.Lines).SingleOrDefaultAsync(x =>
+                        x.CompanyId == CompanyId && x.Id == request.JournalEntryId, token)
+                        ?? throw new InvalidOperationException("The selected journal does not exist in the active company.");
+                    if (journal.Status != JournalStatus.Posted || journal.ReversalOfId.HasValue ||
+                        (journal.Source != JournalSource.Manual && journal.Source != JournalSource.Bank) ||
+                        journal.EntryDate.Date > DateTime.UtcNow.Date)
+                        throw new InvalidOperationException("Only a current, posted, unreversed Manual or Bank journal can be registered as a bank movement.");
+
+                    var bankLines = journal.Lines.Where(x => x.GlAccountId == account.GlAccountId).ToList();
+                    if (bankLines.Count != 1)
+                        throw new InvalidOperationException("The journal must contain exactly one movement on the selected bank GL account.");
+                    var bankLine = bankLines[0];
+                    if (bankLine.Debit < 0m || bankLine.Credit < 0m ||
+                        (bankLine.Debit > 0m && bankLine.Credit > 0m) ||
+                        (bankLine.Debit == 0m && bankLine.Credit == 0m) ||
+                        !string.Equals(bankLine.Currency, account.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        bankLine.ExchangeRate <= 0m ||
+                        Math.Abs(bankLine.BaseDebit - bankLine.Debit * bankLine.ExchangeRate) > 0.005m ||
+                        Math.Abs(bankLine.BaseCredit - bankLine.Credit * bankLine.ExchangeRate) > 0.005m)
+                        throw new InvalidOperationException("The selected journal's bank GL movement must be a valid single-sided amount in the registered bank currency.");
+
+                    if (journal.Lines.Count < 2 ||
+                        Math.Abs(journal.Lines.Sum(x => x.BaseDebit) - journal.Lines.Sum(x => x.BaseCredit)) > 0.005m ||
+                        journal.Lines.Any(x => x.Debit < 0m || x.Credit < 0m ||
+                            (x.Debit > 0m && x.Credit > 0m) ||
+                            (x.BaseDebit > 0m && x.BaseCredit > 0m) ||
+                            x.ExchangeRate <= 0m ||
+                            Math.Abs(x.BaseDebit - x.Debit * x.ExchangeRate) > 0.005m ||
+                            Math.Abs(x.BaseCredit - x.Credit * x.ExchangeRate) > 0.005m))
+                        throw new InvalidOperationException("The selected journal is not a balanced, line-valid posted journal.");
+
+                    if (await _db.BankTransactions.AnyAsync(x =>
+                        x.CompanyId == CompanyId && x.BankAccountId == bankAccountId &&
+                        x.JournalEntryId == journal.Id, token))
+                        throw new InvalidOperationException("This posted journal already has a bank-register transaction for the selected account.");
+
+                    var bankTransaction = new BankTransaction
+                    {
+                        Id = Guid.NewGuid(), CompanyId = CompanyId, BankAccountId = bankAccountId,
+                        TransactionDate = journal.EntryDate,
+                        Description = string.IsNullOrWhiteSpace(journal.Description)
+                            ? (journal.Reference ?? journal.EntryNo) : journal.Description,
+                        // BankTransaction uses bank-statement signs: a GL credit is a bank debit/outflow,
+                        // and a GL debit is a bank credit/inflow.
+                        Debit = bankLine.Credit, Credit = bankLine.Debit,
+                        Reference = request.BankReference.Trim(), IsReconciled = false,
+                        JournalEntryId = journal.Id
+                    };
+                    _db.BankTransactions.Add(bankTransaction);
+                    _audit?.Record(CompanyId, UserId, "BankTransaction.RegisteredFromJournal", "Banking",
+                        nameof(BankTransaction), bankTransaction.Id, null,
+                        new { bankTransaction.BankAccountId, bankTransaction.JournalEntryId,
+                            bankTransaction.TransactionDate, bankTransaction.Debit,
+                            bankTransaction.Credit, bankTransaction.Reference });
+                    await _db.SaveChangesAsync(token);
+                    return bankTransaction;
+                }, ct);
+                return Ok(transaction);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
 
         /// <summary>
         /// Retired legacy ingestion path. It created unjournaled BankTransaction rows and
