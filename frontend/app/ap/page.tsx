@@ -4,8 +4,10 @@ import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { PayablesControlsWorkspace } from "@/components/PayablesControlsWorkspace";
 import { api, extractErrorMessage } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 
 export default function ApPage() {
+  const { can } = useAuth();
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [vendorCandidates, setVendorCandidates] = useState<any[]>([]);
   const [vendorLinkDrafts, setVendorLinkDrafts] = useState<Record<string, { vendorId: string; reason: string; evidenceReference: string }>>({});
@@ -100,6 +102,19 @@ export default function ApPage() {
     try {
       await api.post(`/ap/invoices/${id}/reverse`, { reversalDate: new Date().toISOString(), reason: reason.trim() });
       setError(null); load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function reversePayment(id:string) {
+    const reason = window.prompt("Reason for reversing this supplier payment:");
+    if (!reason?.trim()) return;
+    const bankReference = window.prompt("Bank statement reversal reference (optional):")?.trim() || null;
+    try {
+      await api.post(`/ap/payments/${id}/reverse`, {
+        reversalDate: new Date().toISOString(), reason: reason.trim(), bankReference
+      });
+      setError(null);
+      load();
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
@@ -242,7 +257,7 @@ export default function ApPage() {
       )}
       {tab === "payments" && (
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-          <section className="card overflow-x-auto xl:col-span-2"><h2 className="font-semibold mb-3">Supplier payment register</h2><table className="table-base"><thead><tr><th>Date</th><th>Supplier</th><th>Reference</th><th>Amount</th><th>Currency</th></tr></thead><tbody>{payments.map(p=><tr key={p.id}><td>{new Date(p.paymentDate).toLocaleDateString()}</td><td>{suppliers.find(s=>s.id===p.supplierId)?.name||p.supplierId}</td><td>{p.bankReference||"—"}</td><td className="text-right">{Number(p.amount).toFixed(2)}</td><td>{p.currency}</td></tr>)}</tbody></table></section>
+          <section className="card overflow-x-auto xl:col-span-2"><h2 className="font-semibold mb-3">Supplier payment register</h2><table className="table-base"><thead><tr><th>Date</th><th>Supplier</th><th>Payment</th><th>Reference</th><th className="text-right">Amount</th><th>Currency</th><th>Reversal</th></tr></thead><tbody>{payments.map(p=><tr key={p.id}><td>{new Date(p.paymentDate).toLocaleDateString()}</td><td>{suppliers.find(s=>s.id===p.supplierId)?.name||p.supplierId}</td><td>{p.paymentNo||p.id}</td><td>{p.bankReference||"—"}</td><td className="text-right">{Number(p.amount).toFixed(2)}</td><td>{p.currency}</td><td>{p.canReverse && can("gl.journals.reverse") ? <button type="button" className="btn-secondary text-xs" onClick={()=>void reversePayment(p.id)}>Reverse payment</button> : <span className="text-xs text-slate-500">{p.canReverse ? "Reversal permission required" : "Not reversible"}</span>}</td></tr>)}</tbody></table></section>
           <form onSubmit={createPayment} className="card space-y-3">
             <h2 className="font-semibold">Pay and allocate supplier invoices</h2>
             <div><label className="label">Supplier</label><select className="input" required value={paymentForm.supplierId} onChange={e=>{const s=suppliers.find(x=>x.id===e.target.value);setPaymentForm({...paymentForm,supplierId:e.target.value,currency:s?.currency||"USD",allocations:{}})}}><option value="">Select supplier</option>{suppliers.filter(s=>s.isActive).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
