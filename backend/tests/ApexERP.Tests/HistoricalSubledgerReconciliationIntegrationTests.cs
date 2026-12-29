@@ -42,7 +42,7 @@ public sealed class HistoricalSubledgerReconciliationIntegrationTests
         Assert.Equal("Reconciled", run.Status);
         Assert.Equal(0m, run.SubledgerTotal);
         Assert.Equal(0m, run.GlTotal);
-        Assert.Contains("No inventory movements", run.Explanation, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("No inventory items, movements or cost layers", run.Explanation, StringComparison.OrdinalIgnoreCase);
     }
 
     [PostgresFact]
