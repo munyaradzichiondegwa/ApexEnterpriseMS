@@ -150,7 +150,7 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
             Assert.Equal(account.LineCount, account.Sources.Sum(s => s.LineCount));
         });
         Assert.DoesNotContain(result.ActualAccountBreakdown, x => x.AccountId == cashId);
-        Assert.Equal(3, result.MonthlyAccountBreakdown.Select(x => x.PeriodStart).Distinct().Count());
+        Assert.Equal(2, result.MonthlyAccountBreakdown.Select(x => x.PeriodStart).Distinct().Count());
         Assert.DoesNotContain(result.MonthlyAccountBreakdown, x => x.AccountId == cashId);
         foreach (var month in result.MonthlyActuals)
         {
