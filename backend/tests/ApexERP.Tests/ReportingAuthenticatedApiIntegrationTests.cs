@@ -261,7 +261,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new JournalLine
                 {
                     JournalEntryId = scenarioBaseline.Id, GlAccountId = parentProjectExpenseId,
-                    Debit = 20m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 20m
+                    Debit = 20m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 20m,
+                    ProjectId = parentProjectId, GrantId = parentGrantId, FundCentreId = parentFundCentreId
                 },
                 new JournalLine
                 {
