@@ -37,8 +37,46 @@ namespace ApexERP.Application.Services
                     x.Action == "Project.TimesheetLabourAllocated")
                 .Select(x => x.AfterValueJson)
                 .ToListAsync(ct);
-            if (evidence.Count != 1 || string.IsNullOrWhiteSpace(evidence[0]))
-                return "the allocation has no unique immutable timesheet-to-payroll source evidence.";
+            if (evidence.Count == 0 || evidence.Any(string.IsNullOrWhiteSpace))
+                return "the allocation has no complete immutable timesheet-to-payroll source evidence.";
+
+            var activeEvidence = new List<string>();
+            var historicalJournalIds = new List<Guid>();
+            foreach (var payload in evidence)
+            {
+                if (!TryReadJson(payload, out var root) ||
+                    !TryReadGuid(root, "journalId", out var evidenceJournalId) ||
+                    !TryReadGuid(root, "projectId", out var evidenceProjectId) ||
+                    evidenceProjectId != timesheet.ProjectId)
+                    return "the immutable timesheet allocation evidence is malformed or identifies another project.";
+                if (evidenceJournalId == allocation.Id)
+                    activeEvidence.Add(payload!);
+                else
+                    historicalJournalIds.Add(evidenceJournalId);
+            }
+
+            if (activeEvidence.Count != 1 ||
+                historicalJournalIds.Distinct().Count() != historicalJournalIds.Count)
+                return "the active allocation does not have exactly one unique immutable timesheet-to-payroll source event.";
+
+            if (historicalJournalIds.Count > 0)
+            {
+                var historicalJournals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && historicalJournalIds.Contains(x.Id))
+                    .ToListAsync(ct);
+                if (historicalJournals.Count != historicalJournalIds.Count)
+                    return "a prior project labour allocation audit event no longer resolves to its original journal.";
+                foreach (var historical in historicalJournals)
+                {
+                    var reversals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                        .Where(x => x.CompanyId == companyId && x.ReversalOfId == historical.Id &&
+                            x.Status == JournalStatus.Posted).ToListAsync(ct);
+                    if (historical.Status != JournalStatus.Reversed || reversals.Count != 1 ||
+                        !JournalReversesExactly(historical, reversals[0]) ||
+                        historical.Reference != $"PROJECT-LABOUR-{timesheet.Id:N}")
+                        return "a prior project labour allocation was replaced without an exact posted reversal.";
+                }
+            }
 
             Guid payrollRunId;
             Guid journalId;
@@ -47,7 +85,7 @@ namespace ApexERP.Application.Services
             string currency;
             try
             {
-                using var document = JsonDocument.Parse(evidence[0]!);
+                using var document = JsonDocument.Parse(activeEvidence[0]);
                 var root = document.RootElement;
                 payrollRunId = root.GetProperty("payrollRunId").GetGuid();
                 journalId = root.GetProperty("journalId").GetGuid();
