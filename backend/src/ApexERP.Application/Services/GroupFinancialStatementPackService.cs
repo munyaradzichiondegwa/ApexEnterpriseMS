@@ -1495,7 +1495,7 @@ public sealed class GroupFinancialStatementPackService
                     var buckets = new[]
                     {
                         ("Current", row.Current), ("1–30 days", row.Days30),
-                        ("31–60 days", row.Days60), ("61–90 days", row.Days90Plus)
+                        ("31–60 days", row.Days60), ("Over 60 days", row.Days90Plus)
                     };
                     foreach (var (caption, amount) in buckets.Where(x => x.Item2 != 0m))
                         TryTranslate(company.Id, company.Name, functionalCurrency, periodEnd, amount,
@@ -1513,7 +1513,7 @@ public sealed class GroupFinancialStatementPackService
                     var buckets = new[]
                     {
                         ("Current", row.Current), ("1–30 days", row.Days30),
-                        ("31–60 days", row.Days60), ("61–90 days", row.Days90Plus)
+                        ("31–60 days", row.Days60), ("Over 60 days", row.Days90Plus)
                     };
                     foreach (var (caption, amount) in buckets.Where(x => x.Item2 != 0m))
                         TryTranslate(company.Id, company.Name, functionalCurrency, periodEnd, amount,
