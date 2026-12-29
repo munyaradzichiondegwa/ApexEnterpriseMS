@@ -9,7 +9,7 @@ public sealed class Ifrs18CashFlowStartingPointTests
     public void Pre_2027_periods_retain_profit_or_loss_starting_point()
     {
         var result = CashFlowStatementService.ResolveIfrs18CashFlowStartingPoint(
-            120m, new DateTime(2026, 12, 31), true, 80m, 100m, 80m, 0m, 120m);
+            120m, false, true, 80m, 100m, 80m, 0m, 120m);
 
         Assert.False(result.IsApplicable);
         Assert.True(result.IsComplete);
@@ -21,7 +21,7 @@ public sealed class Ifrs18CashFlowStartingPointTests
     public void Full_ifrs_2027_period_starts_with_operating_profit_and_adds_back_income_tax_expense()
     {
         var result = CashFlowStatementService.ResolveIfrs18CashFlowStartingPoint(
-            80m, new DateTime(2027, 1, 1), true, 60m, 100m, 80m, 0m, 80m);
+            80m, true, true, 60m, 100m, 80m, 0m, 80m);
 
         Assert.True(result.IsApplicable);
         Assert.True(result.IsComplete);
@@ -33,7 +33,7 @@ public sealed class Ifrs18CashFlowStartingPointTests
     public void Incomplete_ifrs18_mapping_fails_closed_in_2027()
     {
         var result = CashFlowStatementService.ResolveIfrs18CashFlowStartingPoint(
-            80m, new DateTime(2027, 1, 1), false, 60m, 100m, 80m, 0m, 80m);
+            80m, true, false, 60m, 100m, 80m, 0m, 80m);
 
         Assert.True(result.IsApplicable);
         Assert.False(result.IsComplete);
