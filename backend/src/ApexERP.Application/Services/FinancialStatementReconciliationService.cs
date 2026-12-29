@@ -70,8 +70,8 @@ public static class FinancialStatementReconciliationService
             "Statement of changes in equity closing balance equals balance-sheet equity.");
 
         Add("CF-001", "Operating cash-flow detail cross-cast",
-            Sum(cashFlow.NetCashFromOperating - cashFlow.NetProfit - cashFlow.OperatingAdjustments.Sum(x => x.Amount)),
-            "Profit plus disclosed operating adjustments equals net operating cash flow.");
+            Sum(cashFlow.NetCashFromOperating - cashFlow.OperatingProfitStartingPoint - cashFlow.OperatingAdjustments.Sum(x => x.Amount)),
+            $"{cashFlow.OperatingProfitStartingPointLabel} plus disclosed operating adjustments equals net operating cash flow.");
         Add("CF-002", "Investing cash-flow detail cross-cast",
             Sum(cashFlow.NetCashFromInvesting - cashFlow.InvestingActivities.Sum(x => x.Amount)),
             "Investing cash-flow lines equal the investing subtotal.");
