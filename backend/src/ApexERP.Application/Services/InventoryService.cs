@@ -74,6 +74,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var balance = await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
                     x.Id == lotBalanceId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The traceability balance was not found in this company.");
@@ -151,6 +152,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", token);
                 var item = await _db.InventoryItems.FirstOrDefaultAsync(
                     i => i.Id == itemId && i.CompanyId == companyId && i.IsActive, token)
@@ -329,6 +331,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", token);
                 var item = await _db.InventoryItems.FirstOrDefaultAsync(
                     i => i.Id == itemId && i.CompanyId == companyId && i.IsActive, token)
@@ -606,6 +609,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync<Guid?>(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("inventory:supplier-return-ppv:" +
                     companyId.ToString("N") + ":" + reference, token);
                 var grniAccountId = await ResolveConfiguredAccountAsync(companyId,
@@ -739,6 +743,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"inventory:count-number:{companyId:N}:{countDate:yyyyMMdd}", token);
                 if (warehouseId.HasValue && !await _db.Warehouses.AnyAsync(x =>
                     x.Id == warehouseId.Value && x.CompanyId == companyId && x.IsActive, token))
@@ -846,6 +851,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("inventory:count:" +
                     companyId.ToString("N") + ":" + countId.ToString("N"), token);
                 var count = await _db.InventoryCounts.FirstOrDefaultAsync(x =>
@@ -930,6 +936,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A non-negative physical quantity and recorder are required.");
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"inventory:count:{companyId:N}:{countId:N}", token);
                 var count = await _db.InventoryCounts.FirstOrDefaultAsync(x =>
                     x.Id == countId && x.CompanyId == companyId, token)
@@ -1026,6 +1033,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A posting user is required.");
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"inventory:count:{companyId:N}:{countId:N}", token);
                 var count = await _db.InventoryCounts.FirstOrDefaultAsync(x =>
                     x.Id == countId && x.CompanyId == companyId, token)
@@ -1147,6 +1155,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", token);
                 if (_db.CurrentCompanyId != companyId)
                     throw new InvalidOperationException("The active company context does not match the inventory company.");
@@ -1338,6 +1347,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", token);
                 if (_db.CurrentCompanyId != companyId)
                     throw new InvalidOperationException("The active company context does not match the inventory allocation company.");
