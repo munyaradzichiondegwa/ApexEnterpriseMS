@@ -463,7 +463,7 @@ namespace ApexERP.Application.Services
                 if (invoice.WhtAmount > 0)
                     glLines.Add(new GlLineRequest(whtPayableAccountId, 0, invoice.WhtAmount, invoice.Currency,
                         invoice.ExchangeRate, null, "WHT withheld, payable to ZIMRA", invoice.FundCentreId, invoice.GrantId));
-                glLines.Add(new GlLineRequest(apControlAccountId, 0, invoice.Total - invoice.WhtAmount, invoice.Currency, invoice.ExchangeRate, null, $"AP: {invoice.InvoiceNo}"));
+                glLines.Add(new GlLineRequest(apControlAccountId, 0, invoice.Total - invoice.WhtAmount, invoice.Currency, invoice.ExchangeRate, projectCostCentreId, $"AP: {invoice.InvoiceNo}", invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId));
 
                 var journal = await _gl.PostAsync(companyId, invoice.InvoiceDate, JournalSource.AP,
                     $"AP Invoice {invoice.InvoiceNo}", invoice.InvoiceNo, glLines, token);
