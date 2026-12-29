@@ -107,6 +107,10 @@ public static class FxSettlementPosting
                 .Select(x => new { x.Currency, x.ExchangeRate }).SingleOrDefaultAsync(ct);
         if (invoiceEvidence == null || invoiceEvidence.ExchangeRate <= 0m)
             throw new InvalidOperationException("The invoice currency and original exchange rate are unavailable for prior-settlement evidence.");
+        var functionalCurrency = await db.Companies.AsNoTracking().Where(x => x.Id == companyId)
+            .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(ct);
+        if (string.IsNullOrWhiteSpace(functionalCurrency))
+            throw new InvalidOperationException("The company's functional currency is unavailable for prior-settlement evidence.");
 
         var journals = await db.JournalEntries.AsNoTracking().Include(x => x.Lines).Where(x =>
             ids.Contains(x.Id) && x.CompanyId == companyId).ToListAsync(ct);
@@ -143,7 +147,10 @@ public static class FxSettlementPosting
                 adjustmentLines.Count > 1 ||
                 adjustmentLines.Any(line => line.Debit < 0m || line.Credit < 0m ||
                     (line.Debit > 0m && line.Credit > 0m) ||
-                    line.Currency == invoiceEvidence.Currency))
+                    !string.Equals(line.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                    Math.Abs(line.ExchangeRate - 1m) > 0.0000001m ||
+                    Math.Abs(line.BaseDebit - JournalValidator.Round(line.Debit)) > 0.01m ||
+                    Math.Abs(line.BaseCredit - JournalValidator.Round(line.Credit)) > 0.01m))
                 throw new InvalidOperationException("Prior settlement carrying releases cannot be verified against an active, exact posted control-account journal.");
         }
         if (journals.Count != ids.Length)
