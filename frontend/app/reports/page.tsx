@@ -1025,7 +1025,7 @@ export default function ReportsPage() {
                 <div className="card overflow-x-auto">
                   <h3 className="font-semibold mb-2">Approved public-sector budget vs scenario forecast</h3>
                   <p className="text-xs text-slate-500 mb-2">{scenarioAnalysis.scenarioPublicSectorBudgetAlignment.basis}</p>
-                  <p className="text-xs mb-2">Comparable: {scenarioAnalysis.scenarioPublicSectorBudgetAlignment.isComparable ? "Yes" : "No — fiscal period or fund-centre scope is not aligned"}</p>
+                  <p className="text-xs mb-2">Period aligned: {scenarioAnalysis.scenarioPublicSectorBudgetAlignment.isPeriodAligned ? "Yes" : "No"} · Comparable: {scenarioAnalysis.scenarioPublicSectorBudgetAlignment.isComparable ? "Yes" : "No — fiscal period or fund-centre scope is not aligned"}</p>
                   {scenarioAnalysis.scenarioPublicSectorBudgetAlignment.scenarios ? scenarioAnalysis.scenarioPublicSectorBudgetAlignment.scenarios.map((scenario: any) => (
                     <div key={scenario.name} className="mb-4">
                       <strong>{scenario.name}</strong>
