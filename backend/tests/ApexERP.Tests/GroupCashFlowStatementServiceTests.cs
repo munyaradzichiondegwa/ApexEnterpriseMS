@@ -84,4 +84,18 @@ public sealed class GroupCashFlowStatementServiceTests
 
         Assert.Equal(0m, amount);
     }
+
+    [Theory]
+    [InlineData(GlAccountType.Asset, CashFlowCategory.NotApplicable, true)]
+    [InlineData(GlAccountType.Liability, CashFlowCategory.NotApplicable, true)]
+    [InlineData(GlAccountType.Equity, CashFlowCategory.NotApplicable, true)]
+    [InlineData(GlAccountType.Expense, CashFlowCategory.NotApplicable, false)]
+    [InlineData(GlAccountType.Asset, CashFlowCategory.Operating, false)]
+    [InlineData(GlAccountType.Asset, CashFlowCategory.Investing, false)]
+    public void Group_non_cash_balance_sheet_movements_require_classification(
+        GlAccountType accountType, CashFlowCategory category, bool expected)
+    {
+        Assert.Equal(expected,
+            GroupCashFlowStatementService.IsUnclassifiedNonCashBalanceSheetMovement(accountType, category));
+    }
 }
