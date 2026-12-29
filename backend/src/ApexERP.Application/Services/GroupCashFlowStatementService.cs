@@ -35,6 +35,14 @@ public sealed class GroupCashFlowStatementService
     internal static bool IsNonCashDisclosureClassifiable(CashFlowCategory? category) =>
         category is CashFlowCategory.Investing or CashFlowCategory.Financing;
 
+    internal static decimal CalculateNonCashInvestingFinancingAmount(
+        IEnumerable<(CashFlowCategory? Category, decimal Debit, decimal Credit)> counterpartLines)
+    {
+        var relevant = counterpartLines.Where(x =>
+            x.Category is CashFlowCategory.Investing or CashFlowCategory.Financing).ToList();
+        return Math.Max(relevant.Sum(x => x.Debit), relevant.Sum(x => x.Credit));
+    }
+
     internal static CashFlowCategory? ResolveCashCategory(IEnumerable<CashFlowCategory> counterparts)
     {
         var categories = counterparts.Distinct().ToArray();
@@ -147,8 +155,8 @@ public sealed class GroupCashFlowStatementService
             var cash = journal.Where(x => cashAccountIds.Contains(x.GlAccountId)).Sum(x => x.BaseDebit - x.BaseCredit);
             var counterpart = journal.Where(x => !cashAccountIds.Contains(x.GlAccountId)).ToList();
             var category = ResolveCashCategory(counterpart.Select(x => x.CashFlowCategory));
-            var nonCash = counterpart.Where(x => x.CashFlowCategory is CashFlowCategory.Investing or CashFlowCategory.Financing)
-                .Sum(x => Math.Abs(x.BaseDebit - x.BaseCredit));
+            var nonCash = CalculateNonCashInvestingFinancingAmount(counterpart.Select(x =>
+                ((CashFlowCategory?)x.CashFlowCategory, x.BaseDebit, x.BaseCredit)));
             if (cash != 0m || nonCash != 0m)
                 journals[journal.Key.JournalId] = new CashJournal(journal.Key.JournalId, journal.Key.CompanyId,
                     journal.Key.EntryDate, journal.Key.EntryNo, cash,
