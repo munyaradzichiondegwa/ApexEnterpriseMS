@@ -189,6 +189,9 @@ public sealed class ArApSettlementChronologyIntegrationTests
                 "EUR", 10m, PaymentMethod.BankTransfer, Guid.NewGuid(), apControlId,
                 new Dictionary<Guid, decimal> { [apInvoiceId] = 10m }));
         Assert.Contains("settlement-date exchange rate", apError.Message);
+        // A rolled-back transaction does not restore EF's in-memory entity snapshots.
+        // Clear tracked mutations before asserting the persisted invoice balances.
+        ctx.ChangeTracker.Clear();
         Assert.Equal(2, await ctx.JournalEntries.CountAsync());
         Assert.Empty(await ctx.ArReceipts.ToListAsync());
         Assert.Empty(await ctx.ApPayments.ToListAsync());
