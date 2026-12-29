@@ -155,6 +155,7 @@ namespace ApexERP.Application.Services
         public Task<JournalEntry> ReverseAsync(Guid companyId, Guid journalEntryId, DateTime reversalDate, string reason,
             CancellationToken ct = default, Guid? userId = null)
         {
+            userId ??= _db.CurrentUserId;
             if (string.IsNullOrWhiteSpace(reason))
                 throw new InvalidOperationException("A reason is required to reverse a journal entry.");
 
