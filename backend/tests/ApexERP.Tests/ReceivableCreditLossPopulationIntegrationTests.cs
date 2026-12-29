@@ -54,7 +54,7 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
                 Id = id, CompanyId = companyId, CustomerId = customerId, InvoiceNo = invoiceNo,
                 InvoiceDate = invoiceDate, DueDate = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc),
                 Currency = "USD", ExchangeRate = 1m, Subtotal = total, VatAmount = 0m,
-                WhtAmount = 0m, Total = total, Outstanding = outstanding, Status = status,
+                Total = total, Outstanding = outstanding, Status = status,
                 JournalEntryId = journalId
             };
 
