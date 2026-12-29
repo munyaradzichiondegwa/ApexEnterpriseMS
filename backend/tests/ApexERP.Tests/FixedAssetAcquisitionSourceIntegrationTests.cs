@@ -44,9 +44,19 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
                     } },
                 new JournalEntry { Id = apJournal, CompanyId = company, EntryNo = "AP-FA-1", EntryDate = date, PeriodId = period, Source = JournalSource.AP, Reference = "PINV-FA-001", Status = JournalStatus.Posted,
                     Lines = new List<JournalLine> {
-                        new() { Id = apLine, GlAccountId = cost, Debit = 200m, BaseDebit = 200m, Currency = "USD", ExchangeRate = 1m },
+                        new() { Id = apLine, GlAccountId = cost, Debit = 200m, BaseDebit = 200m, Currency = "USD", ExchangeRate = 1m, Narrative = "Purchase expense/asset" },
                         new() { Id = Guid.NewGuid(), GlAccountId = bank, Credit = 200m, BaseCredit = 200m, Currency = "USD", ExchangeRate = 1m }
                     } });
+            var supplier = new Supplier { Id = Guid.NewGuid(), CompanyId = company, Code = "FA-SUP", Name = "Asset supplier", Currency = "USD" };
+            seed.Suppliers.Add(supplier);
+            seed.ApInvoices.Add(new ApInvoice
+            {
+                CompanyId = company, SupplierId = supplier.Id, InvoiceNo = "PINV-FA-001",
+                InvoiceDate = date, DueDate = date, Currency = "USD", ExchangeRate = 1m,
+                Subtotal = 200m, Total = 200m, Outstanding = 200m, Status = InvoiceStatus.Posted,
+                JournalEntryId = apJournal,
+                Lines = new List<ApInvoiceLine> { new() { GlAccountId = cost, Quantity = 1m, UnitCost = 200m, LineSubtotal = 200m, LineTotal = 200m } }
+            });
             await seed.SaveChangesAsync();
         }
         await using var ctx = db.NewContext(company, tenantId: assetTenantId);
