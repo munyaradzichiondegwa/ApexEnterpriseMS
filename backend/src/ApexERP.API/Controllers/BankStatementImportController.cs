@@ -577,14 +577,61 @@ public sealed class BankStatementImportController : ApiControllerBase
                 var bankTransactions = await _db.BankTransactions.Where(x =>
                     x.CompanyId == CompanyId && x.BankAccountId == item.BankAccountId &&
                     x.TransactionDate >= item.PeriodStart && x.TransactionDate < item.PeriodEnd).ToListAsync(token);
-                var matchedIds = lines.Where(x => x.Status == BankStatementImportedTransactionStatus.Matched)
-                    .Select(x => x.MatchedBankTransactionId!.Value).ToHashSet();
-                if (bankTransactions.Any(x => !x.IsReconciled || !x.MatchedStatementLineHash.HasValue ||
-                    !matchedIds.Contains(x.Id) || !lines.Any(line => line.Id == x.MatchedStatementLineHash.Value &&
-                        line.MatchedBankTransactionId == x.Id)))
-                    throw new InvalidOperationException("The live bank-transaction population contains unmatched or unreconciled records.");
-                if (matchedIds.Count != bankTransactions.Count)
-                    throw new InvalidOperationException("Imported-to-ledger matching is not one-to-one for the complete bank-account period.");
+                var matchedIds = lines.Select(x => x.MatchedBankTransactionId!.Value).ToHashSet();
+                if (matchedIds.Count != lines.Count)
+                    throw new InvalidOperationException("Each imported statement row must map to a different cashbook transaction.");
+                var bankTransactionsById = bankTransactions.ToDictionary(x => x.Id);
+                if (lines.Any(line =>
+                    !bankTransactionsById.TryGetValue(line.MatchedBankTransactionId!.Value, out var bankTransaction) ||
+                    !bankTransaction.IsReconciled ||
+                    bankTransaction.MatchedStatementLineHash != line.Id ||
+                    bankTransaction.TransactionDate != line.TransactionDate ||
+                    bankTransaction.Debit != line.Debit || bankTransaction.Credit != line.Credit ||
+                    !string.Equals(bankTransaction.Reference?.Trim() ?? string.Empty,
+                        line.Reference?.Trim() ?? string.Empty, StringComparison.Ordinal)))
+                    throw new InvalidOperationException("Every imported statement row must still map one-to-one to its exact reconciled cashbook transaction.");
+
+                // Cashbook items that have not yet cleared the bank are valid outstanding
+                // reconciling items. Revalidate only the transactions actually matched to
+                // this statement, not every cashbook movement in the statement period.
+                var bankAccount = await _db.BankAccounts.SingleAsync(x =>
+                    x.CompanyId == CompanyId && x.Id == item.BankAccountId, token);
+                var matchedJournalIds = lines.Select(line =>
+                    bankTransactionsById[line.MatchedBankTransactionId!.Value].JournalEntryId)
+                    .Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToArray();
+                var matchedJournals = matchedJournalIds.Length == 0
+                    ? new List<JournalEntry>()
+                    : await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                        x.CompanyId == CompanyId && matchedJournalIds.Contains(x.Id)).ToListAsync(token);
+                var matchedJournalsById = matchedJournals.ToDictionary(x => x.Id);
+                var reversedJournalIds = matchedJournalIds.Length == 0
+                    ? new HashSet<Guid>()
+                    : (await _db.JournalEntries.Where(x => x.CompanyId == CompanyId &&
+                        x.Status == JournalStatus.Posted && x.ReversalOfId.HasValue &&
+                        matchedJournalIds.Contains(x.ReversalOfId.Value))
+                        .Select(x => x.ReversalOfId!.Value).Distinct().ToListAsync(token)).ToHashSet();
+                foreach (var line in lines)
+                {
+                    var bankTransaction = bankTransactionsById[line.MatchedBankTransactionId!.Value];
+                    if (!bankTransaction.JournalEntryId.HasValue ||
+                        !matchedJournalsById.TryGetValue(bankTransaction.JournalEntryId.Value, out var journal) ||
+                        journal.Status != JournalStatus.Posted || journal.ReversalOfId.HasValue ||
+                        reversedJournalIds.Contains(journal.Id) ||
+                        journal.EntryDate.Date != bankTransaction.TransactionDate.Date)
+                        throw new InvalidOperationException("A matched cashbook transaction no longer has an active posted source journal.");
+                    var bankLines = journal.Lines.Where(x => x.GlAccountId == bankAccount.GlAccountId).ToList();
+                    if (bankLines.Count != 1 ||
+                        bankLines[0].Debit != bankTransaction.Credit ||
+                        bankLines[0].Credit != bankTransaction.Debit ||
+                        !string.Equals(bankLines[0].Currency, bankAccount.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        bankLines[0].ExchangeRate <= 0m ||
+                        Math.Abs(bankLines[0].BaseDebit -
+                            bankLines[0].Debit * bankLines[0].ExchangeRate) > 0.005m ||
+                        Math.Abs(bankLines[0].BaseCredit -
+                            bankLines[0].Credit * bankLines[0].ExchangeRate) > 0.005m ||
+                        !string.Equals(bankAccount.Currency, line.Currency, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("A matched statement transaction's bank-control journal movement is no longer exact.");
+                }
 
                 item.Status = BankStatementImportStatus.Certified;
                 item.CompletenessCertifiedBy = UserId;
