@@ -127,7 +127,7 @@ public sealed class CashFlowStatementIntegrationTests
         var journals = new Dictionary<Guid, CashFlowStatementService.DepreciationJournalEvidence>
         {
             [postedId] = new(date, JournalSource.Assets, JournalStatus.Posted, null),
-            [reversedId] = new(date, JournalSource.Assets, JournalStatus.Reversed, date.AddDays(5)),
+            [reversedId] = new(date, JournalSource.Assets, JournalStatus.Reversed, date),
             [wrongSourceId] = new(date, JournalSource.Manual, JournalStatus.Posted, null)
         };
 
@@ -154,7 +154,7 @@ public sealed class CashFlowStatementIntegrationTests
             [draftId] = new(date, JournalSource.Assets, JournalStatus.Draft, null)
         };
 
-        var result = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals);
+        var result = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals, date);
 
         Assert.Equal(0m, result.Amount);
         Assert.Equal(2, result.UnsupportedCount);
