@@ -496,11 +496,12 @@ namespace ApexERP.API.Controllers
                 return Conflict(new { error = "The statutory-return snapshot is invalid or outside the active company." });
 
             var events = await GetPayrollStatutoryEventsAsync(id, ct);
-            var accepted = events.Where(x => x.Action == "PayrollStatutoryReturn.Acknowledged")
+            var acceptedAcknowledgements = events.Where(x => x.Action == "PayrollStatutoryReturn.Acknowledged")
                 .Select(x => JsonSerializer.Deserialize<PayrollStatutoryAcknowledgementEvidence>(x.AfterValueJson ?? string.Empty))
-                .Any(x => x != null && x.Agency == agencyCode && x.Accepted);
-            if (!accepted)
+                .Where(x => x != null && x.Agency == agencyCode && x.Accepted).ToList();
+            if (acceptedAcknowledgements.Count == 0)
                 return Ok(Array.Empty<object>());
+            var acknowledgedAt = acceptedAcknowledgements.Max(x => x!.AcknowledgedAt);
 
             var usedIds = await _db.AuditLogs.AsNoTracking().Where(x =>
                 x.CompanyId == CompanyId && x.EntityType == "PayrollStatutoryReturn" &&
@@ -549,7 +550,9 @@ namespace ApexERP.API.Controllers
                     statementLine.Currency == account.Currency &&
                     account.Currency == snapshot.Currency &&
                     transaction.TransactionDate >= batch.PeriodStart &&
-                    transaction.TransactionDate < batch.PeriodEnd
+                    transaction.TransactionDate < batch.PeriodEnd &&
+                    transaction.TransactionDate.Date >= acknowledgedAt.Date &&
+                    transaction.TransactionDate.Date <= DateTime.UtcNow.Date
                 orderby transaction.TransactionDate descending
                 select new
                 {
@@ -767,7 +770,7 @@ namespace ApexERP.API.Controllers
                     if (acknowledgements.Count == 0)
                         throw new InvalidOperationException($"Payment evidence can only be recorded after an accepted {agency} acknowledgement.");
                     var acknowledgedAt = acknowledgements.Max(x => x!.AcknowledgedAt);
-                    if (request.PaidAt < acknowledgedAt)
+                    if (request.PaidAt.Date < acknowledgedAt.Date)
                         throw new InvalidOperationException("The statutory payment date cannot precede the accepted agency acknowledgement.");
                     var priorPayments = prior.Where(x => x.Action == "PayrollStatutoryReturn.PaymentConfirmed")
                         .Select(x => JsonSerializer.Deserialize<PayrollStatutoryPaymentEvidence>(x.AfterValueJson ?? string.Empty))
@@ -775,7 +778,7 @@ namespace ApexERP.API.Controllers
                     if (priorPayments.Any(x => x!.BankTransactionId == Guid.Empty ||
                         x.JournalEntryId == Guid.Empty || x.StatementLineId == Guid.Empty))
                         throw new InvalidOperationException("A previous statutory payment event lacks bank-statement and posted-journal linkage; resolve that evidence before recording another payment.");
-                    if (priorPayments.Any(x => request.PaidAt < x!.PaidAt))
+                    if (priorPayments.Any(x => request.PaidAt.Date < x!.PaidAt.Date))
                         throw new InvalidOperationException("A statutory payment cannot be backdated before an earlier recorded payment.");
                     var paymentReferences = priorPayments.Select(x => x!.PaymentReference).ToHashSet(StringComparer.Ordinal);
                     if (!paymentReferences.Add(request.PaymentReference.Trim()))
