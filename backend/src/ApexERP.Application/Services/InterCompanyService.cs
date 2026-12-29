@@ -47,40 +47,56 @@ namespace ApexERP.Application.Services
             return _db.InTransactionAsync(async token =>
             {
                 using var crossTenant = _db.CrossTenantScope();
-                // One mirror per invoice: serialise concurrent attempts, and make a repeat a harmless no-op.
-                await _db.TryAcquireTransactionLockAsync($"icmirror:{arInvoiceId:N}", token);
-                var already = await _db.IntercompanyTransactions.IgnoreQueryFilters()
-                    .FirstOrDefaultAsync(t => t.FromCompanyId == fromCompanyId && t.SourceArInvoiceId == arInvoiceId, token);
-                if (already != null) return already;
-
                 var invoice = await _db.ArInvoices.IgnoreQueryFilters().Include(i => i.Lines).Include(i => i.Customer)
                     .FirstOrDefaultAsync(i => i.Id == arInvoiceId && i.CompanyId == fromCompanyId, token)
                     ?? throw new InvalidOperationException("Source AR invoice not found.");
-
                 var toCompanyId = invoice.Customer?.LinkedCompanyId
                     ?? throw new InvalidOperationException("Customer is not linked to a group company -- not an inter-company transaction.");
                 if (toCompanyId == fromCompanyId)
                     throw new InvalidOperationException("An inter-company mirror must target a different legal company.");
 
-                // Bilateral customer/supplier links are the consent boundary for this deliberate
-                // cross-tenant workflow. Both legal entities and their owning tenants must still be active.
+                // Lock both legal entities in deterministic order before reading target currency or posting.
+                foreach (var companyId in new[] { fromCompanyId, toCompanyId }.OrderBy(x => x))
+                    await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await _db.TryAcquireTransactionLockAsync($"icmirror:{arInvoiceId:N}", token);
+                var already = await _db.IntercompanyTransactions.IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(t => t.FromCompanyId == fromCompanyId && t.SourceArInvoiceId == arInvoiceId, token);
+                if (already != null) return already;
+
+                await _db.Entry(invoice).ReloadAsync(token);
+                await _db.Entry(invoice).Reference(x => x.Customer).LoadAsync(token);
+                if (invoice.Status != InvoiceStatus.Posted || !invoice.JournalEntryId.HasValue ||
+                    invoice.Customer?.LinkedCompanyId != toCompanyId)
+                    throw new InvalidOperationException("Only the exact posted source AR invoice and unchanged linked customer may be mirrored.");
+
                 var activePairCount = await _db.Companies.IgnoreQueryFilters()
                     .Where(c => (c.Id == fromCompanyId || c.Id == toCompanyId) &&
                                 c.IsActive && c.Tenant != null && c.Tenant.IsActive)
-                    .Select(c => c.Id)
-                    .Distinct()
-                    .CountAsync(token);
+                    .Select(c => c.Id).Distinct().CountAsync(token);
                 if (activePairCount != 2)
                     throw new InvalidOperationException("The source or target company, or its customer organisation, is inactive or unassigned.");
 
                 var rule = await _db.InterCompanyRules.IgnoreQueryFilters()
-                    .FirstOrDefaultAsync(r => r.CompanyId == fromCompanyId && r.FromCompanyId == fromCompanyId && r.ToCompanyId == toCompanyId && r.IsActive, token)
+                    .FirstOrDefaultAsync(r => r.CompanyId == fromCompanyId &&
+                        r.FromCompanyId == fromCompanyId && r.ToCompanyId == toCompanyId && r.IsActive, token)
                     ?? throw new InvalidOperationException("No active inter-company rule configured for this entity pair. Configure one under Group > Inter-Company Rules first.");
 
-                // Find (or require) a Supplier record in the target company representing the sending entity.
                 var mirrorSupplier = await _db.Suppliers.IgnoreQueryFilters()
                     .FirstOrDefaultAsync(s => s.CompanyId == toCompanyId && s.LinkedCompanyId == fromCompanyId, token)
-                    ?? throw new InvalidOperationException("Target company has no Supplier record linked back to the sending company. Create one first (Supplier.LinkedCompanyId = sending company).");
+                    ?? throw new InvalidOperationException("Target company has no Supplier record linked back to the sending company. Create one first.");
+                if (!mirrorSupplier.ApAccountId.HasValue)
+                    throw new InvalidOperationException("The linked inter-company supplier must have an explicit AP control account; the expense account cannot be reused as the payable control.");
+
+                var targetCompany = await _db.Companies.IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(x => x.Id == toCompanyId && x.IsActive, token)
+                    ?? throw new InvalidOperationException("Target company is not active.");
+                var targetFunctionalCurrency = targetCompany.FunctionalCurrency.Trim().ToUpperInvariant();
+                var mirrorExchangeRate = await FxSettlementPosting.RateAsync(
+                    _db, toCompanyId, invoice.Currency, targetFunctionalCurrency, invoice.InvoiceDate, token);
+                var supplierApAccount = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.Id == mirrorSupplier.ApAccountId.Value && x.CompanyId == toCompanyId &&
+                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Liability, token)
+                    ?? throw new InvalidOperationException("The linked inter-company supplier AP account must be an active, postable same-company liability.");
 
                 var mirrorLines = invoice.Lines.Select(l => new ApInvoiceLine
                 {
@@ -88,39 +104,32 @@ namespace ApexERP.Application.Services
                     Quantity = l.Quantity,
                     UnitCost = l.UnitPrice,
                     LineSubtotal = l.LineSubtotal,
-                    LineVat = 0, // VAT is not re-charged on inter-company mirror postings
+                    LineVat = 0m,
                     LineTotal = l.LineSubtotal,
                     GlAccountId = rule.DefaultReceiverApAccountId
                 }).ToList();
 
                 var prefix = $"ICO-{DateTime.UtcNow:yyyy}-";
                 await _db.TryAcquireTransactionLockAsync($"docno:{toCompanyId:N}:{prefix}", token);
-                var count = await _db.ApInvoices.IgnoreQueryFilters().CountAsync(i => i.CompanyId == toCompanyId && i.InvoiceNo.StartsWith(prefix), token);
-
+                var count = await _db.ApInvoices.IgnoreQueryFilters()
+                    .CountAsync(i => i.CompanyId == toCompanyId && i.InvoiceNo.StartsWith(prefix), token);
                 var mirrorInvoice = new ApInvoice
                 {
-                    CompanyId = toCompanyId,
-                    InvoiceNo = $"{prefix}{(count + 1):D5}",
-                    SupplierId = mirrorSupplier.Id,
-                    InvoiceDate = invoice.InvoiceDate,
-                    DueDate = invoice.DueDate,
-                    Currency = invoice.Currency,
-                    ExchangeRate = invoice.ExchangeRate,
-                    Subtotal = invoice.Subtotal,
-                    VatAmount = 0,
-                    Total = invoice.Subtotal,
-                    Outstanding = invoice.Subtotal,
-                    Status = InvoiceStatus.Draft,
-                    IsIntercompanyMirror = true,
-                    Lines = mirrorLines
+                    CompanyId = toCompanyId, InvoiceNo = $"{prefix}{(count + 1):D5}",
+                    SupplierId = mirrorSupplier.Id, InvoiceDate = invoice.InvoiceDate, DueDate = invoice.DueDate,
+                    Currency = invoice.Currency, ExchangeRate = mirrorExchangeRate,
+                    Subtotal = invoice.Subtotal, VatAmount = 0m, Total = invoice.Subtotal,
+                    Outstanding = invoice.Subtotal, Status = InvoiceStatus.Draft,
+                    IsIntercompanyMirror = true, Lines = mirrorLines
                 };
                 _db.ApInvoices.Add(mirrorInvoice);
 
-                // Post the mirror invoice to Company B's GL: Dr expense/clearing, Cr Trade Creditors.
                 var glLines = new List<GlLineRequest>
                 {
-                    new(rule.DefaultReceiverApAccountId, mirrorInvoice.Subtotal, 0, mirrorInvoice.Currency, mirrorInvoice.ExchangeRate, null, "Inter-company mirror expense/clearing"),
-                    new(mirrorSupplier.ApAccountId ?? rule.DefaultReceiverApAccountId, 0, mirrorInvoice.Subtotal, mirrorInvoice.Currency, mirrorInvoice.ExchangeRate, null, $"Inter-company: {mirrorInvoice.InvoiceNo}")
+                    new(rule.DefaultReceiverApAccountId, mirrorInvoice.Subtotal, 0m, mirrorInvoice.Currency,
+                        mirrorExchangeRate, null, "Inter-company mirror expense/clearing"),
+                    new(supplierApAccount.Id, 0m, mirrorInvoice.Subtotal, mirrorInvoice.Currency,
+                        mirrorExchangeRate, null, $"Inter-company: {mirrorInvoice.InvoiceNo}")
                 };
                 var je = await _gl.PostAsync(toCompanyId, invoice.InvoiceDate, JournalSource.AP,
                     $"Inter-company mirror of {invoice.InvoiceNo}", invoice.InvoiceNo, glLines, token);
@@ -129,18 +138,11 @@ namespace ApexERP.Application.Services
 
                 var transaction = new IntercompanyTransaction
                 {
-                    CompanyId = fromCompanyId,
-                    FromCompanyId = fromCompanyId,
-                    ToCompanyId = toCompanyId,
-                    TransactionDate = invoice.InvoiceDate,
-                    Description = $"Mirror of {invoice.InvoiceNo}",
-                    Amount = invoice.Subtotal,
-                    Currency = invoice.Currency,
-                    Status = IntercompanyStatus.Matched,
-                    SourceArInvoiceId = invoice.Id,
-                    SourceJournalEntryId = invoice.JournalEntryId,
-                    MirrorApInvoiceId = mirrorInvoice.Id,
-                    MirrorJournalEntryId = je.Id
+                    CompanyId = fromCompanyId, FromCompanyId = fromCompanyId, ToCompanyId = toCompanyId,
+                    TransactionDate = invoice.InvoiceDate, Description = $"Mirror of {invoice.InvoiceNo}",
+                    Amount = invoice.Subtotal, Currency = invoice.Currency, Status = IntercompanyStatus.Matched,
+                    SourceArInvoiceId = invoice.Id, SourceJournalEntryId = invoice.JournalEntryId,
+                    MirrorApInvoiceId = mirrorInvoice.Id, MirrorJournalEntryId = je.Id
                 };
                 _db.IntercompanyTransactions.Add(transaction);
                 await _db.SaveChangesAsync(token);
