@@ -325,6 +325,11 @@ namespace ApexERP.Application.Services
                 allocations == null || allocations.Count == 0 || allocations.Any(x => x.Key == Guid.Empty || x.Value <= 0m))
                 throw new InvalidOperationException("An AR receipt requires a valid date, positive amount, ISO currency and positive allocation for at least one invoice.");
             currency = normalisedCurrency;
+            var functionalCurrency = await _db.Companies.Where(x => x.Id == companyId)
+                .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(ct)
+                ?? throw new InvalidOperationException("Company functional currency is not configured.");
+            if (!string.Equals(currency, functionalCurrency.Trim(), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Foreign-currency AR settlement is blocked until invoice-level carrying-value, prior revaluation allocation and realised FX gain/loss posting are supported. No settlement has been posted.");
             if (allocations.Values.Sum() != amount)
                 throw new InvalidOperationException("AR receipt amount must equal the total invoice allocations; unapplied customer cash is not supported.");
 

@@ -103,4 +103,36 @@ public sealed class ArApSettlementChronologyIntegrationTests
         Assert.Equal(JournalStatus.Posted, (await ctx.JournalEntries.SingleAsync(x => x.Id == arJournalId)).Status);
         Assert.Equal(JournalStatus.Posted, (await ctx.JournalEntries.SingleAsync(x => x.Id == apJournalId)).Status);
     }
+
+    [PostgresFact]
+    public async Task Foreign_currency_AR_and_AP_settlements_fail_closed_instead_of_posting_at_rate_one()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "Foreign settlement guard",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = db.NewContext(companyId);
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        var ar = new ArService(ctx, gl);
+        var ap = new ApService(ctx, gl);
+        var allocation = new Dictionary<Guid, decimal> { [Guid.NewGuid()] = 10m };
+
+        var arError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ar.ReceiveAndAllocateAsync(companyId, Guid.NewGuid(), new DateTime(2026, 4, 20),
+                "EUR", 10m, PaymentMethod.BankTransfer, "FX-AR-001", Guid.NewGuid(),
+                Guid.NewGuid(), allocation));
+        Assert.Contains("Foreign-currency AR settlement is blocked", arError.Message);
+
+        var apError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ap.PayAndAllocateAsync(companyId, Guid.NewGuid(), new DateTime(2026, 4, 20),
+                "EUR", 10m, PaymentMethod.BankTransfer, Guid.NewGuid(), Guid.NewGuid(), allocation));
+        Assert.Contains("Foreign-currency AP settlement is blocked", apError.Message);
+        Assert.Empty(await ctx.JournalEntries.ToListAsync());
+        Assert.Empty(await ctx.ArReceipts.ToListAsync());
+        Assert.Empty(await ctx.ApPayments.ToListAsync());
+    }
 }
