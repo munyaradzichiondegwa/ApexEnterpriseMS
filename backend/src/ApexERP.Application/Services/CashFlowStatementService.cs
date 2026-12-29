@@ -41,11 +41,60 @@ namespace ApexERP.Application.Services
         internal sealed record Ifrs18CashFlowStartingPoint(
             decimal Amount, decimal TaxExpenseAddBack, bool IsApplicable, bool IsComplete, string? Exception);
 
+        internal sealed record Ifrs18CashFlowPnlLine(
+            Guid JournalEntryId, Guid AccountId, DateTime EntryDate, JournalSource Source,
+            GlAccountType AccountType, CashFlowCategory CashFlowCategory,
+            decimal BaseDebit, decimal BaseCredit, string? Ifrs18Category);
+
+        internal static string? ResolveIfrs18AccountCategory(
+            Ifrs18ProfitOrLossPresentation presentation, Guid accountId, DateTime entryDate)
+        {
+            var segments = presentation.Segments.Count > 0
+                ? presentation.Segments
+                : new[] { presentation };
+            var applicableSegments = segments.Where(segment =>
+                entryDate.Date >= segment.PeriodStart.Date && entryDate.Date <= segment.PeriodEnd.Date).ToArray();
+            if (applicableSegments.Length != 1) return null;
+            var categories = applicableSegments[0].AccountLines
+                .Where(line => line.AccountId == accountId)
+                .Select(line => line.Category)
+                .Distinct(StringComparer.Ordinal).ToArray();
+            return categories.Length == 1 ? categories[0] : null;
+        }
+
+        internal static decimal CalculateIfrs18OperatingTaxExpenseAddBack(
+            IEnumerable<(string? Ifrs18Category, CashFlowCategory CashFlowCategory, decimal Debit, decimal Credit)> lines) =>
+            lines.Where(line => string.Equals(line.Ifrs18Category, Ifrs18PresentationCategories.IncomeTax,
+                    StringComparison.Ordinal) && line.CashFlowCategory == CashFlowCategory.Operating)
+                .Sum(line => line.Debit - line.Credit);
+
+        internal static decimal CalculateIfrs18CashFlowPnlAdjustment(
+            IEnumerable<(string? Ifrs18Category, CashFlowCategory CashFlowCategory, decimal Debit, decimal Credit)> lines)
+        {
+            decimal adjustment = 0m;
+            foreach (var line in lines)
+            {
+                var profitOrLossEffect = line.Credit - line.Debit;
+                if (string.Equals(line.Ifrs18Category, Ifrs18PresentationCategories.Operating,
+                        StringComparison.Ordinal) &&
+                    line.CashFlowCategory is CashFlowCategory.Investing or CashFlowCategory.Financing)
+                    adjustment -= profitOrLossEffect;
+                else if ((string.Equals(line.Ifrs18Category, Ifrs18PresentationCategories.Investing,
+                             StringComparison.Ordinal) ||
+                          string.Equals(line.Ifrs18Category, Ifrs18PresentationCategories.Financing,
+                             StringComparison.Ordinal)) &&
+                         line.CashFlowCategory == CashFlowCategory.Operating)
+                    adjustment += profitOrLossEffect;
+            }
+            return adjustment;
+        }
+
         internal static Ifrs18CashFlowStartingPoint ResolveIfrs18CashFlowStartingPoint(
             decimal netProfit, bool isApplicable, bool mappingComplete,
             decimal operatingProfitOrLoss, decimal profitOrLossBeforeIncomeTaxes,
             decimal profitOrLossFromContinuingOperations, decimal discontinuedOperations,
-            decimal presentedProfitOrLoss)
+            decimal presentedProfitOrLoss, decimal totalTaxAccountEffect,
+            decimal operatingTaxExpenseAddBack)
         {
             if (!isApplicable)
                 return new Ifrs18CashFlowStartingPoint(netProfit, 0m, false, true, null);
@@ -58,9 +107,13 @@ namespace ApexERP.Application.Services
             if (Math.Abs(presentedProfitOrLoss - netProfit) > 0.01m)
                 return new Ifrs18CashFlowStartingPoint(netProfit, 0m, true, false,
                     "The IFRS 18 profit-or-loss presentation does not reconcile to the ledger-derived income statement.");
-            var taxExpenseAddBack = profitOrLossBeforeIncomeTaxes - profitOrLossFromContinuingOperations;
+            var expectedTaxExpense = profitOrLossBeforeIncomeTaxes - profitOrLossFromContinuingOperations;
+            if (Math.Abs(expectedTaxExpense + totalTaxAccountEffect) > 0.01m)
+                return new Ifrs18CashFlowStartingPoint(netProfit, 0m, true, false,
+                    "IFRS 18 income-tax account movements do not reconcile to the presented tax expense.");
             return new Ifrs18CashFlowStartingPoint(
-                operatingProfitOrLoss + taxExpenseAddBack, taxExpenseAddBack, true, true, null);
+                operatingProfitOrLoss + operatingTaxExpenseAddBack,
+                operatingTaxExpenseAddBack, true, true, null);
         }
 
         internal static (decimal Amount, int UnsupportedCount) ResolveDepreciationAddBack(
