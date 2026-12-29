@@ -26,7 +26,7 @@ public sealed class ManagementScenarioDimensionScopeIntegrationTests
         var cashId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
         var asOf = DateTime.UtcNow.Date;
-        var periodStart = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(-2);
+        var periodStart = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(-3);
 
         await using (var seed = db.NewContext(null))
         {
@@ -47,8 +47,8 @@ public sealed class ManagementScenarioDimensionScopeIntegrationTests
                 new GlAccount { Id = expenseId, CompanyId = companyId, Code = "5000", Name = "Operating expense", Type = GlAccountType.Expense, Currency = "USD" },
                 new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000", Name = "Cash", Type = GlAccountType.Asset, Currency = "USD" });
             seed.AccountingPeriods.Add(new AccountingPeriod { Id = periodId, CompanyId = companyId, Year = asOf.Year, PeriodNo = 1, StartDate = periodStart, EndDate = asOf, Status = PeriodStatus.Open });
-            var journal = new JournalEntry { CompanyId = companyId, PeriodId = periodId, EntryNo = "DIM-HQ", EntryDate = asOf, Source = JournalSource.Manual, Status = JournalStatus.Posted };
-            var otherJournal = new JournalEntry { CompanyId = companyId, PeriodId = periodId, EntryNo = "DIM-NORTH", EntryDate = asOf, Source = JournalSource.Manual, Status = JournalStatus.Posted };
+            var journal = new JournalEntry { CompanyId = companyId, PeriodId = periodId, EntryNo = "DIM-HQ", EntryDate = periodStart.AddDays(10), Source = JournalSource.Manual, Status = JournalStatus.Posted };
+            var otherJournal = new JournalEntry { CompanyId = companyId, PeriodId = periodId, EntryNo = "DIM-NORTH", EntryDate = periodStart.AddDays(10), Source = JournalSource.Manual, Status = JournalStatus.Posted };
             seed.JournalEntries.AddRange(journal, otherJournal);
             seed.JournalLines.AddRange(
                 new JournalLine { JournalEntryId = journal.Id, GlAccountId = revenueId, CostCentreId = costCentreId, Credit = 1000m, BaseCredit = 1000m, Currency = "USD", ExchangeRate = 1m },
