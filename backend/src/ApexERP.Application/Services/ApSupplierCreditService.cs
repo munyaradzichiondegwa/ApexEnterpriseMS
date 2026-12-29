@@ -92,7 +92,10 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException("A supplier credit requires an unreversed, posted source AP invoice.");
                     var sourceSupplier = await _db.Suppliers.FirstOrDefaultAsync(x =>
                         x.Id == invoice.SupplierId && x.CompanyId == companyId, token);
-                    if (invoice.PurchaseOrderId != sourcePurchaseOrder.Id || sourceSupplier == null ||
+                    if (invoice.PurchaseOrderId != sourcePurchaseOrder.Id ||
+                        invoice.ProjectId != sourcePurchaseOrder.ProjectId ||
+                        invoice.FundCentreId != sourcePurchaseOrder.FundCentreId ||
+                        invoice.GrantId != sourcePurchaseOrder.GrantId || sourceSupplier == null ||
                         sourceSupplier.ProcurementVendorId != sourcePurchaseOrder.VendorId ||
                         !await _db.Vendors.AnyAsync(x => x.Id == sourcePurchaseOrder.VendorId && x.CompanyId == companyId, token))
                         throw new InvalidOperationException("The source AP invoice must link to the exact supplier-return purchase order, and its AP supplier must have an explicit, same-company procurement vendor crosswalk to that PO vendor.");
@@ -179,6 +182,17 @@ namespace ApexERP.Application.Services
                     var sourceWht = taxComponents.SingleOrDefault(x => x.InvoiceId == invoice.Id && x.TaxType == TaxType.WHT);
                     if (invoice.WhtAmount > 0m && (sourceWht == null || sourceWht.Amount != invoice.WhtAmount))
                         throw new InvalidOperationException("The source WHT tax component does not reconcile to the AP invoice.");
+                    Guid? projectCostCentreId = null;
+                    if (invoice.ProjectId.HasValue)
+                    {
+                        var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                            x.CompanyId == companyId && x.Id == invoice.ProjectId.Value, token)
+                            ?? throw new InvalidOperationException("The source AP invoice project no longer belongs to this company.");
+                        projectCostCentreId = project.CostCentreId;
+                    }
+                    if (sourceJournal.Lines.Any(x => x.ProjectId != invoice.ProjectId ||
+                        (projectCostCentreId.HasValue && x.CostCentreId != projectCostCentreId)))
+                        throw new InvalidOperationException("The source AP invoice journal does not preserve its project and configured cost-centre dimensions on every line.");
 
                     var previousLines = priorNotes.Where(x => x.ApInvoiceId == invoice.Id)
                         .SelectMany(x => x.Lines).ToList();
@@ -316,7 +330,7 @@ namespace ApexERP.Application.Services
                             PriceVarianceAccountId = item.VarianceAccount,
                             VatInputAccountId = item.Vat?.GlAccountId,
                             TaxCodeId = item.SourceLine.TaxCodeId,
-                            CostCentreId = item.SourceLine.CostCentreId
+                            CostCentreId = item.SourceLine.CostCentreId ?? projectCostCentreId
                         });
                     }
 
@@ -378,6 +392,9 @@ namespace ApexERP.Application.Services
                 var sourceSupplier = await _db.Suppliers.FirstOrDefaultAsync(x =>
                     x.Id == invoice.SupplierId && x.CompanyId == companyId, token);
                 if (invoice.PurchaseOrderId != sourcePurchaseOrder.Id ||
+                    invoice.ProjectId != sourcePurchaseOrder.ProjectId ||
+                    invoice.FundCentreId != sourcePurchaseOrder.FundCentreId ||
+                    invoice.GrantId != sourcePurchaseOrder.GrantId ||
                     invoice.SupplierId != note.SupplierId || sourceSupplier == null ||
                     sourceSupplier.ProcurementVendorId != sourcePurchaseOrder.VendorId ||
                     !await _db.Vendors.AnyAsync(x => x.Id == sourcePurchaseOrder.VendorId && x.CompanyId == companyId, token) ||
@@ -390,6 +407,17 @@ namespace ApexERP.Application.Services
                 if (await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
                     x.ReversalOfId == sourceJournal.Id && x.Status == JournalStatus.Posted, token))
                     throw new InvalidOperationException("The original AP invoice journal has already been reversed.");
+                Guid? projectCostCentreId = null;
+                if (invoice.ProjectId.HasValue)
+                {
+                    var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Id == invoice.ProjectId.Value, token)
+                        ?? throw new InvalidOperationException("The source AP invoice project no longer belongs to this company.");
+                    projectCostCentreId = project.CostCentreId;
+                }
+                if (sourceJournal.Lines.Any(x => x.ProjectId != invoice.ProjectId ||
+                    (projectCostCentreId.HasValue && x.CostCentreId != projectCostCentreId)))
+                    throw new InvalidOperationException("The source AP invoice journal does not preserve its project and configured cost-centre dimensions on every line.");
                 var sourceApControl = sourceJournal.Lines.SingleOrDefault(x =>
                     x.Narrative == "AP: " + invoice.InvoiceNo && x.Credit > 0m);
                 if (sourceApControl == null || sourceApControl.GlAccountId != note.ApControlAccountId)
@@ -445,7 +473,7 @@ namespace ApexERP.Application.Services
                         sourcePoLine.InventoryItemId != returnLine.InventoryItemId)
                         throw new InvalidOperationException("A supplier credit line no longer matches its exact return, goods-receipt, purchase-order and AP invoice item/line source chain.");
                     if (sourceLine.GlAccountId != creditLine.ExpenseOrAssetAccountId ||
-                        sourceLine.CostCentreId != creditLine.CostCentreId ||
+                        (sourceLine.CostCentreId ?? projectCostCentreId) != creditLine.CostCentreId ||
                         sourceLine.TaxCodeId != creditLine.TaxCodeId)
                         throw new InvalidOperationException("A supplier credit line has changed its source GL, cost-centre or tax-code attribution.");
                     if (creditLine.VatAmount > 0m)
@@ -473,7 +501,7 @@ namespace ApexERP.Application.Services
                 var glLines = new List<GlLineRequest>
                 {
                     new(note.ApControlAccountId, note.SupplierCreditAmount, 0m, note.Currency, note.ExchangeRate,
-                        null, "Supplier credit " + note.CreditNoteNo,
+                        projectCostCentreId, "Supplier credit " + note.CreditNoteNo,
                         note.FundCentreId, note.GrantId, ProjectId: note.ProjectId)
                 };
                 if (note.WhtAmount > 0m)
@@ -481,34 +509,34 @@ namespace ApexERP.Application.Services
                     if (!note.WhtPayableAccountId.HasValue)
                         throw new InvalidOperationException("The source WHT payable account is required.");
                     glLines.Add(new GlLineRequest(note.WhtPayableAccountId.Value, note.WhtAmount, 0m,
-                        note.Currency, note.ExchangeRate, null, "WHT reversal for " + note.CreditNoteNo,
-                        note.FundCentreId, note.GrantId));
+                        note.Currency, note.ExchangeRate, projectCostCentreId, "WHT reversal for " + note.CreditNoteNo,
+                        note.FundCentreId, note.GrantId, ProjectId: note.ProjectId));
                 }
                 foreach (var group in note.Lines.Where(x => x.GrniAccountId.HasValue)
-                    .GroupBy(x => new { Account = x.GrniAccountId!.Value, x.CostCentreId }))
+                    .GroupBy(x => new { Account = x.GrniAccountId!.Value, CostCentreId = x.CostCentreId ?? projectCostCentreId }))
                     glLines.Add(new GlLineRequest(group.Key.Account, 0m, group.Sum(x => x.GrniAmount),
                         note.Currency, note.ExchangeRate, group.Key.CostCentreId, "GRNI reversal for supplier return",
                         note.FundCentreId, note.GrantId, ProjectId: note.ProjectId));
                 foreach (var group in note.Lines.Where(x => !x.GrniAccountId.HasValue)
-                    .GroupBy(x => new { x.ExpenseOrAssetAccountId, x.CostCentreId }))
+                    .GroupBy(x => new { x.ExpenseOrAssetAccountId, CostCentreId = x.CostCentreId ?? projectCostCentreId }))
                     glLines.Add(new GlLineRequest(group.Key.ExpenseOrAssetAccountId, 0m, group.Sum(x => x.Subtotal),
                         note.Currency, note.ExchangeRate, group.Key.CostCentreId, "Expense/asset reversal for supplier return",
                         note.FundCentreId, note.GrantId, ProjectId: note.ProjectId));
                 foreach (var group in note.Lines.Where(x => x.PriceVarianceAmount > 0m && x.PriceVarianceAccountId.HasValue)
-                    .GroupBy(x => new { Account = x.PriceVarianceAccountId!.Value, x.CostCentreId }))
+                    .GroupBy(x => new { Account = x.PriceVarianceAccountId!.Value, CostCentreId = x.CostCentreId ?? projectCostCentreId }))
                     glLines.Add(new GlLineRequest(group.Key.Account, 0m, group.Sum(x => x.PriceVarianceAmount),
                         note.Currency, note.ExchangeRate, group.Key.CostCentreId, "Purchase price variance reversal",
                         note.FundCentreId, note.GrantId, ProjectId: note.ProjectId));
                 foreach (var group in note.Lines.Where(x => x.PriceVarianceAmount < 0m && x.PriceVarianceAccountId.HasValue)
-                    .GroupBy(x => new { Account = x.PriceVarianceAccountId!.Value, x.CostCentreId }))
+                    .GroupBy(x => new { Account = x.PriceVarianceAccountId!.Value, CostCentreId = x.CostCentreId ?? projectCostCentreId }))
                     glLines.Add(new GlLineRequest(group.Key.Account, group.Sum(x => -x.PriceVarianceAmount), 0m,
                         note.Currency, note.ExchangeRate, group.Key.CostCentreId, "Purchase price variance reversal",
                         note.FundCentreId, note.GrantId, ProjectId: note.ProjectId));
                 foreach (var group in note.Lines.Where(x => x.VatAmount > 0m && x.VatInputAccountId.HasValue)
-                    .GroupBy(x => new { Account = x.VatInputAccountId!.Value, x.TaxCodeId }))
+                    .GroupBy(x => new { Account = x.VatInputAccountId!.Value, x.TaxCodeId, CostCentreId = projectCostCentreId }))
                     glLines.Add(new GlLineRequest(group.Key.Account, 0m, group.Sum(x => x.VatAmount),
-                        note.Currency, note.ExchangeRate, null, "VAT input reversal",
-                        note.FundCentreId, note.GrantId, group.Key.TaxCodeId));
+                        note.Currency, note.ExchangeRate, group.Key.CostCentreId, "VAT input reversal",
+                        note.FundCentreId, note.GrantId, group.Key.TaxCodeId, note.ProjectId));
                 if (note.Lines.Any(x => x.VatAmount > 0m && !x.VatInputAccountId.HasValue))
                     throw new InvalidOperationException("Every VAT reversal requires its exact source VAT input account.");
 

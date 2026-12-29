@@ -187,8 +187,13 @@ public static class FxSettlementPosting
                 candidate.FundCentreId == source.FundCentreId &&
                 candidate.GrantId == source.GrantId &&
                 candidate.ProjectId == source.ProjectId &&
-                candidate.TaxCodeId == source.TaxCodeId).ToList();
-            if (matches.Count != 1) return false;
+                candidate.TaxCodeId == source.TaxCodeId &&
+                // FX invoice-allocation narratives are immutable attribution evidence and
+                // must match exactly. Other lines are compared as an accounting multiset:
+                // identical debit/credit lines are valid duplicates, not ambiguous reversals.
+                (!source.Narrative?.Contains("ApexERP-FX-INV:", StringComparison.Ordinal) == true ||
+                    string.Equals(candidate.Narrative, source.Narrative, StringComparison.Ordinal))).ToList();
+            if (matches.Count == 0) return false;
             remaining.Remove(matches[0]);
         }
         return remaining.Count == 0;

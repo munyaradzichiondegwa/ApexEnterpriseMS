@@ -447,7 +447,11 @@ namespace ApexERP.Application.Services
                 }
                 else
                 {
-                    foreach (var group in invoice.Lines.GroupBy(l => new { l.GlAccountId, l.CostCentreId }))
+                    foreach (var group in invoice.Lines.GroupBy(l => new
+                    {
+                        l.GlAccountId,
+                        CostCentreId = l.CostCentreId ?? projectCostCentreId
+                    }))
                         glLines.Add(new GlLineRequest(group.Key.GlAccountId, group.Sum(l => l.LineSubtotal), 0, invoice.Currency,
                             invoice.ExchangeRate, group.Key.CostCentreId, "Purchase expense/asset", invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId));
                 }
@@ -457,12 +461,14 @@ namespace ApexERP.Application.Services
                     {
                         var taxAmount = invoice.Lines.Where(x => x.TaxCodeId == taxCodeId).Sum(x => x.LineVat);
                         glLines.Add(new GlLineRequest(vatInputAccountId, taxAmount, 0, invoice.Currency,
-                            invoice.ExchangeRate, null, "VAT input", invoice.FundCentreId, invoice.GrantId, taxCodeId));
+                            invoice.ExchangeRate, projectCostCentreId, "VAT input", invoice.FundCentreId, invoice.GrantId,
+                            taxCodeId, invoice.ProjectId));
                     }
                 }
                 if (invoice.WhtAmount > 0)
                     glLines.Add(new GlLineRequest(whtPayableAccountId, 0, invoice.WhtAmount, invoice.Currency,
-                        invoice.ExchangeRate, null, "WHT withheld, payable to ZIMRA", invoice.FundCentreId, invoice.GrantId));
+                        invoice.ExchangeRate, projectCostCentreId, "WHT withheld, payable to ZIMRA",
+                        invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId));
                 glLines.Add(new GlLineRequest(apControlAccountId, 0, invoice.Total - invoice.WhtAmount, invoice.Currency, invoice.ExchangeRate, projectCostCentreId, $"AP: {invoice.InvoiceNo}", invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId));
 
                 var journal = await _gl.PostAsync(companyId, invoice.InvoiceDate, JournalSource.AP,

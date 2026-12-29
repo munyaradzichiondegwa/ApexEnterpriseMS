@@ -17,7 +17,8 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         Guid ApControlAccountId, Guid PurchaseOrderId, Guid PurchaseOrderLineId,
         Guid GoodsReceiptId, Guid GoodsReceiptLineId, Guid SupplierReturnId,
         Guid OverCreditReturnId, Guid ApInvoiceId, Guid ApInvoiceLineId,
-        Guid SourceJournalId, Guid TargetInvoiceId, Guid TargetJournalId);
+        Guid SourceJournalId, Guid TargetInvoiceId, Guid TargetJournalId,
+        Guid? ProjectId, Guid? ProjectCostCentreId);
 
     private static GlPostingService Gl(ApexErpDbContext db) =>
         new(db, new AuditService(db), new JournalControlOptions());
@@ -38,7 +39,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         TaxCodeId = taxCodeId
     };
 
-    private static async Task<Fixture> SeedAsync(TestDb db, InvoiceStatus sourceStatus, decimal targetExchangeRate = 1m, string functionalCurrency = "USD")
+    private static async Task<Fixture> SeedAsync(TestDb db, InvoiceStatus sourceStatus, decimal targetExchangeRate = 1m, string functionalCurrency = "USD", bool includeProject = false)
     {
         var companyId = Guid.NewGuid();
         var supplierId = Guid.NewGuid();
@@ -72,6 +73,8 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         var targetExpenseLineId = Guid.NewGuid();
         var targetApLineId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
+        Guid? projectId = includeProject ? Guid.NewGuid() : null;
+        Guid? projectCostCentreId = includeProject ? Guid.NewGuid() : null;
         var vatCodeId = Guid.NewGuid();
         var vatMappingId = Guid.NewGuid();
         var whtMappingId = Guid.NewGuid();
@@ -86,6 +89,35 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             BaseCurrency = "USD",
             FunctionalCurrency = functionalCurrency
         });
+        if (includeProject)
+        {
+            var managerRoleId = Guid.NewGuid();
+            var managerId = Guid.NewGuid();
+            seed.Roles.Add(new Role
+            {
+                Id = managerRoleId, CompanyId = companyId, Name = "Project manager",
+                PermissionsJson = "[]"
+            });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, RoleId = managerRoleId,
+                Email = $"project-manager-{companyId:N}@example.test",
+                PasswordHash = "integration-test-hash", FirstName = "Project", LastName = "Manager"
+            });
+            seed.CostCentres.Add(new CostCentre
+            {
+                Id = projectCostCentreId!.Value, CompanyId = companyId,
+                Code = "PROJECT-CC", Name = "Project cost centre"
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId!.Value, CompanyId = companyId, ProjectNo = "PROJECT-CREDIT-001",
+                Name = "Supplier credit project", ManagerId = managerId,
+                StartDate = new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc),
+                Budget = 10000m, Status = ProjectStatus.Active,
+                CostCentreId = projectCostCentreId
+            });
+        }
         seed.AccountingPeriods.Add(new AccountingPeriod
         {
             Id = periodId,
@@ -137,6 +169,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Id = purchaseOrderId, CompanyId = companyId, VendorId = vendorId,
             PoNo = "PO-CREDIT-001", IssueDate = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
             Status = PurchaseOrderStatus.Fulfilled, Currency = "USD", Total = 100m,
+            ProjectId = projectId,
             Lines = new List<PurchaseOrderLine>
             {
                 new()
@@ -208,11 +241,11 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Status = JournalStatus.Posted,
             Lines = new List<JournalLine>
             {
-                new() { Id = sourceGrniLineId, GlAccountId = grniAccountId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m, Narrative = "GRNI clearing for purchase-order line " + purchaseOrderLineId.ToString("N") },
-                new() { Id = sourceVarianceLineId, GlAccountId = varianceAccountId, Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m, Narrative = "Purchase price variance for purchase-order line " + purchaseOrderLineId.ToString("N") },
-                new() { Id = sourceVatLineId, GlAccountId = vatAccountId, Debit = 16.5m, BaseDebit = 16.5m, Currency = "USD", ExchangeRate = 1m, Narrative = "VAT input", TaxCodeId = vatCodeId },
-                new() { Id = sourceWhtLineId, GlAccountId = whtAccountId, Credit = 5.5m, BaseCredit = 5.5m, Currency = "USD", ExchangeRate = 1m, Narrative = "WHT withheld, payable to ZIMRA" },
-                new() { Id = sourceApLineId, GlAccountId = apControlAccountId, Credit = 121m, BaseCredit = 121m, Currency = "USD", ExchangeRate = 1m, Narrative = "AP: " + sourceInvoiceNo }
+                new() { Id = sourceGrniLineId, GlAccountId = grniAccountId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m, Narrative = "GRNI clearing for purchase-order line " + purchaseOrderLineId.ToString("N"), CostCentreId = projectCostCentreId, ProjectId = projectId },
+                new() { Id = sourceVarianceLineId, GlAccountId = varianceAccountId, Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m, Narrative = "Purchase price variance for purchase-order line " + purchaseOrderLineId.ToString("N"), CostCentreId = projectCostCentreId, ProjectId = projectId },
+                new() { Id = sourceVatLineId, GlAccountId = vatAccountId, Debit = 16.5m, BaseDebit = 16.5m, Currency = "USD", ExchangeRate = 1m, Narrative = "VAT input", TaxCodeId = vatCodeId, CostCentreId = projectCostCentreId, ProjectId = projectId },
+                new() { Id = sourceWhtLineId, GlAccountId = whtAccountId, Credit = 5.5m, BaseCredit = 5.5m, Currency = "USD", ExchangeRate = 1m, Narrative = "WHT withheld, payable to ZIMRA", CostCentreId = projectCostCentreId, ProjectId = projectId },
+                new() { Id = sourceApLineId, GlAccountId = apControlAccountId, Credit = 121m, BaseCredit = 121m, Currency = "USD", ExchangeRate = 1m, Narrative = "AP: " + sourceInvoiceNo, CostCentreId = projectCostCentreId, ProjectId = projectId }
             }
         };
         seed.JournalEntries.Add(sourceJournal);
@@ -225,6 +258,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Outstanding = sourceOutstanding, Status = InvoiceStatus.Posted, JournalEntryId = sourceJournalId,
             VatInputAccountId = vatAccountId, WhtPayableAccountId = whtAccountId,
             PurchaseOrderId = purchaseOrderId, MatchStatus = "Matched",
+            ProjectId = projectId,
             Lines = new List<ApInvoiceLine>
             {
                 new()
@@ -233,7 +267,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
                     InventoryItemId = itemId, PurchaseOrderLineId = purchaseOrderLineId,
                     Quantity = 10m, UnitCost = 11m, TaxCodeId = vatCodeId,
                     LineSubtotal = 110m, LineVat = 16.5m, LineTotal = 126.5m,
-                    GlAccountId = inventoryAccountId
+                    GlAccountId = inventoryAccountId, CostCentreId = projectCostCentreId
                 }
             }
         });
@@ -332,7 +366,53 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             vatAccountId, whtAccountId, apControlAccountId, purchaseOrderId,
             purchaseOrderLineId, goodsReceiptId, goodsReceiptLineId,
             supplierReturnId, overCreditReturnId, apInvoiceId, apInvoiceLineId,
-            sourceJournalId, targetInvoiceId, targetJournalId);
+            sourceJournalId, targetInvoiceId, targetJournalId, projectId, projectCostCentreId);
+    }
+
+    [PostgresFact]
+    public async Task Supplier_credit_note_and_reversal_preserve_project_dimensions_on_all_journal_lines()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db, InvoiceStatus.Posted, includeProject: true);
+        Assert.True(f.ProjectId.HasValue);
+        Assert.True(f.ProjectCostCentreId.HasValue);
+        await using var ctx = db.NewContext(f.CompanyId);
+        var ap = Ap(ctx);
+
+        var source = await ctx.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == f.SourceJournalId);
+        Assert.All(source.Lines, line =>
+        {
+            Assert.Equal(f.ProjectId, line.ProjectId);
+            Assert.Equal(f.ProjectCostCentreId, line.CostCentreId);
+        });
+
+        var note = Assert.Single(await ap.CreateSupplierCreditNotesFromReturnAsync(
+            f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc)));
+        note = await ap.PostSupplierCreditNoteAsync(f.CompanyId, note.Id, Guid.NewGuid());
+        var posted = await ctx.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == note.JournalEntryId);
+        Assert.Equal(JournalStatus.Posted, posted.Status);
+        Assert.All(posted.Lines, line =>
+        {
+            Assert.Equal(f.ProjectId, line.ProjectId);
+            Assert.Equal(f.ProjectCostCentreId, line.CostCentreId);
+        });
+        Assert.Contains(posted.Lines, line => line.Narrative == "VAT input reversal" && line.TaxCodeId.HasValue);
+        Assert.Contains(posted.Lines, line => line.Narrative == "WHT reversal for " + note.CreditNoteNo);
+
+        var reversed = await ap.ReverseSupplierCreditNoteAsync(f.CompanyId, note.Id,
+            new DateTime(2026, 12, 21, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(),
+            "Project-attributed supplier credit reversal");
+        Assert.Equal(ApSupplierCreditNoteStatus.Reversed, reversed.Status);
+        var reversal = await ctx.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == reversed.ReversalJournalEntryId);
+        Assert.Equal(posted.Id, reversal.ReversalOfId);
+        Assert.All(reversal.Lines, line =>
+        {
+            Assert.Equal(f.ProjectId, line.ProjectId);
+            Assert.Equal(f.ProjectCostCentreId, line.CostCentreId);
+        });
     }
 
     [PostgresFact]
