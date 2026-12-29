@@ -45,7 +45,7 @@ public sealed class Ifrs18CashFlowStartingPointTests
     public void Discontinued_operations_require_a_separate_cash_flow_allocation()
     {
         var result = CashFlowStatementService.ResolveIfrs18CashFlowStartingPoint(
-            80m, new DateTime(2027, 1, 1), true, 60m, 100m, 80m, 5m, 85m);
+            80m, true, true, 60m, 100m, 80m, 5m, 85m);
 
         Assert.False(result.IsComplete);
         Assert.Equal(80m, result.Amount);
