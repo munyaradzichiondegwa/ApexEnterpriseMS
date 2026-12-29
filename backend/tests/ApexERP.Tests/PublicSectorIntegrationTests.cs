@@ -5557,7 +5557,7 @@ namespace ApexERP.Tests
                     Id = purchaseOrderId, CompanyId = companyId, VendorId = vendorId,
                     PoNo = "PO-FX-UNPROVEN", IssueDate = new DateTime(2026, 1, 1),
                     Status = PurchaseOrderStatus.Approved, Total = 100m,
-                    Currency = "ZWG", FundCentreId = fundCentreId
+                    Currency = "USD", FundCentreId = fundCentreId
                 });
                 await seed.SaveChangesAsync();
             }
@@ -5567,7 +5567,7 @@ namespace ApexERP.Tests
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CommitAsync(companyId, fundCentreId, purchaseOrderId, 100m,
                     false, null, Guid.NewGuid()));
-            Assert.Contains("base currency", error.Message.ToLowerInvariant());
+            Assert.Contains("functional currency", error.Message.ToLowerInvariant());
             Assert.Empty(await ctx.Commitments.Where(x => x.PurchaseOrderId == purchaseOrderId).ToListAsync());
             Assert.Empty(await ctx.CommitmentLedgerEntries.Where(x => x.SourceReference == "PO-FX-UNPROVEN").ToListAsync());
         }
