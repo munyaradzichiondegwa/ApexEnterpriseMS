@@ -248,6 +248,22 @@ namespace ApexERP.Application.Services
                             ((t.FromCompanyId == companyAId && t.ToCompanyId == companyBId) ||
                              (t.FromCompanyId == companyBId && t.ToCompanyId == companyAId)))
                 .ToListAsync(ct);
+            if (open.Any(t => t.Amount <= 0m || !t.SourceArInvoiceId.HasValue ||
+                !t.SourceJournalEntryId.HasValue || !t.MirrorApInvoiceId.HasValue ||
+                !t.MirrorJournalEntryId.HasValue))
+                throw new InvalidOperationException("Only fully source-linked inter-company transactions with posted source and mirror evidence can be netted.");
+            var sourceInvoiceIds = open.Select(t => t.SourceArInvoiceId!.Value).Distinct().ToArray();
+            var mirrorInvoiceIds = open.Select(t => t.MirrorApInvoiceId!.Value).Distinct().ToArray();
+            var journalIds = open.SelectMany(t => new[] { t.SourceJournalEntryId!.Value, t.MirrorJournalEntryId!.Value }).Distinct().ToArray();
+            var postedSourceCount = await _db.ArInvoices.IgnoreQueryFilters().CountAsync(x =>
+                sourceInvoiceIds.Contains(x.Id) && x.Status == InvoiceStatus.Posted && x.JournalEntryId.HasValue, ct);
+            var postedMirrorCount = await _db.ApInvoices.IgnoreQueryFilters().CountAsync(x =>
+                mirrorInvoiceIds.Contains(x.Id) && x.Status == InvoiceStatus.Posted && x.JournalEntryId.HasValue, ct);
+            var postedJournalCount = await _db.JournalEntries.IgnoreQueryFilters().CountAsync(x =>
+                journalIds.Contains(x.Id) && x.Status == JournalStatus.Posted, ct);
+            if (postedSourceCount != sourceInvoiceIds.Length || postedMirrorCount != mirrorInvoiceIds.Length ||
+                postedJournalCount != journalIds.Length)
+                throw new InvalidOperationException("Inter-company netting source invoices, mirror invoices and both posted journals must all remain intact.");
             var currencies = open.Select(t => (t.Currency ?? string.Empty).Trim().ToUpperInvariant())
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (currencies.Length > 1)
