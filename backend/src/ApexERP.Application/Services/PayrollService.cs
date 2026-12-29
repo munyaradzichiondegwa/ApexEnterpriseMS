@@ -248,96 +248,104 @@ namespace ApexERP.Application.Services
             Guid nssaControlAccountId, Guid aidsLevyControlAccountId, Guid netPayControlAccountId,
             CancellationToken ct = default)
         {
-            var run = await _db.PayrollRuns.Include(r => r.Lines)
-                .FirstOrDefaultAsync(r => r.Id == payrollRunId && r.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Payroll run not found.");
+            if (companyId == Guid.Empty || payrollRunId == Guid.Empty || approvedByUserId == Guid.Empty)
+                throw new InvalidOperationException("Company, payroll run and approving user are required.");
 
-            if (run.Status != PayrollRunStatus.Draft)
-                throw new InvalidOperationException("Only draft payroll runs can be approved and posted.");
-            if (approvedByUserId == Guid.Empty)
-                throw new InvalidOperationException("An approving user is required.");
-
-            var entryDate = new DateTime(run.PeriodYear, run.PeriodMonth, DateTime.DaysInMonth(run.PeriodYear, run.PeriodMonth));
-
-            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct)
-                ?? throw new InvalidOperationException("Company not found.");
-            if (company.IsPublicSectorEntity && run.Lines.Any(x => !x.FundCentreId.HasValue))
-                throw new InvalidOperationException("Public-sector payroll posting requires every payroll line to carry its approved fund-centre dimension.");
-            var lineCostCentreIds = run.Lines.Where(x => x.CostCentreId.HasValue).Select(x => x.CostCentreId!.Value).Distinct().ToList();
-            var lineFundCentreIds = run.Lines.Where(x => x.FundCentreId.HasValue).Select(x => x.FundCentreId!.Value).Distinct().ToList();
-            var lineGrantIds = run.Lines.Where(x => x.GrantId.HasValue).Select(x => x.GrantId!.Value).Distinct().ToList();
-            var lineProjectIds = run.Lines.Where(x => x.ProjectId.HasValue).Select(x => x.ProjectId!.Value).Distinct().ToList();
-            if (lineCostCentreIds.Count > 0 && await _db.CostCentres.CountAsync(x =>
-                x.CompanyId == companyId && x.IsActive && lineCostCentreIds.Contains(x.Id), ct) != lineCostCentreIds.Count)
-                throw new InvalidOperationException("Payroll cost-centre dimensions changed or became inactive after calculation; recalculate the draft.");
-            if (lineFundCentreIds.Count > 0 && await _db.FundCentres.CountAsync(x =>
-                x.CompanyId == companyId && !x.IsClosed && lineFundCentreIds.Contains(x.Id), ct) != lineFundCentreIds.Count)
-                throw new InvalidOperationException("Payroll fund-centre dimensions changed or closed after calculation; recalculate the draft.");
-            if (lineGrantIds.Count > 0 && await _db.Grants.CountAsync(x =>
-                x.CompanyId == companyId && lineGrantIds.Contains(x.Id), ct) != lineGrantIds.Count)
-                throw new InvalidOperationException("Payroll grant dimensions changed or became unavailable after calculation; recalculate the draft.");
-            if (lineProjectIds.Count > 0 && await _db.Projects.CountAsync(x =>
-                x.CompanyId == companyId && (x.Status == ProjectStatus.Planning || x.Status == ProjectStatus.Active) &&
-                lineProjectIds.Contains(x.Id), ct) != lineProjectIds.Count)
-                throw new InvalidOperationException("Payroll project dimensions changed or became inactive after calculation; recalculate the draft.");
-            var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
-            var fxRate = 1m;
-            if (!string.Equals(run.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
+            return await _db.InTransactionAsync(async token =>
             {
-                var direct = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
-                    r.FromCurrency == run.Currency && r.ToCurrency == functionalCurrency &&
-                    r.RateDate <= entryDate && r.Rate > 0).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(ct);
-                if (direct != null) fxRate = direct.Rate;
-                else
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await _db.AcquireTransactionLockAsync($"payroll-run:{companyId:N}:{payrollRunId:N}", token);
+                var run = await _db.PayrollRuns.Include(r => r.Lines)
+                    .FirstOrDefaultAsync(r => r.Id == payrollRunId && r.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Payroll run not found.");
+
+                if (run.Status != PayrollRunStatus.Draft)
+                    throw new InvalidOperationException("Only draft payroll runs can be approved and posted.");
+
+                var entryDate = new DateTime(run.PeriodYear, run.PeriodMonth,
+                    DateTime.DaysInMonth(run.PeriodYear, run.PeriodMonth));
+                var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, token)
+                    ?? throw new InvalidOperationException("Company not found.");
+                if (company.IsPublicSectorEntity && run.Lines.Any(x => !x.FundCentreId.HasValue))
+                    throw new InvalidOperationException("Public-sector payroll posting requires every payroll line to carry its approved fund-centre dimension.");
+                var lineCostCentreIds = run.Lines.Where(x => x.CostCentreId.HasValue).Select(x => x.CostCentreId!.Value).Distinct().ToList();
+                var lineFundCentreIds = run.Lines.Where(x => x.FundCentreId.HasValue).Select(x => x.FundCentreId!.Value).Distinct().ToList();
+                var lineGrantIds = run.Lines.Where(x => x.GrantId.HasValue).Select(x => x.GrantId!.Value).Distinct().ToList();
+                var lineProjectIds = run.Lines.Where(x => x.ProjectId.HasValue).Select(x => x.ProjectId!.Value).Distinct().ToList();
+                if (lineCostCentreIds.Count > 0 && await _db.CostCentres.CountAsync(x =>
+                    x.CompanyId == companyId && x.IsActive && lineCostCentreIds.Contains(x.Id), token) != lineCostCentreIds.Count)
+                    throw new InvalidOperationException("Payroll cost-centre dimensions changed or became inactive after calculation; recalculate the draft.");
+                if (lineFundCentreIds.Count > 0 && await _db.FundCentres.CountAsync(x =>
+                    x.CompanyId == companyId && !x.IsClosed && lineFundCentreIds.Contains(x.Id), token) != lineFundCentreIds.Count)
+                    throw new InvalidOperationException("Payroll fund-centre dimensions changed or closed after calculation; recalculate the draft.");
+                if (lineGrantIds.Count > 0 && await _db.Grants.CountAsync(x =>
+                    x.CompanyId == companyId && lineGrantIds.Contains(x.Id), token) != lineGrantIds.Count)
+                    throw new InvalidOperationException("Payroll grant dimensions changed or became unavailable after calculation; recalculate the draft.");
+                if (lineProjectIds.Count > 0 && await _db.Projects.CountAsync(x =>
+                    x.CompanyId == companyId && (x.Status == ProjectStatus.Planning || x.Status == ProjectStatus.Active) &&
+                    lineProjectIds.Contains(x.Id), token) != lineProjectIds.Count)
+                    throw new InvalidOperationException("Payroll project dimensions changed or became inactive after calculation; recalculate the draft.");
+
+                var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
+                var fxRate = 1m;
+                if (!string.Equals(run.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
                 {
-                    var inverse = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
-                        r.FromCurrency == functionalCurrency && r.ToCurrency == run.Currency &&
-                        r.RateDate <= entryDate && r.Rate > 0).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(ct);
-                    if (inverse == null) throw new InvalidOperationException($"No payroll exchange rate is configured from {run.Currency} to {functionalCurrency} for {entryDate:yyyy-MM-dd}.");
-                    fxRate = 1m / inverse.Rate;
+                    var direct = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
+                        r.FromCurrency == run.Currency && r.ToCurrency == functionalCurrency &&
+                        r.RateDate <= entryDate && r.Rate > 0).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
+                    if (direct != null) fxRate = direct.Rate;
+                    else
+                    {
+                        var inverse = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
+                            r.FromCurrency == functionalCurrency && r.ToCurrency == run.Currency &&
+                            r.RateDate <= entryDate && r.Rate > 0).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
+                        if (inverse == null)
+                            throw new InvalidOperationException($"No payroll exchange rate is configured from {run.Currency} to {functionalCurrency} for {entryDate:yyyy-MM-dd}.");
+                        fxRate = 1m / inverse.Rate;
+                    }
                 }
-            }
 
-            var glLines = new List<GlLineRequest>();
-            foreach (var dimension in run.Lines.GroupBy(line => new
-                { line.CostCentreId, line.FundCentreId, line.GrantId, line.ProjectId }))
-            {
-                var gross = dimension.Sum(line => line.GrossPay);
-                var employerNssa = dimension.Sum(line => line.NssaEmployer);
-                var paye = dimension.Sum(line => line.Paye);
-                var employeeNssa = dimension.Sum(line => line.NssaEmployee);
-                var aidsLevy = dimension.Sum(line => line.AidsLevy);
-                var net = dimension.Sum(line => line.NetPay);
-                glLines.Add(new GlLineRequest(salariesExpenseAccountId, gross, 0m, run.Currency,
-                    fxRate, dimension.Key.CostCentreId, "Gross salaries expense",
-                    dimension.Key.FundCentreId, dimension.Key.GrantId, ProjectId: dimension.Key.ProjectId));
-                glLines.Add(new GlLineRequest(nssaEmployerExpenseAccountId, employerNssa, 0m, run.Currency,
-                    fxRate, dimension.Key.CostCentreId, "NSSA employer contribution expense",
-                    dimension.Key.FundCentreId, dimension.Key.GrantId, ProjectId: dimension.Key.ProjectId));
-                glLines.Add(new GlLineRequest(payeControlAccountId, 0m, paye, run.Currency,
-                    fxRate, dimension.Key.CostCentreId, "PAYE payable to ZIMRA",
-                    dimension.Key.FundCentreId, dimension.Key.GrantId));
-                glLines.Add(new GlLineRequest(nssaControlAccountId, 0m, employeeNssa + employerNssa, run.Currency,
-                    fxRate, dimension.Key.CostCentreId, "NSSA payable (employee + employer)",
-                    dimension.Key.FundCentreId, dimension.Key.GrantId));
-                glLines.Add(new GlLineRequest(aidsLevyControlAccountId, 0m, aidsLevy, run.Currency,
-                    fxRate, dimension.Key.CostCentreId, "AIDS Levy payable",
-                    dimension.Key.FundCentreId, dimension.Key.GrantId));
-                glLines.Add(new GlLineRequest(netPayControlAccountId, 0m, net, run.Currency,
-                    fxRate, dimension.Key.CostCentreId, "Net salaries payable to employees",
-                    dimension.Key.FundCentreId, dimension.Key.GrantId));
-            }
+                var glLines = new List<GlLineRequest>();
+                foreach (var dimension in run.Lines.GroupBy(line => new
+                    { line.CostCentreId, line.FundCentreId, line.GrantId, line.ProjectId }))
+                {
+                    var gross = dimension.Sum(line => line.GrossPay);
+                    var employerNssa = dimension.Sum(line => line.NssaEmployer);
+                    var paye = dimension.Sum(line => line.Paye);
+                    var employeeNssa = dimension.Sum(line => line.NssaEmployee);
+                    var aidsLevy = dimension.Sum(line => line.AidsLevy);
+                    var net = dimension.Sum(line => line.NetPay);
+                    glLines.Add(new GlLineRequest(salariesExpenseAccountId, gross, 0m, run.Currency,
+                        fxRate, dimension.Key.CostCentreId, "Gross salaries expense",
+                        dimension.Key.FundCentreId, dimension.Key.GrantId, ProjectId: dimension.Key.ProjectId));
+                    glLines.Add(new GlLineRequest(nssaEmployerExpenseAccountId, employerNssa, 0m, run.Currency,
+                        fxRate, dimension.Key.CostCentreId, "NSSA employer contribution expense",
+                        dimension.Key.FundCentreId, dimension.Key.GrantId, ProjectId: dimension.Key.ProjectId));
+                    glLines.Add(new GlLineRequest(payeControlAccountId, 0m, paye, run.Currency,
+                        fxRate, dimension.Key.CostCentreId, "PAYE payable to ZIMRA",
+                        dimension.Key.FundCentreId, dimension.Key.GrantId));
+                    glLines.Add(new GlLineRequest(nssaControlAccountId, 0m, employeeNssa + employerNssa, run.Currency,
+                        fxRate, dimension.Key.CostCentreId, "NSSA payable (employee + employer)",
+                        dimension.Key.FundCentreId, dimension.Key.GrantId));
+                    glLines.Add(new GlLineRequest(aidsLevyControlAccountId, 0m, aidsLevy, run.Currency,
+                        fxRate, dimension.Key.CostCentreId, "AIDS Levy payable",
+                        dimension.Key.FundCentreId, dimension.Key.GrantId));
+                    glLines.Add(new GlLineRequest(netPayControlAccountId, 0m, net, run.Currency,
+                        fxRate, dimension.Key.CostCentreId, "Net salaries payable to employees",
+                        dimension.Key.FundCentreId, dimension.Key.GrantId));
+                }
 
-
-            var je = await _gl.PostAsync(companyId, entryDate, JournalSource.Payroll,
-                $"Payroll {run.PeriodMonth}/{run.PeriodYear} {run.Currency}", $"PAYROLL-{run.PeriodYear}{run.PeriodMonth:D2}-{run.Currency}", glLines, ct);
-
-            run.JournalEntryId = je.Id;
-            run.Status = PayrollRunStatus.Posted;
-            run.ApprovedBy = approvedByUserId;
-            run.ApprovedAt = DateTime.UtcNow;
-            await _db.SaveChangesAsync(ct);
-            return run;
+                // GL journal and payroll state commit together. Nested PostAsync joins this transaction.
+                var je = await _gl.PostAsync(companyId, entryDate, JournalSource.Payroll,
+                    $"Payroll {run.PeriodMonth}/{run.PeriodYear} {run.Currency}",
+                    $"PAYROLL-{run.PeriodYear}{run.PeriodMonth:D2}-{run.Currency}", glLines, token);
+                run.JournalEntryId = je.Id;
+                run.Status = PayrollRunStatus.Posted;
+                run.ApprovedBy = approvedByUserId;
+                run.ApprovedAt = DateTime.UtcNow;
+                await _db.SaveChangesAsync(token);
+                return run;
+            }, ct);
         }
     }
 }
