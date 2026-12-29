@@ -338,7 +338,7 @@ namespace ApexERP.Application.Services
                     .Select(x => (DateTime?)x.CreditNoteDate)
                     .SingleOrDefaultAsync(token)
                     ?? throw new InvalidOperationException("Supplier credit note not found.");
-                await EnsureSupplierCreditPeriodOpenAsync(companyId, noteDate.Value, token);
+                await EnsureSupplierCreditPeriodOpenAsync(companyId, noteDate, token);
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" + creditNoteId.ToString("N"), token);
                 var note = await _db.ApSupplierCreditNotes.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == creditNoteId, token)
