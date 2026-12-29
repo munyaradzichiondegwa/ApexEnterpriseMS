@@ -153,12 +153,12 @@ public sealed class FxSettlementPostingIntegrationTests
         Assert.Equal(90m, apCreditAdjustedRelease);
 
         var firstRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar,
-            firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(1), 100m, 50m, default);
+            firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(3), 100m, 50m, default);
         Assert.Equal(60m, firstRelease);
         // A credit-note-adjusted residual balance consumes only its proportional
         // share of the invoice's period-end revaluation allocation.
         var creditAdjustedRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar,
-            secondInvoice, true, "EUR", "USD", revaluationDate.AddDays(1), 75m, 75m, default);
+            secondInvoice, true, "EUR", "USD", revaluationDate.AddDays(3), 75m, 75m, default);
         Assert.Equal(90m, creditAdjustedRelease);
 
         var arService = new ArService(ctx, gl);
@@ -170,7 +170,7 @@ public sealed class FxSettlementPostingIntegrationTests
         Assert.Equal(50m, (await ctx.ArInvoices.SingleAsync(x => x.Id == secondInvoice)).Outstanding);
 
         var apService = new ApService(ctx, gl);
-        var payment = await apService.PayAndAllocateAsync(company, supplier, revaluationDate.AddDays(1),
+        var payment = await apService.PayAndAllocateAsync(company, supplier, revaluationDate.AddDays(3),
             "EUR", 100m, PaymentMethod.BankTransfer, bank, ap,
             new Dictionary<Guid, decimal> { [firstApInvoice] = 50m, [secondApInvoice] = 50m });
         Assert.NotNull(payment.JournalEntryId);
@@ -183,7 +183,7 @@ public sealed class FxSettlementPostingIntegrationTests
         // A later partial settlement consumes only the proportional remainder of the
         // first invoice's allocated revaluation, not the original full adjustment.
         var residualRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar,
-            firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(2), 50m, 50m, default);
+            firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(4), 50m, 50m, default);
         Assert.Equal(60m, residualRelease);
     }
 
