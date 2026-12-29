@@ -51,7 +51,7 @@ public sealed class BankStatementImportController : ApiControllerBase
     }
 
     [HttpGet("imports")]
-    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    [HasPermission(Permissions.CashBankRead)]
     public async Task<IActionResult> GetImports(CancellationToken ct)
     {
         var batches = await _db.BankStatementImportBatches.AsNoTracking()
@@ -70,7 +70,7 @@ public sealed class BankStatementImportController : ApiControllerBase
     }
 
     [HttpGet("imports/{id:guid}")]
-    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    [HasPermission(Permissions.CashBankRead)]
     public async Task<IActionResult> GetImport(Guid id, CancellationToken ct)
     {
         var batch = await _db.BankStatementImportBatches.AsNoTracking()
@@ -102,7 +102,7 @@ public sealed class BankStatementImportController : ApiControllerBase
     /// batch remains unauthenticated until an independent bank-confirmation approval is completed.</summary>
     [HttpPost("imports")]
     [Consumes("multipart/form-data")]
-    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    [HasPermission(Permissions.CashBankWrite)]
     public async Task<IActionResult> Upload([FromForm] UploadBankStatementRequest req, CancellationToken ct)
     {
         if (req.File == null || req.File.Length <= 0 || req.File.Length > MaxUploadBytes)
@@ -220,7 +220,7 @@ public sealed class BankStatementImportController : ApiControllerBase
     }
 
     [HttpPost("imports/{id:guid}/submit-authentication")]
-    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    [HasPermission(Permissions.CashBankWrite)]
     public async Task<IActionResult> SubmitAuthentication(Guid id, CancellationToken ct)
     {
         try
@@ -249,7 +249,7 @@ public sealed class BankStatementImportController : ApiControllerBase
     /// <summary>Authenticates only through independent human confirmation. Trusted API and
     /// digital-signature methods remain disabled until their server-side verifiers are configured.</summary>
     [HttpGet("authentication-providers")]
-    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    [HasPermission(Permissions.CashBankRead)]
     public IActionResult GetConfiguredAuthenticationProviders() =>
         Ok(_originVerifiers.GetConfiguredProviders());
 
@@ -258,7 +258,7 @@ public sealed class BankStatementImportController : ApiControllerBase
     /// verifier. No provider is enabled merely by submitting a provider code or evidence string.
     /// </summary>
     [HttpPost("imports/{id:guid}/authenticate-provider")]
-    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    [HasPermission(Permissions.ControlsBankRecCertify)]
     public async Task<IActionResult> AuthenticateProvider(
         Guid id, AuthenticateBankStatementProviderRequest req, CancellationToken ct)
     {
@@ -362,7 +362,7 @@ public sealed class BankStatementImportController : ApiControllerBase
     }
 
     [HttpPost("imports/{id:guid}/authenticate")]
-    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    [HasPermission(Permissions.ControlsBankRecCertify)]
     public async Task<IActionResult> Authenticate(Guid id, AuthenticateBankStatementRequest req, CancellationToken ct)
     {
         try
@@ -419,7 +419,7 @@ public sealed class BankStatementImportController : ApiControllerBase
     }
 
     [HttpPost("imports/{id:guid}/transactions/{transactionId:guid}/match")]
-    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    [HasPermission(Permissions.ControlsBankRecCertify)]
     public async Task<IActionResult> MatchTransaction(Guid id, Guid transactionId,
         MatchBankStatementTransactionRequest req, CancellationToken ct)
     {
@@ -509,7 +509,7 @@ public sealed class BankStatementImportController : ApiControllerBase
     }
 
     [HttpPost("imports/{id:guid}/transactions/{transactionId:guid}/exclude")]
-    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    [HasPermission(Permissions.ControlsBankRecCertify)]
     public async Task<IActionResult> ExcludeTransaction(Guid id, Guid transactionId,
         ExcludeBankStatementTransactionRequest req, CancellationToken ct)
     {
@@ -546,7 +546,7 @@ public sealed class BankStatementImportController : ApiControllerBase
     }
 
     [HttpPost("imports/{id:guid}/certify-completeness")]
-    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    [HasPermission(Permissions.ControlsBankRecCertify)]
     public async Task<IActionResult> CertifyCompleteness(Guid id, CancellationToken ct)
     {
         try
