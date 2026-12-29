@@ -112,10 +112,16 @@ public static class FxSettlementPosting
         DateTime date, decimal outstanding, decimal applied, CancellationToken ct)
     {
         var end = date.Date.AddDays(1);
+        // A shared control account can carry several foreign currencies. Only a
+        // revaluation for this invoice currency may affect its carrying amount.
+        // Legacy rows without currency provenance remain fail-closed because their
+        // relationship to this settlement cannot be established safely.
+        var currencyEvidence = $"IAS 21 {currency.ToUpperInvariant()} closing-rate revaluation";
         var hasRevaluation = await db.JournalLines.AnyAsync(l => l.GlAccountId == control &&
             l.JournalEntry!.CompanyId == companyId && l.JournalEntry.Source == JournalSource.FxRevaluation &&
             (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed) &&
-            l.JournalEntry.EntryDate < end, ct);
+            l.JournalEntry.EntryDate < end &&
+            (l.Narrative == null || l.Narrative.Contains(currencyEvidence)), ct);
         if (!hasRevaluation) return null;
         // Refuse to consume legacy aggregate revaluations: there is no defensible
         // way to infer their invoice ownership after the fact. New revaluations carry
@@ -124,7 +130,8 @@ public static class FxSettlementPosting
             line.GlAccountId == control && line.JournalEntry!.CompanyId == companyId &&
             line.JournalEntry.Source == JournalSource.FxRevaluation &&
             !line.JournalEntry.ReversalOfId.HasValue && line.JournalEntry.EntryDate < end &&
-            (line.Narrative == null || !line.Narrative.Contains("ApexERP-FX-INV:")), ct);
+            (line.Narrative == null ||
+             (line.Narrative.Contains(currencyEvidence) && !line.Narrative.Contains("ApexERP-FX-INV:"))), ct);
         if (hasLegacyRevaluation)
             throw new InvalidOperationException("The control account has historical aggregate FX revaluation without invoice allocation evidence; reverse and repost the revaluation using invoice-level allocation before settlement.");
 
