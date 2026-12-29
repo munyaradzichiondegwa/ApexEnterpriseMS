@@ -526,7 +526,7 @@ public sealed class BankStatementImportController : ApiControllerBase
                         bankJournalLines[0].Credit * bankJournalLines[0].ExchangeRate) <= 0.005m;
                 if (!journalPosted || journal.EntryDate.Date != bankTransaction.TransactionDate.Date ||
                     !bankJournalLineIsExact ||
-                    bankTransaction.TransactionDate != statementLine.TransactionDate ||
+                    bankTransaction.TransactionDate.Date != statementLine.TransactionDate.Date ||
                     bankTransaction.Debit != statementLine.Debit ||
                     bankTransaction.Credit != statementLine.Credit ||
                     !string.Equals(account.Currency, statementLine.Currency, StringComparison.OrdinalIgnoreCase) ||
