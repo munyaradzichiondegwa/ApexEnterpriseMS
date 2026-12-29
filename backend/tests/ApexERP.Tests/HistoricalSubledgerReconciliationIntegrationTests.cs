@@ -74,8 +74,8 @@ public sealed class HistoricalSubledgerReconciliationIntegrationTests
                 DepreciationExpenseAccountId = depreciationExpenseAccountId,
                 AccumulatedDepreciationAccountId = accumulatedAccountId });
             seed.AccountingPeriods.Add(new AccountingPeriod { Id = periodId, CompanyId = companyId,
-                FiscalYear = 2026, PeriodNo = 12, Name = "December 2026",
-                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31), IsClosed = false });
+                Year = 2026, PeriodNo = 12, StartDate = new DateTime(2026, 12, 1),
+                EndDate = new DateTime(2026, 12, 31), Status = PeriodStatus.Open });
             seed.FixedAssets.Add(new FixedAsset { Id = assetId, CompanyId = companyId, AssetNo = assetNo,
                 Name = "Opening asset posted after reporting date", CategoryId = categoryId,
                 AcquisitionDate = acquisitionDate, AcquisitionCost = 100m,
