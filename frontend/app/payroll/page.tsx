@@ -18,7 +18,7 @@ export default function PayrollPage() {
   const [statutoryForm, setStatutoryForm] = useState({ year: new Date().getFullYear(), month: new Date().getMonth() + 1, currency: "USD" });
   const [submissionForm, setSubmissionForm] = useState({ agency: "ZIMRA", submissionReference: "", evidenceReference: "" });
   const [ackForm, setAckForm] = useState({ agency: "ZIMRA", accepted: true, acknowledgementReference: "", evidenceReference: "" });
-  const [paymentForm, setPaymentForm] = useState({ agency: "ZIMRA", bankTransactionId: "", amount: 0, paymentReference: "", evidenceReference: "" });
+  const [paymentForm, setPaymentForm] = useState({ agency: "ZIMRA", bankTransactionId: "", paidAt: "", amount: 0, paymentReference: "", evidenceReference: "" });
   const [eligibleStatutoryPayments, setEligibleStatutoryPayments] = useState<any[]>([]);
   const [leaveForm, setLeaveForm] = useState({ employeeId: "", startDate: "", endDate: "", leaveType: "Annual", reason: "" });
   const [departments, setDepartments] = useState<any[]>([]);
@@ -272,7 +272,7 @@ export default function PayrollPage() {
         throw new Error("Select an eligible reconciled bank transaction before recording payment evidence.");
       }
       const { data } = await api.post(`/payroll/statutory-returns/${selectedFilingId}/payment`, {
-        paidAt: new Date().toISOString(), ...paymentForm,
+        ...paymentForm,
       });
       setMsg(`Payment evidence recorded against bank transaction ${data.bankTransactionId}. Outstanding liability: ${Number(data.outstanding).toFixed(2)}`);
       await openStatutoryFiling(selectedFilingId);
@@ -519,16 +519,17 @@ export default function PayrollPage() {
             </form>
             <form onSubmit={recordStatutoryPayment} className="space-y-2">
               <h4 className="text-sm font-semibold">Payment evidence</h4>
-              <select className="input" aria-label="Payment agency" value={paymentForm.agency} onChange={e=>setPaymentForm({...paymentForm,agency:e.target.value,bankTransactionId:"",amount:0,paymentReference:""})}><option value="ZIMRA">ZIMRA</option><option value="NSSA">NSSA</option></select>
+              <select className="input" aria-label="Payment agency" value={paymentForm.agency} onChange={e=>setPaymentForm({...paymentForm,agency:e.target.value,bankTransactionId:"",paidAt:"",amount:0,paymentReference:""})}><option value="ZIMRA">ZIMRA</option><option value="NSSA">NSSA</option></select>
               <label className="label">Certified bank payment transaction</label>
               <select className="input" aria-label="Certified bank payment transaction" required value={paymentForm.bankTransactionId} onChange={e=>{
                 const selected=eligibleStatutoryPayments.find((x:any)=>x.id===e.target.value);
-                setPaymentForm({...paymentForm,bankTransactionId:e.target.value,amount:selected?.amount ?? 0,paymentReference:selected?.reference ?? ""});
+                setPaymentForm({...paymentForm,bankTransactionId:e.target.value,paidAt:selected?.transactionDate ?? "",amount:selected?.amount ?? 0,paymentReference:selected?.reference ?? ""});
               }}>
                 <option value="">Select a reconciled payment</option>
                 {eligibleStatutoryPayments.map((x:any)=><option key={x.id} value={x.id}>{new Date(x.transactionDate).toLocaleDateString()} · {x.bankAccountName} · {Number(x.amount).toFixed(2)} {x.currency} · {x.reference}</option>)}
               </select>
               {eligibleStatutoryPayments.length===0&&<p className="text-xs text-slate-500">No eligible payment is available. Post the balanced bank/manual journal with reference PAYROLL-STATUTORY:{selectedFilingId.replaceAll("-","")}:{paymentForm.agency}, then independently authenticate, match and certify the bank statement.</p>}
+              <input className="input" readOnly value={paymentForm.paidAt ? new Date(paymentForm.paidAt).toLocaleDateString() : ""} placeholder="Payment date from bank statement" aria-label="Payment date from bank statement" />
               <input className="input" type="number" readOnly value={paymentForm.amount || ""} placeholder="Amount from selected bank transaction" />
               <input className="input" readOnly value={paymentForm.paymentReference} placeholder="Bank payment reference" />
               <input className="input" required placeholder="Payment filing evidence reference / URI" value={paymentForm.evidenceReference} onChange={(e) => setPaymentForm({ ...paymentForm, evidenceReference: e.target.value })} />
