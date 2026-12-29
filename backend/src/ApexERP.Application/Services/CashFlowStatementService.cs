@@ -66,9 +66,44 @@ namespace ApexERP.Application.Services
 
             // ---- Operating activities (indirect method) ----
             var operatingAdjustments = new List<CashFlowLine>();
-            var depreciationCharge = await _db.DepreciationEntries
+            var classificationExceptions = new List<string>();
+
+            // A subledger depreciation row is not evidence of an expense in the published
+            // period. Only include rows linked to a still-posted Assets journal on the same
+            // depreciation date. Reversed journals are intentionally excluded: their posted
+            // reversal already removes the expense from profit, so adding the original charge
+            // back would overstate operating cash flow.
+            var depreciationEntries = await _db.DepreciationEntries
                 .Where(d => d.CompanyId == companyId && d.PeriodDate >= start && d.PeriodDate < endExclusive)
-                .SumAsync(d => d.Amount, ct);
+                .Select(d => new { d.Amount, d.PeriodDate, d.JournalEntryId })
+                .ToListAsync(ct);
+            var depreciationJournalIds = depreciationEntries.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+            var depreciationJournals = depreciationJournalIds.Length == 0
+                ? new Dictionary<Guid, DateTime>()
+                : await _db.JournalEntries
+                    .Where(j => j.CompanyId == companyId && depreciationJournalIds.Contains(j.Id) &&
+                        j.Source == JournalSource.Assets &&
+                        (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed))
+                    .ToDictionaryAsync(j => j.Id, j => j.EntryDate.Date, ct);
+            var validDepreciationEntries = depreciationEntries.Where(x =>
+                x.JournalEntryId.HasValue &&
+                depreciationJournals.TryGetValue(x.JournalEntryId.Value, out var journalDate) &&
+                journalDate == x.PeriodDate.Date).ToList();
+            var depreciationCharge = validDepreciationEntries
+                .Where(x => depreciationJournalIds.Length > 0 &&
+                    x.JournalEntryId.HasValue &&
+                    depreciationJournals.ContainsKey(x.JournalEntryId.Value))
+                .Where(x => _db.JournalEntries.Local.Any(j => j.Id == x.JournalEntryId && j.Status == JournalStatus.Posted) ||
+                    !depreciationEntries.Any(other => other.JournalEntryId == x.JournalEntryId))
+                .Sum(x => x.Amount);
+
+            var unsupportedDepreciationCount = depreciationEntries.Count(x =>
+                !x.JournalEntryId.HasValue ||
+                !depreciationJournals.TryGetValue(x.JournalEntryId.Value, out var journalDate) ||
+                journalDate != x.PeriodDate.Date);
+            if (unsupportedDepreciationCount > 0)
+                classificationExceptions.Add($"{unsupportedDepreciationCount} depreciation subledger row(s) lack an exact same-company Assets journal dated to the depreciation period; no add-back was recognised for those rows.");
             if (depreciationCharge != 0m)
                 operatingAdjustments.Add(new CashFlowLine("Depreciation (non-cash add-back)", depreciationCharge));
 
@@ -149,8 +184,6 @@ namespace ApexERP.Application.Services
             var investing = new List<CashFlowLine>();
             var financing = new List<CashFlowLine>();
             var nonCash = new List<CashFlowLine>();
-            var classificationExceptions = new List<string>();
-
             foreach (var journalGroup in activityLines.GroupBy(line => line.JournalEntryId))
             {
                 var categories = journalGroup.Select(line => line.CashFlowCategory).Distinct().ToList();
