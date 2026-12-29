@@ -3541,7 +3541,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Bank account not found.");
                 var book = await BankBookBalanceAsync(companyId, bank, statementDate.Date, token);
                 var unmatched = await _db.BankTransactions.Where(t => t.CompanyId == companyId &&
-                    t.BankAccountId == bankAccountId && !t.IsReconciled &&
+                    t.BankAccountId == bankAccountId && (!t.IsReconciled || !t.MatchedStatementLineHash.HasValue) &&
                     t.TransactionDate < ReportingDates.EndExclusive(statementDate))
                     .ToListAsync(token);
                 var unmatchedNet = BankReconciliationOutstandingAdjustment(unmatched);
@@ -3580,7 +3580,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The bank account no longer belongs to this company.");
                 var book = await BankBookBalanceAsync(companyId, bank, rec.StatementDate, token);
                 var unmatched = await _db.BankTransactions.Where(t => t.CompanyId == companyId &&
-                    t.BankAccountId == rec.BankAccountId && !t.IsReconciled &&
+                    t.BankAccountId == rec.BankAccountId && (!t.IsReconciled || !t.MatchedStatementLineHash.HasValue) &&
                     t.TransactionDate < ReportingDates.EndExclusive(rec.StatementDate))
                     .ToListAsync(token);
                 var unmatchedNet = BankReconciliationOutstandingAdjustment(unmatched);
