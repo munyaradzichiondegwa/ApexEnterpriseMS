@@ -1453,7 +1453,8 @@ namespace ApexERP.API.Controllers
                 .ThenBy(x => x.CountryCode)
                 .Select(x => new { x.CountryCode, x.ReportingFramework })
                 .FirstOrDefaultAsync(ct);
-            if (!string.Equals(jurisdiction?.ReportingFramework, "IFRS", StringComparison.OrdinalIgnoreCase))
+            if (jurisdiction == null ||
+                !string.Equals(jurisdiction.ReportingFramework, "IFRS", StringComparison.OrdinalIgnoreCase))
                 return false;
             if (from.Date >= new DateTime(2027, 1, 1)) return true;
 
@@ -1461,7 +1462,7 @@ namespace ApexERP.API.Controllers
             // effective-dated framework profile explicitly includes IFRS 18 for this period.
             if (string.IsNullOrWhiteSpace(jurisdiction.CountryCode)) return false;
             var effectiveStandards = await _frameworkProfiles.GetEffectiveStandardsAsync(
-                CompanyId, jurisdiction.CountryCode, jurisdiction.ReportingFramework, from.Date, ct);
+                CompanyId, jurisdiction.CountryCode, "IFRS", from.Date, ct);
             return effectiveStandards.Any(x =>
                 string.Equals(x.Code.Replace(" ", string.Empty), "IFRS18", StringComparison.OrdinalIgnoreCase));
         }
