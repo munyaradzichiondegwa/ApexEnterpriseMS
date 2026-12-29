@@ -147,7 +147,32 @@ namespace ApexERP.Application.Services
                                 x.ReversalOfId == journal.Id && x.Status == JournalStatus.Posted, ct))
                             return (false, $"Supplier credit note {note.CreditNoteNo} does not have its exact posted, unreversed AP journal.");
                     }
-                    return (true, "All supplier credit notes dated in the period are posted with exact, unreversed AP journal evidence or have been controlled reversals.");
+                    var reversedNotes = await _db.ApSupplierCreditNotes
+                        .Where(x => x.CompanyId == companyId && x.CreditNoteDate < endExclusive &&
+                            x.Status == ApSupplierCreditNoteStatus.Reversed)
+                        .Select(x => new { x.CreditNoteNo, x.CreditNoteDate, x.JournalEntryId,
+                            x.ReversalJournalEntryId, x.ReversedAtUtc })
+                        .ToListAsync(ct);
+                    foreach (var note in reversedNotes)
+                    {
+                        if (!note.JournalEntryId.HasValue || !note.ReversalJournalEntryId.HasValue ||
+                            !note.ReversedAtUtc.HasValue)
+                            return (false, $"Reversed supplier credit note {note.CreditNoteNo} has incomplete reversal evidence.");
+                        var original = await _db.JournalEntries.FirstOrDefaultAsync(x =>
+                            x.CompanyId == companyId && x.Id == note.JournalEntryId.Value, ct);
+                        var reversal = await _db.JournalEntries.FirstOrDefaultAsync(x =>
+                            x.CompanyId == companyId && x.Id == note.ReversalJournalEntryId.Value, ct);
+                        if (original == null || reversal == null || original.Source != JournalSource.AP ||
+                            original.Reference != note.CreditNoteNo ||
+                            original.EntryDate.Date != note.CreditNoteDate.Date ||
+                            original.Status != JournalStatus.Reversed || original.ReversalOfId.HasValue ||
+                            reversal.Source != JournalSource.AP || reversal.Reference != note.CreditNoteNo ||
+                            reversal.Status != JournalStatus.Posted || reversal.ReversalOfId != original.Id ||
+                            reversal.EntryDate.Date != note.ReversedAtUtc.Value.Date ||
+                            reversal.EntryDate.Date < note.CreditNoteDate.Date)
+                            return (false, $"Reversed supplier credit note {note.CreditNoteNo} does not have its exact posted AP reversal journal.");
+                    }
+                    return (true, "All supplier credit notes dated in the period have exact posted journals or verified controlled reversal chains.");
                 }
                 case "FX_REVALUATION_COMPLETE":
                 {
