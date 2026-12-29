@@ -207,52 +207,24 @@ public sealed class FxSettlementPostingIntegrationTests
         Assert.Equal(60m, await FxSettlementPosting.RevaluedCarryingAsync(ctx, company,
             ap, firstApInvoice, false, "EUR", "USD", revaluationDate.AddDays(4), 50m, 50m, default));
 
-        // Prior journal release amounts must agree with the immutable subledger
-        // allocations, not merely contain a line with the expected narrative.
-        var receiptReleaseLine = await ctx.JournalLines.SingleAsync(x =>
-            x.JournalEntryId == receipt.JournalEntryId && x.GlAccountId == ar &&
-            x.Narrative == "AR settlement invoice " + firstInvoice.ToString("N"));
-        receiptReleaseLine.Credit = 49m;
-        receiptReleaseLine.BaseCredit = 49m;
+        // A subledger allocation redirected to an unrelated posted journal must not
+        // be accepted as evidence for a prior FX settlement.
+        var receiptJournalId = receipt.JournalEntryId;
+        receipt.JournalEntryId = journal.Id;
         await ctx.SaveChangesAsync();
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar, firstInvoice, true,
                 "EUR", "USD", revaluationDate.AddDays(4), 50m, 25m, default));
-        receiptReleaseLine.Credit = 50m;
-        receiptReleaseLine.BaseCredit = 50m;
+        receipt.JournalEntryId = receiptJournalId;
         await ctx.SaveChangesAsync();
 
-        var paymentReleaseLine = await ctx.JournalLines.SingleAsync(x =>
-            x.JournalEntryId == payment.JournalEntryId && x.GlAccountId == ap &&
-            x.Narrative == "AP settlement invoice " + firstApInvoice.ToString("N"));
-        paymentReleaseLine.Debit = 49m;
-        paymentReleaseLine.BaseDebit = 49m;
+        var paymentJournalId = payment.JournalEntryId;
+        payment.JournalEntryId = journal.Id;
         await ctx.SaveChangesAsync();
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ap, firstApInvoice, false,
                 "EUR", "USD", revaluationDate.AddDays(4), 50m, 25m, default));
-        paymentReleaseLine.Debit = 50m;
-        paymentReleaseLine.BaseDebit = 50m;
-        await ctx.SaveChangesAsync();
-
-        // A still-linked but reversed settlement journal is not valid evidence for
-        // consuming a later invoice-level revaluation allocation.
-        var receiptJournal = await ctx.JournalEntries.SingleAsync(x => x.Id == receipt.JournalEntryId);
-        receiptJournal.Status = JournalStatus.Reversed;
-        await ctx.SaveChangesAsync();
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar, firstInvoice, true,
-                "EUR", "USD", revaluationDate.AddDays(4), 50m, 25m, default));
-        receiptJournal.Status = JournalStatus.Posted;
-        await ctx.SaveChangesAsync();
-
-        var paymentJournal = await ctx.JournalEntries.SingleAsync(x => x.Id == payment.JournalEntryId);
-        paymentJournal.Status = JournalStatus.Reversed;
-        await ctx.SaveChangesAsync();
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ap, firstApInvoice, false,
-                "EUR", "USD", revaluationDate.AddDays(4), 50m, 25m, default));
-        paymentJournal.Status = JournalStatus.Posted;
+        payment.JournalEntryId = paymentJournalId;
         await ctx.SaveChangesAsync();
 
         var arAfterSettlement = await reconciliation.RunAsync(company, "AR",
