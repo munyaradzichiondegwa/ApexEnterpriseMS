@@ -23,6 +23,16 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetAccounts() =>
             Ok(await _db.BankAccounts.Where(b => b.CompanyId == CompanyId).ToListAsync());
 
+        [HttpGet("eligible-gl-accounts")]
+        [HasPermission(Permissions.CashBankWrite)]
+        public async Task<IActionResult> GetEligibleBankGlAccounts(CancellationToken ct) =>
+            Ok(await _db.GlAccounts.Where(a => a.CompanyId == CompanyId && a.IsActive &&
+                    a.IsPostable && a.Type == GlAccountType.Asset && a.IsBankAccount &&
+                    !_db.BankAccounts.Any(b => b.CompanyId == CompanyId && b.GlAccountId == a.Id))
+                .OrderBy(a => a.Code)
+                .Select(a => new { a.Id, a.Code, a.Name, a.Currency })
+                .ToListAsync(ct));
+
         [HttpPost("accounts")]
         [HasPermission(Permissions.CashBankWrite)]
         public async Task<IActionResult> CreateAccount([FromBody] BankAccount b)
