@@ -17,7 +17,7 @@ export default function CashBankPage() {
 
   function load() {
     api.get("/cashbank/accounts").then((r) => setAccounts(r.data)).catch((e) => setError(extractErrorMessage(e)));
-    api.get("/gl/accounts").then((r) => setGlAccounts((r.data || []).filter((a: any) => a.isActive && a.type === "Asset" && a.isBankAccount))).catch((e) => setError(extractErrorMessage(e)));
+    api.get("/cashbank/eligible-gl-accounts").then((r) => setGlAccounts(r.data || [])).catch((e) => setError(extractErrorMessage(e)));
   }
   useEffect(load, []);
 
