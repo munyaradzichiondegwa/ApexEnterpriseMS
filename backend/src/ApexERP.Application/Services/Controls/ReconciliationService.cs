@@ -604,7 +604,8 @@ namespace ApexERP.Application.Services
                     var endExclusive = ReportingDates.EndExclusive(asOf);
                     var invoiceCandidates = await _db.ApInvoices.AsNoTracking()
                         .Where(invoice => invoice.CompanyId == companyId &&
-                            invoice.Status != InvoiceStatus.Draft && invoice.Status != InvoiceStatus.Cancelled &&
+                            invoice.Status != InvoiceStatus.Draft &&
+                            (invoice.Status != InvoiceStatus.Cancelled || invoice.JournalEntryId.HasValue) &&
                             invoice.InvoiceDate < endExclusive)
                         .ToListAsync(ct);
                     var sourceJournalIds = invoiceCandidates.Where(invoice => invoice.JournalEntryId.HasValue)
@@ -639,6 +640,8 @@ namespace ApexERP.Application.Services
                         }
                         if (sourceJournal.Status == JournalStatus.Reversed)
                         {
+                            if (invoice.Status != InvoiceStatus.Cancelled)
+                                invalidInvoiceSourceCount++;
                             if (!sourceReversalsByOriginal.TryGetValue(sourceJournal.Id, out var reversals) ||
                                 reversals.Count != 1 || !JournalReversesExactly(sourceJournal, reversals[0]))
                             {
@@ -650,7 +653,8 @@ namespace ApexERP.Application.Services
                         }
                         else if (sourceJournal.Status == JournalStatus.Posted)
                         {
-                            if (sourceReversalsByOriginal.ContainsKey(sourceJournal.Id))
+                            if (invoice.Status == InvoiceStatus.Cancelled ||
+                                sourceReversalsByOriginal.ContainsKey(sourceJournal.Id))
                                 invalidInvoiceSourceCount++;
                             invoices.Add(invoice);
                         }
@@ -814,7 +818,10 @@ namespace ApexERP.Application.Services
                         if (!note.JournalEntryId.HasValue ||
                             !creditNoteJournalsById.TryGetValue(note.JournalEntryId.Value, out var creditJournal) ||
                             !creditSourceInvoices.TryGetValue(note.ApInvoiceId, out var sourceInvoice) ||
-                            !invoices.Any(invoice => invoice.Id == note.ApInvoiceId) ||
+                            ((note.Status == ApSupplierCreditNoteStatus.Posted ||
+                                note.Status == ApSupplierCreditNoteStatus.Reversed &&
+                                note.ReversedAtUtc >= endExclusive) &&
+                                !invoices.Any(invoice => invoice.Id == note.ApInvoiceId)) ||
                             sourceInvoice.SupplierId != note.SupplierId ||
                             !string.Equals(sourceInvoice.Currency, note.Currency, StringComparison.OrdinalIgnoreCase) ||
                             Math.Abs(sourceInvoice.ExchangeRate - note.ExchangeRate) > 0.0000001m ||
@@ -921,6 +928,8 @@ namespace ApexERP.Application.Services
                         }
                         if (sourceJournal.Status == JournalStatus.Reversed)
                         {
+                            if (invoice.Status != InvoiceStatus.Cancelled)
+                                invalidInvoiceSourceCount++;
                             if (!sourceReversalsByOriginal.TryGetValue(sourceJournal.Id, out var reversals) ||
                                 reversals.Count != 1 || !JournalReversesExactly(sourceJournal, reversals[0]))
                             {
@@ -932,7 +941,8 @@ namespace ApexERP.Application.Services
                         }
                         else if (sourceJournal.Status == JournalStatus.Posted)
                         {
-                            if (sourceReversalsByOriginal.ContainsKey(sourceJournal.Id))
+                            if (invoice.Status == InvoiceStatus.Cancelled ||
+                                sourceReversalsByOriginal.ContainsKey(sourceJournal.Id))
                                 invalidInvoiceSourceCount++;
                             invoices.Add(invoice);
                         }
