@@ -69,14 +69,17 @@ public static class FxSettlementPosting
         Guid companyId, Guid control, Guid invoiceId, bool receivable, DateTime settlementDate,
         CancellationToken ct)
     {
+        var endExclusive = settlementDate.Date.AddDays(1);
         var journalIds = receivable
             ? await (from allocation in db.ArReceiptAllocations
                 join receipt in db.ArReceipts on allocation.ArReceiptId equals receipt.Id
-                where allocation.ArInvoiceId == invoiceId && receipt.CompanyId == companyId
+                where allocation.ArInvoiceId == invoiceId && receipt.CompanyId == companyId &&
+                    receipt.ReceiptDate < endExclusive
                 select receipt.JournalEntryId).ToListAsync(ct)
             : await (from allocation in db.ApPaymentAllocations
                 join payment in db.ApPayments on allocation.ApPaymentId equals payment.Id
-                where allocation.ApInvoiceId == invoiceId && payment.CompanyId == companyId
+                where allocation.ApInvoiceId == invoiceId && payment.CompanyId == companyId &&
+                    payment.PaymentDate < endExclusive
                 select payment.JournalEntryId).ToListAsync(ct);
         if (journalIds.Any(x => !x.HasValue))
             throw new InvalidOperationException("Prior settlements lack journal evidence.");
