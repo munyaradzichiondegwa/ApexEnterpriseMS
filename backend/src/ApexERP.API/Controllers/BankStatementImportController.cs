@@ -671,18 +671,24 @@ public sealed class BankStatementImportController : ApiControllerBase
                     apPaymentSourceJournalIds.Contains(x.JournalEntryId.Value))
                     .Select(x => new { x.JournalEntryId, x.PaymentNo, x.PaymentDate, x.Currency,
                         x.Amount, x.BankAccountId, x.BankReference }).ToListAsync(token);
-                var sourceApPaymentsByJournal = sourceApPayments.ToDictionary(x => x.JournalEntryId!.Value);
+                var sourceApPaymentsByJournal = ToUniqueEvidenceDictionary(
+                    sourceApPayments, x => x.JournalEntryId!.Value,
+                    "More than one AP payment record references the same cashbook source journal.");
                 var sourceArReceipts = await _db.ArReceipts.Where(x =>
                     x.CompanyId == CompanyId && x.JournalEntryId.HasValue &&
                     sourceJournalIds.Contains(x.JournalEntryId.Value))
                     .Select(x => new { x.JournalEntryId, x.ReceiptNo, x.ReceiptDate, x.Currency,
                         x.Amount, x.BankAccountId, x.Reference }).ToListAsync(token);
-                var sourceArReceiptsByJournal = sourceArReceipts.ToDictionary(x => x.JournalEntryId!.Value);
+                var sourceArReceiptsByJournal = ToUniqueEvidenceDictionary(
+                    sourceArReceipts, x => x.JournalEntryId!.Value,
+                    "More than one AR receipt record references the same cashbook source journal.");
                 var reversalEvidence = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
                     x.CompanyId == CompanyId && x.Status == JournalStatus.Posted &&
                     x.ReversalOfId.HasValue && sourceJournalIds.Contains(x.ReversalOfId.Value))
                     .ToListAsync(token);
-                var reversalsByOriginalId = reversalEvidence.ToDictionary(x => x.ReversalOfId!.Value);
+                var reversalsByOriginalId = ToUniqueEvidenceDictionary(
+                    reversalEvidence, x => x.ReversalOfId!.Value,
+                    "A cashbook source journal has more than one posted reversal; the reversal chain is ambiguous.");
                 var matchedLinesByBankTransaction = lines.ToDictionary(
                     x => x.MatchedBankTransactionId!.Value);
 
@@ -779,6 +785,16 @@ public sealed class BankStatementImportController : ApiControllerBase
             return Ok(new { batch.Id, batch.Status, batch.CompletenessCertifiedBy, batch.CompletenessCertifiedAt });
         }
         catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        private static Dictionary<TKey, TValue> ToUniqueEvidenceDictionary<TKey, TValue>(
+            IEnumerable<TValue> values, Func<TValue, TKey> keySelector, string duplicateMessage)
+            where TKey : notnull
+        {
+            var groups = values.GroupBy(keySelector).ToList();
+            if (groups.Any(group => group.Count() != 1))
+                throw new InvalidOperationException(duplicateMessage);
+            return groups.ToDictionary(group => group.Key, group => group.Single());
         }
 
         private static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal)
