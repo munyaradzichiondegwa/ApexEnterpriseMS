@@ -49,11 +49,15 @@ public static class FinancialStatementReconciliationService
 
         var expectedBalanceSheetLines = trialBalance
             .Where(x => x.Type is GlAccountType.Asset or GlAccountType.Liability or GlAccountType.Equity)
+            .Where(x => x.Debit != 0m || x.Credit != 0m)
             .GroupBy(x => x.Code, StringComparer.Ordinal)
             .ToDictionary(x => x.Key, x => x.ToList(), StringComparer.Ordinal);
-        var presentedBalanceSheetLines = balanceSheet.Assets.Select(x => (Line: x, Section: GlAccountType.Asset))
-            .Concat(balanceSheet.Liabilities.Select(x => (Line: x, Section: GlAccountType.Liability)))
-            .Concat(balanceSheet.Equity.Select(x => (Line: x, Section: GlAccountType.Equity)))
+        var presentedBalanceSheetLines = balanceSheet.Assets.Where(x => x.Debit != 0m || x.Credit != 0m)
+            .Select(x => (Line: x, Section: GlAccountType.Asset))
+            .Concat(balanceSheet.Liabilities.Where(x => x.Debit != 0m || x.Credit != 0m)
+                .Select(x => (Line: x, Section: GlAccountType.Liability)))
+            .Concat(balanceSheet.Equity.Where(x => x.Debit != 0m || x.Credit != 0m)
+                .Select(x => (Line: x, Section: GlAccountType.Equity)))
             .GroupBy(x => x.Line.Code, StringComparer.Ordinal)
             .ToDictionary(x => x.Key, x => x.ToList(), StringComparer.Ordinal);
         var balanceSheetCodes = expectedBalanceSheetLines.Keys.Union(
