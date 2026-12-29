@@ -179,7 +179,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        async Task<bool> ApproveAsync()
+        async Task<(bool Succeeded, string? Error)> ApproveAsync()
         {
             await using var context = db.NewContext(companyId);
             var payroll = new PayrollService(context,
@@ -188,16 +188,18 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
             {
                 await payroll.ApproveAndPostAsync(companyId, payrollRunId, Guid.NewGuid(),
                     salaryId, employerNssaId, payeId, nssaId, aidsId, netPayId);
-                return true;
+                return (true, null);
             }
-            catch (InvalidOperationException)
+            catch (InvalidOperationException exception)
             {
-                return false;
+                return (false, exception.Message);
             }
         }
 
         var results = await Task.WhenAll(ApproveAsync(), ApproveAsync());
-        Assert.Single(results.Where(x => x));
+        Assert.True(results.Count(x => x.Succeeded) == 1,
+            "Exactly one concurrent approval must post. Outcomes: " +
+            string.Join(" | ", results.Select(x => x.Succeeded ? "posted" : x.Error)));
 
         await using var verify = db.NewContext(companyId);
         var postedRun = await verify.PayrollRuns.SingleAsync(x => x.Id == payrollRunId);
