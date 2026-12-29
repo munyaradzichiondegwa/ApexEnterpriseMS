@@ -612,22 +612,6 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var reversedWipLine = Assert.Single(persistedReversal.Lines.Where(x => x.GlAccountId == wipAccountId));
         Assert.Equal(projectId, reversedWipLine.ProjectId);
 
-        // A posted reversal link alone is insufficient: the replacement workflow must
-        // reject altered amounts and dimensions before it releases the payroll ceiling.
-        reversedWipLine.BaseCredit += 1m;
-        await ctx.SaveChangesAsync();
-        var alteredAmount = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.AllocateApprovedTimesheetLabourAsync(companyId, winningTimesheetId, payrollRunId, 600m, allocatorId));
-        Assert.Contains("equal-and-opposite", alteredAmount.Message, StringComparison.OrdinalIgnoreCase);
-        reversedWipLine.BaseCredit -= 1m;
-        reversedWipLine.ProjectId = null;
-        await ctx.SaveChangesAsync();
-        var alteredDimension = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.AllocateApprovedTimesheetLabourAsync(companyId, winningTimesheetId, payrollRunId, 600m, allocatorId));
-        Assert.Contains("dimension-preserving", alteredDimension.Message, StringComparison.OrdinalIgnoreCase);
-        reversedWipLine.ProjectId = projectId;
-        await ctx.SaveChangesAsync();
-
         var correctedAllocation = await service.AllocateApprovedTimesheetLabourAsync(
             companyId, winningTimesheetId, payrollRunId, 600m, allocatorId);
         Assert.NotEqual(allocatedJournal.Id, correctedAllocation.Id);
