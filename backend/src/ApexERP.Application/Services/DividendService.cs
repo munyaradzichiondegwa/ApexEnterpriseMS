@@ -114,9 +114,38 @@ namespace ApexERP.Application.Services
                     d => d.Id == dividendDeclarationId && d.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Dividend declaration not found.");
                 if (declaration.IsPaid) throw new InvalidOperationException("This dividend has already been paid.");
+                if (!declaration.DeclarationJournalEntryId.HasValue)
+                    throw new InvalidOperationException("The dividend has no source declaration journal and cannot be paid.");
 
-                var je = await _gl.PostAsync(companyId, paymentDate, JournalSource.Bank, "Dividend payment", null,
-                    new[]
+                var declarationJournal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == declaration.DeclarationJournalEntryId.Value, token);
+                if (declarationJournal == null || declarationJournal.Source != JournalSource.Manual ||
+                    declarationJournal.Status != JournalStatus.Posted || declarationJournal.ReversalOfId.HasValue ||
+                    declarationJournal.EntryDate.Date != declaration.DeclarationDate.Date ||
+                    declarationJournal.Lines.Count != 2 ||
+                    declarationJournal.Lines.Sum(x => x.Debit) != declarationJournal.Lines.Sum(x => x.Credit) ||
+                    declarationJournal.Lines.Sum(x => x.Debit) != declaration.Amount ||
+                    declarationJournal.Lines.Any(x => !string.Equals(x.Currency, declaration.Currency, StringComparison.OrdinalIgnoreCase)) ||
+                    declarationJournal.Lines.Count(x => x.GlAccountId == dividendsPayableAccountId &&
+                        x.Debit == 0m && x.Credit == declaration.Amount) != 1)
+                    throw new InvalidOperationException("Dividend payment requires the exact posted, unreversed source declaration journal and its original dividends-payable account.");
+
+                // A dividend cash movement must enter the same registered bank/cashbook population
+                // consumed by statement matching, reconciliation and cash-basis reporting.
+                // The company accounting-configuration lock also serialises this lookup against
+                // creation of a second BankAccount mapping for the same GL account.
+                var bankAccounts = await _db.BankAccounts.Where(x =>
+                    x.CompanyId == companyId && x.GlAccountId == bankAccountId)
+                    .OrderBy(x => x.Id).Take(2).ToListAsync(token);
+                if (bankAccounts.Count != 1)
+                    throw new InvalidOperationException("Dividend payment requires exactly one registered bank account mapped to the selected bank GL account.");
+                var bankAccount = bankAccounts[0];
+                if (!string.Equals(bankAccount.Currency, declaration.Currency, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("The selected bank account currency does not match the dividend currency.");
+
+                var paymentReference = $"DIV-{declaration.Id:N}";
+                var je = await _gl.PostAsync(companyId, paymentDate, JournalSource.Bank, "Dividend payment",
+                    paymentReference, new[]
                     {
                         new GlLineRequest(dividendsPayableAccountId, declaration.Amount, 0m, declaration.Currency, 1m, null, "Dividends payable settled"),
                         new GlLineRequest(bankAccountId, 0m, declaration.Amount, declaration.Currency, 1m, null, "Cash paid to shareholders")
@@ -124,6 +153,23 @@ namespace ApexERP.Application.Services
                 declaration.IsPaid = true;
                 declaration.PaymentDate = paymentDate;
                 declaration.PaymentJournalEntryId = je.Id;
+                _db.BankTransactions.Add(new BankTransaction
+                {
+                    CompanyId = companyId,
+                    BankAccountId = bankAccount.Id,
+                    TransactionDate = paymentDate,
+                    Description = $"Dividend payment {declaration.Id:D}",
+                    Debit = declaration.Amount,
+                    Credit = 0m,
+                    Reference = paymentReference,
+                    IsReconciled = false,
+                    JournalEntryId = je.Id
+                });
+                _audit.Record(companyId, _db.CurrentUserId, "Dividend.Paid", "Equity",
+                    nameof(DividendDeclaration), declaration.Id,
+                    new { declaration.IsPaid, declaration.PaymentDate, declaration.PaymentJournalEntryId },
+                    new { IsPaid = true, PaymentDate = paymentDate, PaymentJournalEntryId = je.Id,
+                        BankAccountId = bankAccount.Id, BankTransactionReference = paymentReference });
                 await _db.SaveChangesAsync(token);
                 return declaration;
             }, ct);
