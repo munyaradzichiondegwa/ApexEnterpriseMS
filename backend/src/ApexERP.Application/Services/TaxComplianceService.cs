@@ -110,6 +110,10 @@ namespace ApexERP.Application.Services
             var exceptions = new List<string>();
             foreach (var invoice in invoices)
             {
+                // Drafts without a ledger posting are not statutory transactions.
+                if (invoice.Status == InvoiceStatus.Draft ||
+                    (invoice.Status == InvoiceStatus.Cancelled && !invoice.JournalEntryId.HasValue))
+                    continue;
                 if (!invoice.JournalEntryId.HasValue ||
                     !journals.TryGetValue(invoice.JournalEntryId.Value, out var journal) ||
                     journal.Source != JournalSource.AR || journal.ReversalOfId.HasValue ||

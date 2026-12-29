@@ -1,7 +1,12 @@
 using System.Security.Cryptography;
+using System.Security.Claims;
 using System.Text;
+using ApexERP.API.Controllers;
+using ApexERP.Application.Services;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -24,6 +29,8 @@ public sealed class BankStatementImportIntegrationTests
         var digest = Convert.ToHexString(SHA256.HashData(originalBytes)).ToLowerInvariant();
         var periodStart = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
         var periodEnd = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var sourceBytes = new byte[] { 1, 2, 3 };
+        var sourceHash = Convert.ToHexString(SHA256.HashData(sourceBytes)).ToLowerInvariant();
 
         await using (var seed = db.NewContext(companyId, uploader))
         {
@@ -111,5 +118,169 @@ public sealed class BankStatementImportIntegrationTests
             Assert.Equal(10m, imported.Debit);
             Assert.Equal(BankStatementImportedTransactionStatus.Imported, imported.Status);
         }
+    }
+
+    [PostgresFact]
+    public async Task Statement_matching_requires_the_exact_posted_movement_on_the_registered_bank_GL_account()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var uploader = Guid.NewGuid();
+        var authenticator = Guid.NewGuid();
+        var matcher = Guid.NewGuid();
+        var bankAccountId = Guid.NewGuid();
+        var bankGlAccountId = Guid.NewGuid();
+        var otherAccountId = Guid.NewGuid();
+        var offsetExpenseAccountId = Guid.NewGuid();
+        var offsetExpenseAccountId = Guid.NewGuid();
+        var batchId = Guid.NewGuid();
+        var wrongImportedId = Guid.NewGuid();
+        var validImportedId = Guid.NewGuid();
+        var wrongBankTransactionId = Guid.NewGuid();
+        var validBankTransactionId = Guid.NewGuid();
+        var wrongJournalId = Guid.NewGuid();
+        var validJournalId = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 15, 10, 0, 0, DateTimeKind.Utc);
+        var periodStart = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var periodEnd = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Bank statement journal evidence company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount
+                {
+                    Id = bankGlAccountId, CompanyId = companyId, Code = "1000",
+                    Name = "Registered bank GL", Type = GlAccountType.Asset,
+                    Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true
+                },
+                new GlAccount
+                {
+                    Id = otherAccountId, CompanyId = companyId, Code = "1010",
+                    Name = "Unrelated asset", Type = GlAccountType.Asset,
+                    Currency = "USD", IsActive = true, IsPostable = true
+                },
+                new GlAccount
+                {
+                    Id = offsetExpenseAccountId, CompanyId = companyId, Code = "6000",
+                    Name = "Unrelated expense", Type = GlAccountType.Expense,
+                    Currency = "USD", IsActive = true, IsPostable = true
+                },
+                new GlAccount
+                {
+                    Id = offsetExpenseAccountId, CompanyId = companyId, Code = "6000",
+                    Name = "Unrelated expense", Type = GlAccountType.Expense,
+                    Currency = "USD", IsActive = true, IsPostable = true
+                });
+            seed.BankAccounts.Add(new BankAccount
+            {
+                Id = bankAccountId, CompanyId = companyId, Name = "Operating bank",
+                AccountNo = "BANK-EXACT-001", BankName = "Test Bank", Currency = "USD",
+                GlAccountId = bankGlAccountId
+            });
+            seed.BankStatementImportBatches.Add(new BankStatementImportBatch
+            {
+                Id = batchId, CompanyId = companyId, BankAccountId = bankAccountId,
+                SourceInstitution = "Test Bank", SourceAccountReference = "BANK-EXACT-001",
+                StatementReference = "STMT-EXACT-001", PeriodStart = periodStart, PeriodEnd = periodEnd,
+                OpeningBalance = 0m, ClosingBalance = 30m, TotalDebits = 30m, TotalCredits = 0m,
+                TransactionCount = 2, OriginalFileName = "statement.csv", MediaType = "text/csv",
+                ParserVersion = "apex-bank-csv-v1", Sha256 = sourceHash,
+                ByteLength = sourceBytes.Length, OriginalBytes = sourceBytes,
+                UploadedBy = uploader, UploadedAt = periodStart,
+                AuthenticationMethod = BankStatementOriginAuthenticationMethod.IndependentBankConfirmation,
+                AuthenticationEvidenceReference = "BANK-CONFIRM-EXACT-001",
+                AuthenticatedBy = authenticator, AuthenticatedAt = periodStart.AddDays(1),
+                Status = BankStatementImportStatus.Authenticated
+            });
+            seed.BankStatementImportedTransactions.AddRange(
+                new BankStatementImportedTransaction
+                {
+                    Id = wrongImportedId, CompanyId = companyId, ImportBatchId = batchId,
+                    BankAccountId = bankAccountId, ExternalTransactionId = "WRONG-001",
+                    TransactionDate = date, Description = "Wrong journal account",
+                    Reference = "REF-WRONG", Debit = 10m, Credit = 0m, Currency = "USD",
+                    SourceLineNumber = 2, TransactionFingerprint = new string('c', 64),
+                    Status = BankStatementImportedTransactionStatus.Imported
+                },
+                new BankStatementImportedTransaction
+                {
+                    Id = validImportedId, CompanyId = companyId, ImportBatchId = batchId,
+                    BankAccountId = bankAccountId, ExternalTransactionId = "VALID-001",
+                    TransactionDate = date, Description = "Correct bank GL journal",
+                    Reference = "REF-VALID", Debit = 20m, Credit = 0m, Currency = "USD",
+                    SourceLineNumber = 3, TransactionFingerprint = new string('d', 64),
+                    Status = BankStatementImportedTransactionStatus.Imported
+                });
+            seed.JournalEntries.AddRange(
+                new JournalEntry
+                {
+                    Id = wrongJournalId, CompanyId = companyId, EntryNo = "BANK-WRONG-JE",
+                    EntryDate = date, Source = JournalSource.Manual, Reference = "WRONG-001",
+                    Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { GlAccountId = otherAccountId, Debit = 10m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 10m },
+                        new() { GlAccountId = offsetExpenseAccountId, Credit = 10m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 10m }
+                    }
+                },
+                new JournalEntry
+                {
+                    Id = validJournalId, CompanyId = companyId, EntryNo = "BANK-VALID-JE",
+                    EntryDate = date, Source = JournalSource.Manual, Reference = "VALID-001",
+                    Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { GlAccountId = bankGlAccountId, Credit = 20m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 20m },
+                        new() { GlAccountId = otherAccountId, Debit = 20m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 20m }
+                    }
+                });
+            seed.BankTransactions.AddRange(
+                new BankTransaction
+                {
+                    Id = wrongBankTransactionId, CompanyId = companyId, BankAccountId = bankAccountId,
+                    TransactionDate = date, Description = "Wrong journal account", Debit = 10m,
+                    Reference = "REF-WRONG", JournalEntryId = wrongJournalId
+                },
+                new BankTransaction
+                {
+                    Id = validBankTransactionId, CompanyId = companyId, BankAccountId = bankAccountId,
+                    TransactionDate = date, Description = "Correct bank GL journal", Debit = 20m,
+                    Reference = "REF-VALID", JournalEntryId = validJournalId
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, matcher);
+        var controller = new BankStatementImportController(
+            context, null!, new AuditService(context), null!);
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                {
+                    new Claim("company_id", companyId.ToString()),
+                    new Claim("sub", matcher.ToString())
+                }, "integration-test"))
+            }
+        };
+
+        var rejected = await controller.MatchTransaction(batchId, wrongImportedId,
+            new MatchBankStatementTransactionRequest(wrongBankTransactionId), CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(rejected);
+        var matched = await controller.MatchTransaction(batchId, validImportedId,
+            new MatchBankStatementTransactionRequest(validBankTransactionId), CancellationToken.None);
+        Assert.IsType<OkObjectResult>(matched);
+
+        var persisted = await context.BankStatementImportedTransactions.SingleAsync(x => x.Id == validImportedId);
+        Assert.Equal(BankStatementImportedTransactionStatus.Matched, persisted.Status);
+        Assert.Equal(validBankTransactionId, persisted.MatchedBankTransactionId);
+        Assert.False(await context.BankStatementImportedTransactions.AnyAsync(x =>
+            x.Id == wrongImportedId && x.Status == BankStatementImportedTransactionStatus.Matched));
     }
 }

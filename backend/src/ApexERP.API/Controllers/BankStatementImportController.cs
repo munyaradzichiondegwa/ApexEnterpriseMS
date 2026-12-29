@@ -452,14 +452,31 @@ public sealed class BankStatementImportController : ApiControllerBase
                     x.Status == JournalStatus.Posted, token);
                 var account = await _db.BankAccounts.SingleAsync(x =>
                     x.Id == batch.BankAccountId && x.CompanyId == CompanyId, token);
-                if (!journalPosted ||
+                var bankJournalLines = await _db.JournalLines.Where(x =>
+                    x.JournalEntryId == bankTransaction.JournalEntryId.Value &&
+                    x.GlAccountId == account.GlAccountId).ToListAsync(token);
+                // BankTransaction stores the bank-statement sign convention (debits are
+                // outflows); the bank GL account stores the opposite accounting direction.
+                var bankJournalLineIsExact = bankJournalLines.Count == 1 &&
+                    bankJournalLines[0].Debit == bankTransaction.Credit &&
+                    bankJournalLines[0].Credit == bankTransaction.Debit &&
+                    string.Equals(bankJournalLines[0].Currency, account.Currency, StringComparison.OrdinalIgnoreCase) &&
+                    bankJournalLines[0].ExchangeRate > 0m &&
+                    Math.Abs(bankJournalLines[0].BaseDebit -
+                        bankJournalLines[0].Debit * bankJournalLines[0].ExchangeRate) <= 0.005m &&
+                    Math.Abs(bankJournalLines[0].BaseCredit -
+                        bankJournalLines[0].Credit * bankJournalLines[0].ExchangeRate) <= 0.005m;
+                var journal = await _db.JournalEntries.SingleAsync(x =>
+                    x.Id == bankTransaction.JournalEntryId.Value && x.CompanyId == CompanyId, token);
+                if (!journalPosted || journal.EntryDate.Date != bankTransaction.TransactionDate.Date ||
+                    !bankJournalLineIsExact ||
                     bankTransaction.TransactionDate != statementLine.TransactionDate ||
                     bankTransaction.Debit != statementLine.Debit ||
                     bankTransaction.Credit != statementLine.Credit ||
                     !string.Equals(account.Currency, statementLine.Currency, StringComparison.OrdinalIgnoreCase) ||
                     !string.Equals((bankTransaction.Reference ?? string.Empty).Trim(),
                         (statementLine.Reference ?? string.Empty).Trim(), StringComparison.Ordinal))
-                    throw new InvalidOperationException("Bank transaction does not exactly match the imported statement date, amount, currency and reference.");
+                    throw new InvalidOperationException("Bank transaction does not have an exact posted journal movement on its registered bank GL account, or does not exactly match the imported statement date, amount, currency and reference.");
                 var priorStatus = statementLine.Status;
                 var priorExclusion = new
                 {
