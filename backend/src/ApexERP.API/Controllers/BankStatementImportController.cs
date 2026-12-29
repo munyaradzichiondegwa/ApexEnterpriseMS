@@ -779,6 +779,8 @@ public sealed class BankStatementImportController : ApiControllerBase
             return Ok(new { batch.Id, batch.Status, batch.CompletenessCertifiedBy, batch.CompletenessCertifiedAt });
         }
         catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
         private static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal)
         {
             if (original.CompanyId != reversal.CompanyId ||
