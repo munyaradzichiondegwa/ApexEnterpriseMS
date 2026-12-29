@@ -508,8 +508,8 @@ namespace ApexERP.Application.Services
 
         private async Task EnsureFiscalYearOpenForPostingAsync(Guid companyId, DateTime entryDate, JournalSource source, string? reference, CancellationToken ct)
         {
-            if (_db.CurrentCompanyId.HasValue && _db.CurrentCompanyId.Value != companyId)
-                throw new UnauthorizedAccessException("Ledger posting must use the authenticated company context.");
+            if (_db.CurrentCompanyId.HasValue && _db.CurrentCompanyId.Value != companyId && !_db.AllowCrossTenant)
+                throw new UnauthorizedAccessException("Ledger posting must use the authenticated company context or an explicit, signed cross-company workflow scope.");
             // Lock before reading currency/fiscal-year settings so a concurrent configuration update
             // cannot pass its no-postings check while this journal is being assembled.
             await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, ct);
