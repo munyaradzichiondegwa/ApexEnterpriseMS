@@ -142,7 +142,7 @@ public static class PayrollStatutoryPaymentEvidenceValidator
         if (batch == null || batch.AuthenticationMethod == BankStatementOriginAuthenticationMethod.UnverifiedUpload ||
             !batch.AuthenticatedBy.HasValue || !batch.AuthenticatedAt.HasValue ||
             string.IsNullOrWhiteSpace(batch.AuthenticationEvidenceReference) ||
-            paidAt.Date < batch.PeriodStart.Date || paidAt.Date > batch.PeriodEnd.Date)
+            paidAt < batch.PeriodStart || paidAt >= batch.PeriodEnd)
             return Invalid("The source bank statement must be independently authenticated and completeness-certified for the payment date.");
 
         var paymentJournal = await db.JournalEntries.AsNoTracking().Include(x => x.Lines)
@@ -160,17 +160,19 @@ public static class PayrollStatutoryPaymentEvidenceValidator
         var taxLines = paymentJournal.Lines.Where(x => liabilityAccountIds.Contains(x.GlAccountId)).ToList();
         if (bankLines.Count != 1 || bankLines[0].Debit != 0m || bankLines[0].Credit != amount ||
             !string.Equals(bankLines[0].Currency, currency, StringComparison.OrdinalIgnoreCase) ||
-            bankLines[0].ExchangeRate <= 0m ||
+            bankLines[0].BaseDebit != 0m || bankLines[0].ExchangeRate <= 0m ||
             Math.Abs(bankLines[0].BaseCredit - bankLines[0].Credit * bankLines[0].ExchangeRate) > Tolerance ||
             taxLines.Count == 0 || paymentJournal.Lines.Count != taxLines.Count + 1 ||
-            taxLines.Any(x => x.Debit <= 0m || x.Credit != 0m ||
+            taxLines.Any(x => x.Debit <= 0m || x.Credit != 0m || x.BaseCredit != 0m ||
                 !string.Equals(x.Currency, currency, StringComparison.OrdinalIgnoreCase) ||
                 x.ExchangeRate != bankLines[0].ExchangeRate ||
                 Math.Abs(x.BaseDebit - x.Debit * x.ExchangeRate) > Tolerance) ||
             Math.Abs(taxLines.Sum(x => x.Debit) - amount) > Tolerance ||
             Math.Abs(taxLines.Sum(x => x.BaseDebit) - bankLines[0].BaseCredit) > Tolerance ||
             Math.Abs(paymentJournal.Lines.Sum(x => x.Debit) - paymentJournal.Lines.Sum(x => x.Credit)) > Tolerance ||
-            Math.Abs(paymentJournal.Lines.Sum(x => x.BaseDebit) - paymentJournal.Lines.Sum(x => x.BaseCredit)) > Tolerance)
+            Math.Abs(paymentJournal.Lines.Sum(x => x.BaseDebit) - paymentJournal.Lines.Sum(x => x.BaseCredit)) > Tolerance ||
+            paymentJournal.Lines.Any(x => x.Debit < 0m || x.Credit < 0m ||
+                (x.Debit > 0m && x.Credit > 0m) || (x.BaseDebit > 0m && x.BaseCredit > 0m)))
             return Invalid("The posted statutory payment journal must debit only the filing's exact payroll tax-control accounts and credit the registered bank GL for the reconciled amount.");
 
         return new(true, null, paymentJournal.Id, statementLine.Id);
