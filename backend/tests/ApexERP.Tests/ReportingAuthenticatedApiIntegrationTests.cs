@@ -1285,7 +1285,9 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 grantId = parentGrantId,
                 scenarios = new[] { new { name = "Base", monthlyRevenueGrowthPercent = 0m, monthlyExpenseGrowthPercent = 0m } }
             });
-        Assert.Equal(HttpStatusCode.OK, dashboardMultiBudgetResponse.StatusCode);
+        var dashboardMultiBudgetBody = await dashboardMultiBudgetResponse.Content.ReadAsStringAsync();
+        Assert.True(dashboardMultiBudgetResponse.StatusCode == HttpStatusCode.OK,
+            $"Management dashboard multi-budget request returned {(int)dashboardMultiBudgetResponse.StatusCode}: {dashboardMultiBudgetBody}");
         var multiBudgetDashboard = await dashboardMultiBudgetResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.Equal("grant", multiBudgetDashboard.GetProperty("scenarioAnalysis").GetProperty("actualsScope").GetString());
         Assert.Equal("grant", multiBudgetDashboard.GetProperty("approvedGrantBudget").GetProperty("scope").GetString());
