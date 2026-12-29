@@ -97,13 +97,6 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
                 StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31),
                 Status = PeriodStatus.Open
             });
-            seed.JournalEntries.Add(new JournalEntry
-            {
-                Id = journalId, TenantId = tenantId, CompanyId = companyId, PeriodId = periodId,
-                EntryNo = "JE-JURISDICTION-LOCK", EntryDate = new DateTime(2026, 1, 15),
-                Source = JournalSource.Manual, Description = "Posted journal currency lock evidence",
-                Status = JournalStatus.Posted
-            });
             await seed.SaveChangesAsync();
         }
 
@@ -163,7 +156,30 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
         });
         Assert.Equal(HttpStatusCode.BadRequest, fiscalYearChange.StatusCode);
         var fiscalYearError = await fiscalYearChange.Content.ReadAsStringAsync();
-        Assert.Contains("fiscal-year start month", fiscalYearError, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("accounting periods or journal entries", fiscalYearError, StringComparison.OrdinalIgnoreCase);
+
+        await using (var journalSeed = db.NewContext(companyId, userId, tenantId))
+        {
+            journalSeed.JournalEntries.Add(new JournalEntry
+            {
+                Id = journalId, TenantId = tenantId, CompanyId = companyId, PeriodId = periodId,
+                EntryNo = "JE-JURISDICTION-LOCK", EntryDate = new DateTime(2026, 1, 15),
+                Source = JournalSource.Manual, Description = "Posted journal currency lock evidence",
+                Status = JournalStatus.Posted
+            });
+            await journalSeed.SaveChangesAsync();
+        }
+
+        var baseCurrencyChange = await client.PutAsJsonAsync("/api/v1/organisation/jurisdictions", new
+        {
+            CountryCode = "ZW", FunctionalCurrency = "USD", BaseCurrency = "EUR",
+            FiscalYearStartMonth = 1, ReportingFramework = "IPSAS", IsPrimary = true,
+            CompanyId = companyId
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, baseCurrencyChange.StatusCode);
+        var baseCurrencyError = await baseCurrencyChange.Content.ReadAsStringAsync();
+        Assert.Contains("base and functional currencies cannot be changed once journal entries exist",
+            baseCurrencyError, StringComparison.OrdinalIgnoreCase);
 
         var unchanged = await client.PutAsJsonAsync("/api/v1/organisation/jurisdictions", new
         {
