@@ -2402,13 +2402,13 @@ namespace ApexERP.Application.Services
                     // the payroll ceiling while their combined allocation exceeds it. Rebuild
                     // the aggregate by original payroll run and employee before sign-off.
                     var approvedTimesheetById = approvedTimesheets.ToDictionary(x => x.Id);
-                    var projectTimesheetIds = approvedTimesheets.Select(x => x.Id).ToList();
-                    var allocationAuditEvents = projectTimesheetIds.Count == 0
+                    var approvedProjectTimesheetIdsForAudit = approvedTimesheets.Select(x => x.Id).ToList();
+                    var allocationAuditEvents = approvedProjectTimesheetIdsForAudit.Count == 0
                         ? new List<AuditLogEntry>()
                         : await _db.AuditLogs.AsNoTracking().Where(x =>
                             x.CompanyId == companyId && x.Module == "Projects" &&
                             x.EntityType == nameof(Timesheet) &&
-                            projectTimesheetIds.Contains(x.EntityId) &&
+                            approvedProjectTimesheetIdsForAudit.Contains(x.EntityId) &&
                             x.Action == "Project.TimesheetLabourAllocated")
                             .ToListAsync(ct);
                     var allocationTotals = new Dictionary<(Guid PayrollRunId, Guid EmployeeId), decimal>();
