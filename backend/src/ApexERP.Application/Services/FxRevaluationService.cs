@@ -231,15 +231,26 @@ public sealed class FxRevaluationService
             join sourceLine in _db.JournalLines on invoice.JournalEntryId equals (Guid?)sourceLine.JournalEntryId
             where invoice.CompanyId == companyId && invoice.Outstanding > 0m &&
                 (invoice.Status == InvoiceStatus.Posted || invoice.Status == InvoiceStatus.Partial) &&
-                invoice.Currency == line.Currency && sourceLine.GlAccountId == line.GlAccountId &&
-                sourceLine.Debit > 0m
+                invoice.Currency.ToUpper() == line.Currency.ToUpper() &&
+                sourceLine.GlAccountId == line.GlAccountId && sourceLine.Debit == invoice.Total &&
+                sourceLine.Currency.ToUpper() == line.Currency.ToUpper() &&
+                sourceLine.JournalEntry!.CompanyId == companyId &&
+                sourceLine.JournalEntry.Source == JournalSource.AR &&
+                sourceLine.JournalEntry.Status == JournalStatus.Posted &&
+                sourceLine.JournalEntry.Reference == invoice.InvoiceNo
             select new { invoice.Id, invoice.Outstanding }).ToListAsync(ct);
         var ap = await (from invoice in _db.ApInvoices
             join sourceLine in _db.JournalLines on invoice.JournalEntryId equals (Guid?)sourceLine.JournalEntryId
             where invoice.CompanyId == companyId && invoice.Outstanding > 0m &&
                 (invoice.Status == InvoiceStatus.Posted || invoice.Status == InvoiceStatus.Partial) &&
-                invoice.Currency == line.Currency && sourceLine.GlAccountId == line.GlAccountId &&
-                sourceLine.Credit > 0m
+                invoice.Currency.ToUpper() == line.Currency.ToUpper() &&
+                sourceLine.GlAccountId == line.GlAccountId &&
+                sourceLine.Credit == invoice.Total - invoice.WhtAmount &&
+                sourceLine.Currency.ToUpper() == line.Currency.ToUpper() &&
+                sourceLine.JournalEntry!.CompanyId == companyId &&
+                sourceLine.JournalEntry.Source == JournalSource.AP &&
+                sourceLine.JournalEntry.Status == JournalStatus.Posted &&
+                sourceLine.JournalEntry.Reference == invoice.InvoiceNo
             select new { invoice.Id, invoice.Outstanding }).ToListAsync(ct);
 
         // A control account may legitimately contain AR or AP invoices, but never
