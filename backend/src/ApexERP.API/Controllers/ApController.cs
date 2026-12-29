@@ -301,7 +301,7 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPost("payments/{id:guid}/reverse")]
-        [HasPermission(Permissions.ApPaymentsCreate)]
+        [HasPermission(Permissions.GlJournalsReverse)]
         public async Task<IActionResult> ReversePayment(Guid id, ReverseApPaymentRequest request, CancellationToken ct)
         {
             try
