@@ -583,11 +583,13 @@ namespace ApexERP.Application.Services
         }
 
         public Task<JournalEntry> ReversePaymentAsync(Guid companyId, Guid paymentId,
-            DateTime reversalDate, string reason, Guid reversedBy, CancellationToken ct = default)
+            DateTime reversalDate, string reason, Guid reversedBy, CancellationToken ct = default,
+            string? reversalBankReference = null)
         {
             if (reversalDate == default || reversalDate.Date > DateTime.UtcNow.Date || string.IsNullOrWhiteSpace(reason) ||
-                reason.Trim().Length > 1000 || reversedBy == Guid.Empty)
-                throw new InvalidOperationException("A valid reversal date, reason and authenticated actor are required.");
+                reason.Trim().Length > 1000 || reversedBy == Guid.Empty ||
+                (!string.IsNullOrWhiteSpace(reversalBankReference) && reversalBankReference.Trim().Length > 160))
+                throw new InvalidOperationException("A valid reversal date, reason, authenticated actor and bank reference (up to 160 characters) are required.");
             return _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireTransactionLockAsync(FxSettlementPosting.LockKey + companyId.ToString("N"), token);
@@ -761,7 +763,9 @@ namespace ApexERP.Application.Services
                         CompanyId = companyId, BankAccountId = payment.BankAccountId.Value,
                         TransactionDate = reversalDate, Description = $"Reversal of AP payment {payment.PaymentNo}",
                         Debit = 0m, Credit = payment.Amount,
-                        Reference = "REV-" + (payment.BankReference ?? payment.PaymentNo),
+                        Reference = string.IsNullOrWhiteSpace(reversalBankReference)
+                            ? "REV-" + (payment.BankReference ?? payment.PaymentNo)
+                            : reversalBankReference.Trim(),
                         IsReconciled = false, JournalEntryId = reversal.Id
                     });
                 }
