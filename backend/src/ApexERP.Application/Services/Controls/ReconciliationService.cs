@@ -1014,6 +1014,11 @@ namespace ApexERP.Application.Services
                         var sourceJournal = invoice.JournalEntryId.HasValue &&
                             sourceJournalsById.TryGetValue(invoice.JournalEntryId.Value, out var invoiceJournal)
                                 ? invoiceJournal : null;
+                        if (sourceJournal == null)
+                        {
+                            invoiceCarryingTotal += originalCarrying;
+                            continue;
+                        }
                         var controlAccountId = InvoiceControlAccountId(sourceJournal,
                             "AP: " + invoice.InvoiceNo, true);
                         if (!controlAccountId.HasValue || !accts.Contains(controlAccountId.Value))
@@ -1312,6 +1317,11 @@ namespace ApexERP.Application.Services
                         var sourceJournal = invoice.JournalEntryId.HasValue &&
                             sourceJournalsById.TryGetValue(invoice.JournalEntryId.Value, out var invoiceJournal)
                                 ? invoiceJournal : null;
+                        if (sourceJournal == null)
+                        {
+                            invoiceCarryingTotal += originalCarrying;
+                            continue;
+                        }
                         var controlAccountId = InvoiceControlAccountId(sourceJournal,
                             "AR: " + invoice.InvoiceNo, false);
                         if (!controlAccountId.HasValue || !accts.Contains(controlAccountId.Value))
