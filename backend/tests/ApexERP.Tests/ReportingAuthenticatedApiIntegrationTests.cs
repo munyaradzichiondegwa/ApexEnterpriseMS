@@ -235,6 +235,40 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                     Credit = 50m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 50m
                 });
 
+            // Management-dashboard scenario analysis uses the three completed months
+            // preceding its January 2026 as-of date. Keep a small, independently posted
+            // income/expense baseline in Q4 2025; January 2026 reporting actuals remain
+            // isolated from this forecast baseline.
+            var scenarioBaseline = new JournalEntry
+            {
+                CompanyId = parentId, EntryNo = "P-2025-Q4-SCENARIO-BASELINE",
+                Description = "Completed-month management scenario baseline",
+                EntryDate = new DateTime(2025, 12, 15), PeriodId = parentPeriod2025,
+                Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            seed.JournalEntries.Add(scenarioBaseline);
+            seed.JournalLines.AddRange(
+                new JournalLine
+                {
+                    JournalEntryId = scenarioBaseline.Id, GlAccountId = parentCashId,
+                    Debit = 20m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 20m
+                },
+                new JournalLine
+                {
+                    JournalEntryId = scenarioBaseline.Id, GlAccountId = parentRevenueId,
+                    Credit = 20m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 20m
+                },
+                new JournalLine
+                {
+                    JournalEntryId = scenarioBaseline.Id, GlAccountId = parentProjectExpenseId,
+                    Debit = 10m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 10m
+                },
+                new JournalLine
+                {
+                    JournalEntryId = scenarioBaseline.Id, GlAccountId = parentCashId,
+                    Credit = 10m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 10m
+                });
+
             seed.AssetCategories.Add(new AssetCategory
             {
                 Id = subsidiaryAssetCategoryId, CompanyId = subsidiaryId, Name = "Equipment",
