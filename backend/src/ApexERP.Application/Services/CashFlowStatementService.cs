@@ -38,16 +38,19 @@ namespace ApexERP.Application.Services
         internal static (decimal Amount, int UnsupportedCount) ResolveDepreciationAddBack(
             IReadOnlyList<(decimal Amount, DateTime PeriodDate, Guid? JournalEntryId)> entries,
             IReadOnlyDictionary<Guid, DepreciationJournalEvidence> journals,
+            DateTime reportingPeriodStart,
             DateTime reportingPeriodEnd)
         {
             decimal amount = 0m;
             var unsupported = 0;
             foreach (var entry in entries)
             {
+                var originalInPeriod = entry.PeriodDate.Date >= reportingPeriodStart.Date &&
+                    entry.PeriodDate.Date <= reportingPeriodEnd.Date;
                 if (!entry.JournalEntryId.HasValue ||
                     !journals.TryGetValue(entry.JournalEntryId.Value, out var journal))
                 {
-                    unsupported++;
+                    if (originalInPeriod) unsupported++;
                     continue;
                 }
 
@@ -55,30 +58,35 @@ namespace ApexERP.Application.Services
                     journal.Source == JournalSource.Assets;
                 if (!exactSource)
                 {
-                    unsupported++;
+                    if (originalInPeriod) unsupported++;
                     continue;
                 }
 
-                // Preserve historical periods before a later reversal. Only suppress the
-                // add-back when the reversal is effective inside the requested report period.
+                if (journal.Status == JournalStatus.Posted)
+                {
+                    if (originalInPeriod) amount += entry.Amount;
+                    continue;
+                }
+
                 if (journal.Status == JournalStatus.Reversed)
                 {
-                    if (!journal.ReversalDate.HasValue || journal.ReversalDate.Value.Date < journal.EntryDate.Date)
+                    if (!journal.ReversalDate.HasValue ||
+                        journal.ReversalDate.Value.Date < journal.EntryDate.Date)
                     {
-                        unsupported++;
+                        if (originalInPeriod) unsupported++;
                         continue;
                     }
-                    if (journal.ReversalDate.Value.Date <= reportingPeriodEnd.Date) continue;
-                    amount += entry.Amount;
-                    continue;
-                }
-                if (journal.Status != JournalStatus.Posted)
-                {
-                    unsupported++;
+
+                    var reversalInPeriod = journal.ReversalDate.Value.Date >= reportingPeriodStart.Date &&
+                        journal.ReversalDate.Value.Date <= reportingPeriodEnd.Date;
+                    // The original non-cash expense is added back in its posting period;
+                    // its reversal is deducted in the period in which that reversal posts.
+                    if (originalInPeriod) amount += entry.Amount;
+                    if (reversalInPeriod) amount -= entry.Amount;
                     continue;
                 }
 
-                amount += entry.Amount;
+                if (originalInPeriod) unsupported++;
             }
 
             return (amount, unsupported);
@@ -119,13 +127,17 @@ namespace ApexERP.Application.Services
             var operatingAdjustments = new List<CashFlowLine>();
             var classificationExceptions = new List<string>();
 
-            // A subledger depreciation row is not evidence of an expense in the published
-            // period. Only include rows linked to a still-posted Assets journal on the same
-            // depreciation date. Reversed journals are intentionally excluded: their posted
-            // reversal already removes the expense from profit, so adding the original charge
-            // back would overstate operating cash flow.
+            // Depreciation add-backs and their reversals are reconstructed from exact source
+            // journals so historical periods retain the original charge while the reversal
+            // appears as a negative non-cash adjustment in its own posting period.
+            var reversalSourceIds = _db.JournalEntries
+                .Where(j => j.CompanyId == companyId && j.Status == JournalStatus.Posted &&
+                    j.ReversalOfId.HasValue && j.EntryDate >= start && j.EntryDate < endExclusive)
+                .Select(j => j.ReversalOfId!.Value);
             var depreciationEntries = await _db.DepreciationEntries
-                .Where(d => d.CompanyId == companyId && d.PeriodDate >= start && d.PeriodDate < endExclusive)
+                .Where(d => d.CompanyId == companyId &&
+                    ((d.PeriodDate >= start && d.PeriodDate < endExclusive) ||
+                     (d.JournalEntryId.HasValue && reversalSourceIds.Contains(d.JournalEntryId.Value))))
                 .Select(d => new { d.Amount, d.PeriodDate, d.JournalEntryId })
                 .ToListAsync(ct);
             var depreciationJournalIds = depreciationEntries.Where(x => x.JournalEntryId.HasValue)
@@ -148,6 +160,7 @@ namespace ApexERP.Application.Services
             var depreciationResolution = ResolveDepreciationAddBack(
                 depreciationEntries.Select(x => (x.Amount, x.PeriodDate, x.JournalEntryId)).ToList(),
                 depreciationJournals,
+                periodStart,
                 periodEnd);
             var depreciationCharge = depreciationResolution.Amount;
             var unsupportedDepreciationCount = depreciationResolution.UnsupportedCount;
