@@ -520,6 +520,15 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
                     new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc),
                     "Target invoice still has an active supplier credit application", Guid.NewGuid()));
 
+            appliedInvoice.Outstanding = 37m;
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.ReverseSupplierCreditApplicationAsync(f.CompanyId, application.Id,
+                    new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(),
+                    "Reject stale target invoice balance"));
+            appliedInvoice.Outstanding = 38m;
+            await ctx.SaveChangesAsync();
+
             await ap.ReverseSupplierCreditApplicationAsync(f.CompanyId, application.Id,
                 new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(), "Restore invoice and credit balances");
             var restoredNote = await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == note.Id);
