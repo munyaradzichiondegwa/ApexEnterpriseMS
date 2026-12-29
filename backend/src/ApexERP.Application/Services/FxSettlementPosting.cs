@@ -152,7 +152,8 @@ public static class FxSettlementPosting
                     join line in db.JournalLines.AsNoTracking() on reversal.Id equals line.JournalEntryId
                     where reversal.CompanyId == companyId && reversal.ReversalOfId.HasValue &&
                         originalIds.Contains(reversal.ReversalOfId.Value) && reversal.Status == JournalStatus.Posted &&
-                        reversal.EntryDate < end && line.GlAccountId == control
+                        reversal.EntryDate < end && line.GlAccountId == control &&
+                        line.Narrative != null && line.Narrative.Contains("ApexERP-FX-INV:" + invoiceId.ToString("N"))
                     select new { OriginalId = reversal.ReversalOfId.Value, Amount = line.BaseDebit - line.BaseCredit }).ToListAsync(ct))
                     .Select(x => new RevaluationReversalRow(x.OriginalId, x.Amount)).ToList();
             var allocationRows = originalRows.Select(x => new RevaluationAllocationRow(x.Narrative, x.Amount))
@@ -180,7 +181,8 @@ public static class FxSettlementPosting
                     join line in db.JournalLines.AsNoTracking() on reversal.Id equals line.JournalEntryId
                     where reversal.CompanyId == companyId && reversal.ReversalOfId.HasValue &&
                         originalIds.Contains(reversal.ReversalOfId.Value) && reversal.Status == JournalStatus.Posted &&
-                        reversal.EntryDate < end && line.GlAccountId == control
+                        reversal.EntryDate < end && line.GlAccountId == control &&
+                        line.Narrative != null && line.Narrative.Contains("ApexERP-FX-INV:" + invoiceId.ToString("N"))
                     select new { OriginalId = reversal.ReversalOfId.Value, Amount = line.BaseCredit - line.BaseDebit }).ToListAsync(ct))
                     .Select(x => new RevaluationReversalRow(x.OriginalId, x.Amount)).ToList();
             var allocationRows = originalRows.Select(x => new RevaluationAllocationRow(x.Narrative, x.Amount))
