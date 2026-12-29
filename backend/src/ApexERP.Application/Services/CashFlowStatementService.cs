@@ -80,29 +80,38 @@ namespace ApexERP.Application.Services
             var depreciationJournalIds = depreciationEntries.Where(x => x.JournalEntryId.HasValue)
                 .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
             var depreciationJournals = depreciationJournalIds.Length == 0
-                ? new Dictionary<Guid, DateTime>()
+                ? new Dictionary<Guid, (DateTime Date, JournalSource Source, JournalStatus Status)>()
                 : await _db.JournalEntries
-                    .Where(j => j.CompanyId == companyId && depreciationJournalIds.Contains(j.Id) &&
-                        j.Source == JournalSource.Assets &&
-                        (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed))
-                    .ToDictionaryAsync(j => j.Id, j => j.EntryDate.Date, ct);
+                    .Where(j => j.CompanyId == companyId && depreciationJournalIds.Contains(j.Id))
+                    .ToDictionaryAsync(j => j.Id,
+                        j => (j.EntryDate.Date, j.Source, j.Status), ct);
+
             var validDepreciationEntries = depreciationEntries.Where(x =>
                 x.JournalEntryId.HasValue &&
-                depreciationJournals.TryGetValue(x.JournalEntryId.Value, out var journalDate) &&
-                journalDate == x.PeriodDate.Date).ToList();
-            var depreciationCharge = validDepreciationEntries
-                .Where(x => depreciationJournalIds.Length > 0 &&
-                    x.JournalEntryId.HasValue &&
-                    depreciationJournals.ContainsKey(x.JournalEntryId.Value))
-                .Where(x => _db.JournalEntries.Local.Any(j => j.Id == x.JournalEntryId && j.Status == JournalStatus.Posted) ||
-                    !depreciationEntries.Any(other => other.JournalEntryId == x.JournalEntryId))
-                .Sum(x => x.Amount);
+                depreciationJournals.TryGetValue(x.JournalEntryId.Value, out var journal) &&
+                journal.Date == x.PeriodDate.Date &&
+                journal.Source == JournalSource.Assets &&
+                journal.Status == JournalStatus.Posted).ToList();
+            var depreciationCharge = validDepreciationEntries.Sum(x => x.Amount);
 
+            // A correctly linked reversed depreciation journal is not an exception: its
+            // reversal is already reflected in the ledger and profit. Other missing or
+            // inconsistent links are surfaced rather than silently included as add-backs.
             var unsupportedDepreciationCount = depreciationEntries.Count(x =>
-                !x.JournalEntryId.HasValue ||
-                !depreciationJournals.TryGetValue(x.JournalEntryId.Value, out var journalDate) ||
-                journalDate != x.PeriodDate.Date);
+            {
+                if (!x.JournalEntryId.HasValue ||
+                    !depreciationJournals.TryGetValue(x.JournalEntryId.Value, out var journal))
+                    return true;
+                if (journal.Date == x.PeriodDate.Date &&
+                    journal.Source == JournalSource.Assets &&
+                    journal.Status == JournalStatus.Reversed)
+                    return false;
+                return journal.Date != x.PeriodDate.Date ||
+                    journal.Source != JournalSource.Assets ||
+                    journal.Status != JournalStatus.Posted;
+            });
             if (unsupportedDepreciationCount > 0)
+                classificationExceptions.Add($"{unsupportedDepreciationCount} depreciation subledger row(s) lack an exact posted same-company Assets journal dated to the depreciation period; no add-back was recognised for those rows.");
                 classificationExceptions.Add($"{unsupportedDepreciationCount} depreciation subledger row(s) lack an exact same-company Assets journal dated to the depreciation period; no add-back was recognised for those rows.");
             if (depreciationCharge != 0m)
                 operatingAdjustments.Add(new CashFlowLine("Depreciation (non-cash add-back)", depreciationCharge));
