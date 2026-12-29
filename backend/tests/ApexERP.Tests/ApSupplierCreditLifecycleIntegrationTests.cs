@@ -350,6 +350,48 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         var f = await SeedAsync(db, InvoiceStatus.Paid);
         var creditNoteId = Guid.Empty;
 
+        // Establish the source invoice's paid state with an exact posted AP payment
+        // spanning both source and target invoices, so the reconciliation test has
+        // complete payment-to-invoice-to-journal evidence rather than fixture-only balances.
+        await using (var paymentSeed = db.NewContext(f.CompanyId))
+        {
+            var sourceJournal = await paymentSeed.JournalEntries.SingleAsync(x => x.Id == f.SourceJournalId);
+            var bankGlAccountId = Guid.NewGuid();
+            const string paymentNo = "PAY-CREDIT-LIFECYCLE";
+            var paymentJournalId = Guid.NewGuid();
+            paymentSeed.GlAccounts.Add(new GlAccount
+            {
+                Id = bankGlAccountId, CompanyId = f.CompanyId, Code = "BANK-CR-01",
+                Name = "Credit lifecycle bank", Type = GlAccountType.Asset, Currency = "USD",
+                IsActive = true, IsPostable = true
+            });
+            paymentSeed.JournalEntries.Add(new JournalEntry
+            {
+                Id = paymentJournalId, CompanyId = f.CompanyId, EntryNo = "JE-AP-PAY-CREDIT-LIFECYCLE",
+                Description = "Exact source and target invoice settlement",
+                EntryDate = new DateTime(2026, 12, 6), PeriodId = sourceJournal.PeriodId,
+                Source = JournalSource.AP, Reference = paymentNo, Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    Line(f.ApControlAccountId, 131m, 0m, "AP settlement"),
+                    Line(bankGlAccountId, 0m, 131m, "Bank payment")
+                }
+            });
+            paymentSeed.ApPayments.Add(new ApPayment
+            {
+                CompanyId = f.CompanyId, PaymentNo = paymentNo, SupplierId = f.SupplierId,
+                PaymentDate = new DateTime(2026, 12, 6), Currency = "USD", Amount = 131m,
+                PaymentMethod = PaymentMethod.BankTransfer,
+                JournalEntryId = paymentJournalId,
+                Allocations = new List<ApPaymentAllocation>
+                {
+                    new() { ApInvoiceId = f.ApInvoiceId, AmountApplied = 121m },
+                    new() { ApInvoiceId = f.TargetInvoiceId, AmountApplied = 10m }
+                }
+            });
+            await paymentSeed.SaveChangesAsync();
+        }
+
         await using (var ctx = db.NewContext(f.CompanyId))
         {
             var ap = Ap(ctx);
@@ -384,6 +426,12 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             var journal = await ctx.JournalEntries.Include(x => x.Lines)
                 .SingleAsync(x => x.Id == note.JournalEntryId.Value);
             Assert.Equal(JournalStatus.Posted, journal.Status);
+            var reconciliation = new ReconciliationService(ctx, Gl(ctx), null!,
+                new SettingsService(ctx), new AuditService(ctx));
+            var postedCreditReconciliation = await reconciliation.RunAsync(f.CompanyId, "AP",
+                new DateTime(2026, 12, 10), Guid.NewGuid());
+            Assert.Equal("Reconciled", postedCreditReconciliation.Status);
+            Assert.Equal(0m, postedCreditReconciliation.Difference);
             Assert.Equal(25.3m, journal.Lines.Sum(x => x.Debit));
             Assert.Equal(25.3m, journal.Lines.Sum(x => x.Credit));
             Assert.Equal(24.2m, journal.Lines.Where(x => x.GlAccountId == f.ApControlAccountId).Sum(x => x.Debit));
@@ -446,6 +494,10 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Assert.Equal(12.2m, appliedNote.CreditBalance);
             Assert.Equal(38m, appliedInvoice.Outstanding);
             Assert.Equal(InvoiceStatus.Partial, appliedInvoice.Status);
+            var appliedCreditReconciliation = await reconciliation.RunAsync(f.CompanyId, "AP",
+                new DateTime(2026, 12, 11), Guid.NewGuid());
+            Assert.Equal("Reconciled", appliedCreditReconciliation.Status);
+            Assert.Equal(0m, appliedCreditReconciliation.Difference);
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 ap.ReverseSupplierCreditNoteAsync(f.CompanyId, note.Id,
@@ -468,6 +520,10 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Assert.Equal(ApSupplierCreditNoteStatus.Reversed, reversed.Status);
             Assert.Equal(0m, reversed.CreditBalance);
             Assert.True(reversed.ReversalJournalEntryId.HasValue);
+            var reversedCreditReconciliation = await reconciliation.RunAsync(f.CompanyId, "AP",
+                new DateTime(2026, 12, 13), Guid.NewGuid());
+            Assert.Equal("Reconciled", reversedCreditReconciliation.Status);
+            Assert.Equal(0m, reversedCreditReconciliation.Difference);
 
             var reversalDateVat = await taxCompliance.GenerateVatReturnAsync(
                 f.CompanyId, new DateTime(2026, 12, 13), new DateTime(2026, 12, 13));
