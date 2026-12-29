@@ -1,4 +1,5 @@
 using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
 using Xunit;
 
 namespace ApexERP.Tests;
@@ -39,4 +40,20 @@ public sealed class GroupCashFlowStatementServiceTests
         Assert.False(result);
     }
 
+
+    [Theory]
+    [InlineData(new CashFlowCategory[] { }, null)]
+    [InlineData(new[] { CashFlowCategory.Operating, CashFlowCategory.Operating }, CashFlowCategory.Operating)]
+    [InlineData(new[] { CashFlowCategory.Investing, CashFlowCategory.NotApplicable }, null)]
+    [InlineData(new[] { CashFlowCategory.Operating, CashFlowCategory.Financing }, null)]
+    [InlineData(new[] { CashFlowCategory.Financing }, CashFlowCategory.Financing)]
+    public void Cash_flow_classification_requires_one_explicit_counterpart_category(
+        CashFlowCategory[] categories, CashFlowCategory? expected)
+    {
+        var method = typeof(GroupCashFlowStatementService).GetMethod(
+            "ResolveCashCategory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(method);
+        var actual = method!.Invoke(null, new object[] { categories });
+        Assert.Equal(expected, actual is null ? null : (CashFlowCategory?)actual);
+    }
 }
