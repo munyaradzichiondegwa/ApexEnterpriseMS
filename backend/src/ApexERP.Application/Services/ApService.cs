@@ -611,8 +611,14 @@ namespace ApexERP.Application.Services
             var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId && _db.CurrentCompanyId == companyId)
                 .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(ct)
                 ?? throw new InvalidOperationException("Company functional currency is not configured.");
-            if (!string.Equals(currency, functionalCurrency.Trim(), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Foreign-currency AP settlement is blocked until invoice-level carrying-value, prior revaluation allocation and realised FX gain/loss posting are supported. No payment has been posted.");
+            functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
+            var foreignSettlement = currency != functionalCurrency;
+            await _db.AcquireTransactionLockAsync(FxSettlementPosting.LockKey + companyId.ToString("N"), ct);
+            var settlementRate = await FxSettlementPosting.RateAsync(_db, companyId, currency, functionalCurrency, paymentDate, ct);
+            if (foreignSettlement)
+                await FxSettlementPosting.EnsureNoUnallocatedRevaluationAsync(_db, companyId, apControlAccountId, ct);
+            var settlementLines = new List<GlLineRequest>();
+            decimal carryingTotal = 0m;
             if (allocations.Values.Sum() != amount)
                 throw new InvalidOperationException("AP payment amount must equal the total invoice allocations; unapplied supplier cash is not supported.");
 
@@ -700,6 +706,22 @@ namespace ApexERP.Application.Services
                 if (appliedAmount <= 0m || appliedAmount > invoice.Outstanding)
                     throw new InvalidOperationException($"Allocation exceeds outstanding on invoice {invoice.InvoiceNo} or is not positive.");
 
+                var controlLines = await _db.JournalLines.Where(l => l.JournalEntryId == sourceJournal.Id &&
+                    l.GlAccountId == apControlAccountId && l.Credit == invoice.Total - invoice.WhtAmount).ToListAsync(ct);
+                if (controlLines.Count != 1 || !string.Equals(controlLines[0].Currency, currency, StringComparison.OrdinalIgnoreCase) ||
+                    controlLines[0].ExchangeRate != invoice.ExchangeRate)
+                    throw new InvalidOperationException("AP settlement requires the exact invoice control-account posting.");
+                if (foreignSettlement)
+                {
+                    var previous = await _db.ApPaymentAllocations
+                        .Where(x => x.ApInvoiceId == invoice.Id).SumAsync(x => (decimal?)x.AmountApplied, ct) ?? 0m;
+                    if (invoice.Outstanding + previous != invoice.Total - invoice.WhtAmount)
+                        throw new InvalidOperationException("Foreign settlement after credits requires invoice-level carrying evidence.");
+                }
+                var carrying = JournalValidator.Round(appliedAmount * invoice.ExchangeRate);
+                carryingTotal += carrying;
+                settlementLines.Add(new GlLineRequest(apControlAccountId, appliedAmount, 0m, currency, invoice.ExchangeRate,
+                    Narrative: $"AP settlement invoice {invoice.Id:N}"));
                 invoice.Outstanding -= appliedAmount;
                 invoice.Status = invoice.Outstanding == 0 ? InvoiceStatus.Paid : InvoiceStatus.Partial;
                 var parentAllocation = new ApPaymentAllocation { ApInvoiceId = invoiceId, AmountApplied = appliedAmount };
@@ -707,12 +729,17 @@ namespace ApexERP.Application.Services
                 await AddSettlementComponentsAsync(companyId, invoice, parentAllocation.Id, appliedAmount, componentAllocations, ct);
             }
 
-            var je = await _gl.PostAsync(companyId, paymentDate, JournalSource.AP, $"Payment {paymentNo}", paymentNo,
-                new[]
-                {
-                    new GlLineRequest(apControlAccountId, amount, 0, currency, 1m, null, "Trade creditors settled"),
-                    new GlLineRequest(bankGlAccountId, 0, amount, currency, 1m, null, "Cash/bank paid out")
-                }, ct);
+            var cashBase = JournalValidator.Round(amount * settlementRate);
+            var gain = carryingTotal - cashBase;
+            settlementLines.Add(new GlLineRequest(bankGlAccountId, 0m, amount, currency, settlementRate,
+                Narrative: "Cash/bank paid out"));
+            if (gain != 0m)
+            {
+                var fxAccount = await FxSettlementPosting.AccountAsync(_db, companyId, gain > 0m, ct);
+                settlementLines.Add(new GlLineRequest(fxAccount, gain < 0m ? -gain : 0m,
+                    gain > 0m ? gain : 0m, functionalCurrency, 1m, Narrative: "Realised FX gain/loss"));
+            }
+            var je = await _gl.PostAsync(companyId, paymentDate, JournalSource.AP, $"Payment {paymentNo}", paymentNo, settlementLines, ct);
 
             payment.JournalEntryId = je.Id;
             _db.ApPayments.Add(payment);

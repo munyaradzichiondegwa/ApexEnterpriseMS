@@ -157,6 +157,7 @@ public sealed class FxRevaluationService
         asOfDate = DateTime.SpecifyKind(asOfDate.Date, DateTimeKind.Utc);
         return _db.InTransactionAsync(async token =>
         {
+            await _db.AcquireTransactionLockAsync(FxSettlementPosting.LockKey + companyId.ToString("N"), token);
             await _db.AcquireTransactionLockAsync($"fx-revaluation:{companyId:N}:{asOfDate:yyyyMMdd}", token);
             var preview = await PreviewAsync(companyId, asOfDate, token);
             if (preview.MissingRates.Count > 0)
