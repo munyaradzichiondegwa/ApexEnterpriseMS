@@ -15,6 +15,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var supplierReturn = await _db.SupplierReturns.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == supplierReturnId, token)
                     ?? throw new InvalidOperationException("Supplier return not found.");
