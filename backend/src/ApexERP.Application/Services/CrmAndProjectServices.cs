@@ -922,6 +922,7 @@ namespace ApexERP.Application.Services
             if (postedBy == Guid.Empty) throw new InvalidOperationException("A posting user is required.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var record = await _db.ProjectCostJournals.FirstOrDefaultAsync(x =>
                     x.Id == costJournalId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project cost journal not found.");
@@ -1703,6 +1704,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var timesheet = await _db.Timesheets.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == timesheetId, token)
                     ?? throw new InvalidOperationException("Timesheet not found in this company.");
