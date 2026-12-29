@@ -82,6 +82,22 @@ public sealed class ReportingReconciliationTests
     }
 
     [Fact]
+    public void Evaluate_FailsWhenMovementStatementsUseDifferentReportingPeriods()
+    {
+        var pack = BalancedPack();
+        var mismatchedCashFlow = pack.CashFlow with
+        {
+            PeriodStart = new DateTime(2026, 1, 2)
+        };
+
+        var result = FinancialStatementReconciliationService.Evaluate(
+            pack.TrialBalance, pack.BalanceSheet, pack.Income, pack.Equity, mismatchedCashFlow);
+
+        Assert.False(result.IsReconciled);
+        Assert.Contains(result.Checks, check => check.Code == "PER-001" && !check.Passed);
+    }
+
+    [Fact]
     public void Evaluate_UsesTheEffectiveIfrs18OperatingProfitStartingSubtotal()
     {
         var pack = BalancedPack();
