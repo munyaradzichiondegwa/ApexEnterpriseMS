@@ -132,16 +132,20 @@ namespace ApexERP.Application.Services
         /// <summary>Posts a draft invoice: Dr Trade Debtors (AR control), Cr Income per line, Cr VAT Output.
         /// GL lines are tagged with the invoice's GrantId (if any) so grant budget-vs-actual and
         /// donor reporting reflect actual revenue/reimbursement against that grant.</summary>
-        public async Task<ArInvoice> PostInvoiceAsync(Guid companyId, Guid invoiceId, Guid arControlAccountId,
+        public Task<ArInvoice> PostInvoiceAsync(Guid companyId, Guid invoiceId, Guid arControlAccountId,
             Guid vatOutputAccountId, CancellationToken ct = default)
         {
+            return _db.InTransactionAsync(async token =>
+            {
+            await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+            await _db.AcquireTransactionLockAsync($"ar-invoice-post:{companyId:N}:{invoiceId:N}", token);
             var invoice = await _db.ArInvoices.Include(i => i.Lines)
-                .FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, ct)
+                .FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, token)
                 ?? throw new InvalidOperationException("Invoice not found.");
             if (invoice.Status != InvoiceStatus.Draft)
                 throw new InvalidOperationException("Only draft invoices can be posted.");
             var customer = await _db.Customers.FirstOrDefaultAsync(x =>
-                x.CompanyId == companyId && x.Id == invoice.CustomerId, ct)
+                x.CompanyId == companyId && x.Id == invoice.CustomerId, token)
                 ?? throw new InvalidOperationException("The AR invoice customer no longer belongs to this company.");
             if (!customer.IsActive)
                 throw new InvalidOperationException("An AR invoice cannot be posted while its customer is inactive.");
@@ -183,7 +187,7 @@ namespace ApexERP.Application.Services
                     mappings.Any(x => x.GlAccountId != vatOutputAccountId))
                     throw new InvalidOperationException("Each AR VAT tax code requires one approved, effective AR-VAT-OUTPUT account mapping matching the requested control account.");
                 var taxAccount = await _db.GlAccounts.SingleOrDefaultAsync(x =>
-                    x.Id == vatOutputAccountId && x.CompanyId == companyId && x.IsActive && x.IsPostable, ct);
+                    x.Id == vatOutputAccountId && x.CompanyId == companyId && x.IsActive && x.IsPostable, token);
                 if (taxAccount == null || taxAccount.Type != GlAccountType.Liability)
                     throw new InvalidOperationException("VAT output must post to an active, postable liability account belonging to this company.");
                 invoice.VatOutputAccountId = taxAccount.Id;
@@ -208,7 +212,7 @@ namespace ApexERP.Application.Services
                 }
             }
 
-            var je = await _gl.PostAsync(companyId, invoice.InvoiceDate, JournalSource.AR, $"AR Invoice {invoice.InvoiceNo}", invoice.InvoiceNo, glLines, ct);
+            var je = await _gl.PostAsync(companyId, invoice.InvoiceDate, JournalSource.AR, $"AR Invoice {invoice.InvoiceNo}", invoice.InvoiceNo, glLines, token);
             invoice.JournalEntryId = je.Id;
             if (invoice.VatAmount > 0m)
             {
@@ -237,6 +241,8 @@ namespace ApexERP.Application.Services
             invoice.Status = InvoiceStatus.Posted;
             await _db.SaveChangesAsync(ct);
             return invoice;
+        
+            }, ct);
         }
 
         /// <summary>Records a customer receipt and allocates it against one or more open invoices,
