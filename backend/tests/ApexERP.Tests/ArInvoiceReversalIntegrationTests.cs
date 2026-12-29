@@ -56,6 +56,14 @@ public sealed class ArInvoiceReversalIntegrationTests
                 DueDate = new DateTime(2026, 2, 4), Currency = "USD", ExchangeRate = 1m,
                 Subtotal = 100m, VatAmount = 15m, Total = 115m, Outstanding = 115m,
                 Status = InvoiceStatus.Posted, JournalEntryId = journalId, VatOutputAccountId = vatAccountId });
+            // Cancelled/rejected credit notes are terminal and must not block reversal of
+            // an otherwise unpaid invoice. Active draft/approved/posted notes still do.
+            seed.ArCreditNotes.Add(new ArCreditNote
+            {
+                CompanyId = companyId, ArInvoiceId = invoiceId, CustomerId = customerId,
+                CreditNoteNo = "AR-REV-CANCELLED-CN", Amount = 5m,
+                Reason = "Cancelled before posting", Status = "Cancelled"
+            });
             await seed.SaveChangesAsync();
         }
         var actorId = Guid.NewGuid();
