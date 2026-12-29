@@ -126,12 +126,12 @@ public sealed class CashFlowStatementIntegrationTests
         };
         var journals = new Dictionary<Guid, CashFlowStatementService.DepreciationJournalEvidence>
         {
-            [postedId] = new(date, JournalSource.Assets, JournalStatus.Posted),
-            [reversedId] = new(date, JournalSource.Assets, JournalStatus.Reversed),
-            [wrongSourceId] = new(date, JournalSource.Manual, JournalStatus.Posted)
+            [postedId] = new(date, JournalSource.Assets, JournalStatus.Posted, null),
+            [reversedId] = new(date, JournalSource.Assets, JournalStatus.Reversed, date.AddDays(5)),
+            [wrongSourceId] = new(date, JournalSource.Manual, JournalStatus.Posted, null)
         };
 
-        var result = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals);
+        var result = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals, date);
 
         Assert.Equal(120m, result.Amount);
         Assert.Equal(3, result.UnsupportedCount);
@@ -150,13 +150,37 @@ public sealed class CashFlowStatementIntegrationTests
         };
         var journals = new Dictionary<Guid, CashFlowStatementService.DepreciationJournalEvidence>
         {
-            [wrongDateId] = new(date.AddDays(-1), JournalSource.Assets, JournalStatus.Posted),
-            [draftId] = new(date, JournalSource.Assets, JournalStatus.Draft)
+            [wrongDateId] = new(date.AddDays(-1), JournalSource.Assets, JournalStatus.Posted, null),
+            [draftId] = new(date, JournalSource.Assets, JournalStatus.Draft, null)
         };
 
         var result = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals);
 
         Assert.Equal(0m, result.Amount);
         Assert.Equal(2, result.UnsupportedCount);
+    }
+
+    [Fact]
+    public void Depreciation_reversal_after_reporting_period_preserves_historical_addback()
+    {
+        var sourceId = Guid.NewGuid();
+        var date = new DateTime(2026, 3, 31);
+        var reversalDate = new DateTime(2026, 4, 15);
+        var entries = new List<(decimal Amount, DateTime PeriodDate, Guid? JournalEntryId)>
+        {
+            (75m, date, sourceId)
+        };
+        var journals = new Dictionary<Guid, CashFlowStatementService.DepreciationJournalEvidence>
+        {
+            [sourceId] = new(date, JournalSource.Assets, JournalStatus.Reversed, reversalDate)
+        };
+
+        var historical = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals, new DateTime(2026, 3, 31));
+        var periodIncludingReversal = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals, new DateTime(2026, 4, 30));
+
+        Assert.Equal(75m, historical.Amount);
+        Assert.Equal(0, historical.UnsupportedCount);
+        Assert.Equal(0m, periodIncludingReversal.Amount);
+        Assert.Equal(0, periodIncludingReversal.UnsupportedCount);
     }
 }
