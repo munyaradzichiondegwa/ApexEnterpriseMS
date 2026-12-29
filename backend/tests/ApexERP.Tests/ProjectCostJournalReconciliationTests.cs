@@ -60,10 +60,10 @@ public sealed class ProjectCostJournalReconciliationTests
     public void Project_cost_journal_rejects_amount_mismatch_even_when_journal_balances()
     {
         var (record, journal) = ValidEvidence();
-        journal.Lines[0].Debit = 199m;
-        journal.Lines[0].BaseDebit = 199m;
-        journal.Lines[1].Credit = 199m;
-        journal.Lines[1].BaseCredit = 199m;
+        journal.Lines.First().Debit = 199m;
+        journal.Lines.First().BaseDebit = 199m;
+        journal.Lines.Last().Credit = 199m;
+        journal.Lines.Last().BaseCredit = 199m;
 
         Assert.False(ReconciliationService.IsExactProjectCostJournalSource(
             record, journal, JournalStatus.Posted));
@@ -73,7 +73,7 @@ public sealed class ProjectCostJournalReconciliationTests
     public void Project_cost_journal_rejects_wrong_project_attribution()
     {
         var (record, journal) = ValidEvidence();
-        journal.Lines[1].ProjectId = Guid.NewGuid();
+        journal.Lines.Last().ProjectId = Guid.NewGuid();
 
         Assert.False(ReconciliationService.IsExactProjectCostJournalSource(
             record, journal, JournalStatus.Posted));
@@ -93,11 +93,11 @@ public sealed class ProjectCostJournalReconciliationTests
     public void Project_cost_journal_rejects_duplicate_debit_legs_without_throwing()
     {
         var (record, journal) = ValidEvidence();
-        journal.Lines[1].GlAccountId = record.DebitAccountId;
-        journal.Lines[1].Debit = 200m;
-        journal.Lines[1].Credit = 0m;
-        journal.Lines[1].BaseDebit = 200m;
-        journal.Lines[1].BaseCredit = 0m;
+        journal.Lines.Last().GlAccountId = record.DebitAccountId;
+        journal.Lines.Last().Debit = 200m;
+        journal.Lines.Last().Credit = 0m;
+        journal.Lines.Last().BaseDebit = 200m;
+        journal.Lines.Last().BaseCredit = 0m;
 
         Assert.False(ReconciliationService.IsExactProjectCostJournalSource(
             record, journal, JournalStatus.Posted));
