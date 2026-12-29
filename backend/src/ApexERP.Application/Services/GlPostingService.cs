@@ -510,6 +510,9 @@ namespace ApexERP.Application.Services
         {
             if (_db.CurrentCompanyId.HasValue && _db.CurrentCompanyId.Value != companyId)
                 throw new UnauthorizedAccessException("Ledger posting must use the authenticated company context.");
+            // Lock before reading currency/fiscal-year settings so a concurrent configuration update
+            // cannot pass its no-postings check while this journal is being assembled.
+            await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, ct);
             var startMonth = await _db.Companies.IgnoreQueryFilters().Where(c => c.Id == companyId)
                 .Select(c => c.FiscalYearStartMonth).FirstOrDefaultAsync(ct);
             if (startMonth == 0) startMonth = 1; // Company defaults to January for legacy records.
