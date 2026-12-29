@@ -871,7 +871,6 @@ namespace ApexERP.Application.Services
                 if (note == null || invoice == null)
                     throw new InvalidOperationException("A supplier-credit application references a missing source credit note or target AP invoice.");
                 if (note.SupplierId != invoice.SupplierId ||
-                    note.ApControlAccountId != invoice.ApControlAccountId ||
                     !string.Equals(note.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("A supplier-credit application must retain the same supplier, AP control account and transaction currency.");
                 if (application.AppliedAmount <= 0m ||

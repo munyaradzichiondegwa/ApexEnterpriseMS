@@ -1236,16 +1236,16 @@ namespace ApexERP.Application.Services
                             (!application.ReversedAtUtc.HasValue || application.ReversedAtUtc.Value >= endExclusive))
                         .GroupBy(application => application.ApInvoiceId)
                         .ToDictionary(group => group.Key, group => group.Sum(application => application.AppliedAmount));
+                    decimal unallocatedSupplierCredits = 0m;
+                    var invalidCreditNoteSourceCount = 0;
                     try
                     {
                         await _ap.ValidateSupplierCreditApplicationEvidenceAsync(companyId, asOf, ct: ct);
                     }
                     catch (InvalidOperationException)
                     {
-                        return false;
+                        invalidCreditNoteSourceCount++;
                     }
-                    decimal unallocatedSupplierCredits = 0m;
-                    var invalidCreditNoteSourceCount = 0;
                     foreach (var note in creditNotes)
                     {
                         var noteApplications = applicationsByCreditNote.GetValueOrDefault(note.Id) ??
@@ -1270,7 +1270,7 @@ namespace ApexERP.Application.Services
                                 application.ApplicationDate < endExclusive &&
                                     (!application.ReversedAtUtc.HasValue || application.ReversedAtUtc.Value >= endExclusive) &&
                                     !invoices.Any(invoice => invoice.Id == application.ApInvoiceId) ||
-                                false)
+                                )
                             {
                                 invalidApplicationEvidence = true;
                                 break;
