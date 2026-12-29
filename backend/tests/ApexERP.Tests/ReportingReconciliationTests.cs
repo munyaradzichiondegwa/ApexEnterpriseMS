@@ -140,4 +140,20 @@ public sealed class ReportingReconciliationTests
         Assert.Contains(result.Checks, check => check.Code == "BS-005" && !check.Passed);
         Assert.False(result.IsReconciled);
     }
+
+    [Fact]
+    public void Evaluate_Fails_WhenMovementStatementsUseDifferentReportingPeriods()
+    {
+        var pack = BalancedPack();
+        var cashFlow = pack.CashFlow with
+        {
+            PeriodStart = new DateTime(2026, 2, 1)
+        };
+
+        var result = FinancialStatementReconciliationService.Evaluate(
+            pack.TrialBalance, pack.BalanceSheet, pack.Income, pack.Equity, cashFlow);
+
+        Assert.Contains(result.Checks, check => check.Code == "PER-001" && !check.Passed);
+        Assert.False(result.IsReconciled);
+    }
 }
