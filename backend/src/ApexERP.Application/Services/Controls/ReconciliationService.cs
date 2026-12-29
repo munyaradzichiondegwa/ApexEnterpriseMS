@@ -3813,6 +3813,7 @@ namespace ApexERP.Application.Services
         public async Task<object> ForecastAsync(Guid companyId, DateTime asOf, int weeks, CancellationToken ct = default)
         {
             weeks = Math.Clamp(weeks, 1, 26);
+            var endExclusive = ReportingDates.EndExclusive(asOf);
             var company = await _db.Companies
                 .Where(c => c.Id == companyId)
                 .Select(c => new { Currency = c.FunctionalCurrency ?? c.BaseCurrency })
@@ -3834,7 +3835,7 @@ namespace ApexERP.Application.Services
                     .Where(line => bankGlAccountIds.Contains(line.GlAccountId)
                         && line.JournalEntry!.CompanyId == companyId
                         && (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed)
-                        && line.JournalEntry.EntryDate <= asOf.Date)
+                        && line.JournalEntry.EntryDate < endExclusive)
                     .SumAsync(line => (decimal?)(line.BaseDebit - line.BaseCredit), ct) ?? 0m;
 
             var rec = (await _db.ArInvoices.Where(i => i.CompanyId == companyId && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).ToListAsync(ct)).Select(i => (i.DueDate, i.Outstanding * i.ExchangeRate)).ToList();
@@ -3842,7 +3843,7 @@ namespace ApexERP.Application.Services
             var rows = ValuationRules.CashForecast(opening, asOf, rec, pay, weeks);
             return new
             {
-                AsOf = asOf.Date, Currency = company.Currency, OpeningCash = opening, Basis = "Posted bank-control GL balances and open receivables/payables converted to company functional currency by invoice exchange rate; overdue items fall in week 1; excludes payroll, tax and other unscheduled flows.",
+                AsOf = asOf.Date, Currency = company.Currency, OpeningCash = opening, Basis = "Posted bank-control GL balances and open receivables/payables converted to company functional currency by invoice exchange rate; overdue items fall in week 1; invoice balances are current outstanding amounts, not reconstructed historical balances; excludes payroll, tax and other unscheduled flows.",
                 Weeks = rows.Select(r => new { r.Week, r.Inflow, r.Outflow, r.Net, r.Closing }), LowestClosing = rows.Min(r => r.Closing)
             };
         }

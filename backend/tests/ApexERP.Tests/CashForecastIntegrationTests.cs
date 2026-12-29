@@ -64,6 +64,25 @@ public sealed class CashForecastIntegrationTests
                 new JournalLine { JournalEntryId = journal.Id, GlAccountId = usdBankGlId, Debit = 100m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 100m },
                 new JournalLine { JournalEntryId = journal.Id, GlAccountId = eurBankGlId, Debit = 200m, Currency = "EUR", ExchangeRate = 1.5m, BaseDebit = 300m },
                 new JournalLine { JournalEntryId = journal.Id, GlAccountId = incomeGlId, Credit = 400m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 400m });
+            // A forecast dated 9 December includes the whole day, but not 10 December.
+            var late = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "CASH-FORECAST-LATE",
+                EntryDate = new DateTime(2026, 12, 9, 18, 30, 0),
+                Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            var nextDay = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "CASH-FORECAST-NEXT",
+                EntryDate = new DateTime(2026, 12, 10),
+                Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            seed.JournalEntries.AddRange(late, nextDay);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = late.Id, GlAccountId = usdBankGlId, Debit = 25m, BaseDebit = 25m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = late.Id, GlAccountId = incomeGlId, Credit = 25m, BaseCredit = 25m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = nextDay.Id, GlAccountId = usdBankGlId, Debit = 50m, BaseDebit = 50m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = nextDay.Id, GlAccountId = incomeGlId, Credit = 50m, BaseCredit = 50m, Currency = "USD", ExchangeRate = 1m });
             await seed.SaveChangesAsync();
         }
 
@@ -78,6 +97,6 @@ public sealed class CashForecastIntegrationTests
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(result));
 
         Assert.Equal("USD", json.RootElement.GetProperty("Currency").GetString());
-        Assert.Equal(400m, json.RootElement.GetProperty("OpeningCash").GetDecimal());
+        Assert.Equal(425m, json.RootElement.GetProperty("OpeningCash").GetDecimal());
     }
 }
