@@ -41,7 +41,7 @@ public static class FxSettlementPosting
         if (originalForeignControlAmount <= 0m || originalExchangeRate <= 0m || sourceBase < 0m)
             throw new InvalidOperationException("The invoice's original foreign control amount, exchange rate and posted functional carrying value must be positive.");
         var expectedBase = JournalValidator.Round(originalForeignControlAmount * originalExchangeRate);
-        if (Math.Abs(JournalValidator.Round(sourceBase) - expectedBase) > 0.01m)
+        if (JournalValidator.Round(sourceBase) != expectedBase)
             throw new InvalidOperationException($"Invoice {invoiceReference} source journal carrying value does not reconcile to its original foreign control amount and exchange rate; FX settlement is blocked.");
     }
 
@@ -107,8 +107,9 @@ public static class FxSettlementPosting
                 .Select(x => new { x.Currency, x.ExchangeRate }).SingleOrDefaultAsync(ct);
         if (invoiceEvidence == null || invoiceEvidence.ExchangeRate <= 0m)
             throw new InvalidOperationException("The invoice currency and original exchange rate are unavailable for prior-settlement evidence.");
-        var functionalCurrency = await db.Companies.AsNoTracking().Where(x => x.Id == companyId)
-            .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(ct);
+        var functionalCurrency = await db.Companies.IgnoreQueryFilters()
+            .Where(x => x.Id == companyId && db.CurrentCompanyId == companyId)
+            .Select(x => x.FunctionalCurrency ?? x.BaseCurrency).SingleOrDefaultAsync(ct);
         if (string.IsNullOrWhiteSpace(functionalCurrency))
             throw new InvalidOperationException("The company's functional currency is unavailable for prior-settlement evidence.");
 
