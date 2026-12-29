@@ -827,9 +827,12 @@ namespace ApexERP.Application.Services
         {
             if (!string.IsNullOrWhiteSpace(bankReference) && bankReference.Trim().Length > 160)
                 throw new InvalidOperationException("The external bank reference cannot exceed 160 characters.");
-            return _db.InTransactionAsync(token => PayAndAllocateCoreAsync(
-                    companyId, supplierId, paymentDate, currency, amount, method, bankGlAccountId,
-                    apControlAccountId, allocations, token, componentAllocations, bankReference), ct);
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await PayAndAllocateCoreAsync(companyId, supplierId, paymentDate, currency, amount,
+                    method, bankGlAccountId, apControlAccountId, allocations, token, componentAllocations, bankReference);
+            }, ct);
         }
 
         private async Task<ApPayment> PayAndAllocateCoreAsync(Guid companyId, Guid supplierId, DateTime paymentDate,
