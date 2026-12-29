@@ -170,12 +170,6 @@ public sealed class BankStatementImportIntegrationTests
                     Id = offsetExpenseAccountId, CompanyId = companyId, Code = "6000",
                     Name = "Unrelated expense", Type = GlAccountType.Expense,
                     Currency = "USD", IsActive = true, IsPostable = true
-                },
-                new GlAccount
-                {
-                    Id = offsetExpenseAccountId, CompanyId = companyId, Code = "6000",
-                    Name = "Unrelated expense", Type = GlAccountType.Expense,
-                    Currency = "USD", IsActive = true, IsPostable = true
                 });
             seed.BankAccounts.Add(new BankAccount
             {
