@@ -269,7 +269,7 @@ public sealed class BankStatementImportIntegrationTests
                 ExternalTransactionId = "IFMIS-ALLOCATED-001", TransactionDate = date,
                 SourceDocumentReference = "REF-WRONG", Description = "Already allocated external cashbook row",
                 Debit = 10m, Credit = 0m, Currency = "USD", ExternalAccountCode = "CASH-01",
-                SourceLineNumber = 1, TransactionFingerprint = new string('b', 64),
+                SourceLineNumber = 2, TransactionFingerprint = new string('b', 64),
                 Status = ExternalCashbookTransactionStatus.MatchedToBank,
                 MatchedBankTransactionId = wrongBankTransactionId, MatchedBy = matcher,
                 MatchedAt = date, CreatedBy = uploader
