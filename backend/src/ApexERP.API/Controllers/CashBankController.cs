@@ -27,6 +27,18 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.CashBankWrite)]
         public async Task<IActionResult> CreateAccount([FromBody] BankAccount b)
         {
+            await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId);
+            var glAccount = await _db.GlAccounts.FirstOrDefaultAsync(x =>
+                x.CompanyId == CompanyId && x.Id == b.GlAccountId);
+            if (glAccount == null) return BadRequest(new { error = "The bank account must map to an existing GL account in the active company." });
+            if (glAccount.Type != GlAccountType.Asset || !glAccount.IsBankAccount)
+                return BadRequest(new { error = "A registered bank/cash account must map to an active bank-designated asset GL account." });
+            if (!string.Equals(glAccount.Currency, b.Currency, StringComparison.OrdinalIgnoreCase))
+                return BadRequest(new { error = "The bank account currency must match its mapped GL account currency." });
+            if (await _db.BankAccounts.AnyAsync(x =>
+                x.CompanyId == CompanyId && x.GlAccountId == b.GlAccountId))
+                return Conflict(new { error = "This GL bank account is already mapped to a registered bank/cash account. Use one bank register record per GL account." });
+
             b.CompanyId = CompanyId;
             _db.BankAccounts.Add(b);
             await _db.SaveChangesAsync();
