@@ -868,6 +868,11 @@ namespace ApexERP.Application.Services
                         .OrderByDescending(x => x.StartDate).FirstOrDefaultAsync(token);
                     if (plan == null || Math.Abs(timesheet.Hours * plan.PlannedUnitCost - amount) > 0.01m)
                         throw new InvalidOperationException("Timesheet cost must match an approved employee resource plan rate for the timesheet date.");
+                    var labourAllocationReference = "PROJECT-LABOUR-" + timesheet.Id.ToString("N");
+                    if (await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                        x.Source == JournalSource.Payroll && x.Reference == labourAllocationReference &&
+                        x.Status == JournalStatus.Posted && !x.ReversalOfId.HasValue, token))
+                        throw new InvalidOperationException("This timesheet already has an active payroll-to-WIP allocation; a separate project-cost journal would double-count its labour.");
                 }
                 else if (normalizedSource == "ResourcePlan")
                 {
@@ -976,6 +981,11 @@ namespace ApexERP.Application.Services
                     var timesheet = await _db.Timesheets.FirstOrDefaultAsync(x =>
                         x.Id == record.SourceId && x.CompanyId == companyId && x.ProjectId == project.Id && x.IsApproved, token)
                         ?? throw new InvalidOperationException("The project timesheet source is no longer approved.");
+                    var labourAllocationReference = "PROJECT-LABOUR-" + timesheet.Id.ToString("N");
+                    if (await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                        x.Source == JournalSource.Payroll && x.Reference == labourAllocationReference &&
+                        x.Status == JournalStatus.Posted && !x.ReversalOfId.HasValue, token))
+                        throw new InvalidOperationException("An active payroll-to-WIP allocation already represents this timesheet; duplicate project-cost posting is blocked.");
                     var ratePlan = await _db.ProjectResourcePlans.Where(x =>
                         x.CompanyId == companyId && x.ProjectId == project.Id && x.EmployeeId == timesheet.EmployeeId &&
                         (x.Status == "Approved" || x.Status == "Completed") && x.StartDate <= timesheet.Date &&
@@ -1697,7 +1707,13 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.Id == timesheetId, token)
                     ?? throw new InvalidOperationException("Timesheet not found in this company.");
                 await _db.AcquireTransactionLockAsync($"project-closeout:{companyId:N}:{timesheet.ProjectId:N}", token);
+                await _db.AcquireTransactionLockAsync(
+                    $"project-cost-source:{companyId:N}:Timesheet:{timesheetId:N}", token);
                 await _db.AcquireTransactionLockAsync($"project:timesheet-labour:{companyId:N}:{timesheetId:N}", token);
+                if (await _db.ProjectCostJournals.AnyAsync(x => x.CompanyId == companyId &&
+                    x.ProjectId == timesheet.ProjectId && x.SourceType == "Timesheet" &&
+                    x.SourceId == timesheetId && (x.Status == "Draft" || x.Status == "Posted"), token))
+                    throw new InvalidOperationException("This timesheet already has a project-cost journal; payroll WIP allocation would double-count the same labour source.");
                 await _db.Entry(timesheet).ReloadAsync(token);
                 if (!timesheet.IsApproved || !timesheet.ApprovedBy.HasValue)
                     throw new InvalidOperationException("Only independently approved timesheets can be allocated to payroll labour cost.");
