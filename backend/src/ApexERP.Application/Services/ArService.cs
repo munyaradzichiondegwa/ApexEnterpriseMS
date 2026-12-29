@@ -255,6 +255,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A valid reversal date and a reason between 1 and 1000 characters are required.");
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"ar-invoice-reversal:{companyId:N}:{invoiceId:N}", token);
                 await _db.AcquireTransactionLockAsync($"ar-settlement:{companyId:N}:{invoiceId:N}", token);
                 var invoice = await _db.ArInvoices.FirstOrDefaultAsync(x =>
