@@ -606,6 +606,16 @@ namespace ApexERP.Application.Services
                     invoice.MatchStatus == "Discrepancy" || invoice.Outstanding <= 0m ||
                     invoice.Outstanding > supplierPayable || invoice.Outstanding < amount)
                     throw new InvalidOperationException("The target invoice must have a posted journal, no unresolved match discrepancy and a reconciled sufficient supplier balance.");
+                // Applying a credit is a subledger-only offset: it cannot move
+                // balances between control accounts or realise an exchange difference.
+                // Those cases require an explicit, journal-backed transfer/FX workflow.
+                var targetControlLines = targetJournal!.Lines.Where(x =>
+                    x.Narrative == "AP: " + invoice.InvoiceNo && x.Credit > 0m).ToList();
+                if (targetControlLines.Count != 1 ||
+                    targetControlLines[0].GlAccountId != note.ApControlAccountId)
+                    throw new InvalidOperationException("The supplier credit and target invoice must use the same AP control account; a journal-backed transfer is required.");
+                if (Math.Abs(note.ExchangeRate - invoice.ExchangeRate) > 0.0000001m)
+                    throw new InvalidOperationException("Applying supplier credit at a different exchange rate requires a journal-backed realised FX settlement. No credit has been applied.");
                 if (applicationDate.Date < note.CreditNoteDate.Date || applicationDate.Date < invoice.InvoiceDate.Date)
                     throw new InvalidOperationException("A credit application cannot precede its source credit note or target invoice.");
                 note.CreditBalance -= amount;
