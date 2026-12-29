@@ -311,6 +311,74 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Project_bridge_accepts_exact_project_cost_journal_as_alternative_to_reversed_payroll_wip_allocation()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedProjectPayrollAllocationAsync(db, JournalSource.Payroll, duplicate: false);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var original = await context.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.CompanyId == scenario.CompanyId &&
+                x.Reference != null && x.Reference.StartsWith("PROJECT-LABOUR-"));
+        original.Status = JournalStatus.Reversed;
+        var periodId = original.PeriodId;
+        var timesheet = await context.Timesheets.SingleAsync(x => x.CompanyId == scenario.CompanyId);
+        var reversal = new JournalEntry
+        {
+            CompanyId = scenario.CompanyId, PeriodId = periodId,
+            EntryNo = "PROJECT-LABOUR-ALTERNATIVE-REVERSAL", Reference = original.Reference,
+            Description = "Exact reversal before alternative project-cost posting",
+            EntryDate = new DateTime(2026, 1, 20), Source = original.Source,
+            Status = JournalStatus.Posted, ReversalOfId = original.Id,
+            Lines = original.Lines.Select(line => new JournalLine
+            {
+                GlAccountId = line.GlAccountId, Debit = line.Credit, Credit = line.Debit,
+                BaseDebit = line.BaseCredit, BaseCredit = line.BaseDebit,
+                Currency = line.Currency, ExchangeRate = line.ExchangeRate,
+                CostCentreId = line.CostCentreId, FundCentreId = line.FundCentreId,
+                GrantId = line.GrantId, TaxCodeId = line.TaxCodeId, ProjectId = line.ProjectId,
+                Narrative = line.Narrative
+            }).ToList()
+        };
+        var wipAccountId = await context.GlAccounts.Where(x =>
+            x.CompanyId == scenario.CompanyId && x.Code == "1450").Select(x => x.Id).SingleAsync();
+        var expenseAccountId = await context.GlAccounts.Where(x =>
+            x.CompanyId == scenario.CompanyId && x.Code == "6100").Select(x => x.Id).SingleAsync();
+        var costRecordId = Guid.NewGuid();
+        var costJournal = new JournalEntry
+        {
+            CompanyId = scenario.CompanyId, PeriodId = periodId,
+            EntryNo = "PROJECT-COST-ALTERNATIVE", Reference = $"PROJECT-COST-{costRecordId:N}",
+            Description = "Approved timesheet project cost", EntryDate = timesheet.Date,
+            Source = JournalSource.Manual, Status = JournalStatus.Posted,
+            Lines = new List<JournalLine>
+            {
+                new() { GlAccountId = wipAccountId, Debit = 100m, BaseDebit = 100m,
+                    Currency = "USD", ExchangeRate = 1m, ProjectId = timesheet.ProjectId,
+                    Narrative = "Project cost debit" },
+                new() { GlAccountId = expenseAccountId, Credit = 100m, BaseCredit = 100m,
+                    Currency = "USD", ExchangeRate = 1m, ProjectId = timesheet.ProjectId,
+                    Narrative = "Project cost credit" }
+            }
+        };
+        context.ProjectCostJournals.Add(new ProjectCostJournal
+        {
+            Id = costRecordId, CompanyId = scenario.CompanyId, ProjectId = timesheet.ProjectId,
+            SourceType = "Timesheet", SourceId = timesheet.Id, CostDate = timesheet.Date,
+            Amount = 100m, DebitAccountId = wipAccountId, CreditAccountId = expenseAccountId,
+            Status = "Posted", PreparedBy = Guid.NewGuid(), PostedBy = scenario.ActorId,
+            PostedAt = DateTime.UtcNow, JournalEntryId = costJournal.Id
+        });
+        context.JournalEntries.AddRange(reversal, costJournal);
+        await context.SaveChangesAsync();
+
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "Project", new DateTime(2026, 12, 31), scenario.ActorId);
+
+        Assert.Equal("Reconciled", result.Status);
+        Assert.Equal(0m, result.Difference);
+    }
+
+    [PostgresFact]
     public async Task Project_bridge_rejects_a_payroll_allocation_reversal_with_changed_source_currency()
     {
         await using var db = await TestDb.CreateAsync();
