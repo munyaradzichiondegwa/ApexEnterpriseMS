@@ -1447,14 +1447,23 @@ namespace ApexERP.API.Controllers
         {
             // IFRS 18's consequential IAS 7 amendment applies to annual periods beginning
             // on or after 1 January 2027. Other frameworks retain their own starting subtotal.
-            if (from.Date < new DateTime(2027, 1, 1)) return false;
-            var framework = await _db.TenantJurisdictions
+            var jurisdiction = await _db.TenantJurisdictions
                 .Where(x => x.CompanyId == CompanyId)
                 .OrderByDescending(x => x.IsPrimary)
                 .ThenBy(x => x.CountryCode)
-                .Select(x => x.ReportingFramework)
+                .Select(x => new { x.CountryCode, x.ReportingFramework })
                 .FirstOrDefaultAsync(ct);
-            return string.Equals(framework, "IFRS", StringComparison.OrdinalIgnoreCase);
+            if (!string.Equals(jurisdiction?.ReportingFramework, "IFRS", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (from.Date >= new DateTime(2027, 1, 1)) return true;
+
+            // Early application is permitted; recognise it only when the published,
+            // effective-dated framework profile explicitly includes IFRS 18 for this period.
+            if (string.IsNullOrWhiteSpace(jurisdiction.CountryCode)) return false;
+            var effectiveStandards = await _frameworkProfiles.GetEffectiveStandardsAsync(
+                CompanyId, jurisdiction.CountryCode, jurisdiction.ReportingFramework, from.Date, ct);
+            return effectiveStandards.Any(x =>
+                string.Equals(x.Code.Replace(" ", string.Empty), "IFRS18", StringComparison.OrdinalIgnoreCase));
         }
 
         private async Task<StatementPack> BuildStatementPackAsync(DateTime from, DateTime to, CancellationToken ct)
