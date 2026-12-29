@@ -32,6 +32,9 @@ public sealed class GroupCashFlowStatementService
         expectedFirstCompanyId != expectedSecondCompanyId &&
         firstCompanyId == expectedFirstCompanyId && secondCompanyId == expectedSecondCompanyId;
 
+    internal static bool IsNonCashDisclosureClassifiable(CashFlowCategory? category) =>
+        category is CashFlowCategory.Investing or CashFlowCategory.Financing;
+
     internal static CashFlowCategory? ResolveCashCategory(IEnumerable<CashFlowCategory> counterparts)
     {
         var categories = counterparts.Distinct().ToArray();
@@ -237,8 +240,12 @@ public sealed class GroupCashFlowStatementService
             if (item.LocalCash == 0m)
             {
                 if (item.NonCashAmount != 0m)
+                {
                     nonCashLines.Add(new GroupCashFlowLine($"Non-cash investing/financing — {item.EntryNo}",
                         item.NonCashAmount * RateAt(item.CompanyId, item.Date), item.CompanyId));
+                    if (!IsNonCashDisclosureClassifiable(item.Category))
+                        exceptions.Add($"Journal {item.EntryNo} contains non-cash investing/financing movements without one unambiguous activity classification.");
+                }
                 continue;
             }
             allCashMovements += item.GroupCash;
