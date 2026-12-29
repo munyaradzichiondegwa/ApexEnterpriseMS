@@ -234,6 +234,18 @@ public sealed class ExternalCashbookImportLifecycleControllerIntegrationTests
             .GetValue(winningBankResult.Value)!;
         Assert.Contains(matchedBankRowId, new[] { bankRowId, duplicateBankRowId });
 
+        var losingBankRowId = matchedBankRowId == bankRowId ? duplicateBankRowId : bankRowId;
+        await using (var bankStatementReconciliation = db.NewContext(companyId, matcherId))
+        {
+            var bankTransaction = await bankStatementReconciliation.BankTransactions
+                .SingleAsync(x => x.Id == bankTransactionId);
+            bankTransaction.IsReconciled = true;
+            bankTransaction.MatchedStatementLineHash = Guid.NewGuid();
+            await bankStatementReconciliation.SaveChangesAsync();
+        }
+        var doubleAllocated = await MatchBankAsync(losingBankRowId);
+        Assert.IsType<BadRequestObjectResult>(doubleAllocated);
+
         IActionResult arMatch;
         await using (var context = db.NewContext(companyId, matcherId))
         {
