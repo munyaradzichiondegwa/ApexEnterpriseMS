@@ -112,7 +112,7 @@ public sealed class BankReconciliationEvidenceIntegrationTests
                 }});
             seed.BankTransactions.Add(new BankTransaction { CompanyId = companyId, BankAccountId = bankAccountId,
                 TransactionDate = date, Description = "Posted AR receipt", Debit = 0m, Credit = 10m,
-                Reference = "BANK-DOUBLE-001", JournalEntryId = journalId, IsReconciled = true });
+                Reference = "BANK-DOUBLE-001", JournalEntryId = journalId, IsReconciled = true, MatchedStatementLineHash = Guid.NewGuid() });
             await seed.SaveChangesAsync();
         }
 
@@ -232,7 +232,7 @@ public sealed class BankReconciliationEvidenceIntegrationTests
             seed.BankTransactions.Add(new BankTransaction { CompanyId = companyId,
                 BankAccountId = bankAccountId, TransactionDate = statementDate,
                 Description = "Posted receipt", Debit = 0m, Credit = 100m,
-                Reference = "BANK-HIST-001", JournalEntryId = journalId, IsReconciled = true });
+                Reference = "BANK-HIST-001", JournalEntryId = journalId, IsReconciled = true, MatchedStatementLineHash = Guid.NewGuid() });
             seed.BankReconciliations.Add(new BankReconciliation { CompanyId = companyId,
                 BankAccountId = bankAccountId, StatementDate = statementDate,
                 StatementBalance = 100m, BookBalance = 100m, UnreconciledItemsTotal = 0m,
