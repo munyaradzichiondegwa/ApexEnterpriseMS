@@ -615,8 +615,6 @@ namespace ApexERP.Application.Services
             var foreignSettlement = currency != functionalCurrency;
             await _db.AcquireTransactionLockAsync(FxSettlementPosting.LockKey + companyId.ToString("N"), ct);
             var settlementRate = await FxSettlementPosting.RateAsync(_db, companyId, currency, functionalCurrency, paymentDate, ct);
-            if (foreignSettlement)
-                await FxSettlementPosting.EnsureNoUnallocatedRevaluationAsync(_db, companyId, apControlAccountId, ct);
             var settlementLines = new List<GlLineRequest>();
             decimal carryingTotal = 0m;
             if (allocations.Values.Sum() != amount)
@@ -718,10 +716,31 @@ namespace ApexERP.Application.Services
                     if (invoice.Outstanding + previous != invoice.Total - invoice.WhtAmount)
                         throw new InvalidOperationException("Foreign settlement after credits requires invoice-level carrying evidence.");
                 }
-                var carrying = JournalValidator.Round(appliedAmount * invoice.ExchangeRate);
+                var originalCarrying = JournalValidator.Round(appliedAmount * invoice.ExchangeRate);
+                decimal carrying = originalCarrying;
+                if (foreignSettlement)
+                {
+                    var revalued = await FxSettlementPosting.RevaluedCarryingAsync(_db, companyId, apControlAccountId,
+                        invoice.Id, false, currency, functionalCurrency, paymentDate,
+                        invoice.Outstanding, appliedAmount, ct);
+                    if (revalued.HasValue)
+                    {
+                        if (allocations.Count != 1)
+                            throw new InvalidOperationException("A revalued settlement must contain one isolated invoice.");
+                        carrying = revalued.Value;
+                    }
+                }
                 carryingTotal += carrying;
                 settlementLines.Add(new GlLineRequest(apControlAccountId, appliedAmount, 0m, currency, invoice.ExchangeRate,
                     Narrative: $"AP settlement invoice {invoice.Id:N}"));
+                var adjustment = carrying - originalCarrying;
+                if (adjustment != 0m)
+                {
+                    var debit = adjustment > 0m;
+                    settlementLines.Add(new GlLineRequest(apControlAccountId, debit ? Math.Abs(adjustment) : 0m,
+                        debit ? 0m : Math.Abs(adjustment), functionalCurrency, 1m,
+                        Narrative: $"Revalued AP settlement invoice {invoice.Id:N}"));
+                }
                 invoice.Outstanding -= appliedAmount;
                 invoice.Status = invoice.Outstanding == 0 ? InvoiceStatus.Paid : InvoiceStatus.Partial;
                 var parentAllocation = new ApPaymentAllocation { ApInvoiceId = invoiceId, AmountApplied = appliedAmount };
