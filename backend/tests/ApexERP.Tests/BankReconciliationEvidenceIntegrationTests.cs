@@ -73,4 +73,62 @@ public sealed class BankReconciliationEvidenceIntegrationTests
         Assert.Contains("changed after preparation", error.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("Draft", (await ctx.BankReconciliations.SingleAsync(x => x.Id == prepared.Id)).Status);
     }
+
+    [PostgresFact]
+    public async Task Bank_reconciliation_does_not_double_count_cashbook_items_already_posted_to_the_GL()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var bankAccountId = Guid.NewGuid();
+        var bankGlAccountId = Guid.NewGuid();
+        var offsetAccountId = Guid.NewGuid();
+        var journalId = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 12);
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "Bank double-count control",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.AccountingPeriods.Add(new AccountingPeriod { Id = periodId, CompanyId = companyId,
+                Year = 2026, PeriodNo = 12, StartDate = new DateTime(2026, 12, 1),
+                EndDate = new DateTime(2026, 12, 31), Status = PeriodStatus.Open });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = bankGlAccountId, CompanyId = companyId, Code = "1000",
+                    Name = "Operating bank", Type = GlAccountType.Asset, Currency = "USD",
+                    IsActive = true, IsPostable = true, IsBankAccount = true },
+                new GlAccount { Id = offsetAccountId, CompanyId = companyId, Code = "4000",
+                    Name = "Receipt clearing", Type = GlAccountType.Income, Currency = "USD",
+                    IsActive = true, IsPostable = true });
+            seed.BankAccounts.Add(new BankAccount { Id = bankAccountId, CompanyId = companyId,
+                Name = "Operating bank", AccountNo = "BANK-DOUBLE-001", BankName = "Test Bank",
+                Currency = "USD", GlAccountId = bankGlAccountId });
+            seed.JournalEntries.Add(new JournalEntry { Id = journalId, CompanyId = companyId,
+                PeriodId = periodId, EntryNo = "BANK-DOUBLE-001", EntryDate = date,
+                Source = JournalSource.AR, Reference = "BANK-DOUBLE-001", Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new() { GlAccountId = bankGlAccountId, Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m },
+                    new() { GlAccountId = offsetAccountId, Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m }
+                }});
+            seed.BankTransactions.Add(new BankTransaction { CompanyId = companyId, BankAccountId = bankAccountId,
+                TransactionDate = date, Description = "Posted AR receipt", Debit = 10m, Credit = 0m,
+                Reference = "BANK-DOUBLE-001", JournalEntryId = journalId, IsReconciled = false });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var audit = new AuditService(ctx);
+        var settings = new SettingsService(ctx);
+        var governance = new GovernanceService(ctx, audit, settings);
+        var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+        var service = new ReconciliationService(ctx, gl, governance, settings, audit);
+        var prepared = await service.PrepareBankReconciliationAsync(companyId, bankAccountId,
+            date, 10m, "Statement includes the posted receipt", Guid.NewGuid());
+        Assert.Equal(10m, prepared.BookBalance);
+        Assert.Equal(0m, prepared.UnreconciledItemsTotal);
+        Assert.Equal(0m, prepared.Difference);
+        var certified = await service.CertifyBankReconciliationAsync(companyId, prepared.Id,
+            Guid.NewGuid(), null);
+        Assert.Equal("Certified", certified.Status);
+    }
 }

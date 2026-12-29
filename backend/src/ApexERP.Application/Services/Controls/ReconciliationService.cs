@@ -2137,7 +2137,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Bank account not found.");
                 var book = await GlDebitBalanceAsync(companyId, new[] { bank.GlAccountId }, statementDate.Date, token);
                 var unmatched = await _db.BankTransactions.Where(t => t.CompanyId == companyId &&
-                    t.BankAccountId == bankAccountId && !t.IsReconciled && t.TransactionDate <= statementDate.Date)
+                    t.BankAccountId == bankAccountId && !t.IsReconciled && !t.JournalEntryId.HasValue && t.TransactionDate <= statementDate.Date)
                     .ToListAsync(token);
                 var unmatchedNet = unmatched.Sum(t => t.Debit - t.Credit);
                 var diff = Math.Round(statementBalance - (book + unmatchedNet), 2);
@@ -2175,7 +2175,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The bank account no longer belongs to this company.");
                 var book = await GlDebitBalanceAsync(companyId, new[] { bank.GlAccountId }, rec.StatementDate, token);
                 var unmatched = await _db.BankTransactions.Where(t => t.CompanyId == companyId &&
-                    t.BankAccountId == rec.BankAccountId && !t.IsReconciled &&
+                    t.BankAccountId == rec.BankAccountId && !t.IsReconciled && !t.JournalEntryId.HasValue &&
                     t.TransactionDate <= rec.StatementDate).ToListAsync(token);
                 var unmatchedNet = unmatched.Sum(t => t.Debit - t.Credit);
                 var currentDifference = Math.Round(rec.StatementBalance - (book + unmatchedNet), 2);
