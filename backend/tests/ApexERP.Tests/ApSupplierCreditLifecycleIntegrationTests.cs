@@ -555,18 +555,10 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         var period = await ctx.AccountingPeriods.SingleAsync(x =>
             x.CompanyId == f.CompanyId && x.Year == 2026 && x.PeriodNo == 12);
 
-        ctx.ApSupplierCreditNotes.Add(new ApSupplierCreditNote
-        {
-            CompanyId = f.CompanyId,
-            CreditNoteNo = "SCN-CLOSE-DRAFT-001",
-            SupplierId = f.SupplierId,
-            SupplierReturnId = f.SupplierReturnId,
-            ApInvoiceId = f.ApInvoiceId,
-            CreditNoteDate = new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc),
-            Currency = "USD",
-            ExchangeRate = 1m,
-            Status = ApSupplierCreditNoteStatus.Draft
-        });
+        var draftNote = Assert.Single(await Ap(ctx).CreateSupplierCreditNotesFromReturnAsync(
+            f.CompanyId, f.SupplierReturnId,
+            new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc)));
+        Assert.Equal(ApSupplierCreditNoteStatus.Draft, draftNote.Status);
         ctx.GlAccounts.AddRange(
             new GlAccount
             {
