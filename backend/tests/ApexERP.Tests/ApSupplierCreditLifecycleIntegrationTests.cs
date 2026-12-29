@@ -496,6 +496,20 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         Assert.Equal(1.2m, fxReversal.Lines.Single(x => x.GlAccountId == f.ApControlAccountId).Credit);
         Assert.Equal(1.2m, fxReversal.Lines.Single(x => x.GlAccountId != f.ApControlAccountId).Debit);
 
+        // A linked posted reversal is not enough: supplier-credit note reversal must
+        // reject altered functional-currency carrying values in the application FX reversal.
+        var apControlReversalLine = fxReversal.Lines.Single(x => x.GlAccountId == f.ApControlAccountId);
+        apControlReversalLine.BaseCredit += 1m;
+        await ctx.SaveChangesAsync();
+        var invalidFxReversal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ap.ReverseSupplierCreditNoteAsync(f.CompanyId, note.Id,
+                new DateTime(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(),
+                "Reject altered supplier-credit FX reversal"));
+        Assert.Contains("invalid or incomplete reversal chain", invalidFxReversal.Message,
+            StringComparison.OrdinalIgnoreCase);
+        apControlReversalLine.BaseCredit -= 1m;
+        await ctx.SaveChangesAsync();
+
         var reversedNote = await ap.ReverseSupplierCreditNoteAsync(f.CompanyId, note.Id,
             new DateTime(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(),
             "Reverse supplier return credit");
