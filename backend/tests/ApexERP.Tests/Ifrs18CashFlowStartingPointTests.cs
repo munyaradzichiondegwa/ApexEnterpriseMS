@@ -18,7 +18,7 @@ public sealed class Ifrs18CashFlowStartingPointTests
     }
 
     [Fact]
-    public void Full_ifrs_2027_period_starts_with_operating_profit_and_adds_back_income_tax_expense()
+    public void Full_ifrs_2027_period_requires_income_tax_cash_flow_evidence()
     {
         var result = CashFlowStatementService.ResolveIfrs18CashFlowStartingPoint(
             80m, true, true, 60m, 100m, 80m, 0m, 80m, -20m);
@@ -31,10 +31,10 @@ public sealed class Ifrs18CashFlowStartingPointTests
     }
 
     [Fact]
-    public void Approved_early_adoption_uses_ifrs18_starting_point_before_2027()
+    public void Approved_early_adoption_requires_income_tax_cash_flow_evidence()
     {
         var result = CashFlowStatementService.ResolveIfrs18CashFlowStartingPoint(
-            80m, true, true, 60m, 100m, 80m, 0m, 80m);
+            80m, true, true, 60m, 100m, 80m, 0m, 80m, -20m);
 
         Assert.True(result.IsApplicable);
         Assert.False(result.IsComplete);
@@ -77,7 +77,7 @@ public sealed class Ifrs18CashFlowStartingPointTests
     }
 
     [Fact]
-    public void Income_tax_add_back_fails_when_tax_account_lines_do_not_tie_to_the_presentation()
+    public void Income_tax_account_evidence_must_reconcile_to_the_presentation()
     {
         var result = CashFlowStatementService.ResolveIfrs18CashFlowStartingPoint(
             80m, true, true, 60m, 100m, 80m, 0m, 80m, -18m);
