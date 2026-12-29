@@ -132,7 +132,6 @@ public sealed class BankStatementImportIntegrationTests
         var bankGlAccountId = Guid.NewGuid();
         var otherAccountId = Guid.NewGuid();
         var offsetExpenseAccountId = Guid.NewGuid();
-        var offsetExpenseAccountId = Guid.NewGuid();
         var batchId = Guid.NewGuid();
         var wrongImportedId = Guid.NewGuid();
         var validImportedId = Guid.NewGuid();
@@ -143,6 +142,8 @@ public sealed class BankStatementImportIntegrationTests
         var date = new DateTime(2026, 12, 15, 10, 0, 0, DateTimeKind.Utc);
         var periodStart = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
         var periodEnd = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var sourceBytes = Encoding.UTF8.GetBytes("statement-evidence");
+        var sourceHash = Convert.ToHexString(SHA256.HashData(sourceBytes)).ToLowerInvariant();
 
         await using (var seed = db.NewContext(companyId))
         {
