@@ -383,7 +383,7 @@ namespace ApexERP.Application.Services
                         join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
                         where line.Id == sourceId && journal.CompanyId == companyId
                         select new { line.GlAccountId, line.Debit, line.Credit, line.Currency, line.ExchangeRate,
-                            line.BaseDebit, line.BaseCredit, journal.Status, journal.ReversalOfId,
+                            line.BaseDebit, line.BaseCredit, line.CostCentreId, line.FundCentreId, line.GrantId, line.ProjectId, line.Narrative, journal.Status, journal.ReversalOfId,
                             journal.EntryDate, journal.Source, journal.Reference, JournalId = journal.Id })
                         .SingleOrDefaultAsync(token);
                     if (source == null || source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
@@ -395,6 +395,8 @@ namespace ApexERP.Application.Services
                         source.BaseDebit != acquisitionCost || string.IsNullOrWhiteSpace(source.Currency) ||
                         source.ExchangeRate <= 0m || source.EntryDate.Date > acquisitionDate.Date)
                         throw new InvalidOperationException("Acquisition source must be a posted AP invoice or asset-specific opening journal debit in this company, matching the asset-cost account, functional-currency cost and acquisition date.");
+                    if (source.Source == JournalSource.AP && !await HasApAcquisitionEvidenceAsync(companyId, source.JournalId, source.GlAccountId, source.CostCentreId, source.FundCentreId, source.GrantId, source.ProjectId, source.Narrative, source.Debit, source.Currency, source.ExchangeRate, source.EntryDate, source.Reference, token))
+                        throw new InvalidOperationException("The acquisition debit does not match an exact posted AP invoice line population.");
                     await _db.AcquireTransactionLockAsync($"journal:{source.JournalId:N}", token);
                     if (!await _db.JournalEntries.AnyAsync(j => j.Id == source.JournalId && j.CompanyId == companyId && j.Status == JournalStatus.Posted, token) ||
                         await _db.JournalEntries.AnyAsync(j => j.CompanyId == companyId &&
@@ -934,7 +936,9 @@ namespace ApexERP.Application.Services
                             transferredComponentSurplus - receivedComponentSurplus -
                             postOpeningRevaluationMovement - postOpeningImpairmentSurplusMovement;
                     }
-                    if (!hasSource || category == null || !isValidAcquisitionSource ||
+                    var apEvidenceComplete = !hasSource || source!.Source != JournalSource.AP ||
+                        await HasApAcquisitionEvidenceAsync(companyId, source.JournalId, source.GlAccountId, source.CostCentreId, source.FundCentreId, source.GrantId, source.ProjectId, source.Narrative, source.Debit, source.Currency, source.ExchangeRate, source.EntryDate, source.Reference, ct);
+                    if (!hasSource || category == null || !isValidAcquisitionSource || !apEvidenceComplete ||
                         source!.GlAccountId != category.AssetAccountId ||
                         source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
                         source.Debit <= 0m || source.Credit != 0m ||
@@ -1446,6 +1450,26 @@ namespace ApexERP.Application.Services
                     latestComponentAllocationDate, latestComponentDisposalDate }
                 .Where(x => x.HasValue).Select(x => x!.Value)
                 .DefaultIfEmpty(acquisitionDate).Max();
+        }
+
+        private async Task<bool> HasApAcquisitionEvidenceAsync(Guid companyId, Guid journalId, Guid accountId,
+            Guid? costCentreId, Guid? fundCentreId, Guid? grantId, Guid? projectId, string? narrative,
+            decimal debit, string currency, decimal rate, DateTime entryDate, string? reference, CancellationToken ct)
+        {
+            // PO-matched invoices clear GRNI rather than debit the asset account directly.
+            if (narrative != "Purchase expense/asset") return false;
+            var invoices = await _db.ApInvoices.AsNoTracking().Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && x.JournalEntryId == journalId).ToListAsync(ct);
+            if (invoices.Count != 1) return false;
+            var invoice = invoices[0];
+            if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid) ||
+                invoice.PurchaseOrderId.HasValue || invoice.ReversalJournalEntryId.HasValue ||
+                invoice.InvoiceNo != reference || invoice.InvoiceDate.Date != entryDate.Date ||
+                invoice.Currency != currency || invoice.ExchangeRate != rate ||
+                invoice.FundCentreId != fundCentreId || invoice.GrantId != grantId || invoice.ProjectId != projectId)
+                return false;
+            var lines = invoice.Lines.Where(x => x.GlAccountId == accountId && x.CostCentreId == costCentreId).ToList();
+            return lines.Count > 0 && lines.Sum(x => x.LineSubtotal) == debit;
         }
 
     }
