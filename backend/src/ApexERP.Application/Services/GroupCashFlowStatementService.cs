@@ -150,8 +150,8 @@ public sealed class GroupCashFlowStatementService
             .Select(j => j.ReversalOfId!.Value);
         var depreciationEntryJournalIds = await (
             from entry in _db.DepreciationEntries.IgnoreQueryFilters()
-            join journal in _db.JournalEntries.IgnoreQueryFilters() on entry.JournalEntryId equals journal.Id
-            where companyIds.Contains(entry.CompanyId) && journal.CompanyId == entry.CompanyId &&
+            join journal in _db.JournalEntries.IgnoreQueryFilters() on entry.JournalEntryId!.Value equals journal.Id
+            where entry.JournalEntryId.HasValue && companyIds.Contains(entry.CompanyId) && journal.CompanyId == entry.CompanyId &&
                 journal.Source == JournalSource.Assets &&
                 (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                 journal.EntryDate.Date == entry.PeriodDate.Date &&
