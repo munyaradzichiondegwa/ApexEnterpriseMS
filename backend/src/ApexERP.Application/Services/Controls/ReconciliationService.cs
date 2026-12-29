@@ -3804,6 +3804,7 @@ namespace ApexERP.Application.Services
         public Task<PettyCashVoucher> ApproveAndPostVoucherAsync(Guid companyId, Guid voucherId, Guid approver, CancellationToken ct = default) =>
             _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var v = await _db.PettyCashVouchers.FirstOrDefaultAsync(x => x.Id == voucherId && x.CompanyId == companyId, token) ?? throw new InvalidOperationException("Voucher not found.");
                 if (v.Status != "Draft") throw new InvalidOperationException("Only draft vouchers can be approved.");
                 var decision = await _gov.CheckApprovalAuthorityAsync(companyId, approver, "PettyCash", v.Amount, v.PreparedBy, token);
@@ -3835,6 +3836,7 @@ namespace ApexERP.Application.Services
         public Task<JournalEntry> ReplenishFundAsync(Guid companyId, Guid fundId, Guid bankGlAccountId, DateTime date, Guid userId, CancellationToken ct = default) =>
             _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 if (date == default)
                     throw new InvalidOperationException("A valid petty-cash replenishment date is required.");
                 await _db.AcquireTransactionLockAsync(
