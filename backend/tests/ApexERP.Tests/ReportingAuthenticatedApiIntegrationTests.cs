@@ -261,12 +261,12 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new JournalLine
                 {
                     JournalEntryId = scenarioBaseline.Id, GlAccountId = parentProjectExpenseId,
-                    Debit = 10m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 10m
+                    Debit = 20m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 20m
                 },
                 new JournalLine
                 {
                     JournalEntryId = scenarioBaseline.Id, GlAccountId = parentCashId,
-                    Credit = 10m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 10m
+                    Credit = 20m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 20m
                 });
 
             seed.AssetCategories.Add(new AssetCategory
