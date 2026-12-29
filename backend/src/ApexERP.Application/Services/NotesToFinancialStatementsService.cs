@@ -162,99 +162,203 @@ namespace ApexERP.Application.Services
             var endExclusive = ReportingDates.EndExclusive(asOfDate);
             var postedInvoicesWithoutJournal = await _db.ArInvoices.IgnoreQueryFilters()
                 .AnyAsync(x => x.CompanyId == companyId && x.InvoiceDate < endExclusive &&
-                    x.Status == InvoiceStatus.Posted && !x.JournalEntryId.HasValue, ct);
+                    (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
+                     x.Status == InvoiceStatus.Paid) && !x.JournalEntryId.HasValue, ct);
             if (postedInvoicesWithoutJournal)
-                throw new InvalidOperationException("Posted AR invoices without source journals prevent a complete ECL exposure population.");
-            var invoices = await _db.ArInvoices.IgnoreQueryFilters()
+                throw new InvalidOperationException("Posted, partially paid or paid AR invoices without source journals prevent a complete ECL exposure population.");
+
+            var invoiceCandidates = await _db.ArInvoices.IgnoreQueryFilters()
                 .Where(x => x.CompanyId == companyId && x.InvoiceDate < endExclusive &&
-                    x.Status == InvoiceStatus.Posted && x.JournalEntryId.HasValue)
+                    x.JournalEntryId.HasValue &&
+                    (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
+                     x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Cancelled))
+                .OrderBy(x => x.InvoiceDate).ThenBy(x => x.InvoiceNo).ToListAsync(ct);
+            var candidateInvoiceJournalIds = invoiceCandidates.Select(x => x.JournalEntryId!.Value)
+                .Distinct().ToList();
+            var invoiceJournalRows = await _db.JournalEntries.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId && candidateInvoiceJournalIds.Contains(x.Id))
+                .Select(x => new { x.Id, x.Source, x.Reference, x.EntryDate, x.Status, x.ReversalOfId })
                 .ToListAsync(ct);
-            var invoiceIds = invoices.Select(x => x.Id).ToArray();
-            var invoiceJournalIds = invoices.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
-            var postedInvoiceJournalIds = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
-                .Where(x => x.CompanyId == companyId && invoiceJournalIds.Contains(x.Id) &&
-                    x.Status == JournalStatus.Posted && x.EntryDate < endExclusive)
-                .Select(x => x.Id).ToListAsync(ct);
-            if (invoices.Any(x => !postedInvoiceJournalIds.Contains(x.JournalEntryId!.Value)))
-                throw new InvalidOperationException("Every AR exposure must reconcile to a same-company posted source journal at the reporting date.");
-            var allocationRows = await (
-                from allocation in _db.ArReceiptAllocations.IgnoreQueryFilters()
-                join receipt in _db.ArReceipts.IgnoreQueryFilters() on allocation.ArReceiptId equals receipt.Id
-                join journal in _db.JournalEntries.IgnoreQueryFilters() on receipt.JournalEntryId equals (Guid?)journal.Id
-                where receipt.CompanyId == companyId && receipt.JournalEntryId.HasValue &&
-                    journal.CompanyId == companyId && journal.Status == JournalStatus.Posted &&
-                    invoiceIds.Contains(allocation.ArInvoiceId)
-                select new { AllocationId = allocation.Id, allocation.ArInvoiceId,
-                    ReceiptId = receipt.Id, ReceiptJournalId = journal.Id,
-                    receipt.ReceiptDate, journal.EntryDate, allocation.AmountApplied }
-            ).ToListAsync(ct);
+            var invoiceJournalById = invoiceJournalRows.ToDictionary(x => x.Id);
+            var invoiceReversalRows = await _db.JournalEntries.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                    candidateInvoiceJournalIds.Contains(x.ReversalOfId.Value))
+                .Select(x => new { x.Id, x.Source, x.Reference, x.EntryDate, x.Status, x.ReversalOfId })
+                .ToListAsync(ct);
+            var invoiceReversalsByOriginal = invoiceReversalRows
+                .GroupBy(x => x.ReversalOfId!.Value).ToDictionary(x => x.Key, x => x.ToList());
+            var invoices = new List<ArInvoice>();
+            var invoiceJournalIds = new List<Guid>();
+            foreach (var invoice in invoiceCandidates)
+            {
+                if (!invoiceJournalById.TryGetValue(invoice.JournalEntryId!.Value, out var sourceJournal))
+                    throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} has no source journal.");
+                if (sourceJournal.Source != JournalSource.AR || sourceJournal.Reference != invoice.InvoiceNo ||
+                    sourceJournal.EntryDate.Date != invoice.InvoiceDate.Date || sourceJournal.ReversalOfId.HasValue)
+                    throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} has invalid source-journal provenance.");
+                var reversals = invoiceReversalsByOriginal.GetValueOrDefault(sourceJournal.Id);
+                if (sourceJournal.Status == JournalStatus.Reversed)
+                {
+                    if (reversals == null || reversals.Count != 1 || reversals[0].Status != JournalStatus.Posted ||
+                        reversals[0].Source != JournalSource.AR || reversals[0].ReversalOfId != sourceJournal.Id ||
+                        reversals[0].Reference != invoice.InvoiceNo ||
+                        reversals[0].EntryDate.Date < sourceJournal.EntryDate.Date)
+                        throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} has an incomplete or ambiguous source-journal reversal chain.");
+                    if (reversals[0].EntryDate < endExclusive) continue;
+                }
+                else if (sourceJournal.Status != JournalStatus.Posted || (reversals?.Count ?? 0) != 0 ||
+                    invoice.Status == InvoiceStatus.Cancelled)
+                    throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} has inconsistent posting or cancellation evidence.");
+                invoices.Add(invoice);
+                invoiceJournalIds.Add(sourceJournal.Id);
+            }
+
+            var invoiceIds = invoices.Select(x => x.Id).Distinct().ToList();
             var allocationCounts = await _db.ArReceiptAllocations.IgnoreQueryFilters()
                 .Where(x => invoiceIds.Contains(x.ArInvoiceId))
                 .GroupBy(x => x.ArInvoiceId)
-                .Select(group => new { InvoiceId = group.Key, Count = group.Count() })
+                .Select(x => new { InvoiceId = x.Key, Count = x.Count() })
+                .ToDictionaryAsync(x => x.InvoiceId, x => x.Count, ct);
+            var rawAllocationRows = await (
+                from allocation in _db.ArReceiptAllocations.IgnoreQueryFilters()
+                join receipt in _db.ArReceipts.IgnoreQueryFilters() on allocation.ArReceiptId equals receipt.Id
+                join journal in _db.JournalEntries.IgnoreQueryFilters() on receipt.JournalEntryId equals journal.Id
+                where invoiceIds.Contains(allocation.ArInvoiceId) && receipt.CompanyId == companyId &&
+                    journal.CompanyId == companyId
+                select new
+                {
+                    AllocationId = allocation.Id, allocation.ArInvoiceId, ReceiptId = receipt.Id,
+                    receipt.ReceiptNo, receipt.ReceiptDate, allocation.AmountApplied,
+                    ReceiptJournalId = journal.Id, JournalEntryDate = journal.EntryDate,
+                    JournalStatus = journal.Status, JournalSource = journal.Source,
+                    JournalReference = journal.Reference, JournalReversalOfId = journal.ReversalOfId
+                }).ToListAsync(ct);
+            if (allocationCounts.Any(x => rawAllocationRows.Count(row => row.ArInvoiceId == x.Key) != x.Value))
+                throw new InvalidOperationException("AR receipt allocations without complete receipt journal evidence prevent an ECL population.");
+            var receiptJournalIds = rawAllocationRows.Select(x => x.ReceiptJournalId).Distinct().ToList();
+            var receiptReversalRows = await _db.JournalEntries.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                    receiptJournalIds.Contains(x.ReversalOfId.Value))
+                .Select(x => new { x.Id, x.Source, x.Reference, x.EntryDate, x.Status, x.ReversalOfId })
                 .ToListAsync(ct);
-            if (allocationCounts.Any(x => allocationRows.Count(row => row.ArInvoiceId == x.InvoiceId) != x.Count))
-                throw new InvalidOperationException("AR receipt allocations without valid same-company posted receipt journals prevent ECL source reconciliation.");
-            var creditNoteRows = await (
-                from creditNote in _db.ArCreditNotes.IgnoreQueryFilters()
-                join journal in _db.JournalEntries.IgnoreQueryFilters() on creditNote.JournalEntryId equals (Guid?)journal.Id
-                where creditNote.CompanyId == companyId && invoiceIds.Contains(creditNote.ArInvoiceId) &&
-                    creditNote.Status == "Posted" && creditNote.JournalEntryId.HasValue &&
-                    journal.CompanyId == companyId && journal.Status == JournalStatus.Posted
-                select new { CreditNoteId = creditNote.Id, creditNote.ArInvoiceId,
-                    creditNote.Amount, journal.EntryDate, JournalId = journal.Id }
-            ).ToListAsync(ct);
+            var receiptReversalsByOriginal = receiptReversalRows
+                .GroupBy(x => x.ReversalOfId!.Value).ToDictionary(x => x.Key, x => x.ToList());
+            foreach (var row in rawAllocationRows)
+            {
+                var reversals = receiptReversalsByOriginal.GetValueOrDefault(row.ReceiptJournalId);
+                if (row.JournalSource != JournalSource.AR || row.JournalReference != row.ReceiptNo ||
+                    row.JournalReversalOfId.HasValue || row.JournalEntryDate.Date != row.ReceiptDate.Date ||
+                    (row.JournalStatus != JournalStatus.Posted && row.JournalStatus != JournalStatus.Reversed) ||
+                    (row.JournalStatus == JournalStatus.Posted && (reversals?.Count ?? 0) != 0) ||
+                    (row.JournalStatus == JournalStatus.Reversed &&
+                        (reversals == null || reversals.Count != 1 || reversals[0].Status != JournalStatus.Posted ||
+                         reversals[0].Source != JournalSource.AR ||
+                         reversals[0].ReversalOfId != row.ReceiptJournalId ||
+                         reversals[0].Reference != row.ReceiptNo ||
+                         reversals[0].EntryDate.Date < row.JournalEntryDate.Date)))
+                    throw new InvalidOperationException("An AR receipt allocation has incomplete or ambiguous source/reversal journal evidence.");
+            }
+            var allocationRows = rawAllocationRows.Select(row => new
+            {
+                row.AllocationId, row.ArInvoiceId, row.ReceiptId, row.ReceiptJournalId,
+                row.ReceiptDate, row.JournalEntryDate, row.JournalStatus, row.AmountApplied,
+                ReversalEntryDate = receiptReversalsByOriginal.TryGetValue(row.ReceiptJournalId, out var set)
+                    ? (DateTime?)set.Single().EntryDate : null
+            }).ToList();
+
             var creditNoteCounts = await _db.ArCreditNotes.IgnoreQueryFilters()
-                .Where(x => x.CompanyId == companyId && invoiceIds.Contains(x.ArInvoiceId) && x.Status == "Posted")
+                .Where(x => x.CompanyId == companyId && invoiceIds.Contains(x.ArInvoiceId) &&
+                    x.Status == "Posted")
                 .GroupBy(x => x.ArInvoiceId)
-                .Select(group => new { InvoiceId = group.Key, Count = group.Count() })
+                .Select(x => new { InvoiceId = x.Key, Count = x.Count() })
+                .ToDictionaryAsync(x => x.InvoiceId, x => x.Count, ct);
+            var rawCreditNoteRows = await (
+                from creditNote in _db.ArCreditNotes.IgnoreQueryFilters()
+                join journal in _db.JournalEntries.IgnoreQueryFilters() on creditNote.JournalEntryId equals journal.Id
+                where creditNote.CompanyId == companyId && invoiceIds.Contains(creditNote.ArInvoiceId) &&
+                    creditNote.Status == "Posted" && journal.CompanyId == companyId
+                select new
+                {
+                    CreditNoteId = creditNote.Id, creditNote.ArInvoiceId, creditNote.CreditNoteNo,
+                    creditNote.Amount, JournalId = journal.Id, JournalEntryDate = journal.EntryDate,
+                    JournalStatus = journal.Status, JournalSource = journal.Source,
+                    JournalReference = journal.Reference, JournalReversalOfId = journal.ReversalOfId
+                }).ToListAsync(ct);
+            if (creditNoteCounts.Any(x => rawCreditNoteRows.Count(row => row.ArInvoiceId == x.Key) != x.Value))
+                throw new InvalidOperationException("AR credit notes without complete source journal evidence prevent an ECL population.");
+            var creditNoteJournalIds = rawCreditNoteRows.Select(x => x.JournalId).Distinct().ToList();
+            var creditNoteReversalRows = await _db.JournalEntries.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                    creditNoteJournalIds.Contains(x.ReversalOfId.Value))
+                .Select(x => new { x.Id, x.Source, x.Reference, x.EntryDate, x.Status, x.ReversalOfId })
                 .ToListAsync(ct);
-            if (creditNoteCounts.Any(x => creditNoteRows.Count(row => row.ArInvoiceId == x.InvoiceId) != x.Count))
-                throw new InvalidOperationException("Posted AR credit notes without valid same-company posted journals prevent ECL source reconciliation.");
-            var fxRates = await _db.ExchangeRates.IgnoreQueryFilters().AsNoTracking()
-                .Where(x => x.CompanyId == companyId && x.RateDate < endExclusive && x.Rate > 0m)
+            var creditNoteReversalsByOriginal = creditNoteReversalRows
+                .GroupBy(x => x.ReversalOfId!.Value).ToDictionary(x => x.Key, x => x.ToList());
+            foreach (var row in rawCreditNoteRows)
+            {
+                var reversals = creditNoteReversalsByOriginal.GetValueOrDefault(row.JournalId);
+                var invoice = invoices.Single(x => x.Id == row.ArInvoiceId);
+                if (row.JournalSource != JournalSource.AR || row.JournalReference != row.CreditNoteNo ||
+                    row.JournalReversalOfId.HasValue || row.JournalEntryDate.Date < invoice.InvoiceDate.Date ||
+                    (row.JournalStatus != JournalStatus.Posted && row.JournalStatus != JournalStatus.Reversed) ||
+                    (row.JournalStatus == JournalStatus.Posted && (reversals?.Count ?? 0) != 0) ||
+                    (row.JournalStatus == JournalStatus.Reversed &&
+                        (reversals == null || reversals.Count != 1 || reversals[0].Status != JournalStatus.Posted ||
+                         reversals[0].Source != JournalSource.AR ||
+                         reversals[0].ReversalOfId != row.JournalId ||
+                         reversals[0].Reference != row.CreditNoteNo ||
+                         reversals[0].EntryDate.Date < row.JournalEntryDate.Date)))
+                    throw new InvalidOperationException("An AR credit note has incomplete or ambiguous source/reversal journal evidence.");
+            }
+            var creditNoteRows = rawCreditNoteRows.Select(row => new
+            {
+                row.CreditNoteId, row.ArInvoiceId, row.JournalId, row.JournalEntryDate,
+                row.JournalStatus, row.Amount,
+                ReversalEntryDate = creditNoteReversalsByOriginal.TryGetValue(row.JournalId, out var set)
+                    ? (DateTime?)set.Single().EntryDate : null
+            }).ToList();
+
+            var fxRates = await _db.ExchangeRates.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId && x.RateDate < endExclusive)
                 .ToListAsync(ct);
             var exposures = new List<EclReceivable>();
             foreach (var invoice in invoices)
             {
-                var allocations = allocationRows.Where(x => x.ArInvoiceId == invoice.Id).ToArray();
-                var credits = creditNoteRows.Where(x => x.ArInvoiceId == invoice.Id).ToArray();
-                var allocationTotal = allocations.Sum(x => x.AmountApplied);
-                var creditTotal = credits.Sum(x => x.Amount);
-                if (allocations.Any(x => x.AmountApplied < 0m) || credits.Any(x => x.Amount < 0m) ||
-                    invoice.Total < 0m || allocationTotal + creditTotal > invoice.Total ||
-                    Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - allocationTotal - creditTotal)) > 0.01m)
-                    throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} does not reconcile to its posted receipt-allocation and credit-note history; ECL is blocked until the source movement is classified.");
-                var appliedAtDate = allocations.Where(x => x.ReceiptDate < endExclusive && x.EntryDate < endExclusive)
+                var invoiceAllocations = allocationRows.Where(x => x.ArInvoiceId == invoice.Id).ToList();
+                var invoiceCredits = creditNoteRows.Where(x => x.ArInvoiceId == invoice.Id).ToList();
+                var appliedNow = invoiceAllocations.Where(x => x.JournalStatus == JournalStatus.Posted)
                     .Sum(x => x.AmountApplied);
-                var creditedAtDate = credits.Where(x => x.EntryDate < endExclusive).Sum(x => x.Amount);
+                var creditedNow = invoiceCredits.Where(x => x.JournalStatus == JournalStatus.Posted)
+                    .Sum(x => x.Amount);
+                if (invoice.Status == InvoiceStatus.Cancelled)
+                {
+                    if (invoice.Outstanding != 0m)
+                        throw new InvalidOperationException($"Cancelled AR invoice {invoice.InvoiceNo} retains an outstanding balance.");
+                }
+                else if (Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - appliedNow - creditedNow)) > 0.01m)
+                    throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} outstanding balance does not reconcile to posted receipts and credit notes.");
+                var appliedAtDate = invoiceAllocations.Where(x => x.ReceiptDate < endExclusive &&
+                    x.JournalEntryDate < endExclusive &&
+                    (!x.ReversalEntryDate.HasValue || x.ReversalEntryDate.Value >= endExclusive))
+                    .Sum(x => x.AmountApplied);
+                var creditedAtDate = invoiceCredits.Where(x => x.JournalEntryDate < endExclusive &&
+                    (!x.ReversalEntryDate.HasValue || x.ReversalEntryDate.Value >= endExclusive))
+                    .Sum(x => x.Amount);
                 var outstandingAtDate = Math.Max(0m, invoice.Total - appliedAtDate - creditedAtDate);
                 if (outstandingAtDate <= 0m) continue;
-                var from = invoice.Currency.Trim().ToUpperInvariant();
-                var to = company.FunctionalCurrency.Trim().ToUpperInvariant();
-                decimal closingRate;
-                if (from == to) closingRate = 1m;
-                else
-                {
-                    var direct = fxRates.Where(x => x.FromCurrency.Equals(from, StringComparison.OrdinalIgnoreCase) &&
-                        x.ToCurrency.Equals(to, StringComparison.OrdinalIgnoreCase));
-                    var inverse = fxRates.Where(x => x.FromCurrency.Equals(to, StringComparison.OrdinalIgnoreCase) &&
-                        x.ToCurrency.Equals(from, StringComparison.OrdinalIgnoreCase));
-                    var selected = ExchangeRateResolver.SelectEffectiveRate(direct, inverse, asOfDate.Date);
-                    if (selected == null)
-                        throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} has no effective {from}/{to} closing rate at the ECL reporting date.");
-                    closingRate = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
-                }
+                var closingRate = ExchangeRateResolver.SelectEffectiveRate(
+                    fxRates, company.FunctionalCurrency, invoice.Currency, asOfDate.Date);
+                var functionalExposure = JournalValidator.Round(outstandingAtDate * closingRate);
                 var daysPastDue = Math.Max(0, (asOfDate.Date - invoice.DueDate.Date).Days);
-                exposures.Add(new EclReceivable(invoice.Id.ToString("N"),
-                    invoice.CustomerId.ToString("N"), daysPastDue,
-                    Math.Round(outstandingAtDate * closingRate, 2, MidpointRounding.ToEven)));
+                exposures.Add(new EclReceivable(
+                    invoice.Id.ToString("N"), invoice.CustomerId.ToString("N"), daysPastDue, functionalExposure));
             }
+
             var basis = new SourceScheduleBasis(approvedPolicyRuleId, company.FunctionalCurrency,
                 new[]
                 {
-                    $"AR-POSTED-INVOICE-IDS:{string.Join(",", invoiceIds.Select(x => x.ToString("N")))}",
-                    $"AR-POSTED-INVOICE-JOURNAL-IDS:{string.Join(",", invoiceJournalIds.Select(x => x.ToString("N")))}",
+                    $"AR-INVOICE-IDS:{string.Join(",", invoiceIds.Select(x => x.ToString("N")))}",
+                    $"AR-INVOICE-JOURNAL-IDS:{string.Join(",", invoiceJournalIds.Select(x => x.ToString("N")))}",
                     $"AR-RECEIPT-ALLOCATION-IDS:{string.Join(",", allocationRows.Select(x => x.AllocationId.ToString("N")))}",
                     $"AR-RECEIPT-IDS:{string.Join(",", allocationRows.Select(x => x.ReceiptId.ToString("N")).Distinct())}",
                     $"AR-RECEIPT-JOURNAL-IDS:{string.Join(",", allocationRows.Select(x => x.ReceiptJournalId.ToString("N")).Distinct())}",
@@ -262,7 +366,7 @@ namespace ApexERP.Application.Services
                     $"AR-CREDIT-NOTE-JOURNAL-IDS:{string.Join(",", creditNoteRows.Select(x => x.JournalId.ToString("N")).Distinct())}",
                     $"AR-CLOSING-FX-RATE-IDS:{string.Join(",", fxRates.Select(x => x.Id.ToString("N")))}"
                 },
-                "IFRS 9 simplified-approach lifetime ECL provision matrix; dated posted invoice and receipt-allocation history, reconciled to current outstanding balances, translated at reporting-date closing rates.");
+                "IFRS 9 simplified-approach lifetime ECL provision matrix; invoice, receipt, credit-note and reversal history effective at the reporting date, reconciled to current outstanding balances and translated at reporting-date closing rates.");
             return (basis, exposures);
         }
 
