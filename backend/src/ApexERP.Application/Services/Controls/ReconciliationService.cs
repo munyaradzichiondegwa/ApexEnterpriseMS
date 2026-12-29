@@ -225,7 +225,7 @@ namespace ApexERP.Application.Services
         // AR/AP settlements can legitimately contain foreign-currency control and bank
         // lines plus functional-currency realised-FX adjustments. Their raw amounts must
         // not be summed across currencies; balance and line integrity are assessed in base.
-        private static bool IsBalancedPostedSettlementJournal(JournalEntry journal) =>
+        private static bool IsBalancedPostedSettlementJournal(JournalEntry journal, string settlementCurrency, string functionalCurrency) =>
             journal.Lines.Count >= 2 &&
             Math.Abs(journal.Lines.Sum(line => line.BaseDebit) -
                 journal.Lines.Sum(line => line.BaseCredit)) <= Tolerance &&
@@ -233,7 +233,11 @@ namespace ApexERP.Application.Services
                 line.BaseDebit >= 0m && line.BaseCredit >= 0m &&
                 !(line.Debit > 0m && line.Credit > 0m) &&
                 !(line.BaseDebit > 0m && line.BaseCredit > 0m) &&
-                !string.IsNullOrWhiteSpace(line.Currency) && line.ExchangeRate > 0m &&
+                (string.Equals(line.Currency, settlementCurrency, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(line.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase)) &&
+                (!string.Equals(line.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                 Math.Abs(line.ExchangeRate - 1m) <= 0.0000001m) &&
+                line.ExchangeRate > 0m &&
                 Math.Abs(line.BaseDebit - Math.Round(line.Debit * line.ExchangeRate, 6,
                     MidpointRounding.AwayFromZero)) <= Tolerance &&
                 Math.Abs(line.BaseCredit - Math.Round(line.Credit * line.ExchangeRate, 6,
@@ -337,14 +341,14 @@ namespace ApexERP.Application.Services
 
         private static bool SettlementJournalMatches(
             JournalEntry journal, JournalSource expectedSource, string settlementNumber,
-            DateTime settlementDate, string currency, decimal amount)
+            DateTime settlementDate, string currency, string functionalCurrency, decimal amount)
         {
             var currencyLines = journal.Lines.Where(line =>
                 string.Equals(line.Currency, currency, StringComparison.OrdinalIgnoreCase)).ToList();
             return journal.Source == expectedSource && journal.ReversalOfId == null &&
                 string.Equals(journal.Reference, settlementNumber, StringComparison.Ordinal) &&
                 journal.EntryDate.Date == settlementDate.Date &&
-                IsBalancedPostedSettlementJournal(journal) &&
+                IsBalancedPostedSettlementJournal(journal, currency, functionalCurrency) &&
                 currencyLines.Count >= 2 &&
                 Math.Abs(currencyLines.Sum(line => line.Debit) - amount) <= Tolerance &&
                 Math.Abs(currencyLines.Sum(line => line.Credit) - amount) <= Tolerance;
@@ -778,6 +782,11 @@ namespace ApexERP.Application.Services
                         }
                     }
                     var ids = invoices.Select(i => i.Id).ToList();
+                    var functionalCurrency = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
+                        .Where(company => company.Id == companyId && _db.CurrentCompanyId == companyId)
+                        .Select(company => company.FunctionalCurrency ?? company.BaseCurrency)
+                        .SingleOrDefaultAsync(ct)
+                        ?? throw new InvalidOperationException("The authenticated company functional currency is not configured.");
                     var paymentCandidates = await _db.ApPayments.AsNoTracking().Include(payment => payment.Allocations)
                         .Where(payment => payment.CompanyId == companyId && payment.PaymentDate < endExclusive)
                         .ToListAsync(ct);
@@ -814,7 +823,7 @@ namespace ApexERP.Application.Services
                         if (!payment.JournalEntryId.HasValue ||
                             !paymentJournalsById.TryGetValue(payment.JournalEntryId.Value, out var paymentJournal) ||
                             !SettlementJournalMatches(paymentJournal, JournalSource.AP, payment.PaymentNo,
-                                payment.PaymentDate, payment.Currency, payment.Amount) ||
+                                payment.PaymentDate, payment.Currency, functionalCurrency, payment.Amount) ||
                             payment.Allocations.Count == 0 ||
                             Math.Abs(payment.Allocations.Sum(allocation => allocation.AmountApplied) - payment.Amount) > Tolerance ||
                             payment.Allocations.Any(allocation => allocation.AmountApplied <= 0m) ||
@@ -1008,11 +1017,6 @@ namespace ApexERP.Application.Services
                     }
 
                     var accts = await ControlAccountsAsync(companyId, "ap", JournalSource.AP, true, GlAccountType.Liability, ct);
-                    var functionalCurrency = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
-                        .Where(company => company.Id == companyId && _db.CurrentCompanyId == companyId)
-                        .Select(company => company.FunctionalCurrency ?? company.BaseCurrency)
-                        .SingleOrDefaultAsync(ct)
-                        ?? throw new InvalidOperationException("The authenticated company functional currency is not configured.");
                     var invalidFxRevaluationCount = 0;
                     var invoiceCarryingTotal = 0m;
                     foreach (var invoice in invoices)
@@ -1133,6 +1137,11 @@ namespace ApexERP.Application.Services
                         }
                     }
                     var ids = invoices.Select(i => i.Id).ToList();
+                    var functionalCurrency = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
+                        .Where(company => company.Id == companyId && _db.CurrentCompanyId == companyId)
+                        .Select(company => company.FunctionalCurrency ?? company.BaseCurrency)
+                        .SingleOrDefaultAsync(ct)
+                        ?? throw new InvalidOperationException("The authenticated company functional currency is not configured.");
                     var receiptCandidates = await _db.ArReceipts.AsNoTracking().Include(receipt => receipt.Allocations)
                         .Where(receipt => receipt.CompanyId == companyId && receipt.ReceiptDate < endExclusive)
                         .ToListAsync(ct);
@@ -1169,7 +1178,7 @@ namespace ApexERP.Application.Services
                         if (!receipt.JournalEntryId.HasValue ||
                             !receiptJournalsById.TryGetValue(receipt.JournalEntryId.Value, out var receiptJournal) ||
                             !SettlementJournalMatches(receiptJournal, JournalSource.AR, receipt.ReceiptNo,
-                                receipt.ReceiptDate, receipt.Currency, receipt.Amount) ||
+                                receipt.ReceiptDate, receipt.Currency, functionalCurrency, receipt.Amount) ||
                             receipt.Allocations.Count == 0 ||
                             Math.Abs(receipt.Allocations.Sum(allocation => allocation.AmountApplied) - receipt.Amount) > Tolerance ||
                             receipt.Allocations.Any(allocation => allocation.AmountApplied <= 0m) ||
@@ -1312,11 +1321,6 @@ namespace ApexERP.Application.Services
                     }
 
                     var accts = await ControlAccountsAsync(companyId, "ar", JournalSource.AR, false, GlAccountType.Asset, ct);
-                    var functionalCurrency = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
-                        .Where(company => company.Id == companyId && _db.CurrentCompanyId == companyId)
-                        .Select(company => company.FunctionalCurrency ?? company.BaseCurrency)
-                        .SingleOrDefaultAsync(ct)
-                        ?? throw new InvalidOperationException("The authenticated company functional currency is not configured.");
                     var invalidFxRevaluationCount = 0;
                     var invoiceCarryingTotal = 0m;
                     foreach (var invoice in invoices)
