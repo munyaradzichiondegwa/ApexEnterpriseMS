@@ -510,6 +510,56 @@ namespace ApexERP.Application.Services
                     Math.Abs(line.BaseCredit - Math.Round(line.Credit * exchangeRate, 6, MidpointRounding.AwayFromZero)) <= Tolerance);
         }
 
+        private async Task<bool> SupplierCreditApplicationFxEvidenceValidAsync(
+            Guid companyId, ApSupplierCreditApplication application, ApSupplierCreditNote note,
+            ApInvoice invoice, string functionalCurrency, CancellationToken ct)
+        {
+            var difference = JournalValidator.Round(
+                JournalValidator.Round(application.AppliedAmount * note.ExchangeRate) -
+                JournalValidator.Round(application.AppliedAmount * invoice.ExchangeRate));
+            var reference = "AP-SUPPLIER-CREDIT-APPLICATION:" + application.Id.ToString("N");
+            var journals = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                x.CompanyId == companyId && x.Source == JournalSource.AP && x.Reference == reference)
+                .ToListAsync(ct);
+            if (difference == 0m) return journals.Count == 0;
+            if (journals.Count != 1) return false;
+            var journal = journals[0];
+            var apLines = journal.Lines.Where(x => x.GlAccountId == note.ApControlAccountId).ToList();
+            var fxLines = journal.Lines.Where(x => x.GlAccountId != note.ApControlAccountId).ToList();
+            var expectedApDebit = difference < 0m ? -difference : 0m;
+            var expectedApCredit = difference > 0m ? difference : 0m;
+            var expectedFxDebit = difference > 0m ? difference : 0m;
+            var expectedFxCredit = difference < 0m ? -difference : 0m;
+            var expectedFxType = difference > 0m ? GlAccountType.Expense : GlAccountType.Income;
+            var fxAccount = fxLines.Count == 1
+                ? await _db.GlAccounts.AsNoTracking().FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == fxLines[0].GlAccountId, ct)
+                : null;
+            if (journal.EntryDate.Date != application.ApplicationDate.Date ||
+                journal.ReversalOfId.HasValue || journal.Lines.Count != 2 ||
+                apLines.Count != 1 || fxLines.Count != 1 || fxAccount == null ||
+                fxAccount.Type != expectedFxType ||
+                apLines[0].Debit != expectedApDebit || apLines[0].Credit != expectedApCredit ||
+                fxLines[0].Debit != expectedFxDebit || fxLines[0].Credit != expectedFxCredit ||
+                journal.Lines.Any(x => !string.Equals(x.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                    Math.Abs(x.ExchangeRate - 1m) > 0.0000001m ||
+                    Math.Abs(x.BaseDebit - x.Debit) > Tolerance ||
+                    Math.Abs(x.BaseCredit - x.Credit) > Tolerance ||
+                    x.ProjectId != invoice.ProjectId || x.GrantId != invoice.GrantId ||
+                    x.FundCentreId != invoice.FundCentreId) ||
+                Math.Abs(journal.Lines.Sum(x => x.Debit) - Math.Abs(difference)) > Tolerance ||
+                Math.Abs(journal.Lines.Sum(x => x.Credit) - Math.Abs(difference)) > Tolerance)
+                return false;
+
+            var reversals = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                x.CompanyId == companyId && x.ReversalOfId == journal.Id).ToListAsync(ct);
+            if (!application.ReversedAtUtc.HasValue)
+                return journal.Status == JournalStatus.Posted && reversals.Count == 0;
+            return journal.Status == JournalStatus.Reversed && reversals.Count == 1 &&
+                reversals[0].EntryDate.Date == application.ReversedAtUtc.Value.Date &&
+                JournalReversesExactly(journal, reversals[0]);
+        }
+
         private static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal)
         {
             if (original.CompanyId != reversal.CompanyId || original.Status != JournalStatus.Reversed ||
@@ -1058,19 +1108,27 @@ namespace ApexERP.Application.Services
                             application.ApplicationDate < endExclusive &&
                             (!application.ReversedAtUtc.HasValue || application.ReversedAtUtc.Value >= endExclusive))
                             .Sum(application => application.AppliedAmount);
-                        var invalidApplicationEvidence = noteApplications.Any(application =>
-                            application.AppliedAmount <= 0m ||
-                            !applicationInvoices.TryGetValue(application.ApInvoiceId, out var targetInvoice) ||
-                            targetInvoice.SupplierId != note.SupplierId ||
-                            !string.Equals(targetInvoice.Currency, note.Currency, StringComparison.OrdinalIgnoreCase) ||
-                            Math.Abs(targetInvoice.ExchangeRate - note.ExchangeRate) > 0.0000001m ||
-                            application.ApplicationDate.Date < note.CreditNoteDate.Date ||
-                            application.ApplicationDate.Date < targetInvoice.InvoiceDate.Date ||
-                            application.ReversedAtUtc.HasValue &&
-                                application.ReversedAtUtc.Value.Date < application.ApplicationDate.Date ||
-                            application.ApplicationDate < endExclusive &&
-                                (!application.ReversedAtUtc.HasValue || application.ReversedAtUtc.Value >= endExclusive) &&
-                                !invoices.Any(invoice => invoice.Id == application.ApInvoiceId));
+                        var invalidApplicationEvidence = false;
+                        foreach (var application in noteApplications)
+                        {
+                            if (application.AppliedAmount <= 0m ||
+                                !applicationInvoices.TryGetValue(application.ApInvoiceId, out var targetInvoice) ||
+                                targetInvoice.SupplierId != note.SupplierId ||
+                                !string.Equals(targetInvoice.Currency, note.Currency, StringComparison.OrdinalIgnoreCase) ||
+                                application.ApplicationDate.Date < note.CreditNoteDate.Date ||
+                                application.ApplicationDate.Date < targetInvoice.InvoiceDate.Date ||
+                                application.ReversedAtUtc.HasValue &&
+                                    application.ReversedAtUtc.Value.Date < application.ApplicationDate.Date ||
+                                application.ApplicationDate < endExclusive &&
+                                    (!application.ReversedAtUtc.HasValue || application.ReversedAtUtc.Value >= endExclusive) &&
+                                    !invoices.Any(invoice => invoice.Id == application.ApInvoiceId) ||
+                                !await SupplierCreditApplicationFxEvidenceValidAsync(
+                                    companyId, application, note, targetInvoice, functionalCurrency, ct))
+                            {
+                                invalidApplicationEvidence = true;
+                                break;
+                            }
+                        }
                         var currentCreditBalanceMatches = note.Status == ApSupplierCreditNoteStatus.Posted
                             ? Math.Abs(note.CreditBalance - (note.SupplierCreditAmount - activeApplications)) <= Tolerance
                             : note.Status == ApSupplierCreditNoteStatus.Reversed &&
