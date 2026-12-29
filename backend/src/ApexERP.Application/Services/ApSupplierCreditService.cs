@@ -15,7 +15,6 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
-                await EnsureSupplierCreditPeriodOpenAsync(companyId, creditNoteDate, token);
                 var supplierReturn = await _db.SupplierReturns.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == supplierReturnId, token)
                     ?? throw new InvalidOperationException("Supplier return not found.");
@@ -24,6 +23,7 @@ namespace ApexERP.Application.Services
                 await _db.AcquireTransactionLockAsync("supplier-credit-return:" + companyId.ToString("N") + ":" +
                     supplierReturnId.ToString("N"), token);
                 await _db.Entry(supplierReturn).ReloadAsync(token);
+                await EnsureSupplierCreditPeriodOpenAsync(companyId, creditNoteDate, token);
                 if (supplierReturn.Status != "Posted")
                     throw new InvalidOperationException("Only a posted supplier return can create an AP supplier credit note.");
                 var sourceReceipt = await _db.GoodsReceipts.Include(x => x.Lines).FirstOrDefaultAsync(x =>
@@ -333,12 +333,6 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("An authenticated posting user is required.");
             return _db.InTransactionAsync(async token =>
             {
-                var noteDate = await _db.ApSupplierCreditNotes.AsNoTracking()
-                    .Where(x => x.CompanyId == companyId && x.Id == creditNoteId)
-                    .Select(x => (DateTime?)x.CreditNoteDate)
-                    .SingleOrDefaultAsync(token)
-                    ?? throw new InvalidOperationException("Supplier credit note not found.");
-                await EnsureSupplierCreditPeriodOpenAsync(companyId, noteDate, token);
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" + creditNoteId.ToString("N"), token);
                 var note = await _db.ApSupplierCreditNotes.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == creditNoteId, token)
@@ -352,6 +346,7 @@ namespace ApexERP.Application.Services
                 // committed while this operation waited, so re-read its persisted state before
                 // using the source return as authority for a financial journal.
                 await _db.Entry(supplierReturn).ReloadAsync(token);
+                await EnsureSupplierCreditPeriodOpenAsync(companyId, note.CreditNoteDate, token);
                 if (note.Status != ApSupplierCreditNoteStatus.Draft || note.JournalEntryId.HasValue)
                     throw new InvalidOperationException("Only a draft supplier credit note can be posted.");
                 if (supplierReturn.Status != "Posted" || note.Lines.Count == 0 ||
@@ -524,10 +519,10 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A positive amount, non-future application date and authenticated actor are required.");
             return _db.InTransactionAsync(async token =>
             {
-                await EnsureSupplierCreditPeriodOpenAsync(companyId, applicationDate, token);
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" + creditNoteId.ToString("N"), token);
                 if (!await _db.TryAcquireTransactionLockAsync("ap-settlement:" + companyId.ToString("N") + ":" + targetInvoiceId.ToString("N"), token))
                     throw new InvalidOperationException("Another AP settlement is already changing the target invoice; retry this credit application.");
+                await EnsureSupplierCreditPeriodOpenAsync(companyId, applicationDate, token);
                 var note = await _db.ApSupplierCreditNotes.FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == creditNoteId, token)
                     ?? throw new InvalidOperationException("Supplier credit note not found.");
                 var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == targetInvoiceId, token)
@@ -639,12 +634,12 @@ namespace ApexERP.Application.Services
                 var application = await _db.ApSupplierCreditApplications.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == applicationId, token)
                     ?? throw new InvalidOperationException("Supplier credit application not found.");
-                await EnsureSupplierCreditPeriodOpenAsync(companyId, reversalDate, token);
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" +
                     application.ApSupplierCreditNoteId.ToString("N"), token);
                 if (!await _db.TryAcquireTransactionLockAsync("ap-settlement:" + companyId.ToString("N") + ":" +
                     application.ApInvoiceId.ToString("N"), token))
                     throw new InvalidOperationException("Another AP settlement is already changing the target invoice; retry this application reversal.");
+                await EnsureSupplierCreditPeriodOpenAsync(companyId, reversalDate, token);
                 // The application was read before taking the credit lock. Refresh it after
                 // acquiring both locks so a competing reversal cannot restore balances twice.
                 await _db.Entry(application).ReloadAsync(token);
@@ -734,10 +729,10 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A non-future reversal date, authenticated actor and reason are required.");
             return _db.InTransactionAsync(async token =>
             {
-                await EnsureSupplierCreditPeriodOpenAsync(companyId, reversalDate, token);
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" + creditNoteId.ToString("N"), token);
                 var note = await _db.ApSupplierCreditNotes.FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == creditNoteId, token)
                     ?? throw new InvalidOperationException("Supplier credit note not found.");
+                await EnsureSupplierCreditPeriodOpenAsync(companyId, reversalDate, token);
                 if (note.Status != ApSupplierCreditNoteStatus.Posted || !note.JournalEntryId.HasValue)
                     throw new InvalidOperationException("Only a posted supplier credit note can be reversed.");
                 if (reversalDate.Date < note.CreditNoteDate.Date)
