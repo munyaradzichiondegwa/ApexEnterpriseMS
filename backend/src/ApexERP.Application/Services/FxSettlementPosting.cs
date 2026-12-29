@@ -242,15 +242,26 @@ public static class FxSettlementPosting
         // Refuse to consume legacy aggregate revaluations: there is no defensible
         // way to infer their invoice ownership after the fact. New revaluations carry
         // explicit invoice tokens in the posted journal-line narrative.
-        var hasLegacyRevaluation = await db.JournalLines.AsNoTracking().AnyAsync(line =>
+        var legacyIds = await db.JournalLines.AsNoTracking().Where(line =>
             line.GlAccountId == control && line.JournalEntry!.CompanyId == companyId &&
             line.JournalEntry.Source == JournalSource.FxRevaluation &&
-            line.JournalEntry.Status == JournalStatus.Posted &&
+            (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
             !line.JournalEntry.ReversalOfId.HasValue && line.JournalEntry.EntryDate < end &&
             (line.Narrative == null ||
-             (line.Narrative.Contains(currencyEvidence) && !line.Narrative.Contains("ApexERP-FX-INV:"))), ct);
-        if (hasLegacyRevaluation)
-            throw new InvalidOperationException("The control account has historical aggregate FX revaluation without invoice allocation evidence; reverse and repost the revaluation using invoice-level allocation before settlement.");
+             (line.Narrative.Contains(currencyEvidence) && !line.Narrative.Contains("ApexERP-FX-INV:"))))
+            .Select(line => line.JournalEntryId).Distinct().ToArrayAsync(ct);
+        if (legacyIds.Length != 0)
+        {
+            // Current status alone is not an as-of test: a later reversal must not
+            // erase an aggregate adjustment from an earlier settlement date.
+            await ValidateRevaluationJournalsAsync(db, companyId, legacyIds, end, ct);
+            var reversedByCutoff = await db.JournalEntries.AsNoTracking().Where(j =>
+                j.CompanyId == companyId && j.ReversalOfId.HasValue &&
+                legacyIds.Contains(j.ReversalOfId.Value) && j.Status == JournalStatus.Posted &&
+                j.EntryDate < end).Select(j => j.ReversalOfId!.Value).ToListAsync(ct);
+            if (legacyIds.Except(reversedByCutoff).Any())
+                throw new InvalidOperationException("The control account has historical aggregate FX revaluation without invoice allocation evidence at the settlement date; reverse and repost using invoice-level allocation before settlement.");
+        }
 
         // Invoice-level allocations are immutable posted GL evidence emitted by
         // FxRevaluationService. They allow shared control accounts to settle without
