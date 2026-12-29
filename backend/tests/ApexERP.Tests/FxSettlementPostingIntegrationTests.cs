@@ -212,6 +212,26 @@ public sealed class FxSettlementPostingIntegrationTests
             firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(4), 50m, 50m, default);
         Assert.Equal(60m, residualRelease);
 
+        // A legacy aggregate revaluation in a different currency on the same shared
+        // control account must not block settlement of the EUR invoice.
+        ctx.JournalEntries.Add(new JournalEntry
+        {
+            CompanyId = company, PeriodId = period, EntryNo = "FX-GBP-UNRELATED",
+            Reference = "FX-GBP-UNRELATED", EntryDate = revaluationDate.AddDays(4),
+            Source = JournalSource.FxRevaluation, Status = JournalStatus.Posted,
+            Lines = new List<JournalLine>
+            {
+                new() { GlAccountId = ar, Debit = 5m, BaseDebit = 5m, Currency = "USD",
+                    ExchangeRate = 1m, Narrative = "IAS 21 GBP closing-rate revaluation; rate 1.25; direct test rate" },
+                new() { GlAccountId = gain, Credit = 5m, BaseCredit = 5m, Currency = "USD",
+                    ExchangeRate = 1m, Narrative = "Unrealised GBP gain" }
+            }
+        });
+        await ctx.SaveChangesAsync();
+        var eurAfterUnrelatedGbpRevaluation = await FxSettlementPosting.RevaluedCarryingAsync(ctx,
+            company, ar, firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(5), 50m, 50m, default);
+        Assert.Equal(60m, eurAfterUnrelatedGbpRevaluation);
+
         await Assert.ThrowsAsync<InvalidOperationException>(() => gl.ReverseAsync(company, journal.Id,
             revaluationDate.AddDays(5), "Cannot reverse consumed invoice allocations", default, Guid.NewGuid()));
     }
