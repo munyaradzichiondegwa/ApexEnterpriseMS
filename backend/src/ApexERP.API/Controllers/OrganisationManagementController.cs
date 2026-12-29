@@ -862,8 +862,8 @@ public sealed class OrganisationManagementController : ApiControllerBase
             if (currencyChanged || fiscalYearChanged)
             {
                 var hasJournalEntries = await _db.JournalEntries.AnyAsync(j => j.CompanyId == targetCompanyId, token);
-                if (currencyChanged && hasJournalEntries)
-                    return BadRequest(new { error = "The company's base and functional currencies cannot be changed once journal entries exist." });
+                if (currencyChanged && await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(_db, targetCompanyId, token))
+                    return BadRequest(new { error = "The company's base and functional currencies cannot be changed once financial source records or journal entries exist." });
                 if (fiscalYearChanged && (hasJournalEntries ||
                     await _db.AccountingPeriods.AnyAsync(p => p.CompanyId == targetCompanyId, token)))
                     return BadRequest(new { error = "The fiscal-year start month cannot be changed once accounting periods or journal entries exist." });
