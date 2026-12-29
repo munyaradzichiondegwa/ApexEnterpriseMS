@@ -1536,7 +1536,7 @@ namespace ApexERP.Tests
                     new SettlementComponentInput(apInvoiceId2, apLine2Id2, null, 40m),
                     new SettlementComponentInput(apInvoiceId2, null, apVat2b, 7.5m)
                 };
-                await ap.PayAndAllocateAsync(company, supplierId, Oct16, "USD", 210m,
+                await ap.PayAndAllocateAsync(company, supplierId, Oct15.AddDays(1), "USD", 210m,
                     PaymentMethod.BankTransfer, accounts["bank"].Id, accounts["ap"].Id,
                     allocations, componentAllocations: components);
             }
