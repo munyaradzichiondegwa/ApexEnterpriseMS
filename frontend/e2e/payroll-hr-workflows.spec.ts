@@ -120,6 +120,12 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
     if (path.endsWith("/schedule/NSSA") && request.method() === "GET") return route.fulfill({ json: { agency: "NSSA", scheduleType: "Management schedule", year: 2026, month: 12, rows: [], yearToDate: { employeeContribution: 45 } } });
     if (/\/payroll\/statutory-returns\/[^/]+\/eligible-bank-transactions$/.test(path) && request.method() === "GET") {
       const agency = url.searchParams.get("agency") || "ZIMRA";
+      const accepted = statutoryEvents.some(x => {
+        if (x.action !== "PayrollStatutoryReturn.Acknowledged" && x.action !== "PayrollStatutoryReturn.Rejected") return false;
+        const evidence = JSON.parse(x.afterValueJson);
+        return evidence.agency === agency && evidence.accepted === true;
+      });
+      if (!accepted) return route.fulfill({ json: [] });
       const candidates: Record<string, any[]> = {
         ZIMRA: [{ id: "banktx-zimra-001", bankAccountId: "bank-account-usd", bankAccountName: "Main USD Bank", currency: "USD", transactionDate: new Date().toISOString(), amount: 103, reference: "BANK-PAY-001" }],
         NSSA: [{ id: "banktx-nssa-001", bankAccountId: "bank-account-usd", bankAccountName: "Main USD Bank", currency: "USD", transactionDate: new Date().toISOString(), amount: 90, reference: "NSSA-PAY-001" }],
@@ -197,6 +203,7 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
 
   await page.getByRole("button", { name: "Prepare return snapshot" }).click();
   await expect(page.getByRole("heading", { name: /Filing evidence/ })).toBeVisible();
+  await expect(page.getByText(/No eligible payment is available/)).toBeVisible();
   await page.locator('input[type="file"]').setInputFiles({ name: "zimra-return.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 test filing evidence") });
   await page.getByPlaceholder("Submission receipt, acknowledgement or payment proof").fill("ZIMRA submission receipt");
   await page.getByRole("button", { name: "Upload evidence" }).click();
