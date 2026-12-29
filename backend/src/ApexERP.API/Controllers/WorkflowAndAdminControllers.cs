@@ -339,7 +339,5 @@ namespace ApexERP.API.Controllers
         }
     }
 
-    public record CreateUserRequest    }
-
     public record CreateUserRequest(string Email, string Password, string FirstName, string LastName, Guid RoleId);
 }
