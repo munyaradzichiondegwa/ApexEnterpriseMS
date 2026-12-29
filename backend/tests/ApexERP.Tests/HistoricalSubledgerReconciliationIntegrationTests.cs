@@ -42,7 +42,7 @@ public sealed class HistoricalSubledgerReconciliationIntegrationTests
         Assert.Equal("Reconciled", run.Status);
         Assert.Equal(0m, run.SubledgerTotal);
         Assert.Equal(0m, run.GlTotal);
-        Assert.Contains("No inventory items, movements or cost layers", run.Explanation, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("No inventory items or dated movements existed", run.Explanation, StringComparison.OrdinalIgnoreCase);
     }
 
     [PostgresFact]
@@ -72,7 +72,7 @@ public sealed class HistoricalSubledgerReconciliationIntegrationTests
         Assert.Equal("Reconciled", run.Status);
         Assert.Equal(0m, run.SubledgerTotal);
         Assert.Equal(0m, run.GlTotal);
-        Assert.Contains("No fixed asset was active", run.Explanation, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("No fixed asset had been acquired", run.Explanation, StringComparison.OrdinalIgnoreCase);
     }
 
     [PostgresFact]
