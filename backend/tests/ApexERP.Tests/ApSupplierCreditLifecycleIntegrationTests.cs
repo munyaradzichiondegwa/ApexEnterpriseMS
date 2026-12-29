@@ -38,7 +38,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         TaxCodeId = taxCodeId
     };
 
-    private static async Task<Fixture> SeedAsync(TestDb db, InvoiceStatus sourceStatus)
+    private static async Task<Fixture> SeedAsync(TestDb db, InvoiceStatus sourceStatus, decimal targetExchangeRate = 1m, string functionalCurrency = "USD")
     {
         var companyId = Guid.NewGuid();
         var supplierId = Guid.NewGuid();
@@ -84,7 +84,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Id = companyId,
             Name = "Supplier credit lifecycle company",
             BaseCurrency = "USD",
-            FunctionalCurrency = "USD"
+            FunctionalCurrency = functionalCurrency
         });
         seed.AccountingPeriods.Add(new AccountingPeriod
         {
@@ -103,7 +103,12 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             new GlAccount { Id = varianceAccountId, CompanyId = companyId, Code = "5105", Name = "Purchase price variance", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
             new GlAccount { Id = vatAccountId, CompanyId = companyId, Code = "1400", Name = "VAT input", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
             new GlAccount { Id = whtAccountId, CompanyId = companyId, Code = "2200", Name = "WHT payable", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
-            new GlAccount { Id = apControlAccountId, CompanyId = companyId, Code = "2100", Name = "Accounts payable control", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
+            new GlAccount { Id = apControlAccountId, CompanyId = companyId, Code = "2100", Name = "Accounts payable control", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
+            new GlAccount { Id = Guid.Parse("10000000-0000-0000-0000-000000000001"), CompanyId = companyId, Code = "4900", Name = "Realised FX gain", Type = GlAccountType.Income, Currency = functionalCurrency, IsActive = true, IsPostable = true },
+            new GlAccount { Id = Guid.Parse("10000000-0000-0000-0000-000000000002"), CompanyId = companyId, Code = "6900", Name = "Realised FX loss", Type = GlAccountType.Expense, Currency = functionalCurrency, IsActive = true, IsPostable = true });
+        seed.CompanySettings.AddRange(
+            new CompanySetting { CompanyId = companyId, Key = "gl.fx.realisedGainAccountId", Value = "10000000-0000-0000-0000-000000000001" },
+            new CompanySetting { CompanyId = companyId, Key = "gl.fx.realisedLossAccountId", Value = "10000000-0000-0000-0000-000000000002" });
         seed.Suppliers.Add(new Supplier
         {
             Id = supplierId, CompanyId = companyId, Code = "SUP-CREDIT",
@@ -292,8 +297,8 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Status = JournalStatus.Posted,
             Lines = new List<JournalLine>
             {
-                new() { Id = targetExpenseLineId, GlAccountId = expenseAccountId, Debit = 60m, BaseDebit = 60m, Currency = "USD", ExchangeRate = 1m, Narrative = "Purchase expense" },
-                new() { Id = targetApLineId, GlAccountId = apControlAccountId, Credit = 60m, BaseCredit = 60m, Currency = "USD", ExchangeRate = 1m, Narrative = "AP: AP-TARGET-001" }
+                new() { Id = targetExpenseLineId, GlAccountId = expenseAccountId, Debit = 60m, BaseDebit = Math.Round(60m * targetExchangeRate, 2, MidpointRounding.AwayFromZero), Currency = "USD", ExchangeRate = targetExchangeRate, Narrative = "Purchase expense" },
+                new() { Id = targetApLineId, GlAccountId = apControlAccountId, Credit = 60m, BaseCredit = Math.Round(60m * targetExchangeRate, 2, MidpointRounding.AwayFromZero), Currency = "USD", ExchangeRate = targetExchangeRate, Narrative = "AP: AP-TARGET-001" }
             }
         };
         seed.JournalEntries.Add(targetJournal);
@@ -301,7 +306,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         {
             Id = targetInvoiceId, CompanyId = companyId, InvoiceNo = "AP-TARGET-001",
             SupplierId = supplierId, InvoiceDate = new DateTime(2026, 12, 5, 0, 0, 0, DateTimeKind.Utc),
-            DueDate = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc), Currency = "USD", ExchangeRate = 1m,
+            DueDate = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc), Currency = "USD", ExchangeRate = targetExchangeRate,
             Subtotal = 60m, Total = 60m, Outstanding = 50m,
             Status = InvoiceStatus.Partial, JournalEntryId = targetJournalId,
             MatchStatus = "NotRequired"
@@ -320,6 +325,56 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             purchaseOrderLineId, goodsReceiptId, goodsReceiptLineId,
             supplierReturnId, overCreditReturnId, apInvoiceId, apInvoiceLineId,
             sourceJournalId, targetInvoiceId, targetJournalId);
+    }
+
+    [PostgresFact]
+    public async Task Cross_rate_supplier_credit_application_posts_and_reverses_exact_realised_fx_journal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db, InvoiceStatus.Posted, 1.2m, "ZWL");
+        await using var ctx = db.NewContext(f.CompanyId);
+        var ap = Ap(ctx);
+        var note = Assert.Single(await ap.CreateSupplierCreditNotesFromReturnAsync(
+            f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc)));
+        note = await ap.PostSupplierCreditNoteAsync(f.CompanyId, note.Id, Guid.NewGuid());
+
+        var application = await ap.ApplySupplierCreditAsync(f.CompanyId, note.Id,
+            f.TargetInvoiceId, 12m, new DateTime(2026, 12, 21, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid());
+        var reference = "AP-SUPPLIER-CREDIT-APPLICATION:" + application.Id.ToString("N");
+        var fxJournal = await ctx.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.CompanyId == f.CompanyId && x.Reference == reference);
+        Assert.Equal(JournalSource.AP, fxJournal.Source);
+        Assert.Equal(JournalStatus.Posted, fxJournal.Status);
+        Assert.Equal(new DateTime(2026, 12, 21), fxJournal.EntryDate.Date);
+        Assert.Equal(2, fxJournal.Lines.Count);
+        var apAdjustment = Assert.Single(fxJournal.Lines.Where(x => x.GlAccountId == f.ApControlAccountId));
+        Assert.Equal(2.4m, apAdjustment.Debit);
+        Assert.Equal(0m, apAdjustment.Credit);
+        Assert.Equal("ZWL", apAdjustment.Currency);
+        Assert.Equal(1m, apAdjustment.ExchangeRate);
+        var gain = Assert.Single(fxJournal.Lines.Where(x => x.GlAccountId != f.ApControlAccountId));
+        Assert.Equal(0m, gain.Debit);
+        Assert.Equal(2.4m, gain.Credit);
+        Assert.Equal("ZWL", gain.Currency);
+        Assert.Equal(1m, gain.ExchangeRate);
+
+        await ap.ReverseSupplierCreditApplicationAsync(f.CompanyId, application.Id,
+            new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(),
+            "Reverse cross-rate credit application");
+        var reversedFx = await ctx.JournalEntries.SingleAsync(x => x.Id == fxJournal.Id);
+        Assert.Equal(JournalStatus.Reversed, reversedFx.Status);
+        var fxReversal = await ctx.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.ReversalOfId == fxJournal.Id && x.Status == JournalStatus.Posted);
+        Assert.Equal(fxJournal.Reference, fxReversal.Reference);
+        Assert.Equal(2, fxReversal.Lines.Count);
+        Assert.Equal(2.4m, fxReversal.Lines.Single(x => x.GlAccountId == f.ApControlAccountId).Credit);
+        Assert.Equal(2.4m, fxReversal.Lines.Single(x => x.GlAccountId != f.ApControlAccountId).Debit);
+
+        var reversedNote = await ap.ReverseSupplierCreditNoteAsync(f.CompanyId, note.Id,
+            new DateTime(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(),
+            "Reverse supplier return credit");
+        Assert.Equal(ApSupplierCreditNoteStatus.Reversed, reversedNote.Status);
+        Assert.Equal(0m, reversedNote.CreditBalance);
     }
 
     [PostgresFact]
