@@ -193,6 +193,13 @@ public sealed class FxSettlementPostingIntegrationTests
         Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x => x.Id == firstApInvoice)).Outstanding);
         Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x => x.Id == secondApInvoice)).Outstanding);
 
+        // A historical release must ignore later-dated settlements, even when those
+        // later allocations already exist in the current subledger.
+        Assert.Equal(60m, await FxSettlementPosting.RevaluedCarryingAsync(ctx, company,
+            ar, firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(2), 100m, 50m, default));
+        Assert.Equal(60m, await FxSettlementPosting.RevaluedCarryingAsync(ctx, company,
+            ap, firstApInvoice, false, "EUR", "USD", revaluationDate.AddDays(2), 100m, 50m, default));
+
         // A second revalued release must first validate the exact journal evidence
         // for the earlier partial receipt/payment allocations.
         Assert.Equal(60m, await FxSettlementPosting.RevaluedCarryingAsync(ctx, company,
