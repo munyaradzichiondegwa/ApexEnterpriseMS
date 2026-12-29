@@ -214,9 +214,11 @@ namespace ApexERP.Application.Services
                 var reversedLines = original.Lines.Select(l => new GlLineRequest(
                     l.GlAccountId, l.Credit, l.Debit, l.Currency, l.ExchangeRate,
                     l.CostCentreId,
-                    l.Narrative != null
-                        ? $"Reversal: {l.Narrative}; reason: {reason}"
-                        : $"Reversal: {reason}",
+                    l.Narrative != null && l.Narrative.Contains("ApexERP-FX-INV:", StringComparison.Ordinal)
+                        ? l.Narrative
+                        : l.Narrative != null
+                            ? $"Reversal: {l.Narrative}; reason: {reason}"
+                            : $"Reversal: {reason}",
                     l.FundCentreId, l.GrantId, l.TaxCodeId, l.ProjectId)).ToList();
 
                 var reversal = await PostCoreAsync(companyId, reversalDate, original.Source,
