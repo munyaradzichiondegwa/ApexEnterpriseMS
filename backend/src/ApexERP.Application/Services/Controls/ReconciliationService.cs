@@ -2199,25 +2199,59 @@ namespace ApexERP.Application.Services
                     var unallocatedTimesheets = 0;
                     var invalidAllocationJournals = 0;
                     var projectAllocationSourceExceptions = new List<string>();
+                    var activeAllocationJournalIds = new HashSet<Guid>();
+                    var allocationJournalsById = allocationJournals.ToDictionary(x => x.Id);
                     foreach (var timesheet in approvedTimesheets)
                     {
                         var reference = $"PROJECT-LABOUR-{timesheet.Id:N}";
                         if (!allocationJournalsByReference.TryGetValue(reference, out var candidates) ||
-                            candidates.Count != 1)
+                            candidates.Count == 0)
                         {
                             unallocatedTimesheets++;
                             continue;
                         }
 
-                        var allocation = candidates[0];
+                        // A corrected allocation may legitimately follow an exact posted
+                        // reversal. Reconcile the active allocation, but retain and validate
+                        // every prior journal so historical retries cannot hide bad reversals.
+                        var activeCandidates = new List<JournalEntry>();
+                        var invalidHistory = false;
+                        foreach (var candidate in candidates)
+                        {
+                            var candidateReversals = allocationReversalsByOriginal.GetValueOrDefault(candidate.Id) ??
+                                new List<JournalEntry>();
+                            if (candidate.Status == JournalStatus.Posted && candidateReversals.Count == 0)
+                                activeCandidates.Add(candidate);
+                            else if (candidate.Status == JournalStatus.Reversed &&
+                                candidateReversals.Count == 1 &&
+                                candidateReversals[0].Status == JournalStatus.Posted &&
+                                JournalReversesExactly(candidate, candidateReversals[0]))
+                            {
+                                // Valid, fully reversed historical allocation.
+                            }
+                            else
+                            {
+                                invalidHistory = true;
+                            }
+                        }
+
+                        if (invalidHistory || activeCandidates.Count > 1)
+                        {
+                            invalidAllocationJournals++;
+                            projectAllocationSourceExceptions.Add(
+                                $"{timesheet.Id:D}: project labour allocation history contains an invalid reversal or multiple active journals.");
+                            continue;
+                        }
+                        if (activeCandidates.Count == 0)
+                        {
+                            unallocatedTimesheets++;
+                            continue;
+                        }
+
+                        var allocation = activeCandidates[0];
+                        activeAllocationJournalIds.Add(allocation.Id);
                         var lines = allocation.Lines.ToList();
-                        var reversals = allocationReversalsByOriginal.GetValueOrDefault(allocation.Id) ??
-                            new List<JournalEntry>();
-                        var lifecycleValid = allocation.Status == JournalStatus.Posted &&
-                                reversals.Count == 0 ||
-                            allocation.Status == JournalStatus.Reversed && reversals.Count == 1 &&
-                                reversals[0].Status == JournalStatus.Posted &&
-                                JournalReversesExactly(allocation, reversals[0]);
+                        var lifecycleValid = allocation.Status == JournalStatus.Posted;
                         var wipDebits = lines.Where(line => line.GlAccountId == configuredWipAccountId &&
                             line.Debit > 0m && line.Credit == 0m && line.Narrative ==
                                 "Capitalise approved project timesheet labour into WIP").ToList();
@@ -2274,17 +2308,40 @@ namespace ApexERP.Application.Services
                             x.Action == "Project.TimesheetLabourAllocated")
                             .ToListAsync(ct);
                     var allocationTotals = new Dictionary<(Guid PayrollRunId, Guid EmployeeId), decimal>();
+                    var countedAllocationJournalIds = new HashSet<Guid>();
                     foreach (var allocationEvent in allocationAuditEvents)
                     {
                         if (!approvedTimesheetById.TryGetValue(allocationEvent.EntityId, out var sourceTimesheet) ||
                             !TryReadJson(allocationEvent.AfterValueJson, out var allocationPayload) ||
                             !TryReadGuid(allocationPayload, "payrollRunId", out var sourcePayrollRunId) ||
+                            !TryReadGuid(allocationPayload, "journalId", out var sourceJournalId) ||
+                            !TryReadGuid(allocationPayload, "projectId", out var sourceProjectId) ||
                             !TryReadDecimal(allocationPayload, "amount", out var sourceAmount) ||
-                            sourceAmount <= 0m)
+                            sourceAmount <= 0m || sourceProjectId != sourceTimesheet.ProjectId ||
+                            !allocationJournalsById.TryGetValue(sourceJournalId, out var sourceJournal) ||
+                            sourceJournal.Reference != $"PROJECT-LABOUR-{sourceTimesheet.Id:N}")
                         {
                             invalidAllocationJournals++;
                             projectAllocationSourceExceptions.Add(
                                 $"{allocationEvent.EntityId:D}: malformed or orphaned aggregate payroll allocation evidence.");
+                            continue;
+                        }
+
+                        if (sourceJournal.Status == JournalStatus.Reversed)
+                        {
+                            var reversals = allocationReversalsByOriginal.GetValueOrDefault(sourceJournal.Id) ??
+                                new List<JournalEntry>();
+                            if (reversals.Count == 1 && reversals[0].Status == JournalStatus.Posted &&
+                                JournalReversesExactly(sourceJournal, reversals[0]))
+                                continue; // Reversed allocation no longer consumes the employee payroll ceiling.
+                        }
+
+                        if (!activeAllocationJournalIds.Contains(sourceJournalId) ||
+                            !countedAllocationJournalIds.Add(sourceJournalId))
+                        {
+                            invalidAllocationJournals++;
+                            projectAllocationSourceExceptions.Add(
+                                $"{allocationEvent.EntityId:D}: allocation audit evidence does not map one-to-one to an active payroll/WIP journal.");
                             continue;
                         }
                         var key = (sourcePayrollRunId, sourceTimesheet.EmployeeId);
