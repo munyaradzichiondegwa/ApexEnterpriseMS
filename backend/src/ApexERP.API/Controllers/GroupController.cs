@@ -132,9 +132,12 @@ namespace ApexERP.API.Controllers
             using (var crossTenant = _db.CrossTenantScope())
             {
                 var senderAccountExists = await _db.GlAccounts.IgnoreQueryFilters()
-                    .AnyAsync(a => a.Id == req.DefaultSenderArAccountId && a.CompanyId == CompanyId);
+                    .AnyAsync(a => a.Id == req.DefaultSenderArAccountId && a.CompanyId == CompanyId &&
+                        a.IsActive && a.IsPostable && a.Type == GlAccountType.Asset);
                 var receiverAccountExists = await _db.GlAccounts.IgnoreQueryFilters()
-                    .AnyAsync(a => a.Id == req.DefaultReceiverApAccountId && a.CompanyId == req.ToCompanyId);
+                    .AnyAsync(a => a.Id == req.DefaultReceiverApAccountId && a.CompanyId == req.ToCompanyId &&
+                        a.IsActive && a.IsPostable &&
+                        (a.Type == GlAccountType.Expense || a.Type == GlAccountType.Asset));
 
                 if (!senderAccountExists || !receiverAccountExists)
                     return BadRequest(new { error = "The sender and receiver control accounts must belong to their respective companies." });
