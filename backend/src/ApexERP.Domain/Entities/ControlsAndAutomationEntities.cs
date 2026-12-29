@@ -248,7 +248,7 @@ namespace ApexERP.Domain.Entities
         public decimal ImpairmentLoss { get; set; }                // carrying - recoverable, never negative
         public string Indicators { get; set; } = string.Empty;
         public string Assumptions { get; set; } = string.Empty;
-        public string Status { get; set; } = "Draft";             // Draft | Approved | Posted | Rejected
+        public string Status { get; set; } = "Draft";             // Draft | Approved | Posted | Cancelled | Rejected
         public Guid? ApprovedBy { get; set; }
         public Guid? JournalEntryId { get; set; }
         public Guid? ImpairmentLossAccountId { get; set; }
