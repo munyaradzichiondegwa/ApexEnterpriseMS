@@ -105,7 +105,7 @@ namespace ApexERP.Application.Services
                 return new Ifrs18CashFlowStartingPoint(netProfit, true, false,
                     "IFRS 18 income-tax account movements do not reconcile to the presented tax expense.");
             if (Math.Abs(expectedTaxExpense) > 0.01m)
-                return new Ifrs18CashFlowStartingPoint(netProfit, 0m, true, false,
+                return new Ifrs18CashFlowStartingPoint(netProfit, true, false,
                     "Income-tax cash flows are not yet linked to approved tax control-account evidence; the IFRS 18 indirect-method report cannot be approved.");
             return new Ifrs18CashFlowStartingPoint(
                 operatingProfitOrLoss, true, true, null);
