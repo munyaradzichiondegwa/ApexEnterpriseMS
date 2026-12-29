@@ -43,6 +43,7 @@ namespace ApexERP.Application.Services
         {
             // Serialize initialization across requests before reading the existing tasks.
             // The transaction ends before evaluation, which can also be invoked independently.
+            {
             await using var transaction = await _db.Database.BeginTransactionAsync(ct);
             await _db.AcquireTransactionLockAsync("period-close-checklist:" + companyId.ToString("N") + ":" + periodId.ToString("N"), ct);
             var period = await _db.AccountingPeriods.FirstOrDefaultAsync(p => p.Id == periodId && p.CompanyId == companyId, ct)
@@ -68,6 +69,7 @@ namespace ApexERP.Application.Services
                     Description = "Fiscal-year income and expense balances transferred to the configured retained-earnings account", IsAutomatic = true, SortOrder = existing.Count + 1 });
             await _db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
+            }
             return await EvaluateAsync(companyId, periodId, ct);
         }
 
