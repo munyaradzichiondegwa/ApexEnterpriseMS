@@ -2732,6 +2732,37 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
                 Assert.Null(await service.GetRetainedEarningsAccountAsync(companyB));
             }
         }
+
+        [PostgresFact]
+        public async Task Concurrent_checklist_initialization_does_not_duplicate_tasks()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var company = Guid.NewGuid();
+            var periodId = Guid.NewGuid();
+            await using (var seed = db.NewContext(company))
+            {
+                seed.AccountingPeriods.Add(new AccountingPeriod
+                {
+                    Id = periodId, CompanyId = company, Year = 2026, PeriodNo = 10,
+                    StartDate = new DateTime(2026, 10, 1), EndDate = new DateTime(2026, 10, 31),
+                    Status = PeriodStatus.Open
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            async Task InitializeAsync()
+            {
+                await using var context = db.NewContext(company, Guid.NewGuid());
+                var service = new PeriodCloseService(context, new SettingsService(context), new AuditService(context));
+                await service.EnsureChecklistAsync(company, periodId);
+            }
+
+            await Task.WhenAll(InitializeAsync(), InitializeAsync());
+            await using var verify = db.NewContext(company);
+            var tasks = await verify.PeriodCloseTasks.Where(t => t.CompanyId == company && t.PeriodId == periodId).ToListAsync();
+            Assert.Equal(12, tasks.Count);
+            Assert.All(tasks.GroupBy(t => t.Code), group => Assert.Single(group));
+        }
     }
 }
 
