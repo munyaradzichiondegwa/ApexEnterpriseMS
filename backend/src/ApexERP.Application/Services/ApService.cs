@@ -709,13 +709,9 @@ namespace ApexERP.Application.Services
                 if (controlLines.Count != 1 || !string.Equals(controlLines[0].Currency, currency, StringComparison.OrdinalIgnoreCase) ||
                     controlLines[0].ExchangeRate != invoice.ExchangeRate)
                     throw new InvalidOperationException("AP settlement requires the exact invoice control-account posting.");
-                if (foreignSettlement)
-                {
-                    var previous = await _db.ApPaymentAllocations
-                        .Where(x => x.ApInvoiceId == invoice.Id).SumAsync(x => (decimal?)x.AmountApplied, ct) ?? 0m;
-                    if (invoice.Outstanding + previous != invoice.Total - invoice.WhtAmount)
-                        throw new InvalidOperationException("Foreign settlement after credits requires invoice-level carrying evidence.");
-                }
+                // Outstanding already reflects approved credit-note applications. The FX
+                // carrying calculation below uses this residual balance and its own
+                // posted invoice-level revaluation allocations.
                 var originalCarrying = JournalValidator.Round(appliedAmount * invoice.ExchangeRate);
                 decimal carrying = originalCarrying;
                 if (foreignSettlement)
@@ -725,9 +721,7 @@ namespace ApexERP.Application.Services
                         invoice.Outstanding, appliedAmount, ct);
                     if (revalued.HasValue)
                     {
-                        if (allocations.Count != 1)
-                            throw new InvalidOperationException("A revalued settlement must contain one isolated invoice.");
-                        carrying = revalued.Value;
+    carrying = revalued.Value;
                     }
                     else
                         carrying = await FxSettlementPosting.OriginalCarryingAsync(_db, companyId,
