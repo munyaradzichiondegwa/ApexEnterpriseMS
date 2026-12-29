@@ -129,6 +129,12 @@ public sealed class FxSettlementPostingIntegrationTests
         var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
         var service = new FxRevaluationService(ctx, gl);
         var journal = await service.PostAsync(company, revaluationDate, gain, loss, Guid.NewGuid());
+        await gl.ReverseAsync(company, journal.Id, revaluationDate.AddDays(1),
+            "Reverse period-end revaluation before settlement", default, Guid.NewGuid());
+        var reversedRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar,
+            firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(2), 100m, 50m, default);
+        Assert.Equal(50m, reversedRelease);
+        journal = await service.PostAsync(company, revaluationDate.AddDays(2), gain, loss, Guid.NewGuid());
 
         var allocatedLines = await ctx.JournalLines.Where(x => x.JournalEntryId == journal.Id &&
             x.GlAccountId == ar && x.Narrative!.Contains("ApexERP-FX-INV:")).ToListAsync();
@@ -140,10 +146,10 @@ public sealed class FxSettlementPostingIntegrationTests
         Assert.All(apAllocatedLines, x => Assert.Contains("ApexERP-FX-FOREIGN:100", x.Narrative));
 
         var apRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ap,
-            firstApInvoice, false, "EUR", "USD", revaluationDate.AddDays(1), 100m, 50m, default);
+            firstApInvoice, false, "EUR", "USD", revaluationDate.AddDays(3), 100m, 50m, default);
         Assert.Equal(60m, apRelease);
         var apCreditAdjustedRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ap,
-            secondApInvoice, false, "EUR", "USD", revaluationDate.AddDays(1), 75m, 75m, default);
+            secondApInvoice, false, "EUR", "USD", revaluationDate.AddDays(3), 75m, 75m, default);
         Assert.Equal(90m, apCreditAdjustedRelease);
 
         var firstRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar,
@@ -156,7 +162,7 @@ public sealed class FxSettlementPostingIntegrationTests
         Assert.Equal(90m, creditAdjustedRelease);
 
         var arService = new ArService(ctx, gl);
-        var receipt = await arService.ReceiveAndAllocateAsync(company, customer, revaluationDate.AddDays(1),
+        var receipt = await arService.ReceiveAndAllocateAsync(company, customer, revaluationDate.AddDays(3),
             "EUR", 100m, PaymentMethod.BankTransfer, "shared-control-settlement", bank, ar,
             new Dictionary<Guid, decimal> { [firstInvoice] = 50m, [secondInvoice] = 50m });
         Assert.NotNull(receipt.JournalEntryId);
@@ -171,7 +177,7 @@ public sealed class FxSettlementPostingIntegrationTests
         Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x => x.Id == firstApInvoice)).Outstanding);
         Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x => x.Id == secondApInvoice)).Outstanding);
         var apResidualRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ap,
-            firstApInvoice, false, "EUR", "USD", revaluationDate.AddDays(2), 50m, 50m, default);
+            firstApInvoice, false, "EUR", "USD", revaluationDate.AddDays(4), 50m, 50m, default);
         Assert.Equal(60m, apResidualRelease);
 
         // A later partial settlement consumes only the proportional remainder of the
