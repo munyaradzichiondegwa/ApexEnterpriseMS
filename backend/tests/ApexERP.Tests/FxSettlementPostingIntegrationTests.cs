@@ -192,6 +192,26 @@ public sealed class FxSettlementPostingIntegrationTests
         Assert.NotNull(payment.JournalEntryId);
         Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x => x.Id == firstApInvoice)).Outstanding);
         Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x => x.Id == secondApInvoice)).Outstanding);
+
+        // A second revalued release must first validate the exact journal evidence
+        // for the earlier partial receipt/payment allocations.
+        Assert.Equal(60m, await FxSettlementPosting.RevaluedCarryingAsync(ctx, company,
+            ar, firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(4), 50m, 50m, default));
+        Assert.Equal(60m, await FxSettlementPosting.RevaluedCarryingAsync(ctx, company,
+            ap, firstApInvoice, false, "EUR", "USD", revaluationDate.AddDays(4), 50m, 50m, default));
+
+        // A subledger allocation with its source journal detached must not consume
+        // the invoice's immutable revaluation allocation.
+        receipt.JournalEntryId = null;
+        await ctx.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar, firstInvoice, true,
+                "EUR", "USD", revaluationDate.AddDays(4), 50m, 25m, default));
+        payment.JournalEntryId = null;
+        await ctx.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ap, firstApInvoice, false,
+                "EUR", "USD", revaluationDate.AddDays(4), 50m, 25m, default));
         var arAfterSettlement = await reconciliation.RunAsync(company, "AR",
             revaluationDate.AddDays(3), Guid.NewGuid());
         var apAfterSettlement = await reconciliation.RunAsync(company, "AP",
