@@ -13,7 +13,7 @@ namespace ApexERP.API.Controllers
     {
         private readonly ApexErpDbContext _db;
 
-        public CashBankController(ApexErpDbContext db) => _db = db;
+        public CashBankController(ApexErpDbContext db, GlPostingService gl) => _db = db;
 
         [HttpGet("accounts")]
         [HasPermission(Permissions.CashBankRead)]
@@ -44,7 +44,7 @@ namespace ApexERP.API.Controllers
         [HttpPost("accounts/{bankAccountId}/import")]
         [HasPermission(Permissions.CashBankWrite)]
         public IActionResult ImportStatementLines(Guid bankAccountId, List<ImportBankLineRequest> lines) =>
-            Conflict(new
+            StatusCode(410, new
             {
                 error = "Legacy statement ingestion is disabled. Use the authenticated /api/v1/bank-statements import, authentication, matching and independent completeness-certification workflow."
             });
@@ -53,7 +53,7 @@ namespace ApexERP.API.Controllers
         [HttpPost("transactions/{id}/reconcile")]
         [HasPermission(Permissions.ControlsBankRecCertify)]
         public IActionResult ManualReconcile(Guid id) =>
-            Conflict(new
+            StatusCode(410, new
             {
                 error = "Direct manual reconciliation is disabled. Match an independently authenticated bank statement row and complete independent statement certification."
             });
