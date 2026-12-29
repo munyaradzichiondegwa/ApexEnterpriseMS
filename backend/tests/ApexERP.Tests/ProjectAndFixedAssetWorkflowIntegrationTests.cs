@@ -585,6 +585,8 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var winningTimesheetId = outcomes[0] ? firstTimesheetId : secondTimesheetId;
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.AllocateApprovedTimesheetLabourAsync(companyId, winningTimesheetId, payrollRunId, 1m, allocatorId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.AllocateApprovedTimesheetLabourAsync(companyId, thirdTimesheetId, payrollRunId, 400.01m, allocatorId));
         ctx.ProjectCostJournals.Add(new ProjectCostJournal
         {
             CompanyId = companyId, ProjectId = projectId, SourceType = "Timesheet",
