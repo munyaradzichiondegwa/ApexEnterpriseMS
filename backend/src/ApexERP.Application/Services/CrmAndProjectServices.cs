@@ -1767,9 +1767,13 @@ namespace ApexERP.Application.Services
 
                     bool IsExactAllocationReversal(JournalEntry original, JournalEntry reversal)
                     {
-                        if (original.Status != JournalStatus.Reversed ||
+                        if (original.CompanyId != reversal.CompanyId ||
+                            original.Status != JournalStatus.Reversed ||
                             reversal.Status != JournalStatus.Posted ||
                             reversal.ReversalOfId != original.Id ||
+                            original.Source != reversal.Source ||
+                            original.Reference != reversal.Reference ||
+                            reversal.EntryDate.Date < original.EntryDate.Date ||
                             original.Lines.Count != reversal.Lines.Count)
                             return false;
 
