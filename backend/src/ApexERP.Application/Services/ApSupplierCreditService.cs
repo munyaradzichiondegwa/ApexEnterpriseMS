@@ -782,6 +782,18 @@ namespace ApexERP.Application.Services
             Guid companyId, ApInvoice invoice, CancellationToken ct)
         {
             var supplierPayable = invoice.Total - invoice.WhtAmount;
+            var sourceInvoiceJournal = invoice.JournalEntryId.HasValue
+                ? await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value, ct)
+                : null;
+            var invoiceControlLine = sourceInvoiceJournal?.Lines.SingleOrDefault(x =>
+                x.Narrative == "AP: " + invoice.InvoiceNo && x.Credit > 0m);
+            if (invoiceControlLine == null || sourceInvoiceJournal!.Source != JournalSource.AP ||
+                sourceInvoiceJournal.Status != JournalStatus.Posted ||
+                sourceInvoiceJournal.ReversalOfId.HasValue ||
+                sourceInvoiceJournal.Reference != invoice.InvoiceNo)
+                throw new InvalidOperationException("The target invoice's exact posted AP control journal is unavailable for settlement-evidence reconciliation.");
+
             var targetPayments = await _db.ApPayments.Include(x => x.Allocations)
                 .Where(x => x.CompanyId == companyId &&
                     x.Allocations.Any(allocation => allocation.ApInvoiceId == invoice.Id))
@@ -790,7 +802,7 @@ namespace ApexERP.Application.Services
                 .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
             var paymentJournals = paymentJournalIds.Length == 0
                 ? new List<JournalEntry>()
-                : await _db.JournalEntries.Where(x =>
+                : await _db.JournalEntries.Include(x => x.Lines).Where(x =>
                     x.CompanyId == companyId && paymentJournalIds.Contains(x.Id)).ToListAsync(ct);
             var paymentJournalsById = paymentJournals.ToDictionary(x => x.Id);
             foreach (var payment in targetPayments)
@@ -806,6 +818,21 @@ namespace ApexERP.Application.Services
                     payment.Allocations.Count == 0 ||
                     payment.Allocations.Any(allocation => allocation.AmountApplied <= 0m) ||
                     Math.Abs(payment.Allocations.Sum(allocation => allocation.AmountApplied) - payment.Amount) > 0.01m ||
+                    paymentJournal.Lines.Count(line => line.Narrative != null &&
+                        line.Narrative.StartsWith("AP settlement invoice ", StringComparison.Ordinal) &&
+                        line.Debit > 0m && line.Credit == 0m) != payment.Allocations.Count ||
+                    Math.Abs(paymentJournal.Lines.Where(line => line.Narrative != null &&
+                        line.Narrative.StartsWith("AP settlement invoice ", StringComparison.Ordinal))
+                        .Sum(line => line.Debit) - payment.Amount) > 0.01m ||
+                    payment.Allocations.Any(allocation =>
+                    {
+                        var settlementLine = paymentJournal.Lines.SingleOrDefault(line =>
+                            line.Narrative == "AP settlement invoice " + allocation.ApInvoiceId.ToString("N"));
+                        return settlementLine == null || settlementLine.Debit != allocation.AmountApplied ||
+                            settlementLine.Credit != 0m ||
+                            allocation.ApInvoiceId == invoice.Id &&
+                                settlementLine.GlAccountId != invoiceControlLine.GlAccountId;
+                    }) ||
                     await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
                         x.ReversalOfId == paymentJournal.Id && x.Status == JournalStatus.Posted, ct))
                     throw new InvalidOperationException("The target invoice has a payment allocation without an exact, posted and unreversed AP payment journal.");
