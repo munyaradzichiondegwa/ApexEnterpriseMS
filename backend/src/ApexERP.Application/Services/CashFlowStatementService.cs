@@ -123,9 +123,7 @@ namespace ApexERP.Application.Services
                     && journal.Source != JournalSource.FxRevaluation
                     && journal.Source != JournalSource.YearEnd
                     && journal.EntryDate >= start && journal.EntryDate < endExclusive
-                    && (account.CashFlowCategory == CashFlowCategory.Operating
-                        || account.CashFlowCategory == CashFlowCategory.Investing
-                        || account.CashFlowCategory == CashFlowCategory.Financing)
+                    && !cashAccountIds.Contains(account.Id)
                 select new
                 {
                     line.JournalEntryId,
@@ -158,6 +156,12 @@ namespace ApexERP.Application.Services
                 var categories = journalGroup.Select(line => line.CashFlowCategory).Distinct().ToList();
                 var journal = journalGroup.First();
                 var reference = journal.Reference ?? journal.Description ?? journal.EntryNo;
+
+                if (categories.Any(c => c is not (CashFlowCategory.Operating or CashFlowCategory.Investing or CashFlowCategory.Financing)))
+                {
+                    classificationExceptions.Add($"Journal {journal.EntryNo} ({reference}) has an unclassified counterpart; cash movement was not allocated.");
+                    continue;
+                }
 
                 if (categories.Count > 1)
                 {
