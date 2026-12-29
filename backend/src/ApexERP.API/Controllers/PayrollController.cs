@@ -544,11 +544,12 @@ namespace ApexERP.API.Controllers
                     journal.EntryDate.Date == transaction.TransactionDate.Date &&
                     statementLine.TransactionDate.Date == transaction.TransactionDate.Date &&
                     statementLine.Debit == transaction.Credit && statementLine.Credit == transaction.Debit &&
-                    statementLine.Reference == transaction.Reference &&
+                    statementLine.Reference != null && transaction.Reference != null &&
+                    statementLine.Reference.Trim() == transaction.Reference.Trim() &&
                     statementLine.Currency == account.Currency &&
                     account.Currency == snapshot.Currency &&
                     transaction.TransactionDate >= batch.PeriodStart &&
-                    transaction.TransactionDate <= batch.PeriodEnd
+                    transaction.TransactionDate < batch.PeriodEnd
                 orderby transaction.TransactionDate descending
                 select new
                 {
