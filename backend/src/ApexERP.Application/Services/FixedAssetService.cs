@@ -44,6 +44,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("fixed-asset-component-allocation:" +
                     companyId.ToString("N") + ":" + parentAssetId.ToString("N"), token);
                 // Share the asset lifecycle locks with depreciation, revaluation, impairment
@@ -336,6 +337,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 // Serialize registration with disposal and component transfers. A parent
                 // must not be disposed while a new active component is being registered.
                 await _db.AcquireTransactionLockAsync($"fixed-assets:number:{companyId:N}:{assetNo.Trim()}", token);
@@ -466,6 +468,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"fixed-assets:depreciation:{companyId:N}:{periodDate:yyyyMM}", token);
                 if (await _db.DepreciationEntries.AnyAsync(d => d.CompanyId == companyId &&
                     d.PeriodDate.Year == periodDate.Year && d.PeriodDate.Month == periodDate.Month, token))
@@ -559,6 +562,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{assetId:N}", token);
                 var asset = await _db.FixedAssets.Include(a => a.Category)
                     .FirstOrDefaultAsync(a => a.Id == assetId && a.CompanyId == companyId, token)
@@ -652,6 +656,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{assetId:N}", token);
                 var asset = await _db.FixedAssets.Include(a => a.Category)
                     .FirstOrDefaultAsync(a => a.Id == assetId && a.CompanyId == companyId, token)
