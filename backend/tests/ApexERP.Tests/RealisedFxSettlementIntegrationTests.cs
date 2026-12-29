@@ -60,19 +60,28 @@ public sealed class RealisedFxSettlementIntegrationTests
         await using var ctx = db.NewContext(company);
         var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
         var ars = new ArService(ctx, gl); var aps = new ApService(ctx, gl);
-        foreach (var amount in new[] { 40m, 60m })
+        // First partial settlement uses the invoice-date rate; the final settlement
+        // uses a later rate. The remaining carrying value must be released exactly once.
+        await ars.ReceiveAndAllocateAsync(company, customer, date, "EUR", 40m, PaymentMethod.BankTransfer,
+            "FX-AR-PARTIAL", bank, ar, new Dictionary<Guid, decimal> { [ai] = 40m });
+        await aps.PayAndAllocateAsync(company, supplier, date, "EUR", 40m, PaymentMethod.BankTransfer,
+            bank, ap, new Dictionary<Guid, decimal> { [pi] = 40m });
+        await using (var rates = db.NewContext(company))
         {
-            await ars.ReceiveAndAllocateAsync(company, customer, date, "EUR", amount, PaymentMethod.BankTransfer,
-                "FX", bank, ar, new Dictionary<Guid, decimal> { [ai] = amount });
-            await aps.PayAndAllocateAsync(company, supplier, date, "EUR", amount, PaymentMethod.BankTransfer,
-                bank, ap, new Dictionary<Guid, decimal> { [pi] = amount });
+            rates.ExchangeRates.Add(new ExchangeRate { CompanyId = company, FromCurrency = "EUR",
+                ToCurrency = "USD", RateDate = date.AddDays(1), Rate = 1.3m, RateSource = "final settlement test rate" });
+            await rates.SaveChangesAsync();
         }
+        await ars.ReceiveAndAllocateAsync(company, customer, date.AddDays(1), "EUR", 60m, PaymentMethod.BankTransfer,
+            "FX-AR-FINAL", bank, ar, new Dictionary<Guid, decimal> { [ai] = 60m });
+        await aps.PayAndAllocateAsync(company, supplier, date.AddDays(1), "EUR", 60m, PaymentMethod.BankTransfer,
+            bank, ap, new Dictionary<Guid, decimal> { [pi] = 60m });
         Assert.Equal(0m, (await ctx.ArInvoices.SingleAsync(x => x.Id == ai)).Outstanding);
         Assert.Equal(0m, (await ctx.ApInvoices.SingleAsync(x => x.Id == pi)).Outstanding);
         var lines = await ctx.JournalLines.Where(x => x.JournalEntry!.CompanyId == company &&
             (x.GlAccountId == gain || x.GlAccountId == loss)).ToListAsync();
-        Assert.Equal(20m, lines.Where(x => x.GlAccountId == gain).Sum(x => x.BaseCredit));
-        Assert.Equal(20m, lines.Where(x => x.GlAccountId == loss).Sum(x => x.BaseDebit));
+        Assert.Equal(26m, lines.Where(x => x.GlAccountId == gain).Sum(x => x.BaseCredit));
+        Assert.Equal(26m, lines.Where(x => x.GlAccountId == loss).Sum(x => x.BaseDebit));
         Assert.Equal(4, lines.Count);
     }
 }
