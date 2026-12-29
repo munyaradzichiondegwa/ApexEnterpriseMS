@@ -336,10 +336,11 @@ namespace ApexERP.Application.Services
 
                 // The payer's AP control comes from the rule where the payee is sender and
                 // payer is receiver; the payee's AR control comes from the reverse direction.
-                var payerRule = await _db.InterCompanyRules.IgnoreQueryFilters()
-                    .FirstOrDefaultAsync(r => r.CompanyId == payeeCompanyId &&
-                        r.FromCompanyId == payeeCompanyId && r.ToCompanyId == payerCompanyId && r.IsActive, token)
-                    ?? throw new InvalidOperationException($"No active inter-company rule configured for {payeeCompanyId} -> {payerCompanyId}.");
+                var payerRuleExists = await _db.InterCompanyRules.IgnoreQueryFilters().AnyAsync(r =>
+                    r.CompanyId == payeeCompanyId && r.FromCompanyId == payeeCompanyId &&
+                    r.ToCompanyId == payerCompanyId && r.IsActive, token);
+                if (!payerRuleExists)
+                    throw new InvalidOperationException($"No active inter-company rule configured for {payeeCompanyId} -> {payerCompanyId}.");
                 var payeeRule = await _db.InterCompanyRules.IgnoreQueryFilters()
                     .FirstOrDefaultAsync(r => r.CompanyId == payerCompanyId &&
                         r.FromCompanyId == payerCompanyId && r.ToCompanyId == payeeCompanyId && r.IsActive, token)
