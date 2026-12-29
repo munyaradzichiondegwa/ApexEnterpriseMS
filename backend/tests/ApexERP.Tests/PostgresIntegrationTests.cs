@@ -1245,6 +1245,7 @@ namespace ApexERP.Tests
         {
             await using var db = await TestDb.CreateAsync();
             var company = Guid.NewGuid();
+            var tenantId = Guid.NewGuid();
             var otherCompany = Guid.NewGuid();
             var customerId = Guid.NewGuid();
             var wrongCustomerId = Guid.NewGuid();
@@ -1278,11 +1279,12 @@ namespace ApexERP.Tests
                 ["wht"] = new() { CompanyId = company, Code = "2230", Name = "WHT Payable", Type = GlAccountType.Liability }
             };
             var effectiveFrom = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-            await using (var seed = db.NewContext(company))
+            await using (var seed = db.NewContext(company, tenantId: tenantId))
             {
+                seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Tax settlement tenant" });
                 seed.Companies.Add(new Company
                 {
-                    Id = company, Name = "Tax settlement component allocation",
+                    Id = company, TenantId = tenantId, Name = "Tax settlement component allocation",
                     BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
                 });
                 seed.GlAccounts.AddRange(accounts.Values);
@@ -1373,7 +1375,7 @@ namespace ApexERP.Tests
             Guid arInvoiceId2;
             Guid arLine1Id2;
             Guid arLine2Id2;
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var ar = new ArService(ctx, Gl(ctx));
                 var invoice = await ar.CreateInvoiceAsync(company, customerId, Oct15, "USD", 1m,
@@ -1404,7 +1406,7 @@ namespace ApexERP.Tests
             Guid apInvoiceId2;
             Guid apLine1Id2;
             Guid apLine2Id2;
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var ap = new ApService(ctx, Gl(ctx));
                 var invoice = await ap.CreateInvoiceAsync(company, supplierId, Oct15, "USD", 1m,
@@ -1441,7 +1443,7 @@ namespace ApexERP.Tests
             Guid arVat2b;
             Guid apVat1b;
             Guid apVat2b;
-            await using (var verify = db.NewContext(company))
+            await using (var verify = db.NewContext(company, tenantId: tenantId))
             {
                 var arTaxes = await verify.InvoiceTaxComponents.Where(x => x.InvoiceKind == "AR" && x.InvoiceId == arInvoiceId).ToListAsync();
                 var apTaxes = await verify.InvoiceTaxComponents.Where(x => x.InvoiceKind == "AP" && x.InvoiceId == apInvoiceId).ToListAsync();
@@ -1461,7 +1463,7 @@ namespace ApexERP.Tests
                 apVat2b = apTaxes2.Single(x => x.InvoiceLineId == apLine2Id2 && x.TaxType == TaxType.VAT).Id;
             }
 
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var ar = new ArService(ctx, Gl(ctx));
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -1482,7 +1484,7 @@ namespace ApexERP.Tests
                         PaymentMethod.BankTransfer, "AR-TAX-PARTIAL-MISSING", accounts["bank"].Id,
                         accounts["ar"].Id, noEvidence));
             }
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var ar = new ArService(ctx, Gl(ctx));
                 var allocations = new Dictionary<Guid, decimal> { [arInvoiceId] = 115m, [arInvoiceId2] = 115m };
@@ -1502,7 +1504,7 @@ namespace ApexERP.Tests
                     accounts["ar"].Id, allocations, componentAllocations: components);
             }
 
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var audit = new AuditService(ctx);
                 var settings = new SettingsService(ctx);
@@ -1521,7 +1523,7 @@ namespace ApexERP.Tests
                     ap.PayAndAllocateAsync(company, supplierId, Oct15, "USD", 105m,
                         PaymentMethod.BankTransfer, accounts["bank"].Id, accounts["ap"].Id, noEvidence));
             }
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var ap = new ApService(ctx, Gl(ctx));
                 var allocations = new Dictionary<Guid, decimal> { [apInvoiceId] = 105m, [apInvoiceId2] = 105m };
@@ -1541,7 +1543,7 @@ namespace ApexERP.Tests
                     allocations, componentAllocations: components);
             }
 
-            await using (var verify = db.NewContext(company))
+            await using (var verify = db.NewContext(company, tenantId: tenantId))
             {
                 var arAllocation = await verify.ArReceiptAllocations.SingleAsync(x => x.ArInvoiceId == arInvoiceId);
                 arAllocationId = arAllocation.Id;
@@ -1570,25 +1572,25 @@ namespace ApexERP.Tests
 
             // Approved mappings, budget policies, posted tax components and settlement
             // evidence remain immutable after their valid source relationships exist.
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var mapping = await ctx.TaxAccountMappings.SingleAsync(x => x.Id == arMappingId);
                 mapping.GlAccountId = accounts["vatIn"].Id;
                 await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.SaveChangesAsync());
             }
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var policy = await ctx.PublicSectorTaxBudgetPolicies.SingleAsync(x => x.Id == policyId);
                 policy.Treatment = TaxBudgetTreatment.ExcludeFromBudgetActual;
                 await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.SaveChangesAsync());
             }
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var component = await ctx.InvoiceTaxComponents.SingleAsync(x => x.Id == arVat1);
                 component.Amount = 16m;
                 await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.SaveChangesAsync());
             }
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var allocation = await ctx.SettlementComponentAllocations.SingleAsync(x => x.Id == arSettlementComponentId);
                 allocation.AmountApplied = 11m;
@@ -1686,7 +1688,7 @@ namespace ApexERP.Tests
             async Task<Guid> SeedWhtRemittanceBankTransactionAsync(
                 decimal journalAmount, decimal debit, decimal credit, string reference)
             {
-                await using var ctx = db.NewContext(company);
+                await using var ctx = db.NewContext(company, tenantId: tenantId);
                 var journal = await Gl(ctx).PostAsync(company, Oct15, JournalSource.Manual,
                     "WHT remittance", reference,
                     new[] { Dr(accounts["wht"].Id, journalAmount), Cr(accounts["bank"].Id, journalAmount) });
@@ -1724,7 +1726,7 @@ namespace ApexERP.Tests
                     ('{Guid.NewGuid()}', '{company}', 'TX', '{validRemittanceId}', '{apInvoiceId}',
                      1, NULL, '{apWht}', 20, NOW());
                 """);
-            await using (var verifyRemittance = db.NewContext(company))
+            await using (var verifyRemittance = db.NewContext(company, tenantId: tenantId))
             {
                 var remittance = await verifyRemittance.SettlementComponentAllocations.SingleAsync(x =>
                     x.SettlementKind == "TX" && x.SettlementAllocationId == validRemittanceId);
