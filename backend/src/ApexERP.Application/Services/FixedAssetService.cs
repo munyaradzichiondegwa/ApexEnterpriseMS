@@ -858,7 +858,7 @@ namespace ApexERP.Application.Services
                 join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
                 where acquisitionLineIds.Contains(line.Id) && journal.CompanyId == companyId
                 select new { line.Id, line.GlAccountId, line.Debit, line.Credit, line.Currency,
-                    line.ExchangeRate, line.BaseDebit, line.BaseCredit, journal.Status,
+                    line.ExchangeRate, line.BaseDebit, line.BaseCredit, line.CostCentreId, line.FundCentreId, line.GrantId, line.ProjectId, line.Narrative, journal.Status,
                     journal.ReversalOfId, journal.EntryDate, journal.Source, journal.Reference,
                     JournalId = journal.Id })
                 .ToDictionaryAsync(x => x.Id, ct);
