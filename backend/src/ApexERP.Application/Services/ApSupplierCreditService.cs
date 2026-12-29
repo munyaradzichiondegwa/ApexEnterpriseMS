@@ -742,6 +742,15 @@ namespace ApexERP.Application.Services
                 if (!targetJournalPosted || invoice.Status is InvoiceStatus.Cancelled or InvoiceStatus.Draft)
                     throw new InvalidOperationException("A supplier credit application can only be reversed while its target AP invoice journal remains posted and unreversed.");
                 await EnsureInvoiceSettlementEvidenceAsync(companyId, invoice, token);
+                var applicationFxJournal = await ValidateSupplierCreditApplicationFxJournalAsync(
+                    companyId, application, note, invoice, token);
+                if (applicationFxJournal != null)
+                {
+                    if (applicationFxJournal.Status != JournalStatus.Posted)
+                        throw new InvalidOperationException("The supplier-credit FX settlement journal is not in a reversible posted state.");
+                    await _gl.ReverseAsync(companyId, applicationFxJournal.Id, reversalDate,
+                        "Supplier credit application reversal: " + reason.Trim(), token, reversedBy);
+                }
                 var activeAppliedBeforeReversal = await _db.ApSupplierCreditApplications.Where(x =>
                     x.CompanyId == companyId && x.ApSupplierCreditNoteId == note.Id && !x.ReversedAtUtc.HasValue)
                     .SumAsync(x => (decimal?)x.AppliedAmount, token) ?? 0m;
@@ -760,6 +769,88 @@ namespace ApexERP.Application.Services
                 await _db.SaveChangesAsync(token);
                 return application;
             }, ct);
+        }
+
+        private async Task<JournalEntry?> ValidateSupplierCreditApplicationFxJournalAsync(
+            Guid companyId, ApSupplierCreditApplication application, ApSupplierCreditNote note,
+            ApInvoice invoice, CancellationToken ct)
+        {
+            var difference = JournalValidator.Round(
+                JournalValidator.Round(application.AppliedAmount * note.ExchangeRate) -
+                JournalValidator.Round(application.AppliedAmount * invoice.ExchangeRate));
+            var reference = "AP-SUPPLIER-CREDIT-APPLICATION:" + application.Id.ToString("N");
+            var journals = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                x.CompanyId == companyId && x.Source == JournalSource.AP && x.Reference == reference)
+                .ToListAsync(ct);
+            if (difference == 0m)
+            {
+                if (journals.Count != 0)
+                    throw new InvalidOperationException("A same-rate supplier-credit application must not carry an FX adjustment journal.");
+                return null;
+            }
+            if (journals.Count != 1)
+                throw new InvalidOperationException("A cross-rate supplier-credit application requires exactly one source-linked FX adjustment journal.");
+            var journal = journals[0];
+            var functionalCurrency = await _db.Companies.IgnoreQueryFilters()
+                .Where(x => x.Id == companyId && _db.CurrentCompanyId == companyId)
+                .Select(x => x.FunctionalCurrency ?? x.BaseCurrency)
+                .SingleOrDefaultAsync(ct);
+            if (string.IsNullOrWhiteSpace(functionalCurrency))
+                throw new InvalidOperationException("The company's functional currency is unavailable for supplier-credit FX evidence.");
+            var apLines = journal.Lines.Where(x => x.GlAccountId == note.ApControlAccountId).ToList();
+            var fxLines = journal.Lines.Where(x => x.GlAccountId != note.ApControlAccountId).ToList();
+            var expectedApDebit = difference < 0m ? -difference : 0m;
+            var expectedApCredit = difference > 0m ? difference : 0m;
+            var expectedFxDebit = difference > 0m ? difference : 0m;
+            var expectedFxCredit = difference < 0m ? -difference : 0m;
+            var expectedFxType = difference > 0m ? GlAccountType.Expense : GlAccountType.Income;
+            var fxAccount = fxLines.Count == 1
+                ? await _db.GlAccounts.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == fxLines[0].GlAccountId, ct)
+                : null;
+            if (journal.EntryDate.Date != application.ApplicationDate.Date ||
+                journal.ReversalOfId.HasValue || journal.Lines.Count != 2 ||
+                apLines.Count != 1 || fxLines.Count != 1 || fxAccount == null ||
+                fxAccount.Type != expectedFxType ||
+                apLines[0].Debit != expectedApDebit || apLines[0].Credit != expectedApCredit ||
+                fxLines[0].Debit != expectedFxDebit || fxLines[0].Credit != expectedFxCredit ||
+                journal.Lines.Any(x => !string.Equals(x.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                    Math.Abs(x.ExchangeRate - 1m) > 0.0000001m ||
+                    Math.Abs(x.BaseDebit - x.Debit) > 0.01m ||
+                    Math.Abs(x.BaseCredit - x.Credit) > 0.01m ||
+                    x.ProjectId != invoice.ProjectId || x.GrantId != invoice.GrantId ||
+                    x.FundCentreId != invoice.FundCentreId) ||
+                Math.Abs(journal.Lines.Sum(x => x.Debit) - Math.Abs(difference)) > 0.01m ||
+                Math.Abs(journal.Lines.Sum(x => x.Credit) - Math.Abs(difference)) > 0.01m)
+                throw new InvalidOperationException("The supplier-credit FX journal does not reconcile to the exact application amount, target AP control account, functional currency and project/fund/ grant dimensions.");
+
+            var reversals = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                x.CompanyId == companyId && x.ReversalOfId == journal.Id).ToListAsync(ct);
+            if (journal.Status == JournalStatus.Posted)
+            {
+                if (reversals.Count != 0)
+                    throw new InvalidOperationException("A posted supplier-credit FX journal has an unexpected reversal pointer.");
+            }
+            else if (journal.Status == JournalStatus.Reversed)
+            {
+                if (reversals.Count != 1 || reversals[0].Status != JournalStatus.Posted ||
+                    reversals[0].Source != JournalSource.AP || reversals[0].Reference != journal.Reference ||
+                    reversals[0].EntryDate < journal.EntryDate ||
+                    reversals[0].Lines.Count != journal.Lines.Count ||
+                    journal.Lines.Any(original => !reversals[0].Lines.Any(reversal =>
+                        reversal.GlAccountId == original.GlAccountId &&
+                        reversal.Debit == original.Credit && reversal.Credit == original.Debit &&
+                        reversal.Currency == original.Currency && reversal.ExchangeRate == original.ExchangeRate &&
+                        reversal.ProjectId == original.ProjectId && reversal.GrantId == original.GrantId &&
+                        reversal.FundCentreId == original.FundCentreId)))
+                    throw new InvalidOperationException("The supplier-credit FX journal has an invalid or incomplete reversal chain.");
+                if (!application.ReversedAtUtc.HasValue ||
+                    reversals[0].EntryDate.Date != application.ReversedAtUtc.Value.Date)
+                    throw new InvalidOperationException("The supplier-credit FX reversal date does not match the application reversal date.");
+            }
+            else
+                throw new InvalidOperationException("The supplier-credit FX journal is not posted or reversed.");
+            return journal;
         }
 
         public Task<ApSupplierCreditNote> ReverseSupplierCreditNoteAsync(
@@ -790,6 +881,22 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.ApSupplierCreditNoteId == note.Id &&
                     x.ReversedAtUtc.HasValue && x.ReversedAtUtc.Value.Date > reversalDate.Date, token))
                     throw new InvalidOperationException("A credit note reversal cannot precede the reversal of its applications.");
+                var priorApplications = await _db.ApSupplierCreditApplications.Where(x =>
+                    x.CompanyId == companyId && x.ApSupplierCreditNoteId == note.Id).ToListAsync(token);
+                foreach (var priorApplication in priorApplications)
+                {
+                    var targetInvoice = await _db.ApInvoices.FirstOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Id == priorApplication.ApInvoiceId, token)
+                        ?? throw new InvalidOperationException("A historical supplier-credit application target invoice is missing.");
+                    var fxJournal = await ValidateSupplierCreditApplicationFxJournalAsync(
+                        companyId, priorApplication, note, targetInvoice, token);
+                    if (fxJournal != null && (!priorApplication.ReversedAtUtc.HasValue ||
+                        fxJournal.Status != JournalStatus.Reversed ||
+                        !await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                            x.ReversalOfId == fxJournal.Id && x.Status == JournalStatus.Posted &&
+                            x.EntryDate.Date == priorApplication.ReversedAtUtc.Value.Date, token)))
+                        throw new InvalidOperationException("A supplier credit note cannot be reversed while an application FX journal lacks its exact posted reversal evidence.");
+                }
                 var originalJournalPosted = await _db.JournalEntries.AnyAsync(x =>
                     x.CompanyId == companyId && x.Id == note.JournalEntryId.Value && x.Status == JournalStatus.Posted, token);
                 if (!originalJournalPosted || await _db.JournalEntries.AnyAsync(x =>
