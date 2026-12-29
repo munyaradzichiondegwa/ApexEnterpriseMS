@@ -226,6 +226,16 @@ public sealed class FxSettlementPostingIntegrationTests
             company, ap, firstApInvoice, false, "EUR", "USD", revaluationDate.AddDays(5), 50m, 50m, default);
         Assert.Equal(65m, arAfterSecondRevaluation);
         Assert.Equal(65m, apAfterSecondRevaluation);
+        var arAfterSecondRevaluationReconciliation = await reconciliation.RunAsync(company, "AR",
+            revaluationDate.AddDays(4), Guid.NewGuid());
+        var apAfterSecondRevaluationReconciliation = await reconciliation.RunAsync(company, "AP",
+            revaluationDate.AddDays(4), Guid.NewGuid());
+        Assert.Equal("Reconciled", arAfterSecondRevaluationReconciliation.Status);
+        Assert.Equal("Reconciled", apAfterSecondRevaluationReconciliation.Status);
+        Assert.Equal(130m, arAfterSecondRevaluationReconciliation.SubledgerTotal);
+        Assert.Equal(130m, arAfterSecondRevaluationReconciliation.GlTotal);
+        Assert.Equal(130m, apAfterSecondRevaluationReconciliation.SubledgerTotal);
+        Assert.Equal(130m, apAfterSecondRevaluationReconciliation.GlTotal);
 
         // A legacy aggregate revaluation in a different currency on the same shared
         // control account must not block settlement of the EUR invoice.
