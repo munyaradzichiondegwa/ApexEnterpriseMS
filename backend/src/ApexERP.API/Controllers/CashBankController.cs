@@ -31,7 +31,7 @@ namespace ApexERP.API.Controllers
             var glAccount = await _db.GlAccounts.FirstOrDefaultAsync(x =>
                 x.CompanyId == CompanyId && x.Id == b.GlAccountId);
             if (glAccount == null) return BadRequest(new { error = "The bank account must map to an existing GL account in the active company." });
-            if (glAccount.Type != GlAccountType.Asset || !glAccount.IsBankAccount)
+            if (!glAccount.IsActive || glAccount.Type != GlAccountType.Asset || !glAccount.IsBankAccount)
                 return BadRequest(new { error = "A registered bank/cash account must map to an active bank-designated asset GL account." });
             if (!string.Equals(glAccount.Currency, b.Currency, StringComparison.OrdinalIgnoreCase))
                 return BadRequest(new { error = "The bank account currency must match its mapped GL account currency." });
