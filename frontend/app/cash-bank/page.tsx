@@ -33,6 +33,8 @@ export default function CashBankPage() {
       setEligibleJournals([]);
       return;
     }
+    setTransactions([]);
+    setEligibleJournals([]);
     setRegisterForm({ journalEntryId: "", bankReference: "" });
     api.get(`/cashbank/accounts/${selected}/transactions`).then((r) => setTransactions(r.data)).catch(() => {});
     if (can("cashbank.write")) {
@@ -119,7 +121,7 @@ export default function CashBankPage() {
               <p className="text-xs text-slate-500">Creates an unreconciled cashbook movement from an existing posted GL journal. It does not post another journal or bypass bank-statement authentication.</p>
               <div>
                 <label className="label">Posted journal</label>
-                <select className="input" required value={registerForm.journalEntryId}
+                <select className="input" aria-label="Posted journal" required value={registerForm.journalEntryId}
                   onChange={(e) => setRegisterForm({ ...registerForm, journalEntryId: e.target.value })}>
                   <option value="">Select a posted bank journal</option>
                   {eligibleJournals.map((j:any) => <option key={j.journalEntryId} value={j.journalEntryId}>
