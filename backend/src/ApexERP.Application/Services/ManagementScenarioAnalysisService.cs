@@ -98,7 +98,7 @@ public sealed class ManagementScenarioAnalysisService
             throw new InvalidOperationException("The selected fund centre is not in the authenticated company.");
         if (request.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x => x.Id == request.CostCentreId && x.CompanyId == companyId, ct))
             throw new InvalidOperationException("The selected cost centre is not in the authenticated company.");
-        if (request.BranchId.HasValue && !await _db.Branches.AnyAsync(x => x.Id == request.BranchId && x.CompanyId == companyId, ct))
+        if (request.BranchId.HasValue && !await _db.OrganisationalBranches.AnyAsync(x => x.Id == request.BranchId && x.CompanyId == companyId, ct))
             throw new InvalidOperationException("The selected branch is not in the authenticated company.");
         if (request.SegmentId.HasValue && !await _db.Segments.AnyAsync(x => x.Id == request.SegmentId && x.CompanyId == companyId, ct))
             throw new InvalidOperationException("The selected segment is not in the authenticated company.");

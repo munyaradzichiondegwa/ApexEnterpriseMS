@@ -29,7 +29,7 @@ public sealed class ManagementScenarioDimensionScopeIntegrationTests
         {
             seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Management dimension tenant" });
             seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Management entity", BaseCurrency = "USD", FunctionalCurrency = "USD" });
-            seed.Branches.AddRange(
+            seed.OrganisationalBranches.AddRange(
                 new OrganisationalBranch { Id = branchId, CompanyId = companyId, Code = "HQ", Name = "Head Office" },
                 new OrganisationalBranch { Id = otherBranchId, CompanyId = companyId, Code = "NORTH", Name = "North Branch" });
             seed.Segments.Add(new Segment { Id = segmentId, CompanyId = companyId, Code = "SERVICES", Name = "Services" });
