@@ -22,7 +22,7 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.CashBankRead)]
         public async Task<IActionResult> GetAccounts(CancellationToken ct)
         {
-            var accounts = await _db.BankAccounts.Where(b => b.CompanyId == CompanyId)
+            var accounts = await _db.BankAccounts.AsNoTracking().Where(b => b.CompanyId == CompanyId)
                 .OrderBy(b => b.Name).ToListAsync(ct);
             var balances = await (
                 from bank in _db.BankAccounts.AsNoTracking()
