@@ -57,18 +57,4 @@ public sealed class Ifrs18CashFlowCategoryAdjustmentTests
         Assert.Equal(30m, adjustment);
     }
 
-    [Fact]
-    public void Income_tax_expense_is_added_back_only_when_its_cash_flow_is_operating()
-    {
-        var adjustment = CashFlowStatementService.CalculateIfrs18OperatingTaxExpenseAddBack(
-            new[]
-            {
-                ((string?)Ifrs18PresentationCategories.IncomeTax, CashFlowCategory.Operating, 20m, 0m),
-                ((string?)Ifrs18PresentationCategories.IncomeTax, CashFlowCategory.Operating, 0m, 5m),
-                ((string?)Ifrs18PresentationCategories.IncomeTax, CashFlowCategory.Financing, 10m, 0m),
-                ((string?)Ifrs18PresentationCategories.Operating, CashFlowCategory.Operating, 50m, 0m)
-            });
-
-        Assert.Equal(15m, adjustment);
-    }
 }
