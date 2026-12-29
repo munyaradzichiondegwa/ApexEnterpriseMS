@@ -63,9 +63,9 @@ public sealed class CashBankLegacyEndpointSecurityTests
             }
         };
 
-        var legacyImport = await controller.ImportStatementLines(bankAccountId, new List<ImportBankLineRequest>());
+        var legacyImport = controller.ImportStatementLines(bankAccountId, new List<ImportBankLineRequest>());
         Assert.Equal(StatusCodes.Status410Gone, Assert.IsType<ObjectResult>(legacyImport).StatusCode);
-        var legacyReconcile = await controller.ManualReconcile(bankTransactionId);
+        var legacyReconcile = controller.ManualReconcile(bankTransactionId);
         Assert.Equal(StatusCodes.Status410Gone, Assert.IsType<ObjectResult>(legacyReconcile).StatusCode);
 
         var unchanged = await context.BankTransactions.SingleAsync(x => x.Id == bankTransactionId);
