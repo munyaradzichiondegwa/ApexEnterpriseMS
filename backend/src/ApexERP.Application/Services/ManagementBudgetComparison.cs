@@ -14,6 +14,7 @@ public static class ManagementBudgetComparison
     public static bool IsAlignedPublicSectorScope(BudgetPerformanceReport budget,
         ManagementScenarioAnalysis scenarios, ManagementScenarioAnalysisRequest request) =>
         budget.Comparable && request.FundCentreId.HasValue && !request.CostCentreId.HasValue &&
+        !request.BranchId.HasValue && !request.SegmentId.HasValue &&
         scenarios.ActualsScope == "fund-centre" &&
         budget.PeriodStart?.Date == scenarios.ForecastStart.Date &&
         budget.PeriodEnd?.Date == scenarios.ForecastStart.AddMonths(scenarios.HorizonMonths).AddDays(-1).Date;
