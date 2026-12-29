@@ -315,9 +315,12 @@ namespace ApexERP.Application.Services
             Guid arControlAccountId, Dictionary<Guid, decimal> allocations, CancellationToken ct = default,
             IReadOnlyCollection<SettlementComponentInput>? componentAllocations = null)
         {
-            return _db.InTransactionAsync(token => ReceiveAndAllocateCoreAsync(
-                    companyId, customerId, receiptDate, currency, amount, method, reference, bankGlAccountId,
-                    arControlAccountId, allocations, token, componentAllocations), ct);
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await ReceiveAndAllocateCoreAsync(companyId, customerId, receiptDate, currency, amount,
+                    method, reference, bankGlAccountId, arControlAccountId, allocations, token, componentAllocations);
+            }, ct);
         }
 
         private async Task<ArReceipt> ReceiveAndAllocateCoreAsync(Guid companyId, Guid customerId, DateTime receiptDate,
