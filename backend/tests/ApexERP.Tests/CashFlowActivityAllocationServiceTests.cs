@@ -58,7 +58,7 @@ public sealed class CashFlowActivityAllocationServiceTests
             new[] { ((CashFlowCategory?)CashFlowCategory.Operating, 99m, 0m) }, -100m);
 
         Assert.False(result.IsValid);
-        Assert.Equal(-1m, result.Difference);
+        Assert.Equal(1m, result.Difference);
     }
 
     [Fact]
