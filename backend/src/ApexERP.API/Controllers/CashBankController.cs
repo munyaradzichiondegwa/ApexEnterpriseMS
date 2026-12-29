@@ -26,7 +26,7 @@ namespace ApexERP.API.Controllers
         [HttpGet("eligible-gl-accounts")]
         [HasPermission(Permissions.CashBankWrite)]
         public async Task<IActionResult> GetEligibleBankGlAccounts(CancellationToken ct) =>
-            Ok(await _db.GlAccounts.Where(a => a.CompanyId == CompanyId && a.IsActive &&
+            Ok(await _db.GlAccounts.AsNoTracking().Where(a => a.CompanyId == CompanyId && a.IsActive &&
                     a.IsPostable && a.Type == GlAccountType.Asset && a.IsBankAccount &&
                     !_db.BankAccounts.Any(b => b.CompanyId == CompanyId && b.GlAccountId == a.Id))
                 .OrderBy(a => a.Code)
@@ -50,7 +50,7 @@ namespace ApexERP.API.Controllers
             if (glAccount == null) return BadRequest(new { error = "The bank account must map to an existing GL account in the active company." });
             if (!glAccount.IsActive || glAccount.Type != GlAccountType.Asset || !glAccount.IsBankAccount)
                 return BadRequest(new { error = "A registered bank/cash account must map to an active bank-designated asset GL account." });
-            if (!string.Equals(glAccount.Currency, b.Currency, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(glAccount.Currency.Trim(), currency, StringComparison.OrdinalIgnoreCase))
                 return BadRequest(new { error = "The bank account currency must match its mapped GL account currency." });
             if (await _db.BankAccounts.AnyAsync(x =>
                 x.CompanyId == CompanyId && x.GlAccountId == b.GlAccountId))
