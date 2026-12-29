@@ -32,13 +32,14 @@ namespace ApexERP.Application.Services
         {
             if (periodStart == default || periodEnd == default || periodStart.Date > periodEnd.Date)
                 throw new ArgumentException("A valid statement-of-changes-in-equity reporting period is required.");
+            var periodStartInclusive = ReportingDates.StartInclusive(periodStart);
             var periodEndExclusive = ReportingDates.EndExclusive(periodEnd);
             var equityAccounts = await _db.GlAccounts
                 .Where(a => a.CompanyId == companyId && a.Type == GlAccountType.Equity)
                 .ToListAsync(ct);
 
             // Opening balances: trial balance as of the day before the period starts.
-            var openingTb = await _reporting.GetTrialBalanceAsync(companyId, periodStart.AddDays(-1), ct);
+            var openingTb = await _reporting.GetTrialBalanceAsync(companyId, periodStartInclusive.AddDays(-1), ct);
             var openingByCode = openingTb.Where(l => l.Type == GlAccountType.Equity).ToDictionary(l => l.Code, l => l.Credit - l.Debit);
 
             // Period movements per equity account, split by nature using JournalSource/OciCategory.
@@ -46,13 +47,13 @@ namespace ApexERP.Application.Services
                 .Where(l => equityAccounts.Select(a => a.Id).Contains(l.GlAccountId)
                             && l.JournalEntry!.CompanyId == companyId
                             && (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed)
-                            && l.JournalEntry.EntryDate >= periodStart && l.JournalEntry.EntryDate < periodEndExclusive)
+                            && l.JournalEntry.EntryDate >= periodStartInclusive && l.JournalEntry.EntryDate < periodEndExclusive)
                 .Select(l => new { l.GlAccountId, l.BaseDebit, l.BaseCredit, Source = l.JournalEntry!.Source })
                 .ToListAsync(ct);
 
-            var incomeStatement = await _reporting.GetIncomeStatementAsync(companyId, periodStart, periodEnd, ct);
+            var incomeStatement = await _reporting.GetIncomeStatementAsync(companyId, periodStartInclusive, periodEnd.Date, ct);
             var dividends = await _db.DividendDeclarations
-                .Where(d => d.CompanyId == companyId && d.DeclarationDate >= periodStart && d.DeclarationDate <= periodEnd)
+                .Where(d => d.CompanyId == companyId && d.DeclarationDate >= periodStartInclusive && d.DeclarationDate < periodEndExclusive)
                 .SumAsync(d => d.Amount, ct);
 
             var result = new List<EquityAccountMovement>();
@@ -82,7 +83,7 @@ namespace ApexERP.Application.Services
                 totalClosing += closing;
             }
 
-            return new StatementOfChangesInEquityResult(periodStart, periodEnd, result, totalOpening, totalClosing);
+            return new StatementOfChangesInEquityResult(periodStartInclusive, periodEnd.Date, result, totalOpening, totalClosing);
         }
     }
 }
