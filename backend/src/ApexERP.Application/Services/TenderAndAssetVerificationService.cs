@@ -77,12 +77,14 @@ namespace ApexERP.Application.Services
         private readonly AuditService _audit;
         private readonly ZimbabweProcurementCalendarService _procurementCalendar;
         private readonly ProcurementLifecycleService _procurementLifecycle;
+        private readonly Func<DateTime> _utcNow;
 
         public TenderService(ApexErpDbContext db, ApprovalChainService approvalChains, AuditService? audit = null,
             ZimbabweProcurementCalendarService? procurementCalendar = null,
-            ProcurementLifecycleService? procurementLifecycle = null)
+            ProcurementLifecycleService? procurementLifecycle = null, Func<DateTime>? utcNow = null)
         {
             _db = db;
+            _utcNow = utcNow ?? (() => DateTime.UtcNow);
             _approvalChains = approvalChains;
             _audit = audit ?? new AuditService(db);
             _procurementCalendar = procurementCalendar ?? new ZimbabweProcurementCalendarService(db, _audit);
@@ -109,7 +111,7 @@ namespace ApexERP.Application.Services
                 var todayInZimbabwe = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
                 if (gazettePublicationDate > todayInZimbabwe)
                     throw new InvalidOperationException("The Gazette publication date cannot be in the future.");
-                if (proposedClosingDateTime <= DateTimeOffset.UtcNow)
+                if (proposedClosingDateTime.UtcDateTime <= _utcNow())
                     throw new InvalidOperationException("A new tender must have a future submission deadline.");
                 var calculation = await _procurementCalendar.CalculateCompetitiveBiddingDeadlineAsync(
                     companyId, gazettePublicationDate, procurementScope, token);
@@ -394,7 +396,7 @@ namespace ApexERP.Application.Services
                     b.TenderNoticeId == tenderNoticeId && b.VendorId == vendorId, token))
                     throw new InvalidOperationException("This vendor has already submitted a bid for this tender.");
 
-                var now = DateTime.UtcNow;
+                var now = _utcNow();
                 var bid = new TenderBid
                 {
                     CompanyId = companyId,
