@@ -41,20 +41,18 @@ public sealed class GroupCashFlowStatementServiceTests
     }
 
 
-    [Theory]
-    [InlineData(new CashFlowCategory[] { }, null)]
-    [InlineData(new[] { CashFlowCategory.Operating, CashFlowCategory.Operating }, CashFlowCategory.Operating)]
-    [InlineData(new[] { CashFlowCategory.Investing, CashFlowCategory.NotApplicable }, null)]
-    [InlineData(new[] { CashFlowCategory.Operating, CashFlowCategory.Financing }, null)]
-    [InlineData(new[] { CashFlowCategory.Financing }, CashFlowCategory.Financing)]
-    public void Cash_flow_classification_requires_one_explicit_counterpart_category(
-        CashFlowCategory[] categories, CashFlowCategory? expected)
+    [Fact]
+    public void Cash_flow_classification_requires_one_explicit_counterpart_category()
     {
-        var method = typeof(GroupCashFlowStatementService).GetMethod(
-            "ResolveCashCategory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-        Assert.NotNull(method);
-        var actual = method!.Invoke(null, new object[] { categories });
-        Assert.Equal(expected, actual is null ? null : (CashFlowCategory?)actual);
+        Assert.Null(GroupCashFlowStatementService.ResolveCashCategory(Array.Empty<CashFlowCategory>()));
+        Assert.Equal(CashFlowCategory.Operating, GroupCashFlowStatementService.ResolveCashCategory(
+            new[] { CashFlowCategory.Operating, CashFlowCategory.Operating }));
+        Assert.Null(GroupCashFlowStatementService.ResolveCashCategory(
+            new[] { CashFlowCategory.Investing, CashFlowCategory.NotApplicable }));
+        Assert.Null(GroupCashFlowStatementService.ResolveCashCategory(
+            new[] { CashFlowCategory.Operating, CashFlowCategory.Financing }));
+        Assert.Equal(CashFlowCategory.Financing, GroupCashFlowStatementService.ResolveCashCategory(
+            new[] { CashFlowCategory.Financing }));
     }
 
     [Theory]
