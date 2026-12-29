@@ -692,7 +692,9 @@ namespace ApexERP.API.Controllers
         {
             if (!IsValidPeriod(from, to))
                 return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
-            var result = await _cashFlow.GetStatementAsync(CompanyId, from, to);
+            var ifrs18Presentation = await GetIfrs18CashFlowPresentationAsync(from, to, HttpContext.RequestAborted);
+            var result = await _cashFlow.GetStatementAsync(CompanyId, from, to,
+                HttpContext.RequestAborted, ifrs18Presentation);
             return Ok(result);
         }
 
@@ -1434,15 +1436,38 @@ namespace ApexERP.API.Controllers
             return (pack, context, snapshot, null);
         }
 
+        private async Task<Ifrs18ProfitOrLossPresentation?> GetIfrs18CashFlowPresentationAsync(
+            DateTime from, DateTime to, CancellationToken ct)
+        {
+            if (!await UsesIfrs18CashFlowStartAsync(from, ct)) return null;
+            return await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct);
+        }
+
+        private async Task<bool> UsesIfrs18CashFlowStartAsync(DateTime from, CancellationToken ct)
+        {
+            // IFRS 18's consequential IAS 7 amendment applies to annual periods beginning
+            // on or after 1 January 2027. Other frameworks retain their own starting subtotal.
+            if (from.Date < new DateTime(2027, 1, 1)) return false;
+            var framework = await _db.TenantJurisdictions
+                .Where(x => x.CompanyId == CompanyId)
+                .OrderByDescending(x => x.IsPrimary)
+                .ThenBy(x => x.CountryCode)
+                .Select(x => x.ReportingFramework)
+                .FirstOrDefaultAsync(ct);
+            return string.Equals(framework, "IFRS", StringComparison.OrdinalIgnoreCase);
+        }
+
         private async Task<StatementPack> BuildStatementPackAsync(DateTime from, DateTime to, CancellationToken ct)
         {
             var balanceSheet = await _reports.GetBalanceSheetAsync(CompanyId, to, ct);
             var incomeStatement = await _reports.GetIncomeStatementAsync(CompanyId, from, to, ct);
             var equity = await _equity.GetStatementAsync(CompanyId, from, to, ct);
-            var cashFlow = await _cashFlow.GetStatementAsync(CompanyId, from, to, ct);
             var notes = await _notes.GetNotesAsync(CompanyId, from, to, ct);
             var managementPerformanceMeasures = await _managementPerformanceMeasures.ListAsync(CompanyId, from, to, ct);
             var ifrs18ProfitOrLossPresentation = await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct);
+            var usesIfrs18CashFlowStart = await UsesIfrs18CashFlowStartAsync(from, ct);
+            var cashFlow = await _cashFlow.GetStatementAsync(CompanyId, from, to, ct,
+                usesIfrs18CashFlowStart ? ifrs18ProfitOrLossPresentation : null);
             var ifrs18OperatingExpensePresentation = await _ifrs18ExpensePresentation.GetPresentationAsync(CompanyId, from, to, ct);
             var trialBalance = await _reports.GetTrialBalanceAsync(CompanyId, to, ct);
             var reconciliation = FinancialStatementReconciliationService.Evaluate(
