@@ -21,7 +21,8 @@ namespace ApexERP.Application.Services
         private static readonly (string Code, string Description, bool Auto)[] Standard =
         {
             ("NO_DRAFT_JOURNALS", "No draft or submitted journals remain in the period", true),
-            ("SUBLEDGERS_RECONCILED", "AP, AR, inventory, fixed assets, payroll and bank reconciled to the GL (no unexplained differences)", true),
+            ("JOURNAL_PERIOD_ALIGNMENT", "Journal dates and assigned accounting periods agree", true),
+            ("SUBLEDGERS_RECONCILED", "All subledger and control areas reconciled to the GL (no unexplained differences)", true),
             ("BANK_RECS_CERTIFIED", "Every bank account has a certified reconciliation dated exactly on period end", true),
             ("BANK_STATEMENTS_RESOLVED", "Every imported bank statement overlapping the period is authenticated and completeness-certified or formally rejected", true),
             ("SUPPLIER_CREDIT_NOTES_POSTED", "Every supplier credit note dated in the period is posted to its exact unreversed AP journal or reversed through its controlled workflow", true),
@@ -93,8 +94,22 @@ namespace ApexERP.Application.Services
             {
                 case "NO_DRAFT_JOURNALS":
                 {
-                    var n = await _db.JournalEntries.CountAsync(j => j.CompanyId == companyId && j.PeriodId == p.Id && (j.Status == JournalStatus.Draft || j.Status == JournalStatus.Submitted || j.Status == JournalStatus.Approved), ct);
+                    var start = p.StartDate.Date;
+                    var end = p.EndDate.Date.AddDays(1);
+                    var n = await _db.JournalEntries.CountAsync(j => j.CompanyId == companyId && (j.PeriodId == p.Id || (j.EntryDate >= start && j.EntryDate < end)) && (j.Status == JournalStatus.Draft || j.Status == JournalStatus.Submitted || j.Status == JournalStatus.Approved), ct);
                     return (n == 0, n == 0 ? "None outstanding." : $"{n} journal(s) are not yet posted or cancelled.");
+                }
+                case "JOURNAL_PERIOD_ALIGNMENT":
+                {
+                    var start = p.StartDate.Date;
+                    var end = p.EndDate.Date.AddDays(1);
+                    var mismatches = await _db.JournalEntries.AsNoTracking()
+                        .Where(j => j.CompanyId == companyId &&
+                            ((j.PeriodId == p.Id && (j.EntryDate < start || j.EntryDate >= end)) ||
+                             (j.PeriodId != p.Id && j.EntryDate >= start && j.EntryDate < end)))
+                        .Select(j => j.EntryNo).ToListAsync(ct);
+                    return (mismatches.Count == 0, mismatches.Count == 0 ? "All journal dates align with the assigned period." :
+                        $"{mismatches.Count} journal(s) have inconsistent period assignments: {string.Join(", ", mismatches.Take(10))}.");
                 }
                 case "SUBLEDGERS_RECONCILED":
                 {
