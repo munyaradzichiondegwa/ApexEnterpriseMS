@@ -129,6 +129,7 @@ public static class FxSettlementPosting
         var hasLegacyRevaluation = await db.JournalLines.AsNoTracking().AnyAsync(line =>
             line.GlAccountId == control && line.JournalEntry!.CompanyId == companyId &&
             line.JournalEntry.Source == JournalSource.FxRevaluation &&
+            line.JournalEntry.Status == JournalStatus.Posted &&
             !line.JournalEntry.ReversalOfId.HasValue && line.JournalEntry.EntryDate < end &&
             (line.Narrative == null ||
              (line.Narrative.Contains(currencyEvidence) && !line.Narrative.Contains("ApexERP-FX-INV:"))), ct);
