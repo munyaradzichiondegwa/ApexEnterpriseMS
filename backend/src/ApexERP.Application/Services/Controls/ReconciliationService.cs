@@ -19,12 +19,13 @@ namespace ApexERP.Application.Services
         private readonly SettingsService _settings;
         private readonly AuditService _audit;
         private readonly ManufacturingService? _manufacturing;
+        private readonly SupplyChainService? _supplyChain;
         private const decimal Tolerance = 0.005m;
 
-        public ReconciliationService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, SettingsService settings, AuditService audit, ManufacturingService? manufacturing = null)
-        { _db = db; _gl = gl; _gov = gov; _settings = settings; _audit = audit; _manufacturing = manufacturing; }
+        public ReconciliationService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, SettingsService settings, AuditService audit, ManufacturingService? manufacturing = null, SupplyChainService? supplyChain = null)
+        { _db = db; _gl = gl; _gov = gov; _settings = settings; _audit = audit; _manufacturing = manufacturing; _supplyChain = supplyChain; }
 
-        public static readonly string[] Areas = { "AP", "AR", "Inventory", "FixedAssets", "Payroll", "PayrollStatutory", "Project", "Grant", "PublicSector", "Bank", "Tax" };
+        public static readonly string[] Areas = { "AP", "AR", "Inventory", "FixedAssets", "Payroll", "PayrollStatutory", "Project", "Grant", "PublicSector", "Procurement", "Manufacturing", "Bank", "Tax" };
 
 
         private async Task<string?> ValidateExactProjectPayrollSourceAsync(

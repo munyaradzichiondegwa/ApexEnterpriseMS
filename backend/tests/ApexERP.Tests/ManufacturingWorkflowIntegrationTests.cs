@@ -128,6 +128,15 @@ public sealed class ManufacturingWorkflowIntegrationTests
             Assert.Equal(0m, reconciliation.ExpectedWip);
             Assert.Equal(0m, reconciliation.LedgerWip);
             Assert.Equal(0m, reconciliation.Variance);
+            var audit = new AuditService(ctx);
+            var settings = new SettingsService(ctx);
+            var governance = new GovernanceService(ctx, audit, settings);
+            var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+            var sourceToLedger = new ReconciliationService(ctx, gl, governance, settings, audit, service);
+            var integrated = await sourceToLedger.RunAsync(scenario.CompanyId, "Manufacturing", DateTime.UtcNow.Date, Guid.NewGuid());
+            Assert.Equal("Reconciled", integrated.Status);
+            Assert.Equal(0m, integrated.Difference);
+            Assert.Contains("work orders assessed: 1", integrated.Explanation, StringComparison.OrdinalIgnoreCase);
         }
 
         await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);

@@ -9,7 +9,8 @@ public sealed record ManagementScenarioAssumption(
 
 public sealed record ManagementScenarioAnalysisRequest(
     DateTime AsOfDate, int HorizonMonths, IReadOnlyList<ManagementScenarioAssumption> Scenarios,
-    Guid? GrantId = null, Guid? ProjectId = null, Guid? FundCentreId = null, Guid? CostCentreId = null);
+    Guid? GrantId = null, Guid? ProjectId = null, Guid? FundCentreId = null, Guid? CostCentreId = null,
+    Guid? BranchId = null, Guid? SegmentId = null);
 
 public sealed record ManagementScenarioMonth(
     int MonthNumber, DateTime PeriodStart, decimal ProjectedRevenue,
@@ -97,6 +98,10 @@ public sealed class ManagementScenarioAnalysisService
             throw new InvalidOperationException("The selected fund centre is not in the authenticated company.");
         if (request.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x => x.Id == request.CostCentreId && x.CompanyId == companyId, ct))
             throw new InvalidOperationException("The selected cost centre is not in the authenticated company.");
+        if (request.BranchId.HasValue && !await _db.Branches.AnyAsync(x => x.Id == request.BranchId && x.CompanyId == companyId, ct))
+            throw new InvalidOperationException("The selected branch is not in the authenticated company.");
+        if (request.SegmentId.HasValue && !await _db.Segments.AnyAsync(x => x.Id == request.SegmentId && x.CompanyId == companyId, ct))
+            throw new InvalidOperationException("The selected segment is not in the authenticated company.");
 
         if (request.Scenarios.Any(x => string.IsNullOrWhiteSpace(x.Name) || x.Name.Trim().Length > 80 ||
             x.MonthlyRevenueGrowthPercent is < -100m or > 100m ||
@@ -115,6 +120,8 @@ public sealed class ManagementScenarioAnalysisService
                 (!request.ProjectId.HasValue || line.ProjectId == request.ProjectId.Value) &&
                 (!request.FundCentreId.HasValue || line.FundCentreId == request.FundCentreId.Value) &&
                 (!request.CostCentreId.HasValue || line.CostCentreId == request.CostCentreId.Value) &&
+                (!request.BranchId.HasValue || _db.CostCentres.Any(dimension => dimension.CompanyId == companyId && dimension.Id == line.CostCentreId && dimension.BranchId == request.BranchId.Value)) &&
+                (!request.SegmentId.HasValue || _db.CostCentres.Any(dimension => dimension.CompanyId == companyId && dimension.Id == line.CostCentreId && dimension.SegmentId == request.SegmentId.Value)) &&
                 (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                 journal.Source != JournalSource.YearEnd &&
                 journal.EntryDate >= actualsStart && journal.EntryDate < endExclusive &&
@@ -136,6 +143,8 @@ public sealed class ManagementScenarioAnalysisService
                 (!request.ProjectId.HasValue || line.ProjectId == request.ProjectId.Value) &&
                 (!request.FundCentreId.HasValue || line.FundCentreId == request.FundCentreId.Value) &&
                 (!request.CostCentreId.HasValue || line.CostCentreId == request.CostCentreId.Value) &&
+                (!request.BranchId.HasValue || _db.CostCentres.Any(dimension => dimension.CompanyId == companyId && dimension.Id == line.CostCentreId && dimension.BranchId == request.BranchId.Value)) &&
+                (!request.SegmentId.HasValue || _db.CostCentres.Any(dimension => dimension.CompanyId == companyId && dimension.Id == line.CostCentreId && dimension.SegmentId == request.SegmentId.Value)) &&
                 (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                 journal.Source != JournalSource.YearEnd &&
                 journal.EntryDate >= actualsStart && journal.EntryDate < endExclusive &&
@@ -167,6 +176,8 @@ public sealed class ManagementScenarioAnalysisService
                 (!request.ProjectId.HasValue || line.ProjectId == request.ProjectId.Value) &&
                 (!request.FundCentreId.HasValue || line.FundCentreId == request.FundCentreId.Value) &&
                 (!request.CostCentreId.HasValue || line.CostCentreId == request.CostCentreId.Value) &&
+                (!request.BranchId.HasValue || _db.CostCentres.Any(dimension => dimension.CompanyId == companyId && dimension.Id == line.CostCentreId && dimension.BranchId == request.BranchId.Value)) &&
+                (!request.SegmentId.HasValue || _db.CostCentres.Any(dimension => dimension.CompanyId == companyId && dimension.Id == line.CostCentreId && dimension.SegmentId == request.SegmentId.Value)) &&
                 (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                 journal.Source != JournalSource.YearEnd &&
                 journal.EntryDate >= actualsStart && journal.EntryDate < endExclusive &&
@@ -194,6 +205,8 @@ public sealed class ManagementScenarioAnalysisService
                 (!request.ProjectId.HasValue || line.ProjectId == request.ProjectId.Value) &&
                 (!request.FundCentreId.HasValue || line.FundCentreId == request.FundCentreId.Value) &&
                 (!request.CostCentreId.HasValue || line.CostCentreId == request.CostCentreId.Value) &&
+                (!request.BranchId.HasValue || _db.CostCentres.Any(dimension => dimension.CompanyId == companyId && dimension.Id == line.CostCentreId && dimension.BranchId == request.BranchId.Value)) &&
+                (!request.SegmentId.HasValue || _db.CostCentres.Any(dimension => dimension.CompanyId == companyId && dimension.Id == line.CostCentreId && dimension.SegmentId == request.SegmentId.Value)) &&
                 (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                 journal.Source != JournalSource.YearEnd &&
                 journal.EntryDate >= actualsStart && journal.EntryDate < endExclusive &&
@@ -214,6 +227,8 @@ public sealed class ManagementScenarioAnalysisService
                 (!request.ProjectId.HasValue || line.ProjectId == request.ProjectId.Value) &&
                 (!request.FundCentreId.HasValue || line.FundCentreId == request.FundCentreId.Value) &&
                 (!request.CostCentreId.HasValue || line.CostCentreId == request.CostCentreId.Value) &&
+                (!request.BranchId.HasValue || _db.CostCentres.Any(dimension => dimension.CompanyId == companyId && dimension.Id == line.CostCentreId && dimension.BranchId == request.BranchId.Value)) &&
+                (!request.SegmentId.HasValue || _db.CostCentres.Any(dimension => dimension.CompanyId == companyId && dimension.Id == line.CostCentreId && dimension.SegmentId == request.SegmentId.Value)) &&
                 (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                 journal.Source != JournalSource.YearEnd &&
                 journal.EntryDate >= actualsStart && journal.EntryDate < endExclusive &&
@@ -260,6 +275,8 @@ public sealed class ManagementScenarioAnalysisService
                 (!request.ProjectId.HasValue || line.ProjectId == request.ProjectId.Value) &&
                 (!request.FundCentreId.HasValue || line.FundCentreId == request.FundCentreId.Value) &&
                 (!request.CostCentreId.HasValue || line.CostCentreId == request.CostCentreId.Value) &&
+                (!request.BranchId.HasValue || _db.CostCentres.Any(dimension => dimension.CompanyId == companyId && dimension.Id == line.CostCentreId && dimension.BranchId == request.BranchId.Value)) &&
+                (!request.SegmentId.HasValue || _db.CostCentres.Any(dimension => dimension.CompanyId == companyId && dimension.Id == line.CostCentreId && dimension.SegmentId == request.SegmentId.Value)) &&
                 (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                 journal.Source != JournalSource.YearEnd &&
                 journal.EntryDate >= actualsStart && journal.EntryDate < endExclusive &&
@@ -345,7 +362,8 @@ public sealed class ManagementScenarioAnalysisService
             ActualAccountBreakdown = actualAccountBreakdown,
             MonthlyAccountBreakdown = monthlyAccountBreakdown,
             ActualsScope = request.GrantId.HasValue ? "grant" : request.ProjectId.HasValue ? "project" :
-                request.FundCentreId.HasValue ? "fund-centre" : request.CostCentreId.HasValue ? "cost-centre" : "company-wide"
+                request.FundCentreId.HasValue ? "fund-centre" : request.CostCentreId.HasValue ? "cost-centre" :
+                request.BranchId.HasValue ? "branch" : request.SegmentId.HasValue ? "segment" : "company-wide"
         };
     }
 }

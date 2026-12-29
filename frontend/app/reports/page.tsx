@@ -626,6 +626,8 @@ export default function ReportsPage() {
         horizonMonths: scenarioInputs.horizonMonths,
         fundCentreId: scenarioScopeType === "fund-centre" ? scenarioScopeId || null : null,
         costCentreId: scenarioCostCentreId || null,
+        branchId: scenarioScopeType === "branch" ? scenarioScopeId || null : null,
+        segmentId: scenarioScopeType === "segment" ? scenarioScopeId || null : null,
         scenarios: [
           { name: "Baseline", monthlyRevenueGrowthPercent: 0, monthlyExpenseGrowthPercent: 0 },
           { name: "User scenario", monthlyRevenueGrowthPercent: scenarioInputs.revenueGrowth, monthlyExpenseGrowthPercent: scenarioInputs.expenseGrowth }
@@ -927,11 +929,13 @@ export default function ReportsPage() {
                 <option value="fund-centre">Public-sector fund centre</option>
                 <option value="grant">Grant</option>
                 <option value="project">Project</option>
+                <option value="branch">Branch</option>
+                <option value="segment">Operating segment</option>
               </select>
             </div>
             {scenarioScopeType !== "company" && (
               <div>
-                <label className="label">{scenarioScopeType === "fund-centre" ? "Fund centre" : scenarioScopeType === "grant" ? "Grant" : "Project"}</label>
+                <label className="label">{scenarioScopeType === "fund-centre" ? "Fund centre" : scenarioScopeType === "grant" ? "Grant" : scenarioScopeType === "project" ? "Project" : scenarioScopeType === "branch" ? "Branch" : "Operating segment"}</label>
                 <select className="input min-w-56" value={scenarioScopeId} onChange={e => setScenarioScopeId(e.target.value)}>
                   <option value="">Select scope</option>
                   {(dimensionOptions[scenarioScopeType] ?? []).map((option: any) => (
@@ -1044,6 +1048,22 @@ export default function ReportsPage() {
               )}
               {scenarioAnalysis.approvedPublicSectorBudget && (
                 <div className="card text-xs text-slate-500">Approved public-sector allocation: {scenarioAnalysis.approvedPublicSectorBudget.comparable ? "comparable" : "not comparable"} · {scenarioAnalysis.approvedPublicSectorBudget.basisNote}</div>
+              )}
+              {scenarioAnalysis.monthlyAccountBreakdown?.length > 0 && (
+                <div className="card overflow-x-auto">
+                  <h3 className="font-semibold mb-2">Monthly actuals by account and source</h3>
+                  <p className="text-xs text-slate-500 mb-2">Posted ledger actuals for the selected company, date window and scope, retaining monthly account and source-journal evidence.</p>
+                  <table className="table-base"><thead><tr><th>Month</th><th>Account</th><th>Type</th><th className="text-right">Actual</th><th className="text-right">Journals</th><th>Sources</th></tr></thead>
+                    <tbody>{scenarioAnalysis.monthlyAccountBreakdown.map((line: any) => (
+                      <tr key={line.accountId + String(line.periodStart)}>
+                        <td>{String(line.periodStart).slice(0, 7)}</td><td>{line.accountCode} — {line.accountName}</td>
+                        <td>{line.accountType}</td><td className="text-right">{fmt(line.amount)}</td>
+                        <td className="text-right">{line.journalCount}</td>
+                        <td className="text-xs">{(line.sources ?? []).map((source: any) => source.source + " (" + source.journalCount + ")").join(", ")}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
               )}
               {scenarioAnalysis.actualAccountBreakdown?.length > 0 && (
                 <div className="card overflow-x-auto">

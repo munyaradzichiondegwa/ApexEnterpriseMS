@@ -8,7 +8,7 @@ import { fmtDate, fmtMoney, today } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
 
 type Row = Record<string, any>;
-const AREAS = ["AP", "AR", "Inventory", "FixedAssets", "Payroll", "PayrollStatutory", "Project", "Grant", "PublicSector", "Bank", "Tax"];
+const AREAS = ["AP", "AR", "Inventory", "FixedAssets", "Payroll", "PayrollStatutory", "Project", "Grant", "PublicSector", "Procurement", "Manufacturing", "Bank", "Tax"];
 
 export default function ReconciliationPage() {
   return (

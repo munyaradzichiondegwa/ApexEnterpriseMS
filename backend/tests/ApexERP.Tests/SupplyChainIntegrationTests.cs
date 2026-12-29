@@ -414,6 +414,15 @@ public sealed class SupplyChainIntegrationTests
             Assert.True(reconciliation.Reconciled, string.Join(" | ", reconciliation.Exceptions));
             Assert.Equal(35m, reconciliation.GoodsReceivedAmount);
             Assert.Equal(35m, reconciliation.InventoryReceiptJournalAmount);
+            var audit = new AuditService(ctx);
+            var settings = new SettingsService(ctx);
+            var governance = new GovernanceService(ctx, audit, settings);
+            var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+            var sourceToLedger = new ReconciliationService(ctx, gl, governance, settings, audit, supplyChain: service);
+            var integrated = await sourceToLedger.RunAsync(companyId, "Procurement", DateTime.UtcNow.Date, Guid.NewGuid());
+            Assert.Equal("Reconciled", integrated.Status);
+            Assert.Equal(0m, integrated.Difference);
+            Assert.Contains("supplier credit-note", integrated.Explanation, StringComparison.OrdinalIgnoreCase);
         }
 
         await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
