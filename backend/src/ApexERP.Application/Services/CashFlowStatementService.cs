@@ -102,7 +102,7 @@ namespace ApexERP.Application.Services
                     "The IFRS 18 profit-or-loss presentation does not reconcile to the ledger-derived income statement.");
             var expectedTaxExpense = profitOrLossBeforeIncomeTaxes - profitOrLossFromContinuingOperations;
             if (Math.Abs(expectedTaxExpense + totalTaxAccountEffect) > 0.01m)
-                return new Ifrs18CashFlowStartingPoint(netProfit, 0m, true, false,
+                return new Ifrs18CashFlowStartingPoint(netProfit, true, false,
                     "IFRS 18 income-tax account movements do not reconcile to the presented tax expense.");
             if (Math.Abs(expectedTaxExpense) > 0.01m)
                 return new Ifrs18CashFlowStartingPoint(netProfit, 0m, true, false,
