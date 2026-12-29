@@ -678,12 +678,11 @@ public sealed class BankStatementImportController : ApiControllerBase
                     .Select(x => new { x.JournalEntryId, x.ReceiptNo, x.ReceiptDate, x.Currency,
                         x.Amount, x.BankAccountId, x.Reference }).ToListAsync(token);
                 var sourceArReceiptsByJournal = sourceArReceipts.ToDictionary(x => x.JournalEntryId!.Value);
-                var reversalEvidence = await _db.JournalEntries.Where(x => x.CompanyId == CompanyId &&
-                    x.Status == JournalStatus.Posted && x.ReversalOfId.HasValue &&
-                    sourceJournalIds.Contains(x.ReversalOfId.Value))
-                    .Select(x => new { x.Id, OriginalId = x.ReversalOfId!.Value, x.Source,
-                        x.Reference, x.EntryDate, x.Status }).ToListAsync(token);
-                var reversalsByOriginalId = reversalEvidence.ToDictionary(x => x.OriginalId);
+                var reversalEvidence = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                    x.CompanyId == CompanyId && x.Status == JournalStatus.Posted &&
+                    x.ReversalOfId.HasValue && sourceJournalIds.Contains(x.ReversalOfId.Value))
+                    .ToListAsync(token);
+                var reversalsByOriginalId = reversalEvidence.ToDictionary(x => x.ReversalOfId!.Value);
                 var matchedLinesByBankTransaction = lines.ToDictionary(
                     x => x.MatchedBankTransactionId!.Value);
 
@@ -711,6 +710,7 @@ public sealed class BankStatementImportController : ApiControllerBase
                         if (journal.Status != JournalStatus.Reversed || reversal.Status != JournalStatus.Posted ||
                             reversal.Source != journal.Source || reversal.Reference != journal.Reference ||
                             reversal.EntryDate.Date < journal.EntryDate.Date ||
+                            !JournalReversesExactly(journal, reversal) ||
                             reversal.EntryDate < item.PeriodEnd && !reversalMovementPresent)
                             throw new InvalidOperationException("A cashbook source journal was reversed within the statement period without its matching reversal cashbook movement, or has an invalid reversal chain.");
                     }
