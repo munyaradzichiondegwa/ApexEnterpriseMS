@@ -185,7 +185,7 @@ public sealed class FxRevaluationService
             decimal totalGains = 0m, totalLosses = 0m;
             foreach (var line in preview.Lines)
             {
-                var allocations = await AllocateInvoiceRevaluationAsync(companyId, line, token);
+                var allocations = await AllocateInvoiceRevaluationAsync(companyId, line, asOfDate, token);
                 foreach (var allocation in allocations)
                 {
                     var amount = Math.Abs(allocation.Amount);
@@ -225,7 +225,7 @@ public sealed class FxRevaluationService
     // the allocation immutable, auditable and available to settlement without a
     // second mutable allocation ledger that could drift from the GL.
     private async Task<IReadOnlyList<InvoiceRevaluationAllocation>> AllocateInvoiceRevaluationAsync(
-        Guid companyId, FxRevaluationLine line, CancellationToken ct)
+        Guid companyId, FxRevaluationLine line, DateTime asOfDate, CancellationToken ct)
     {
         var ar = await (from invoice in _db.ArInvoices
             join sourceLine in _db.JournalLines on invoice.JournalEntryId equals (Guid?)sourceLine.JournalEntryId
@@ -253,6 +253,18 @@ public sealed class FxRevaluationService
         var totalOpen = invoices.Sum(x => x.Outstanding);
         if (totalOpen <= 0m)
             throw new InvalidOperationException($"FX revaluation account {line.AccountCode}/{line.Currency} has no positive open invoice balance for its subledger allocation.");
+        var asOfExclusive = ReportingDates.EndExclusive(asOfDate.Date);
+        var ledgerForeignBalance = await _db.JournalLines
+            .Where(x => x.GlAccountId == line.GlAccountId &&
+                x.JournalEntry!.CompanyId == companyId &&
+                (x.JournalEntry.Status == JournalStatus.Posted || x.JournalEntry.Status == JournalStatus.Reversed) &&
+                x.JournalEntry.EntryDate < asOfExclusive &&
+                x.Currency.ToUpper() == line.Currency.ToUpper())
+            .SumAsync(x => x.Debit - x.Credit, ct);
+        var expectedLedgerBalance = ar.Count > 0 ? totalOpen : -totalOpen;
+        if (ledgerForeignBalance != expectedLedgerBalance ||
+            line.ForeignCurrencyBalance != expectedLedgerBalance)
+            throw new InvalidOperationException($"FX revaluation account {line.AccountCode}/{line.Currency} contains non-invoice or unreconciled control movements; invoice allocations cannot be certified.");
         var result = new List<InvoiceRevaluationAllocation>(invoices.Count);
         decimal allocated = 0m;
         for (var index = 0; index < invoices.Count; index++)
