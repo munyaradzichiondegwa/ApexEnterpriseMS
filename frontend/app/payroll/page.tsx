@@ -275,6 +275,7 @@ export default function PayrollPage() {
         ...paymentForm,
       });
       setMsg(`Payment evidence recorded against bank transaction ${data.bankTransactionId}. Outstanding liability: ${Number(data.outstanding).toFixed(2)}`);
+      setPaymentForm({ ...paymentForm, bankTransactionId: "", paidAt: "", amount: 0, paymentReference: "" });
       await openStatutoryFiling(selectedFilingId);
     } catch (err) { setError(extractErrorMessage(err)); }
   }
