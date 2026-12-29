@@ -20,12 +20,14 @@ public sealed class CashBankAccountBalanceIntegrationTests
         var tenantId = Guid.NewGuid();
         var bankGlId = Guid.NewGuid();
         var offsetGlId = Guid.NewGuid();
+        var pettyCashGlId = Guid.NewGuid();
         var bankRegisterId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
         var receiptJournalId = Guid.NewGuid();
         var reversedPaymentJournalId = Guid.NewGuid();
         var reversalJournalId = Guid.NewGuid();
         var draftJournalId = Guid.NewGuid();
+        var pettyCashJournalId = Guid.NewGuid();
         var date = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
 
         await using var context = database.NewContext(companyId, tenantId: tenantId);
@@ -52,6 +54,12 @@ public sealed class CashBankAccountBalanceIntegrationTests
             },
             new GlAccount
             {
+                Id = pettyCashGlId, CompanyId = companyId, Code = "1020", Name = "Petty cash",
+                Type = GlAccountType.Asset, Currency = "USD", IsActive = true,
+                IsPostable = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents
+            },
+            new GlAccount
+            {
                 Id = offsetGlId, CompanyId = companyId, Code = "1200", Name = "Offset account",
                 Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true
             });
@@ -69,8 +77,8 @@ public sealed class CashBankAccountBalanceIntegrationTests
                 Status = JournalStatus.Posted,
                 Lines = new List<JournalLine>
                 {
-                    new() { GlAccountId = bankGlId, Debit = 80m, Currency = "USD", ExchangeRate = 1m },
-                    new() { GlAccountId = offsetGlId, Credit = 80m, Currency = "USD", ExchangeRate = 1m }
+                    new() { GlAccountId = bankGlId, Debit = 80m, BaseDebit = 80m, Currency = "USD", ExchangeRate = 1m },
+                    new() { GlAccountId = offsetGlId, Credit = 80m, BaseCredit = 80m, Currency = "USD", ExchangeRate = 1m }
                 }
             },
             new JournalEntry
@@ -80,8 +88,8 @@ public sealed class CashBankAccountBalanceIntegrationTests
                 Status = JournalStatus.Reversed,
                 Lines = new List<JournalLine>
                 {
-                    new() { GlAccountId = offsetGlId, Debit = 20m, Currency = "USD", ExchangeRate = 1m },
-                    new() { GlAccountId = bankGlId, Credit = 20m, Currency = "USD", ExchangeRate = 1m }
+                    new() { GlAccountId = offsetGlId, Debit = 20m, BaseDebit = 20m, Currency = "USD", ExchangeRate = 1m },
+                    new() { GlAccountId = bankGlId, Credit = 20m, BaseCredit = 20m, Currency = "USD", ExchangeRate = 1m }
                 }
             },
             new JournalEntry
@@ -91,8 +99,8 @@ public sealed class CashBankAccountBalanceIntegrationTests
                 Status = JournalStatus.Posted, ReversalOfId = reversedPaymentJournalId,
                 Lines = new List<JournalLine>
                 {
-                    new() { GlAccountId = bankGlId, Debit = 20m, Currency = "USD", ExchangeRate = 1m },
-                    new() { GlAccountId = offsetGlId, Credit = 20m, Currency = "USD", ExchangeRate = 1m }
+                    new() { GlAccountId = bankGlId, Debit = 20m, BaseDebit = 20m, Currency = "USD", ExchangeRate = 1m },
+                    new() { GlAccountId = offsetGlId, Credit = 20m, BaseCredit = 20m, Currency = "USD", ExchangeRate = 1m }
                 }
             },
             new JournalEntry
@@ -102,8 +110,19 @@ public sealed class CashBankAccountBalanceIntegrationTests
                 Status = JournalStatus.Draft,
                 Lines = new List<JournalLine>
                 {
-                    new() { GlAccountId = bankGlId, Debit = 500m, Currency = "USD", ExchangeRate = 1m },
-                    new() { GlAccountId = offsetGlId, Credit = 500m, Currency = "USD", ExchangeRate = 1m }
+                    new() { GlAccountId = bankGlId, Debit = 500m, BaseDebit = 500m, Currency = "USD", ExchangeRate = 1m },
+                    new() { GlAccountId = offsetGlId, Credit = 500m, BaseCredit = 500m, Currency = "USD", ExchangeRate = 1m }
+                }
+            },
+            new JournalEntry
+            {
+                Id = pettyCashJournalId, CompanyId = companyId, EntryNo = "PETTY-CASH-OPENING",
+                EntryDate = date.AddDays(4), PeriodId = periodId, Source = JournalSource.Manual,
+                Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new() { GlAccountId = pettyCashGlId, Debit = 15m, BaseDebit = 15m, Currency = "USD", ExchangeRate = 1m },
+                    new() { GlAccountId = offsetGlId, Credit = 15m, BaseCredit = 15m, Currency = "USD", ExchangeRate = 1m }
                 }
             });
         await context.SaveChangesAsync();
@@ -127,5 +146,8 @@ public sealed class CashBankAccountBalanceIntegrationTests
         var account = Assert.Single(accounts);
         Assert.Equal(bankRegisterId, account.Id);
         Assert.Equal(80m, account.CurrentBalance);
+
+        var dashboardCash = await DashboardService.GetCashBalanceAsync(context, companyId, date.AddDays(5));
+        Assert.Equal(95m, dashboardCash);
     }
 }
