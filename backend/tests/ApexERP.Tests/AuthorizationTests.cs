@@ -731,14 +731,22 @@ namespace ApexERP.Tests
         }
 
         [Fact]
-        public void AP_payment_reversal_requires_the_independent_GL_reversal_permission()
+        public void AP_subledger_reversals_require_the_independent_GL_reversal_permission()
         {
-            var create = Find(typeof(ApController), nameof(ApController.CreatePayment));
-            var reverse = Find(typeof(ApController), nameof(ApController.ReversePayment));
+            var createPayment = Find(typeof(ApController), nameof(ApController.CreatePayment));
+            var reverseActions = new[]
+            {
+                nameof(ApController.ReverseInvoice),
+                nameof(ApController.ReversePayment),
+                nameof(ApController.ReverseSupplierCreditApplication),
+                nameof(ApController.ReverseSupplierCreditNote)
+            };
 
-            Assert.Equal(Permissions.ApPaymentsCreate, Permission(create));
-            Assert.Equal(Permissions.GlJournalsReverse, Permission(reverse));
-            Assert.NotEqual(Permission(create), Permission(reverse));
+            Assert.Equal(Permissions.ApPaymentsCreate, Permission(createPayment));
+            foreach (var action in reverseActions)
+                Assert.Equal(Permissions.GlJournalsReverse,
+                    Permission(Find(typeof(ApController), action)));
+
             Assert.False(PermissionEvaluator.Has(new HashSet<string> { Permissions.ApPaymentsCreate },
                 Permissions.GlJournalsReverse));
             Assert.True(PermissionEvaluator.Has(new HashSet<string> { Permissions.GlJournalsReverse },
