@@ -57,6 +57,16 @@ public sealed class FrameworkSourceScheduleEngineTests
             new EclAgeingBand(0, 30, 1m), new EclAgeingBand(32, int.MaxValue, 10m) } } };
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(Basis(), receivables, gap));
+        var missingLeadingDays = new[] { scenarios[0] with
+            { Bands = new[] { new EclAgeingBand(1, int.MaxValue, 10m) } } };
+        var missingTrailingDays = new[] { scenarios[0] with
+            { Bands = new[] { new EclAgeingBand(0, 90, 1m) } } };
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(Basis(), receivables, missingLeadingDays));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(Basis(), receivables, missingTrailingDays));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(Basis(), null!, scenarios));
     }
 
     [Fact]
