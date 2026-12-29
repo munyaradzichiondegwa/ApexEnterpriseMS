@@ -606,6 +606,18 @@ public sealed class BankStatementImportController : ApiControllerBase
                     : await _db.JournalEntries.Include(x => x.Lines).Where(x =>
                         x.CompanyId == CompanyId && matchedJournalIds.Contains(x.Id)).ToListAsync(token);
                 var matchedJournalsById = matchedJournals.ToDictionary(x => x.Id);
+                var matchedApPayments = await _db.ApPayments.Where(x =>
+                    x.CompanyId == CompanyId && x.JournalEntryId.HasValue &&
+                    matchedJournalIds.Contains(x.JournalEntryId.Value))
+                    .Select(x => new { x.JournalEntryId, x.PaymentNo, x.PaymentDate, x.Currency,
+                        x.Amount, x.BankAccountId, x.BankReference }).ToListAsync(token);
+                var matchedApPaymentsByJournal = matchedApPayments.ToDictionary(x => x.JournalEntryId!.Value);
+                var matchedArReceipts = await _db.ArReceipts.Where(x =>
+                    x.CompanyId == CompanyId && x.JournalEntryId.HasValue &&
+                    matchedJournalIds.Contains(x.JournalEntryId.Value))
+                    .Select(x => new { x.JournalEntryId, x.ReceiptNo, x.ReceiptDate, x.Currency,
+                        x.Amount, x.BankAccountId, x.Reference }).ToListAsync(token);
+                var matchedArReceiptsByJournal = matchedArReceipts.ToDictionary(x => x.JournalEntryId!.Value);
                 var reversedJournalIds = matchedJournalIds.Length == 0
                     ? new HashSet<Guid>()
                     : (await _db.JournalEntries.Where(x => x.CompanyId == CompanyId &&
@@ -621,6 +633,32 @@ public sealed class BankStatementImportController : ApiControllerBase
                         reversedJournalIds.Contains(journal.Id) ||
                         journal.EntryDate.Date != bankTransaction.TransactionDate.Date)
                         throw new InvalidOperationException("A matched cashbook transaction no longer has an active posted source journal.");
+                    if (journal.Source == JournalSource.AP)
+                    {
+                        if (!matchedApPaymentsByJournal.TryGetValue(journal.Id, out var payment) ||
+                            journal.Reference != payment.PaymentNo ||
+                            payment.BankAccountId != bankAccount.Id ||
+                            payment.PaymentDate.Date != bankTransaction.TransactionDate.Date ||
+                            payment.Amount != bankTransaction.Debit || bankTransaction.Credit != 0m ||
+                            !string.Equals(payment.Currency, bankAccount.Currency, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(payment.BankReference ?? payment.PaymentNo,
+                                bankTransaction.Reference ?? string.Empty, StringComparison.Ordinal))
+                            throw new InvalidOperationException("A matched AP cashbook movement no longer agrees with its exact same-company payment source.");
+                    }
+                    else if (journal.Source == JournalSource.AR)
+                    {
+                        if (!matchedArReceiptsByJournal.TryGetValue(journal.Id, out var receipt) ||
+                            journal.Reference != receipt.ReceiptNo ||
+                            receipt.BankAccountId != bankAccount.Id ||
+                            receipt.ReceiptDate.Date != bankTransaction.TransactionDate.Date ||
+                            receipt.Amount != bankTransaction.Credit || bankTransaction.Debit != 0m ||
+                            !string.Equals(receipt.Currency, bankAccount.Currency, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(string.IsNullOrWhiteSpace(receipt.Reference)
+                                    ? receipt.ReceiptNo : receipt.Reference.Trim(),
+                                bankTransaction.Reference ?? string.Empty, StringComparison.Ordinal))
+                            throw new InvalidOperationException("A matched AR cashbook movement no longer agrees with its exact same-company receipt source.");
+                    }
+
                     var bankLines = journal.Lines.Where(x => x.GlAccountId == bankAccount.GlAccountId).ToList();
                     if (bankLines.Count != 1 ||
                         bankLines[0].Debit != bankTransaction.Credit ||
