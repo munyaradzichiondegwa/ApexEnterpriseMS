@@ -9,7 +9,7 @@ import { useAuth } from "@/lib/auth";
 
 export default function CashBankPage() {
   const { can } = useAuth();
-  const [tab, setTab = useState<"accounts" | "reconciliation" | "statements">("accounts");
+  const [tab, setTab] = useState<"accounts" | "reconciliation" | "statements">("accounts");
   const [accounts, setAccounts] = useState<any[]>([]);
   const [glAccounts, setGlAccounts] = useState<any[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
