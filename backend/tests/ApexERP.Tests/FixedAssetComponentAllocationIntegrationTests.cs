@@ -14,6 +14,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
+        var assetTenantId = Guid.NewGuid();
         var otherCompanyId = Guid.NewGuid();
         var otherComponentId = Guid.NewGuid();
         var parentCategoryId = Guid.NewGuid();
@@ -35,15 +36,16 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
 
         await using (var seed = db.NewContext(null))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = assetTenantId, Name = "Asset test tenant", IsActive = true });
             seed.Companies.AddRange(
                 new Company
                 {
-                    Id = companyId, Name = "Component allocation acceptance",
+                    Id = companyId, TenantId = assetTenantId, Name = "Component allocation acceptance",
                     BaseCurrency = "USD", FunctionalCurrency = "USD"
                 },
                 new Company
                 {
-                    Id = otherCompanyId, Name = "Other component allocation company",
+                    Id = otherCompanyId, TenantId = assetTenantId, Name = "Other component allocation company",
                     BaseCurrency = "USD", FunctionalCurrency = "USD"
                 });
             seed.AccountingPeriods.Add(new AccountingPeriod
@@ -80,8 +82,8 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                 }
             });
             seed.AssetCategories.AddRange(
-                new AssetCategory { Id = parentCategoryId, CompanyId = companyId, Name = "Plant and equipment", AssetAccountId = parentAssetAccountId, AccumulatedDepreciationAccountId = parentAccumulatedDepreciationAccountId, DepreciationExpenseAccountId = expenseAccountId, RevaluationSurplusEquityAccountId = revaluationEquityAccountId, DefaultUsefulLifeMonths = 120 },
-                new AssetCategory { Id = componentCategoryId, CompanyId = companyId, Name = "Plant components", AssetAccountId = componentAssetAccountId, AccumulatedDepreciationAccountId = componentAccumulatedDepreciationAccountId, DepreciationExpenseAccountId = expenseAccountId, RevaluationSurplusEquityAccountId = revaluationEquityAccountId, DefaultUsefulLifeMonths = 60 });
+                new AssetCategory { Id = parentCategoryId, CompanyId = companyId, TenantId = assetTenantId, Name = "Plant and equipment", AssetAccountId = parentAssetAccountId, AccumulatedDepreciationAccountId = parentAccumulatedDepreciationAccountId, DepreciationExpenseAccountId = expenseAccountId, RevaluationSurplusEquityAccountId = revaluationEquityAccountId, DefaultUsefulLifeMonths = 120 },
+                new AssetCategory { Id = componentCategoryId, CompanyId = companyId, TenantId = assetTenantId, Name = "Plant components", AssetAccountId = componentAssetAccountId, AccumulatedDepreciationAccountId = componentAccumulatedDepreciationAccountId, DepreciationExpenseAccountId = expenseAccountId, RevaluationSurplusEquityAccountId = revaluationEquityAccountId, DefaultUsefulLifeMonths = 60 });
             seed.FixedAssets.AddRange(
                 new FixedAsset
                 {
@@ -122,7 +124,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         }
 
         Guid batchId;
-        await using (var ctx = db.NewContext(companyId))
+        await using (var ctx = db.NewContext(companyId, tenantId: assetTenantId))
         {
             var service = new FixedAssetService(ctx,
                 new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
@@ -161,7 +163,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
             await ctx.SaveChangesAsync();
             async Task<(bool Success, string? Error)> TryPostAsync(Guid postingUserId)
             {
-                await using var postingContext = db.NewContext(companyId);
+                await using var postingContext = db.NewContext(companyId, tenantId: assetTenantId);
                 var postingService = new FixedAssetService(postingContext,
                     new GlPostingService(postingContext, new AuditService(postingContext), new JournalControlOptions()));
                 try
@@ -183,7 +185,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                 string.Join(" || ", concurrentPosts.Where(x => !x.Success).Select(x => x.Error)));
         }
 
-        await using var verify = db.NewContext(companyId);
+        await using var verify = db.NewContext(companyId, tenantId: assetTenantId);
         var parent = await verify.FixedAssets.SingleAsync(x => x.Id == parentId);
         var componentOne = await verify.FixedAssets.SingleAsync(x => x.Id == componentOneId);
         var componentTwo = await verify.FixedAssets.SingleAsync(x => x.Id == componentTwoId);

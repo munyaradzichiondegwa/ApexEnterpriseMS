@@ -13,6 +13,7 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var company = Guid.NewGuid();
+        var assetTenantId = Guid.NewGuid();
         var category = Guid.NewGuid();
         var cost = Guid.NewGuid();
         var accumulated = Guid.NewGuid();
@@ -26,14 +27,15 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
         var date = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
         await using (var seed = db.NewContext(null))
         {
-            seed.Companies.Add(new Company { Id = company, Name = "Acquisition source", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = assetTenantId, Name = "Asset test tenant", IsActive = true });
+            seed.Companies.Add(new Company { Id = company, TenantId = assetTenantId, Name = "Acquisition source", BaseCurrency = "USD", FunctionalCurrency = "USD" });
             seed.AccountingPeriods.Add(new AccountingPeriod { Id = period, CompanyId = company, Year = 2026, PeriodNo = 12, StartDate = date, EndDate = date.AddDays(30), Status = PeriodStatus.Open });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = cost, CompanyId = company, Code = "1500", Name = "Cost", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = accumulated, CompanyId = company, Code = "1590", Name = "Accumulated", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = expense, CompanyId = company, Code = "6100", Name = "Expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = bank, CompanyId = company, Code = "1100", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
-            seed.AssetCategories.Add(new AssetCategory { Id = category, CompanyId = company, Name = "Plant", AssetAccountId = cost, AccumulatedDepreciationAccountId = accumulated, DepreciationExpenseAccountId = expense, DefaultUsefulLifeMonths = 60 });
+            seed.AssetCategories.Add(new AssetCategory { Id = category, CompanyId = company, TenantId = assetTenantId, Name = "Plant", AssetAccountId = cost, AccumulatedDepreciationAccountId = accumulated, DepreciationExpenseAccountId = expense, DefaultUsefulLifeMonths = 60 });
             seed.JournalEntries.AddRange(
                 new JournalEntry { Id = journal, CompanyId = company, EntryNo = "ACQ-1", EntryDate = date, PeriodId = period, Source = JournalSource.Assets, Reference = "FA-1", Status = JournalStatus.Posted,
                     Lines = new List<JournalLine> {
@@ -47,7 +49,7 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
                     } });
             await seed.SaveChangesAsync();
         }
-        await using var ctx = db.NewContext(company);
+        await using var ctx = db.NewContext(company, tenantId: assetTenantId);
         var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
         var service = new FixedAssetService(ctx, gl);
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.RegisterAssetAsync(company, "BAD", "Bad", category, date, 99m, DepreciationMethod.StraightLine, 60, 0m, null, acquisitionJournalLineId: line));
@@ -80,6 +82,7 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var sourceCompanyId = Guid.NewGuid();
+        var assetTenantId = Guid.NewGuid();
         var targetCompanyId = Guid.NewGuid();
         var sourceCategoryId = Guid.NewGuid();
         var targetCategoryId = Guid.NewGuid();
@@ -96,9 +99,10 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
 
         await using (var seed = db.NewContext(null))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = assetTenantId, Name = "Asset test tenant", IsActive = true });
             seed.Companies.AddRange(
-                new Company { Id = sourceCompanyId, Name = "Asset source company", BaseCurrency = "USD", FunctionalCurrency = "USD" },
-                new Company { Id = targetCompanyId, Name = "Asset target company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+                new Company { Id = sourceCompanyId, TenantId = assetTenantId, Name = "Asset source company", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = targetCompanyId, TenantId = assetTenantId, Name = "Asset target company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
             seed.AccountingPeriods.Add(new AccountingPeriod
             {
                 Id = sourcePeriodId, CompanyId = sourceCompanyId, Year = 2026, PeriodNo = 12,
@@ -115,13 +119,13 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
             seed.AssetCategories.AddRange(
                 new AssetCategory
                 {
-                    Id = sourceCategoryId, CompanyId = sourceCompanyId, Name = "Source plant",
+                    Id = sourceCategoryId, CompanyId = sourceCompanyId, TenantId = assetTenantId, Name = "Source plant",
                     AssetAccountId = sourceAssetAccountId, AccumulatedDepreciationAccountId = sourceAccumulatedAccountId,
                     DepreciationExpenseAccountId = sourceExpenseAccountId, DefaultUsefulLifeMonths = 60
                 },
                 new AssetCategory
                 {
-                    Id = targetCategoryId, CompanyId = targetCompanyId, Name = "Target plant",
+                    Id = targetCategoryId, CompanyId = targetCompanyId, TenantId = assetTenantId, Name = "Target plant",
                     AssetAccountId = targetAssetAccountId, AccumulatedDepreciationAccountId = targetAccumulatedAccountId,
                     DepreciationExpenseAccountId = targetExpenseAccountId, DefaultUsefulLifeMonths = 60
                 });
@@ -139,7 +143,7 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var target = db.NewContext(targetCompanyId);
+        await using var target = db.NewContext(targetCompanyId, tenantId: assetTenantId);
         var gl = new GlPostingService(target, new AuditService(target), new JournalControlOptions());
         var service = new FixedAssetService(target, gl);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -157,6 +161,7 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
+        var assetTenantId = Guid.NewGuid();
         var categoryId = Guid.NewGuid();
         var assetAccountId = Guid.NewGuid();
         var accumulatedAccountId = Guid.NewGuid();
@@ -165,9 +170,10 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
 
         await using (var seed = db.NewContext(null))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = assetTenantId, Name = "Asset test tenant", IsActive = true });
             seed.Companies.Add(new Company
             {
-                Id = companyId, Name = "Asset tag uniqueness", BaseCurrency = "USD", FunctionalCurrency = "USD"
+                Id = companyId, TenantId = assetTenantId, Name = "Asset tag uniqueness", BaseCurrency = "USD", FunctionalCurrency = "USD"
             });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "Asset cost", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
@@ -175,14 +181,14 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
                 new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
             seed.AssetCategories.Add(new AssetCategory
             {
-                Id = categoryId, CompanyId = companyId, Name = "Tagged equipment",
+                Id = categoryId, CompanyId = companyId, TenantId = assetTenantId, Name = "Tagged equipment",
                 AssetAccountId = assetAccountId, AccumulatedDepreciationAccountId = accumulatedAccountId,
                 DepreciationExpenseAccountId = expenseAccountId, DefaultUsefulLifeMonths = 60
             });
             await seed.SaveChangesAsync();
         }
 
-        await using var ctx = db.NewContext(companyId);
+        await using var ctx = db.NewContext(companyId, tenantId: assetTenantId);
         var service = new FixedAssetService(ctx,
             new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
         var asset = await service.RegisterAssetAsync(companyId, "TAG-ASSET-001", "Tagged equipment",
