@@ -143,6 +143,12 @@ namespace ApexERP.Application.Services
                 if (!string.Equals(bankAccount.Currency, declaration.Currency, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("The selected bank account currency does not match the dividend currency.");
 
+                var beforePayment = new
+                {
+                    declaration.IsPaid,
+                    declaration.PaymentDate,
+                    declaration.PaymentJournalEntryId
+                };
                 var paymentReference = $"DIV-{declaration.Id:N}";
                 var je = await _gl.PostAsync(companyId, paymentDate, JournalSource.Bank, "Dividend payment",
                     paymentReference, new[]
@@ -166,8 +172,7 @@ namespace ApexERP.Application.Services
                     JournalEntryId = je.Id
                 });
                 _audit.Record(companyId, _db.CurrentUserId, "Dividend.Paid", "Equity",
-                    nameof(DividendDeclaration), declaration.Id,
-                    new { declaration.IsPaid, declaration.PaymentDate, declaration.PaymentJournalEntryId },
+                    nameof(DividendDeclaration), declaration.Id, beforePayment,
                     new { IsPaid = true, PaymentDate = paymentDate, PaymentJournalEntryId = je.Id,
                         BankAccountId = bankAccount.Id, BankTransactionReference = paymentReference });
                 await _db.SaveChangesAsync(token);
