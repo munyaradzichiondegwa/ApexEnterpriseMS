@@ -46,8 +46,40 @@ public static class FxSettlementPosting
                 .Select(x => (decimal?)x.ExchangeRate).SingleOrDefaultAsync(ct);
         if (!rate.HasValue || rate.Value <= 0m)
             throw new InvalidOperationException("The invoice's original exchange rate is unavailable for FX settlement.");
+        await ValidatePriorSettlementEvidenceAsync(db, companyId, control, invoiceId, receivable, settlementDate, ct);
         var remainingCarrying = JournalValidator.Round(outstanding * rate.Value);
         return RealisedFxSettlement.Calculate(outstanding, remainingCarrying, applied, 1m, receivable).CarryingReleased;
+    }
+
+    private static async Task ValidatePriorSettlementEvidenceAsync(ApexErpDbContext db,
+        Guid companyId, Guid control, Guid invoiceId, bool receivable, DateTime settlementDate,
+        CancellationToken ct)
+    {
+        var journalIds = receivable
+            ? await (from allocation in db.ArReceiptAllocations
+                join receipt in db.ArReceipts on allocation.ArReceiptId equals receipt.Id
+                where allocation.ArInvoiceId == invoiceId && receipt.CompanyId == companyId
+                select receipt.JournalEntryId).ToListAsync(ct)
+            : await (from allocation in db.ApPaymentAllocations
+                join payment in db.ApPayments on allocation.ApPaymentId equals payment.Id
+                where allocation.ApInvoiceId == invoiceId && payment.CompanyId == companyId
+                select payment.JournalEntryId).ToListAsync(ct);
+        if (journalIds.Any(x => !x.HasValue))
+            throw new InvalidOperationException("Prior settlements lack journal evidence.");
+        var ids = journalIds.Select(x => x!.Value).Distinct().ToArray();
+        if (ids.Length == 0) return;
+        var label = (receivable ? "AR" : "AP") + " settlement invoice " + invoiceId.ToString("N");
+        var adjustmentLabel = "Revalued " + (receivable ? "AR" : "AP") +
+            " settlement invoice " + invoiceId.ToString("N");
+        var evidenced = await db.JournalLines.AsNoTracking().Where(line =>
+            ids.Contains(line.JournalEntryId) && line.GlAccountId == control &&
+            line.JournalEntry!.CompanyId == companyId &&
+            line.JournalEntry.Status == JournalStatus.Posted &&
+            line.JournalEntry.EntryDate < settlementDate.Date.AddDays(1) &&
+            (line.Narrative == label || line.Narrative == adjustmentLabel))
+            .Select(line => line.JournalEntryId).Distinct().ToListAsync(ct);
+        if (evidenced.Count != ids.Length)
+            throw new InvalidOperationException("Prior settlement carrying releases cannot be verified against posted control-account journals.");
     }
 
     private sealed record RevaluationAllocationRow(string? Narrative, decimal Amount);
