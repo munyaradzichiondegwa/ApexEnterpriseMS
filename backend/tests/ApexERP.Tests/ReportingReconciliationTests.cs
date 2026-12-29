@@ -102,6 +102,25 @@ public sealed class ReportingReconciliationTests
     }
 
     [Fact]
+    public void Evaluate_DoesNotRequireZeroBalanceAccountsOnThePresentedBalanceSheet()
+    {
+        var pack = BalancedPack();
+        pack.TrialBalance.Add(new("1010", "Unused bank account", GlAccountType.Asset, 0m, 0m));
+        pack.BalanceSheet = pack.BalanceSheet with
+        {
+            Assets = pack.BalanceSheet.Assets.Concat(new[]
+            {
+                new TrialBalanceLine("1010", "Unused bank account", GlAccountType.Asset, 0m, 0m)
+            }).ToList()
+        };
+
+        var result = FinancialStatementReconciliationService.Evaluate(
+            pack.TrialBalance, pack.BalanceSheet, pack.Income, pack.Equity, pack.CashFlow);
+
+        Assert.True(result.Checks.Single(check => check.Code == "BS-005").Passed);
+    }
+
+    [Fact]
     public void Evaluate_Fails_WhenBalanceSheetOmitsAndSubstitutesLedgerAccountsEvenIfTotalsStillMatch()
     {
         var pack = BalancedPack();
