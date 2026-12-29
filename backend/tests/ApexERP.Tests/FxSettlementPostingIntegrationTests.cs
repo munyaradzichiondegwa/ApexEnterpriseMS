@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using ApexERP.Domain.Common;
 using ApexERP.Application.Services;
+using ApexERP.Application.Services.Controls;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
 using Xunit;
@@ -80,12 +81,12 @@ public sealed class FxSettlementPostingIntegrationTests
                 new JournalEntry { Id = firstJournal, CompanyId = company, PeriodId = period,
                     EntryNo = "AR-FX-1", Reference = "AR-FX-1", EntryDate = invoiceDate,
                     Source = JournalSource.AR, Status = JournalStatus.Posted, Lines = new List<JournalLine> {
-                        new() { GlAccountId = ar, Debit = 100m, BaseDebit = 100m, Currency = "EUR", ExchangeRate = 1m },
+                        new() { GlAccountId = ar, Debit = 100m, BaseDebit = 100m, Currency = "EUR", ExchangeRate = 1m, Narrative = "AR: AR-FX-1" },
                         new() { GlAccountId = income, Credit = 100m, BaseCredit = 100m, Currency = "EUR", ExchangeRate = 1m } } },
                 new JournalEntry { Id = secondJournal, CompanyId = company, PeriodId = period,
                     EntryNo = "AR-FX-2", Reference = "AR-FX-2", EntryDate = invoiceDate,
                     Source = JournalSource.AR, Status = JournalStatus.Posted, Lines = new List<JournalLine> {
-                        new() { GlAccountId = ar, Debit = 100m, BaseDebit = 100m, Currency = "EUR", ExchangeRate = 1m },
+                        new() { GlAccountId = ar, Debit = 100m, BaseDebit = 100m, Currency = "EUR", ExchangeRate = 1m, Narrative = "AR: AR-FX-2" },
                         new() { GlAccountId = income, Credit = 100m, BaseCredit = 100m, Currency = "EUR", ExchangeRate = 1m } } },
                 new JournalEntry { Id = firstApJournal, CompanyId = company, PeriodId = period,
                     EntryNo = "AP-FX-1", Reference = "AP-FX-1", EntryDate = invoiceDate,
@@ -146,6 +147,21 @@ public sealed class FxSettlementPostingIntegrationTests
         Assert.Equal(2, apAllocatedLines.Count);
         Assert.All(apAllocatedLines, x => Assert.Contains("ApexERP-FX-FOREIGN:100", x.Narrative));
 
+        var reconciliationSettings = new SettingsService(ctx);
+        await reconciliationSettings.SetAsync(company, "recon.ar.accounts", ar.ToString(), null);
+        await reconciliationSettings.SetAsync(company, "recon.ap.accounts", ap.ToString(), null);
+        var reconciliation = new ReconciliationService(ctx, gl, null!, reconciliationSettings, new AuditService(ctx));
+        var arAfterRevaluation = await reconciliation.RunAsync(company, "AR",
+            revaluationDate.AddDays(2), Guid.NewGuid());
+        var apAfterRevaluation = await reconciliation.RunAsync(company, "AP",
+            revaluationDate.AddDays(2), Guid.NewGuid());
+        Assert.Equal("Reconciled", arAfterRevaluation.Status);
+        Assert.Equal("Reconciled", apAfterRevaluation.Status);
+        Assert.Equal(240m, arAfterRevaluation.SubledgerTotal);
+        Assert.Equal(240m, arAfterRevaluation.GlTotal);
+        Assert.Equal(240m, apAfterRevaluation.SubledgerTotal);
+        Assert.Equal(240m, apAfterRevaluation.GlTotal);
+
         var apRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ap,
             firstApInvoice, false, "EUR", "USD", revaluationDate.AddDays(3), 100m, 50m, default);
         Assert.Equal(60m, apRelease);
@@ -177,6 +193,16 @@ public sealed class FxSettlementPostingIntegrationTests
         Assert.NotNull(payment.JournalEntryId);
         Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x => x.Id == firstApInvoice)).Outstanding);
         Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x => x.Id == secondApInvoice)).Outstanding);
+        var arAfterSettlement = await reconciliation.RunAsync(company, "AR",
+            revaluationDate.AddDays(3), Guid.NewGuid());
+        var apAfterSettlement = await reconciliation.RunAsync(company, "AP",
+            revaluationDate.AddDays(3), Guid.NewGuid());
+        Assert.Equal("Reconciled", arAfterSettlement.Status);
+        Assert.Equal("Reconciled", apAfterSettlement.Status);
+        Assert.Equal(120m, arAfterSettlement.SubledgerTotal);
+        Assert.Equal(120m, arAfterSettlement.GlTotal);
+        Assert.Equal(120m, apAfterSettlement.SubledgerTotal);
+        Assert.Equal(120m, apAfterSettlement.GlTotal);
         var apResidualRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ap,
             firstApInvoice, false, "EUR", "USD", revaluationDate.AddDays(4), 50m, 50m, default);
         Assert.Equal(60m, apResidualRelease);

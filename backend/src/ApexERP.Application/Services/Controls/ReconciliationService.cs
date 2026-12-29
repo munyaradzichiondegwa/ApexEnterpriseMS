@@ -292,6 +292,32 @@ namespace ApexERP.Application.Services
             return true;
         }
 
+        private static Guid? InvoiceControlAccountId(
+            JournalEntry? sourceJournal, string narrative, bool creditSide)
+        {
+            if (sourceJournal == null) return null;
+            var lines = sourceJournal.Lines.Where(line => line.Narrative == narrative &&
+                (creditSide ? line.Credit > 0m && line.Debit == 0m : line.Debit > 0m && line.Credit == 0m))
+                .ToList();
+            return lines.Count == 1 ? lines[0].GlAccountId : null;
+        }
+
+        private async Task<decimal> InvoiceCarryingAtAsync(
+            Guid companyId, Guid controlAccountId, Guid invoiceId, bool receivable,
+            string currency, string functionalCurrency, DateTime asOf,
+            decimal outstandingForeign, decimal originalRate, CancellationToken ct)
+        {
+            if (outstandingForeign <= 0m) return 0m;
+            var originalCarrying = Math.Round(outstandingForeign * originalRate, 6, MidpointRounding.AwayFromZero);
+            if (string.Equals(currency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
+                return originalCarrying;
+
+            var revalued = await ApexERP.Application.Services.FxSettlementPosting.RevaluedCarryingAsync(
+                _db, companyId, controlAccountId, invoiceId, receivable, currency,
+                functionalCurrency, asOf, outstandingForeign, outstandingForeign, ct);
+            return revalued ?? originalCarrying;
+        }
+
         private static bool SettlementJournalMatches(
             JournalEntry journal, JournalSource expectedSource, string settlementNumber,
             DateTime settlementDate, string currency, decimal amount)
@@ -849,7 +875,12 @@ namespace ApexERP.Application.Services
                             .ToDictionaryAsync(invoice => invoice.Id, ct);
                     var applicationsByCreditNote = creditApplications.GroupBy(application => application.ApSupplierCreditNoteId)
                         .ToDictionary(group => group.Key, group => group.ToList());
-                    decimal activeSupplierCredits = 0m;
+                    var creditApplicationsAtAsOfByInvoice = creditApplications
+                        .Where(application => application.ApplicationDate < endExclusive &&
+                            (!application.ReversedAtUtc.HasValue || application.ReversedAtUtc.Value >= endExclusive))
+                        .GroupBy(application => application.ApInvoiceId)
+                        .ToDictionary(group => group.Key, group => group.Sum(application => application.AppliedAmount));
+                    decimal unallocatedSupplierCredits = 0m;
                     var invalidCreditNoteSourceCount = 0;
                     foreach (var note in creditNotes)
                     {
@@ -857,6 +888,10 @@ namespace ApexERP.Application.Services
                             new List<ApSupplierCreditApplication>();
                         var activeApplications = noteApplications.Where(application =>
                             !application.ReversedAtUtc.HasValue).Sum(application => application.AppliedAmount);
+                        var applicationsAtAsOf = noteApplications.Where(application =>
+                            application.ApplicationDate < endExclusive &&
+                            (!application.ReversedAtUtc.HasValue || application.ReversedAtUtc.Value >= endExclusive))
+                            .Sum(application => application.AppliedAmount);
                         var invalidApplicationEvidence = noteApplications.Any(application =>
                             application.AppliedAmount <= 0m ||
                             !applicationInvoices.TryGetValue(application.ApInvoiceId, out var targetInvoice) ||
@@ -866,7 +901,10 @@ namespace ApexERP.Application.Services
                             application.ApplicationDate.Date < note.CreditNoteDate.Date ||
                             application.ApplicationDate.Date < targetInvoice.InvoiceDate.Date ||
                             application.ReversedAtUtc.HasValue &&
-                                application.ReversedAtUtc.Value.Date < application.ApplicationDate.Date);
+                                application.ReversedAtUtc.Value.Date < application.ApplicationDate.Date ||
+                            application.ApplicationDate < endExclusive &&
+                                (!application.ReversedAtUtc.HasValue || application.ReversedAtUtc.Value >= endExclusive) &&
+                                !invoices.Any(invoice => invoice.Id == application.ApInvoiceId));
                         var currentCreditBalanceMatches = note.Status == ApSupplierCreditNoteStatus.Posted
                             ? Math.Abs(note.CreditBalance - (note.SupplierCreditAmount - activeApplications)) <= Tolerance
                             : note.Status == ApSupplierCreditNoteStatus.Reversed &&
@@ -908,9 +946,14 @@ namespace ApexERP.Application.Services
                             continue;
                         }
 
+                        var sourceInvoiceControlAccountId = sourceInvoice.JournalEntryId.HasValue &&
+                            sourceJournalsById.TryGetValue(sourceInvoice.JournalEntryId.Value, out var sourceInvoiceJournal)
+                                ? InvoiceControlAccountId(sourceInvoiceJournal, "AP: " + sourceInvoice.InvoiceNo, true)
+                                : null;
                         var controlLines = creditJournal.Lines.Where(line =>
                             line.GlAccountId == note.ApControlAccountId).ToList();
-                        if (controlLines.Count != 1 ||
+                        if (sourceInvoiceControlAccountId != note.ApControlAccountId ||
+                            controlLines.Count != 1 ||
                             Math.Abs(controlLines[0].Debit - note.SupplierCreditAmount) > Tolerance ||
                             controlLines[0].Credit != 0m)
                         {
@@ -923,7 +966,8 @@ namespace ApexERP.Application.Services
                             !creditNoteReversalsByOriginal.ContainsKey(creditJournal.Id) &&
                             !note.ReversalJournalEntryId.HasValue && !note.ReversedAtUtc.HasValue)
                         {
-                            activeSupplierCredits += note.SupplierCreditAmount * note.ExchangeRate;
+                            unallocatedSupplierCredits += Math.Max(0m,
+                                note.SupplierCreditAmount - applicationsAtAsOf) * note.ExchangeRate;
                             continue;
                         }
 
@@ -936,22 +980,68 @@ namespace ApexERP.Application.Services
                             note.ReversedAtUtc?.Date == noteReversals[0].EntryDate.Date)
                         {
                             if (noteReversals[0].EntryDate >= endExclusive)
-                                activeSupplierCredits += note.SupplierCreditAmount * note.ExchangeRate;
+                                unallocatedSupplierCredits += Math.Max(0m,
+                                    note.SupplierCreditAmount - applicationsAtAsOf) * note.ExchangeRate;
                             continue;
                         }
 
                         invalidCreditNoteSourceCount++;
                     }
 
-                    sub = invoices.Sum(i => (i.Total - i.WhtAmount) * i.ExchangeRate) -
-                        allocs.Sum(a => a.AmountApplied * invoices.First(i => i.Id == a.ApInvoiceId).ExchangeRate) -
-                        activeSupplierCredits;
                     var accts = await ControlAccountsAsync(companyId, "ap", JournalSource.AP, true, GlAccountType.Liability, ct);
+                    var functionalCurrency = await _db.Companies.AsNoTracking()
+                        .Where(company => company.Id == companyId)
+                        .Select(company => company.FunctionalCurrency ?? company.BaseCurrency)
+                        .SingleAsync(ct);
+                    var invalidFxRevaluationCount = 0;
+                    var invoiceCarryingTotal = 0m;
+                    foreach (var invoice in invoices)
+                    {
+                        var paymentApplied = allocs.Where(allocation => allocation.ApInvoiceId == invoice.Id)
+                            .Sum(allocation => allocation.AmountApplied);
+                        var creditApplied = creditApplicationsAtAsOfByInvoice.GetValueOrDefault(invoice.Id);
+                        var outstandingForeign = Math.Round(invoice.Total - invoice.WhtAmount -
+                            paymentApplied - creditApplied, 6, MidpointRounding.AwayFromZero);
+                        if (outstandingForeign < -Tolerance)
+                        {
+                            invalidCreditNoteSourceCount++;
+                            continue;
+                        }
+                        if (outstandingForeign <= 0m) continue;
+
+                        var originalCarrying = Math.Round(outstandingForeign * invoice.ExchangeRate,
+                            6, MidpointRounding.AwayFromZero);
+                        var sourceJournal = invoice.JournalEntryId.HasValue &&
+                            sourceJournalsById.TryGetValue(invoice.JournalEntryId.Value, out var invoiceJournal)
+                                ? invoiceJournal : null;
+                        var controlAccountId = InvoiceControlAccountId(sourceJournal,
+                            "AP: " + invoice.InvoiceNo, true);
+                        if (!controlAccountId.HasValue || !accts.Contains(controlAccountId.Value))
+                        {
+                            invalidInvoiceSourceCount++;
+                            invoiceCarryingTotal += originalCarrying;
+                            continue;
+                        }
+                        try
+                        {
+                            invoiceCarryingTotal += await InvoiceCarryingAtAsync(companyId,
+                                controlAccountId.Value, invoice.Id, false, invoice.Currency,
+                                functionalCurrency, asOf, outstandingForeign, invoice.ExchangeRate, ct);
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            invalidFxRevaluationCount++;
+                            invoiceCarryingTotal += originalCarrying;
+                        }
+                    }
+
+                    sub = invoiceCarryingTotal - unallocatedSupplierCredits;
                     gl = -await GlDebitBalanceAsync(companyId, accts, asOf, ct);
                     hasBlockingExceptions = accts.Count == 0 || invalidInvoiceSourceCount > 0 ||
-                        invalidPaymentSourceCount > 0 || invalidCreditNoteSourceCount > 0;
+                        invalidPaymentSourceCount > 0 || invalidCreditNoteSourceCount > 0 ||
+                        invalidFxRevaluationCount > 0;
                     basis = accts.Count == 0 ? "No active AP control account is configured or supported by posted AP journals; reconciliation is blocked."
-                        : $"AP control account(s): {string.Join(",", accts.Select(a => a.ToString("N")[..8]))}. Invoice source-journal exceptions: {invalidInvoiceSourceCount}; payment source-journal exceptions: {invalidPaymentSourceCount}; supplier-credit source-journal exceptions: {invalidCreditNoteSourceCount}.";
+                        : $"AP control account(s): {string.Join(",", accts.Select(a => a.ToString("N")[..8]))}. Invoice source-journal exceptions: {invalidInvoiceSourceCount}; payment source-journal exceptions: {invalidPaymentSourceCount}; supplier-credit source-journal exceptions: {invalidCreditNoteSourceCount}; FX revaluation evidence exceptions: {invalidFxRevaluationCount}.";
                     break;
                 }
                 case "AR":
@@ -959,7 +1049,8 @@ namespace ApexERP.Application.Services
                     var endExclusive = ReportingDates.EndExclusive(asOf);
                     var invoiceCandidates = await _db.ArInvoices.AsNoTracking()
                         .Where(invoice => invoice.CompanyId == companyId &&
-                            invoice.Status != InvoiceStatus.Draft && invoice.Status != InvoiceStatus.Cancelled &&
+                            invoice.Status != InvoiceStatus.Draft &&
+                            (invoice.Status != InvoiceStatus.Cancelled || invoice.JournalEntryId.HasValue) &&
                             invoice.InvoiceDate < endExclusive)
                         .ToListAsync(ct);
                     var sourceJournalIds = invoiceCandidates.Where(invoice => invoice.JournalEntryId.HasValue)
@@ -994,8 +1085,6 @@ namespace ApexERP.Application.Services
                         }
                         if (sourceJournal.Status == JournalStatus.Reversed)
                         {
-                            if (invoice.Status != InvoiceStatus.Cancelled)
-                                invalidInvoiceSourceCount++;
                             if (!sourceReversalsByOriginal.TryGetValue(sourceJournal.Id, out var reversals) ||
                                 reversals.Count != 1 || !JournalReversesExactly(sourceJournal, reversals[0]))
                             {
@@ -1119,7 +1208,7 @@ namespace ApexERP.Application.Services
                         : await _db.ArInvoices.AsNoTracking()
                             .Where(invoice => invoice.CompanyId == companyId && creditSourceInvoiceIds.Contains(invoice.Id))
                             .ToDictionaryAsync(invoice => invoice.Id, ct);
-                    decimal activeArCredits = 0m;
+                    var activeArCreditsByInvoice = new Dictionary<Guid, decimal>();
                     var invalidCreditNoteSourceCount = 0;
                     foreach (var note in creditNoteCandidates)
                     {
@@ -1143,9 +1232,14 @@ namespace ApexERP.Application.Services
                             continue;
                         }
 
+                        var sourceInvoiceControlAccountId = sourceInvoice.JournalEntryId.HasValue &&
+                            sourceJournalsById.TryGetValue(sourceInvoice.JournalEntryId.Value, out var sourceInvoiceJournal)
+                                ? InvoiceControlAccountId(sourceInvoiceJournal, "AR: " + sourceInvoice.InvoiceNo, false)
+                                : null;
                         var controlLines = creditJournal.Lines.Where(line =>
                             line.GlAccountId == note.ArControlAccountId.Value).ToList();
-                        if (controlLines.Count != 1 || controlLines[0].Debit != 0m ||
+                        if (sourceInvoiceControlAccountId != note.ArControlAccountId ||
+                            controlLines.Count != 1 || controlLines[0].Debit != 0m ||
                             Math.Abs(controlLines[0].Credit - note.Amount) > Tolerance)
                         {
                             invalidCreditNoteSourceCount++;
@@ -1164,7 +1258,8 @@ namespace ApexERP.Application.Services
                                 if (!invoices.Any(invoice => invoice.Id == note.ArInvoiceId))
                                     invalidCreditNoteSourceCount++;
                                 else
-                                    activeArCredits += note.Amount * sourceInvoice.ExchangeRate;
+                                    activeArCreditsByInvoice[note.ArInvoiceId] =
+                                        activeArCreditsByInvoice.GetValueOrDefault(note.ArInvoiceId) + note.Amount;
                             }
                             continue;
                         }
@@ -1182,7 +1277,8 @@ namespace ApexERP.Application.Services
                                 if (!invoices.Any(invoice => invoice.Id == note.ArInvoiceId))
                                     invalidCreditNoteSourceCount++;
                                 else
-                                    activeArCredits += note.Amount * sourceInvoice.ExchangeRate;
+                                    activeArCreditsByInvoice[note.ArInvoiceId] =
+                                        activeArCreditsByInvoice.GetValueOrDefault(note.ArInvoiceId) + note.Amount;
                             }
                             continue;
                         }
@@ -1190,15 +1286,60 @@ namespace ApexERP.Application.Services
                         invalidCreditNoteSourceCount++;
                     }
 
-                    sub = invoices.Sum(i => i.Total * i.ExchangeRate) -
-                        allocs.Sum(a => a.AmountApplied * invoices.First(i => i.Id == a.ArInvoiceId).ExchangeRate) -
-                        activeArCredits;
                     var accts = await ControlAccountsAsync(companyId, "ar", JournalSource.AR, false, GlAccountType.Asset, ct);
+                    var functionalCurrency = await _db.Companies.AsNoTracking()
+                        .Where(company => company.Id == companyId)
+                        .Select(company => company.FunctionalCurrency ?? company.BaseCurrency)
+                        .SingleAsync(ct);
+                    var invalidFxRevaluationCount = 0;
+                    var invoiceCarryingTotal = 0m;
+                    foreach (var invoice in invoices)
+                    {
+                        var receiptApplied = allocs.Where(allocation => allocation.ArInvoiceId == invoice.Id)
+                            .Sum(allocation => allocation.AmountApplied);
+                        var creditApplied = activeArCreditsByInvoice.GetValueOrDefault(invoice.Id);
+                        var outstandingForeign = Math.Round(invoice.Total - receiptApplied - creditApplied,
+                            6, MidpointRounding.AwayFromZero);
+                        if (outstandingForeign < -Tolerance)
+                        {
+                            invalidCreditNoteSourceCount++;
+                            continue;
+                        }
+                        if (outstandingForeign <= 0m) continue;
+
+                        var originalCarrying = Math.Round(outstandingForeign * invoice.ExchangeRate,
+                            6, MidpointRounding.AwayFromZero);
+                        var sourceJournal = invoice.JournalEntryId.HasValue &&
+                            sourceJournalsById.TryGetValue(invoice.JournalEntryId.Value, out var invoiceJournal)
+                                ? invoiceJournal : null;
+                        var controlAccountId = InvoiceControlAccountId(sourceJournal,
+                            "AR: " + invoice.InvoiceNo, false);
+                        if (!controlAccountId.HasValue || !accts.Contains(controlAccountId.Value))
+                        {
+                            invalidInvoiceSourceCount++;
+                            invoiceCarryingTotal += originalCarrying;
+                            continue;
+                        }
+                        try
+                        {
+                            invoiceCarryingTotal += await InvoiceCarryingAtAsync(companyId,
+                                controlAccountId.Value, invoice.Id, true, invoice.Currency,
+                                functionalCurrency, asOf, outstandingForeign, invoice.ExchangeRate, ct);
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            invalidFxRevaluationCount++;
+                            invoiceCarryingTotal += originalCarrying;
+                        }
+                    }
+
+                    sub = invoiceCarryingTotal;
                     gl = await GlDebitBalanceAsync(companyId, accts, asOf, ct);
                     hasBlockingExceptions = accts.Count == 0 || invalidInvoiceSourceCount > 0 ||
-                        invalidReceiptSourceCount > 0 || invalidCreditNoteSourceCount > 0;
+                        invalidReceiptSourceCount > 0 || invalidCreditNoteSourceCount > 0 ||
+                        invalidFxRevaluationCount > 0;
                     basis = accts.Count == 0 ? "No active AR control account is configured or supported by posted AR journals; reconciliation is blocked."
-                        : $"AR control account(s): {string.Join(",", accts.Select(a => a.ToString("N")[..8]))}. Invoice source-journal exceptions: {invalidInvoiceSourceCount}; receipt source-journal exceptions: {invalidReceiptSourceCount}; credit-note source-journal exceptions: {invalidCreditNoteSourceCount}.";
+                        : $"AR control account(s): {string.Join(",", accts.Select(a => a.ToString("N")[..8]))}. Invoice source-journal exceptions: {invalidInvoiceSourceCount}; receipt source-journal exceptions: {invalidReceiptSourceCount}; credit-note source-journal exceptions: {invalidCreditNoteSourceCount}; FX revaluation evidence exceptions: {invalidFxRevaluationCount}.";
                     break;
                 }
                 case "Inventory":
