@@ -85,8 +85,8 @@ public sealed class ManagementScenarioAnalysisService
             request.ActualsMonths is < 1 or > 36 ||
             request.Scenarios == null || request.Scenarios.Count is < 1 or > 5)
             throw new ArgumentException("A company, completed as-of date, 1–24 month horizon and 1–5 scenarios are required.");
-        if (_db.CurrentCompanyId.HasValue && _db.CurrentCompanyId.Value != companyId)
-            throw new InvalidOperationException("Management scenario analysis is restricted to the authenticated legal company.");
+        if (_db.CurrentCompanyId != companyId)
+            throw new InvalidOperationException("Management scenario analysis requires an authenticated legal-company context matching the requested company.");
 
         if ((request.GrantId.HasValue ? 1 : 0) + (request.ProjectId.HasValue ? 1 : 0) +
             (request.FundCentreId.HasValue ? 1 : 0) > 1)
