@@ -327,10 +327,15 @@ namespace ApexERP.Application.Services
                     x.Id == payeeBankAccountId && x.CompanyId == payeeCompanyId && x.IsActive && x.IsPostable &&
                     x.Type == GlAccountType.Asset && x.IsBankAccount, token)
                     ?? throw new InvalidOperationException("The payee settlement account must be an active, postable bank asset in the payee company.");
+                var payerSupplier = await _db.Suppliers.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.CompanyId == payerCompanyId && x.LinkedCompanyId == payeeCompanyId, token)
+                    ?? throw new InvalidOperationException("The payer company must have a linked supplier record for the payee before netting.");
+                if (!payerSupplier.ApAccountId.HasValue)
+                    throw new InvalidOperationException("The payer's linked supplier must have an explicit AP control account before netting.");
                 var payerControl = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
-                    x.Id == payerRule.DefaultReceiverApAccountId && x.CompanyId == payerCompanyId &&
+                    x.Id == payerSupplier.ApAccountId.Value && x.CompanyId == payerCompanyId &&
                     x.IsActive && x.IsPostable && x.Type == GlAccountType.Liability, token)
-                    ?? throw new InvalidOperationException("The payer inter-company AP control must be an active, postable same-company liability account.");
+                    ?? throw new InvalidOperationException("The payer linked-supplier AP control must be an active, postable same-company liability account.");
                 var payeeControl = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
                     x.Id == payeeRule.DefaultSenderArAccountId && x.CompanyId == payeeCompanyId &&
                     x.IsActive && x.IsPostable && x.Type == GlAccountType.Asset, token)
