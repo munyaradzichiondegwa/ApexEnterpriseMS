@@ -39,7 +39,7 @@ namespace ApexERP.Application.Services
         internal sealed record DepreciationJournalEvidence(DateTime EntryDate, JournalSource Source, JournalStatus Status, DateTime? ReversalDate, bool ReversalEvidenceValid);
 
         internal sealed record Ifrs18CashFlowStartingPoint(
-            decimal Amount, decimal TaxExpenseAddBack, bool IsApplicable, bool IsComplete, string? Exception);
+            decimal Amount, bool IsApplicable, bool IsComplete, string? Exception);
 
         internal sealed record Ifrs18CashFlowPnlLine(
             Guid JournalEntryId, Guid AccountId, DateTime EntryDate, JournalSource Source,
@@ -90,12 +90,12 @@ namespace ApexERP.Application.Services
             decimal presentedProfitOrLoss, decimal totalTaxAccountEffect)
         {
             if (!isApplicable)
-                return new Ifrs18CashFlowStartingPoint(netProfit, 0m, false, true, null);
+                return new Ifrs18CashFlowStartingPoint(netProfit, false, true, null);
             if (!mappingComplete)
-                return new Ifrs18CashFlowStartingPoint(netProfit, 0m, true, false,
+                return new Ifrs18CashFlowStartingPoint(netProfit, true, false,
                     "IFRS 18 operating-profit starting point is incomplete because approved effective-dated P&L mappings do not cover every account.");
             if (Math.Abs(discontinuedOperations) > 0.01m)
-                return new Ifrs18CashFlowStartingPoint(netProfit, 0m, true, false,
+                return new Ifrs18CashFlowStartingPoint(netProfit, true, false,
                     "Discontinued-operation cash-flow allocation is not yet supported by the IFRS 18 indirect-method bridge.");
             if (Math.Abs(presentedProfitOrLoss - netProfit) > 0.01m)
                 return new Ifrs18CashFlowStartingPoint(netProfit, 0m, true, false,
@@ -108,7 +108,7 @@ namespace ApexERP.Application.Services
                 return new Ifrs18CashFlowStartingPoint(netProfit, 0m, true, false,
                     "Income-tax cash flows are not yet linked to approved tax control-account evidence; the IFRS 18 indirect-method report cannot be approved.");
             return new Ifrs18CashFlowStartingPoint(
-                operatingProfitOrLoss, 0m, true, true, null);
+                operatingProfitOrLoss, true, true, null);
         }
 
         internal static (decimal Amount, int UnsupportedCount) ResolveDepreciationAddBack(
