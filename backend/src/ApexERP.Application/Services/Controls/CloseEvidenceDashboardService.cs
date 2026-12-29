@@ -662,13 +662,34 @@ namespace ApexERP.Application.Services
             return new { Current = current, Days1to30 = d30, Days31to60 = d60, Days61to90 = d90, Over90 = over, Total = current + d30 + d60 + d90 + over };
         }
 
+        internal static async Task<decimal> GetCashBalanceAsync(
+            ApexErpDbContext db, Guid companyId, DateTime asOf, CancellationToken ct = default)
+        {
+            var cashAccountIds = await db.GlAccounts
+                .Where(account => account.CompanyId == companyId &&
+                    (account.IsBankAccount || account.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents))
+                .Select(account => account.Id)
+                .ToListAsync(ct);
+            if (cashAccountIds.Count == 0) return 0m;
+
+            var endExclusive = ReportingDates.EndExclusive(asOf);
+            return await (
+                from line in db.JournalLines
+                join journal in db.JournalEntries on line.JournalEntryId equals journal.Id
+                where cashAccountIds.Contains(line.GlAccountId) && journal.CompanyId == companyId &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    journal.EntryDate < endExclusive
+                select (decimal?)(line.BaseDebit - line.BaseCredit)
+            ).SumAsync(ct) ?? 0m;
+        }
+
         public async Task<object> GetAsync(Guid companyId, DateTime asOf, CancellationToken ct = default)
         {
             asOf = asOf.Date;
             var since90 = asOf.AddDays(-90);
 
             // A. Financial position
-            var cash = await _db.BankAccounts.Where(b => b.CompanyId == companyId).SumAsync(b => (decimal?)b.CurrentBalance, ct) ?? 0m;
+            var cash = await GetCashBalanceAsync(_db, companyId, asOf, ct);
             var ar = (await _db.ArInvoices.Where(i => i.CompanyId == companyId && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).ToListAsync(ct)).Select(i => (i.DueDate, i.Outstanding * i.ExchangeRate)).ToList();
             var ap = (await _db.ApInvoices.Where(i => i.CompanyId == companyId && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).ToListAsync(ct)).Select(i => (i.DueDate, i.Outstanding * i.ExchangeRate)).ToList();
             var sales90 = await _db.ArInvoices.Where(i => i.CompanyId == companyId && i.InvoiceDate >= since90 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).SumAsync(i => (decimal?)(i.Total * i.ExchangeRate), ct) ?? 0m;
