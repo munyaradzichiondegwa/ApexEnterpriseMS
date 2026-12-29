@@ -31,7 +31,10 @@ public static class ManagementBudgetComparison
         IReadOnlyList<BudgetPerformanceLine> budget,
         IReadOnlyList<ManagementScenarioAccountProjection> projections)
     {
-        var budgets = budget.Where(x => x.HasApprovedBudget).GroupBy(x => x.AccountCode, StringComparer.OrdinalIgnoreCase)
+        // An account may span several cost centres. A partially approved population
+        // is not a complete approved account budget, even if another row is approved.
+        var budgets = budget.GroupBy(x => x.AccountCode, StringComparer.OrdinalIgnoreCase)
+            .Where(x => x.All(y => y.HasApprovedBudget))
             .ToDictionary(x => x.Key, x => x.Sum(y => y.Budget), StringComparer.OrdinalIgnoreCase);
         var forecasts = projections.GroupBy(x => x.AccountCode, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(x => x.Key, x => new

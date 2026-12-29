@@ -55,6 +55,22 @@ public sealed class ManagementBudgetComparisonTests
         Assert.False(ManagementBudgetComparison.HasCompleteAccountCoverage(budget, forecast));
     }
 
+    [Fact]
+    public void Partially_approved_account_dimensions_do_not_count_as_complete_budget()
+    {
+        var budget = new[]
+        {
+            Line("5000", 100m),
+            Line("5000", 0m) with { DimensionCode = "OTHER", HasApprovedBudget = false, Actual = 20m }
+        };
+        var forecast = new[] { Projection("5000", GlAccountType.Expense, 100m) };
+        var row = Assert.Single(ManagementBudgetComparison.Compare(budget, forecast));
+        Assert.False(row.HasApprovedBudget);
+        Assert.Null(row.ApprovedBudget);
+        Assert.Null(row.Variance);
+        Assert.False(ManagementBudgetComparison.HasCompleteAccountCoverage(budget, forecast));
+    }
+
     private static BudgetPerformanceLine Line(string code, decimal amount) =>
         new("CC", "Cost centre", code, code, amount, 0m, 0m, 0m, "test", false);
     private static ManagementScenarioAccountProjection Projection(string code, GlAccountType type, decimal amount) =>
