@@ -222,6 +222,76 @@ namespace ApexERP.Application.Services
                 !(line.Debit > 0m && line.Credit > 0m) &&
                 !(line.BaseDebit > 0m && line.BaseCredit > 0m));
 
+        private static bool ApSettlementAllocationsMatch(
+            ApPayment payment, JournalEntry settlementJournal,
+            IReadOnlyDictionary<Guid, ApInvoice> invoices,
+            IReadOnlyDictionary<Guid, JournalEntry> sourceJournals)
+        {
+            foreach (var allocation in payment.Allocations)
+            {
+                if (!invoices.TryGetValue(allocation.ApInvoiceId, out var invoice) ||
+                    invoice.SupplierId != payment.SupplierId ||
+                    !string.Equals(invoice.Currency, payment.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    !invoice.JournalEntryId.HasValue ||
+                    !sourceJournals.TryGetValue(invoice.JournalEntryId.Value, out var sourceJournal) ||
+                    !InvoiceJournalMatches(sourceJournal, JournalSource.AP, invoice.InvoiceNo,
+                        invoice.InvoiceDate, invoice.Currency, invoice.ExchangeRate, invoice.Total))
+                    return false;
+
+                var sourceControlLines = sourceJournal.Lines.Where(line =>
+                    line.Narrative == "AP: " + invoice.InvoiceNo && line.Credit > 0m).ToList();
+                if (sourceControlLines.Count != 1 ||
+                    Math.Abs(sourceControlLines[0].Credit - (invoice.Total - invoice.WhtAmount)) > Tolerance)
+                    return false;
+
+                var settlementLines = settlementJournal.Lines.Where(line =>
+                    line.GlAccountId == sourceControlLines[0].GlAccountId &&
+                    line.Narrative == $"AP settlement invoice {invoice.Id:N}").ToList();
+                if (settlementLines.Count != 1 ||
+                    Math.Abs(settlementLines[0].Debit - allocation.AmountApplied) > Tolerance ||
+                    settlementLines[0].Credit != 0m ||
+                    !string.Equals(settlementLines[0].Currency, payment.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    Math.Abs(settlementLines[0].ExchangeRate - invoice.ExchangeRate) > 0.0000001m)
+                    return false;
+            }
+            return true;
+        }
+
+        private static bool ArSettlementAllocationsMatch(
+            ArReceipt receipt, JournalEntry settlementJournal,
+            IReadOnlyDictionary<Guid, ArInvoice> invoices,
+            IReadOnlyDictionary<Guid, JournalEntry> sourceJournals)
+        {
+            foreach (var allocation in receipt.Allocations)
+            {
+                if (!invoices.TryGetValue(allocation.ArInvoiceId, out var invoice) ||
+                    invoice.CustomerId != receipt.CustomerId ||
+                    !string.Equals(invoice.Currency, receipt.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    !invoice.JournalEntryId.HasValue ||
+                    !sourceJournals.TryGetValue(invoice.JournalEntryId.Value, out var sourceJournal) ||
+                    !InvoiceJournalMatches(sourceJournal, JournalSource.AR, invoice.InvoiceNo,
+                        invoice.InvoiceDate, invoice.Currency, invoice.ExchangeRate, invoice.Total))
+                    return false;
+
+                var sourceControlLines = sourceJournal.Lines.Where(line =>
+                    line.Narrative == "AR: " + invoice.InvoiceNo && line.Debit > 0m).ToList();
+                if (sourceControlLines.Count != 1 ||
+                    Math.Abs(sourceControlLines[0].Debit - invoice.Total) > Tolerance)
+                    return false;
+
+                var settlementLines = settlementJournal.Lines.Where(line =>
+                    line.GlAccountId == sourceControlLines[0].GlAccountId &&
+                    line.Narrative == $"AR settlement invoice {invoice.Id:N}").ToList();
+                if (settlementLines.Count != 1 ||
+                    Math.Abs(settlementLines[0].Credit - allocation.AmountApplied) > Tolerance ||
+                    settlementLines[0].Debit != 0m ||
+                    !string.Equals(settlementLines[0].Currency, receipt.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    Math.Abs(settlementLines[0].ExchangeRate - invoice.ExchangeRate) > 0.0000001m)
+                    return false;
+            }
+            return true;
+        }
+
         private static bool SettlementJournalMatches(
             JournalEntry journal, JournalSource expectedSource, string settlementNumber,
             DateTime settlementDate, string currency, decimal amount)
@@ -640,8 +710,6 @@ namespace ApexERP.Application.Services
                         }
                         if (sourceJournal.Status == JournalStatus.Reversed)
                         {
-                            if (invoice.Status != InvoiceStatus.Cancelled)
-                                invalidInvoiceSourceCount++;
                             if (!sourceReversalsByOriginal.TryGetValue(sourceJournal.Id, out var reversals) ||
                                 reversals.Count != 1 || !JournalReversesExactly(sourceJournal, reversals[0]))
                             {
@@ -704,11 +772,9 @@ namespace ApexERP.Application.Services
                                 payment.PaymentDate, payment.Currency, payment.Amount) ||
                             payment.Allocations.Count == 0 ||
                             Math.Abs(payment.Allocations.Sum(allocation => allocation.AmountApplied) - payment.Amount) > Tolerance ||
-                            payment.Allocations.Any(allocation =>
-                                allocation.AmountApplied <= 0m ||
-                                !paymentAllocationInvoices.TryGetValue(allocation.ApInvoiceId, out var invoice) ||
-                                invoice.SupplierId != payment.SupplierId ||
-                                !string.Equals(invoice.Currency, payment.Currency, StringComparison.OrdinalIgnoreCase)))
+                            payment.Allocations.Any(allocation => allocation.AmountApplied <= 0m) ||
+                            !ApSettlementAllocationsMatch(payment, paymentJournal,
+                                paymentAllocationInvoices, sourceJournalsById))
                         {
                             invalidPaymentSourceCount++;
                             continue;
@@ -992,11 +1058,9 @@ namespace ApexERP.Application.Services
                                 receipt.ReceiptDate, receipt.Currency, receipt.Amount) ||
                             receipt.Allocations.Count == 0 ||
                             Math.Abs(receipt.Allocations.Sum(allocation => allocation.AmountApplied) - receipt.Amount) > Tolerance ||
-                            receipt.Allocations.Any(allocation =>
-                                allocation.AmountApplied <= 0m ||
-                                !receiptAllocationInvoices.TryGetValue(allocation.ArInvoiceId, out var invoice) ||
-                                invoice.CustomerId != receipt.CustomerId ||
-                                !string.Equals(invoice.Currency, receipt.Currency, StringComparison.OrdinalIgnoreCase)))
+                            receipt.Allocations.Any(allocation => allocation.AmountApplied <= 0m) ||
+                            !ArSettlementAllocationsMatch(receipt, receiptJournal,
+                                receiptAllocationInvoices, sourceJournalsById))
                         {
                             invalidReceiptSourceCount++;
                             continue;

@@ -373,7 +373,8 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
                 Source = JournalSource.AP, Reference = paymentNo, Status = JournalStatus.Posted,
                 Lines = new List<JournalLine>
                 {
-                    Line(f.ApControlAccountId, 131m, 0m, "AP settlement"),
+                    Line(f.ApControlAccountId, 121m, 0m, $"AP settlement invoice {f.ApInvoiceId:N}"),
+                    Line(f.ApControlAccountId, 10m, 0m, $"AP settlement invoice {f.TargetInvoiceId:N}"),
                     Line(bankGlAccountId, 0m, 131m, "Bank payment")
                 }
             });
