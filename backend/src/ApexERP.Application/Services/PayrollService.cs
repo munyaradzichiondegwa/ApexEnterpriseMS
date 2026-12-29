@@ -92,39 +92,58 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A valid payroll month and year are required.");
             if (allowancesByEmployee?.Any(x => x.Value < 0m) == true)
                 throw new InvalidOperationException("Employee allowances cannot be negative.");
-            var already = await _db.PayrollRuns.AnyAsync(
-                p => p.CompanyId == companyId && p.PeriodMonth == month && p.PeriodYear == year && p.Currency == currency, ct);
-            if (already)
-                throw new InvalidOperationException($"A {currency} payroll run for {month}/{year} already exists.");
 
-            var run = new PayrollRun { CompanyId = companyId, PeriodMonth = month, PeriodYear = year, Currency = currency, Status = PayrollRunStatus.Draft };
-            var lines = await BuildLinesAsync(companyId, run.Id, month, year, allowancesByEmployee, currency, ct);
-            run.Lines = lines;
-            _db.PayrollRuns.Add(run);
-            await _db.SaveChangesAsync(ct);
-            return new RunPayrollResult(run, lines);
+            return await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await _db.AcquireTransactionLockAsync(
+                    $"payroll-run-period:{companyId:N}:{year}:{month:D2}:{currency}", token);
+                var already = await _db.PayrollRuns.AnyAsync(
+                    p => p.CompanyId == companyId && p.PeriodMonth == month &&
+                        p.PeriodYear == year && p.Currency == currency, token);
+                if (already)
+                    throw new InvalidOperationException($"A {currency} payroll run for {month}/{year} already exists.");
+
+                var run = new PayrollRun
+                {
+                    CompanyId = companyId, PeriodMonth = month, PeriodYear = year,
+                    Currency = currency, Status = PayrollRunStatus.Draft
+                };
+                var lines = await BuildLinesAsync(companyId, run.Id, month, year,
+                    allowancesByEmployee, currency, token);
+                run.Lines = lines;
+                _db.PayrollRuns.Add(run);
+                await _db.SaveChangesAsync(token);
+                return new RunPayrollResult(run, lines);
+            }, ct);
         }
 
-        /// <summary>Recalculates an existing draft using current approved employee and statutory configuration.
-        /// Posted/approved runs are immutable; recalculation creates new line rows and invalidates any prior review fingerprint.</summary>
         public async Task<RunPayrollResult> RecalculateDraftAsync(Guid companyId, Guid payrollRunId,
             Dictionary<Guid, decimal>? allowancesByEmployee, Guid userId, CancellationToken ct = default)
         {
-            var run = await _db.PayrollRuns.Include(x => x.Lines)
-                .FirstOrDefaultAsync(x => x.Id == payrollRunId && x.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Payroll run not found.");
-            if (run.Status != PayrollRunStatus.Draft)
-                throw new InvalidOperationException("Only a draft payroll run can be recalculated.");
+            if (companyId == Guid.Empty || payrollRunId == Guid.Empty || userId == Guid.Empty)
+                throw new InvalidOperationException("Company, payroll run and acting user are required.");
             if (allowancesByEmployee?.Any(x => x.Value < 0m) == true)
                 throw new InvalidOperationException("Employee allowances cannot be negative.");
-            var lines = await BuildLinesAsync(companyId, run.Id, run.PeriodMonth, run.PeriodYear,
-                allowancesByEmployee, run.Currency, ct);
-            _db.PayrollLines.RemoveRange(run.Lines);
-            run.Lines = lines;
-            run.UpdatedBy = userId;
-            _db.PayrollLines.AddRange(lines);
-            await _db.SaveChangesAsync(ct);
-            return new RunPayrollResult(run, lines);
+
+            return await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await _db.AcquireTransactionLockAsync($"payroll-run:{companyId:N}:{payrollRunId:N}", token);
+                var run = await _db.PayrollRuns.Include(x => x.Lines)
+                    .FirstOrDefaultAsync(x => x.Id == payrollRunId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Payroll run not found.");
+                if (run.Status != PayrollRunStatus.Draft)
+                    throw new InvalidOperationException("Only a draft payroll run can be recalculated.");
+                var lines = await BuildLinesAsync(companyId, run.Id, run.PeriodMonth, run.PeriodYear,
+                    allowancesByEmployee, run.Currency, token);
+                _db.PayrollLines.RemoveRange(run.Lines);
+                run.Lines = lines;
+                run.UpdatedBy = userId;
+                _db.PayrollLines.AddRange(lines);
+                await _db.SaveChangesAsync(token);
+                return new RunPayrollResult(run, lines);
+            }, ct);
         }
 
         private async Task<List<PayrollLine>> BuildLinesAsync(Guid companyId, Guid runId, int month, int year,
