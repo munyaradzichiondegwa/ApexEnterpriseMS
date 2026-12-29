@@ -69,6 +69,9 @@ namespace ApexERP.Application.Services
             CancellationToken ct = default,
             Guid? postedBy = null)
         {
+            // Preserve the authenticated request actor for every source-module posting, even
+            // when a legacy service call does not pass postedBy explicitly.
+            postedBy ??= _db.CurrentUserId;
             var lineList = lines.ToList();
             return _db.InTransactionAsync(
                 token => PostCoreAsync(companyId, entryDate, source, description, reference, lineList,
