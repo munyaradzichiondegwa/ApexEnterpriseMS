@@ -32,8 +32,12 @@ public sealed class GroupCashFlowStatementService
         expectedFirstCompanyId != expectedSecondCompanyId &&
         firstCompanyId == expectedFirstCompanyId && secondCompanyId == expectedSecondCompanyId;
 
-    internal static bool IsNonCashDisclosureClassifiable(CashFlowCategory? category) =>
-        category is CashFlowCategory.Investing or CashFlowCategory.Financing;
+    internal static bool AreNonCashDisclosureCategoriesClassifiable(IEnumerable<CashFlowCategory> categories)
+    {
+        var values = categories.Distinct().ToArray();
+        return values.Length > 0 && values.All(category =>
+            category is CashFlowCategory.Investing or CashFlowCategory.Financing);
+    }
 
     internal static decimal CalculateNonCashInvestingFinancingAmount(
         IEnumerable<(CashFlowCategory? Category, decimal Debit, decimal Credit)> counterpartLines)
@@ -64,7 +68,7 @@ public sealed class GroupCashFlowStatementService
         decimal LocalCash, decimal GroupCash,
         IReadOnlyDictionary<CashFlowCategory, decimal> ActivityAmounts,
         bool ClassificationValid, string? ClassificationException,
-        CashFlowCategory? NonCashCategory, decimal NonCashAmount);
+        IReadOnlyList<CashFlowCategory> NonCashCategories, decimal NonCashAmount);
 
     public async Task<GroupCashFlowStatementResult> GetStatementAsync(
         Guid parentCompanyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
@@ -166,7 +170,8 @@ public sealed class GroupCashFlowStatementService
                 journals[journal.Key.JournalId] = new CashJournal(journal.Key.JournalId, journal.Key.CompanyId,
                     journal.Key.EntryDate, journal.Key.EntryNo, cash,
                     cash * RateAt(journal.Key.CompanyId, journal.Key.EntryDate),
-                    allocation.Amounts, allocation.IsValid, allocation.Exception, category, nonCash);
+                    allocation.Amounts, allocation.IsValid, allocation.Exception,
+                    counterpart.Select(x => x.CashFlowCategory).Distinct().ToArray(), nonCash);
         }
 
         var exceptions = new List<string>();
@@ -257,7 +262,7 @@ public sealed class GroupCashFlowStatementService
                 {
                     nonCashLines.Add(new GroupCashFlowLine($"Non-cash investing/financing — {item.EntryNo}",
                         item.NonCashAmount * RateAt(item.CompanyId, item.Date), item.CompanyId));
-                    if (!IsNonCashDisclosureClassifiable(item.NonCashCategory))
+                    if (!AreNonCashDisclosureCategoriesClassifiable(item.NonCashCategories))
                         exceptions.Add($"Journal {item.EntryNo} contains non-cash investing/financing movements without one unambiguous activity classification.");
                 }
                 continue;
