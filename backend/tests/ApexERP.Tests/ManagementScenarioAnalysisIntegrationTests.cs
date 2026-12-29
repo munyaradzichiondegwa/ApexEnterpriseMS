@@ -70,7 +70,7 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
         await using var context = db.NewContext(companyId, tenantId: tenantId);
         var service = new ManagementScenarioAnalysisService(context);
         var result = await service.RunAsync(companyId, new ManagementScenarioAnalysisRequest(
-            new DateTime(2026, 12, 18), 2,
+            new DateTime(2027, 1, 18), 2,
             new[]
             {
                 new ManagementScenarioAssumption("Base", 0m, 0m),
@@ -100,7 +100,7 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
         await using var otherContext = db.NewContext(otherCompanyId, tenantId: tenantId);
         var otherService = new ManagementScenarioAnalysisService(otherContext);
         var otherResult = await otherService.RunAsync(otherCompanyId,
-            new ManagementScenarioAnalysisRequest(new DateTime(2026, 12, 18), 2,
+            new ManagementScenarioAnalysisRequest(new DateTime(2027, 1, 18), 2,
                 new[] { new ManagementScenarioAssumption("Base", 0m, 0m) }));
         Assert.Equal(6000m, otherResult.ActualRevenue);
         Assert.Contains(otherResult.ActualAccountBreakdown, account => account.AccountId == otherRevenueId);
