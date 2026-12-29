@@ -142,7 +142,7 @@ public static class FxSettlementPosting
                     line.Narrative.Contains($"ApexERP-FX-INV:{invoiceId:N}")
                 select new { journal.Id, line.Narrative, Amount = line.BaseCredit - line.BaseDebit }).ToListAsync(ct);
             var originalIds = originalRows.Select(x => x.Id).ToArray();
-            var reversals = originalIds.Length == 0 ? new List<(Guid OriginalId, decimal Amount)>() :
+            var reversals = originalIds.Length == 0 ? new List<RevaluationReversalRow>() :
                 await (from reversal in db.JournalEntries.AsNoTracking()
                     join line in db.JournalLines.AsNoTracking() on reversal.Id equals line.JournalEntryId
                     where reversal.CompanyId == companyId && reversal.ReversalOfId.HasValue &&
