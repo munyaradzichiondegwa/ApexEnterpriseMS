@@ -676,6 +676,9 @@ namespace ApexERP.API.Controllers
             {
                 var result = await _db.InTransactionAsync(async token =>
                 {
+                    // Keep payment evidence validation in the same configuration-first lock order
+                    // as every posting/reversal path that depends on company currency and GL mappings.
+                    await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
                     await _db.AcquireTransactionLockAsync($"payroll-statutory-filing:{CompanyId:N}:{id:N}", token);
                     if (await GetPayrollStatutoryPreparedEventAsync(id, token) == null)
                         throw new KeyNotFoundException("Prepared statutory return not found.");
