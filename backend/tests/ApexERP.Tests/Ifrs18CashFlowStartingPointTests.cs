@@ -68,7 +68,7 @@ public sealed class Ifrs18CashFlowStartingPointTests
     public void Ifrs18_profit_or_loss_must_tie_to_the_ledger_income_statement()
     {
         var result = CashFlowStatementService.ResolveIfrs18CashFlowStartingPoint(
-            80m, new DateTime(2027, 1, 1), true, 60m, 100m, 80m, 0m, 79m);
+            80m, true, true, 60m, 100m, 80m, 0m, 79m);
 
         Assert.False(result.IsComplete);
         Assert.Contains("does not reconcile", result.Exception);
