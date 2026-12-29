@@ -206,15 +206,44 @@ namespace ApexERP.Application.Services
             var startAsOf = start.AddDays(-1);
             var incomeStatement = await _reporting.GetIncomeStatementAsync(companyId, start, periodEnd.Date, ct);
             var netProfit = incomeStatement.NetProfit;
+            var accounts = await _db.GlAccounts.Where(a => a.CompanyId == companyId).ToListAsync(ct);
+
+            var pnlRows = await (
+                from line in _db.JournalLines
+                join account in _db.GlAccounts on line.GlAccountId equals account.Id
+                join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                where journal.CompanyId == companyId &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    journal.EntryDate >= start && journal.EntryDate < endExclusive &&
+                    (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
+                select new Ifrs18CashFlowPnlLine(line.JournalEntryId, account.Id,
+                    journal.EntryDate, journal.Source, account.Type, account.CashFlowCategory,
+                    line.BaseDebit, line.BaseCredit, null)
+            ).ToListAsync(ct);
+            var pnlLines = ifrs18Presentation == null
+                ? pnlRows
+                : pnlRows.Select(line => line with
+                {
+                    Ifrs18Category = ResolveIfrs18AccountCategory(
+                        ifrs18Presentation, line.AccountId, line.EntryDate)
+                }).ToList();
+            var taxPnlLines = pnlLines.Where(line =>
+                string.Equals(line.Ifrs18Category, Ifrs18PresentationCategories.IncomeTax,
+                    StringComparison.Ordinal)).ToList();
+            var totalTaxAccountEffect = taxPnlLines.Sum(line => line.BaseCredit - line.BaseDebit);
+            var operatingTaxExpenseAddBack = CalculateIfrs18OperatingTaxExpenseAddBack(
+                taxPnlLines.Select(line =>
+                    (line.Ifrs18Category, line.CashFlowCategory, line.BaseDebit, line.BaseCredit)));
             var ifrs18StartingPoint = ifrs18Presentation == null
                 ? new Ifrs18CashFlowStartingPoint(netProfit, 0m, false, true, null)
                 : ResolveIfrs18CashFlowStartingPoint(netProfit, true,
-                    ifrs18Presentation.MappingComplete, ifrs18Presentation.OperatingProfitOrLoss,
+                    ifrs18Presentation.MappingComplete && pnlLines.All(line => line.Ifrs18Category != null),
+                    ifrs18Presentation.OperatingProfitOrLoss,
                     ifrs18Presentation.ProfitOrLossBeforeIncomeTaxes,
                     ifrs18Presentation.ProfitOrLossFromContinuingOperations,
-                    ifrs18Presentation.DiscontinuedOperations, ifrs18Presentation.ProfitOrLoss);
+                    ifrs18Presentation.DiscontinuedOperations, ifrs18Presentation.ProfitOrLoss,
+                    totalTaxAccountEffect, operatingTaxExpenseAddBack);
 
-            var accounts = await _db.GlAccounts.Where(a => a.CompanyId == companyId).ToListAsync(ct);
             var cashAccounts = accounts
                 .Where(a => a.IsBankAccount || a.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents)
                 .ToList();
