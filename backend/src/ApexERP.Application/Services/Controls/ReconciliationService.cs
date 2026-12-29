@@ -690,6 +690,8 @@ namespace ApexERP.Application.Services
 
         public async Task<ReconciliationRun> RunAsync(Guid companyId, string area, DateTime asOf, Guid? userId, CancellationToken ct = default)
         {
+            if (companyId == Guid.Empty || _db.CurrentCompanyId != companyId)
+                throw new UnauthorizedAccessException("Reconciliation requires an authenticated legal-company context matching the requested company.");
             asOf = asOf.Date;
             decimal sub, gl; string basis;
             var hasBlockingExceptions = false;
