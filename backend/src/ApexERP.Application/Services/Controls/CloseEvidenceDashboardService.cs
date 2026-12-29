@@ -198,7 +198,11 @@ namespace ApexERP.Application.Services
                             apControlLines.Count != 1 || apControlLines[0].Debit != note.SupplierCreditAmount ||
                             apControlLines[0].Credit != 0m ||
                             original.Lines.Any(line => !string.Equals(line.Currency, note.Currency, StringComparison.OrdinalIgnoreCase) ||
-                                Math.Abs(line.ExchangeRate - note.ExchangeRate) > 0.0000001m) ||
+                                Math.Abs(line.ExchangeRate - note.ExchangeRate) > 0.0000001m ||
+                                Math.Abs(line.BaseDebit - Math.Round(line.Debit * line.ExchangeRate, 6, MidpointRounding.AwayFromZero)) > 0.01m ||
+                                Math.Abs(line.BaseCredit - Math.Round(line.Credit * line.ExchangeRate, 6, MidpointRounding.AwayFromZero)) > 0.01m) ||
+                            Math.Abs(original.Lines.Sum(line => line.BaseDebit) -
+                                original.Lines.Sum(line => line.BaseCredit)) > 0.01m ||
                             reversal.Source != JournalSource.AP || reversal.Reference != note.CreditNoteNo ||
                             reversal.Status != JournalStatus.Posted || reversal.ReversalOfId != original.Id ||
                             reversal.EntryDate.Date != note.ReversedAtUtc.Value.Date ||
