@@ -114,15 +114,22 @@ public static class FxSettlementPosting
 
         var journals = await db.JournalEntries.AsNoTracking().Include(x => x.Lines).Where(x =>
             ids.Contains(x.Id) && x.CompanyId == companyId).ToListAsync(ct);
-        var reversedIds = await db.JournalEntries.AsNoTracking().Where(x =>
-            x.CompanyId == companyId && x.Status == JournalStatus.Posted &&
-            x.ReversalOfId.HasValue && ids.Contains(x.ReversalOfId.Value))
-            .Select(x => x.ReversalOfId!.Value).Distinct().ToListAsync(ct);
-        var reversed = reversedIds.ToHashSet();
+        var reversals = ids.Length == 0
+            ? new List<JournalEntry>()
+            : await db.JournalEntries.AsNoTracking().Include(x => x.Lines).Where(x =>
+                x.CompanyId == companyId && x.Status == JournalStatus.Posted &&
+                x.ReversalOfId.HasValue && ids.Contains(x.ReversalOfId.Value)).ToListAsync(ct);
+        var reversalsByOriginal = reversals.ToDictionary(x => x.ReversalOfId!.Value);
         var expectedSource = receivable ? JournalSource.AR : JournalSource.AP;
         foreach (var journal in journals)
         {
             var expectedDocument = expectedDocuments[journal.Id];
+            var hasReversal = reversalsByOriginal.TryGetValue(journal.Id, out var reversal);
+            var lifecycleIsValid = journal.Status == JournalStatus.Posted
+                ? !hasReversal
+                : journal.Status == JournalStatus.Reversed && hasReversal &&
+                    reversal!.EntryDate.Date < settlementDate.Date &&
+                    JournalReversesExactly(journal, reversal);
             var settlementLines = journal.Lines.Where(line =>
                 line.GlAccountId == control && line.Narrative == label).ToList();
             var adjustmentLines = journal.Lines.Where(line =>
@@ -132,8 +139,8 @@ public static class FxSettlementPosting
                 (receivable
                     ? settlementLine.Debit == 0m && settlementLine.Credit == expectedDocument.Amount
                     : settlementLine.Credit == 0m && settlementLine.Debit == expectedDocument.Amount);
-            if (journal.Status != JournalStatus.Posted || journal.Source != expectedSource ||
-                journal.ReversalOfId.HasValue || reversed.Contains(journal.Id) ||
+            if (!lifecycleIsValid || journal.Source != expectedSource ||
+                journal.ReversalOfId.HasValue ||
                 journal.Reference != expectedDocument.Reference ||
                 journal.EntryDate.Date != expectedDocument.Date.Date ||
                 journal.EntryDate >= settlementDate.Date.AddDays(1) ||
@@ -151,10 +158,39 @@ public static class FxSettlementPosting
                     Math.Abs(line.ExchangeRate - 1m) > 0.0000001m ||
                     Math.Abs(line.BaseDebit - JournalValidator.Round(line.Debit)) > 0.01m ||
                     Math.Abs(line.BaseCredit - JournalValidator.Round(line.Credit)) > 0.01m))
-                throw new InvalidOperationException("Prior settlement carrying releases cannot be verified against an active, exact posted control-account journal.");
+                throw new InvalidOperationException("Prior settlement carrying releases cannot be verified against an exact posted journal and any required reversal evidence. Backdated settlement before a later reversal is not supported.");
         }
         if (journals.Count != ids.Length)
             throw new InvalidOperationException("A prior settlement journal is missing from the company's posted ledger.");
+    }
+
+    private static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal)
+    {
+        if (original.CompanyId != reversal.CompanyId ||
+            original.Status != JournalStatus.Reversed ||
+            reversal.Status != JournalStatus.Posted ||
+            reversal.ReversalOfId != original.Id ||
+            original.Source != reversal.Source || original.Reference != reversal.Reference ||
+            original.Lines.Count < 2 || original.Lines.Count != reversal.Lines.Count ||
+            reversal.EntryDate.Date < original.EntryDate.Date)
+            return false;
+        var remaining = reversal.Lines.ToList();
+        foreach (var source in original.Lines)
+        {
+            var matches = remaining.Where(candidate =>
+                candidate.GlAccountId == source.GlAccountId &&
+                candidate.Debit == source.Credit && candidate.Credit == source.Debit &&
+                candidate.BaseDebit == source.BaseCredit && candidate.BaseCredit == source.BaseDebit &&
+                candidate.Currency == source.Currency && candidate.ExchangeRate == source.ExchangeRate &&
+                candidate.CostCentreId == source.CostCentreId &&
+                candidate.FundCentreId == source.FundCentreId &&
+                candidate.GrantId == source.GrantId &&
+                candidate.ProjectId == source.ProjectId &&
+                candidate.TaxCodeId == source.TaxCodeId).ToList();
+            if (matches.Count != 1) return false;
+            remaining.Remove(matches[0]);
+        }
+        return remaining.Count == 0;
     }
 
     private sealed record RevaluationAllocationRow(string? Narrative, decimal Amount);
