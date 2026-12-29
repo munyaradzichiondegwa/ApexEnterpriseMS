@@ -22,6 +22,7 @@ public sealed class CashFlowStatementIntegrationTests
         var impairmentExpenseId = Guid.NewGuid();
         var accumulatedDepreciationId = Guid.NewGuid();
         var operatingExpenseId = Guid.NewGuid();
+        var financingExpenseId = Guid.NewGuid();
         var loanPayableId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
@@ -50,7 +51,8 @@ public sealed class CashFlowStatementIntegrationTests
                 new GlAccount { Id = fxIncomeId, CompanyId = companyId, Code = "4900", Name = "Unrealised FX gain", Type = GlAccountType.Income },
                 new GlAccount { Id = impairmentExpenseId, CompanyId = companyId, Code = "6100", Name = "Impairment loss", Type = GlAccountType.Expense },
                 new GlAccount { Id = accumulatedDepreciationId, CompanyId = companyId, Code = "1690", Name = "Accumulated depreciation", Type = GlAccountType.Asset },
-                new GlAccount { Id = operatingExpenseId, CompanyId = companyId, Code = "6200", Name = "Operating interest expense", Type = GlAccountType.Expense, CashFlowCategory = CashFlowCategory.Operating },
+                new GlAccount { Id = operatingExpenseId, CompanyId = companyId, Code = "6200", Name = "Operating supplier expense", Type = GlAccountType.Expense, CashFlowCategory = CashFlowCategory.Operating },
+                new GlAccount { Id = financingExpenseId, CompanyId = companyId, Code = "6300", Name = "Financing interest expense", Type = GlAccountType.Expense, CashFlowCategory = CashFlowCategory.Financing },
                 new GlAccount { Id = loanPayableId, CompanyId = companyId, Code = "2300", Name = "Loan payable", Type = GlAccountType.Liability, CashFlowCategory = CashFlowCategory.Financing });
             seed.BankAccounts.Add(new BankAccount
             {
@@ -110,7 +112,8 @@ public sealed class CashFlowStatementIntegrationTests
                 new JournalLine { JournalEntryId = fxRevaluation.Id, GlAccountId = fxIncomeId, Credit = 50m, BaseCredit = 50m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = impairment.Id, GlAccountId = impairmentExpenseId, Debit = 35m, BaseDebit = 35m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = impairment.Id, GlAccountId = accumulatedDepreciationId, Credit = 35m, BaseCredit = 35m, Currency = "USD", ExchangeRate = 1m },
-                new JournalLine { JournalEntryId = mixedActivityPayment.Id, GlAccountId = operatingExpenseId, Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = mixedActivityPayment.Id, GlAccountId = operatingExpenseId, Debit = 5m, BaseDebit = 5m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = mixedActivityPayment.Id, GlAccountId = financingExpenseId, Debit = 5m, BaseDebit = 5m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = mixedActivityPayment.Id, GlAccountId = loanPayableId, Debit = 90m, BaseDebit = 90m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = mixedActivityPayment.Id, GlAccountId = cashId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m });
             await seed.SaveChangesAsync();
@@ -124,8 +127,10 @@ public sealed class CashFlowStatementIntegrationTests
         Assert.Equal(1000m, result.CashAtStart);
         Assert.Equal(550m, result.CashAtEnd);
         Assert.Equal(50m, result.FxEffectOnCash);
-        Assert.Equal(-10m, result.NetCashFromOperating);
-        Assert.Equal(-90m, Assert.Single(result.FinancingActivities).Amount);
+        Assert.Equal(-5m, result.NetCashFromOperating);
+        Assert.Equal(-95m, Assert.Single(result.FinancingActivities).Amount);
+        Assert.Contains(result.OperatingAdjustments,
+            line => line.Label.Contains("Remove investing/financing", StringComparison.Ordinal) && line.Amount == 5m);
         Assert.Contains(result.OperatingAdjustments,
             line => line.Label.Contains("Impairment losses", StringComparison.Ordinal) && line.Amount == 35m);
         Assert.Equal(-450m, result.NetIncreaseInCash);
