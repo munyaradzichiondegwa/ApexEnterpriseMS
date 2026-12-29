@@ -33,6 +33,46 @@ namespace ApexERP.Application.Services
     /// </summary>
     public class CashFlowStatementService
     {
+        internal sealed record DepreciationJournalEvidence(DateTime EntryDate, JournalSource Source, JournalStatus Status);
+
+        internal static (decimal Amount, int UnsupportedCount) ResolveDepreciationAddBack(
+            IReadOnlyList<(decimal Amount, DateTime PeriodDate, Guid? JournalEntryId)> entries,
+            IReadOnlyDictionary<Guid, DepreciationJournalEvidence> journals)
+        {
+            decimal amount = 0m;
+            var unsupported = 0;
+            foreach (var entry in entries)
+            {
+                if (!entry.JournalEntryId.HasValue ||
+                    !journals.TryGetValue(entry.JournalEntryId.Value, out var journal))
+                {
+                    unsupported++;
+                    continue;
+                }
+
+                var exactSource = journal.EntryDate.Date == entry.PeriodDate.Date &&
+                    journal.Source == JournalSource.Assets;
+                if (!exactSource)
+                {
+                    unsupported++;
+                    continue;
+                }
+
+                // Reversed source journals are excluded without an exception because their
+                // equal-and-opposite posted reversal is already reflected in ledger profit.
+                if (journal.Status == JournalStatus.Reversed) continue;
+                if (journal.Status != JournalStatus.Posted)
+                {
+                    unsupported++;
+                    continue;
+                }
+
+                amount += entry.Amount;
+            }
+
+            return (amount, unsupported);
+        }
+
         private readonly ApexErpDbContext _db;
         private readonly ReportingService _reporting;
 
@@ -86,31 +126,14 @@ namespace ApexERP.Application.Services
                     .ToDictionaryAsync(j => j.Id,
                         j => (j.EntryDate.Date, j.Source, j.Status), ct);
 
-            var validDepreciationEntries = depreciationEntries.Where(x =>
-                x.JournalEntryId.HasValue &&
-                depreciationJournals.TryGetValue(x.JournalEntryId.Value, out var journal) &&
-                journal.Date == x.PeriodDate.Date &&
-                journal.Source == JournalSource.Assets &&
-                journal.Status == JournalStatus.Posted).ToList();
-            var depreciationCharge = validDepreciationEntries.Sum(x => x.Amount);
-
-            // A correctly linked reversed depreciation journal is not an exception: its
-            // reversal is already reflected in the ledger and profit. Other missing or
-            // inconsistent links are surfaced rather than silently included as add-backs.
-            var unsupportedDepreciationCount = depreciationEntries.Count(x =>
-            {
-                if (!x.JournalEntryId.HasValue ||
-                    !depreciationJournals.TryGetValue(x.JournalEntryId.Value, out var journal))
-                    return true;
-                if (journal.Date == x.PeriodDate.Date &&
-                    journal.Source == JournalSource.Assets &&
-                    journal.Status == JournalStatus.Reversed)
-                    return false;
-                return journal.Date != x.PeriodDate.Date ||
-                    journal.Source != JournalSource.Assets ||
-                    journal.Status != JournalStatus.Posted;
-            });
+            var depreciationResolution = ResolveDepreciationAddBack(
+                depreciationEntries.Select(x => (x.Amount, x.PeriodDate, x.JournalEntryId)).ToList(),
+                depreciationJournals.ToDictionary(x => x.Key,
+                    x => new DepreciationJournalEvidence(x.Value.Date, x.Value.Source, x.Value.Status)));
+            var depreciationCharge = depreciationResolution.Amount;
+            var unsupportedDepreciationCount = depreciationResolution.UnsupportedCount;
             if (unsupportedDepreciationCount > 0)
+                classificationExceptions.Add($"{unsupportedDepreciationCount} depreciation subledger row(s) lack an exact posted same-company Assets journal dated to the depreciation period; no add-back was recognised for those rows.");
                 classificationExceptions.Add($"{unsupportedDepreciationCount} depreciation subledger row(s) lack an exact posted same-company Assets journal dated to the depreciation period; no add-back was recognised for those rows.");
                 classificationExceptions.Add($"{unsupportedDepreciationCount} depreciation subledger row(s) lack an exact same-company Assets journal dated to the depreciation period; no add-back was recognised for those rows.");
             if (depreciationCharge != 0m)
