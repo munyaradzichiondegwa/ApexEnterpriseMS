@@ -46,6 +46,65 @@ public sealed class HistoricalSubledgerReconciliationIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Fixed_asset_historical_balance_excludes_opening_source_posted_after_period_end()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid(); var costAccountId = Guid.NewGuid();
+        var accumulatedAccountId = Guid.NewGuid(); var depreciationExpenseAccountId = Guid.NewGuid();
+        var offsetAccountId = Guid.NewGuid(); var categoryId = Guid.NewGuid(); var assetId = Guid.NewGuid();
+        var periodId = Guid.NewGuid(); var journalId = Guid.NewGuid(); var acquisitionLineId = Guid.NewGuid();
+        var asOf = new DateTime(2026, 12, 10); var acquisitionDate = asOf.AddDays(-30);
+        var openingJournalDate = asOf.AddDays(5); const string assetNo = "HIST-OPENING-FUTURE-01";
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "Historical opening asset recognition",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = costAccountId, CompanyId = companyId, Code = "1500",
+                    Name = "Fixed asset cost", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = accumulatedAccountId, CompanyId = companyId, Code = "1590",
+                    Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = depreciationExpenseAccountId, CompanyId = companyId, Code = "6100",
+                    Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = offsetAccountId, CompanyId = companyId, Code = "3200",
+                    Name = "Opening asset reserve", Type = GlAccountType.Equity, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.AssetCategories.Add(new AssetCategory { Id = categoryId, CompanyId = companyId,
+                Name = "Opening assets", DefaultMethod = DepreciationMethod.StraightLine,
+                DefaultUsefulLifeMonths = 60, AssetAccountId = costAccountId,
+                DepreciationExpenseAccountId = depreciationExpenseAccountId,
+                AccumulatedDepreciationAccountId = accumulatedAccountId });
+            seed.AccountingPeriods.Add(new AccountingPeriod { Id = periodId, CompanyId = companyId,
+                FiscalYear = 2026, PeriodNo = 12, Name = "December 2026",
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31), IsClosed = false });
+            seed.FixedAssets.Add(new FixedAsset { Id = assetId, CompanyId = companyId, AssetNo = assetNo,
+                Name = "Opening asset posted after reporting date", CategoryId = categoryId,
+                AcquisitionDate = acquisitionDate, AcquisitionCost = 100m,
+                DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 60,
+                ResidualValue = 0m, AccumulatedDepreciation = 0m, CurrentNbv = 100m,
+                Status = AssetStatus.Active, AcquisitionJournalLineId = acquisitionLineId });
+            seed.JournalEntries.Add(new JournalEntry { Id = journalId, CompanyId = companyId,
+                EntryNo = "HIST-OPENING-FUTURE", EntryDate = openingJournalDate, PeriodId = periodId,
+                Source = JournalSource.Assets, Reference = assetNo + "-OPENING", Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new() { Id = acquisitionLineId, GlAccountId = costAccountId, Debit = 100m,
+                        BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                    new() { GlAccountId = offsetAccountId, Credit = 100m,
+                        BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m }
+                }});
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var run = await CreateService(context).RunAsync(companyId, "FixedAssets", asOf, Guid.NewGuid());
+
+        Assert.Equal("Reconciled", run.Status);
+        Assert.Equal(0m, run.SubledgerTotal);
+        Assert.Equal(0m, run.GlTotal);
+        Assert.Contains("No fixed asset had a posted acquisition", run.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
     public async Task Fixed_asset_historical_balance_excludes_assets_acquired_after_period_end()
     {
         await using var db = await TestDb.CreateAsync();
@@ -72,7 +131,7 @@ public sealed class HistoricalSubledgerReconciliationIntegrationTests
         Assert.Equal("Reconciled", run.Status);
         Assert.Equal(0m, run.SubledgerTotal);
         Assert.Equal(0m, run.GlTotal);
-        Assert.Contains("No fixed asset had been acquired", run.Explanation, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("No fixed asset had a posted acquisition", run.Explanation, StringComparison.OrdinalIgnoreCase);
     }
 
     [PostgresFact]
