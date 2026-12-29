@@ -47,14 +47,6 @@ public sealed class GroupCashFlowStatementService
         return Math.Max(relevant.Sum(x => x.Debit), relevant.Sum(x => x.Credit));
     }
 
-    internal static CashFlowCategory? ResolveCashCategory(IEnumerable<CashFlowCategory> counterparts)
-    {
-        var categories = counterparts.Distinct().ToArray();
-        return categories.Length == 1 && categories[0] is
-            (CashFlowCategory.Operating or CashFlowCategory.Investing or CashFlowCategory.Financing)
-            ? categories[0] : null;
-    }
-
     private readonly ApexErpDbContext _db;
     private readonly ConsolidationService _consolidation;
 
