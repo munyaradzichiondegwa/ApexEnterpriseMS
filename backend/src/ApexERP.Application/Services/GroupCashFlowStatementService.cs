@@ -148,18 +148,23 @@ public sealed class GroupCashFlowStatementService
             .Where(j => companyIds.Contains(j.CompanyId) && j.Status == JournalStatus.Posted &&
                 j.ReversalOfId.HasValue && j.EntryDate >= start && j.EntryDate < endExclusive)
             .Select(j => j.ReversalOfId!.Value);
-        var depreciationEntryJournalIds = await _db.DepreciationEntries.IgnoreQueryFilters()
-            .Where(d => companyIds.Contains(d.CompanyId) &&
-                ((d.PeriodDate >= start && d.PeriodDate < endExclusive) ||
-                 (d.JournalEntryId.HasValue && depreciationSourceIds.Contains(d.JournalEntryId.Value))))
-            .Where(d => d.JournalEntryId.HasValue)
-            .Select(d => d.JournalEntryId!.Value).Distinct().ToListAsync(ct);
+        var depreciationEntryJournalIds = await (
+            from entry in _db.DepreciationEntries.IgnoreQueryFilters()
+            join journal in _db.JournalEntries.IgnoreQueryFilters() on entry.JournalEntryId equals journal.Id
+            where companyIds.Contains(entry.CompanyId) && journal.CompanyId == entry.CompanyId &&
+                journal.Source == JournalSource.Assets &&
+                (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                journal.EntryDate.Date == entry.PeriodDate.Date &&
+                ((entry.PeriodDate >= start && entry.PeriodDate < endExclusive) ||
+                 depreciationSourceIds.Contains(entry.JournalEntryId!.Value))
+            select entry.JournalEntryId!.Value).Distinct().ToListAsync(ct);
         var knownDepreciationJournalIds = depreciationEntryJournalIds.ToHashSet();
         if (depreciationEntryJournalIds.Count > 0)
         {
             var depreciationReversalIds = await _db.JournalEntries.IgnoreQueryFilters()
                 .Where(j => companyIds.Contains(j.CompanyId) && j.Status == JournalStatus.Posted &&
-                    j.ReversalOfId.HasValue && depreciationEntryJournalIds.Contains(j.ReversalOfId.Value) &&
+                    j.Source == JournalSource.Assets && j.ReversalOfId.HasValue &&
+                    depreciationEntryJournalIds.Contains(j.ReversalOfId.Value) &&
                     j.EntryDate >= start && j.EntryDate < endExclusive)
                 .Select(j => j.Id).ToListAsync(ct);
             knownDepreciationJournalIds.UnionWith(depreciationReversalIds);
