@@ -51,6 +51,7 @@ public static class FxSettlementPosting
     }
 
     private sealed record RevaluationAllocationRow(string? Narrative, decimal Amount);
+    private sealed record RevaluationReversalRow(Guid OriginalId, decimal Amount);
 
     private static decimal RemainingRevaluation(
         IReadOnlyCollection<RevaluationAllocationRow> rows, decimal outstanding, Guid invoiceId)
@@ -90,7 +91,7 @@ public static class FxSettlementPosting
             line.GlAccountId == control && line.JournalEntry!.CompanyId == companyId &&
             line.JournalEntry.Source == JournalSource.FxRevaluation &&
             !line.JournalEntry.ReversalOfId.HasValue && line.JournalEntry.EntryDate < end &&
-            line.Narrative != null && !line.Narrative.Contains("ApexERP-FX-INV:"), ct);
+            (line.Narrative == null || !line.Narrative.Contains("ApexERP-FX-INV:")), ct);
         if (hasLegacyRevaluation)
             throw new InvalidOperationException("The control account has historical aggregate FX revaluation without invoice allocation evidence; reverse and repost the revaluation using invoice-level allocation before settlement.");
 
@@ -114,13 +115,13 @@ public static class FxSettlementPosting
                     line.Narrative.Contains($"ApexERP-FX-INV:{invoiceId:N}")
                 select new { journal.Id, line.Narrative, Amount = line.BaseDebit - line.BaseCredit }).ToListAsync(ct);
             var originalIds = originalRows.Select(x => x.Id).ToArray();
-            var reversals = originalIds.Length == 0 ? new List<(Guid OriginalId, decimal Amount)>() :
+            var reversals = originalIds.Length == 0 ? new List<RevaluationReversalRow>() :
                 await (from reversal in db.JournalEntries.AsNoTracking()
                     join line in db.JournalLines.AsNoTracking() on reversal.Id equals line.JournalEntryId
                     where reversal.CompanyId == companyId && reversal.ReversalOfId.HasValue &&
                         originalIds.Contains(reversal.ReversalOfId.Value) && reversal.Status == JournalStatus.Posted &&
-                        line.GlAccountId == control
-                    select new ValueTuple<Guid, decimal>(reversal.ReversalOfId!.Value, line.BaseDebit - line.BaseCredit)).ToListAsync(ct);
+                        reversal.EntryDate < end && line.GlAccountId == control
+                    select new RevaluationReversalRow(reversal.ReversalOfId.Value, line.BaseDebit - line.BaseCredit)).ToListAsync(ct);
             var allocationRows = originalRows.Select(x => new RevaluationAllocationRow(x.Narrative, x.Amount))
                 .Concat(reversals.Select(x => new RevaluationAllocationRow(
                     originalRows.Single(o => o.Id == x.OriginalId).Narrative, x.Amount))).ToList();
@@ -146,8 +147,8 @@ public static class FxSettlementPosting
                     join line in db.JournalLines.AsNoTracking() on reversal.Id equals line.JournalEntryId
                     where reversal.CompanyId == companyId && reversal.ReversalOfId.HasValue &&
                         originalIds.Contains(reversal.ReversalOfId.Value) && reversal.Status == JournalStatus.Posted &&
-                        line.GlAccountId == control
-                    select new ValueTuple<Guid, decimal>(reversal.ReversalOfId!.Value, line.BaseCredit - line.BaseDebit)).ToListAsync(ct);
+                        reversal.EntryDate < end && line.GlAccountId == control
+                    select new RevaluationReversalRow(reversal.ReversalOfId.Value, line.BaseCredit - line.BaseDebit)).ToListAsync(ct);
             var allocationRows = originalRows.Select(x => new RevaluationAllocationRow(x.Narrative, x.Amount))
                 .Concat(reversals.Select(x => new RevaluationAllocationRow(
                     originalRows.Single(o => o.Id == x.OriginalId).Narrative, x.Amount))).ToList();
