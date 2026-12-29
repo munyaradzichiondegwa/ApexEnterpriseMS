@@ -808,6 +808,8 @@ namespace ApexERP.Application.Services
         public async Task<FixedAssetLifecycleReconciliation> GetLifecycleReconciliationAsync(
             Guid companyId, CancellationToken ct = default)
         {
+            if (companyId == Guid.Empty || _db.CurrentCompanyId != companyId)
+                throw new UnauthorizedAccessException("Fixed-asset reconciliation requires an authenticated legal-company context matching the requested company.");
             var functionalCurrency = await _db.Companies.IgnoreQueryFilters()
                 .Where(x => x.Id == companyId && x.TenantId == _db.CurrentTenantId)
                 .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(ct);
