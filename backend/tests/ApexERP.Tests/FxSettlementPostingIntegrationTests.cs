@@ -185,6 +185,9 @@ public sealed class FxSettlementPostingIntegrationTests
         var residualRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar,
             firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(4), 50m, 50m, default);
         Assert.Equal(60m, residualRelease);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => gl.ReverseAsync(company, journal.Id,
+            revaluationDate.AddDays(5), "Cannot reverse consumed invoice allocations", default, Guid.NewGuid()));
     }
 
 }
