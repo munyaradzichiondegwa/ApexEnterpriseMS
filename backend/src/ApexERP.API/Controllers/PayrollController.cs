@@ -533,7 +533,7 @@ namespace ApexERP.API.Controllers
                 where transaction.CompanyId == CompanyId && account.CompanyId == CompanyId &&
                     journal.CompanyId == CompanyId && statementLine.CompanyId == CompanyId &&
                     batch.CompanyId == CompanyId && transaction.IsReconciled &&
-                    transaction.Debit == 0m && transaction.Credit > 0m &&
+                    transaction.Debit > 0m && transaction.Credit == 0m &&
                     transaction.MatchedStatementLineHash == statementLine.Id &&
                     statementLine.MatchedBankTransactionId == transaction.Id &&
                     statementLine.Status == BankStatementImportedTransactionStatus.Matched &&
@@ -546,7 +546,7 @@ namespace ApexERP.API.Controllers
                     journal.Reference == expectedJournalReference &&
                     journal.EntryDate.Date == transaction.TransactionDate.Date &&
                     statementLine.TransactionDate.Date == transaction.TransactionDate.Date &&
-                    statementLine.Debit == transaction.Credit && statementLine.Credit == transaction.Debit &&
+                    statementLine.Debit == transaction.Debit && statementLine.Credit == transaction.Credit &&
                     statementLine.Reference != null && transaction.Reference != null &&
                     statementLine.Reference.Trim() == transaction.Reference.Trim() &&
                     statementLine.Currency == account.Currency &&
