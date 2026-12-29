@@ -34,21 +34,34 @@ public static class FxSettlementPosting
             throw new InvalidOperationException($"Configure an active postable FX account in {key}.");
         return id;
     }
+    public static void ValidateOriginalSourceCarrying(
+        decimal originalForeignControlAmount, decimal originalExchangeRate,
+        decimal sourceBase, string invoiceReference)
+    {
+        if (originalForeignControlAmount <= 0m || originalExchangeRate <= 0m || sourceBase < 0m)
+            throw new InvalidOperationException("The invoice's original foreign control amount, exchange rate and posted functional carrying value must be positive.");
+        var expectedBase = JournalValidator.Round(originalForeignControlAmount * originalExchangeRate);
+        if (Math.Abs(JournalValidator.Round(sourceBase) - expectedBase) > 0.01m)
+            throw new InvalidOperationException($"Invoice {invoiceReference} source journal carrying value does not reconcile to its original foreign control amount and exchange rate; FX settlement is blocked.");
+    }
+
     /// <summary>Release the residual invoice carrying amount at its original transaction rate.
     /// Current outstanding already incorporates prior receipts/payments and approved credit notes.</summary>
     public static async Task<decimal> OriginalCarryingAsync(ApexErpDbContext db, Guid companyId,
         Guid control, Guid invoiceId, bool receivable, decimal outstanding, decimal applied,
         decimal sourceBase, DateTime settlementDate, CancellationToken ct)
     {
-        var rate = receivable
+        var invoiceEvidence = receivable
             ? await db.ArInvoices.AsNoTracking().Where(x => x.CompanyId == companyId && x.Id == invoiceId)
-                .Select(x => (decimal?)x.ExchangeRate).SingleOrDefaultAsync(ct)
+                .Select(x => new { x.ExchangeRate, ForeignControlAmount = x.Total }).SingleOrDefaultAsync(ct)
             : await db.ApInvoices.AsNoTracking().Where(x => x.CompanyId == companyId && x.Id == invoiceId)
-                .Select(x => (decimal?)x.ExchangeRate).SingleOrDefaultAsync(ct);
-        if (!rate.HasValue || rate.Value <= 0m)
-            throw new InvalidOperationException("The invoice's original exchange rate is unavailable for FX settlement.");
+                .Select(x => new { x.ExchangeRate, ForeignControlAmount = x.Total - x.WhtAmount }).SingleOrDefaultAsync(ct);
+        if (invoiceEvidence == null)
+            throw new InvalidOperationException("The invoice's original source evidence is unavailable for FX settlement.");
+        ValidateOriginalSourceCarrying(invoiceEvidence.ForeignControlAmount, invoiceEvidence.ExchangeRate,
+            sourceBase, invoiceId.ToString("N"));
         await ValidatePriorSettlementEvidenceAsync(db, companyId, control, invoiceId, receivable, settlementDate, ct);
-        var remainingCarrying = JournalValidator.Round(outstanding * rate.Value);
+        var remainingCarrying = JournalValidator.Round(outstanding * invoiceEvidence.ExchangeRate);
         return RealisedFxSettlement.Calculate(outstanding, remainingCarrying, applied, 1m, receivable).CarryingReleased;
     }
 
@@ -147,6 +160,8 @@ public static class FxSettlementPosting
                 x.CompanyId == companyId && x.Id == invoiceId, ct)
                 ?? throw new InvalidOperationException("The AR invoice for FX settlement allocation was not found.");
             originalRate = invoice.ExchangeRate;
+            if (originalRate <= 0m)
+                throw new InvalidOperationException("The AR invoice's original exchange rate is unavailable for FX settlement.");
             var originalRows = await (from line in db.JournalLines.AsNoTracking()
                 join journal in db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
                 where line.GlAccountId == control && journal.CompanyId == companyId &&
@@ -176,6 +191,8 @@ public static class FxSettlementPosting
                 x.CompanyId == companyId && x.Id == invoiceId, ct)
                 ?? throw new InvalidOperationException("The AP invoice for FX settlement allocation was not found.");
             originalRate = invoice.ExchangeRate;
+            if (originalRate <= 0m)
+                throw new InvalidOperationException("The AP invoice's original exchange rate is unavailable for FX settlement.");
             var originalRows = await (from line in db.JournalLines.AsNoTracking()
                 join journal in db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
                 where line.GlAccountId == control && journal.CompanyId == companyId &&
