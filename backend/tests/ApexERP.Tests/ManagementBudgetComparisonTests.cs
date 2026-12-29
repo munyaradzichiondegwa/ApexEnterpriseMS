@@ -83,6 +83,8 @@ public sealed class ManagementBudgetComparisonTests
         Assert.False(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget, scenarios with { HorizonMonths = 6 }, request));
         Assert.False(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget, scenarios with { ActualsScope = "company-wide" }, request));
         Assert.False(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget, scenarios, request with { CostCentreId = Guid.NewGuid() }));
+        Assert.False(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget, scenarios, request with { BranchId = Guid.NewGuid() }));
+        Assert.False(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget, scenarios, request with { SegmentId = Guid.NewGuid() }));
         Assert.False(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget, scenarios, request with { FundCentreId = null }));
     }
 }
