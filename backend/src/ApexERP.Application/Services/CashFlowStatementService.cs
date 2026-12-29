@@ -220,6 +220,27 @@ namespace ApexERP.Application.Services
                 select account.Id).Distinct().ToListAsync(ct);
             var unexplainedUnclassifiedAccountSet = unexplainedUnclassifiedAccountIds.ToHashSet();
 
+            // P&L gains and expenses assigned to investing or financing must be removed
+            // from indirect operating profit; the corresponding cash component is presented
+            // in its own activity category. Already-adjusted non-cash sources are excluded.
+            var nonOperatingProfitLossEffect = await (
+                from line in _db.JournalLines
+                join account in _db.GlAccounts on line.GlAccountId equals account.Id
+                join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                where journal.CompanyId == companyId &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    journal.EntryDate >= start && journal.EntryDate < endExclusive &&
+                    !knownNonCashJournalIds.Contains(journal.Id) &&
+                    (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense) &&
+                    (account.CashFlowCategory == CashFlowCategory.Investing ||
+                     account.CashFlowCategory == CashFlowCategory.Financing)
+                select line.BaseCredit - line.BaseDebit).SumAsync(ct);
+            var nonOperatingProfitLossAdjustment = -nonOperatingProfitLossEffect;
+            if (nonOperatingProfitLossAdjustment != 0m)
+                operatingAdjustments.Add(new CashFlowLine(
+                    "Remove investing/financing income and expenses from operating profit",
+                    nonOperatingProfitLossAdjustment));
+
             var operatingMovements = await _db.JournalLines
                 .Where(line => line.JournalEntry!.CompanyId == companyId
                     && (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed)
@@ -257,7 +278,7 @@ namespace ApexERP.Application.Services
             var nonCashFxAdjustment = -fxProfitLossEffect;
             if (nonCashFxAdjustment != 0m)
                 operatingAdjustments.Add(new CashFlowLine("Remove non-cash foreign exchange gains / add back losses", nonCashFxAdjustment));
-            var netCashFromOperating = netProfit + depreciationCharge + impairmentExpenseEffect + workingCapitalMovement + nonCashFxAdjustment;
+            var netCashFromOperating = netProfit + depreciationCharge + impairmentExpenseEffect + nonOperatingProfitLossAdjustment + workingCapitalMovement + nonCashFxAdjustment;
 
             // ---- Investing and financing activities ----
             // A register event is not proof of cash paid/received. Pair activity-classified
@@ -325,24 +346,25 @@ namespace ApexERP.Application.Services
                     continue;
                 }
 
-                if (categories.Any(c => c is not (CashFlowCategory.Operating or CashFlowCategory.Investing or CashFlowCategory.Financing)))
+                var allocation = CashFlowActivityAllocationService.Resolve(
+                    journalGroup.Select(line =>
+                        ((CashFlowCategory?)line.CashFlowCategory, line.BaseDebit, line.BaseCredit)),
+                    cashMovement);
+                if (!allocation.IsValid)
                 {
-                    classificationExceptions.Add($"Journal {journal.EntryNo} ({reference}) has an unclassified counterpart; cash movement was not allocated.");
+                    classificationExceptions.Add($"Journal {journal.EntryNo} ({reference}) cannot be allocated: {allocation.Exception}");
                     continue;
                 }
 
-                if (categories.Count != 1)
+                // Operating cash flows are already reconstructed by the indirect method.
+                // Investing and financing components are presented from the exact journal legs.
+                foreach (var activity in allocation.Amounts)
                 {
-                    classificationExceptions.Add($"Journal {journal.EntryNo} ({reference}) mixes operating, investing or financing classifications; cash movement was not allocated.");
-                    continue;
+                    if (activity.Key == CashFlowCategory.Investing && activity.Value != 0m)
+                        investing.Add(new CashFlowLine(reference, activity.Value));
+                    else if (activity.Key == CashFlowCategory.Financing && activity.Value != 0m)
+                        financing.Add(new CashFlowLine(reference, activity.Value));
                 }
-
-                var category = categories[0];
-                if (category == CashFlowCategory.Operating) continue;
-
-                var line = new CashFlowLine(reference, cashMovement);
-                if (category == CashFlowCategory.Investing) investing.Add(line);
-                else if (category == CashFlowCategory.Financing) financing.Add(line);
             }
 
             // A non-zero cash movement without an activity-classified counterpart cannot be
