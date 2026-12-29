@@ -1,0 +1,64 @@
+using ApexERP.Application.Services;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class Ifrs18CashFlowStartingPointTests
+{
+    [Fact]
+    public void Pre_2027_periods_retain_profit_or_loss_starting_point()
+    {
+        var result = CashFlowStatementService.ResolveIfrs18CashFlowStartingPoint(
+            120m, new DateTime(2026, 12, 31), true, 80m, 100m, 80m, 0m, 120m);
+
+        Assert.False(result.IsApplicable);
+        Assert.True(result.IsComplete);
+        Assert.Equal(120m, result.Amount);
+        Assert.Equal(0m, result.TaxExpenseAddBack);
+    }
+
+    [Fact]
+    public void Full_ifrs_2027_period_starts_with_operating_profit_and_adds_back_income_tax_expense()
+    {
+        var result = CashFlowStatementService.ResolveIfrs18CashFlowStartingPoint(
+            80m, new DateTime(2027, 1, 1), true, 60m, 100m, 80m, 0m, 80m);
+
+        Assert.True(result.IsApplicable);
+        Assert.True(result.IsComplete);
+        Assert.Equal(80m, result.Amount);
+        Assert.Equal(20m, result.TaxExpenseAddBack);
+    }
+
+    [Fact]
+    public void Incomplete_ifrs18_mapping_fails_closed_in_2027()
+    {
+        var result = CashFlowStatementService.ResolveIfrs18CashFlowStartingPoint(
+            80m, new DateTime(2027, 1, 1), false, 60m, 100m, 80m, 0m, 80m);
+
+        Assert.True(result.IsApplicable);
+        Assert.False(result.IsComplete);
+        Assert.Equal(80m, result.Amount);
+        Assert.NotNull(result.Exception);
+    }
+
+    [Fact]
+    public void Discontinued_operations_require_a_separate_cash_flow_allocation()
+    {
+        var result = CashFlowStatementService.ResolveIfrs18CashFlowStartingPoint(
+            80m, new DateTime(2027, 1, 1), true, 60m, 100m, 80m, 5m, 85m);
+
+        Assert.False(result.IsComplete);
+        Assert.Equal(80m, result.Amount);
+        Assert.Contains("Discontinued-operation", result.Exception);
+    }
+
+    [Fact]
+    public void Ifrs18_profit_or_loss_must_tie_to_the_ledger_income_statement()
+    {
+        var result = CashFlowStatementService.ResolveIfrs18CashFlowStartingPoint(
+            80m, new DateTime(2027, 1, 1), true, 60m, 100m, 80m, 0m, 79m);
+
+        Assert.False(result.IsComplete);
+        Assert.Contains("does not reconcile", result.Exception);
+    }
+}
