@@ -73,6 +73,7 @@ namespace ApexERP.Application.Services
         public Task<AccrualSchedule> PostAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var a = await Load(companyId, id, token);
                 if (a.Status != "Approved") throw new InvalidOperationException("Only approved accruals can be posted.");
                 var je = await Gl.PostAsync(companyId, a.AccrualDate, JournalSource.Accrual, $"Accrual: {a.Description}", $"ACR-{a.Id.ToString("N")[..8]}",
@@ -104,6 +105,7 @@ namespace ApexERP.Application.Services
         private Task ReverseOneAsync(Guid companyId, Guid id, DateTime date, string reason, Guid? userId, CancellationToken ct) =>
             Db.InTransactionAsync<bool>(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var a = await Load(companyId, id, token);
                 if (a.Status != "Posted" || a.JournalEntryId == null) return false;
                 var rev = await Gl.ReverseAsync(companyId, a.JournalEntryId.Value, date, reason, token, userId);
@@ -115,6 +117,7 @@ namespace ApexERP.Application.Services
         public Task<AccrualSchedule> MatchToInvoiceAsync(Guid companyId, Guid accrualId, Guid apInvoiceId, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var a = await Load(companyId, accrualId, token);
                 var inv = await Db.ApInvoices.FirstOrDefaultAsync(i => i.Id == apInvoiceId && i.CompanyId == companyId, token) ?? throw new InvalidOperationException("Invoice not found.");
                 if (a.SupplierId != null && a.SupplierId != inv.SupplierId) throw new InvalidOperationException("The invoice is from a different supplier.");
@@ -193,6 +196,7 @@ namespace ApexERP.Application.Services
         private Task PostLineAsync(Guid companyId, Guid scheduleId, Guid lineId, Guid? userId, CancellationToken ct) =>
             Db.InTransactionAsync<bool>(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var p = await Db.PrepaymentSchedules.Include(x => x.Lines).FirstAsync(x => x.Id == scheduleId && x.CompanyId == companyId, token);
                 var line = p.Lines.First(l => l.Id == lineId);
                 if (line.JournalEntryId != null) return false;
@@ -287,6 +291,7 @@ namespace ApexERP.Application.Services
         public Task<RevenueContract> BillAsync(Guid companyId, Guid id, decimal amount, DateTime date, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var c = await Load(companyId, id, token);
                 if (c.Status != "Active") throw new InvalidOperationException("Only active contracts can be billed.");
                 if (amount <= 0 || c.BilledToDate + amount > c.TransactionPrice) throw new InvalidOperationException("The billing amount must be positive and cannot exceed the unbilled contract price.");
@@ -322,6 +327,7 @@ namespace ApexERP.Application.Services
         private Task RecogniseLineAsync(Guid companyId, Guid contractId, Guid lineId, Guid? userId, CancellationToken ct) =>
             Db.InTransactionAsync<bool>(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var c = await Load(companyId, contractId, token);
                 var ob = c.Obligations.First(o => o.Schedule.Any(l => l.Id == lineId));
                 var line = ob.Schedule.First(l => l.Id == lineId);
@@ -336,6 +342,7 @@ namespace ApexERP.Application.Services
         public Task<RevenueContract> SatisfyPointInTimeAsync(Guid companyId, Guid contractId, Guid obligationId, DateTime date, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var c = await Load(companyId, contractId, token);
                 if (c.Status != "Active") throw new InvalidOperationException("Only active contracts can be recognised.");
                 var ob = c.Obligations.FirstOrDefault(o => o.Id == obligationId && o.Pattern == "PointInTime") ?? throw new InvalidOperationException("Point-in-time obligation not found.");
@@ -371,6 +378,7 @@ namespace ApexERP.Application.Services
         public Task<RevenueContract> ModifyAsync(Guid companyId, Guid id, string newContractNo, decimal additionalPrice, DateTime newEnd, string note, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var old = await Load(companyId, id, token);
                 if (old.Status != "Active") throw new InvalidOperationException("Only active contracts can be modified.");
                 if (string.IsNullOrWhiteSpace(note)) throw new InvalidOperationException("A modification note is required.");
