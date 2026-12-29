@@ -29,8 +29,8 @@ public static class CompanyAccountingConfigurationGuard
             await db.FixedAssets.AnyAsync(x => x.CompanyId == companyId, ct) ||
             await db.DepreciationEntries.AnyAsync(x => x.CompanyId == companyId, ct) ||
             await db.SupplierReturns.AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.IntercompanyTransactions.AnyAsync(x => x.FromCompanyId == companyId || x.ToCompanyId == companyId, ct) ||
-            await db.NettingBatches.AnyAsync(x => x.CompanyAId == companyId || x.CompanyBId == companyId, ct) ||
+            await db.IntercompanyTransactions.IgnoreQueryFilters().AnyAsync(x => x.FromCompanyId == companyId || x.ToCompanyId == companyId, ct) ||
+            await db.NettingBatches.IgnoreQueryFilters().AnyAsync(x => x.CompanyAId == companyId || x.CompanyBId == companyId, ct) ||
             await db.DividendDeclarations.AnyAsync(x => x.CompanyId == companyId, ct) ||
             await db.EclProvisionRuns.AnyAsync(x => x.CompanyId == companyId, ct) ||
             await db.AccrualSchedules.AnyAsync(x => x.CompanyId == companyId, ct) ||
