@@ -1099,7 +1099,7 @@ namespace ApexERP.Tests
             var close = new PeriodCloseService(ctx, new SettingsService(ctx), new AuditService(ctx));
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() => close.AssertReadyAsync(company, period.Id));
             Assert.Contains("mandatory period-close controls are incomplete", error.Message);
-            Assert.Equal(11, await ctx.PeriodCloseTasks.CountAsync(t => t.CompanyId == company && t.PeriodId == period.Id));
+            Assert.Equal(12, await ctx.PeriodCloseTasks.CountAsync(t => t.CompanyId == company && t.PeriodId == period.Id));
 
             // A legacy/partially-created checklist must be backfilled, not treated as complete evidence.
             var partialPeriod = new AccountingPeriod { CompanyId = company, Year = 2026, PeriodNo = 9,
@@ -1110,7 +1110,7 @@ namespace ApexERP.Tests
             await ctx.SaveChangesAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() => close.AssertReadyAsync(company, partialPeriod.Id));
             var partialTasks = await ctx.PeriodCloseTasks.Where(t => t.CompanyId == company && t.PeriodId == partialPeriod.Id).ToListAsync();
-            Assert.Equal(11, partialTasks.Count);
+            Assert.Equal(12, partialTasks.Count);
             Assert.Contains(partialTasks, t => t.Code == "TRIAL_BALANCE_BALANCES" && t.IsAutomatic);
             Assert.Contains(partialTasks, t => t.Code == "SUBLEDGERS_RECONCILED" && t.IsAutomatic);
         }
