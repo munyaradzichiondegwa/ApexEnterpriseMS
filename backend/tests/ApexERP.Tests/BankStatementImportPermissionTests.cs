@@ -24,7 +24,7 @@ public sealed class BankStatementImportPermissionTests
             [nameof(BankStatementImportController.ExcludeTransaction)] = Permissions.ControlsBankRecCertify,
             [nameof(BankStatementImportController.CertifyCompleteness)] = Permissions.ControlsBankRecCertify,
             [nameof(CashBankController.ImportStatementLines)] = Permissions.CashBankWrite,
-            [nameof(CashBankController.ManualReconcile)] = Permissions.CashBankWrite
+            [nameof(CashBankController.ManualReconcile)] = Permissions.ControlsBankRecCertify
         };
 
         foreach (var (methodName, permission) in expected)
