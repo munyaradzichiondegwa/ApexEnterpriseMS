@@ -111,8 +111,13 @@ public sealed class ManagementScenarioAnalysisService
             throw new ArgumentException("Scenario names must be unique and monthly growth assumptions must be between -100% and 100%.");
 
         var asOf = request.AsOfDate.Date;
-        var actualsStart = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(-request.ActualsMonths + 1);
-        var endExclusive = ReportingDates.EndExclusive(asOf);
+        // Compare like-for-like full months. Including a partial as-of month in the
+        // average would systematically understate the monthly run-rate and distort
+        // every account-level scenario projection.
+        var currentMonthStart = new DateTime(asOf.Year, asOf.Month, 1);
+        var actualsStart = currentMonthStart.AddMonths(-request.ActualsMonths);
+        var actualsEnd = currentMonthStart.AddDays(-1);
+        var endExclusive = currentMonthStart;
         var actuals = await (from line in _db.JournalLines.AsNoTracking()
             join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
             join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
@@ -355,9 +360,9 @@ public sealed class ManagementScenarioAnalysisService
         }).ToList();
 
         return new ManagementScenarioAnalysis(companyId, company.FunctionalCurrency,
-            actualsStart, asOf, request.ActualsMonths, actualRevenue, actualExpense, averageRevenue, averageExpense,
+            actualsStart, actualsEnd, request.ActualsMonths, actualRevenue, actualExpense, averageRevenue, averageExpense,
             forecastStart, request.HorizonMonths,
-            $"Baseline uses posted GL income and expense account balances for the trailing {request.ActualsMonths} calendar months, averaged evenly, within the selected company or grant/project/fund-centre/cost-centre scope. Scenarios compound user-entered monthly growth assumptions by GL account and return monthly account-level projections that reconcile to the scenario totals. Approved grant and public-sector budgets can be compared separately over an aligned forecast horizon in the management dashboard; they do not constrain or alter the scenario assumptions. The model excludes seasonality, backlog, sales pipeline, payroll commitments, tax, working capital, FX remeasurement, capacity constraints, grant restrictions and cash timing. This is a management what-if analysis, not an approved forecast or cash-flow statement.",
+            $"Baseline uses posted GL income and expense account balances for the trailing {request.ActualsMonths} completed calendar months before the as-of month, averaged evenly, within the selected company or grant/project/fund-centre/cost-centre scope. Scenarios compound user-entered monthly growth assumptions by GL account and return monthly account-level projections that reconcile to the scenario totals. Approved grant and public-sector budgets can be compared separately over an aligned forecast horizon in the management dashboard; they do not constrain or alter the scenario assumptions. The model excludes seasonality, backlog, sales pipeline, payroll commitments, tax, working capital, FX remeasurement, capacity constraints, grant restrictions and cash timing. This is a management what-if analysis, not an approved forecast or cash-flow statement.",
             scenarios)
         {
             MonthlyActuals = monthlyActuals,
