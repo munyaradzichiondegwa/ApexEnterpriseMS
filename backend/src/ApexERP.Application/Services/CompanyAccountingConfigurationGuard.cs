@@ -16,24 +16,25 @@ public static class CompanyAccountingConfigurationGuard
         if (companyId == Guid.Empty)
             throw new ArgumentException("A company is required.", nameof(companyId));
 
-        return await db.JournalEntries.AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ApInvoices.AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ArInvoices.AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ApPayments.AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ArReceipts.AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PayrollRuns.AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.InventoryMovements.AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.BankTransactions.AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PurchaseOrders.AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.GoodsReceipts.AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.FixedAssets.AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.DepreciationEntries.AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.SupplierReturns.AnyAsync(x => x.CompanyId == companyId, ct) ||
+        using var crossTenant = db.CrossTenantScope();
+        return await db.JournalEntries.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ApInvoices.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ArInvoices.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ApPayments.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ArReceipts.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.PayrollRuns.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.InventoryMovements.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.BankTransactions.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.PurchaseOrders.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.GoodsReceipts.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.FixedAssets.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.DepreciationEntries.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.SupplierReturns.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
             await db.IntercompanyTransactions.IgnoreQueryFilters().AnyAsync(x => x.FromCompanyId == companyId || x.ToCompanyId == companyId, ct) ||
             await db.NettingBatches.IgnoreQueryFilters().AnyAsync(x => x.CompanyAId == companyId || x.CompanyBId == companyId, ct) ||
-            await db.DividendDeclarations.AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.EclProvisionRuns.AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.AccrualSchedules.AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ProjectCostJournals.AnyAsync(x => x.CompanyId == companyId, ct);
+            await db.DividendDeclarations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.EclProvisionRuns.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.AccrualSchedules.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ProjectCostJournals.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct);
     }
 }
