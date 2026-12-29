@@ -69,12 +69,7 @@ namespace ApexERP.Application.Services
                     invoice.Customer?.LinkedCompanyId != toCompanyId)
                     throw new InvalidOperationException("Only the exact posted source AR invoice and unchanged linked customer may be mirrored.");
 
-                var activePairCount = await _db.Companies.IgnoreQueryFilters()
-                    .Where(c => (c.Id == fromCompanyId || c.Id == toCompanyId) &&
-                                c.IsActive && c.Tenant != null && c.Tenant.IsActive)
-                    .Select(c => c.Id).Distinct().CountAsync(token);
-                if (activePairCount != 2)
-                    throw new InvalidOperationException("The source or target company, or its customer organisation, is inactive or unassigned.");
+                await EnsureSameActiveTenantPairAsync(fromCompanyId, toCompanyId, token);
 
                 var rule = await _db.InterCompanyRules.IgnoreQueryFilters()
                     .FirstOrDefaultAsync(r => r.CompanyId == fromCompanyId &&
@@ -244,15 +239,15 @@ namespace ApexERP.Application.Services
         /// review this before calling ExecuteNettingAsync.</summary>
         public async Task<NettingProposal> ProposeNettingAsync(Guid companyAId, Guid companyBId, CancellationToken ct = default)
         {
+            if (companyAId == Guid.Empty || companyBId == Guid.Empty || companyAId == companyBId)
+                throw new InvalidOperationException("Netting requires two distinct companies.");
             using var crossTenant = _db.CrossTenantScope();   // reads other companies on purpose (row-level security allows it only here)
+            await EnsureSameActiveTenantPairAsync(companyAId, companyBId, ct);
             var open = await _db.IntercompanyTransactions.IgnoreQueryFilters()
                 .Where(t => t.Status == IntercompanyStatus.Matched &&
                             ((t.FromCompanyId == companyAId && t.ToCompanyId == companyBId) ||
                              (t.FromCompanyId == companyBId && t.ToCompanyId == companyAId)))
                 .ToListAsync(ct);
-
-            if (companyAId == Guid.Empty || companyBId == Guid.Empty || companyAId == companyBId)
-                throw new InvalidOperationException("Netting requires two distinct companies.");
             var currencies = open.Select(t => (t.Currency ?? string.Empty).Trim().ToUpperInvariant())
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (currencies.Length > 1)
@@ -378,5 +373,16 @@ namespace ApexERP.Application.Services
                 return batch;
             }, ct);
         }
+        private async Task EnsureSameActiveTenantPairAsync(Guid companyAId, Guid companyBId, CancellationToken ct)
+        {
+            var companies = await _db.Companies.IgnoreQueryFilters().Where(c =>
+                c.Id == companyAId || c.Id == companyBId)
+                .Select(c => new { c.Id, c.TenantId, c.IsActive, TenantActive = c.Tenant != null && c.Tenant.IsActive })
+                .ToListAsync(ct);
+            if (companies.Count != 2 || companies.Any(c => !c.IsActive || !c.TenantActive || !c.TenantId.HasValue) ||
+                companies.Select(c => c.TenantId).Distinct().Count() != 1)
+                throw new InvalidOperationException("Inter-company operations require two active legal entities belonging to the same active customer organisation.");
+        }
+
     }
 }
