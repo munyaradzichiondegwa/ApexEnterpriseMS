@@ -103,6 +103,40 @@ public sealed class ProcurementChangeOrderIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Public_sector_procurement_links_and_change_orders_use_functional_currency_not_base_currency()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: true, baseCurrency: "USD", functionalCurrency: "ZWG");
+
+        await scenario.Lifecycle.ReviewPurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+            true, "Functional-currency PO and commitment reconciled",
+            "AUTH-FUNCTIONAL-CURRENCY-CHANGE-ORDER", scenario.ChangeOrderReviewerId,
+            "po-change-functional-currency-review");
+
+        await scenario.Lifecycle.ExecutePurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+            scenario.ChangeOrderDocumentSha256, "SIGNED-PO-CHANGE-FUNCTIONAL-CURRENCY",
+            "Procurement Executive", "Accounting Officer", "AUTH-SIGN-PO-CHANGE-FUNCTIONAL-CURRENCY",
+            null, scenario.ChangeOrderExecutorId, "po-change-functional-currency-execute");
+
+        scenario.Context.ChangeTracker.Clear();
+        var company = await scenario.Context.Companies.SingleAsync(x => x.Id == scenario.CompanyId);
+        var po = await scenario.Context.PurchaseOrders.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == scenario.PurchaseOrderId);
+        var commitment = await scenario.Context.Commitments.SingleAsync(x => x.Id == scenario.CommitmentId);
+
+        Assert.Equal("USD", company.BaseCurrency);
+        Assert.Equal("ZWG", company.FunctionalCurrency);
+        Assert.Equal("ZWG", po.Currency);
+        Assert.Equal(120m, po.Total);
+        Assert.Equal(120m, commitment.Amount);
+        Assert.Equal(1, await scenario.Context.CommitmentLedgerEntries.CountAsync(x =>
+            x.CommitmentId == scenario.CommitmentId && x.EventType == "Adjusted"));
+    }
+
+    [PostgresFact]
     public async Task Purchase_order_change_order_executes_against_latest_amendment_and_reconciles_commitment_atomically()
     {
         await using var db = await TestDb.CreateAsync();
@@ -1211,7 +1245,8 @@ public sealed class ProcurementChangeOrderIntegrationTests
     private static async Task<Scenario> CreateScenarioAsync(
         TestDb db, decimal appropriationAmount, bool createChangeOrderProposal,
         bool addPartialReceipt = false, decimal revisedContractValue = 120m,
-        decimal realisedAmount = 0m, bool reviewContractPoLink = true, bool createAmendment = true, decimal receiptQuantity = 5m)
+        decimal realisedAmount = 0m, bool reviewContractPoLink = true, bool createAmendment = true, decimal receiptQuantity = 5m,
+        string baseCurrency = "USD", string functionalCurrency = "USD")
     {
         var companyId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
@@ -1248,7 +1283,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
             setup.Companies.Add(new Company
             {
                 Id = companyId, TenantId = tenantId, Name = "PO Change Order MDA",
-                BaseCurrency = "USD", FunctionalCurrency = "USD"
+                BaseCurrency = baseCurrency, FunctionalCurrency = functionalCurrency
             });
             await setup.SaveChangesAsync();
         }
@@ -1277,7 +1312,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
         var vendor = new Vendor
         {
             Id = vendorId, CompanyId = companyId, Code = "CO-VENDOR",
-            Name = "Change Order Vendor", Currency = "USD", IsApproved = true,
+            Name = "Change Order Vendor", Currency = functionalCurrency, IsApproved = true,
             TaxClearanceValidTo = new DateTime(2027, 12, 31),
             RegistrationValidTo = new DateTime(2027, 12, 31)
         };
@@ -1291,7 +1326,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
         {
             Id = poId, CompanyId = companyId, VendorId = vendorId, PoNo = "PO-CHANGE-001",
             IssueDate = new DateTime(2026, 12, 1), Status = PurchaseOrderStatus.Approved,
-            Total = 100m, Currency = "USD", FundCentreId = fundCentreId,
+            Total = 100m, Currency = functionalCurrency, FundCentreId = fundCentreId,
             ApprovedBy = Guid.NewGuid()
         };
         po.Lines.Add(new PurchaseOrderLine
@@ -1347,11 +1382,11 @@ public sealed class ProcurementChangeOrderIntegrationTests
             () => new DateTime(2027, 1, 15, 12, 0, 0, DateTimeKind.Utc), publicSector);
         var originalContractDigest = new string('a', 64);
         var draft = await lifecycle.RecordContractDraftAsync(companyId, tenderId, bidId,
-            "CONTRACT-CO-001", 1, originalContractDigest, 100m, "USD",
+            "CONTRACT-CO-001", 1, originalContractDigest, 100m, functionalCurrency,
             new DateOnly(2026, 12, 2), new DateOnly(2027, 12, 31), 10m,
             contractPreparer, "contract-draft-co-001");
         await lifecycle.VerifyPerformanceSecurityAsync(companyId, tenderId, draft.Id,
-            "Bank Guarantee", "BG-CO-001", "Test Bank", 10m, "USD",
+            "Bank Guarantee", "BG-CO-001", "Test Bank", 10m, functionalCurrency,
             new DateOnly(2027, 12, 31), "SECURITY-EVIDENCE-CO-001",
             securityVerifier, "security-verify-co-001");
         var issuerVerifier = Guid.NewGuid();

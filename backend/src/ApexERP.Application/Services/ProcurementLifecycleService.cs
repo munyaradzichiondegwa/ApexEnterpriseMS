@@ -1418,9 +1418,9 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("Financial linkage requires an approved public-sector purchase order assigned to a fund centre.");
             var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
                 ?? throw new InvalidOperationException("Company not found.");
-            if (!string.Equals(po.Currency, company.BaseCurrency, StringComparison.OrdinalIgnoreCase) ||
+            if (!string.Equals(po.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase) ||
                 !await _db.FundCentres.AnyAsync(x => x.Id == po.FundCentreId.Value && x.CompanyId == companyId, token))
-                throw new InvalidOperationException("The PO currency must equal company base currency and its fund centre must belong to this company.");
+                throw new InvalidOperationException("The PO currency must equal company functional currency and its fund centre must belong to this company.");
             if (po.VendorId != draft.WinningVendorId)
                 throw new InvalidOperationException("The purchase-order vendor does not match the executed contract's awarded vendor.");
             if (string.IsNullOrWhiteSpace(po.Currency) ||
@@ -1596,7 +1596,7 @@ public sealed class ProcurementLifecycleService
                 po.VendorId != proposal.WinningVendorId ||
                 !await _db.FundCentres.AnyAsync(x => x.Id == proposal.FundCentreId && x.CompanyId == companyId, token) ||
                 !string.Equals(po.Currency, (await _db.Companies.Where(x => x.Id == companyId)
-                    .Select(x => x.BaseCurrency).SingleOrDefaultAsync(token)), StringComparison.OrdinalIgnoreCase) ||
+                    .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(token)), StringComparison.OrdinalIgnoreCase) ||
                 po.FundCentreId != proposal.FundCentreId ||
                 po.Total != proposal.PurchaseOrderTotal ||
                 !string.Equals(po.Currency, proposal.PurchaseOrderCurrency, StringComparison.OrdinalIgnoreCase) ||
@@ -1738,9 +1738,9 @@ public sealed class ProcurementLifecycleService
                 commitment.RealisedAmount > commitment.Amount)
                 throw new InvalidOperationException("The linked PO and active commitment must still reconcile to the awarded vendor and fund centre and remain open for receipt.");
             if (string.IsNullOrWhiteSpace(po.Currency) ||
-                !string.Equals(po.Currency, company.BaseCurrency, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(po.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(po.Currency, amendment.Currency, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("The PO, executed amendment and company base currency must match; FX-funded change orders are not supported.");
+                throw new InvalidOperationException("The PO, executed amendment and company functional currency must match; FX-funded change orders are not supported.");
             if (po.Lines.Count == 0 || po.Total != po.Lines.Sum(x => Math.Round(x.LineTotal, 6)))
                 throw new InvalidOperationException("The existing PO line schedule does not reconcile to its approved header total.");
             if (po.Status == PurchaseOrderStatus.Fulfilled ||
@@ -2105,7 +2105,7 @@ public sealed class ProcurementLifecycleService
             po.Total != proposal.OriginalPurchaseOrderTotal ||
             po.VendorId != proposal.VendorId || po.FundCentreId != proposal.FundCentreId ||
             !string.Equals(po.Currency, proposal.Currency, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(po.Currency, company.BaseCurrency, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(po.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase) ||
             po.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial))
             throw new InvalidOperationException("The PO lines, header, vendor, fund centre or currency changed after the change-order proposal; re-propose against current approved records.");
         var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
@@ -3145,7 +3145,7 @@ public sealed class ProcurementLifecycleService
                 commitment.PurchaseOrderId != po.Id || commitment.FundCentreId != po.FundCentreId ||
                 commitment.Amount != po.Total || commitment.Status != CommitmentStatus.Active ||
                 commitment.RealisedAmount < 0m || commitment.RealisedAmount >= commitment.Amount ||
-                !string.Equals(po.Currency, company.BaseCurrency, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(po.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(po.Currency, normalisedCurrency, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(contractCurrency, normalisedCurrency, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The approved PO, vendor, currency and active budget commitment must reconcile to the executed contract before a payment milestone can be proposed.");
