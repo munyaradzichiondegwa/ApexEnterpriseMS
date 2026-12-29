@@ -144,6 +144,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("An independent posting user is required.");
             return _db.InTransactionAsync<IReadOnlyList<FixedAssetComponentAllocation>>(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var allocations = await _db.FixedAssetComponentAllocations.Where(x =>
                     x.CompanyId == companyId && x.BatchId == batchId).OrderBy(x => x.ComponentAssetId).ToListAsync(token);
                 if (allocations.Count == 0 || allocations.Any(x => x.Status != "Draft"))
