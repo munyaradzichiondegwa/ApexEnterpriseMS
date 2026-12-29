@@ -539,4 +539,110 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             x.CompanyId == f.CompanyId && x.SupplierReturnId == f.SupplierReturnId &&
             x.Status != ApSupplierCreditNoteStatus.Reversed));
     }
+
+    [PostgresFact]
+    public async Task Period_close_blocks_draft_supplier_credits_unresolved_bank_statements_and_missing_fx_rates()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db, InvoiceStatus.Paid);
+        var bankAccountId = Guid.NewGuid();
+        var bankGlAccountId = Guid.NewGuid();
+        var foreignMonetaryAccountId = Guid.NewGuid();
+        var offsetAccountId = Guid.NewGuid();
+        var fxJournalId = Guid.NewGuid();
+
+        await using var ctx = db.NewContext(f.CompanyId);
+        var period = await ctx.AccountingPeriods.SingleAsync(x =>
+            x.CompanyId == f.CompanyId && x.Year == 2026 && x.PeriodNo == 12);
+
+        ctx.ApSupplierCreditNotes.Add(new ApSupplierCreditNote
+        {
+            CompanyId = f.CompanyId,
+            CreditNoteNo = "SCN-CLOSE-DRAFT-001",
+            SupplierId = f.SupplierId,
+            SupplierReturnId = f.SupplierReturnId,
+            ApInvoiceId = f.ApInvoiceId,
+            CreditNoteDate = new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc),
+            Currency = "USD",
+            ExchangeRate = 1m,
+            Status = ApSupplierCreditNoteStatus.Draft
+        });
+        ctx.GlAccounts.AddRange(
+            new GlAccount
+            {
+                Id = bankGlAccountId, CompanyId = f.CompanyId, Code = "1015",
+                Name = "EUR operating bank", Type = GlAccountType.Asset, Currency = "EUR",
+                IsActive = true, IsPostable = true, IsBankAccount = true
+            },
+            new GlAccount
+            {
+                Id = foreignMonetaryAccountId, CompanyId = f.CompanyId, Code = "1215",
+                Name = "EUR monetary receivable", Type = GlAccountType.Asset, Currency = "EUR",
+                IsActive = true, IsPostable = true, IsMonetary = true
+            },
+            new GlAccount
+            {
+                Id = offsetAccountId, CompanyId = f.CompanyId, Code = "4115",
+                Name = "FX test offset", Type = GlAccountType.Income, Currency = "USD",
+                IsActive = true, IsPostable = true
+            });
+        ctx.BankAccounts.Add(new BankAccount
+        {
+            Id = bankAccountId, CompanyId = f.CompanyId, Name = "EUR operating bank",
+            AccountNo = "BANK-EUR-CLOSE-001", BankName = "Test Bank",
+            Currency = "EUR", GlAccountId = bankGlAccountId
+        });
+        ctx.BankStatementImportBatches.Add(new BankStatementImportBatch
+        {
+            CompanyId = f.CompanyId, BankAccountId = bankAccountId,
+            SourceInstitution = "Test Bank", SourceAccountReference = "BANK-EUR-CLOSE-001",
+            StatementReference = "STMT-EUR-CLOSE-001",
+            PeriodStart = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+            PeriodEnd = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            OpeningBalance = 0m, ClosingBalance = 0m, TotalDebits = 0m, TotalCredits = 0m,
+            TransactionCount = 0, OriginalFileName = "statement.csv", MediaType = "text/csv",
+            ParserVersion = "test", Sha256 = new string('a', 64), ByteLength = 3,
+            OriginalBytes = new byte[] { 1, 2, 3 }, UploadedBy = Guid.NewGuid(),
+            UploadedAt = new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc),
+            Status = BankStatementImportStatus.PendingAuthentication
+        });
+        ctx.JournalEntries.Add(new JournalEntry
+        {
+            Id = fxJournalId, CompanyId = f.CompanyId, PeriodId = period.Id,
+            EntryNo = "FX-CLOSE-MISSING-RATE-001",
+            EntryDate = new DateTime(2026, 12, 15, 0, 0, 0, DateTimeKind.Utc),
+            Source = JournalSource.Manual, Reference = "EUR-OPEN-RECEIVABLE",
+            Status = JournalStatus.Posted,
+            Lines = new List<JournalLine>
+            {
+                new()
+                {
+                    GlAccountId = foreignMonetaryAccountId, Debit = 100m, BaseDebit = 100m,
+                    Currency = "EUR", ExchangeRate = 1m
+                },
+                new()
+                {
+                    GlAccountId = offsetAccountId, Credit = 100m, BaseCredit = 100m,
+                    Currency = "EUR", ExchangeRate = 1m
+                }
+            }
+        });
+        await ctx.SaveChangesAsync();
+
+        var close = new PeriodCloseService(ctx, new SettingsService(ctx), new AuditService(ctx));
+        var tasks = await close.EnsureChecklistAsync(f.CompanyId, period.Id);
+
+        var supplierCredits = tasks.Single(x => x.Code == "SUPPLIER_CREDIT_NOTES_POSTED");
+        Assert.Equal("Blocked", supplierCredits.Status);
+        Assert.Contains("remain Draft", supplierCredits.Note);
+        var bankStatements = tasks.Single(x => x.Code == "BANK_STATEMENTS_RESOLVED");
+        Assert.Equal("Blocked", bankStatements.Status);
+        Assert.Contains("unauthenticated or uncertified", bankStatements.Note);
+        var fx = tasks.Single(x => x.Code == "FX_REVALUATION_COMPLETE");
+        Assert.Equal("Blocked", fx.Status);
+        Assert.Contains("Missing period-end exchange rates", fx.Note);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => close.WaiveAsync(
+            f.CompanyId, fx.Id, Guid.NewGuid(),
+            "Foreign currency balances have not been revalued at the required period-end rate."));
+    }
 }

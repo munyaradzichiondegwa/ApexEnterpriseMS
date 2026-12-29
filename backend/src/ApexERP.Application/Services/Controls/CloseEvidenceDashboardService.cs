@@ -23,6 +23,9 @@ namespace ApexERP.Application.Services
             ("NO_DRAFT_JOURNALS", "No draft or submitted journals remain in the period", true),
             ("SUBLEDGERS_RECONCILED", "AP, AR, inventory, fixed assets, payroll and bank reconciled to the GL (no unexplained differences)", true),
             ("BANK_RECS_CERTIFIED", "Every bank account has a certified reconciliation dated exactly on period end", true),
+            ("BANK_STATEMENTS_RESOLVED", "Every imported bank statement overlapping the period is authenticated and completeness-certified or formally rejected", true),
+            ("SUPPLIER_CREDIT_NOTES_POSTED", "Every supplier credit note dated in the period is posted to its exact unreversed AP journal or reversed through its controlled workflow", true),
+            ("FX_REVALUATION_COMPLETE", "Foreign-currency monetary balances are revalued at the period-end rate with no missing rates or unposted adjustments", true),
             ("SCHEDULES_POSTED", "Accrual, prepayment and revenue schedules due in the period are posted", true),
             ("NO_CRITICAL_EXCEPTIONS", "No open critical control exceptions", true),
             ("TRIAL_BALANCE_BALANCES", "Trial balance debits equal credits", true),
@@ -105,6 +108,65 @@ namespace ApexERP.Application.Services
                         if (!await _db.BankReconciliations.AnyAsync(r => r.CompanyId == companyId && r.BankAccountId == b && r.Status == "Certified" && r.StatementDate == p.EndDate.Date, ct)) missing++;
                     return (missing == 0, missing == 0 ? "All bank accounts certified." : $"{missing} bank account(s) lack a certified reconciliation.");
                 }
+                case "BANK_STATEMENTS_RESOLVED":
+                {
+                    var endExclusive = ReportingDates.EndExclusive(p.EndDate);
+                    var unresolved = await _db.BankStatementImportBatches.CountAsync(x =>
+                        x.CompanyId == companyId && x.PeriodStart < endExclusive &&
+                        x.PeriodEnd > p.StartDate &&
+                        (x.Status == BankStatementImportStatus.PendingAuthentication ||
+                         x.Status == BankStatementImportStatus.Authenticated), ct);
+                    return (unresolved == 0, unresolved == 0
+                        ? "No overlapping statement import is awaiting authentication or completeness certification."
+                        : $"{unresolved} bank statement import batch(es) remain unauthenticated or uncertified.");
+                }
+                case "SUPPLIER_CREDIT_NOTES_POSTED":
+                {
+                    var endExclusive = ReportingDates.EndExclusive(p.EndDate);
+                    var drafts = await _db.ApSupplierCreditNotes.CountAsync(x =>
+                        x.CompanyId == companyId && x.CreditNoteDate < endExclusive &&
+                        x.Status == ApSupplierCreditNoteStatus.Draft, ct);
+                    if (drafts > 0)
+                        return (false, $"{drafts} supplier credit note(s) dated on or before period end remain Draft.");
+                    var postedNotes = await _db.ApSupplierCreditNotes
+                        .Where(x => x.CompanyId == companyId && x.CreditNoteDate < endExclusive &&
+                            x.Status == ApSupplierCreditNoteStatus.Posted)
+                        .Select(x => new { x.Id, x.CreditNoteNo, x.CreditNoteDate, x.JournalEntryId })
+                        .ToListAsync(ct);
+                    foreach (var note in postedNotes)
+                    {
+                        if (!note.JournalEntryId.HasValue)
+                            return (false, $"Supplier credit note {note.CreditNoteNo} has no posted source journal.");
+                        var journal = await _db.JournalEntries.FirstOrDefaultAsync(x =>
+                            x.CompanyId == companyId && x.Id == note.JournalEntryId.Value, ct);
+                        if (journal == null || journal.Source != JournalSource.AP ||
+                            journal.Reference != note.CreditNoteNo ||
+                            journal.EntryDate.Date != note.CreditNoteDate.Date ||
+                            journal.Status != JournalStatus.Posted || journal.ReversalOfId.HasValue ||
+                            await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                                x.ReversalOfId == journal.Id && x.Status == JournalStatus.Posted, ct))
+                            return (false, $"Supplier credit note {note.CreditNoteNo} does not have its exact posted, unreversed AP journal.");
+                    }
+                    return (true, "All supplier credit notes dated in the period are posted with exact, unreversed AP journal evidence or have been controlled reversals.");
+                }
+                case "FX_REVALUATION_COMPLETE":
+                {
+                    try
+                    {
+                        var fx = new FxRevaluationService(_db,
+                            new GlPostingService(_db, _audit, new JournalControlOptions()));
+                        var preview = await fx.PreviewAsync(companyId, p.EndDate, ct);
+                        if (preview.MissingRates.Count > 0)
+                            return (false, "Missing period-end exchange rates: " + string.Join(", ", preview.MissingRates) + ".");
+                        if (preview.Lines.Count > 0)
+                            return (false, $"{preview.Lines.Count} foreign-currency monetary account/currency balance(s) still require revaluation; net adjustment {preview.NetAdjustment:N2} {preview.FunctionalCurrency}.");
+                        return (true, "All foreign-currency monetary balances are carried at the period-end rate; no further adjustment is required.");
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        return (false, "FX revaluation preview could not be validated: " + ex.Message);
+                    }
+                }
                 case "SCHEDULES_POSTED":
                 {
                     var acc = await _db.AccrualSchedules.CountAsync(a => a.CompanyId == companyId && a.Status == "Approved" && a.AccrualDate <= p.EndDate, ct);
@@ -164,7 +226,7 @@ namespace ApexERP.Application.Services
         {
             var t = await _db.PeriodCloseTasks.FirstOrDefaultAsync(x => x.Id == taskId && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Task not found.");
             if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 15) throw new InvalidOperationException("A waiver needs a documented reason (at least 15 characters).");
-            if (t.Code is "TRIAL_BALANCE_BALANCES" or "NO_DRAFT_JOURNALS" or "SUBLEDGERS_RECONCILED" or "BANK_RECS_CERTIFIED" or "NO_CRITICAL_EXCEPTIONS" or "YEAR_END_CLOSE_JOURNAL")
+            if (t.Code is "TRIAL_BALANCE_BALANCES" or "NO_DRAFT_JOURNALS" or "SUBLEDGERS_RECONCILED" or "BANK_RECS_CERTIFIED" or "BANK_STATEMENTS_RESOLVED" or "SUPPLIER_CREDIT_NOTES_POSTED" or "FX_REVALUATION_COMPLETE" or "NO_CRITICAL_EXCEPTIONS" or "YEAR_END_CLOSE_JOURNAL")
                 throw new InvalidOperationException("This task protects core ledger, reconciliation or control integrity and cannot be waived.");
             t.Status = "Waived"; t.CompletedBy = userId; t.CompletedAt = DateTime.UtcNow; t.Note = "Waived: " + reason.Trim();
             _audit.Record(companyId, userId, "PeriodClose.TaskWaived", "GL", nameof(PeriodCloseTask), t.Id, null, new { t.Code, reason });

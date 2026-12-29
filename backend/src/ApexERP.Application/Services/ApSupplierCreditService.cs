@@ -332,6 +332,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("An authenticated posting user is required.");
             return _db.InTransactionAsync(async token =>
             {
+                await EnsureSupplierCreditApplicationPeriodOpenAsync(companyId, applicationDate, token);
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" + creditNoteId.ToString("N"), token);
                 var note = await _db.ApSupplierCreditNotes.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == creditNoteId, token)
@@ -631,6 +632,7 @@ namespace ApexERP.Application.Services
                 var application = await _db.ApSupplierCreditApplications.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == applicationId, token)
                     ?? throw new InvalidOperationException("Supplier credit application not found.");
+                await EnsureSupplierCreditApplicationPeriodOpenAsync(companyId, reversalDate, token);
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" +
                     application.ApSupplierCreditNoteId.ToString("N"), token);
                 if (!await _db.TryAcquireTransactionLockAsync("ap-settlement:" + companyId.ToString("N") + ":" +
@@ -760,6 +762,30 @@ namespace ApexERP.Application.Services
                 await _db.SaveChangesAsync(token);
                 return note;
             }, ct);
+        }
+
+        /// <summary>
+        /// Supplier-credit applications change AP subledger balances without creating a second GL
+        /// journal. They must still obey the accounting-period lock shared with journal posting
+        /// and period close, otherwise a closed period could be changed after certification.
+        /// </summary>
+        private async Task EnsureSupplierCreditApplicationPeriodOpenAsync(
+            Guid companyId, DateTime applicationDate, CancellationToken ct)
+        {
+            var date = applicationDate.Date;
+            var periodMeta = await _db.AccountingPeriods.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.StartDate.Date <= date && x.EndDate.Date >= date)
+                .Select(x => new { x.Id, x.Year, x.PeriodNo })
+                .SingleOrDefaultAsync(ct)
+                ?? throw new InvalidOperationException("Supplier credit application date does not belong to an accounting period.");
+
+            await _db.AcquireTransactionLockAsync(
+                JournalNumbering.PeriodLockKey(companyId, periodMeta.Year, periodMeta.PeriodNo), ct);
+            var period = await _db.AccountingPeriods.IgnoreQueryFilters()
+                .SingleAsync(x => x.CompanyId == companyId && x.Id == periodMeta.Id, ct);
+            if (period.Status != PeriodStatus.Open)
+                throw new InvalidOperationException(
+                    $"Supplier credit applications cannot be created or reversed in closed or locked period {period.Year}-{period.PeriodNo:D2}.");
         }
 
         private async Task EnsurePostedSourceGrnEvidenceAsync(
