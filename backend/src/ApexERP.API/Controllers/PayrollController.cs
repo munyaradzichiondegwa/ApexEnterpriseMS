@@ -478,6 +478,103 @@ namespace ApexERP.API.Controllers
                 yearToDate = new { EmployeeContribution = snapshot.YtdNssaEmployee, EmployerContribution = snapshot.YtdNssaEmployer } });
         }
 
+        [HttpGet("statutory-returns/{id:guid}/eligible-bank-transactions")]
+        public async Task<IActionResult> GetEligibleStatutoryBankTransactions(
+            Guid id, [FromQuery] string agency, CancellationToken ct)
+        {
+            var agencyCode = (agency ?? string.Empty).Trim().ToUpperInvariant();
+            if (agencyCode != "ZIMRA" && agencyCode != "NSSA")
+                return BadRequest(new { error = "Select ZIMRA or NSSA for the statutory payment." });
+            var prepared = await GetPayrollStatutoryPreparedEventAsync(id, ct);
+            if (prepared?.AfterValueJson == null) return NotFound();
+            PayrollStatutoryReturnSnapshot? snapshot;
+            try { snapshot = JsonSerializer.Deserialize<PayrollStatutoryReturnSnapshot>(prepared.AfterValueJson); }
+            catch (JsonException) { return Conflict(new { error = "The immutable statutory snapshot is unreadable." }); }
+            if (snapshot == null || snapshot.FilingId != id || snapshot.CompanyId != CompanyId ||
+                !VerifyPayrollStatutorySnapshot(snapshot))
+                return Conflict(new { error = "The statutory-return snapshot is invalid or outside the active company." });
+
+            var events = await GetPayrollStatutoryEventsAsync(id, ct);
+            var accepted = events.Where(x => x.Action == "PayrollStatutoryReturn.Acknowledged")
+                .Select(x => JsonSerializer.Deserialize<PayrollStatutoryAcknowledgementEvidence>(x.AfterValueJson ?? string.Empty))
+                .Any(x => x != null && x.Agency == agencyCode && x.Accepted);
+            if (!accepted)
+                return Conflict(new { error = $"An accepted {agencyCode} acknowledgement is required before selecting a payment." });
+
+            var usedIds = await _db.AuditLogs.AsNoTracking().Where(x =>
+                x.CompanyId == CompanyId && x.EntityType == "PayrollStatutoryReturn" &&
+                x.Action == "PayrollStatutoryReturn.PaymentConfirmed")
+                .Select(x => x.AfterValueJson).ToListAsync(ct);
+            var usedBankTransactions = new HashSet<Guid>();
+            foreach (var json in usedIds)
+            {
+                try
+                {
+                    var evidence = JsonSerializer.Deserialize<PayrollStatutoryPaymentEvidence>(json ?? string.Empty);
+                    if (evidence != null && evidence.BankTransactionId != Guid.Empty)
+                        usedBankTransactions.Add(evidence.BankTransactionId);
+                }
+                catch (JsonException) { }
+            }
+
+            var expectedJournalReference = $"PAYROLL-STATUTORY:{id:N}:{agencyCode}";
+            var candidates = await (
+                from transaction in _db.BankTransactions.AsNoTracking()
+                join account in _db.BankAccounts.AsNoTracking() on transaction.BankAccountId equals account.Id
+                join journal in _db.JournalEntries.AsNoTracking() on transaction.JournalEntryId equals journal.Id
+                join statementLine in _db.BankStatementImportedTransactions.AsNoTracking()
+                    on transaction.MatchedStatementLineHash equals (Guid?)statementLine.Id
+                join batch in _db.BankStatementImportBatches.AsNoTracking()
+                    on statementLine.ImportBatchId equals batch.Id
+                where transaction.CompanyId == CompanyId && account.CompanyId == CompanyId &&
+                    journal.CompanyId == CompanyId && statementLine.CompanyId == CompanyId &&
+                    batch.CompanyId == CompanyId && transaction.IsReconciled &&
+                    transaction.Debit == 0m && transaction.Credit > 0m &&
+                    transaction.MatchedStatementLineHash == statementLine.Id &&
+                    statementLine.MatchedBankTransactionId == transaction.Id &&
+                    statementLine.Status == BankStatementImportedTransactionStatus.Matched &&
+                    batch.BankAccountId == account.Id && batch.Status == BankStatementImportStatus.Certified &&
+                    batch.AuthenticationMethod != BankStatementOriginAuthenticationMethod.UnverifiedUpload &&
+                    batch.AuthenticatedBy.HasValue && batch.AuthenticatedAt.HasValue &&
+                    batch.AuthenticationEvidenceReference != null && batch.AuthenticationEvidenceReference != "" &&
+                    journal.Status == JournalStatus.Posted && !journal.ReversalOfId.HasValue &&
+                    (journal.Source == JournalSource.Bank || journal.Source == JournalSource.Manual) &&
+                    journal.Reference == expectedJournalReference &&
+                    journal.EntryDate.Date == transaction.TransactionDate.Date &&
+                    statementLine.TransactionDate.Date == transaction.TransactionDate.Date &&
+                    statementLine.Debit == transaction.Credit && statementLine.Credit == transaction.Debit &&
+                    statementLine.Reference == transaction.Reference &&
+                    statementLine.Currency == account.Currency &&
+                    account.Currency == snapshot.Currency &&
+                    transaction.TransactionDate >= batch.PeriodStart &&
+                    transaction.TransactionDate <= batch.PeriodEnd
+                orderby transaction.TransactionDate descending
+                select new
+                {
+                    transaction.Id, transaction.BankAccountId, BankAccountName = account.Name,
+                    account.Currency, transaction.TransactionDate, Amount = transaction.Credit,
+                    transaction.Reference
+                }).ToListAsync(ct);
+
+            var eligible = new List<object>();
+            foreach (var candidate in candidates)
+            {
+                if (usedBankTransactions.Contains(candidate.Id)) continue;
+                var validation = await PayrollStatutoryPaymentEvidenceValidator.ValidateAsync(
+                    _db, CompanyId, id, snapshot.PayrollRunIds, snapshot.Currency, agencyCode,
+                    candidate.Amount, candidate.TransactionDate, candidate.Reference ?? string.Empty,
+                    candidate.Id, ct);
+                if (validation.IsValid)
+                    eligible.Add(new
+                    {
+                        candidate.Id, candidate.BankAccountId, candidate.BankAccountName,
+                        candidate.Currency, candidate.TransactionDate, candidate.Amount,
+                        candidate.Reference, validation.JournalEntryId, validation.StatementLineId
+                    });
+            }
+            return Ok(eligible);
+        }
+
         /// <summary>Creates an immutable payroll statutory-return snapshot. It prepares figures and does not transmit to ZIMRA or NSSA.</summary>
         [HttpPost("statutory-returns/prepare")]
         public async Task<IActionResult> PrepareStatutoryReturn([FromBody] PreparePayrollStatutoryReturnRequest request, CancellationToken ct)
