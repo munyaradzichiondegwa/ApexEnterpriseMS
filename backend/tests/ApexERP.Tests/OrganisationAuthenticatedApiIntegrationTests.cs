@@ -79,11 +79,6 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
                 PasswordHash = "not-used-by-this-API-test", FirstName = "Tenant", LastName = "Administrator",
                 RoleId = roleId, IsActive = true
             });
-            seed.JurisdictionProfiles.Add(new JurisdictionProfile
-            {
-                CountryCode = "ZW", CountryName = "Zimbabwe", DefaultCurrency = "ZWG",
-                DefaultTimeZone = "Africa/Harare", DefaultReportingFramework = "IPSAS", IsActive = true
-            });
             seed.AccountingPeriods.Add(new AccountingPeriod
             {
                 Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 1,
