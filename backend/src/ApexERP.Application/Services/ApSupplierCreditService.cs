@@ -790,7 +790,8 @@ namespace ApexERP.Application.Services
                 JournalValidator.Round(application.AppliedAmount * invoice.ExchangeRate));
             var reference = "AP-SUPPLIER-CREDIT-APPLICATION:" + application.Id.ToString("N");
             var journals = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
-                x.CompanyId == companyId && x.Source == JournalSource.AP && x.Reference == reference)
+                x.CompanyId == companyId && x.Source == JournalSource.AP &&
+                x.Reference == reference && !x.ReversalOfId.HasValue)
                 .ToListAsync(ct);
             if (difference == 0m)
             {
