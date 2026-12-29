@@ -1751,20 +1751,69 @@ namespace ApexERP.Application.Services
 
                 var reference = $"PROJECT-LABOUR-{timesheet.Id:N}";
                 var priorAllocationsForTimesheet = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                    .Include(x => x.Lines)
                     .Where(x => x.CompanyId == companyId && x.Reference == reference && x.ReversalOfId == null)
-                    .Select(x => new { x.Id, x.Status }).ToListAsync(token);
+                    .ToListAsync(token);
                 if (priorAllocationsForTimesheet.Any(x => x.Status != JournalStatus.Reversed))
                     throw new InvalidOperationException("This timesheet already has an active project labour allocation journal. Reverse it through the controlled GL reversal workflow before any correction.");
-                var reversedAllocationIds = priorAllocationsForTimesheet
-                    .Where(x => x.Status == JournalStatus.Reversed).Select(x => x.Id).ToArray();
+                var reversedAllocationIds = priorAllocationsForTimesheet.Select(x => x.Id).ToArray();
                 if (reversedAllocationIds.Length > 0)
                 {
-                    var verifiedReversalIds = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                    var priorReversals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                        .Include(x => x.Lines)
                         .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
-                            reversedAllocationIds.Contains(x.ReversalOfId.Value) && x.Status == JournalStatus.Posted)
-                        .Select(x => x.ReversalOfId!.Value).Distinct().ToListAsync(token);
-                    if (verifiedReversalIds.Count != reversedAllocationIds.Length)
-                        throw new InvalidOperationException("A prior project labour allocation is marked reversed without a current posted reversal journal; correction is blocked.");
+                            reversedAllocationIds.Contains(x.ReversalOfId.Value))
+                        .ToListAsync(token);
+
+                    bool IsExactAllocationReversal(JournalEntry original, JournalEntry reversal)
+                    {
+                        if (original.Status != JournalStatus.Reversed ||
+                            reversal.Status != JournalStatus.Posted ||
+                            reversal.ReversalOfId != original.Id ||
+                            original.Lines.Count != reversal.Lines.Count)
+                            return false;
+
+                        var expected = original.Lines.GroupBy(line => new
+                        {
+                            line.GlAccountId,
+                            Debit = line.Credit,
+                            Credit = line.Debit,
+                            BaseDebit = line.BaseCredit,
+                            BaseCredit = line.BaseDebit,
+                            line.Currency,
+                            line.ExchangeRate,
+                            line.CostCentreId,
+                            line.FundCentreId,
+                            line.GrantId,
+                            line.TaxCodeId,
+                            line.ProjectId
+                        }).ToDictionary(group => group.Key, group => group.Count());
+                        var actual = reversal.Lines.GroupBy(line => new
+                        {
+                            line.GlAccountId,
+                            line.Debit,
+                            line.Credit,
+                            line.BaseDebit,
+                            line.BaseCredit,
+                            line.Currency,
+                            line.ExchangeRate,
+                            line.CostCentreId,
+                            line.FundCentreId,
+                            line.GrantId,
+                            line.TaxCodeId,
+                            line.ProjectId
+                        }).ToDictionary(group => group.Key, group => group.Count());
+
+                        return expected.Count == actual.Count &&
+                            expected.All(pair => actual.TryGetValue(pair.Key, out var count) && count == pair.Value);
+                    }
+
+                    foreach (var original in priorAllocationsForTimesheet)
+                    {
+                        var reversals = priorReversals.Where(x => x.ReversalOfId == original.Id).ToList();
+                        if (reversals.Count != 1 || !IsExactAllocationReversal(original, reversals[0]))
+                            throw new InvalidOperationException("A prior project labour allocation is marked reversed without exactly one posted, dimension-preserving equal-and-opposite reversal; correction is blocked.");
+                    }
                 }
 
                 var payrollJournal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
