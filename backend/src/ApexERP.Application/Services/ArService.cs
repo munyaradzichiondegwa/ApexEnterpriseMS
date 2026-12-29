@@ -331,7 +331,7 @@ namespace ApexERP.Application.Services
             functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
             var foreignSettlement = currency != functionalCurrency;
             await _db.AcquireTransactionLockAsync(FxSettlementPosting.LockKey + companyId.ToString("N"), ct);
-            var settlementRate = await FxSettlementPosting.RateAsync(_db, companyId, currency, functionalCurrency, receiptDate, ct);
+            decimal settlementRate;
             var settlementLines = new List<GlLineRequest>();
             decimal carryingTotal = 0m;
             if (allocations.Values.Sum() != amount)
@@ -439,6 +439,10 @@ namespace ApexERP.Application.Services
                 await AddSettlementComponentsAsync(companyId, invoice, parentAllocation.Id, appliedAmount, componentAllocations, ct);
             }
 
+            // Validate source invoice journals, allocations and settlement components before
+            // requiring market data, so missing FX quotes cannot mask invalid provenance.
+            settlementRate = await FxSettlementPosting.RateAsync(
+                _db, companyId, currency, functionalCurrency, receiptDate, ct);
             var cashBase = JournalValidator.Round(amount * settlementRate);
             var gain = cashBase - carryingTotal;
             settlementLines.Add(new GlLineRequest(bankGlAccountId, amount, 0m, currency, settlementRate,
