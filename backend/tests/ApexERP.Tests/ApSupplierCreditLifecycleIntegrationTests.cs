@@ -490,6 +490,15 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x =>
                 x.Id == f.TargetInvoiceId)).Outstanding);
 
+            var targetBeforeApplication = await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId);
+            targetBeforeApplication.Outstanding = 49m;
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.ApplySupplierCreditAsync(f.CompanyId, note.Id, f.TargetInvoiceId, 12m,
+                    new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid()));
+            targetBeforeApplication.Outstanding = 50m;
+            await ctx.SaveChangesAsync();
+
             var application = await ap.ApplySupplierCreditAsync(f.CompanyId, note.Id,
                 f.TargetInvoiceId, 12m, new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid());
             Assert.Equal(12m, application.AppliedAmount);
