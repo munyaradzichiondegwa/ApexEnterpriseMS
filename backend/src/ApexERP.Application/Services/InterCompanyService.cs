@@ -90,7 +90,7 @@ namespace ApexERP.Application.Services
                     _db, toCompanyId, invoice.Currency, targetFunctionalCurrency, invoice.InvoiceDate, token);
                 var supplierApAccount = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
                     x.Id == (mirrorSupplier.ApAccountId ?? Guid.Empty) && x.CompanyId == toCompanyId &&
-                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Liability && x.Currency == proposal.Currency, token)
+                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Liability && x.Currency == targetFunctionalCurrency, token)
                     ?? throw new InvalidOperationException("The linked inter-company supplier AP account must be an active, postable same-company liability.");
                 var receiverExpenseAccount = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
                     x.Id == rule.DefaultReceiverApAccountId && x.CompanyId == toCompanyId &&
