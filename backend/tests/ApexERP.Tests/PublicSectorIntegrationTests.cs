@@ -1294,7 +1294,7 @@ namespace ApexERP.Tests
             Assert.Equal(15, approved.Holidays.Count);
 
             var tenderService = new TenderService(ctx, new ApprovalChainService(ctx),
-                new AuditService(ctx), calendars);
+                new AuditService(ctx), calendars, utcNow: () => new DateTime(2026, 12, 28, 10, 0, 0, DateTimeKind.Utc));
             var closing = new DateTimeOffset(2026, 12, 29, 10, 0, 0, TimeSpan.FromHours(2));
             var opening = new DateTimeOffset(2026, 12, 29, 11, 0, 0, TimeSpan.FromHours(2));
             var tender = await tenderService.CreateRegulatedTenderAsync(companyId, "National competitive tender",
@@ -6359,7 +6359,8 @@ namespace ApexERP.Tests
             Assert.Equal(decision.Id, decisionReplay.Id);
 
             var tenderService = new TenderService(ctx, new ApprovalChainService(ctx),
-                new AuditService(ctx), calendar, lifecycle);
+                new AuditService(ctx), calendar, lifecycle,
+                utcNow: () => new DateTime(2026, 12, 19, 10, 0, 0, DateTimeKind.Utc));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 tenderService.SubmitBidAsync(companyId, tenderIdValue, lateVendorId, 100m));
             var eligibleBid = await tenderService.SubmitBidAsync(companyId, tenderIdValue, vendorId, 100m);
