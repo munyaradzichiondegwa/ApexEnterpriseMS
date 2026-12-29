@@ -60,6 +60,12 @@ public sealed class RealisedFxSettlementIntegrationTests
         await using var ctx = db.NewContext(company);
         var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
         var ars = new ArService(ctx, gl); var aps = new ApService(ctx, gl);
+        // Source carrying values must agree with the invoice's original foreign amount and rate.
+        // A mismatch would otherwise distort realised FX even when the exchange-rate field matches.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => FxSettlementPosting.OriginalCarryingAsync(
+            ctx, company, ar, ai, true, 100m, 40m, 105m, date, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => FxSettlementPosting.OriginalCarryingAsync(
+            ctx, company, ap, pi, false, 100m, 40m, 105m, date, CancellationToken.None));
         // First partial settlement uses the invoice-date rate; the final settlement
         // uses a later rate. The remaining carrying value must be released exactly once.
         await ars.ReceiveAndAllocateAsync(company, customer, date, "EUR", 40m, PaymentMethod.BankTransfer,
