@@ -585,7 +585,7 @@ namespace ApexERP.Application.Services
         public Task<JournalEntry> ReversePaymentAsync(Guid companyId, Guid paymentId,
             DateTime reversalDate, string reason, Guid reversedBy, CancellationToken ct = default)
         {
-            if (reversalDate == default || string.IsNullOrWhiteSpace(reason) ||
+            if (reversalDate == default || reversalDate.Date > DateTime.UtcNow.Date || string.IsNullOrWhiteSpace(reason) ||
                 reason.Trim().Length > 1000 || reversedBy == Guid.Empty)
                 throw new InvalidOperationException("A valid reversal date, reason and authenticated actor are required.");
             return _db.InTransactionAsync(async token =>
@@ -656,7 +656,7 @@ namespace ApexERP.Application.Services
                         x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value, token);
                     if (source == null || source.Source != JournalSource.AP ||
                         source.Reference != invoice.InvoiceNo || source.EntryDate.Date != invoice.InvoiceDate.Date ||
-                        source.Status is not (JournalStatus.Posted or JournalStatus.Reversed) ||
+                        source.Status != JournalStatus.Posted ||
                         source.ReversalOfId.HasValue)
                         throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} no longer has its exact source journal.");
                     var sourceControl = source.Lines.Where(x => x.Narrative == "AP: " + invoice.InvoiceNo &&
@@ -782,7 +782,7 @@ namespace ApexERP.Application.Services
             await _db.AcquireTransactionLockAsync(FxSettlementPosting.LockKey + companyId.ToString("N"), ct);
             decimal settlementRate = 0m;
             var settlementLines = new List<GlLineRequest>();
-            var invoiceSettlementEvidence = new List<(Guid? ProjectId, Guid? FundCentreId, Guid? GrantId, decimal Amount, decimal Carrying)>();
+            var invoiceSettlementEvidence = new List<(Guid InvoiceId, Guid? ProjectId, Guid? FundCentreId, Guid? GrantId, decimal Amount, decimal Carrying)>();
             if (allocations.Values.Sum() != amount)
                 throw new InvalidOperationException("AP payment amount must equal the total invoice allocations; unapplied supplier cash is not supported.");
 
@@ -898,7 +898,7 @@ namespace ApexERP.Application.Services
                             apControlAccountId, invoice.Id, false, invoice.Outstanding,
                             appliedAmount, controlLines[0].BaseCredit, paymentDate, ct);
                 }
-                invoiceSettlementEvidence.Add((invoice.ProjectId, invoice.FundCentreId, invoice.GrantId,
+                invoiceSettlementEvidence.Add((invoice.Id, invoice.ProjectId, invoice.FundCentreId, invoice.GrantId,
                     appliedAmount, carrying));
                 settlementLines.Add(new GlLineRequest(apControlAccountId, appliedAmount, 0m, currency, invoice.ExchangeRate,
                     Narrative: $"AP settlement invoice {invoice.Id:N}",
@@ -935,7 +935,7 @@ namespace ApexERP.Application.Services
                 var fxAccount = await FxSettlementPosting.AccountAsync(_db, companyId, gain > 0m, ct);
                 settlementLines.Add(new GlLineRequest(fxAccount, gain < 0m ? -gain : 0m,
                     gain > 0m ? gain : 0m, functionalCurrency, 1m,
-                    Narrative: $"Realised FX gain/loss AP settlement invoice {invoiceSettlementEvidence.IndexOf(allocation)}",
+                    Narrative: $"Realised FX gain/loss AP settlement invoice {allocation.InvoiceId:N}",
                     FundCentreId: allocation.FundCentreId, GrantId: allocation.GrantId,
                     ProjectId: allocation.ProjectId));
             }
