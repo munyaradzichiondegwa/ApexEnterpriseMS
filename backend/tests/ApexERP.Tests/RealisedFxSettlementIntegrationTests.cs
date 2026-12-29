@@ -46,7 +46,7 @@ public sealed class RealisedFxSettlementIntegrationTests
                 new JournalEntry { Id = pj, CompanyId = company, PeriodId = period, EntryNo = "AP1", Reference = "AP1",
                     EntryDate = date, Source = JournalSource.AP, Status = JournalStatus.Posted, Lines = new List<JournalLine> {
                         new() { GlAccountId = expense, Debit = 100, BaseDebit = 100, Currency = "EUR", ExchangeRate = 1 },
-                        new() { GlAccountId = ap, Credit = 100, BaseCredit = 100, Currency = "EUR", ExchangeRate = 1 } } });
+                        new() { GlAccountId = ap, Credit = 100, BaseCredit = 100, Currency = "EUR", ExchangeRate = 1, Narrative = "AP: AP1" } } });
             seed.ArInvoices.Add(new ArInvoice { Id = ai, CompanyId = company, CustomerId = customer, InvoiceNo = "AR1",
                 InvoiceDate = date, DueDate = date, Currency = "EUR", ExchangeRate = 1, Subtotal = 100, Total = 100,
                 Outstanding = 100, Status = InvoiceStatus.Posted, JournalEntryId = aj,
