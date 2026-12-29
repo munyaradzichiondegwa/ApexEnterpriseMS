@@ -740,7 +740,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             Id = payrollJournalId, CompanyId = companyId, EntryNo = "JE-PAYROLL-RECON",
             Description = "Original posted payroll source", EntryDate = new DateTime(2026, 12, 31),
             PeriodId = periodId, Source = JournalSource.Payroll, Status = JournalStatus.Posted,
-            Reference = "PAYROLL-202612-RECON",
+            Reference = "PAYROLL-202612-USD",
             Lines = new List<JournalLine>
             {
                 new JournalLine { GlAccountId = salaryAccountId, Debit = 1000m, Currency = "USD",
