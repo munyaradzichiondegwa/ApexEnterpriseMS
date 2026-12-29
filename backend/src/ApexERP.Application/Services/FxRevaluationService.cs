@@ -185,18 +185,25 @@ public sealed class FxRevaluationService
             decimal totalGains = 0m, totalLosses = 0m;
             foreach (var line in preview.Lines)
             {
-                var amount = Math.Abs(line.Adjustment);
-                if (line.Adjustment > 0)
+                var allocations = await AllocateInvoiceRevaluationAsync(companyId, line, token);
+                foreach (var allocation in allocations)
                 {
-                    journalLines.Add(new GlLineRequest(line.GlAccountId, amount, 0m, preview.FunctionalCurrency, 1m,
-                        Narrative: BuildRateEvidenceNarrative(line)));
-                    totalGains += amount;
-                }
-                else
-                {
-                    journalLines.Add(new GlLineRequest(line.GlAccountId, 0m, amount, preview.FunctionalCurrency, 1m,
-                        Narrative: BuildRateEvidenceNarrative(line)));
-                    totalLosses += amount;
+                    var amount = Math.Abs(allocation.Amount);
+                    var narrative = allocation.InvoiceId.HasValue
+                        ? $"{BuildRateEvidenceNarrative(line)}; ApexERP-FX-INV:{allocation.InvoiceId.Value:N}"
+                        : BuildRateEvidenceNarrative(line);
+                    if (allocation.Amount > 0m)
+                    {
+                        journalLines.Add(new GlLineRequest(line.GlAccountId, amount, 0m,
+                            preview.FunctionalCurrency, 1m, Narrative: narrative));
+                        totalGains += amount;
+                    }
+                    else if (allocation.Amount < 0m)
+                    {
+                        journalLines.Add(new GlLineRequest(line.GlAccountId, 0m, amount,
+                            preview.FunctionalCurrency, 1m, Narrative: narrative));
+                        totalLosses += amount;
+                    }
                 }
             }
 
@@ -210,6 +217,57 @@ public sealed class FxRevaluationService
             return await _gl.PostAsync(companyId, asOfDate.Date, JournalSource.FxRevaluation,
                 "IAS 21 foreign-currency monetary-item revaluation", reference, journalLines, token, postedBy);
         }, ct);
+    }
+
+    private sealed record InvoiceRevaluationAllocation(Guid? InvoiceId, decimal Amount);
+
+    // Persist the allocation in the posted journal-line narrative itself. This keeps
+    // the allocation immutable, auditable and available to settlement without a
+    // second mutable allocation ledger that could drift from the GL.
+    private async Task<IReadOnlyList<InvoiceRevaluationAllocation>> AllocateInvoiceRevaluationAsync(
+        Guid companyId, FxRevaluationLine line, CancellationToken ct)
+    {
+        var ar = await (from invoice in _db.ArInvoices
+            join sourceLine in _db.JournalLines on invoice.JournalEntryId equals (Guid?)sourceLine.JournalEntryId
+            where invoice.CompanyId == companyId && invoice.Outstanding > 0m &&
+                (invoice.Status == InvoiceStatus.Posted || invoice.Status == InvoiceStatus.Partial) &&
+                invoice.Currency == line.Currency && sourceLine.GlAccountId == line.GlAccountId &&
+                sourceLine.Debit > 0m
+            select new { invoice.Id, invoice.Outstanding }).ToListAsync(ct);
+        var ap = await (from invoice in _db.ApInvoices
+            join sourceLine in _db.JournalLines on invoice.JournalEntryId equals (Guid?)sourceLine.JournalEntryId
+            where invoice.CompanyId == companyId && invoice.Outstanding > 0m &&
+                (invoice.Status == InvoiceStatus.Posted || invoice.Status == InvoiceStatus.Partial) &&
+                invoice.Currency == line.Currency && sourceLine.GlAccountId == line.GlAccountId &&
+                sourceLine.Credit > 0m
+            select new { invoice.Id, invoice.Outstanding }).ToListAsync(ct);
+
+        // A control account may legitimately contain AR or AP invoices, but never
+        // allocate the same GL movement to both subledgers.
+        if (ar.Count > 0 && ap.Count > 0)
+            throw new InvalidOperationException($"FX revaluation account {line.AccountCode} contains both AR and AP invoice sources; subledger allocation is ambiguous.");
+        var invoices = ar.Count > 0 ? ar : ap;
+        if (invoices.Count == 0)
+            return new[] { new InvoiceRevaluationAllocation(null, line.Adjustment) };
+
+        var totalOpen = invoices.Sum(x => x.Outstanding);
+        if (totalOpen <= 0m)
+            throw new InvalidOperationException($"FX revaluation account {line.AccountCode}/{line.Currency} has no positive open invoice balance for its subledger allocation.");
+        var result = new List<InvoiceRevaluationAllocation>(invoices.Count);
+        decimal allocated = 0m;
+        for (var index = 0; index < invoices.Count; index++)
+        {
+            var invoice = invoices[index];
+            var amount = index == invoices.Count - 1
+                ? line.Adjustment - allocated
+                : decimal.Round(line.Adjustment * invoice.Outstanding / totalOpen, 2, MidpointRounding.AwayFromZero);
+            allocated += amount;
+            if (amount != 0m)
+                result.Add(new InvoiceRevaluationAllocation(invoice.Id, amount));
+        }
+        if (result.Sum(x => x.Amount) != line.Adjustment)
+            throw new InvalidOperationException("Invoice-level FX revaluation allocations do not reconcile to the control-account adjustment.");
+        return result;
     }
 
     private static string BuildRateEvidenceNarrative(FxRevaluationLine line)
