@@ -179,20 +179,21 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        async Task<(bool Succeeded, string? Error)> ApproveAsync()
+        async Task<(bool Succeeded, string? Error, Guid ActorId)> ApproveAsync()
         {
+            var actorId = Guid.NewGuid();
             await using var context = db.NewContext(companyId);
             var payroll = new PayrollService(context,
                 new GlPostingService(context, new AuditService(context), new JournalControlOptions()));
             try
             {
-                await payroll.ApproveAndPostAsync(companyId, payrollRunId, Guid.NewGuid(),
+                await payroll.ApproveAndPostAsync(companyId, payrollRunId, actorId,
                     salaryId, employerNssaId, payeId, nssaId, aidsId, netPayId);
-                return (true, null);
+                return (true, null, actorId);
             }
             catch (InvalidOperationException exception)
             {
-                return (false, exception.Message);
+                return (false, exception.Message, actorId);
             }
         }
 
@@ -205,9 +206,15 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         var postedRun = await verify.PayrollRuns.SingleAsync(x => x.Id == payrollRunId);
         Assert.Equal(PayrollRunStatus.Posted, postedRun.Status);
         Assert.NotNull(postedRun.JournalEntryId);
-        Assert.Single(await verify.JournalEntries.Where(x =>
+        var postedJournal = await verify.JournalEntries.SingleAsync(x =>
             x.CompanyId == companyId && x.Source == JournalSource.Payroll &&
-            x.Reference == "PAYROLL-202603-USD").ToListAsync());
+            x.Reference == "PAYROLL-202603-USD");
+        Assert.Equal(postedRun.ApprovedBy, postedJournal.CreatedBy);
+        var postingAudit = await verify.AuditLogs.SingleAsync(x =>
+            x.CompanyId == companyId && x.EntityType == nameof(JournalEntry) &&
+            x.EntityId == postedJournal.Id && x.Action == "Journal.Posted");
+        Assert.Equal(postedRun.ApprovedBy, postingAudit.UserId);
+        Assert.Contains(results.Where(x => x.Succeeded), x => x.ActorId == postedRun.ApprovedBy);
     }
 
     [PostgresFact]
