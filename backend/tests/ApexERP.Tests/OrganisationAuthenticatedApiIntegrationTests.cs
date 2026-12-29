@@ -190,7 +190,7 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
         });
         Assert.Equal(HttpStatusCode.BadRequest, currencyChange.StatusCode);
         var currencyError = await currencyChange.Content.ReadAsStringAsync();
-        Assert.Contains("cannot be changed once journal entries exist", currencyError,
+        Assert.Contains("cannot be changed once financial source records or journal entries exist", currencyError,
             StringComparison.OrdinalIgnoreCase);
 
         var baseCurrencyChange = await client.PutAsJsonAsync("/api/v1/organisation/jurisdictions", new
@@ -201,7 +201,7 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
         });
         Assert.Equal(HttpStatusCode.BadRequest, baseCurrencyChange.StatusCode);
         var baseCurrencyError = await baseCurrencyChange.Content.ReadAsStringAsync();
-        Assert.Contains("base and functional currencies cannot be changed once journal entries exist",
+        Assert.Contains("base and functional currencies cannot be changed once financial source records or journal entries exist",
             baseCurrencyError, StringComparison.OrdinalIgnoreCase);
 
         var unchanged = await client.PutAsJsonAsync("/api/v1/organisation/jurisdictions", new
