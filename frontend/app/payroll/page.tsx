@@ -521,7 +521,7 @@ export default function PayrollPage() {
               <h4 className="text-sm font-semibold">Payment evidence</h4>
               <select className="input" aria-label="Payment agency" value={paymentForm.agency} onChange={e=>setPaymentForm({...paymentForm,agency:e.target.value,bankTransactionId:"",amount:0,paymentReference:""})}><option value="ZIMRA">ZIMRA</option><option value="NSSA">NSSA</option></select>
               <label className="label">Certified bank payment transaction</label>
-              <select className="input" required value={paymentForm.bankTransactionId} onChange={e=>{
+              <select className="input" aria-label="Certified bank payment transaction" required value={paymentForm.bankTransactionId} onChange={e=>{
                 const selected=eligibleStatutoryPayments.find((x:any)=>x.id===e.target.value);
                 setPaymentForm({...paymentForm,bankTransactionId:e.target.value,amount:selected?.amount ?? 0,paymentReference:selected?.reference ?? ""});
               }}>
@@ -531,7 +531,7 @@ export default function PayrollPage() {
               {eligibleStatutoryPayments.length===0&&<p className="text-xs text-slate-500">No eligible payment is available. Post the balanced bank/manual journal with reference PAYROLL-STATUTORY:{selectedFilingId.replaceAll("-","")}:{paymentForm.agency}, then independently authenticate, match and certify the bank statement.</p>}
               <input className="input" type="number" readOnly value={paymentForm.amount || ""} placeholder="Amount from selected bank transaction" />
               <input className="input" readOnly value={paymentForm.paymentReference} placeholder="Bank payment reference" />
-              <input className="input" required placeholder="Filing evidence reference / URI" value={paymentForm.evidenceReference} onChange={(e) => setPaymentForm({ ...paymentForm, evidenceReference: e.target.value })} />
+              <input className="input" required placeholder="Payment filing evidence reference / URI" value={paymentForm.evidenceReference} onChange={(e) => setPaymentForm({ ...paymentForm, evidenceReference: e.target.value })} />
               <button className="btn-secondary w-full" disabled={!paymentForm.bankTransactionId}>Record linked payment</button>
             </form>
           </div>
