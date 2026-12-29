@@ -1445,14 +1445,16 @@ namespace ApexERP.Application.Services
                     var inventoryControlExceptionCount = movementExceptionCount + lotLocationExceptionCount +
                         fifoLocationExceptionCount + traceabilityExceptionCount;
                     var historicalInventoryAsOf = asOf.Date < DateTime.UtcNow.Date;
-                    if (historicalInventoryAsOf && movementRows.Count == 0)
+                    var historicalInventoryEvidenceExists = movementRows.Count > 0 || fifoLayers.Count > 0 ||
+                        items.Any(item => item.CreatedAt < ReportingDates.EndExclusive(asOf));
+                    if (historicalInventoryAsOf && !historicalInventoryEvidenceExists)
                     {
-                        // No dated stock movement exists by the requested period end. Later
-                        // current-register quantities, cost layers and lot balances are excluded.
-                        // The mapped inventory control accounts are still checked against the GL.
+                        // No inventory item, dated movement or cost layer existed by the
+                        // requested period end. Later stock is excluded; mapped GL controls
+                        // are still checked so an unlinked opening balance cannot be hidden.
                         sub = 0m;
                         hasBlockingExceptions = false;
-                        basis = $"No inventory movements exist on or before {asOf:yyyy-MM-dd}; historical inventory quantity and value are zero. Future current-register, cost-layer and lot balances are excluded. Mapped GL control accounts are still checked.";
+                        basis = $"No inventory items, movements or cost layers existed on or before {asOf:yyyy-MM-dd}; historical inventory quantity and value are zero. Future current-register, cost-layer and lot balances are excluded. Mapped GL control accounts are still checked.";
                     }
                     else
                     {

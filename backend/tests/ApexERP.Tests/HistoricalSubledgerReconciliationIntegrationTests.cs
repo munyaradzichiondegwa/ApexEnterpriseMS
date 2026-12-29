@@ -30,7 +30,8 @@ public sealed class HistoricalSubledgerReconciliationIntegrationTests
                 new GlAccount { Id = inventoryAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = cogsAccountId, CompanyId = companyId, Code = "5000", Name = "Cost of sales", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
             seed.InventoryItems.Add(new InventoryItem { Id = itemId, CompanyId = companyId, Sku = "HIST-INV-001", Name = "Future stock",
-                ValuationMethod = ValuationMethod.AVCO, AssetAccountId = inventoryAccountId, CogsAccountId = cogsAccountId,
+                CreatedAt = asOf.AddDays(4), ValuationMethod = ValuationMethod.AVCO,
+                AssetAccountId = inventoryAccountId, CogsAccountId = cogsAccountId,
                 QuantityOnHand = 5m, AverageCost = 10m, IsActive = true });
             seed.InventoryMovements.Add(new InventoryMovement { CompanyId = companyId, InventoryItemId = itemId,
                 MovementDate = asOf.AddDays(5), MovementType = MovementType.GRN, Quantity = 5m, UnitCost = 10m, Reference = "POST-PERIOD-RECEIPT" });
