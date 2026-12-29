@@ -28,7 +28,7 @@ namespace ApexERP.Application.Services
 
     /// <summary>
     /// IAS 7 indirect-method statement. The starting subtotal is framework- and effective-date
-    /// aware (profit or loss, or IFRS 18 operating profit or loss plus the income-tax add-back).
+    /// aware (profit or loss, or IFRS 18 operating profit or loss).
     /// It adjusts for non-cash charges and classified working-capital balances. Investing and financing cash
     /// movements are derived only from posted journals that contain both a cash-equivalent GL
     /// line and a counterpart account explicitly classified to the relevant activity. Fixed-asset
@@ -227,7 +227,7 @@ namespace ApexERP.Application.Services
                     StringComparison.Ordinal)).ToList();
             var totalTaxAccountEffect = taxPnlLines.Sum(line => line.BaseCredit - line.BaseDebit);
             var ifrs18StartingPoint = ifrs18Presentation == null
-                ? new Ifrs18CashFlowStartingPoint(netProfit, 0m, false, true, null)
+                ? new Ifrs18CashFlowStartingPoint(netProfit, false, true, null)
                 : ResolveIfrs18CashFlowStartingPoint(netProfit, true,
                     ifrs18Presentation.MappingComplete && pnlLines.All(line => line.Ifrs18Category != null),
                     ifrs18Presentation.OperatingProfitOrLoss,
