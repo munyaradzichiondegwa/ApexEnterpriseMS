@@ -39,7 +39,7 @@ public static class ManagementBudgetComparison
                 Types = x.Select(y => y.AccountType).Distinct().ToArray(),
                 Amount = x.Sum(y => y.ProjectedAmount)
             }, StringComparer.OrdinalIgnoreCase);
-        return budgets.Keys.Union(forecasts.Keys, StringComparer.OrdinalIgnoreCase)
+        return budget.Select(x => x.AccountCode).Union(forecasts.Keys, StringComparer.OrdinalIgnoreCase)
             .OrderBy(x => x, StringComparer.Ordinal)
             .Select(code =>
             {
