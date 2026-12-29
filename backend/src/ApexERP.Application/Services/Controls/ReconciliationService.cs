@@ -1879,8 +1879,16 @@ namespace ApexERP.Application.Services
                     }
                     else
                     {
+                        var lifecycle = await new FixedAssetService(_db, _gl)
+                            .GetLifecycleReconciliationAsync(companyId, ct);
                         sub = activeAssets.Sum(asset => asset.CurrentNbv);
-                        basis = "Net book value of active fixed assets against all company asset-category cost less accumulated-depreciation control accounts.";
+                        if (!lifecycle.Reconciled)
+                            hasBlockingExceptions = true;
+                        var lifecycleExceptionCount = lifecycle.Rows.Sum(row => row.Exceptions.Count);
+                        basis = "Net book value of active fixed assets against all company asset-category cost less accumulated-depreciation control accounts. " +
+                            $"Current fixed-asset lifecycle evidence reconciled: {lifecycle.Reconciled}; lifecycle exceptions: {lifecycleExceptionCount}.";
+                        if (!lifecycle.Reconciled)
+                            basis += " Acquisition, depreciation, revaluation, impairment, component-transfer or disposal source evidence must be corrected before certification.";
                     }
                     gl = await GlDebitBalanceAsync(companyId, cost, asOf, ct) +
                         await GlDebitBalanceAsync(companyId, depreciation, asOf, ct);
