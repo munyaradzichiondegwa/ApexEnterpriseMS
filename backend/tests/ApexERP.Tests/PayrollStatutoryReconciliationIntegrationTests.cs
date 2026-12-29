@@ -9,6 +9,32 @@ namespace ApexERP.Tests;
 public sealed class PayrollStatutoryReconciliationIntegrationTests
 {
     [PostgresFact]
+    public async Task Currency_configuration_guard_detects_draft_payroll_source_before_any_gl_journal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Draft payroll currency guard company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            seed.PayrollRuns.Add(new PayrollRun
+            {
+                CompanyId = companyId, PeriodMonth = 3, PeriodYear = 2026,
+                Currency = "USD", Status = PayrollRunStatus.Draft
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var verify = db.NewContext(companyId);
+        Assert.True(await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(
+            verify, companyId));
+        Assert.Empty(await verify.JournalEntries.Where(x => x.CompanyId == companyId).ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task Payroll_posting_preserves_department_fund_and_cost_centre_dimensions()
     {
         await using var db = await TestDb.CreateAsync();
