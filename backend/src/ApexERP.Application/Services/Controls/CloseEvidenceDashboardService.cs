@@ -144,26 +144,39 @@ namespace ApexERP.Application.Services
                     var postedNotes = await _db.ApSupplierCreditNotes
                         .Where(x => x.CompanyId == companyId && x.CreditNoteDate < endExclusive &&
                             x.Status == ApSupplierCreditNoteStatus.Posted)
-                        .Select(x => new { x.Id, x.CreditNoteNo, x.CreditNoteDate, x.JournalEntryId })
+                        .Select(x => new { x.Id, x.CreditNoteNo, x.CreditNoteDate, x.Currency,
+                            x.ExchangeRate, x.SupplierCreditAmount, x.ApControlAccountId, x.JournalEntryId })
                         .ToListAsync(ct);
                     foreach (var note in postedNotes)
                     {
                         if (!note.JournalEntryId.HasValue)
                             return (false, $"Supplier credit note {note.CreditNoteNo} has no posted source journal.");
-                        var journal = await _db.JournalEntries.FirstOrDefaultAsync(x =>
+                        var journal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
                             x.CompanyId == companyId && x.Id == note.JournalEntryId.Value, ct);
+                        var apControlLines = journal?.Lines.Where(x =>
+                            x.GlAccountId == note.ApControlAccountId &&
+                            x.Narrative == "Supplier credit " + note.CreditNoteNo).ToList() ?? new List<JournalLine>();
                         if (journal == null || journal.Source != JournalSource.AP ||
                             journal.Reference != note.CreditNoteNo ||
                             journal.EntryDate.Date != note.CreditNoteDate.Date ||
                             journal.Status != JournalStatus.Posted || journal.ReversalOfId.HasValue ||
+                            journal.Lines.Count < 2 || apControlLines.Count != 1 ||
+                            apControlLines[0].Debit != note.SupplierCreditAmount || apControlLines[0].Credit != 0m ||
+                            journal.Lines.Any(line => !string.Equals(line.Currency, note.Currency, StringComparison.OrdinalIgnoreCase) ||
+                                Math.Abs(line.ExchangeRate - note.ExchangeRate) > 0.0000001m ||
+                                Math.Abs(line.BaseDebit - Math.Round(line.Debit * line.ExchangeRate, 6, MidpointRounding.AwayFromZero)) > 0.01m ||
+                                Math.Abs(line.BaseCredit - Math.Round(line.Credit * line.ExchangeRate, 6, MidpointRounding.AwayFromZero)) > 0.01m) ||
+                            Math.Abs(journal.Lines.Sum(line => line.BaseDebit) -
+                                journal.Lines.Sum(line => line.BaseCredit)) > 0.01m ||
                             await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
                                 x.ReversalOfId == journal.Id && x.Status == JournalStatus.Posted, ct))
-                            return (false, $"Supplier credit note {note.CreditNoteNo} does not have its exact posted, unreversed AP journal.");
+                            return (false, $"Supplier credit note {note.CreditNoteNo} does not have its exact posted, balanced AP source journal.");
                     }
                     var reversedNotes = await _db.ApSupplierCreditNotes
                         .Where(x => x.CompanyId == companyId && x.CreditNoteDate < endExclusive &&
                             x.Status == ApSupplierCreditNoteStatus.Reversed)
-                        .Select(x => new { x.CreditNoteNo, x.CreditNoteDate, x.JournalEntryId,
+                        .Select(x => new { x.CreditNoteNo, x.CreditNoteDate, x.Currency, x.ExchangeRate,
+                            x.SupplierCreditAmount, x.ApControlAccountId, x.JournalEntryId,
                             x.ReversalJournalEntryId, x.ReversedAtUtc })
                         .ToListAsync(ct);
                     foreach (var note in reversedNotes)
@@ -171,18 +184,26 @@ namespace ApexERP.Application.Services
                         if (!note.JournalEntryId.HasValue || !note.ReversalJournalEntryId.HasValue ||
                             !note.ReversedAtUtc.HasValue)
                             return (false, $"Reversed supplier credit note {note.CreditNoteNo} has incomplete reversal evidence.");
-                        var original = await _db.JournalEntries.FirstOrDefaultAsync(x =>
+                        var original = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
                             x.CompanyId == companyId && x.Id == note.JournalEntryId.Value, ct);
-                        var reversal = await _db.JournalEntries.FirstOrDefaultAsync(x =>
+                        var reversal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
                             x.CompanyId == companyId && x.Id == note.ReversalJournalEntryId.Value, ct);
+                        var apControlLines = original?.Lines.Where(x =>
+                            x.GlAccountId == note.ApControlAccountId &&
+                            x.Narrative == "Supplier credit " + note.CreditNoteNo).ToList() ?? new List<JournalLine>();
                         if (original == null || reversal == null || original.Source != JournalSource.AP ||
                             original.Reference != note.CreditNoteNo ||
                             original.EntryDate.Date != note.CreditNoteDate.Date ||
                             original.Status != JournalStatus.Reversed || original.ReversalOfId.HasValue ||
+                            apControlLines.Count != 1 || apControlLines[0].Debit != note.SupplierCreditAmount ||
+                            apControlLines[0].Credit != 0m ||
+                            original.Lines.Any(line => !string.Equals(line.Currency, note.Currency, StringComparison.OrdinalIgnoreCase) ||
+                                Math.Abs(line.ExchangeRate - note.ExchangeRate) > 0.0000001m) ||
                             reversal.Source != JournalSource.AP || reversal.Reference != note.CreditNoteNo ||
                             reversal.Status != JournalStatus.Posted || reversal.ReversalOfId != original.Id ||
                             reversal.EntryDate.Date != note.ReversedAtUtc.Value.Date ||
-                            reversal.EntryDate.Date < note.CreditNoteDate.Date)
+                            reversal.EntryDate.Date < note.CreditNoteDate.Date ||
+                            !JournalReversesExactly(original, reversal))
                             return (false, $"Reversed supplier credit note {note.CreditNoteNo} does not have its exact posted AP reversal journal.");
                     }
                     return (true, "All supplier credit notes dated in the period have exact posted journals or verified controlled reversal chains.");
@@ -242,6 +263,34 @@ namespace ApexERP.Application.Services
                 }
                 default: return (false, "Unknown automatic task.");
             }
+        }
+
+        private static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal)
+        {
+            if (original.CompanyId != reversal.CompanyId ||
+                original.Status != JournalStatus.Reversed ||
+                reversal.Status != JournalStatus.Posted ||
+                reversal.ReversalOfId != original.Id ||
+                original.Source != reversal.Source || original.Reference != reversal.Reference ||
+                original.Lines.Count < 2 || original.Lines.Count != reversal.Lines.Count)
+                return false;
+            var remaining = reversal.Lines.ToList();
+            foreach (var source in original.Lines)
+            {
+                var matches = remaining.Where(candidate =>
+                    candidate.GlAccountId == source.GlAccountId &&
+                    candidate.Debit == source.Credit && candidate.Credit == source.Debit &&
+                    candidate.BaseDebit == source.BaseCredit && candidate.BaseCredit == source.BaseDebit &&
+                    candidate.Currency == source.Currency && candidate.ExchangeRate == source.ExchangeRate &&
+                    candidate.CostCentreId == source.CostCentreId &&
+                    candidate.FundCentreId == source.FundCentreId &&
+                    candidate.GrantId == source.GrantId &&
+                    candidate.ProjectId == source.ProjectId &&
+                    candidate.TaxCodeId == source.TaxCodeId).ToList();
+                if (matches.Count != 1) return false;
+                remaining.Remove(matches[0]);
+            }
+            return remaining.Count == 0;
         }
 
         public async Task<PeriodCloseTask> CompleteManualAsync(Guid companyId, Guid taskId, Guid userId, string note, bool canCertify = false, CancellationToken ct = default)
