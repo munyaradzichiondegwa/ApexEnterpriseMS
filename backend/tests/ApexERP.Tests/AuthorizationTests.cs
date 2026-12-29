@@ -756,6 +756,15 @@ namespace ApexERP.Tests
         }
 
         [Fact]
+        public void Bank_account_mapping_and_eligible_GL_lookup_require_cashbook_write_authority()
+        {
+            Assert.Equal(Permissions.CashBankWrite,
+                Permission(Find(typeof(CashBankController), nameof(CashBankController.CreateAccount))));
+            Assert.Equal(Permissions.CashBankWrite,
+                Permission(Find(typeof(CashBankController), nameof(CashBankController.GetEligibleBankGlAccounts))));
+        }
+
+        [Fact]
         public void Posting_and_reporting_actions_in_other_modules_are_protected()
         {
             Assert.Equal("ar.invoices.post", Permission(Find(typeof(ArController), nameof(ArController.PostInvoice))));
