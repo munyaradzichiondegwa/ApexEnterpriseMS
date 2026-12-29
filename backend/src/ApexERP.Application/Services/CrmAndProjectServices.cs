@@ -1046,6 +1046,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A reversal date, reason and authenticated reversing user are required.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var record = await _db.ProjectCostJournals.FirstOrDefaultAsync(x =>
                     x.Id == costJournalId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project cost journal not found.");
