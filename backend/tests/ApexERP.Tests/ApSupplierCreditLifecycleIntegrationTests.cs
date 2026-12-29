@@ -490,6 +490,24 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x =>
                 x.Id == f.TargetInvoiceId)).Outstanding);
 
+            var orphanPayment = new ApPayment
+            {
+                CompanyId = f.CompanyId, PaymentNo = "PAY-ORPHAN-" + Guid.NewGuid().ToString("N")[..8],
+                SupplierId = f.SupplierId, PaymentDate = new DateTime(2026, 12, 7),
+                Currency = "USD", Amount = 1m, PaymentMethod = PaymentMethod.BankTransfer,
+                Allocations = new List<ApPaymentAllocation>
+                {
+                    new() { ApInvoiceId = f.TargetInvoiceId, AmountApplied = 1m }
+                }
+            };
+            ctx.ApPayments.Add(orphanPayment);
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.ApplySupplierCreditAsync(f.CompanyId, note.Id, f.TargetInvoiceId, 12m,
+                    new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid()));
+            ctx.ApPayments.Remove(orphanPayment);
+            await ctx.SaveChangesAsync();
+
             var targetBeforeApplication = await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId);
             targetBeforeApplication.Outstanding = 49m;
             await ctx.SaveChangesAsync();
