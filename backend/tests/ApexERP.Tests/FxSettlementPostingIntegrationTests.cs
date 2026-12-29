@@ -212,6 +212,20 @@ public sealed class FxSettlementPostingIntegrationTests
             firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(4), 50m, 50m, default);
         Assert.Equal(60m, residualRelease);
 
+        // Revalue the residual balances again after partial settlements. The second
+        // period adjustment must be allocated against the then-open 50 EUR per invoice,
+        // while the first period's remaining adjustment is consumed only proportionally.
+        ctx.ExchangeRates.Add(new ExchangeRate { CompanyId = company, FromCurrency = "EUR",
+            ToCurrency = "USD", RateDate = revaluationDate.AddDays(4), Rate = 1.3m, RateSource = "second-period test rate" });
+        await ctx.SaveChangesAsync();
+        journal = await service.PostAsync(company, revaluationDate.AddDays(4), gain, loss, Guid.NewGuid());
+        var arAfterSecondRevaluation = await FxSettlementPosting.RevaluedCarryingAsync(ctx,
+            company, ar, firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(5), 50m, 50m, default);
+        var apAfterSecondRevaluation = await FxSettlementPosting.RevaluedCarryingAsync(ctx,
+            company, ap, firstApInvoice, false, "EUR", "USD", revaluationDate.AddDays(5), 50m, 50m, default);
+        Assert.Equal(65m, arAfterSecondRevaluation);
+        Assert.Equal(65m, apAfterSecondRevaluation);
+
         // A legacy aggregate revaluation in a different currency on the same shared
         // control account must not block settlement of the EUR invoice.
         ctx.JournalEntries.Add(new JournalEntry
