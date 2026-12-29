@@ -612,10 +612,13 @@ namespace ApexERP.Application.Services
 
                 var glLines = new List<GlLineRequest>
                 {
-                    new(category.AccumulatedDepreciationAccountId, asset.AccumulatedDepreciation, 0, functionalCurrency, 1m, asset.CostCentreId, "Clear accumulated depreciation"),
-                    new(bankOrReceivableAccountId, proceeds, 0, functionalCurrency, 1m, asset.CostCentreId, "Disposal proceeds"),
-                    new(category.AssetAccountId, 0, asset.CurrentNbv + asset.AccumulatedDepreciation, functionalCurrency, 1m, asset.CostCentreId, "Remove gross carrying amount")
+                    new(category.AccumulatedDepreciationAccountId, asset.AccumulatedDepreciation, 0, functionalCurrency, 1m, asset.CostCentreId, "Clear accumulated depreciation")
                 };
+                if (proceeds > 0m)
+                    glLines.Add(new GlLineRequest(bankOrReceivableAccountId, proceeds, 0, functionalCurrency, 1m,
+                        asset.CostCentreId, "Disposal proceeds"));
+                glLines.Add(new GlLineRequest(category.AssetAccountId, 0, asset.CurrentNbv + asset.AccumulatedDepreciation,
+                    functionalCurrency, 1m, asset.CostCentreId, "Remove gross carrying amount"));
 
                 if (gainLoss > 0m)
                     glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, 0, gainLoss, functionalCurrency, 1m, asset.CostCentreId, "Gain on disposal"));
