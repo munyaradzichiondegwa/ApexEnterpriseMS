@@ -575,6 +575,56 @@ namespace ApexERP.Application.Services
                 if (invoice.SupplierId != note.SupplierId || !string.Equals(invoice.Currency, note.Currency, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Supplier credit can only be applied to an invoice for the same supplier and currency.");
                 var supplierPayable = invoice.Total - invoice.WhtAmount;
+                // Do not trust the mutable Outstanding cache as the sole authority when
+                // applying a supplier credit. Reconstruct it from posted payment and credit
+                // application evidence, using the same invoice lock held by this transaction.
+                var targetPayments = await _db.ApPayments.Include(x => x.Allocations)
+                    .Where(x => x.CompanyId == companyId &&
+                        x.Allocations.Any(allocation => allocation.ApInvoiceId == invoice.Id))
+                    .ToListAsync(token);
+                var paymentJournalIds = targetPayments.Where(x => x.JournalEntryId.HasValue)
+                    .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+                var paymentJournals = paymentJournalIds.Length == 0
+                    ? new List<JournalEntry>()
+                    : await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                        x.CompanyId == companyId && paymentJournalIds.Contains(x.Id)).ToListAsync(token);
+                var paymentJournalsById = paymentJournals.ToDictionary(x => x.Id);
+                foreach (var payment in targetPayments)
+                {
+                    if (!payment.JournalEntryId.HasValue ||
+                        !paymentJournalsById.TryGetValue(payment.JournalEntryId.Value, out var paymentJournal) ||
+                        paymentJournal.Source != JournalSource.AP ||
+                        paymentJournal.Status != JournalStatus.Posted ||
+                        paymentJournal.ReversalOfId.HasValue ||
+                        paymentJournal.Reference != payment.PaymentNo ||
+                        paymentJournal.EntryDate.Date != payment.PaymentDate.Date ||
+                        !string.Equals(payment.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        payment.Allocations.Count == 0 ||
+                        payment.Allocations.Any(allocation => allocation.AmountApplied <= 0m) ||
+                        Math.Abs(payment.Allocations.Sum(allocation => allocation.AmountApplied) - payment.Amount) > 0.01m ||
+                        await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                            x.ReversalOfId == paymentJournal.Id && x.Status == JournalStatus.Posted, token))
+                        throw new InvalidOperationException("The target invoice has a payment allocation without an exact, posted and unreversed AP payment journal.");
+                }
+                var paymentApplied = targetPayments.SelectMany(x => x.Allocations)
+                    .Where(x => x.ApInvoiceId == invoice.Id).Sum(x => x.AmountApplied);
+                var activeInvoiceCredits = await (from application in _db.ApSupplierCreditApplications
+                    join credit in _db.ApSupplierCreditNotes on application.ApSupplierCreditNoteId equals credit.Id
+                    where application.CompanyId == companyId && application.ApInvoiceId == invoice.Id &&
+                        !application.ReversedAtUtc.HasValue
+                    select new { application.AppliedAmount, credit.SupplierId, credit.Currency,
+                        credit.Status, credit.CreditNoteDate }).ToListAsync(token);
+                if (activeInvoiceCredits.Any(x => x.AppliedAmount <= 0m ||
+                    x.Status != ApSupplierCreditNoteStatus.Posted ||
+                    x.SupplierId != invoice.SupplierId ||
+                    !string.Equals(x.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    x.CreditNoteDate.Date > DateTime.UtcNow.Date))
+                    throw new InvalidOperationException("The target invoice has a supplier-credit application without a valid posted source credit note.");
+                var activeCreditApplied = activeInvoiceCredits.Sum(x => x.AppliedAmount);
+                var evidenceOutstanding = supplierPayable - paymentApplied - activeCreditApplied;
+                if (evidenceOutstanding < -0.01m ||
+                    Math.Abs(invoice.Outstanding - evidenceOutstanding) > 0.01m)
+                    throw new InvalidOperationException("The target invoice outstanding balance does not reconcile to its posted AP payments and active supplier-credit applications.");
                 var targetJournal = invoice.JournalEntryId.HasValue
                     ? await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
                         x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value, token)
