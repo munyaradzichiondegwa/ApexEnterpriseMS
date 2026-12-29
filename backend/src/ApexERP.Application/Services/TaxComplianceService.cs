@@ -81,9 +81,10 @@ namespace ApexERP.Application.Services
             var invoices = await _db.ArInvoices.AsNoTracking()
                 .Where(x => x.CompanyId == companyId &&
                     ((x.InvoiceDate >= start && x.InvoiceDate < endExclusive) ||
-                     x.Status == InvoiceStatus.Cancelled) && x.JournalEntryId.HasValue)
+                     x.Status == InvoiceStatus.Cancelled))
                 .ToListAsync(ct);
-            var journalIds = invoices.Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+            var journalIds = invoices.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
             var journals = journalIds.Count == 0
                 ? new Dictionary<Guid, JournalEntry>()
                 : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
@@ -109,7 +110,8 @@ namespace ApexERP.Application.Services
             var exceptions = new List<string>();
             foreach (var invoice in invoices)
             {
-                if (!journals.TryGetValue(invoice.JournalEntryId!.Value, out var journal) ||
+                if (!invoice.JournalEntryId.HasValue ||
+                    !journals.TryGetValue(invoice.JournalEntryId.Value, out var journal) ||
                     journal.Source != JournalSource.AR || journal.ReversalOfId.HasValue ||
                     journal.Reference != invoice.InvoiceNo ||
                     journal.EntryDate.Date != invoice.InvoiceDate.Date ||

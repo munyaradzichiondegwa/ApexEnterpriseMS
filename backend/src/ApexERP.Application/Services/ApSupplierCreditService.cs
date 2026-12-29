@@ -814,7 +814,7 @@ namespace ApexERP.Application.Services
                     movement.MovementDate.Date == receipt.ReceiptDate.Date &&
                     movement.Quantity == receiptLine.QuantityReceived && movement.UnitCost == receiptLine.UnitCost &&
                     movement.JournalEntryId.HasValue &&
-                    journal.CompanyId == companyId && journal.Source == JournalSource.Inventory &&
+                    journal.CompanyId == companyId && journal.Source == JournalSource.Procurement &&
                     journal.Reference == receipt.GrnNo &&
                     journal.EntryDate.Date == receipt.ReceiptDate.Date &&
                     journal.Status == JournalStatus.Posted

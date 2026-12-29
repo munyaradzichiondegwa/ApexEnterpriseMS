@@ -36,7 +36,7 @@ public sealed class FxRevaluationService
     public async Task<FxRevaluationPreview> PreviewAsync(Guid companyId, DateTime asOfDate, CancellationToken ct = default)
     {
         asOfDate = DateTime.SpecifyKind(asOfDate.Date, DateTimeKind.Utc);
-        var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct)
+        var company = await _db.Companies.IgnoreQueryFilters().FirstOrDefaultAsync(c => c.Id == companyId && _db.CurrentCompanyId == companyId, ct)
             ?? throw new InvalidOperationException("Company not found.");
         var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
         var asOfExclusive = ReportingDates.EndExclusive(asOfDate);

@@ -146,7 +146,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         {
             Id = goodsReceiptJournalId, CompanyId = companyId, EntryNo = "GRN-CREDIT-JE-001",
             EntryDate = new DateTime(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc), PeriodId = periodId,
-            Source = JournalSource.Inventory, Reference = "GRN-CREDIT-001", Status = JournalStatus.Posted
+            Source = JournalSource.Procurement, Reference = "GRN-CREDIT-001", Status = JournalStatus.Posted
         });
         seed.InventoryMovements.Add(new InventoryMovement
         {

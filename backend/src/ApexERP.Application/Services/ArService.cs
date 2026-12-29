@@ -325,7 +325,7 @@ namespace ApexERP.Application.Services
                 allocations == null || allocations.Count == 0 || allocations.Any(x => x.Key == Guid.Empty || x.Value <= 0m))
                 throw new InvalidOperationException("An AR receipt requires a valid date, positive amount, ISO currency and positive allocation for at least one invoice.");
             currency = normalisedCurrency;
-            var functionalCurrency = await _db.Companies.Where(x => x.Id == companyId)
+            var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId && _db.CurrentCompanyId == companyId)
                 .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(ct)
                 ?? throw new InvalidOperationException("Company functional currency is not configured.");
             if (!string.Equals(currency, functionalCurrency.Trim(), StringComparison.OrdinalIgnoreCase))

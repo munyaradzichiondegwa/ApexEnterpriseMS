@@ -351,7 +351,7 @@ public sealed class SupplyChainIntegrationTests
             await ctx.SaveChangesAsync();
             var sourceMovement = await ctx.InventoryMovements.SingleAsync(x => x.Id == sourceMovementId!.Value);
             var sourceWarehouseId = sourceMovement.WarehouseId;
-            sourceMovement.WarehouseId = null;
+            sourceMovement.WarehouseId = Guid.NewGuid();
             await ctx.SaveChangesAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CreateSupplierReturnAsync(companyId, receipt.Id, new DateTime(2026, 11, 29),

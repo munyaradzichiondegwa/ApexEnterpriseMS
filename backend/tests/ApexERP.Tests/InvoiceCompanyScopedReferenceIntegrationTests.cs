@@ -535,7 +535,7 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
                     Source = JournalSource.AP, Reference = "AP-AGE-001", Status = JournalStatus.Posted },
                 new JournalEntry { Id = paymentJournalId, CompanyId = f.CompanyA, EntryNo = "AP-PAY-JE",
                     EntryDate = new DateTime(2026, 12, 15), PeriodId = paymentPeriodId,
-                    Source = JournalSource.AP, Status = JournalStatus.Posted });
+                    Source = JournalSource.AP, Reference = "AP-PAY-001", Status = JournalStatus.Posted });
             seed.JournalLines.AddRange(
                 new JournalLine { JournalEntryId = invoiceJournalId, GlAccountId = f.GlA,
                     Debit = 200m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 200m, BaseCredit = 0m },
