@@ -661,8 +661,13 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} no longer has its exact source journal.");
                     var sourceControl = source.Lines.Where(x => x.Narrative == "AP: " + invoice.InvoiceNo &&
                         x.Credit == invoice.Total - invoice.WhtAmount && x.Debit == 0m).ToList();
-                    if (sourceControl.Count != 1)
-                        throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} has ambiguous AP control-account evidence.");
+                    if (sourceControl.Count != 1 ||
+                        !string.Equals(sourceControl[0].Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        sourceControl[0].ExchangeRate != invoice.ExchangeRate ||
+                        sourceControl[0].ProjectId != invoice.ProjectId ||
+                        sourceControl[0].FundCentreId != invoice.FundCentreId ||
+                        sourceControl[0].GrantId != invoice.GrantId)
+                        throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} has ambiguous or unattributed AP control-account evidence.");
                     var settlement = journal.Lines.Where(x =>
                         x.GlAccountId == sourceControl[0].GlAccountId &&
                         x.Narrative == $"AP settlement invoice {invoice.Id:N}").ToList();
@@ -686,13 +691,30 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException($"AP payment FX carrying adjustment for invoice {invoice.InvoiceNo} is invalid.");
                     foreach (var line in revalued) expectedJournalLineIds.Add(line.Id);
 
+                    var carryingReleased = settlement[0].BaseDebit +
+                        revalued.Sum(x => x.BaseDebit) - revalued.Sum(x => x.BaseCredit);
+                    var cashBase = Math.Round(allocation.AmountApplied * bankLines[0].ExchangeRate,
+                        6, MidpointRounding.AwayFromZero);
+                    var realisedDifference = Math.Round(carryingReleased - cashBase, 6,
+                        MidpointRounding.AwayFromZero);
                     var realisedFx = journal.Lines.Where(x =>
                         x.Narrative == $"Realised FX gain/loss AP settlement invoice {invoice.Id:N}").ToList();
-                    if (realisedFx.Count > 1 || realisedFx.Any(x =>
-                        !string.Equals(x.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
-                        x.ExchangeRate != 1m || x.ProjectId != invoice.ProjectId ||
-                        x.FundCentreId != invoice.FundCentreId || x.GrantId != invoice.GrantId))
-                        throw new InvalidOperationException($"AP payment realised FX attribution for invoice {invoice.InvoiceNo} is invalid.");
+                    if (realisedDifference == 0m && realisedFx.Count != 0 ||
+                        realisedDifference != 0m && realisedFx.Count != 1 ||
+                        realisedFx.Any(x =>
+                            !string.Equals(x.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                            x.ExchangeRate != 1m || x.ProjectId != invoice.ProjectId ||
+                            x.FundCentreId != invoice.FundCentreId || x.GrantId != invoice.GrantId ||
+                            x.Debit != (realisedDifference < 0m ? -realisedDifference : 0m) ||
+                            x.Credit != (realisedDifference > 0m ? realisedDifference : 0m)))
+                        throw new InvalidOperationException($"AP payment realised FX amount or project attribution for invoice {invoice.InvoiceNo} is invalid.");
+                    if (realisedFx.Count == 1)
+                    {
+                        var expectedFxType = realisedDifference > 0m ? GlAccountType.Income : GlAccountType.Expense;
+                        if (!await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId &&
+                            x.Id == realisedFx[0].GlAccountId && x.Type == expectedFxType, token))
+                            throw new InvalidOperationException($"AP payment realised FX account for invoice {invoice.InvoiceNo} is invalid.");
+                    }
                     foreach (var line in realisedFx) expectedJournalLineIds.Add(line.Id);
 
                     var payable = invoice.Total - invoice.WhtAmount;
