@@ -747,6 +747,8 @@ namespace ApexERP.Tests
                 Assert.Equal(Permissions.GlJournalsReverse,
                     Permission(Find(typeof(ApController), action)));
 
+            Assert.Equal(Permissions.GlJournalsReverse,
+                Permission(Find(typeof(AutomationController), nameof(AutomationController.ReverseDue))));
             Assert.False(PermissionEvaluator.Has(new HashSet<string> { Permissions.ApPaymentsCreate },
                 Permissions.GlJournalsReverse));
             Assert.True(PermissionEvaluator.Has(new HashSet<string> { Permissions.GlJournalsReverse },
