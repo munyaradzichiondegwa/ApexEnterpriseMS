@@ -101,12 +101,12 @@ public sealed class ApArReconciliationReversalAsOfIntegrationTests
                 Line(apInvoiceJournalId, expenseId, 100m, 0m), Line(apInvoiceJournalId, apControlId, 0m, 100m, "AP: AP-INV-1"),
                 Line(apReversedInvoiceJournalId, expenseId, 50m, 0m), Line(apReversedInvoiceJournalId, apControlId, 0m, 50m, "AP: AP-INV-2"),
                 Line(apInvoiceReversalId, apControlId, 50m, 0m), Line(apInvoiceReversalId, expenseId, 0m, 50m),
-                Line(apPaymentJournalId, apControlId, 40m, 0m, $"AP settlement invoice {apInvoiceId:N}"), Line(apPaymentJournalId, bankId, 0m, 40m),
+                Line(apPaymentJournalId, apControlId, 40m, 0m, $"AP settlement invoice {apInvoiceId:N}"), Line(apPaymentJournalId, bankId, 0m, 40m, "Cash/bank paid out"),
                 Line(apPaymentReversalId, bankId, 40m, 0m), Line(apPaymentReversalId, apControlId, 0m, 40m),
                 Line(arInvoiceJournalId, arControlId, 100m, 0m, "AR: AR-INV-1"), Line(arInvoiceJournalId, revenueId, 0m, 100m),
                 Line(arReversedInvoiceJournalId, arControlId, 30m, 0m, "AR: AR-INV-2"), Line(arReversedInvoiceJournalId, revenueId, 0m, 30m),
                 Line(arInvoiceReversalId, revenueId, 30m, 0m), Line(arInvoiceReversalId, arControlId, 0m, 30m),
-                Line(arReceiptJournalId, bankId, 40m, 0m), Line(arReceiptJournalId, arControlId, 0m, 40m, $"AR settlement invoice {arInvoiceId:N}"),
+                Line(arReceiptJournalId, bankId, 40m, 0m, "Cash/bank received"), Line(arReceiptJournalId, arControlId, 0m, 40m, $"AR settlement invoice {arInvoiceId:N}"),
                 Line(arReceiptReversalId, arControlId, 40m, 0m), Line(arReceiptReversalId, bankId, 0m, 40m));
 
             seed.ApInvoices.AddRange(new[]
