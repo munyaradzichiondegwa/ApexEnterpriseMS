@@ -186,6 +186,39 @@ namespace ApexERP.Application.Services
             if (impairmentExpenseEffect != 0m)
                 operatingAdjustments.Add(new CashFlowLine("Impairment losses / reversals (non-cash)", impairmentExpenseEffect));
 
+            // These source journals are already accounted for as non-cash adjustments or
+            // separately translated FX/closing movements. Do not mislabel their balance-sheet
+            // legs as unexplained cash-flow classifications.
+            var knownNonCashJournalIds = depreciationJournalRows
+                .Where(j => j.EntryDate >= start && j.EntryDate < endExclusive &&
+                    (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed))
+                .Select(j => j.Id).ToHashSet();
+            var otherNonCashJournalIds = await _db.JournalEntries
+                .Where(j => j.CompanyId == companyId &&
+                    (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed) &&
+                    j.EntryDate >= start && j.EntryDate < endExclusive &&
+                    (j.Source == JournalSource.Impairment ||
+                     j.Source == JournalSource.FxRevaluation ||
+                     j.Source == JournalSource.YearEnd))
+                .Select(j => j.Id).ToListAsync(ct);
+            knownNonCashJournalIds.UnionWith(otherNonCashJournalIds);
+
+            var unexplainedUnclassifiedAccountIds = await (
+                from line in _db.JournalLines
+                join account in _db.GlAccounts on line.GlAccountId equals account.Id
+                join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                where journal.CompanyId == companyId &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    journal.EntryDate >= start && journal.EntryDate < endExclusive &&
+                    !knownNonCashJournalIds.Contains(journal.Id) &&
+                    !cashAccountIds.Contains(account.Id) &&
+                    (account.Type == GlAccountType.Asset || account.Type == GlAccountType.Liability ||
+                     account.Type == GlAccountType.Equity) &&
+                    account.CashFlowCategory == CashFlowCategory.NotApplicable &&
+                    (line.BaseDebit != 0m || line.BaseCredit != 0m)
+                select account.Id).Distinct().ToListAsync(ct);
+            var unexplainedUnclassifiedAccountSet = unexplainedUnclassifiedAccountIds.ToHashSet();
+
             var operatingMovements = await _db.JournalLines
                 .Where(line => line.JournalEntry!.CompanyId == companyId
                     && (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed)
@@ -323,15 +356,8 @@ namespace ApexERP.Application.Services
 
             // Balance-sheet movements that changed but have no cash-flow classification also
             // require review; otherwise the indirect-method reconciliation can be misleading.
-            foreach (var account in accounts.Where(a =>
-                (a.Type == GlAccountType.Asset || a.Type == GlAccountType.Liability || a.Type == GlAccountType.Equity)
-                && a.CashFlowCategory == CashFlowCategory.NotApplicable
-                && !cashAccountIds.Contains(a.Id)))
-            {
-                var movement = closingTb.GetValueOrDefault(account.Code) - openingTb.GetValueOrDefault(account.Code);
-                if (movement != 0m)
-                    classificationExceptions.Add($"Account {account.Code} — {account.Name} has a balance movement but no cash-flow classification.");
-            }
+            foreach (var account in accounts.Where(a => unexplainedUnclassifiedAccountSet.Contains(a.Id)))
+                classificationExceptions.Add($"Account {account.Code} — {account.Name} has posted balance-sheet journal movements without a cash-flow classification or an identified non-cash source.");
 
             var fxEffectOnCash = await _db.JournalLines
                 .Where(line => cashAccountIds.Contains(line.GlAccountId)
